@@ -76,6 +76,15 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/agent-pipeline:
+    dependencies:
+      '@societas/agent-contracts':
+        specifier: workspace:*
+        version: link:../agent-contracts
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/agent-runtime:
     dependencies:
       '@societas/agent-contracts':
