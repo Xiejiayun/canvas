@@ -138,6 +138,15 @@ importers:
         specifier: workspace:*
         version: link:../operations
 
+  packages/context-projection:
+    dependencies:
+      '@societas/agent-contracts':
+        specifier: workspace:*
+        version: link:../agent-contracts
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/operations:
     dependencies:
       '@societas/board-schema':
