@@ -16,6 +16,7 @@
     "@societas/agent-contracts": "workspace:*",
     "@societas/board-schema": "workspace:*",
     "@societas/board-service": "workspace:*",
+    "@societas/candidate-conflict": "workspace:*",
     "@societas/candidate-store": "workspace:*"
   }
 }

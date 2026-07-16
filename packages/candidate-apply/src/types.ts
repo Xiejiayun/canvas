@@ -11,6 +11,7 @@ import type {
   ApplyCommandContext,
   ApplyCommandResult,
 } from "@societas/board-service";
+import type { ConflictReport } from "@societas/candidate-conflict";
 import type { CandidateStore } from "@societas/candidate-store";
 
 export interface ApplyCandidateSetInput {
@@ -21,10 +22,6 @@ export interface ApplyCandidateSetInput {
   expectedBaseBoardSequence: number;
 }
 
-export interface ConflictReportLike {
-  conflicts: readonly unknown[];
-}
-
 export interface ConflictClassifierInput {
   candidateSet: CandidateSet;
   revisions: CandidateRevision[];
@@ -32,7 +29,7 @@ export interface ConflictClassifierInput {
 }
 
 export interface ConflictClassifier {
-  classify(input: ConflictClassifierInput): ConflictReportLike | null;
+  classify(input: ConflictClassifierInput): ConflictReport | null;
 }
 
 export interface BoardApplyPort {
@@ -50,7 +47,7 @@ export type ApplyResult =
     }
   | {
       status: "conflict";
-      report: ConflictReportLike;
+      report: ConflictReport;
     };
 
 export interface CandidateApplyIdempotencyRecord {

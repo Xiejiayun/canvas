@@ -146,6 +146,9 @@ importers:
       '@societas/board-service':
         specifier: workspace:*
         version: link:../board-service
+      '@societas/candidate-conflict':
+        specifier: workspace:*
+        version: link:../candidate-conflict
       '@societas/candidate-store':
         specifier: workspace:*
         version: link:../candidate-store

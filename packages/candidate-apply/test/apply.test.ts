@@ -18,6 +18,7 @@ import {
   type BoardApplyPort,
   type ConflictClassifier,
 } from "../src/index.js";
+import type { ConflictReport } from "@societas/candidate-conflict";
 
 const APPLIED_AT = "2026-07-16T14:30:00.000Z";
 
@@ -109,9 +110,9 @@ class FakeBoardApply implements BoardApplyPort {
 
 class FakeClassifier implements ConflictClassifier {
   calls = 0;
-  report: { conflicts: readonly unknown[] } | null = null;
+  report: ConflictReport | null = null;
 
-  classify(): { conflicts: readonly unknown[] } | null {
+  classify(): ConflictReport | null {
     this.calls += 1;
     return this.report === null ? null : structuredClone(this.report);
   }
@@ -212,7 +213,7 @@ test("non-ready candidate rejects before classifier or board apply", async () =>
 test("classifier conflict is returned idempotently without board apply or transition", async () => {
   const ctx = context();
   ctx.conflictClassifier.report = {
-    conflicts: [{ kind: "base_sequence_drift", operationId: "operation-revision-1" }],
+    conflicts: [{ kind: "base_sequence_drift", operationId: "operation-revision-1", detail: {} }],
   };
   const first = await applyCandidateSet(input(), ctx);
   ctx.conflictClassifier.report = null;
@@ -252,7 +253,7 @@ test("board conflict is reclassified and never transitions the candidate", async
     this.calls += 1;
     return this.calls === 1
       ? null
-      : { conflicts: [{ kind: "element_revision_drift", operationId: "operation-revision-1" }] };
+      : { conflicts: [{ kind: "element_revision_drift", operationId: "operation-revision-1", detail: {} }] };
   };
   const result = await applyCandidateSet(input(), ctx);
   assert.equal(result.status, "conflict");

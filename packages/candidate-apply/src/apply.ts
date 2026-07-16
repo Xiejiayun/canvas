@@ -6,13 +6,13 @@ import type {
   BoardCommand,
   Precondition,
 } from "@societas/board-schema";
+import type { ConflictReport } from "@societas/candidate-conflict";
 import { reject } from "./errors.js";
 import type {
   ApplyCandidateSetContext,
   ApplyCandidateSetInput,
   ApplyResult,
   CandidateApplyIdempotencyRecord,
-  ConflictReportLike,
 } from "./types.js";
 import { parseApplyCandidateSetInput } from "./validators.js";
 
@@ -70,7 +70,7 @@ async function saveResult(
   return clone(result);
 }
 
-function conflictResult(report: ConflictReportLike): ApplyResult {
+function conflictResult(report: ConflictReport): ApplyResult {
   return { status: "conflict", report: clone(report) };
 }
 
