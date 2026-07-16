@@ -182,8 +182,8 @@ async function ensureLedger(tx: SqlExecutor): Promise<void> {
 
 export async function migratePostgresPersistence(client: SqlClient): Promise<void> {
   await client.transaction(async (tx) => {
-    await ensureLedger(tx);
     await tx.query("SELECT pg_advisory_xact_lock($1)", [4_812_665_001]);
+    await ensureLedger(tx);
 
     const recorded = await tx.query(
       "SELECT version, name, checksum FROM schema_migrations ORDER BY version ASC",
