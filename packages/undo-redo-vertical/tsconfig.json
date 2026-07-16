@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@societas/board-schema": ["../board-schema/src/index.ts"],
+      "@societas/board-service": ["../board-service/src/index.ts"],
+      "@societas/operations": ["../operations/src/index.ts"],
+      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"],
+      "@societas/redo-service": ["../redo-service/src/index.ts"],
+      "@societas/undo-lineage-store": ["../undo-lineage-store/src/index.ts"],
+      "@societas/undo-service": ["../undo-service/src/index.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}
