@@ -345,6 +345,12 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/presence-projection:
+    dependencies:
+      '@societas/persistence-ports':
+        specifier: workspace:*
+        version: link:../persistence-ports
+
   packages/project-context:
     dependencies:
       '@societas/board-schema':
