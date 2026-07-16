@@ -309,6 +309,18 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/undo-lineage-projection:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/persistence-ports':
+        specifier: workspace:*
+        version: link:../persistence-ports
+      '@societas/undo-lineage-store':
+        specifier: workspace:*
+        version: link:../undo-lineage-store
+
   packages/undo-lineage-store:
     dependencies:
       '@societas/board-schema':
