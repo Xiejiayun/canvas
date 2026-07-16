@@ -159,6 +159,24 @@ importers:
         specifier: workspace:*
         version: link:../command-intake
 
+  packages/board-vertical-session:
+    dependencies:
+      '@societas/board-read-model':
+        specifier: workspace:*
+        version: link:../board-read-model
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/board-service':
+        specifier: workspace:*
+        version: link:../board-service
+      '@societas/board-vertical':
+        specifier: workspace:*
+        version: link:../board-vertical
+      '@societas/command-intake':
+        specifier: workspace:*
+        version: link:../command-intake
+
   packages/candidate-apply:
     dependencies:
       '@societas/agent-contracts':
