@@ -118,6 +118,9 @@ importers:
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema
+      '@societas/candidate-store':
+        specifier: workspace:*
+        version: link:../candidate-store
 
   packages/agent-task-intake:
     dependencies:

@@ -15,6 +15,7 @@
   "dependencies": {
     "@societas/agent-contracts": "workspace:*",
     "@societas/agent-pipeline": "workspace:*",
+    "@societas/candidate-store": "workspace:*",
     "@societas/board-schema": "workspace:*"
   }
 }

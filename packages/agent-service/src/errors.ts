@@ -1,15 +1,8 @@
-// Structured rejections for the agent-task application service (DESIGN.md §9).
-// Domain outcomes that a caller can act on (a rebase conflict returned to the
-// candidate) are RESULTS, not throws. Only contract/state-machine violations that
-// indicate a programming error or an untrusted-input breach reject here.
-
 export type AgentServiceRejectionCode =
   | "task_not_found"
+  | "task_already_exists"
   | "task_already_terminal"
-  | "candidate_set_not_found"
-  | "candidate_not_shareable"
-  | "board_not_found"
-  | "base_snapshot_missing";
+  | "board_not_found";
 
 export interface AgentServiceRejection {
   code: AgentServiceRejectionCode;

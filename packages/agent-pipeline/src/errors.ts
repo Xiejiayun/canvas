@@ -1,12 +1,6 @@
-// Structured rejections for the candidate→apply orchestration (DESIGN.md §9). The
-// pipeline never throws bare Errors for domain outcomes: a rebase conflict is a
-// *result*, not a crash, so callers can route it back to the candidate. Only
-// contract/programming violations reject here.
-
 export type PipelineRejectionCode =
   | "invalid_provider_output"
-  | "empty_candidate_set"
-  | "base_mismatch";
+  | "empty_candidate_set";
 
 export interface PipelineRejection {
   code: PipelineRejectionCode;

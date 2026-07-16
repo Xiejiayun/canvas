@@ -2,20 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { AgentTask, CandidateRevision } from "@societas/agent-contracts";
-import type { BoardDocument, BoardTransaction } from "@societas/board-schema";
 
 import {
+  generateCandidate,
   PipelineRejected,
-  runCandidateApply,
-  type AcceptanceContext,
   type BasePin,
   type ProposedRevision,
   type ProviderFn,
-  type RebaseFn,
-  type RebaseOutcome,
 } from "../src/index.js";
-
-// ---------- fixtures ----------
 
 function agentTask(): AgentTask {
   return {
@@ -33,31 +27,13 @@ function agentTask(): AgentTask {
     contextRevisionId: "ctx-1",
     baseBoardRevision: 3,
     visibility: "shared",
-    status: "ready",
+    status: "running",
     createdAt: "2026-07-16T00:00:00.000Z",
   };
 }
 
 function base(): BasePin {
   return { snapshotId: "snap-1", boardSequence: 3 };
-}
-
-function acceptance(): AcceptanceContext {
-  return {
-    transactionId: "tx-4",
-    actor: { actorId: "actor-1", actorType: "agent" },
-    idempotencyKey: "key-4",
-    acceptedAt: "2026-07-16T00:00:01.000Z",
-  };
-}
-
-function currentBoard(): BoardDocument {
-  return {
-    id: "board-1",
-    boardRevision: 3,
-    elements: {},
-    orderByParent: {},
-  } as unknown as BoardDocument;
 }
 
 function proposedRevision(): ProposedRevision {
@@ -85,130 +61,78 @@ function provider(revision: ProposedRevision = proposedRevision()): ProviderFn {
   return () => ({ revision });
 }
 
-function applyingRebase(): RebaseFn {
-  return (_board, revision, ctx): RebaseOutcome => {
-    const transaction: BoardTransaction = {
-      transactionId: ctx.acceptance.transactionId,
-      boardId: "board-1",
-      actor: ctx.acceptance.actor,
-      source: "agent-apply",
-      idempotencyKey: ctx.acceptance.idempotencyKey,
-      preconditions: revision.preconditions,
-      operations: revision.proposedOperations,
-      beforeBoardRevision: ctx.baseBoardSequence,
-      afterBoardRevision: ctx.baseBoardSequence + 1,
-      createdArtifactRevisionIds: ctx.acceptance.createdArtifactRevisionIds ?? [],
-      acceptedAt: ctx.acceptance.acceptedAt,
-      boardSequence: ctx.baseBoardSequence + 1,
-    };
-    return { status: "apply", transaction };
-  };
-}
-
-function conflictingRebase(): RebaseFn {
-  return (): RebaseOutcome => ({
-    status: "conflict",
-    reason: "precondition stale",
-    detail: { entityId: "el-1" },
-  });
-}
-
-// ---------- happy path ----------
-
-test("task → candidate → apply produces a canonical transaction", () => {
-  const result = runCandidateApply({
+test("generation assembles a private ready candidate without apply output", async () => {
+  const result = await generateCandidate({
     task: agentTask(),
     base: base(),
-    acceptance: acceptance(),
-    currentBoard: currentBoard(),
     provider: provider(),
-    rebase: applyingRebase(),
   });
-  assert.equal(result.status, "applied");
-  if (result.status !== "applied") return;
-  assert.equal(result.candidateSet.state, "applied");
-  assert.equal(result.candidateSet.baseSnapshotId, "snap-1");
-  assert.equal(result.candidateSet.baseBoardSequence, 3);
-  assert.deepEqual(result.candidateSet.revisionIds, ["rev-1"]);
+
+  assert.deepEqual(result.candidateSet, {
+    id: "task-1:candidate-set",
+    taskId: "task-1",
+    baseSnapshotId: "snap-1",
+    baseBoardSequence: 3,
+    visibility: "private",
+    completeness: "complete",
+    previewModeHint: "overlay",
+    state: "ready",
+    revisionIds: ["rev-1"],
+  });
   assert.equal(result.revision.candidateSetId, "task-1:candidate-set");
-  assert.equal(result.transaction.boardSequence, 4);
+  assert.equal("transaction" in result, false);
 });
 
-test("candidate set pins the base it was computed against", () => {
-  const result = runCandidateApply({
+test("candidate set pins the supplied board base", async () => {
+  const result = await generateCandidate({
     task: agentTask(),
     base: { snapshotId: "snap-9", boardSequence: 7 },
-    acceptance: acceptance(),
-    currentBoard: currentBoard(),
     provider: provider(),
-    rebase: applyingRebase(),
   });
   assert.equal(result.candidateSet.baseSnapshotId, "snap-9");
   assert.equal(result.candidateSet.baseBoardSequence, 7);
 });
 
-// ---------- conflict path ----------
-
-test("rebase conflict returns to candidate, never force-applies", () => {
-  const result = runCandidateApply({
+test("generation awaits an asynchronous provider", async () => {
+  let release: ((value: { revision: ProposedRevision }) => void) | undefined;
+  const providerResult = new Promise<{ revision: ProposedRevision }>((resolve) => {
+    release = resolve;
+  });
+  let settled = false;
+  const generated = generateCandidate({
     task: agentTask(),
     base: base(),
-    acceptance: acceptance(),
-    currentBoard: currentBoard(),
-    provider: provider(),
-    rebase: conflictingRebase(),
+    provider: () => providerResult,
+  }).then((result) => {
+    settled = true;
+    return result;
   });
-  assert.equal(result.status, "conflict");
-  if (result.status !== "conflict") return;
-  // candidate is preserved (not applied) so the caller can rebase/re-preview
-  assert.equal(result.candidateSet.state, "ready");
-  assert.equal(result.reason, "precondition stale");
-  assert.deepEqual(result.detail, { entityId: "el-1" });
-  assert.ok(result.revision, "revision preserved for re-preview");
+
+  await Promise.resolve();
+  assert.equal(settled, false);
+  release?.({ revision: proposedRevision() });
+  const result = await generated;
+  assert.equal(result.revision.id, "rev-1");
 });
 
-// ---------- provider output is untrusted ----------
-
-test("invalid provider output is rejected before assembly/apply", () => {
+test("invalid provider output is rejected before candidate assembly", async () => {
   const bad = proposedRevision();
-  // revision 1 must not carry a parent — contract violation
   (bad as Record<string, unknown>)["parentRevisionId"] = "rev-0";
-  let rebaseCalled = false;
-  assert.throws(
-    () =>
-      runCandidateApply({
-        task: agentTask(),
-        base: base(),
-        acceptance: acceptance(),
-        currentBoard: currentBoard(),
-        provider: provider(bad),
-        rebase: () => {
-          rebaseCalled = true;
-          return { status: "conflict", reason: "unreached" };
-        },
-      }),
+  await assert.rejects(
+    generateCandidate({ task: agentTask(), base: base(), provider: provider(bad) }),
     (error: unknown) => {
       assert.ok(error instanceof PipelineRejected);
       assert.equal(error.rejection.code, "invalid_provider_output");
       return true;
     },
   );
-  assert.equal(rebaseCalled, false, "apply must not run on invalid output");
 });
 
-test("empty proposed operations are rejected", () => {
+test("empty proposed operations are rejected", async () => {
   const empty = proposedRevision();
   empty.proposedOperations = [];
-  assert.throws(
-    () =>
-      runCandidateApply({
-        task: agentTask(),
-        base: base(),
-        acceptance: acceptance(),
-        currentBoard: currentBoard(),
-        provider: provider(empty),
-        rebase: applyingRebase(),
-      }),
+  await assert.rejects(
+    generateCandidate({ task: agentTask(), base: base(), provider: provider(empty) }),
     (error: unknown) => {
       assert.ok(error instanceof PipelineRejected);
       assert.equal(error.rejection.code, "empty_candidate_set");
@@ -217,50 +141,27 @@ test("empty proposed operations are rejected", () => {
   );
 });
 
-// ---------- determinism ----------
-
-test("pipeline is deterministic: same inputs → identical result", () => {
-  const inputs = () => ({
-    task: agentTask(),
-    base: base(),
-    acceptance: acceptance(),
-    currentBoard: currentBoard(),
-    provider: provider(),
-    rebase: applyingRebase(),
-  });
-  const first = runCandidateApply(inputs());
-  const second = runCandidateApply(inputs());
-  assert.equal(JSON.stringify(first), JSON.stringify(second));
+test("generation is deterministic for the same inputs", async () => {
+  const first = await generateCandidate({ task: agentTask(), base: base(), provider: provider() });
+  const second = await generateCandidate({ task: agentTask(), base: base(), provider: provider() });
+  assert.deepEqual(first, second);
 });
 
-test("candidate set id derives from the task id only", () => {
+test("candidate set id derives only from the task id", async () => {
   const task = agentTask();
   task.id = "task-xyz";
-  const result = runCandidateApply({
-    task,
-    base: base(),
-    acceptance: acceptance(),
-    currentBoard: currentBoard(),
-    provider: provider(),
-    rebase: applyingRebase(),
-  });
+  const result = await generateCandidate({ task, base: base(), provider: provider() });
   assert.equal(result.candidateSet.id, "task-xyz:candidate-set");
   assert.equal(result.revision.candidateSetId, "task-xyz:candidate-set");
 });
 
-// ---------- provider never writes canonical directly ----------
-
-test("provider output is bound into the owned candidate set id, not its own", () => {
+test("provider cannot forge the owned candidate set id", async () => {
   const forged = proposedRevision();
-  // provider tries to smuggle a foreign set id; pipeline overwrites it
   (forged as CandidateRevision).candidateSetId = "attacker-set";
-  const result = runCandidateApply({
+  const result = await generateCandidate({
     task: agentTask(),
     base: base(),
-    acceptance: acceptance(),
-    currentBoard: currentBoard(),
     provider: () => ({ revision: forged }),
-    rebase: applyingRebase(),
   });
   assert.equal(result.revision.candidateSetId, "task-1:candidate-set");
 });
