@@ -178,6 +178,26 @@ test("misaligned atomic records leave every store unchanged", async () => {
   );
 });
 
+test("competing commits from one revision cannot both persist", async () => {
+  const adapter = new InMemoryPersistenceAdapter([snapshot(0)]);
+  const left = bundle(1);
+  const right = bundle(1);
+  right.snapshot.snapshotId = "snapshot-competing";
+  right.transaction.transactionId = "transaction-competing";
+  right.transaction.idempotencyKey = "key-competing";
+  right.idempotencyRecord.idempotencyKey = "key-competing";
+  right.idempotencyRecord.requestHash = "request-competing";
+  right.outboxEvent.eventId = "event-competing";
+  const results = await Promise.allSettled([
+    adapter.commitBoardTransaction(left),
+    adapter.commitBoardTransaction(right),
+  ]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter((result) => result.status === "rejected").length, 1);
+  assert.equal((await adapter.listBoardTransactions("board-1")).length, 1);
+  assert.equal((await adapter.listPendingOutboxEvents()).length, 1);
+});
+
 test("transaction and outbox reads are deterministically ordered", async () => {
   const adapter = new InMemoryPersistenceAdapter();
   await adapter.saveBoardSnapshot(snapshot(0, "board-a"));

@@ -167,8 +167,8 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
     }
   }
 
-  async getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined> {
-    const matches = [...this.#snapshots.values()]
+  #latestBoardSnapshot(boardId: ID): BoardSnapshotRecord | undefined {
+    return [...this.#snapshots.values()]
       .filter((snapshot) => snapshot.boardId === boardId)
       .sort((left, right) =>
         left.boardSequence !== right.boardSequence
@@ -178,8 +178,11 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
             : left.snapshotId > right.snapshotId
               ? 1
               : 0,
-      );
-    const snapshot = matches[0];
+      )[0];
+  }
+
+  async getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined> {
+    const snapshot = this.#latestBoardSnapshot(boardId);
     return snapshot === undefined ? undefined : clone(snapshot);
   }
 
@@ -368,7 +371,7 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
         boardSequence: transaction.boardSequence,
       });
     }
-    const latest = await this.getLatestBoardSnapshot(transaction.boardId);
+    const latest = this.#latestBoardSnapshot(transaction.boardId);
     if (
       (latest === undefined && transaction.beforeBoardRevision !== 0) ||
       (latest !== undefined && latest.boardSequence !== transaction.beforeBoardRevision)
