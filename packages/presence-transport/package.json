@@ -1,0 +1,19 @@
+{
+  "name": "@societas/presence-transport",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@societas/persistence-ports": "workspace:*",
+    "@societas/presence-projection": "workspace:*"
+  }
+}
