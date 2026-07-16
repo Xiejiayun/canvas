@@ -231,7 +231,7 @@ export function canonicalizeOutboxInput(event: OutboxEvent): OutboxEvent {
     : { ...base, publishedAt: normalizeInputTimestamp(event.publishedAt, "outbox.publishedAt") };
 }
 
-function requireStringColumn(value: unknown, field: string): string {
+export function requireStringColumn(value: unknown, field: string): string {
   if (typeof value !== "string" || value === "") {
     codecFail(field, "must be a non-empty string");
   }

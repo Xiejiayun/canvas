@@ -86,6 +86,77 @@ const MIGRATIONS: readonly Migration[] = [
          ON board_transaction (board_id, board_sequence, transaction_id)`,
     ],
   },
+  {
+    version: 2,
+    name: "candidate_persistence",
+    statements: [
+      `CREATE TABLE candidate_set (
+         candidate_set_id TEXT PRIMARY KEY,
+         task_id TEXT NOT NULL,
+         creator_actor_id TEXT NOT NULL,
+         base_snapshot_id TEXT NOT NULL,
+         base_board_sequence BIGINT NOT NULL,
+         visibility TEXT NOT NULL,
+         completeness TEXT NOT NULL,
+         preview_mode_hint TEXT NOT NULL,
+         state TEXT NOT NULL,
+         CONSTRAINT candidate_set_base_board_sequence_check
+           CHECK (base_board_sequence >= 0),
+         CONSTRAINT candidate_set_visibility_check
+           CHECK (visibility IN ('private', 'shared')),
+         CONSTRAINT candidate_set_completeness_check
+           CHECK (completeness IN ('complete', 'partial')),
+         CONSTRAINT candidate_set_preview_mode_hint_check
+           CHECK (preview_mode_hint IN ('overlay', 'preview-branch')),
+         CONSTRAINT candidate_set_state_check
+           CHECK (state IN ('draft', 'ready', 'discarded', 'applied', 'expired'))
+       )`,
+      `CREATE TABLE candidate_revision (
+         candidate_revision_id TEXT PRIMARY KEY,
+         candidate_set_id TEXT NOT NULL,
+         revision_number BIGINT NOT NULL,
+         parent_revision_id TEXT,
+         payload JSONB NOT NULL,
+         CONSTRAINT candidate_revision_revision_number_check
+           CHECK (revision_number >= 1),
+         CONSTRAINT candidate_revision_set_fkey
+           FOREIGN KEY (candidate_set_id)
+           REFERENCES candidate_set (candidate_set_id),
+         CONSTRAINT candidate_revision_set_number_key
+           UNIQUE (candidate_set_id, revision_number),
+         CONSTRAINT candidate_revision_set_id_key
+           UNIQUE (candidate_set_id, candidate_revision_id),
+         CONSTRAINT candidate_revision_parent_fkey
+           FOREIGN KEY (candidate_set_id, parent_revision_id)
+           REFERENCES candidate_revision (candidate_set_id, candidate_revision_id)
+       )`,
+      `CREATE INDEX candidate_set_task_idx
+         ON candidate_set (task_id, candidate_set_id)`,
+      `CREATE TABLE candidate_create_idempotency (
+         creator_actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         candidate_set_id TEXT NOT NULL,
+         CONSTRAINT candidate_create_idempotency_pkey
+           PRIMARY KEY (creator_actor_id, idempotency_key),
+         CONSTRAINT candidate_create_idempotency_set_fkey
+           FOREIGN KEY (candidate_set_id)
+           REFERENCES candidate_set (candidate_set_id)
+       )`,
+      `CREATE TABLE candidate_append_idempotency (
+         actor_id TEXT NOT NULL,
+         candidate_set_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         candidate_revision_id TEXT NOT NULL,
+         CONSTRAINT candidate_append_idempotency_pkey
+           PRIMARY KEY (actor_id, candidate_set_id, idempotency_key),
+         CONSTRAINT candidate_append_idempotency_revision_fkey
+           FOREIGN KEY (candidate_set_id, candidate_revision_id)
+           REFERENCES candidate_revision (candidate_set_id, candidate_revision_id)
+       )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

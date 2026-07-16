@@ -13,7 +13,9 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
+    "@societas/agent-contracts": "workspace:*",
     "@societas/board-schema": "workspace:*",
+    "@societas/candidate-store": "workspace:*",
     "@societas/persistence-ports": "workspace:*",
     "pg": "^8.13.1"
   },
