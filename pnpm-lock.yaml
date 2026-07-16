@@ -121,6 +121,15 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/board-read-model:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/operations':
+        specifier: workspace:*
+        version: link:../operations
+
   packages/board-schema: {}
 
   packages/board-service:
