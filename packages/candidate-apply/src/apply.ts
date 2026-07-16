@@ -1,0 +1,183 @@
+import type {
+  CandidateRevision,
+  CandidateSet,
+} from "@societas/agent-contracts";
+import type {
+  BoardCommand,
+  Precondition,
+} from "@societas/board-schema";
+import { reject } from "./errors.js";
+import type {
+  ApplyCandidateSetContext,
+  ApplyCandidateSetInput,
+  ApplyResult,
+  CandidateApplyIdempotencyRecord,
+  ConflictReportLike,
+} from "./types.js";
+import { parseApplyCandidateSetInput } from "./validators.js";
+
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function scope(input: ApplyCandidateSetInput): string {
+  return `${input.actorId}:candidate-apply:${input.candidateSetId}`;
+}
+
+function sortedRevisions(revisions: CandidateRevision[]): CandidateRevision[] {
+  return [...revisions].sort(
+    (left, right) =>
+      left.revisionNumber - right.revisionNumber || left.id.localeCompare(right.id),
+  );
+}
+
+function commandFor(
+  input: ApplyCandidateSetInput,
+  context: ApplyCandidateSetContext,
+  revisions: CandidateRevision[],
+): BoardCommand {
+  const boardPrecondition: Precondition = {
+    entityType: "board",
+    entityId: context.boardId,
+    expectedRevision: input.expectedBaseBoardSequence,
+  };
+  return {
+    commandId: context.commandId,
+    boardId: context.boardId,
+    idempotencyKey: input.idempotencyKey,
+    baseBoardRevision: input.expectedBaseBoardSequence,
+    preconditions: [
+      boardPrecondition,
+      ...revisions.flatMap((revision) => clone(revision.preconditions)),
+    ],
+    operations: revisions.flatMap((revision) => clone(revision.proposedOperations)),
+    clientTimestamp: context.clientTimestamp,
+  };
+}
+
+async function saveResult(
+  input: ApplyCandidateSetInput,
+  context: ApplyCandidateSetContext,
+  result: ApplyResult,
+): Promise<ApplyResult> {
+  const record: CandidateApplyIdempotencyRecord = {
+    scope: scope(input),
+    idempotencyKey: input.idempotencyKey,
+    requestHash: input.requestHash,
+    result: clone(result),
+  };
+  await context.idempotencyStore.save(record);
+  return clone(result);
+}
+
+function conflictResult(report: ConflictReportLike): ApplyResult {
+  return { status: "conflict", report: clone(report) };
+}
+
+function requireReadyCandidate(
+  input: ApplyCandidateSetInput,
+  context: ApplyCandidateSetContext,
+): CandidateSet {
+  const candidateSet = context.candidateStore.getCandidateSet(
+    input.candidateSetId,
+    input.actorId,
+  );
+  if (candidateSet === undefined) {
+    reject("candidate_set_not_found", "candidate set does not exist", {
+      path: "$.candidateSetId",
+      candidateSetId: input.candidateSetId,
+    });
+  }
+  if (candidateSet.state !== "ready") {
+    reject("candidate_set_not_ready", "candidate set must be ready before apply", {
+      path: "$.candidateSetId",
+      candidateSetId: candidateSet.id,
+      state: candidateSet.state,
+    });
+  }
+  if (candidateSet.baseBoardSequence !== input.expectedBaseBoardSequence) {
+    reject("candidate_base_mismatch", "expected base board sequence does not match candidate", {
+      path: "$.expectedBaseBoardSequence",
+      expected: candidateSet.baseBoardSequence,
+      received: input.expectedBaseBoardSequence,
+    });
+  }
+  return candidateSet;
+}
+
+function requireAgentContext(
+  input: ApplyCandidateSetInput,
+  context: ApplyCandidateSetContext,
+): void {
+  if (
+    context.boardContext.actor.actorId !== input.actorId ||
+    context.boardContext.actor.actorType !== "agent"
+  ) {
+    reject("invalid_apply_context", "board apply context must identify the applying agent", {
+      actorId: context.boardContext.actor.actorId,
+      actorType: context.boardContext.actor.actorType,
+      expectedActorId: input.actorId,
+    });
+  }
+}
+
+export async function applyCandidateSet(
+  rawInput: unknown,
+  context: ApplyCandidateSetContext,
+): Promise<ApplyResult> {
+  const input = parseApplyCandidateSetInput(rawInput);
+  const idempotencyScope = scope(input);
+  const replay = await context.idempotencyStore.get(
+    idempotencyScope,
+    input.idempotencyKey,
+  );
+  if (replay !== undefined) {
+    if (replay.requestHash !== input.requestHash) {
+      reject("idempotency_key_reused", "idempotency key was reused with a different request", {
+        path: "$.idempotencyKey",
+        scope: idempotencyScope,
+      });
+    }
+    return clone(replay.result);
+  }
+
+  requireAgentContext(input, context);
+  const candidateSet = requireReadyCandidate(input, context);
+  const revisions = sortedRevisions(
+    context.candidateStore.listCandidateRevisions(candidateSet.id, input.actorId),
+  );
+  const classifierInput = {
+    candidateSet: clone(candidateSet),
+    revisions: clone(revisions),
+    expectedBaseBoardSequence: input.expectedBaseBoardSequence,
+  };
+  const preflight = context.conflictClassifier.classify(classifierInput);
+  if (preflight !== null && preflight.conflicts.length > 0) {
+    return saveResult(input, context, conflictResult(preflight));
+  }
+
+  const boardResult = await context.boardApply.applyCommand(
+    commandFor(input, context, revisions),
+    context.boardContext,
+  );
+  if (boardResult.status === "conflict") {
+    const classified = context.conflictClassifier.classify(classifierInput);
+    if (classified !== null && classified.conflicts.length > 0) {
+      return saveResult(input, context, conflictResult(classified));
+    }
+    reject("unclassified_board_conflict", "board apply returned a conflict without a classifier report", {
+      rejection: boardResult.rejection,
+    });
+  }
+
+  context.candidateStore.transitionCandidateSet({
+    candidateSetId: candidateSet.id,
+    actorId: input.actorId,
+    targetState: "applied",
+  });
+  return saveResult(input, context, {
+    status: "applied",
+    transactionId: boardResult.transaction.transactionId,
+    appliedRevisionIds: revisions.map((revision) => revision.id),
+  });
+}

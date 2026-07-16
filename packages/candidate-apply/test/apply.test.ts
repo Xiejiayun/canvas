@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { CandidateRevisionDraft } from "@societas/candidate-store";
+import { InMemoryCandidateStore } from "@societas/candidate-store";
+import type {
+  BoardCommand,
+  BoardTransaction,
+} from "@societas/board-schema";
+import type {
+  ApplyCommandContext,
+  ApplyCommandResult,
+} from "@societas/board-service";
+import {
+  applyCandidateSet,
+  CandidateApplyRejected,
+  InMemoryCandidateApplyIdempotencyStore,
+  type ApplyCandidateSetContext,
+  type BoardApplyPort,
+  type ConflictClassifier,
+} from "../src/index.js";
+
+const APPLIED_AT = "2026-07-16T14:30:00.000Z";
+
+function revision(id: string): CandidateRevisionDraft {
+  return {
+    id,
+    proposedOperations: [
+      { operationId: `operation-${id}`, schemaVersion: 1, type: "createElement" } as never,
+    ],
+    proposedArtifactRevisions: [],
+    preconditions: [],
+    previewRefs: [],
+    validation: { status: "valid", messages: [] },
+    provenance: {
+      source: "agent-apply",
+      taskId: "task-1",
+      attemptId: "attempt-1",
+      providerId: "provider-1",
+      modelOrAgentId: "model-1",
+    },
+  };
+}
+
+function readyStore(): InMemoryCandidateStore {
+  const store = new InMemoryCandidateStore();
+  store.createCandidateSet({
+    id: "set-1",
+    taskId: "task-1",
+    creatorActorId: "actor-1",
+    baseSnapshotId: "snapshot-7",
+    baseBoardSequence: 7,
+    completeness: "complete",
+    previewModeHint: "overlay",
+    idempotencyKey: "create-set-1",
+    requestHash: "hash-create-set-1",
+  });
+  for (const id of ["revision-1", "revision-2"]) {
+    store.appendCandidateRevision({
+      candidateSetId: "set-1",
+      actorId: "actor-1",
+      idempotencyKey: `append-${id}`,
+      requestHash: `hash-append-${id}`,
+      revision: revision(id),
+    });
+  }
+  store.transitionCandidateSet({
+    candidateSetId: "set-1",
+    actorId: "actor-1",
+    targetState: "ready",
+  });
+  return store;
+}
+
+function acceptedTransaction(command: BoardCommand, context: ApplyCommandContext): BoardTransaction {
+  return {
+    transactionId: context.transactionId,
+    boardId: command.boardId,
+    actor: context.actor,
+    source: "agent-apply",
+    idempotencyKey: command.idempotencyKey,
+    preconditions: command.preconditions,
+    operations: command.operations,
+    beforeBoardRevision: 7,
+    afterBoardRevision: 8,
+    createdArtifactRevisionIds: [],
+    acceptedAt: context.acceptedAt,
+    boardSequence: 8,
+  };
+}
+
+class FakeBoardApply implements BoardApplyPort {
+  calls: Array<{ command: BoardCommand; context: ApplyCommandContext }> = [];
+  result: "accepted" | "conflict" = "accepted";
+
+  async applyCommand(
+    command: BoardCommand,
+    context: ApplyCommandContext,
+  ): Promise<ApplyCommandResult> {
+    this.calls.push({ command: structuredClone(command), context: structuredClone(context) });
+    if (this.result === "conflict") {
+      return {
+        status: "conflict",
+        rejection: { code: "precondition_failed", message: "stale board" },
+      };
+    }
+    return { status: "accepted", transaction: acceptedTransaction(command, context) };
+  }
+}
+
+class FakeClassifier implements ConflictClassifier {
+  calls = 0;
+  report: { conflicts: readonly unknown[] } | null = null;
+
+  classify(): { conflicts: readonly unknown[] } | null {
+    this.calls += 1;
+    return this.report === null ? null : structuredClone(this.report);
+  }
+}
+
+function context(
+  candidateStore = readyStore(),
+  boardApply = new FakeBoardApply(),
+  conflictClassifier = new FakeClassifier(),
+): ApplyCandidateSetContext & {
+  boardApply: FakeBoardApply;
+  conflictClassifier: FakeClassifier;
+} {
+  return {
+    candidateStore,
+    boardApply,
+    conflictClassifier,
+    idempotencyStore: new InMemoryCandidateApplyIdempotencyStore(),
+    boardId: "board-1",
+    commandId: "command-apply-set-1",
+    clientTimestamp: APPLIED_AT,
+    boardContext: {
+      tenantId: "tenant-1",
+      actor: { actorId: "actor-1", actorType: "agent" },
+      transactionId: "transaction-8",
+      acceptedAt: APPLIED_AT,
+      snapshotId: "snapshot-8",
+      outboxEventId: "outbox-8",
+      outboxSequence: 8,
+      correlationId: "correlation-1",
+    },
+  };
+}
+
+function input(): Record<string, unknown> {
+  return {
+    candidateSetId: "set-1",
+    actorId: "actor-1",
+    idempotencyKey: "apply-set-1",
+    requestHash: "hash-apply-set-1",
+    expectedBaseBoardSequence: 7,
+  };
+}
+
+function rejectionCode(action: () => Promise<unknown>): Promise<string | undefined> {
+  return action().then(
+    () => undefined,
+    (error: unknown) => {
+      assert.ok(error instanceof CandidateApplyRejected);
+      return error.rejection.code;
+    },
+  );
+}
+
+test("ready candidate revisions flatten into one atomic board command and transition applied", async () => {
+  const ctx = context();
+  const result = await applyCandidateSet(input(), ctx);
+  assert.deepEqual(result, {
+    status: "applied",
+    transactionId: "transaction-8",
+    appliedRevisionIds: ["revision-1", "revision-2"],
+  });
+  assert.equal(ctx.boardApply.calls.length, 1);
+  assert.deepEqual(
+    ctx.boardApply.calls[0]?.command.operations.map((operation) => operation.operationId),
+    ["operation-revision-1", "operation-revision-2"],
+  );
+  assert.deepEqual(ctx.boardApply.calls[0]?.command.preconditions[0], {
+    entityType: "board",
+    entityId: "board-1",
+    expectedRevision: 7,
+  });
+  assert.equal(
+    ctx.candidateStore.getCandidateSet("set-1", "actor-1")?.state,
+    "applied",
+  );
+});
+
+test("non-ready candidate rejects before classifier or board apply", async () => {
+  const store = new InMemoryCandidateStore();
+  store.createCandidateSet({
+    id: "set-1",
+    taskId: "task-1",
+    creatorActorId: "actor-1",
+    baseSnapshotId: "snapshot-7",
+    baseBoardSequence: 7,
+    completeness: "complete",
+    previewModeHint: "overlay",
+    idempotencyKey: "create-set-1",
+    requestHash: "hash-create-set-1",
+  });
+  const ctx = context(store);
+  assert.equal(await rejectionCode(() => applyCandidateSet(input(), ctx)), "candidate_set_not_ready");
+  assert.equal(ctx.conflictClassifier.calls, 0);
+  assert.equal(ctx.boardApply.calls.length, 0);
+});
+
+test("classifier conflict is returned idempotently without board apply or transition", async () => {
+  const ctx = context();
+  ctx.conflictClassifier.report = {
+    conflicts: [{ kind: "base_sequence_drift", operationId: "operation-revision-1" }],
+  };
+  const first = await applyCandidateSet(input(), ctx);
+  ctx.conflictClassifier.report = null;
+  const replay = await applyCandidateSet(input(), ctx);
+  assert.deepEqual(replay, first);
+  assert.equal(first.status, "conflict");
+  assert.equal(ctx.conflictClassifier.calls, 1);
+  assert.equal(ctx.boardApply.calls.length, 0);
+  assert.equal(ctx.candidateStore.getCandidateSet("set-1", "actor-1")?.state, "ready");
+});
+
+test("successful apply replays after the set becomes terminal without a second board write", async () => {
+  const ctx = context();
+  const first = await applyCandidateSet(input(), ctx);
+  const replay = await applyCandidateSet(input(), ctx);
+  assert.deepEqual(replay, first);
+  assert.equal(ctx.boardApply.calls.length, 1);
+  assert.equal(ctx.conflictClassifier.calls, 1);
+});
+
+test("same idempotency key with a different request hash rejects", async () => {
+  const ctx = context();
+  await applyCandidateSet(input(), ctx);
+  assert.equal(
+    await rejectionCode(() =>
+      applyCandidateSet({ ...input(), requestHash: "different-hash" }, ctx),
+    ),
+    "idempotency_key_reused",
+  );
+  assert.equal(ctx.boardApply.calls.length, 1);
+});
+
+test("board conflict is reclassified and never transitions the candidate", async () => {
+  const ctx = context();
+  ctx.boardApply.result = "conflict";
+  ctx.conflictClassifier.classify = function classify() {
+    this.calls += 1;
+    return this.calls === 1
+      ? null
+      : { conflicts: [{ kind: "element_revision_drift", operationId: "operation-revision-1" }] };
+  };
+  const result = await applyCandidateSet(input(), ctx);
+  assert.equal(result.status, "conflict");
+  assert.equal(ctx.boardApply.calls.length, 1);
+  assert.equal(ctx.candidateStore.getCandidateSet("set-1", "actor-1")?.state, "ready");
+});
+
+test("closed input rejects smuggled server fields and numeric coercion", async () => {
+  const ctx = context();
+  assert.equal(
+    await rejectionCode(() =>
+      applyCandidateSet({ ...input(), transactionId: "attacker-transaction" }, ctx),
+    ),
+    "forbidden_field",
+  );
+  assert.equal(
+    await rejectionCode(() =>
+      applyCandidateSet({ ...input(), actorId: 123 }, ctx),
+    ),
+    "invalid_input",
+  );
+  assert.equal(ctx.boardApply.calls.length, 0);
+});
+
+test("board context must identify the same applying agent", async () => {
+  const ctx = context();
+  ctx.boardContext.actor = { actorId: "actor-1", actorType: "human" };
+  assert.equal(
+    await rejectionCode(() => applyCandidateSet(input(), ctx)),
+    "invalid_apply_context",
+  );
+  assert.equal(ctx.boardApply.calls.length, 0);
+});
