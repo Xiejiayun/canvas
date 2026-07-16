@@ -126,6 +126,15 @@ importers:
         specifier: workspace:*
         version: link:../persistence-ports
 
+  packages/candidate-store:
+    dependencies:
+      '@societas/agent-contracts':
+        specifier: workspace:*
+        version: link:../agent-contracts
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/command-intake:
     dependencies:
       '@societas/board-schema':
