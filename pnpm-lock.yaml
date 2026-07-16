@@ -195,6 +195,31 @@ importers:
         specifier: workspace:*
         version: link:../candidate-store
 
+  packages/candidate-apply-transport:
+    dependencies:
+      '@societas/candidate-apply':
+        specifier: workspace:*
+        version: link:../candidate-apply
+      '@societas/candidate-apply-vertical':
+        specifier: workspace:*
+        version: link:../candidate-apply-vertical
+      '@societas/candidate-conflict':
+        specifier: workspace:*
+        version: link:../candidate-conflict
+    devDependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/board-service':
+        specifier: workspace:*
+        version: link:../board-service
+      '@societas/candidate-store':
+        specifier: workspace:*
+        version: link:../candidate-store
+      '@societas/persistence-ports':
+        specifier: workspace:*
+        version: link:../persistence-ports
+
   packages/candidate-apply-vertical:
     dependencies:
       '@societas/agent-contracts':
