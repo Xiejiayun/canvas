@@ -135,6 +135,15 @@ importers:
         specifier: workspace:*
         version: link:../persistence-ports
 
+  packages/candidate-rebase-preview:
+    dependencies:
+      '@societas/agent-contracts':
+        specifier: workspace:*
+        version: link:../agent-contracts
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/candidate-store:
     dependencies:
       '@societas/agent-contracts':
