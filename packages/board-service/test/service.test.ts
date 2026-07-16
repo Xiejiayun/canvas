@@ -168,6 +168,26 @@ test("accepted command atomically writes snapshot, transaction, idempotency and 
   );
 });
 
+test("injected transaction source is honored for agent-apply actors", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+
+  const result = await service.applyCommand(command(), {
+    ...context(),
+    actor: { actorId: "agent-1", actorType: "agent" },
+    source: "agent-apply",
+  });
+
+  assert.equal(result.status, "accepted");
+  if (result.status !== "accepted") return;
+  assert.equal(result.transaction.source, "agent-apply");
+  assert.deepEqual(result.transaction.actor, {
+    actorId: "agent-1",
+    actorType: "agent",
+  });
+});
+
 test("same semantic request with different object key order deduplicates", async () => {
   const port = new InMemoryPersistenceAdapter();
   const service = new BoardService(port);

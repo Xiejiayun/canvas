@@ -176,6 +176,7 @@ test("ready candidate revisions flatten into one atomic board command and transi
     appliedRevisionIds: ["revision-1", "revision-2"],
   });
   assert.equal(ctx.boardApply.calls.length, 1);
+  assert.equal(ctx.boardApply.calls[0]?.context.source, "agent-apply");
   assert.deepEqual(
     ctx.boardApply.calls[0]?.command.operations.map((operation) => operation.operationId),
     ["operation-revision-1", "operation-revision-2"],

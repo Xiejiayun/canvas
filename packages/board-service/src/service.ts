@@ -5,6 +5,7 @@ import type {
   BoardTransaction,
   ID,
   ISODateTime,
+  TransactionSource,
 } from "@societas/board-schema";
 import {
   CommandRejected,
@@ -47,6 +48,7 @@ export interface ApplyCommandContext {
   outboxSequence: number;
   correlationId: ID;
   causationId?: ID;
+  source?: TransactionSource;
 }
 
 export type BoardCommandConflict = Rejection | BoardServiceRejection;
@@ -220,7 +222,7 @@ export class BoardService {
       transactionId: context.transactionId,
       boardId: command.boardId,
       actor: { ...context.actor },
-      source: "human",
+      source: context.source ?? "human",
       idempotencyKey: command.idempotencyKey,
       preconditions: clone(command.preconditions),
       operations: clone(command.operations),

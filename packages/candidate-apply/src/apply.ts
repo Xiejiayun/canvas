@@ -158,7 +158,7 @@ export async function applyCandidateSet(
 
   const boardResult = await context.boardApply.applyCommand(
     commandFor(input, context, revisions),
-    context.boardContext,
+    { ...context.boardContext, source: "agent-apply" },
   );
   if (boardResult.status === "conflict") {
     const classified = context.conflictClassifier.classify(classifierInput);
