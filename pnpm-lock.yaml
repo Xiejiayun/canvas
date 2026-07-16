@@ -126,6 +126,18 @@ importers:
         specifier: workspace:*
         version: link:../persistence-ports
 
+  packages/command-intake:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/board-service':
+        specifier: workspace:*
+        version: link:../board-service
+      '@societas/operations':
+        specifier: workspace:*
+        version: link:../operations
+
   packages/operations:
     dependencies:
       '@societas/board-schema':
