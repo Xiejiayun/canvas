@@ -258,6 +258,12 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/redo-service:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/undo-service:
     dependencies:
       '@societas/board-schema':
