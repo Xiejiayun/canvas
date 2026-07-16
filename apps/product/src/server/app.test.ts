@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createProductServer } from "./app";
+import {
+  createProductServer,
+  type ApiHandler,
+  type ProductApiHandlers,
+} from "./app";
 
 const servers: Awaited<ReturnType<typeof createProductServer>>[] = [];
 
@@ -8,9 +12,263 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map(async (server) => server.close()));
 });
 
+function createHandlers(overrides: Partial<ProductApiHandlers> = {}): ProductApiHandlers {
+  const defaultHandler: ApiHandler = vi.fn(async () => ({
+    statusCode: 200,
+    body: { status: "ok" },
+  }));
+
+  return {
+    boardCommand: defaultHandler,
+    candidateApply: defaultHandler,
+    undoRedo: defaultHandler,
+    presence: defaultHandler,
+    ...overrides,
+  };
+}
+
+const routeCases = [
+  {
+    name: "board command",
+    handler: "boardCommand",
+    method: "POST",
+    url: "/api/boards/board-1/commands",
+    body: { operation: "create" },
+  },
+  {
+    name: "candidate apply",
+    handler: "candidateApply",
+    method: "POST",
+    url: "/api/boards/board-1/candidate-sets/candidate-1/apply",
+    body: { expectedBoardRevision: 3 },
+  },
+  {
+    name: "undo",
+    handler: "undoRedo",
+    method: "POST",
+    url: "/api/boards/board-1/undo",
+    body: { expectedBoardRevision: 3 },
+  },
+  {
+    name: "redo",
+    handler: "undoRedo",
+    method: "POST",
+    url: "/api/boards/board-1/redo",
+    body: { expectedBoardRevision: 4 },
+  },
+  {
+    name: "presence jobs",
+    handler: "presence",
+    method: "GET",
+    url: "/api/boards/board-1/presence/jobs",
+  },
+  {
+    name: "presence job",
+    handler: "presence",
+    method: "GET",
+    url: "/api/boards/board-1/presence/jobs/job-1",
+  },
+  {
+    name: "presence member",
+    handler: "presence",
+    method: "GET",
+    url: "/api/boards/board-1/presence/members/member-1",
+  },
+] as const;
+
 describe("product server", () => {
   it("reports healthy status", async () => {
     const server = await createProductServer({ serveStatic: false });
+    servers.push(server);
+
+    const response = await server.inject({ method: "GET", url: "/health" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status: "ok" });
+  });
+
+  for (const routeCase of routeCases) {
+    it(`forwards the exact ${routeCase.name} envelope once`, async () => {
+      const selectedHandler = vi.fn(async () => ({
+        statusCode: 200,
+        body: { route: routeCase.name },
+      }));
+      const handlers = createHandlers({ [routeCase.handler]: selectedHandler });
+      const server = await createProductServer({ apiHandlers: handlers, serveStatic: false });
+      servers.push(server);
+
+      const response = await server.inject({
+        method: routeCase.method,
+        url: routeCase.url,
+        ...(routeCase.method === "POST" ? { payload: routeCase.body } : {}),
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ route: routeCase.name });
+      expect(selectedHandler).toHaveBeenCalledTimes(1);
+      expect(selectedHandler).toHaveBeenCalledWith(
+        routeCase.method === "POST"
+          ? { method: routeCase.method, path: routeCase.url, body: routeCase.body }
+          : { method: routeCase.method, path: routeCase.url },
+      );
+    });
+
+    it(`passes through ${routeCase.name} 4xx responses`, async () => {
+      const selectedHandler = vi.fn(async () => ({
+        statusCode: 409,
+        body: { error: "route_conflict", route: routeCase.name },
+      }));
+      const handlers = createHandlers({ [routeCase.handler]: selectedHandler });
+      const server = await createProductServer({ apiHandlers: handlers, serveStatic: false });
+      servers.push(server);
+
+      const response = await server.inject({
+        method: routeCase.method,
+        url: routeCase.url,
+        ...(routeCase.method === "POST" ? { payload: routeCase.body } : {}),
+      });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toEqual({ error: "route_conflict", route: routeCase.name });
+      expect(selectedHandler).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it("preserves the encoded raw URL without rebuilding it", async () => {
+    const boardCommand = vi.fn(async () => ({ statusCode: 200, body: { accepted: true } }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ boardCommand }),
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    const encodedUrl = "/api/boards/board%20one/commands";
+    const response = await server.inject({
+      method: "POST",
+      url: encodedUrl,
+      payload: { operation: "create" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(boardCommand).toHaveBeenCalledWith({
+      method: "POST",
+      path: encodedUrl,
+      body: { operation: "create" },
+    });
+  });
+
+  it("preserves a query string for transport rejection", async () => {
+    const presence = vi.fn(async (raw: unknown) => ({
+      statusCode: 400,
+      body: { error: "invalid_transport", raw },
+    }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ presence }),
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/boards/board-1/presence/jobs?status=running",
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(presence).toHaveBeenCalledWith({
+      method: "GET",
+      path: "/api/boards/board-1/presence/jobs?status=running",
+    });
+  });
+
+  it("lets unknown handler errors follow Fastify's 500 flow", async () => {
+    const boardCommand = vi.fn(async () => {
+      throw new Error("handler failed");
+    });
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ boardCommand }),
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    const response = await server.inject({
+      method: "POST",
+      url: "/api/boards/board-1/commands",
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toMatchObject({
+      error: "Internal Server Error",
+      message: "handler failed",
+      statusCode: 500,
+    });
+    expect(boardCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves API routes unregistered when handlers are omitted", async () => {
+    const server = await createProductServer({ serveStatic: false });
+    servers.push(server);
+
+    const response = await server.inject({
+      method: "POST",
+      url: "/api/boards/board-1/commands",
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: "not_found" });
+  });
+
+  it.each([
+    ["missing key", { boardCommand: vi.fn(), candidateApply: vi.fn(), undoRedo: vi.fn() }],
+    [
+      "extra key",
+      {
+        boardCommand: vi.fn(),
+        candidateApply: vi.fn(),
+        undoRedo: vi.fn(),
+        presence: vi.fn(),
+        extra: vi.fn(),
+      },
+    ],
+    [
+      "non-function key",
+      {
+        boardCommand: vi.fn(),
+        candidateApply: vi.fn(),
+        undoRedo: vi.fn(),
+        presence: "not-a-function",
+      },
+    ],
+  ])("fails fast for an invalid handler set: %s", async (_name, apiHandlers) => {
+    await expect(
+      createProductServer({
+        apiHandlers: apiHandlers as unknown as ProductApiHandlers,
+        serveStatic: false,
+      }),
+    ).rejects.toThrow(TypeError);
+  });
+
+  it.each([true, false])(
+    "returns a closed API 404 with static serving set to %s",
+    async (serveStatic) => {
+      const server = await createProductServer({
+        apiHandlers: createHandlers(),
+        serveStatic,
+      });
+      servers.push(server);
+
+      const response = await server.inject({ method: "GET", url: "/api/unknown" });
+
+      expect(response.statusCode).toBe(404);
+      expect(response.headers["content-type"]).toContain("application/json");
+      expect(response.json()).toEqual({ error: "not_found" });
+      expect(response.body).not.toContain("<html");
+    },
+  );
+
+  it("keeps health available when static serving is enabled", async () => {
+    const server = await createProductServer({ serveStatic: true });
     servers.push(server);
 
     const response = await server.inject({ method: "GET", url: "/health" });
