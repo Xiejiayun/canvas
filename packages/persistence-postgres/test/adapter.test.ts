@@ -177,6 +177,10 @@ function empty(): SqlResult {
   return { rows: [], rowCount: 0 };
 }
 
+function jsonbRoundTrip(value: unknown): unknown {
+  return JSON.parse(JSON.stringify(value));
+}
+
 function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
@@ -230,7 +234,7 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
         (r.board_id === board_id && r.board_sequence === board_sequence),
     );
     if (conflict) return empty();
-    db.snapshots.push({ snapshot_id, board_id, board_sequence, document, content_hash, created_at });
+    db.snapshots.push({ snapshot_id, board_id, board_sequence, document: jsonbRoundTrip(document), content_hash, created_at });
     return { rows: [{ snapshot_id }], rowCount: 1 };
   }
 
@@ -266,7 +270,7 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
         (r.board_id === board_id && r.board_sequence === board_sequence),
     );
     if (conflict) return empty();
-    db.transactions.push({ transaction_id, board_id, board_sequence, payload });
+    db.transactions.push({ transaction_id, board_id, board_sequence, payload: jsonbRoundTrip(payload) });
     return { rows: [{ transaction_id }], rowCount: 1 };
   }
 
@@ -295,7 +299,7 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
     if (conflict) return empty();
     db.idempotency.push({
       tenant_id, actor_id, operation, board_scope, idempotency_key,
-      board_id, request_hash, result, created_at,
+      board_id, request_hash, result: jsonbRoundTrip(result), created_at,
     });
     return { rows: [{ idempotency_key }], rowCount: 1 };
   }
@@ -329,7 +333,7 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
     if (conflict) return empty();
     db.outbox.push({
       event_id, sequence, event_type, tenant_id, project_id, board_id, actor_id,
-      correlation_id, causation_id, payload, created_at, published_at,
+      correlation_id, causation_id, payload: jsonbRoundTrip(payload), created_at, published_at,
     });
     return { rows: [{ event_id }], rowCount: 1 };
   }
@@ -421,6 +425,55 @@ test("same atomic bundle is idempotent without duplicate records", async () => {
   await adapter.commitBoardTransaction(input);
   assert.equal((await adapter.listBoardTransactions("board-1")).length, 1);
   assert.equal((await adapter.listPendingOutboxEvents()).length, 1);
+});
+
+test("offset-equivalent timestamps replay as the same commit without conflict", async () => {
+  const { adapter } = makeAdapter();
+  await adapter.saveBoardSnapshot(snapshot(0));
+  await adapter.commitBoardTransaction(bundle(1));
+
+  const offsetInstant = "2026-07-16T02:00:00.000+02:00";
+  const replay = bundle(1);
+  replay.transaction.acceptedAt = offsetInstant;
+  replay.snapshot.createdAt = offsetInstant;
+  replay.snapshot.document.createdAt = offsetInstant;
+  replay.snapshot.document.updatedAt = offsetInstant;
+  replay.idempotencyRecord.createdAt = offsetInstant;
+  replay.outboxEvent.createdAt = offsetInstant;
+
+  await adapter.commitBoardTransaction(replay);
+  assert.equal((await adapter.listBoardTransactions("board-1")).length, 1);
+  assert.equal((await adapter.listPendingOutboxEvents()).length, 1);
+  assert.equal(
+    (await adapter.getBoardTransaction("transaction-board-1-1"))?.acceptedAt,
+    ACCEPTED_AT,
+  );
+  const stored = await adapter.getLatestBoardSnapshot("board-1");
+  assert.equal(stored?.createdAt, ACCEPTED_AT);
+  assert.equal(stored?.document.createdAt, ACCEPTED_AT);
+  assert.equal(stored?.document.updatedAt, ACCEPTED_AT);
+});
+
+test("a genuinely different acceptedAt instant still conflicts on replay", async () => {
+  const { adapter } = makeAdapter();
+  await adapter.saveBoardSnapshot(snapshot(0));
+  await adapter.commitBoardTransaction(bundle(1));
+
+  const divergent = bundle(1);
+  divergent.transaction.acceptedAt = "2026-07-16T01:00:00.000Z";
+  await expectRejected(adapter.commitBoardTransaction(divergent), "conflicting_record");
+  assert.equal((await adapter.listBoardTransactions("board-1")).length, 1);
+});
+
+test("a genuinely different document updatedAt instant still conflicts on replay", async () => {
+  const { adapter } = makeAdapter();
+  await adapter.saveBoardSnapshot(snapshot(0));
+  await adapter.commitBoardTransaction(bundle(1));
+
+  const divergent = bundle(1);
+  divergent.snapshot.document.updatedAt = "2026-07-16T01:00:00.000Z";
+  await expectRejected(adapter.commitBoardTransaction(divergent), "conflicting_record");
+  assert.equal((await adapter.listBoardTransactions("board-1")).length, 1);
 });
 
 test("conflicting idempotency reuse rejects and rolls back the whole bundle", async () => {

@@ -207,10 +207,34 @@ export function boardScopeOf(scope: IdempotencyScope): string {
   return scope.boardId ?? EMPTY_BOARD_SCOPE;
 }
 
+function canonicalizeDocumentTimestamps(document: BoardDocument): BoardDocument {
+  return {
+    ...document,
+    createdAt: normalizeInputTimestamp(document.createdAt, "snapshot.document.createdAt"),
+    updatedAt: normalizeInputTimestamp(document.updatedAt, "snapshot.document.updatedAt"),
+  };
+}
+
+function canonicalizeStoredDocumentTimestamps(document: BoardDocument): BoardDocument {
+  return {
+    ...document,
+    createdAt: toCanonicalUtc(document.createdAt, "snapshot.document.createdAt"),
+    updatedAt: toCanonicalUtc(document.updatedAt, "snapshot.document.updatedAt"),
+  };
+}
+
 export function canonicalizeSnapshotInput(snapshot: BoardSnapshotRecord): BoardSnapshotRecord {
   return {
     ...snapshot,
+    document: canonicalizeDocumentTimestamps(snapshot.document),
     createdAt: normalizeInputTimestamp(snapshot.createdAt, "snapshot.createdAt"),
+  };
+}
+
+export function canonicalizeTransactionInput(transaction: BoardTransaction): BoardTransaction {
+  return {
+    ...transaction,
+    acceptedAt: normalizeInputTimestamp(transaction.acceptedAt, "transaction.acceptedAt"),
   };
 }
 
@@ -250,7 +274,10 @@ export function snapshotToRow(snapshot: BoardSnapshotRecord): {
     snapshotId: snapshot.snapshotId,
     boardId: snapshot.boardId,
     boardSequence: snapshot.boardSequence,
-    document: assertJsonCompatible(snapshot.document, "snapshot.document"),
+    document: assertJsonCompatible(
+      canonicalizeDocumentTimestamps(snapshot.document),
+      "snapshot.document",
+    ),
     contentHash: snapshot.contentHash,
     createdAt: normalizeInputTimestamp(snapshot.createdAt, "snapshot.createdAt"),
   };
@@ -278,7 +305,7 @@ export function rowToSnapshot(row: {
     snapshotId: requireStringColumn(row.snapshot_id, "snapshot.snapshotId"),
     boardId,
     boardSequence,
-    document: doc,
+    document: canonicalizeStoredDocumentTimestamps(doc),
     contentHash: requireStringColumn(row.content_hash, "snapshot.contentHash"),
     createdAt: toCanonicalUtc(row.created_at, "snapshot.createdAt"),
     verified: true,
@@ -306,7 +333,10 @@ export function rowToTransaction(row: {
   ) {
     codecFail("transaction.payload", "does not match stored columns");
   }
-  return transaction;
+  return {
+    ...transaction,
+    acceptedAt: toCanonicalUtc(transaction.acceptedAt, "transaction.acceptedAt"),
+  };
 }
 
 export function idempotencyToRow(record: IdempotencyRecord): {

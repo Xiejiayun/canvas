@@ -15,6 +15,7 @@ import {
   canonicalizeIdempotencyInput,
   canonicalizeOutboxInput,
   canonicalizeSnapshotInput,
+  canonicalizeTransactionInput,
   idempotencyToRow,
   int8ToSafeNumber,
   normalizeInputTimestamp,
@@ -465,6 +466,7 @@ export class PostgresPersistenceAdapter implements PersistencePort {
 
     await this.#client.transaction(async (tx) => {
       const canonicalSnapshot = canonicalizeSnapshotInput(snapshot);
+      const canonicalTransaction = canonicalizeTransactionInput(transaction);
       const canonicalIdempotency = canonicalizeIdempotencyInput(idempotencyRecord);
       const canonicalOutbox = canonicalizeOutboxInput(outboxEvent);
 
@@ -499,7 +501,7 @@ export class PostgresPersistenceAdapter implements PersistencePort {
           existingIdempotency !== undefined &&
           existingOutbox !== undefined &&
           deepEqual(existingSnapshot, canonicalSnapshot) &&
-          deepEqual(existingTransaction, transaction) &&
+          deepEqual(existingTransaction, canonicalTransaction) &&
           deepEqual(existingIdempotency, canonicalIdempotency) &&
           deepEqual(existingOutbox, canonicalOutbox)
         ) {
@@ -544,7 +546,7 @@ export class PostgresPersistenceAdapter implements PersistencePort {
       }
 
       await this.#insertSnapshot(tx, snapshot);
-      await this.#insertTransaction(tx, transaction);
+      await this.#insertTransaction(tx, canonicalTransaction);
       await this.#insertIdempotency(tx, idempotencyRecord);
       await this.#insertOutbox(tx, outboxEvent);
 
