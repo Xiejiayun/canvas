@@ -70,9 +70,27 @@ importers:
         specifier: 19.2.7
         version: 19.2.7(react@19.2.7)
 
+  packages/agent-contracts:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
+  packages/artifacts:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/board-schema: {}
 
   packages/operations:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
+  packages/project-context:
     dependencies:
       '@societas/board-schema':
         specifier: workspace:*
