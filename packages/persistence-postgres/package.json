@@ -10,7 +10,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test \"test/**/*.test.ts\""
+    "test": "tsx --test \"test/**/*.test.ts\"",
+    "test:postgres": "tsx --test --test-concurrency=1 \"test-postgres/postgres.contract.test.ts\""
   },
   "dependencies": {
     "@societas/agent-contracts": "workspace:*",
@@ -20,6 +21,7 @@
     "pg": "^8.13.1"
   },
   "devDependencies": {
+    "@testcontainers/postgresql": "12.0.4",
     "@types/pg": "^8.11.10"
   }
 }

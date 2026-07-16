@@ -1,0 +1,657 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+
+import type { CandidateSet } from "@societas/agent-contracts";
+import { CandidateStoreRejected } from "@societas/candidate-store";
+import { Pool } from "pg";
+import { PersistenceRejected } from "@societas/persistence-ports";
+
+import {
+  createPgSqlClient,
+  migratePostgresPersistence,
+  PostgresCandidateStore,
+  PostgresCodecError,
+  PostgresMigrationError,
+  PostgresPersistenceAdapter,
+} from "../src/index.js";
+import {
+  appendCandidateInput,
+  boardBundle,
+  boardSnapshot,
+  createCandidateInput,
+  idempotencyRecord,
+  OFFSET_TIMESTAMP,
+  outboxEvent,
+  UTC_TIMESTAMP,
+} from "./fixtures.js";
+import {
+  Barrier,
+  PostgresContractHarness,
+  sqlState,
+  waitForCondition,
+  type TestDatabase,
+} from "./harness.js";
+
+const harness = new PostgresContractHarness();
+const CONCURRENT_ITERATIONS = 10;
+const MIGRATION_LOCK_KEY = 4_812_665_001;
+
+before(async () => {
+  await harness.start();
+});
+
+after(async () => {
+  await harness.stop();
+});
+
+function countValue(row: Record<string, unknown> | undefined): number {
+  assert.ok(row !== undefined);
+  const value = row["count"];
+  if (typeof value !== "number") {
+    throw new TypeError("Expected PostgreSQL count to decode as a number");
+  }
+  return value;
+}
+
+async function tableCount(database: TestDatabase, table: string, where = ""): Promise<number> {
+  assert.match(table, /^[a-z_]+$/);
+  const result = await database.pool.query(
+    `SELECT COUNT(*)::int AS count FROM ${table}${where.length === 0 ? "" : ` WHERE ${where}`}`,
+  );
+  return countValue(result.rows[0] as Record<string, unknown> | undefined);
+}
+
+async function expectCandidateCode(
+  action: Promise<unknown>,
+  code: CandidateStoreRejected["rejection"]["code"],
+): Promise<void> {
+  await assert.rejects(action, (error: unknown) => {
+    assert.ok(error instanceof CandidateStoreRejected);
+    assert.equal(error.rejection.code, code);
+    return true;
+  });
+}
+
+async function expectPersistenceCode(
+  action: Promise<unknown>,
+  code: PersistenceRejected["rejection"]["code"],
+): Promise<void> {
+  await assert.rejects(action, (error: unknown) => {
+    assert.ok(error instanceof PersistenceRejected);
+    assert.equal(error.rejection.code, code);
+    return true;
+  });
+}
+
+function fulfilled<T>(results: PromiseSettledResult<T>[]): PromiseFulfilledResult<T>[] {
+  return results.filter((result): result is PromiseFulfilledResult<T> => result.status === "fulfilled");
+}
+
+function rejected<T>(results: PromiseSettledResult<T>[]): PromiseRejectedResult[] {
+  return results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+}
+
+async function migrationLedger(database: TestDatabase): Promise<
+  Array<{ version: number; name: string; checksum: string; appliedAt: string }>
+> {
+  const result = await database.pool.query(
+    `SELECT version, name, checksum, applied_at
+     FROM schema_migrations
+     ORDER BY version ASC`,
+  );
+  return result.rows.map((row) => ({
+    version: Number(row["version"]),
+    name: String(row["name"]),
+    checksum: String(row["checksum"]),
+    appliedAt: (row["applied_at"] as Date).toISOString(),
+  }));
+}
+
+test("[01] fresh migration installs v1 and v2 with required relations", async () => {
+  await harness.withDatabase(async (database) => {
+    await migratePostgresPersistence(database.client);
+    assert.deepEqual(
+      (await migrationLedger(database)).map(({ version, name }) => ({ version, name })),
+      [
+        { version: 1, name: "initial_board_persistence" },
+        { version: 2, name: "candidate_persistence" },
+      ],
+    );
+    const requiredRelations = [
+      "board_head",
+      "board_snapshot",
+      "board_transaction",
+      "candidate_append_idempotency",
+      "candidate_create_idempotency",
+      "candidate_revision",
+      "candidate_set",
+      "idempotency_record",
+      "outbox_event",
+    ];
+    const relations = await database.pool.query(
+      `SELECT relname
+       FROM pg_class
+       WHERE relkind = 'r'
+         AND relname = ANY($1::text[])
+       ORDER BY relname ASC`,
+      [requiredRelations],
+    );
+    assert.deepEqual(relations.rows.map((row) => row["relname"]), [...requiredRelations].sort());
+    const lineageConstraint = await database.pool.query(
+      `SELECT conname
+       FROM pg_constraint
+       WHERE conrelid = 'candidate_revision'::regclass
+         AND contype = 'f'
+         AND conname = 'candidate_revision_parent_fkey'`,
+    );
+    assert.deepEqual(lineageConstraint.rows, [{ conname: "candidate_revision_parent_fkey" }]);
+  }, { migrate: false });
+});
+
+test("[02] repeated migration is an exact no-op", async () => {
+  await harness.withDatabase(async (database) => {
+    await migratePostgresPersistence(database.client);
+    const beforeLedger = await migrationLedger(database);
+    await migratePostgresPersistence(database.client);
+    assert.deepEqual(await migrationLedger(database), beforeLedger);
+  }, { migrate: false });
+});
+
+test("[03] v1 to v2 upgrade preserves v1 checksum and applied_at", async () => {
+  await harness.withDatabase(async (database) => {
+    await migratePostgresPersistence(database.client);
+    const v1Before = (await migrationLedger(database)).find((row) => row.version === 1);
+    assert.ok(v1Before !== undefined);
+    await database.client.transaction(async (tx) => {
+      await tx.query("DROP TABLE candidate_append_idempotency");
+      await tx.query("DROP TABLE candidate_create_idempotency");
+      await tx.query("DROP TABLE candidate_revision");
+      await tx.query("DROP TABLE candidate_set");
+      await tx.query("DELETE FROM schema_migrations WHERE version = 2");
+    });
+
+    await migratePostgresPersistence(database.client);
+    const ledger = await migrationLedger(database);
+    const v1After = ledger.find((row) => row.version === 1);
+    assert.deepEqual(v1After, v1Before);
+    assert.equal(ledger.find((row) => row.version === 2)?.name, "candidate_persistence");
+    const relation = await database.pool.query("SELECT to_regclass('candidate_revision') AS name");
+    assert.equal(relation.rows[0]?.["name"], "candidate_revision");
+  }, { migrate: false });
+});
+
+test("[04] concurrent migrations serialize through the advisory lock", async () => {
+  for (let iteration = 0; iteration < CONCURRENT_ITERATIONS; iteration += 1) {
+    await harness.withDatabase(async (database) => {
+      const holder = await database.pool.connect();
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock($1::bigint)", [MIGRATION_LOCK_KEY]);
+      const barrier = new Barrier(2);
+      const migrate = async (): Promise<void> => {
+        await barrier.wait();
+        await migratePostgresPersistence(database.client);
+      };
+      const first = migrate();
+      const second = migrate();
+      let conditionError: unknown;
+      try {
+        await waitForCondition(
+          async () => {
+            const waiting = await database.pool.query(
+              `SELECT COUNT(*)::int AS count
+               FROM pg_locks
+               WHERE locktype = 'advisory' AND NOT granted`,
+            );
+            return countValue(waiting.rows[0] as Record<string, unknown> | undefined) >= 2;
+          },
+          async () => JSON.stringify((await database.pool.query(
+            `SELECT locktype, mode, granted, pid
+             FROM pg_locks
+             WHERE locktype = 'advisory'
+             ORDER BY pid ASC`,
+          )).rows),
+        );
+      } catch (error) {
+        conditionError = error;
+      } finally {
+        await holder.query("COMMIT");
+        holder.release();
+      }
+      await Promise.all([first, second]);
+      if (conditionError !== undefined) throw conditionError;
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2]);
+    }, { migrate: false });
+  }
+});
+
+test("[05] checksum drift on v2 raises PostgresMigrationError", async () => {
+  await harness.withDatabase(async (database) => {
+    await migratePostgresPersistence(database.client);
+    await database.pool.query(
+      "UPDATE schema_migrations SET checksum = $2 WHERE version = $1",
+      [2, "drifted-checksum"],
+    );
+    await assert.rejects(migratePostgresPersistence(database.client), (error: unknown) => {
+      assert.ok(error instanceof PostgresMigrationError);
+      assert.equal(error.version, 2);
+      assert.equal(error.migrationName, "candidate_persistence");
+      return true;
+    });
+  }, { migrate: false });
+});
+
+test("[06] JSONB round-trips nested values through the real driver", async () => {
+  await harness.withDatabase(async ({ boardAdapter }) => {
+    const nested = {
+      array: [1, true, null, { deep: "value" }],
+      object: { alpha: "beta", count: 2 },
+    };
+    const idempotency = idempotencyRecord(1, "board-json", "json", UTC_TIMESTAMP, nested);
+    const event = outboxEvent(1, "board-json", "json", UTC_TIMESTAMP, nested);
+    await boardAdapter.saveIdempotencyRecord(idempotency);
+    await boardAdapter.appendOutboxEvent(event);
+    assert.deepEqual(
+      (await boardAdapter.getIdempotencyRecord(idempotency.scope, idempotency.idempotencyKey))?.result,
+      nested,
+    );
+    assert.deepEqual((await boardAdapter.listPendingOutboxEvents())[0]?.payload, nested);
+  });
+});
+
+test("[07] TIMESTAMPTZ values normalize offset-equivalent timestamps", async () => {
+  await harness.withDatabase(async ({ boardAdapter, pool }) => {
+    const snapshot = boardSnapshot(1, "board-time", "time", OFFSET_TIMESTAMP);
+    const idempotency = idempotencyRecord(1, "board-time", "time", OFFSET_TIMESTAMP);
+    const event = outboxEvent(1, "board-time", "time", OFFSET_TIMESTAMP);
+    await boardAdapter.saveBoardSnapshot(snapshot);
+    await boardAdapter.saveIdempotencyRecord(idempotency);
+    await boardAdapter.appendOutboxEvent(event);
+    await boardAdapter.markOutboxEventPublished(event.eventId, OFFSET_TIMESTAMP);
+
+    assert.equal((await boardAdapter.getBoardSnapshot(snapshot.snapshotId))?.createdAt, UTC_TIMESTAMP);
+    assert.equal(
+      (await boardAdapter.getIdempotencyRecord(idempotency.scope, idempotency.idempotencyKey))?.createdAt,
+      UTC_TIMESTAMP,
+    );
+    const stored = await pool.query(
+      "SELECT created_at, published_at FROM outbox_event WHERE event_id = $1",
+      [event.eventId],
+    );
+    assert.equal((stored.rows[0]?.["created_at"] as Date).toISOString(), UTC_TIMESTAMP);
+    assert.equal((stored.rows[0]?.["published_at"] as Date).toISOString(), UTC_TIMESTAMP);
+  });
+});
+
+test("[08] BIGINT safe boundary round-trips and unsafe values fail closed", async () => {
+  await harness.withDatabase(async ({ boardAdapter, candidateStore, pool }) => {
+    const safe = Number.MAX_SAFE_INTEGER;
+    const snapshot = boardSnapshot(safe, "board-bigint", "safe");
+    await boardAdapter.saveBoardSnapshot(snapshot);
+    assert.equal((await boardAdapter.getBoardSnapshot(snapshot.snapshotId))?.boardSequence, safe);
+
+    await candidateStore.createCandidateSet(
+      createCandidateInput("set-bigint", "actor-1", "create-bigint", "hash-bigint", safe),
+    );
+    assert.equal((await candidateStore.getCandidateSet("set-bigint", "actor-1"))?.baseBoardSequence, safe);
+    await pool.query(
+      "UPDATE candidate_set SET base_board_sequence = $2::bigint WHERE candidate_set_id = $1",
+      ["set-bigint", "9007199254740992"],
+    );
+    await assert.rejects(candidateStore.getCandidateSet("set-bigint", "actor-1"), PostgresCodecError);
+  });
+});
+
+test("[09] same-revision board commits CAS to exactly one winner", async () => {
+  await harness.withDatabase(async ({ boardAdapter, pool }) => {
+    for (let iteration = 0; iteration < CONCURRENT_ITERATIONS; iteration += 1) {
+      const boardId = `board_cas_${iteration}`;
+      const barrier = new Barrier(2);
+      const run = async (suffix: string): Promise<void> => {
+        await barrier.wait();
+        await boardAdapter.commitBoardTransaction(
+          boardBundle(1, boardId, suffix, UTC_TIMESTAMP, iteration + 1),
+        );
+      };
+      const results = await Promise.allSettled([run("a"), run("b")]);
+      assert.equal(fulfilled(results).length, 1);
+      assert.equal(rejected(results).length, 1);
+      const failure = rejected(results)[0]?.reason;
+      assert.ok(failure instanceof PersistenceRejected);
+      assert.equal(failure.rejection.code, "conflicting_record");
+      const counts = await pool.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM board_snapshot WHERE board_id = $1) AS snapshots,
+           (SELECT COUNT(*)::int FROM board_transaction WHERE board_id = $1) AS transactions,
+           (SELECT COUNT(*)::int FROM idempotency_record WHERE board_id = $1) AS idempotency,
+           (SELECT COUNT(*)::int FROM outbox_event WHERE board_id = $1) AS outbox,
+           (SELECT current_sequence::int FROM board_head WHERE board_id = $1) AS head`,
+        [boardId],
+      );
+      assert.deepEqual(counts.rows[0], {
+        snapshots: 1,
+        transactions: 1,
+        idempotency: 1,
+        outbox: 1,
+        head: 1,
+      });
+    }
+  });
+});
+
+test("[10] board snapshot unique conflicts map to canonical rejection", async () => {
+  await harness.withDatabase(async ({ boardAdapter }) => {
+    const first = boardSnapshot(1, "board-unique", "first");
+    await boardAdapter.saveBoardSnapshot(first);
+    await expectPersistenceCode(
+      boardAdapter.saveBoardSnapshot({ ...first, contentHash: "different" }),
+      "conflicting_record",
+    );
+    await expectPersistenceCode(
+      boardAdapter.saveBoardSnapshot(boardSnapshot(1, "board-unique", "second")),
+      "conflicting_record",
+    );
+  });
+});
+
+test("[11] late board commit failure rolls back every earlier write", async () => {
+  await harness.withDatabase(async ({ boardAdapter, pool }) => {
+    await pool.query(
+      `ALTER TABLE outbox_event
+       ADD CONSTRAINT contract_outbox_rollback_check
+       CHECK (event_type <> 'test.rollback')`,
+    );
+    const bundle = boardBundle(1, "board-rollback", "rollback");
+    bundle.outboxEvent.eventType = "test.rollback";
+    await assert.rejects(boardAdapter.commitBoardTransaction(bundle), (error: unknown) => {
+      assert.equal(sqlState(error), "23514");
+      return true;
+    });
+    for (const table of [
+      "board_head",
+      "board_snapshot",
+      "board_transaction",
+      "idempotency_record",
+      "outbox_event",
+    ]) {
+      assert.equal(await tableCount({ pool } as TestDatabase, table), 0);
+    }
+  });
+});
+
+test("[12] exact board replay accepts offset-equivalent timestamps", async () => {
+  await harness.withDatabase(async ({ boardAdapter, pool }) => {
+    await boardAdapter.commitBoardTransaction(boardBundle(1, "board-replay", "same", UTC_TIMESTAMP));
+    await boardAdapter.commitBoardTransaction(boardBundle(1, "board-replay", "same", OFFSET_TIMESTAMP));
+    const counts = await pool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM board_snapshot) AS snapshots,
+         (SELECT COUNT(*)::int FROM board_transaction) AS transactions,
+         (SELECT COUNT(*)::int FROM idempotency_record) AS idempotency,
+         (SELECT COUNT(*)::int FROM outbox_event) AS outbox`,
+    );
+    assert.deepEqual(counts.rows[0], {
+      snapshots: 1,
+      transactions: 1,
+      idempotency: 1,
+      outbox: 1,
+    });
+  });
+});
+
+test("[13] concurrent candidate create preserves scope and id precedence", async () => {
+  await harness.withDatabase(async ({ candidateStore, pool }) => {
+    for (let iteration = 0; iteration < CONCURRENT_ITERATIONS; iteration += 1) {
+      const exactId = `set_create_exact_${iteration}`;
+      const exact = createCandidateInput(exactId, "actor-1", `exact-key-${iteration}`, `exact-hash-${iteration}`);
+      const exactBarrier = new Barrier(2);
+      const exactRun = async (): Promise<CandidateSet> => {
+        await exactBarrier.wait();
+        return candidateStore.createCandidateSet(exact);
+      };
+      const exactResults = await Promise.all([exactRun(), exactRun()]);
+      assert.deepEqual(exactResults[0], exactResults[1]);
+
+      const reusedId = `set_create_reused_${iteration}`;
+      const reusedBarrier = new Barrier(2);
+      const reusedRun = async (hash: string): Promise<CandidateSet> => {
+        await reusedBarrier.wait();
+        return candidateStore.createCandidateSet(
+          createCandidateInput(reusedId, "actor-1", `reused-key-${iteration}`, hash),
+        );
+      };
+      const reusedResults = await Promise.allSettled([
+        reusedRun(`hash-a-${iteration}`),
+        reusedRun(`hash-b-${iteration}`),
+      ]);
+      assert.equal(fulfilled(reusedResults).length, 1);
+      const reusedFailure = rejected(reusedResults)[0]?.reason;
+      assert.ok(reusedFailure instanceof CandidateStoreRejected);
+      assert.equal(reusedFailure.rejection.code, "idempotency_key_reused");
+
+      await expectCandidateCode(
+        candidateStore.createCandidateSet(
+          createCandidateInput(exactId, "actor-2", `other-key-${iteration}`, `other-hash-${iteration}`),
+        ),
+        "candidate_set_exists",
+      );
+    }
+    assert.equal(await tableCount({ pool } as TestDatabase, "candidate_create_idempotency"), 20);
+    assert.equal(await tableCount({ pool } as TestDatabase, "candidate_set"), 20);
+  });
+});
+
+test("[14] concurrent append on one set assigns contiguous lineage", async () => {
+  await harness.withDatabase(async ({ candidateStore }) => {
+    for (let iteration = 0; iteration < CONCURRENT_ITERATIONS; iteration += 1) {
+      const setId = `set_append_distinct_${iteration}`;
+      await candidateStore.createCandidateSet(createCandidateInput(setId));
+      const barrier = new Barrier(2);
+      const append = async (suffix: string) => {
+        await barrier.wait();
+        return candidateStore.appendCandidateRevision(
+          appendCandidateInput(setId, `revision_${iteration}_${suffix}`),
+        );
+      };
+      await Promise.all([append("a"), append("b")]);
+      const revisions = await candidateStore.listCandidateRevisions(setId, "actor-1");
+      assert.deepEqual(revisions.map((revision) => revision.revisionNumber), [1, 2]);
+      assert.equal(revisions[1]?.parentRevisionId, revisions[0]?.id);
+    }
+  });
+});
+
+test("[15] concurrent append exact replay and reused hash classify after the row lock", async () => {
+  await harness.withDatabase(async ({ candidateStore }) => {
+    for (let iteration = 0; iteration < CONCURRENT_ITERATIONS; iteration += 1) {
+      const setId = `set_append_replay_${iteration}`;
+      await candidateStore.createCandidateSet(createCandidateInput(setId));
+      const input = appendCandidateInput(
+        setId,
+        `revision_replay_${iteration}`,
+        "actor-1",
+        `append-replay-key-${iteration}`,
+        `append-replay-hash-${iteration}`,
+      );
+      const barrier = new Barrier(2);
+      const run = async () => {
+        await barrier.wait();
+        return candidateStore.appendCandidateRevision(input);
+      };
+      const revisions = await Promise.all([run(), run()]);
+      assert.deepEqual(revisions[0], revisions[1]);
+      await expectCandidateCode(
+        candidateStore.appendCandidateRevision({ ...input, requestHash: `different-${iteration}` }),
+        "idempotency_key_reused",
+      );
+    }
+  });
+});
+
+test("[16] cross-set concurrent revision id race has one canonical winner", async () => {
+  await harness.withDatabase(async ({ candidateStore, pool }) => {
+    for (let iteration = 0; iteration < CONCURRENT_ITERATIONS; iteration += 1) {
+      const leftSet = `set_revision_left_${iteration}`;
+      const rightSet = `set_revision_right_${iteration}`;
+      const revisionId = `revision_global_${iteration}`;
+      await candidateStore.createCandidateSet(createCandidateInput(leftSet));
+      await candidateStore.createCandidateSet(createCandidateInput(rightSet));
+      const barrier = new Barrier(2);
+      const append = async (setId: string) => {
+        await barrier.wait();
+        return candidateStore.appendCandidateRevision(appendCandidateInput(setId, revisionId));
+      };
+      const results = await Promise.allSettled([append(leftSet), append(rightSet)]);
+      assert.equal(fulfilled(results).length, 1);
+      const failure = rejected(results)[0]?.reason;
+      assert.ok(failure instanceof CandidateStoreRejected);
+      assert.equal(failure.rejection.code, "candidate_revision_exists");
+      const rows = await pool.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM candidate_revision WHERE candidate_revision_id = $1) AS revisions,
+           (SELECT COUNT(*)::int FROM candidate_append_idempotency WHERE candidate_revision_id = $1) AS idempotency`,
+        [revisionId],
+      );
+      assert.deepEqual(rows.rows[0], { revisions: 1, idempotency: 1 });
+    }
+  });
+});
+
+test("[17] lineage composite foreign key rejects a cross-set parent", async () => {
+  await harness.withDatabase(async ({ candidateStore, pool }) => {
+    await candidateStore.createCandidateSet(createCandidateInput("set-lineage-a"));
+    await candidateStore.createCandidateSet(createCandidateInput("set-lineage-b"));
+    const parent = await candidateStore.appendCandidateRevision(
+      appendCandidateInput("set-lineage-a", "revision-lineage-a"),
+    );
+    const sameSetParent = await candidateStore.appendCandidateRevision(
+      appendCandidateInput("set-lineage-b", "revision-lineage-b-1"),
+    );
+    const payload = structuredClone(sameSetParent);
+    await assert.rejects(
+      pool.query(
+        `INSERT INTO candidate_revision
+           (candidate_revision_id, candidate_set_id, revision_number, parent_revision_id, payload)
+         VALUES ($1, $2, $3, $4, $5)`,
+        ["revision-lineage-b-2", "set-lineage-b", 2, parent.id, payload],
+      ),
+      (error: unknown) => {
+        assert.equal(sqlState(error), "23503");
+        return true;
+      },
+    );
+    const appended = await candidateStore.appendCandidateRevision(
+      appendCandidateInput("set-lineage-b", "revision-lineage-b-2"),
+    );
+    assert.equal(appended.parentRevisionId, sameSetParent.id);
+  });
+});
+
+test("[18] candidate visibility changes only through creator share", async () => {
+  await harness.withDatabase(async ({ candidateStore }) => {
+    const input = createCandidateInput("set-visibility");
+    await candidateStore.createCandidateSet(input);
+    await expectCandidateCode(
+      candidateStore.getCandidateSet(input.id, "actor-2"),
+      "candidate_not_visible",
+    );
+    assert.deepEqual(await candidateStore.listCandidateSetsForTask(input.taskId, "actor-2"), []);
+    await expectCandidateCode(
+      candidateStore.shareCandidateSet({ candidateSetId: input.id, actorId: "actor-2" }),
+      "candidate_mutation_forbidden",
+    );
+    await candidateStore.shareCandidateSet({ candidateSetId: input.id, actorId: "actor-1" });
+    assert.equal((await candidateStore.getCandidateSet(input.id, "actor-2"))?.visibility, "shared");
+  });
+});
+
+test("[19] concurrent terminal transitions produce one final state", async () => {
+  await harness.withDatabase(async ({ candidateStore }) => {
+    for (let iteration = 0; iteration < CONCURRENT_ITERATIONS; iteration += 1) {
+      const setId = `set_state_${iteration}`;
+      await candidateStore.createCandidateSet(createCandidateInput(setId));
+      await candidateStore.appendCandidateRevision(
+        appendCandidateInput(setId, `revision_state_${iteration}`),
+      );
+      await candidateStore.transitionCandidateSet({
+        candidateSetId: setId,
+        actorId: "actor-1",
+        targetState: "ready",
+      });
+      const barrier = new Barrier(2);
+      const transition = async (targetState: "applied" | "discarded") => {
+        await barrier.wait();
+        return candidateStore.transitionCandidateSet({
+          candidateSetId: setId,
+          actorId: "actor-1",
+          targetState,
+        });
+      };
+      const results = await Promise.allSettled([transition("applied"), transition("discarded")]);
+      assert.equal(fulfilled(results).length, 1);
+      const failure = rejected(results)[0]?.reason;
+      assert.ok(failure instanceof CandidateStoreRejected);
+      assert.equal(failure.rejection.code, "invalid_state_transition");
+      const state = (await candidateStore.getCandidateSet(setId, "actor-1"))?.state;
+      assert.ok(state === "applied" || state === "discarded");
+    }
+  });
+});
+
+test("[20] transaction rollback releases a max-one pool client", async () => {
+  await harness.withDatabase(async ({ databaseName, createPool }) => {
+    const pool = createPool(1);
+    const client = createPgSqlClient(pool);
+    try {
+      await pool.query("CREATE TABLE contract_pool_release (value INTEGER NOT NULL)");
+      const marker = new Error("rollback marker");
+      await assert.rejects(
+        client.transaction(async (tx) => {
+          await tx.query("INSERT INTO contract_pool_release (value) VALUES (1)");
+          throw marker;
+        }),
+        marker,
+      );
+      assert.equal(countValue((await pool.query(
+        "SELECT COUNT(*)::int AS count FROM contract_pool_release",
+      )).rows[0] as Record<string, unknown> | undefined), 0);
+      await client.transaction(async (tx) => {
+        await tx.query("INSERT INTO contract_pool_release (value) VALUES (2)");
+      });
+      assert.equal(pool.totalCount, 1, databaseName);
+      assert.equal(pool.idleCount, 1, databaseName);
+      assert.equal(pool.waitingCount, 0, databaseName);
+    } finally {
+      await pool.end();
+    }
+  });
+});
+
+test("[21] constraint failure leaves the pool reusable", async () => {
+  await harness.withDatabase(async ({ createPool }) => {
+    const pool: Pool = createPool(1);
+    const client = createPgSqlClient(pool);
+    try {
+      await pool.query(
+        "CREATE TABLE contract_pool_constraint (value INTEGER NOT NULL CHECK (value > 0))",
+      );
+      await assert.rejects(
+        client.transaction(async (tx) => {
+          await tx.query("INSERT INTO contract_pool_constraint (value) VALUES (-1)");
+        }),
+        (error: unknown) => {
+          assert.equal(sqlState(error), "23514");
+          return true;
+        },
+      );
+      await client.transaction(async (tx) => {
+        await tx.query("INSERT INTO contract_pool_constraint (value) VALUES (1)");
+      });
+      assert.equal(countValue((await pool.query(
+        "SELECT COUNT(*)::int AS count FROM contract_pool_constraint",
+      )).rows[0] as Record<string, unknown> | undefined), 1);
+      assert.equal(pool.waitingCount, 0);
+    } finally {
+      await pool.end();
+    }
+  });
+});

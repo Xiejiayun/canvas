@@ -18,5 +18,5 @@
       "@societas/persistence-ports": ["../persistence-ports/src/index.ts"]
     }
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "test-postgres"]
 }
