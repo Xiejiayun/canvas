@@ -11,7 +11,9 @@ export type RejectionCode =
   | "invalid_field_value"
   | "unknown_element_write"
   | "non_monotonic_sequence"
-  | "conflicting_transaction";
+  | "conflicting_transaction"
+  | "unsupported_inverse"
+  | "undo_conflict";
 
 export interface Rejection {
   code: RejectionCode;
