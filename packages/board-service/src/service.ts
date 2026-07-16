@@ -252,7 +252,11 @@ export class BoardService {
       actorId: context.actor.actorId,
       correlationId: context.correlationId,
       causationId: context.causationId ?? command.commandId,
-      payload: toJsonValue({ transaction }),
+      payload: toJsonValue(
+        command.requestedIntent === undefined
+          ? { transaction }
+          : { transaction, requestedIntent: command.requestedIntent },
+      ),
       createdAt: context.acceptedAt,
     };
     await this.#port.commitBoardTransaction({

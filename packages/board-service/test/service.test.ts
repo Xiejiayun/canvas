@@ -168,6 +168,34 @@ test("accepted command atomically writes snapshot, transaction, idempotency and 
   );
 });
 
+test("outbox payload carries requestedIntent when the command sets one", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+
+  const withIntent: BoardCommand = {
+    ...command(),
+    requestedIntent: "undo:transaction-original",
+  };
+  await service.applyCommand(withIntent, context());
+
+  const events = await port.listPendingOutboxEvents();
+  assert.equal(events.length, 1);
+  assert.deepEqual((events[0]?.payload as { requestedIntent?: string }).requestedIntent, "undo:transaction-original");
+});
+
+test("outbox payload omits requestedIntent when the command has none", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+
+  await service.applyCommand(command(), context());
+
+  const events = await port.listPendingOutboxEvents();
+  assert.equal(events.length, 1);
+  assert.ok(!("requestedIntent" in (events[0]?.payload as object)));
+});
+
 test("injected transaction source is honored for agent-apply actors", async () => {
   const port = new InMemoryPersistenceAdapter();
   const service = new BoardService(port);
