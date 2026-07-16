@@ -144,6 +144,21 @@ importers:
         specifier: workspace:*
         version: link:../persistence-ports
 
+  packages/board-vertical:
+    dependencies:
+      '@societas/board-read-model':
+        specifier: workspace:*
+        version: link:../board-read-model
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/board-service':
+        specifier: workspace:*
+        version: link:../board-service
+      '@societas/command-intake':
+        specifier: workspace:*
+        version: link:../command-intake
+
   packages/candidate-apply:
     dependencies:
       '@societas/agent-contracts':
