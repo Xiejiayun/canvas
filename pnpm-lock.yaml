@@ -106,6 +106,15 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/agent-task-intake:
+    dependencies:
+      '@societas/agent-contracts':
+        specifier: workspace:*
+        version: link:../agent-contracts
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/artifacts:
     dependencies:
       '@societas/board-schema':
