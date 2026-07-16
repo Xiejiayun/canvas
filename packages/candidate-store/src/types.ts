@@ -41,12 +41,18 @@ export interface ShareCandidateSetInput {
 }
 
 export interface CandidateStore {
-  createCandidateSet(input: unknown): CandidateSet;
-  appendCandidateRevision(input: unknown): CandidateRevision;
-  transitionCandidateSet(input: unknown): CandidateSet;
-  shareCandidateSet(input: unknown): CandidateSet;
-  getCandidateSet(candidateSetId: ID, requesterActorId: ID): CandidateSet | undefined;
-  getCandidateRevision(revisionId: ID, requesterActorId: ID): CandidateRevision | undefined;
-  listCandidateSetsForTask(taskId: ID, requesterActorId: ID): CandidateSet[];
-  listCandidateRevisions(candidateSetId: ID, requesterActorId: ID): CandidateRevision[];
+  createCandidateSet(input: unknown): Promise<CandidateSet>;
+  appendCandidateRevision(input: unknown): Promise<CandidateRevision>;
+  transitionCandidateSet(input: unknown): Promise<CandidateSet>;
+  shareCandidateSet(input: unknown): Promise<CandidateSet>;
+  getCandidateSet(candidateSetId: ID, requesterActorId: ID): Promise<CandidateSet | undefined>;
+  getCandidateRevision(
+    revisionId: ID,
+    requesterActorId: ID,
+  ): Promise<CandidateRevision | undefined>;
+  listCandidateSetsForTask(taskId: ID, requesterActorId: ID): Promise<CandidateSet[]>;
+  listCandidateRevisions(
+    candidateSetId: ID,
+    requesterActorId: ID,
+  ): Promise<CandidateRevision[]>;
 }

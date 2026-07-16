@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { CandidateRevisionDraft } from "@societas/candidate-store";
+import type {
+  CandidateRevisionDraft,
+  CandidateStore,
+} from "@societas/candidate-store";
 import { InMemoryCandidateStore } from "@societas/candidate-store";
 import type {
   BoardCommand,
@@ -42,9 +45,9 @@ function revision(id: string): CandidateRevisionDraft {
   };
 }
 
-function readyStore(): InMemoryCandidateStore {
+async function readyStore(): Promise<InMemoryCandidateStore> {
   const store = new InMemoryCandidateStore();
-  store.createCandidateSet({
+  await store.createCandidateSet({
     id: "set-1",
     taskId: "task-1",
     creatorActorId: "actor-1",
@@ -56,7 +59,7 @@ function readyStore(): InMemoryCandidateStore {
     requestHash: "hash-create-set-1",
   });
   for (const id of ["revision-1", "revision-2"]) {
-    store.appendCandidateRevision({
+    await store.appendCandidateRevision({
       candidateSetId: "set-1",
       actorId: "actor-1",
       idempotencyKey: `append-${id}`,
@@ -64,7 +67,7 @@ function readyStore(): InMemoryCandidateStore {
       revision: revision(id),
     });
   }
-  store.transitionCandidateSet({
+  await store.transitionCandidateSet({
     candidateSetId: "set-1",
     actorId: "actor-1",
     targetState: "ready",
@@ -118,14 +121,58 @@ class FakeClassifier implements ConflictClassifier {
   }
 }
 
-function context(
-  candidateStore = readyStore(),
+class DelayedCandidateStore implements CandidateStore {
+  transitionCompleted = false;
+
+  constructor(private readonly delegate: CandidateStore) {}
+
+  async createCandidateSet(input: unknown) {
+    return this.delegate.createCandidateSet(input);
+  }
+
+  async appendCandidateRevision(input: unknown) {
+    return this.delegate.appendCandidateRevision(input);
+  }
+
+  async transitionCandidateSet(input: unknown) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const candidateSet = await this.delegate.transitionCandidateSet(input);
+    this.transitionCompleted = true;
+    return candidateSet;
+  }
+
+  async shareCandidateSet(input: unknown) {
+    return this.delegate.shareCandidateSet(input);
+  }
+
+  async getCandidateSet(candidateSetId: string, requesterActorId: string) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return this.delegate.getCandidateSet(candidateSetId, requesterActorId);
+  }
+
+  async getCandidateRevision(revisionId: string, requesterActorId: string) {
+    return this.delegate.getCandidateRevision(revisionId, requesterActorId);
+  }
+
+  async listCandidateSetsForTask(taskId: string, requesterActorId: string) {
+    return this.delegate.listCandidateSetsForTask(taskId, requesterActorId);
+  }
+
+  async listCandidateRevisions(candidateSetId: string, requesterActorId: string) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return this.delegate.listCandidateRevisions(candidateSetId, requesterActorId);
+  }
+}
+
+async function context(
+  candidateStore: CandidateStore | undefined = undefined,
   boardApply = new FakeBoardApply(),
   conflictClassifier = new FakeClassifier(),
-): ApplyCandidateSetContext & {
+): Promise<ApplyCandidateSetContext & {
   boardApply: FakeBoardApply;
   conflictClassifier: FakeClassifier;
-} {
+}> {
+  candidateStore ??= await readyStore();
   return {
     candidateStore,
     boardApply,
@@ -168,7 +215,7 @@ function rejectionCode(action: () => Promise<unknown>): Promise<string | undefin
 }
 
 test("ready candidate revisions flatten into one atomic board command and transition applied", async () => {
-  const ctx = context();
+  const ctx = await context();
   const result = await applyCandidateSet(input(), ctx);
   assert.deepEqual(result, {
     status: "applied",
@@ -187,14 +234,28 @@ test("ready candidate revisions flatten into one atomic board command and transi
     expectedRevision: 7,
   });
   assert.equal(
-    ctx.candidateStore.getCandidateSet("set-1", "actor-1")?.state,
+    (await ctx.candidateStore.getCandidateSet("set-1", "actor-1"))?.state,
+    "applied",
+  );
+});
+
+test("awaits delayed candidate reads and transition before returning applied", async () => {
+  const candidateStore = new DelayedCandidateStore(await readyStore());
+  const ctx = await context(candidateStore);
+
+  const result = await applyCandidateSet(input(), ctx);
+
+  assert.equal(result.status, "applied");
+  assert.equal(candidateStore.transitionCompleted, true);
+  assert.equal(
+    (await candidateStore.getCandidateSet("set-1", "actor-1"))?.state,
     "applied",
   );
 });
 
 test("non-ready candidate rejects before classifier or board apply", async () => {
   const store = new InMemoryCandidateStore();
-  store.createCandidateSet({
+  await store.createCandidateSet({
     id: "set-1",
     taskId: "task-1",
     creatorActorId: "actor-1",
@@ -205,14 +266,14 @@ test("non-ready candidate rejects before classifier or board apply", async () =>
     idempotencyKey: "create-set-1",
     requestHash: "hash-create-set-1",
   });
-  const ctx = context(store);
+  const ctx = await context(store);
   assert.equal(await rejectionCode(() => applyCandidateSet(input(), ctx)), "candidate_set_not_ready");
   assert.equal(ctx.conflictClassifier.calls, 0);
   assert.equal(ctx.boardApply.calls.length, 0);
 });
 
 test("classifier conflict is returned idempotently without board apply or transition", async () => {
-  const ctx = context();
+  const ctx = await context();
   ctx.conflictClassifier.report = {
     conflicts: [{ kind: "base_sequence_drift", operationId: "operation-revision-1", detail: {} }],
   };
@@ -223,11 +284,14 @@ test("classifier conflict is returned idempotently without board apply or transi
   assert.equal(first.status, "conflict");
   assert.equal(ctx.conflictClassifier.calls, 1);
   assert.equal(ctx.boardApply.calls.length, 0);
-  assert.equal(ctx.candidateStore.getCandidateSet("set-1", "actor-1")?.state, "ready");
+  assert.equal(
+    (await ctx.candidateStore.getCandidateSet("set-1", "actor-1"))?.state,
+    "ready",
+  );
 });
 
 test("successful apply replays after the set becomes terminal without a second board write", async () => {
-  const ctx = context();
+  const ctx = await context();
   const first = await applyCandidateSet(input(), ctx);
   const replay = await applyCandidateSet(input(), ctx);
   assert.deepEqual(replay, first);
@@ -236,7 +300,7 @@ test("successful apply replays after the set becomes terminal without a second b
 });
 
 test("same idempotency key with a different request hash rejects", async () => {
-  const ctx = context();
+  const ctx = await context();
   await applyCandidateSet(input(), ctx);
   assert.equal(
     await rejectionCode(() =>
@@ -248,7 +312,7 @@ test("same idempotency key with a different request hash rejects", async () => {
 });
 
 test("board conflict is reclassified and never transitions the candidate", async () => {
-  const ctx = context();
+  const ctx = await context();
   ctx.boardApply.result = "conflict";
   ctx.conflictClassifier.classify = function classify() {
     this.calls += 1;
@@ -259,11 +323,14 @@ test("board conflict is reclassified and never transitions the candidate", async
   const result = await applyCandidateSet(input(), ctx);
   assert.equal(result.status, "conflict");
   assert.equal(ctx.boardApply.calls.length, 1);
-  assert.equal(ctx.candidateStore.getCandidateSet("set-1", "actor-1")?.state, "ready");
+  assert.equal(
+    (await ctx.candidateStore.getCandidateSet("set-1", "actor-1"))?.state,
+    "ready",
+  );
 });
 
 test("closed input rejects smuggled server fields and numeric coercion", async () => {
-  const ctx = context();
+  const ctx = await context();
   assert.equal(
     await rejectionCode(() =>
       applyCandidateSet({ ...input(), transactionId: "attacker-transaction" }, ctx),
@@ -280,7 +347,7 @@ test("closed input rejects smuggled server fields and numeric coercion", async (
 });
 
 test("board context must identify the same applying agent", async () => {
-  const ctx = context();
+  const ctx = await context();
   ctx.boardContext.actor = { actorId: "actor-1", actorType: "human" };
   assert.equal(
     await rejectionCode(() => applyCandidateSet(input(), ctx)),

@@ -74,11 +74,11 @@ function conflictResult(report: ConflictReport): ApplyResult {
   return { status: "conflict", report: clone(report) };
 }
 
-function requireReadyCandidate(
+async function requireReadyCandidate(
   input: ApplyCandidateSetInput,
   context: ApplyCandidateSetContext,
-): CandidateSet {
-  const candidateSet = context.candidateStore.getCandidateSet(
+): Promise<CandidateSet> {
+  const candidateSet = await context.candidateStore.getCandidateSet(
     input.candidateSetId,
     input.actorId,
   );
@@ -142,9 +142,9 @@ export async function applyCandidateSet(
   }
 
   requireAgentContext(input, context);
-  const candidateSet = requireReadyCandidate(input, context);
+  const candidateSet = await requireReadyCandidate(input, context);
   const revisions = sortedRevisions(
-    context.candidateStore.listCandidateRevisions(candidateSet.id, input.actorId),
+    await context.candidateStore.listCandidateRevisions(candidateSet.id, input.actorId),
   );
   const classifierInput = {
     candidateSet: clone(candidateSet),
@@ -170,7 +170,7 @@ export async function applyCandidateSet(
     });
   }
 
-  context.candidateStore.transitionCandidateSet({
+  await context.candidateStore.transitionCandidateSet({
     candidateSetId: candidateSet.id,
     actorId: input.actorId,
     targetState: "applied",

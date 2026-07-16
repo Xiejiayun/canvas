@@ -48,7 +48,7 @@ export class InMemoryCandidateStore implements CandidateStore {
   readonly #createIdempotency = new Map<string, IdempotencyRecord>();
   readonly #appendIdempotency = new Map<string, IdempotencyRecord>();
 
-  createCandidateSet(rawInput: unknown): CandidateSet {
+  async createCandidateSet(rawInput: unknown): Promise<CandidateSet> {
     const input = parseCreateCandidateSetInput(rawInput);
     const scope = `${input.creatorActorId}:${input.idempotencyKey}`;
     const replay = this.#createIdempotency.get(scope);
@@ -84,7 +84,7 @@ export class InMemoryCandidateStore implements CandidateStore {
     return clone(candidateSet);
   }
 
-  appendCandidateRevision(rawInput: unknown): CandidateRevision {
+  async appendCandidateRevision(rawInput: unknown): Promise<CandidateRevision> {
     const input = parseAppendCandidateRevisionInput(rawInput);
     const scope = `${input.actorId}:${input.candidateSetId}:${input.idempotencyKey}`;
     const replay = this.#appendIdempotency.get(scope);
@@ -127,7 +127,7 @@ export class InMemoryCandidateStore implements CandidateStore {
     return clone(revision);
   }
 
-  transitionCandidateSet(rawInput: unknown): CandidateSet {
+  async transitionCandidateSet(rawInput: unknown): Promise<CandidateSet> {
     const input = parseTransitionCandidateSetInput(rawInput);
     const stored = this.#requireSet(input.candidateSetId);
     this.#requireCreator(stored, input.actorId);
@@ -155,7 +155,7 @@ export class InMemoryCandidateStore implements CandidateStore {
     return clone(updated);
   }
 
-  shareCandidateSet(rawInput: unknown): CandidateSet {
+  async shareCandidateSet(rawInput: unknown): Promise<CandidateSet> {
     const input = parseShareCandidateSetInput(rawInput);
     const stored = this.#requireSet(input.candidateSetId);
     this.#requireCreator(stored, input.actorId);
@@ -171,14 +171,20 @@ export class InMemoryCandidateStore implements CandidateStore {
     return clone(shared);
   }
 
-  getCandidateSet(candidateSetId: ID, requesterActorId: ID): CandidateSet | undefined {
+  async getCandidateSet(
+    candidateSetId: ID,
+    requesterActorId: ID,
+  ): Promise<CandidateSet | undefined> {
     const stored = this.#candidateSets.get(candidateSetId);
     if (stored === undefined) return undefined;
     this.#requireVisible(stored, requesterActorId);
     return clone(stored.candidateSet);
   }
 
-  getCandidateRevision(revisionId: ID, requesterActorId: ID): CandidateRevision | undefined {
+  async getCandidateRevision(
+    revisionId: ID,
+    requesterActorId: ID,
+  ): Promise<CandidateRevision | undefined> {
     const revision = this.#revisions.get(revisionId);
     if (revision === undefined) return undefined;
     const stored = this.#requireSet(revision.candidateSetId);
@@ -186,7 +192,10 @@ export class InMemoryCandidateStore implements CandidateStore {
     return clone(revision);
   }
 
-  listCandidateSetsForTask(taskId: ID, requesterActorId: ID): CandidateSet[] {
+  async listCandidateSetsForTask(
+    taskId: ID,
+    requesterActorId: ID,
+  ): Promise<CandidateSet[]> {
     return [...this.#candidateSets.values()]
       .filter(
         (stored) =>
@@ -197,7 +206,10 @@ export class InMemoryCandidateStore implements CandidateStore {
       .sort((left, right) => left.id.localeCompare(right.id));
   }
 
-  listCandidateRevisions(candidateSetId: ID, requesterActorId: ID): CandidateRevision[] {
+  async listCandidateRevisions(
+    candidateSetId: ID,
+    requesterActorId: ID,
+  ): Promise<CandidateRevision[]> {
     const stored = this.#requireSet(candidateSetId);
     this.#requireVisible(stored, requesterActorId);
     return stored.candidateSet.revisionIds.map((revisionId) =>

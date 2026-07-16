@@ -103,9 +103,9 @@ function revision(id: string, elementId: string): CandidateRevisionDraft {
  * Builds a ready candidate set whose flattened operations create real elements
  * against a board that starts at revision 0.
  */
-function readyStore(): InMemoryCandidateStore {
+async function readyStore(): Promise<InMemoryCandidateStore> {
   const store = new InMemoryCandidateStore();
-  store.createCandidateSet({
+  await store.createCandidateSet({
     id: "set-1",
     taskId: "task-1",
     creatorActorId: ACTOR_ID,
@@ -121,7 +121,7 @@ function readyStore(): InMemoryCandidateStore {
     ["revision-2", "shape-b"],
   ];
   for (const [id, elementId] of revisions) {
-    store.appendCandidateRevision({
+    await store.appendCandidateRevision({
       candidateSetId: "set-1",
       actorId: ACTOR_ID,
       idempotencyKey: `append-${id}`,
@@ -129,7 +129,7 @@ function readyStore(): InMemoryCandidateStore {
       revision: revision(id, elementId),
     });
   }
-  store.transitionCandidateSet({
+  await store.transitionCandidateSet({
     candidateSetId: "set-1",
     actorId: ACTOR_ID,
     targetState: "ready",
@@ -166,7 +166,10 @@ interface Harness {
   idempotencyStore: InMemoryCandidateApplyIdempotencyStore;
 }
 
-function harness(candidateStore = readyStore()): Harness {
+async function harness(
+  candidateStore: InMemoryCandidateStore | undefined = undefined,
+): Promise<Harness> {
+  candidateStore ??= await readyStore();
   const port = new InMemoryPersistenceAdapter([initialSnapshot()]);
   return {
     port,
@@ -199,7 +202,7 @@ function input(): Record<string, unknown> {
 }
 
 test("ready candidate set lands as one accepted transaction on the real board", async () => {
-  const h = harness();
+  const h = await harness();
   const result = await applyCandidateSetVertical(input(), ports(h), {
     boardContext: boardContext(),
     commandId: "command-apply-set-1",
@@ -219,11 +222,14 @@ test("ready candidate set lands as one accepted transaction on the real board", 
   const transaction = await h.port.getBoardTransaction(result.transactionId);
   assert.ok(transaction);
   assert.equal(transaction.source, "agent-apply");
-  assert.equal(h.candidateStore.getCandidateSet("set-1", ACTOR_ID)?.state, "applied");
+  assert.equal(
+    (await h.candidateStore.getCandidateSet("set-1", ACTOR_ID))?.state,
+    "applied",
+  );
 });
 
 test("idempotent replay returns the prior result without a second board write", async () => {
-  const h = harness();
+  const h = await harness();
   const first = await applyCandidateSetVertical(input(), ports(h), {
     boardContext: boardContext(),
     commandId: "command-apply-set-1",
@@ -241,7 +247,7 @@ test("idempotent replay returns the prior result without a second board write", 
 });
 
 test("a stale expectedBaseBoardSequence is rejected by the candidate store before any board write", async () => {
-  const h = harness();
+  const h = await harness();
   await assert.rejects(
     applyCandidateSetVertical(
       { ...input(), expectedBaseBoardSequence: 5 },
@@ -257,7 +263,7 @@ test("a stale expectedBaseBoardSequence is rejected by the candidate store befor
 });
 
 test("a non-agent board context is rejected before touching the board", async () => {
-  const h = harness();
+  const h = await harness();
   const humanContext: ApplyCommandContext = {
     ...boardContext(),
     actor: { actorId: ACTOR_ID, actorType: "human" },

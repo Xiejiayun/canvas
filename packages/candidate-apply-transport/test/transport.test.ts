@@ -99,9 +99,9 @@ function revision(id: string, elementId: string): CandidateRevisionDraft {
   };
 }
 
-function readyStore(): InMemoryCandidateStore {
+async function readyStore(): Promise<InMemoryCandidateStore> {
   const store = new InMemoryCandidateStore();
-  store.createCandidateSet({
+  await store.createCandidateSet({
     id: SET_ID,
     taskId: "task-1",
     creatorActorId: ACTOR_ID,
@@ -112,14 +112,14 @@ function readyStore(): InMemoryCandidateStore {
     idempotencyKey: "create-set-1",
     requestHash: "hash-create-set-1",
   });
-  store.appendCandidateRevision({
+  await store.appendCandidateRevision({
     candidateSetId: SET_ID,
     actorId: ACTOR_ID,
     idempotencyKey: "append-revision-1",
     requestHash: "hash-append-revision-1",
     revision: revision("revision-1", "shape-a"),
   });
-  store.transitionCandidateSet({
+  await store.transitionCandidateSet({
     candidateSetId: SET_ID,
     actorId: ACTOR_ID,
     targetState: "ready",
@@ -156,10 +156,11 @@ function boardContext(): ApplyCommandContext {
   };
 }
 
-function ports(
-  candidateStore = readyStore(),
+async function ports(
+  candidateStore: InMemoryCandidateStore | undefined = undefined,
   conflictClassifier: ConflictClassifier = new NoConflictClassifier(),
 ) {
+  candidateStore ??= await readyStore();
   const port = new InMemoryPersistenceAdapter([initialSnapshot()]);
   return {
     port,
@@ -200,7 +201,7 @@ function applyBody(overrides: Record<string, unknown> = {}): Record<string, unkn
 }
 
 test("a ready candidate set applies on the real board and returns 200", async () => {
-  const { port, transportPorts } = ports();
+  const { port, transportPorts } = await ports();
   const response = await handleCandidateApplyRequest(request(applyBody()), transportPorts);
 
   assert.equal(response.statusCode, 200);
@@ -215,7 +216,10 @@ test("a ready candidate set applies on the real board and returns 200", async ()
 });
 
 test("a classifier conflict returns 409 with the conflict report and no board write", async () => {
-  const { port, transportPorts } = ports(readyStore(), new AlwaysConflictClassifier());
+  const { port, transportPorts } = await ports(
+    await readyStore(),
+    new AlwaysConflictClassifier(),
+  );
   const response = await handleCandidateApplyRequest(request(applyBody()), transportPorts);
 
   assert.equal(response.statusCode, 409);
@@ -227,7 +231,7 @@ test("a classifier conflict returns 409 with the conflict report and no board wr
 });
 
 test("a candidate rejection surfaces as 422", async () => {
-  const { transportPorts } = ports();
+  const { transportPorts } = await ports();
   const response = await handleCandidateApplyRequest(
     request(applyBody({ expectedBaseBoardSequence: 5 })),
     transportPorts,
@@ -239,7 +243,7 @@ test("a candidate rejection surfaces as 422", async () => {
 });
 
 test("a forbidden body field surfaces as 422 from candidate-apply", async () => {
-  const { transportPorts } = ports();
+  const { transportPorts } = await ports();
   const response = await handleCandidateApplyRequest(
     request(applyBody({ transactionId: "smuggled" })),
     transportPorts,
@@ -251,7 +255,7 @@ test("a forbidden body field surfaces as 422 from candidate-apply", async () => 
 });
 
 test("envelope, method, route, and body-shape errors map to 400", async () => {
-  const { transportPorts } = ports();
+  const { transportPorts } = await ports();
 
   const badMethod = await handleCandidateApplyRequest(
     { ...request(applyBody()), method: "GET" },
@@ -279,7 +283,7 @@ test("envelope, method, route, and body-shape errors map to 400", async () => {
 });
 
 test("a route/body candidateSetId mismatch is a 400 before any apply", async () => {
-  const { port, transportPorts } = ports();
+  const { port, transportPorts } = await ports();
   const response = await handleCandidateApplyRequest(
     request(applyBody({ candidateSetId: "set-2" })),
     transportPorts,
