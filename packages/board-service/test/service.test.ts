@@ -1,0 +1,229 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type {
+  BoardCommand,
+  BoardDocument,
+  CreateElementOperation,
+  NewElementInput,
+} from "@societas/board-schema";
+import { ROOT_PARENT } from "@societas/board-schema";
+import {
+  InMemoryPersistenceAdapter,
+  type BoardSnapshotRecord,
+  type IdempotencyScope,
+} from "@societas/persistence-ports";
+import {
+  BoardService,
+  type ApplyCommandContext,
+} from "../src/index.js";
+
+const ACCEPTED_AT = "2026-07-16T12:00:00.000Z";
+
+function board(): BoardDocument {
+  return {
+    id: "board-1",
+    projectId: "project-1",
+    schemaVersion: 1,
+    boardRevision: 0,
+    contextRevisionId: "context-1",
+    elements: {},
+    orderByParent: { [ROOT_PARENT]: [] },
+    createdAt: ACCEPTED_AT,
+    updatedAt: ACCEPTED_AT,
+  };
+}
+
+function snapshot(): BoardSnapshotRecord {
+  return {
+    snapshotId: "snapshot-0",
+    boardId: "board-1",
+    boardSequence: 0,
+    document: board(),
+    contentHash: "initial-hash",
+    createdAt: ACCEPTED_AT,
+    verified: true,
+  };
+}
+
+function shape(order: "normal" | "reordered" = "normal"): NewElementInput {
+  const base = {
+    id: "shape-1",
+    type: "shape" as const,
+    schemaVersion: 1,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    opacity: 1,
+    visible: true,
+    locked: false,
+    shape: "rectangle" as const,
+    width: 100,
+    height: 80,
+  };
+  if (order === "normal") return base;
+  return {
+    height: base.height,
+    width: base.width,
+    shape: base.shape,
+    locked: base.locked,
+    visible: base.visible,
+    opacity: base.opacity,
+    transform: {
+      rotation: base.transform.rotation,
+      scaleY: base.transform.scaleY,
+      scaleX: base.transform.scaleX,
+      y: base.transform.y,
+      x: base.transform.x,
+    },
+    schemaVersion: base.schemaVersion,
+    type: base.type,
+    id: base.id,
+  };
+}
+
+function command(
+  options: {
+    element?: NewElementInput;
+    expectedBoardRevision?: number;
+    idempotencyKey?: string;
+  } = {},
+): BoardCommand {
+  const operation: CreateElementOperation = {
+    operationId: "operation-1",
+    schemaVersion: 1,
+    type: "createElement",
+    element: options.element ?? shape(),
+  };
+  return {
+    commandId: "command-1",
+    boardId: "board-1",
+    idempotencyKey: options.idempotencyKey ?? "idempotency-1",
+    preconditions:
+      options.expectedBoardRevision === undefined
+        ? []
+        : [
+            {
+              entityType: "board",
+              entityId: "board-1",
+              expectedRevision: options.expectedBoardRevision,
+            },
+          ],
+    operations: [operation],
+    clientTimestamp: ACCEPTED_AT,
+  };
+}
+
+function context(suffix = "1"): ApplyCommandContext {
+  return {
+    tenantId: "tenant-1",
+    actor: { actorId: "user-1", actorType: "human" },
+    transactionId: `transaction-${suffix}`,
+    acceptedAt: ACCEPTED_AT,
+    snapshotId: `snapshot-${suffix}`,
+    outboxEventId: `outbox-${suffix}`,
+    outboxSequence: Number(suffix),
+    correlationId: "correlation-1",
+  };
+}
+
+function scope(): IdempotencyScope {
+  return {
+    tenantId: "tenant-1",
+    actorId: "user-1",
+    operation: "board-command",
+    boardId: "board-1",
+  };
+}
+
+test("bootstrap persists revision zero and returns transactions after cursor", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+
+  const result = await service.bootstrapBoard({ initialSnapshot: snapshot() });
+
+  assert.equal(result.boardSequence, 0);
+  assert.equal(result.snapshot.snapshotId, "snapshot-0");
+  assert.deepEqual(result.transactions, []);
+  assert.deepEqual(await port.getLatestBoardSnapshot("board-1"), snapshot());
+});
+
+test("accepted command atomically writes snapshot, transaction, idempotency and outbox", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+
+  const result = await service.applyCommand(command(), context());
+
+  assert.equal(result.status, "accepted");
+  if (result.status !== "accepted") return;
+  assert.equal(result.transaction.source, "human");
+  assert.equal(result.transaction.beforeBoardRevision, 0);
+  assert.equal(result.transaction.afterBoardRevision, 1);
+  assert.equal(result.transaction.boardSequence, 1);
+  assert.equal((await port.getLatestBoardSnapshot("board-1"))?.boardSequence, 1);
+  assert.equal((await port.listBoardTransactions("board-1")).length, 1);
+  assert.equal((await port.listPendingOutboxEvents()).length, 1);
+  assert.equal(
+    (await port.getIdempotencyRecord(scope(), "idempotency-1"))?.requestHash
+      .length,
+    64,
+  );
+});
+
+test("same semantic request with different object key order deduplicates", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+  const first = await service.applyCommand(
+    command({ element: shape("normal") }),
+    context("1"),
+  );
+
+  const retry = await service.applyCommand(
+    command({ element: shape("reordered") }),
+    context("2"),
+  );
+
+  assert.deepEqual(retry, first);
+  assert.equal((await port.listBoardTransactions("board-1")).length, 1);
+  assert.equal((await port.listPendingOutboxEvents()).length, 1);
+});
+
+test("same idempotency key with a different request returns structured reuse conflict", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+  await service.applyCommand(command(), context("1"));
+  const differentElement = { ...shape(), id: "shape-2" };
+
+  const result = await service.applyCommand(
+    command({ element: differentElement }),
+    context("2"),
+  );
+
+  assert.equal(result.status, "conflict");
+  if (result.status !== "conflict") return;
+  assert.equal(result.rejection.code, "idempotency_key_reused");
+  assert.equal((await port.listBoardTransactions("board-1")).length, 1);
+});
+
+test("stale precondition conflict is saved and replayed without canonical writes", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+  const stale = command({ expectedBoardRevision: 7 });
+
+  const first = await service.applyCommand(stale, context("1"));
+  const retry = await service.applyCommand(stale, context("2"));
+
+  assert.deepEqual(retry, first);
+  assert.equal(first.status, "conflict");
+  if (first.status !== "conflict") return;
+  assert.equal(first.rejection.code, "precondition_failed");
+  assert.equal((await port.getLatestBoardSnapshot("board-1"))?.boardSequence, 0);
+  assert.deepEqual(await port.listBoardTransactions("board-1"), []);
+  assert.deepEqual(await port.listPendingOutboxEvents(), []);
+  assert.equal(
+    (await port.getIdempotencyRecord(scope(), "idempotency-1"))?.result !==
+      undefined,
+    true,
+  );
+});

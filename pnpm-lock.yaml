@@ -114,6 +114,18 @@ importers:
 
   packages/board-schema: {}
 
+  packages/board-service:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/operations':
+        specifier: workspace:*
+        version: link:../operations
+      '@societas/persistence-ports':
+        specifier: workspace:*
+        version: link:../persistence-ports
+
   packages/operations:
     dependencies:
       '@societas/board-schema':
