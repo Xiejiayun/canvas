@@ -908,7 +908,7 @@ retryability, correlation ID, and allowed user action. Conflicts are presented a
 decisions/recovery, provider failures preserve input for retry, and system failures
 never expose internal stack or secret data.
 
-Initial SLOs:
+Scale-out SLOs (broader beta/managed expansion, not private Demo GO gates):
 
 - Drag-start latency p95 <= 100 ms.
 - 500 visible ordinary elements frame p95 <= 16.7 ms.
@@ -981,7 +981,9 @@ Exit: the full human/Agent state transition model runs headlessly and determinis
 4. Connect Hocuspocus presence and canonical Yjs projection.
 5. Add durable history, reconnect, and compensating undo.
 
-Exit: twenty users can edit the same test board without silent overwrite.
+Exit: three active editors can collaborate on a 300-element test board without
+silent overwrite. Five users/500 elements is the next private-preview gate;
+20 users/1,000 elements remains a broader-beta scale-out target.
 
 ### Phase C — Agent vertical slice
 
@@ -989,7 +991,10 @@ Exit: twenty users can edit the same test board without silent overwrite.
 2. Add one provider adapter and a deterministic fake provider for tests.
 3. Add private candidate sets, previews, compare, share, apply, and rebase.
 4. Add ProjectContext and DesignSystem revision pinning/provenance.
-5. Add image generation and local recipe operations.
+5. Add image upload, placement, and local non-generative recipe operations.
+
+Image generation remains disabled until a later milestone has an explicitly approved,
+budgeted media provider; enabling it is not an MVP-0 exit requirement.
 
 Exit: an Agent can create and revise selected board content without direct mutation.
 
