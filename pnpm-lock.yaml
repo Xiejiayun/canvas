@@ -76,6 +76,19 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/agent-job-presence-emitter:
+    dependencies:
+      '@societas/agent-contracts':
+        specifier: workspace:*
+        version: link:../agent-contracts
+      '@societas/persistence-ports':
+        specifier: workspace:*
+        version: link:../persistence-ports
+    devDependencies:
+      '@societas/presence-projection':
+        specifier: workspace:*
+        version: link:../presence-projection
+
   packages/agent-pipeline:
     dependencies:
       '@societas/agent-contracts':
