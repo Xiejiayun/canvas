@@ -294,6 +294,27 @@ importers:
         specifier: workspace:*
         version: link:../persistence-ports
 
+  packages/outbox-relay-pump:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/outbox-projection':
+        specifier: workspace:*
+        version: link:../outbox-projection
+      '@societas/outbox-relay':
+        specifier: workspace:*
+        version: link:../outbox-relay
+      '@societas/persistence-ports':
+        specifier: workspace:*
+        version: link:../persistence-ports
+      '@societas/undo-lineage-projection':
+        specifier: workspace:*
+        version: link:../undo-lineage-projection
+      '@societas/undo-lineage-store':
+        specifier: workspace:*
+        version: link:../undo-lineage-store
+
   packages/persistence-ports:
     dependencies:
       '@societas/board-schema':
