@@ -237,6 +237,15 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/undo-service:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/operations':
+        specifier: workspace:*
+        version: link:../operations
+
 packages:
 
   '@babel/code-frame@7.29.7':
