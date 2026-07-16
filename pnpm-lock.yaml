@@ -216,6 +216,18 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/outbox-projection:
+    dependencies:
+      '@societas/board-read-model':
+        specifier: workspace:*
+        version: link:../board-read-model
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/persistence-ports':
+        specifier: workspace:*
+        version: link:../persistence-ports
+
   packages/outbox-relay:
     dependencies:
       '@societas/persistence-ports':
