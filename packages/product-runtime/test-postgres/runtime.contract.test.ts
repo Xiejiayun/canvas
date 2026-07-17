@@ -347,17 +347,35 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const generated = await workspaceHandler(generationRequest);
     assert.equal(generated.statusCode, 201);
     const generatedBody = objectBody(generated) as {
-      drafts: Array<{ draftId: string; artifact: { artifactId: string }; revision: { status: string } }>;
+      drafts: Array<{
+        draftId: string;
+        artifact: { artifactId: string };
+        revision: {
+          status: string;
+          document: {
+            kind: "ui";
+            pageOrder: string[];
+            pages: Record<string, { nodes: Record<string, { type: string; text?: string }> }>;
+          };
+        };
+      }>;
     };
     const generatedDraft = generatedBody.drafts[0];
     assert.ok(generatedDraft);
     assert.equal(generatedDraft.revision.status, "draft");
     assert.deepEqual(await workspaceHandler(generationRequest), generated);
 
+    const editedDocument = structuredClone(generatedDraft.revision.document);
+    const firstPageId = editedDocument.pageOrder[0];
+    assert.ok(firstPageId);
+    const editedHeading = Object.values(editedDocument.pages[firstPageId]!.nodes)
+      .find((node) => node.type === "text");
+    assert.ok(editedHeading);
+    editedHeading.text = "Edited and durably kept heading";
     const kept = await workspaceHandler({
       method: "POST",
       path: `/api/projects/project-demo/drafts/${encodeURIComponent(generatedDraft.draftId)}/keep`,
-      body: {},
+      body: { document: editedDocument },
     });
     assert.equal(kept.statusCode, 200);
     assert.equal((objectBody(kept)["draft"] as { status: string }).status, "kept");
@@ -373,7 +391,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       migration_v7: 1,
       artifacts: 1,
       kept_revisions: 1,
-      board_sequence: 3,
+      board_sequence: 4,
     });
 
     shutdownStarted = Date.now();
@@ -390,13 +408,26 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(recoveredWorkspace.statusCode, 200);
     const recoveredPrototypes = (objectBody(recoveredWorkspace)["prototypes"] as Array<{
       artifactId: string;
-      revision: { status: string; document: { kind: string; pageOrder: string[] } };
+      revision: {
+        status: string;
+        document: {
+          kind: string;
+          pageOrder: string[];
+          pages: Record<string, { nodes: Record<string, { type: string; text?: string }> }>;
+        };
+      };
     }>);
     assert.equal(recoveredPrototypes.length, 1);
     assert.equal(recoveredPrototypes[0]?.artifactId, generatedDraft.artifact.artifactId);
     assert.equal(recoveredPrototypes[0]?.revision.status, "kept");
     assert.equal(recoveredPrototypes[0]?.revision.document.kind, "ui");
     assert.equal(recoveredPrototypes[0]?.revision.document.pageOrder.length, 3);
+    const recoveredFirstPageId = recoveredPrototypes[0]?.revision.document.pageOrder[0];
+    assert.ok(recoveredFirstPageId);
+    assert.ok(
+      Object.values(recoveredPrototypes[0]!.revision.document.pages[recoveredFirstPageId]!.nodes)
+        .some((node) => node.type === "text" && node.text === "Edited and durably kept heading"),
+    );
 
     const diagramGeneration = await workspaceHandler({
       method: "POST",
