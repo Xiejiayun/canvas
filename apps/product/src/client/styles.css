@@ -216,6 +216,12 @@ dd { margin: 0; color: #b7c0d1; overflow-wrap: anywhere; }
 .candidate-card > div:first-child { display: flex; gap: 6px; }
 .candidate-completeness { border-color: transparent; color: #758096; background: transparent; }
 .candidate-card p { margin-bottom: 0; color: #707b8f; font-size: 0.73rem; line-height: 1.5; }
+.candidate-preview, .candidate-conflict { display: grid; gap: 5px; margin-top: 12px; padding: 10px; border: 1px solid #303846; border-radius: 10px; background: #0b0e14; font-size: 0.72rem; color: #8995aa; }
+.candidate-preview strong, .candidate-conflict strong { color: #d8e0ed; text-transform: capitalize; }
+.candidate-preview.clean { border-color: rgb(91 203 151 / 38%); }
+.candidate-preview.stale, .candidate-conflict { border-color: rgb(228 157 73 / 42%); }
+.candidate-result { color: #92dfb8 !important; }
+.candidate-error { color: #f2a8a8 !important; }
 
 .create-drawer { display: grid; grid-template-columns: minmax(220px, 0.55fr) minmax(0, 1.45fr); gap: 32px; margin-top: 14px; padding: 24px; }
 .drawer-heading p { max-width: 320px; margin-top: 12px; color: #6f7a8e; font-size: 0.78rem; line-height: 1.55; }

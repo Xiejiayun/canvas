@@ -110,6 +110,64 @@ export interface CandidateSet {
   revisionIds: string[];
 }
 
+export interface CandidateOperationSummary {
+  operationId: string;
+  schemaVersion: number;
+  type: string;
+}
+
+export interface CandidatePrecondition {
+  entityType: "element" | "artifact" | "context" | "designSystem" | "board";
+  entityId: string;
+  expectedRevision?: number;
+  expectedRevisionId?: string;
+  expectedContentHash?: string;
+}
+
+export interface CandidateRevisionView {
+  id: string;
+  candidateSetId: string;
+  revisionNumber: number;
+  parentRevisionId?: string;
+  proposedOperations: CandidateOperationSummary[];
+  preconditions: CandidatePrecondition[];
+}
+
+export interface CandidateDrift {
+  kind: "base_sequence_drift" | "entity_absent" | "revision_drift" | "revision_id_drift" | "content_hash_drift";
+  entityType: CandidatePrecondition["entityType"];
+  entityId: string;
+  expected: number | string;
+  current: number | string | null;
+}
+
+export interface CandidatePreview {
+  candidateSetId: string;
+  baseBoardSequence: number;
+  currentBoardSequence: number;
+  verdict: "clean" | "stale";
+  drifts: CandidateDrift[];
+}
+
+export interface CandidatePreviewResult {
+  candidateSet: CandidateSet;
+  revisions: CandidateRevisionView[];
+  preview: CandidatePreview;
+}
+
+export interface CandidateConflictReport {
+  conflicts: Array<{
+    kind: "base_sequence_drift" | "element_revision_drift" | "target_deleted" | "precondition_mismatch";
+    operationId: string;
+    elementId?: string;
+    detail: Record<string, unknown>;
+  }>;
+}
+
+export type CandidateApplyResult =
+  | { status: "applied"; transactionId: string; appliedRevisionIds: string[] }
+  | { status: "conflict"; report: CandidateConflictReport };
+
 export interface CreateTaskInput {
   capability: string;
   structuredIntent: Record<string, unknown>;
@@ -132,6 +190,11 @@ export interface LifecycleApi {
   getTask(boardId: string, taskId: string): Promise<DurableTaskAttempt>;
   listEvents(boardId: string, taskId: string, afterSequence?: number): Promise<EventsResult>;
   listCandidateSets(boardId: string, taskId: string): Promise<CandidateSet[]>;
+  previewCandidate(boardId: string, candidateSetId: string): Promise<CandidatePreviewResult>;
+  applyCandidate(boardId: string, candidateSetId: string, input: {
+    idempotencyKey: string;
+    expectedBaseBoardSequence: number;
+  }): Promise<CandidateApplyResult>;
   retryTask(boardId: string, taskId: string, expectedVersion: number): Promise<DurableTaskAttempt>;
   cancelTask(boardId: string, taskId: string, expectedVersion: number): Promise<DurableTaskAttempt>;
 }
@@ -396,6 +459,105 @@ function candidateSet(value: unknown): CandidateSet {
   };
 }
 
+function candidatePrecondition(value: unknown, path: string): CandidatePrecondition {
+  const parsed = record(value, path);
+  exact(parsed, ["entityType", "entityId", "expectedRevision", "expectedRevisionId", "expectedContentHash"], path);
+  const expectedRevision = parsed["expectedRevision"] === undefined
+    ? undefined
+    : safeInteger(parsed["expectedRevision"], `${path}.expectedRevision`);
+  const expectedRevisionId = optionalString(parsed["expectedRevisionId"], `${path}.expectedRevisionId`);
+  const expectedContentHash = optionalString(parsed["expectedContentHash"], `${path}.expectedContentHash`);
+  return {
+    entityType: enumValue(parsed["entityType"], ["element", "artifact", "context", "designSystem", "board"] as const, `${path}.entityType`),
+    entityId: string(parsed["entityId"], `${path}.entityId`),
+    ...(expectedRevision === undefined ? {} : { expectedRevision }),
+    ...(expectedRevisionId === undefined ? {} : { expectedRevisionId }),
+    ...(expectedContentHash === undefined ? {} : { expectedContentHash }),
+  };
+}
+
+function candidateOperation(value: unknown, path: string): CandidateOperationSummary {
+  const parsed = record(value, path);
+  jsonValue(parsed, path);
+  return {
+    operationId: string(parsed["operationId"], `${path}.operationId`),
+    schemaVersion: safeInteger(parsed["schemaVersion"], `${path}.schemaVersion`, 1),
+    type: string(parsed["type"], `${path}.type`),
+  };
+}
+
+function candidateRevision(value: unknown, path: string): CandidateRevisionView {
+  const parsed = record(value, path);
+  exact(parsed, [
+    "id", "candidateSetId", "revisionNumber", "parentRevisionId", "proposedOperations",
+    "proposedArtifactRevisions", "preconditions", "previewRefs", "validation", "provenance",
+  ], path);
+  if (!Array.isArray(parsed["proposedOperations"])) throw new Error(`${path}.proposedOperations must be an array`);
+  if (!Array.isArray(parsed["preconditions"])) throw new Error(`${path}.preconditions must be an array`);
+  if (!Array.isArray(parsed["proposedArtifactRevisions"])) throw new Error(`${path}.proposedArtifactRevisions must be an array`);
+  parsed["proposedArtifactRevisions"].forEach((item, index) => jsonObject(item, `${path}.proposedArtifactRevisions[${index}]`));
+  stringArray(parsed["previewRefs"], `${path}.previewRefs`);
+  jsonObject(parsed["validation"], `${path}.validation`);
+  jsonObject(parsed["provenance"], `${path}.provenance`);
+  const parentRevisionId = optionalString(parsed["parentRevisionId"], `${path}.parentRevisionId`);
+  return {
+    id: string(parsed["id"], `${path}.id`),
+    candidateSetId: string(parsed["candidateSetId"], `${path}.candidateSetId`),
+    revisionNumber: safeInteger(parsed["revisionNumber"], `${path}.revisionNumber`, 1),
+    ...(parentRevisionId === undefined ? {} : { parentRevisionId }),
+    proposedOperations: parsed["proposedOperations"].map((item, index) => candidateOperation(item, `${path}.proposedOperations[${index}]`)),
+    preconditions: parsed["preconditions"].map((item, index) => candidatePrecondition(item, `${path}.preconditions[${index}]`)),
+  };
+}
+
+function candidatePreview(value: unknown): CandidatePreview {
+  const parsed = record(value, "preview");
+  exact(parsed, ["candidateSetId", "baseBoardSequence", "currentBoardSequence", "verdict", "drifts"], "preview");
+  if (!Array.isArray(parsed["drifts"])) throw new Error("preview.drifts must be an array");
+  return {
+    candidateSetId: string(parsed["candidateSetId"], "preview.candidateSetId"),
+    baseBoardSequence: safeInteger(parsed["baseBoardSequence"], "preview.baseBoardSequence"),
+    currentBoardSequence: safeInteger(parsed["currentBoardSequence"], "preview.currentBoardSequence"),
+    verdict: enumValue(parsed["verdict"], ["clean", "stale"] as const, "preview.verdict"),
+    drifts: parsed["drifts"].map((item, index) => {
+      const path = `preview.drifts[${index}]`;
+      const drift = record(item, path);
+      exact(drift, ["kind", "entityType", "entityId", "expected", "current"], path);
+      const expected = drift["expected"];
+      const current = drift["current"];
+      if (typeof expected !== "string" && !Number.isSafeInteger(expected)) throw new Error(`${path}.expected is invalid`);
+      if (current !== null && typeof current !== "string" && !Number.isSafeInteger(current)) throw new Error(`${path}.current is invalid`);
+      return {
+        kind: enumValue(drift["kind"], ["base_sequence_drift", "entity_absent", "revision_drift", "revision_id_drift", "content_hash_drift"] as const, `${path}.kind`),
+        entityType: enumValue(drift["entityType"], ["element", "artifact", "context", "designSystem", "board"] as const, `${path}.entityType`),
+        entityId: string(drift["entityId"], `${path}.entityId`),
+        expected: expected as number | string,
+        current: current as number | string | null,
+      };
+    }),
+  };
+}
+
+function conflictReport(value: unknown): CandidateConflictReport {
+  const parsed = record(value, "report");
+  exact(parsed, ["conflicts"], "report");
+  if (!Array.isArray(parsed["conflicts"])) throw new Error("report.conflicts must be an array");
+  return {
+    conflicts: parsed["conflicts"].map((item, index) => {
+      const path = `report.conflicts[${index}]`;
+      const conflict = record(item, path);
+      exact(conflict, ["kind", "operationId", "elementId", "detail"], path);
+      const elementId = optionalString(conflict["elementId"], `${path}.elementId`);
+      return {
+        kind: enumValue(conflict["kind"], ["base_sequence_drift", "element_revision_drift", "target_deleted", "precondition_mismatch"] as const, `${path}.kind`),
+        operationId: string(conflict["operationId"], `${path}.operationId`),
+        ...(elementId === undefined ? {} : { elementId }),
+        detail: jsonObject(conflict["detail"], `${path}.detail`),
+      };
+    }),
+  };
+}
+
 function rejection(value: unknown, status: number): LifecycleApiError {
   const body = record(value, "errorBody");
   exact(body, ["rejection"], "errorBody");
@@ -461,6 +623,41 @@ export function createLifecycleApi(fetcher: FetchLike = fetch): LifecycleApi {
       exact(body, ["candidateSets"], "response");
       if (!Array.isArray(body["candidateSets"])) throw new Error("response.candidateSets must be an array");
       return body["candidateSets"].map(candidateSet);
+    },
+    async previewCandidate(boardId, candidateSetId) {
+      const body = record(await request(`/api/boards/${pathSegment(boardId)}/candidate-sets/${pathSegment(candidateSetId)}/preview`), "response");
+      exact(body, ["candidateSet", "revisions", "preview"], "response");
+      if (!Array.isArray(body["revisions"])) throw new Error("response.revisions must be an array");
+      return {
+        candidateSet: candidateSet(body["candidateSet"]),
+        revisions: body["revisions"].map((item, index) => candidateRevision(item, `response.revisions[${index}]`)),
+        preview: candidatePreview(body["preview"]),
+      };
+    },
+    async applyCandidate(boardId, candidateSetId, input) {
+      const response = await fetcher(`/api/boards/${pathSegment(boardId)}/candidate-sets/${pathSegment(candidateSetId)}/apply`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          idempotencyKey: string(input.idempotencyKey, "idempotencyKey"),
+          expectedBaseBoardSequence: safeInteger(input.expectedBaseBoardSequence, "expectedBaseBoardSequence"),
+        }),
+      });
+      const body = record(await json(response), "response");
+      if (!response.ok && response.status !== 409) throw rejection(body, response.status);
+      if (response.status === 409) {
+        exact(body, ["report"], "response");
+        return { status: "conflict", report: conflictReport(body["report"]) };
+      }
+      exact(body, ["result"], "response");
+      const result = record(body["result"], "result");
+      exact(result, ["status", "transactionId", "appliedRevisionIds"], "result");
+      if (result["status"] !== "applied") throw new Error("result.status must be applied");
+      return {
+        status: "applied",
+        transactionId: string(result["transactionId"], "result.transactionId"),
+        appliedRevisionIds: stringArray(result["appliedRevisionIds"], "result.appliedRevisionIds"),
+      };
     },
     async retryTask(boardId, taskId, expectedVersion) {
       return taskResponse(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/retry`, {

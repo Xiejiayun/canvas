@@ -88,6 +88,8 @@ const noopActions = {
   refreshTask: () => undefined,
   refreshEvents: () => undefined,
   refreshCandidates: () => undefined,
+  previewCandidate: () => undefined,
+  applyCandidate: () => undefined,
   retryTask: () => undefined,
   cancelTask: () => undefined,
 };
@@ -242,6 +244,7 @@ describe("Agent lifecycle operator UI", () => {
       taskId: "",
       events: [],
       candidateSets: [],
+      candidateActions: {},
       afterSequence: null,
     });
     expect(markup).toContain("No task selected");
@@ -331,5 +334,107 @@ describe("Agent lifecycle operator UI", () => {
       code: "expected_version_mismatch",
       message: "The selected task changed.",
     } satisfies Partial<LifecycleApiError>);
+  });
+
+  it("decodes clean and stale candidate previews and renders operations and drift", async () => {
+    const candidate = {
+      id: "set-1",
+      taskId: "task-1",
+      baseSnapshotId: "snapshot-1",
+      baseBoardSequence: 3,
+      visibility: "private" as const,
+      completeness: "complete" as const,
+      previewModeHint: "overlay" as const,
+      state: "ready" as const,
+      revisionIds: ["revision-1"],
+    };
+    const revision = {
+      id: "revision-1",
+      candidateSetId: "set-1",
+      revisionNumber: 1,
+      proposedOperations: [{ operationId: "operation-1", schemaVersion: 1, type: "createElement", element: { id: "element-2" } }],
+      proposedArtifactRevisions: [],
+      preconditions: [],
+      previewRefs: [],
+      validation: { status: "valid", findings: [] },
+      provenance: { providerId: "provider-1" },
+    };
+    const api = createLifecycleApi(async () => response({
+      candidateSet: candidate,
+      revisions: [revision],
+      preview: {
+        candidateSetId: "set-1",
+        baseBoardSequence: 3,
+        currentBoardSequence: 4,
+        verdict: "stale",
+        drifts: [{
+          kind: "base_sequence_drift",
+          entityType: "board",
+          entityId: "set-1",
+          expected: 3,
+          current: 4,
+        }],
+      },
+    }));
+
+    const preview = await api.previewCandidate("board-1", "set-1");
+    const state = operatorReducer({ ...initialOperatorState, candidateSets: [candidate] }, {
+      type: "candidatePreviewLoaded",
+      candidateSetId: "set-1",
+      preview,
+    });
+    const markup = renderToStaticMarkup(<OperatorDashboard state={state} actions={noopActions} />);
+
+    expect(preview.preview.verdict).toBe("stale");
+    expect(preview.revisions[0]?.proposedOperations[0]?.type).toBe("createElement");
+    expect(markup).toContain("stale preview");
+    expect(markup).toContain("createElement");
+    expect(markup).toContain("base_sequence_drift");
+  });
+
+  it("sends only server-safe apply fields and decodes success and conflicts", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    let conflict = false;
+    const api = createLifecycleApi(async (input, init) => {
+      calls.push({ input, init });
+      return conflict
+        ? response({ report: { conflicts: [{ kind: "base_sequence_drift", operationId: "operation-1", detail: { currentBoardSequence: 4 } }] } }, 409)
+        : response({ result: { status: "applied", transactionId: "transaction-1", appliedRevisionIds: ["revision-1"] } });
+    });
+
+    await expect(api.applyCandidate("board-1", "set-1", {
+      idempotencyKey: "apply-1",
+      expectedBaseBoardSequence: 3,
+    })).resolves.toEqual({ status: "applied", transactionId: "transaction-1", appliedRevisionIds: ["revision-1"] });
+    expect(calls[0]?.input).toBe("/api/boards/board-1/candidate-sets/set-1/apply");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ idempotencyKey: "apply-1", expectedBaseBoardSequence: 3 });
+    expect(String(calls[0]?.init?.body)).not.toContain("requestHash");
+    expect(String(calls[0]?.init?.body)).not.toContain("actorId");
+
+    conflict = true;
+    await expect(api.applyCandidate("board-1", "set-1", {
+      idempotencyKey: "apply-1",
+      expectedBaseBoardSequence: 3,
+    })).resolves.toMatchObject({ status: "conflict", report: { conflicts: [{ kind: "base_sequence_drift" }] } });
+  });
+
+  it("tracks candidate busy, applied, conflict, and context cleanup independently", () => {
+    const busy = operatorReducer(initialOperatorState, { type: "candidateActionBusy", candidateSetId: "set-1", action: "apply" });
+    const applied = operatorReducer(busy, {
+      type: "candidateApplied",
+      candidateSetId: "set-1",
+      transactionId: "transaction-1",
+      appliedRevisionIds: ["revision-1"],
+    });
+    const conflicted = operatorReducer(applied, {
+      type: "candidateConflict",
+      candidateSetId: "set-1",
+      report: { conflicts: [{ kind: "target_deleted", operationId: "operation-1", elementId: "element-1", detail: {} }] },
+    });
+
+    expect(busy.candidateActions["set-1"]?.busy).toBe("apply");
+    expect(applied.candidateActions["set-1"]?.applied?.transactionId).toBe("transaction-1");
+    expect(conflicted.candidateActions["set-1"]?.conflict?.conflicts[0]?.elementId).toBe("element-1");
+    expect(operatorReducer(conflicted, { type: "context", boardId: "board-2" }).candidateActions).toEqual({});
   });
 });

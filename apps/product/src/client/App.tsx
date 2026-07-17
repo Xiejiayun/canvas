@@ -20,6 +20,8 @@ interface DashboardActions {
   refreshTask(): void;
   refreshEvents(): void;
   refreshCandidates(): void;
+  previewCandidate(candidateSetId: string): void;
+  applyCandidate(candidateSetId: string): void;
   retryTask(): void;
   cancelTask(): void;
 }
@@ -203,17 +205,48 @@ export function OperatorDashboard({ state, actions }: { state: OperatorState; ac
               <div className="candidate-list">
                 {state.candidateSets.map((candidate) => (
                   <article className="candidate-card" key={candidate.id}>
+                    {(() => {
+                      const action = state.candidateActions[candidate.id];
+                      const preview = action?.preview;
+                      const operationCount = preview?.revisions.reduce((total, revision) => total + revision.proposedOperations.length, 0) ?? 0;
+                      const canPreview = candidate.state === "ready" && action?.busy === undefined;
+                      const canApply = candidate.state === "ready" && preview?.preview.verdict === "clean" && action?.busy === undefined;
+                      return <>
                     <div>
                       <span className={`candidate-state ${candidate.state}`}>{candidate.state}</span>
                       <span className="candidate-completeness">{candidate.completeness}</span>
                     </div>
                     <h3>{candidate.id}</h3>
                     <p>Base sequence {candidate.baseBoardSequence} · {candidate.revisionIds.length} revision{candidate.revisionIds.length === 1 ? "" : "s"}</p>
+                    {preview === undefined ? null : (
+                      <div className={`candidate-preview ${preview.preview.verdict}`}>
+                        <strong>{preview.preview.verdict} preview</strong>
+                        <span>Board {preview.preview.baseBoardSequence} → {preview.preview.currentBoardSequence} · {operationCount} operation{operationCount === 1 ? "" : "s"}</span>
+                        {preview.revisions.flatMap((revision) => revision.proposedOperations).map((operation) => (
+                          <span key={operation.operationId}>{operation.type} · {operation.operationId}</span>
+                        ))}
+                        {preview.preview.drifts.map((drift, index) => (
+                          <span key={`${drift.entityId}-${drift.kind}-${index}`}>{drift.kind}: {drift.entityId} ({String(drift.expected)} → {String(drift.current)})</span>
+                        ))}
+                      </div>
+                    )}
+                    {action?.applied === undefined ? null : <p className="candidate-result">Applied transaction {action.applied.transactionId}</p>}
+                    {action?.conflict === undefined ? null : (
+                      <div className="candidate-conflict" role="alert">
+                        <strong>Apply conflict</strong>
+                        {action.conflict.conflicts.map((conflict, index) => (
+                          <span key={`${conflict.operationId}-${index}`}>{conflict.kind} · {conflict.operationId}{conflict.elementId === undefined ? "" : ` · ${conflict.elementId}`}</span>
+                        ))}
+                      </div>
+                    )}
+                    {action?.error === undefined ? null : <p className="candidate-error">{action.error.code}: {action.error.message}</p>}
                     <div className="candidate-actions">
-                      <button className="button secondary" disabled title="Candidate preview composition is not wired yet">Preview</button>
-                      <button className="button primary" disabled title="Apply remains disabled until the composition endpoint is connected">Apply</button>
+                      <button className="button secondary" disabled={!canPreview} onClick={() => actions.previewCandidate(candidate.id)}>{action?.busy === "preview" ? "Previewing…" : "Preview"}</button>
+                      <button className="button primary" disabled={!canApply} onClick={() => actions.applyCandidate(candidate.id)}>{action?.busy === "apply" ? "Applying…" : "Apply"}</button>
                       <button className="text-button destructive" disabled title="Dismiss endpoint is not available">Dismiss</button>
                     </div>
+                      </>;
+                    })()}
                   </article>
                 ))}
               </div>
@@ -273,6 +306,48 @@ export function App({ api: injectedApi }: { api?: LifecycleApi }) {
       dispatch({ type: "candidateSetsLoaded", candidateSets: await api.listCandidateSets(state.boardId, state.selected.task.task.id) });
     } catch (error) { fail(error); }
   };
+  const previewCandidate = async (candidateSetId: string) => {
+    dispatch({ type: "candidateActionBusy", candidateSetId, action: "preview" });
+    try {
+      dispatch({
+        type: "candidatePreviewLoaded",
+        candidateSetId,
+        preview: await api.previewCandidate(state.boardId, candidateSetId),
+      });
+    } catch (error) {
+      dispatch({ type: "candidateActionRejected", candidateSetId, ...errorAction(error) });
+    }
+  };
+  const applyCandidate = async (candidateSetId: string) => {
+    const candidate = state.candidateSets.find((item) => item.id === candidateSetId);
+    const preview = state.candidateActions[candidateSetId]?.preview;
+    if (candidate === undefined || candidate.state !== "ready" || preview?.preview.verdict !== "clean") return;
+    dispatch({ type: "candidateActionBusy", candidateSetId, action: "apply" });
+    try {
+      const result = await api.applyCandidate(state.boardId, candidateSetId, {
+        idempotencyKey: `candidate-apply:${candidateSetId}:${candidate.baseBoardSequence}`,
+        expectedBaseBoardSequence: candidate.baseBoardSequence,
+      });
+      if (result.status === "conflict") {
+        dispatch({ type: "candidateConflict", candidateSetId, report: result.report });
+        return;
+      }
+      dispatch({
+        type: "candidateApplied",
+        candidateSetId,
+        transactionId: result.transactionId,
+        appliedRevisionIds: result.appliedRevisionIds,
+      });
+      if (state.selected !== undefined) {
+        dispatch({
+          type: "candidateSetsLoaded",
+          candidateSets: await api.listCandidateSets(state.boardId, state.selected.task.task.id),
+        });
+      }
+    } catch (error) {
+      dispatch({ type: "candidateActionRejected", candidateSetId, ...errorAction(error) });
+    }
+  };
   const mutateTask = async (kind: "retry" | "cancel") => {
     if (state.selected === undefined) return;
     dispatch({ type: "busy", action: kind });
@@ -318,6 +393,8 @@ export function App({ api: injectedApi }: { api?: LifecycleApi }) {
     refreshTask: () => { void refreshTask(); },
     refreshEvents: () => { void refreshEvents(); },
     refreshCandidates: () => { void refreshCandidates(); },
+    previewCandidate: (candidateSetId) => { void previewCandidate(candidateSetId); },
+    applyCandidate: (candidateSetId) => { void applyCandidate(candidateSetId); },
     retryTask: () => { void mutateTask("retry"); },
     cancelTask: () => { void mutateTask("cancel"); },
   };
