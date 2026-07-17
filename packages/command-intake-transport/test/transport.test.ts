@@ -175,7 +175,7 @@ test("route boardId is authoritative and server request fields override client v
   assert.deepEqual(boardService.calls[0]?.context, serverDeps.applyContext);
 });
 
-test("each valid request receives fresh server-owned dependencies", async () => {
+test("exact retries receive fresh server-owned dependencies without changing semantic fields", async () => {
   const boardService = acceptingService();
   let sequence = 0;
   const transportPorts = ports(boardService, () => {
@@ -184,10 +184,7 @@ test("each valid request receives fresh server-owned dependencies", async () => 
   });
 
   await handleBoardCommandRequest(request(commandBody()), transportPorts);
-  await handleBoardCommandRequest(
-    request(commandBody({ idempotencyKey: "idempotency-2" })),
-    transportPorts,
-  );
+  await handleBoardCommandRequest(request(commandBody()), transportPorts);
 
   assert.equal(sequence, 2);
   assert.equal(boardService.calls.length, 2);
@@ -202,6 +199,18 @@ test("each valid request receives fresh server-owned dependencies", async () => 
   assert.notEqual(first.context.outboxEventId, second.context.outboxEventId);
   assert.notEqual(first.context.acceptedAt, second.context.acceptedAt);
   assert.notEqual(first.context.correlationId, second.context.correlationId);
+  assert.deepEqual(
+    {
+      ...first.command,
+      commandId: "regenerated",
+      clientTimestamp: "regenerated",
+    },
+    {
+      ...second.command,
+      commandId: "regenerated",
+      clientTimestamp: "regenerated",
+    },
+  );
 });
 
 test("route and body boardId mismatch is 400 before factory or service", async () => {

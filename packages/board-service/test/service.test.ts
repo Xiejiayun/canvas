@@ -162,8 +162,9 @@ test("accepted command atomically writes snapshot, transaction, idempotency and 
   assert.equal((await port.listPendingOutboxEvents()).length, 1);
   assert.equal(
     (await port.getIdempotencyRecord(scope(), "idempotency-1"))?.requestHash
+      .match(/^board-command:v2:[0-9a-f]{64}$/u)?.[0]
       .length,
-    64,
+    81,
   );
 });
 
@@ -232,6 +233,75 @@ test("same semantic request with different object key order deduplicates", async
   assert.deepEqual(retry, first);
   assert.equal((await port.listBoardTransactions("board-1")).length, 1);
   assert.equal((await port.listPendingOutboxEvents()).length, 1);
+});
+
+test("same semantic request replays when server command identity and timestamp regenerate", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+  const first = await service.applyCommand(command(), context("1"));
+
+  const retry = await service.applyCommand(
+    {
+      ...command(),
+      commandId: "command-restarted",
+      clientTimestamp: "2026-07-17T13:00:01.000Z",
+    },
+    {
+      ...context("2"),
+      acceptedAt: "2026-07-17T13:00:02.000Z",
+    },
+  );
+
+  assert.deepEqual(retry, first);
+  assert.equal((await port.listBoardTransactions("board-1")).length, 1);
+  assert.equal((await port.listOutboxEventsAfter()).length, 1);
+  assert.equal((await port.getLatestBoardSnapshot("board-1"))?.boardSequence, 1);
+});
+
+test("regenerated fields do not hide a changed semantic request", async (t) => {
+  const cases: Array<[string, (value: BoardCommand) => BoardCommand]> = [
+    ["requested intent", (value) => ({ ...value, requestedIntent: "different" })],
+    ["base revision", (value) => ({ ...value, baseBoardRevision: 7 })],
+    [
+      "precondition",
+      (value) => ({
+        ...value,
+        preconditions: [{ entityType: "board", entityId: "board-1", expectedRevision: 7 }],
+      }),
+    ],
+    [
+      "operation",
+      (value) => ({
+        ...value,
+        operations: [{ ...value.operations[0]!, operationId: "operation-changed" }],
+      }),
+    ],
+  ];
+
+  for (const [name, change] of cases) {
+    await t.test(name, async () => {
+      const port = new InMemoryPersistenceAdapter();
+      const service = new BoardService(port);
+      await service.bootstrapBoard({ initialSnapshot: snapshot() });
+      await service.applyCommand(command(), context("1"));
+
+      const result = await service.applyCommand(
+        change({
+          ...command(),
+          commandId: "command-restarted",
+          clientTimestamp: "2026-07-17T13:00:01.000Z",
+        }),
+        context("2"),
+      );
+
+      assert.equal(result.status, "conflict");
+      if (result.status !== "conflict") return;
+      assert.equal(result.rejection.code, "idempotency_key_reused");
+      assert.equal((await port.listBoardTransactions("board-1")).length, 1);
+      assert.equal((await port.listOutboxEventsAfter()).length, 1);
+    });
+  }
 });
 
 test("same idempotency key with a different request returns structured reuse conflict", async () => {

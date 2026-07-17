@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type {
   ActorRef,
   BoardCommand,
@@ -26,6 +25,10 @@ import {
   BoardServiceRejected,
   reject,
 } from "./errors.js";
+import {
+  boardCommandRequestHash,
+  hashCanonicalJson,
+} from "./request-hash.js";
 
 export interface BootstrapBoardInput {
   initialSnapshot: BoardSnapshotRecord;
@@ -55,25 +58,6 @@ export type BoardCommandConflict = Rejection | BoardServiceRejection;
 export type ApplyCommandResult =
   | { status: "accepted"; transaction: BoardTransaction }
   | { status: "conflict"; rejection: BoardCommandConflict };
-
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
-  }
-  const record = value as Record<string, unknown>;
-  const fields = Object.keys(record)
-    .filter((key) => record[key] !== undefined)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
-  return `{${fields.join(",")}}`;
-}
-
-function hash(value: unknown): string {
-  return createHash("sha256").update(canonicalJson(value)).digest("hex");
-}
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -159,7 +143,7 @@ export class BoardService {
     context: ApplyCommandContext,
   ): Promise<ApplyCommandResult> {
     const scope = idempotencyScope(command, context);
-    const requestHash = hash(command);
+    const requestHash = boardCommandRequestHash(command);
     const existing = await this.#port.getIdempotencyRecord(
       scope,
       command.idempotencyKey,
@@ -237,7 +221,7 @@ export class BoardService {
       boardId: command.boardId,
       boardSequence: nextDocument.boardRevision,
       document: nextDocument,
-      contentHash: hash(nextDocument),
+      contentHash: hashCanonicalJson(nextDocument),
       createdAt: context.acceptedAt,
       verified: true,
     };

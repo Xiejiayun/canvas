@@ -34,6 +34,7 @@ import {
   type TestDatabase,
 } from "./harness.js";
 import { registerCandidateApplyContracts } from "./candidate-apply.contracts.js";
+import { registerBoardCommandIdempotencyContracts } from "./board-command-idempotency.contracts.js";
 import { registerUndoLineageContracts } from "./undo-lineage.contracts.js";
 
 const harness = new PostgresContractHarness();
@@ -49,6 +50,7 @@ after(async () => {
 });
 
 registerCandidateApplyContracts(harness);
+registerBoardCommandIdempotencyContracts(harness);
 registerUndoLineageContracts(harness);
 
 test("[OS01] v4 initializes from existing MAX and assigns the next sequence", async () => {
