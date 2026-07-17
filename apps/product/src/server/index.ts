@@ -1,21 +1,70 @@
-import { createProductServer } from "./app";
+import {
+  createPostgresRuntimeComposition,
+  parseProductRuntimeConfig,
+  ProductRuntime,
+  type PostgresRuntimeHttpFactory,
+  type ProductRuntimeConfig,
+} from "@societas/product-runtime";
 
-const port = Number.parseInt(process.env.PORT ?? "3000", 10);
-const host = process.env.HOST ?? "0.0.0.0";
-const app = await createProductServer({ logger: true });
+import { createProductServer, type ApiHandler } from "./app.js";
 
-async function shutdown(signal: string) {
-  app.log.info({ signal }, "Shutting down product server");
-  await app.close();
-  process.exitCode = 0;
+const unavailableHandler: ApiHandler = async () => ({
+  statusCode: 501,
+  body: {
+    rejection: {
+      code: "product_route_not_available",
+      message: "This product route is not available in the lifecycle Demo runtime.",
+    },
+  },
+});
+
+function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFactory {
+  return {
+    async build(input) {
+      const app = await createProductServer({
+        logger: true,
+        runtime: { isReady: input.isReady },
+        apiHandlers: {
+          boardCommand: unavailableHandler,
+          candidateApply: unavailableHandler,
+          undoRedo: unavailableHandler,
+          presence: unavailableHandler,
+          agentLifecycle: input.handler,
+        },
+      });
+      return {
+        async listen() {
+          await app.listen({ host: config.host, port: config.port });
+        },
+        async close() {
+          await app.close();
+        },
+      };
+    },
+  };
 }
 
-process.once("SIGINT", () => void shutdown("SIGINT"));
-process.once("SIGTERM", () => void shutdown("SIGTERM"));
+const config = parseProductRuntimeConfig(process.env);
+const runtime = new ProductRuntime(
+  createPostgresRuntimeComposition(config, createHttpFactory(config)),
+);
+
+async function shutdown(signal: string): Promise<void> {
+  console.info(`Shutting down product runtime after ${signal}`);
+  try {
+    await runtime.stop();
+    process.exitCode = 0;
+  } catch (error) {
+    console.error("Product runtime shutdown failed", error);
+    process.exitCode = 1;
+  }
+}
 
 try {
-  await app.listen({ host, port });
+  await runtime.start();
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
 } catch (error) {
-  app.log.error(error);
+  console.error("Product runtime startup failed", error);
   process.exitCode = 1;
 }

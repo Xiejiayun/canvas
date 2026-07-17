@@ -8,6 +8,7 @@ WORKDIR /workspace
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/product/package.json apps/product/package.json
+COPY packages packages
 RUN pnpm install --frozen-lockfile
 
 COPY tsconfig.base.json eslint.config.mjs ./
