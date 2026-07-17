@@ -643,3 +643,11 @@ test("corrupt: planning is fail-closed rejected as unsupported input", () => {
   };
   expectReject(() => toQueued(corrupt, T1), "corrupt_record");
 });
+
+test("corrupt: created task not on its initial attempt is rejected", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("created", { currentAttemptNumber: 5 }),
+    attempt: durableAttempt("queued", { attempt: baseAttempt(5, "queued") }),
+  };
+  expectReject(() => toQueued(corrupt, T1), "corrupt_record");
+});

@@ -243,7 +243,14 @@ function assertShapeForStatus(taskAttempt: DurableTaskAttempt): void {
   switch (task.task.status) {
     case "created":
       // create→queued is the only supported entry. A created task must be paired with the
-      // exact clean initial attempt: nested status queued, leaseVersion 0, no residue.
+      // exact clean initial attempt: it is the FIRST attempt (currentAttemptNumber 1, and
+      // therefore attemptNumber 1 via assertCoherent), nested status queued, leaseVersion 0,
+      // and no residue.
+      if (task.currentAttemptNumber !== 1) {
+        reject("corrupt_record", "created task must be on its initial attempt (currentAttemptNumber 1)", {
+          currentAttemptNumber: task.currentAttemptNumber,
+        });
+      }
       if (attempt.attempt.status !== "queued") {
         reject("corrupt_record", "created task must pair with a queued initial attempt", {
           attemptStatus: attempt.attempt.status,
