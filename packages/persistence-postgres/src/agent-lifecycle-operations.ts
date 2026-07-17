@@ -387,12 +387,10 @@ function lifecycleEvent(
   };
 }
 
-async function persistGeneratedCandidates(
-  tx: SqlExecutor,
+function assertGeneratedCompletionCoherent(
   taskAttempt: DurableTaskAttempt,
   generated: GeneratedCandidatePayload,
-  finalRequestHash: string,
-): Promise<void> {
+): void {
   if (generated.candidateSet.taskId !== taskAttempt.task.task.id) {
     reject("corrupt_record", "generated candidate task diverges from lifecycle task");
   }
@@ -408,6 +406,15 @@ async function persistGeneratedCandidates(
   if (stable(expectedRevisionIds) !== stable(generated.candidateSet.revisionIds)) {
     reject("corrupt_record", "generated candidate revisionIds are not ordered revisions");
   }
+}
+
+async function persistGeneratedCandidates(
+  tx: SqlExecutor,
+  taskAttempt: DurableTaskAttempt,
+  generated: GeneratedCandidatePayload,
+  finalRequestHash: string,
+): Promise<void> {
+  assertGeneratedCompletionCoherent(taskAttempt, generated);
   const created = await candidateOps.createCandidateSet(tx, {
     id: generated.candidateSet.id,
     taskId: generated.candidateSet.taskId,
@@ -458,22 +465,18 @@ export async function completeAttempt(
   const locked = await lockTaskAttemptByAttemptId(tx, attemptId);
   const currentAttempt = locked.taskAttempt.attempt;
   const scope = completionScope(locked.tenantId, locked.taskAttempt);
-  const key = completionIdempotencyKey(attemptId, input.leaseVersion);
   if (locked.taskAttempt.task.task.status !== "running") {
-    const fence = currentAttempt.completingFence;
-    if (fence?.leaseToken !== input.leaseToken || fence.leaseVersion !== input.leaseVersion) {
-      reject("lease_fenced", "completion fence is stale");
-    }
     if (currentAttempt.attempt.status !== "succeeded") {
       reject("invalid_transition", "attempt already finalized without success");
     }
+    const fence = currentAttempt.completingFence;
+    if (fence === undefined) {
+      reject("corrupt_record", "completed attempt is missing its completing fence");
+    }
+    const key = completionIdempotencyKey(attemptId, fence.leaseVersion);
     const replay = await getIdempotencyRecord(tx, scope, key);
     if (replay === undefined) {
       reject("corrupt_record", "completed attempt is missing immutable replay authority");
-    }
-    const requestHash = completionRequestHash(input.finalRequestHash, generated);
-    if (currentAttempt.finalRequestHash !== input.finalRequestHash || replay.requestHash !== requestHash) {
-      reject("completion_payload_conflict", "completion replay payload differs");
     }
     const stored = decodeCompletionResult(
       replay.result,
@@ -483,12 +486,29 @@ export async function completeAttempt(
     if (stable(stored.taskAttempt) !== stable(locked.taskAttempt)) {
       reject("corrupt_record", "completion idempotency result diverges from lifecycle rows");
     }
-    if (stable(stored.generated) !== stable(generated)) {
+    assertGeneratedCompletionCoherent(stored.taskAttempt, stored.generated);
+    const storedFinalRequestHash = stored.taskAttempt.attempt.finalRequestHash;
+    if (storedFinalRequestHash === undefined) {
+      reject("corrupt_record", "completion idempotency result is missing finalRequestHash");
+    }
+    if (replay.requestHash !== completionRequestHash(storedFinalRequestHash, stored.generated)) {
+      reject("corrupt_record", "completion idempotency digest does not match its result");
+    }
+    if (fence.leaseToken !== input.leaseToken || fence.leaseVersion !== input.leaseVersion) {
+      reject("lease_fenced", "completion fence is stale");
+    }
+    const requestHash = completionRequestHash(input.finalRequestHash, generated);
+    if (
+      currentAttempt.finalRequestHash !== input.finalRequestHash
+      || replay.requestHash !== requestHash
+      || stable(stored.generated) !== stable(generated)
+    ) {
       reject("completion_payload_conflict", "completion replay payload differs");
     }
     return structuredClone(stored.taskAttempt);
   }
 
+  const key = completionIdempotencyKey(attemptId, input.leaseVersion);
   if (await getIdempotencyRecord(tx, scope, key) !== undefined) {
     reject("corrupt_record", "completion idempotency row predates terminal lifecycle state");
   }

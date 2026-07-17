@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import type { CandidateRevision, CandidateSet } from "@societas/agent-contracts";
@@ -113,6 +114,23 @@ function generatedCandidates(
     },
     revisions: [revision],
   };
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, child]) => `${JSON.stringify(key)}:${stableJson(child)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function completionDigest(finalRequestHash: string, generated: unknown): string {
+  return createHash("sha256")
+    .update(stableJson({ finalRequestHash, generated }))
+    .digest("hex");
 }
 
 async function lifecycleWriteCounts(
@@ -841,6 +859,60 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
           malformed.claimed.taskAttempt.attempt.attempt.id,
           malformed.input,
           malformed.generated,
+        ),
+        (error: unknown) => lifecycleCode(error) === "corrupt_record",
+      );
+
+      const staleDigest = await completeTask("stale-digest");
+      const staleKey = `${staleDigest.claimed.taskAttempt.attempt.attempt.id}:1`;
+      const staleRow = await pool.query(
+        `SELECT result FROM idempotency_record
+         WHERE operation = 'agent-task-complete' AND idempotency_key = $1`,
+        [staleKey],
+      );
+      const staleResult = structuredClone(staleRow.rows[0]?.["result"]) as {
+        generated: { candidateSet: CandidateSet };
+      };
+      staleResult.generated.candidateSet.visibility = "shared";
+      await pool.query(
+        `UPDATE idempotency_record SET result = $2::jsonb
+         WHERE operation = 'agent-task-complete' AND idempotency_key = $1`,
+        [staleKey, JSON.stringify(staleResult)],
+      );
+      await assert.rejects(
+        lifecycleFacade.completeAttempt(
+          staleDigest.claimed.taskAttempt.attempt.attempt.id,
+          staleDigest.input,
+          staleDigest.generated,
+        ),
+        (error: unknown) => lifecycleCode(error) === "corrupt_record",
+      );
+
+      const invalid = await completeTask("invalid");
+      const invalidKey = `${invalid.claimed.taskAttempt.attempt.attempt.id}:1`;
+      const invalidRow = await pool.query(
+        `SELECT result FROM idempotency_record
+         WHERE operation = 'agent-task-complete' AND idempotency_key = $1`,
+        [invalidKey],
+      );
+      const invalidResult = structuredClone(invalidRow.rows[0]?.["result"]) as {
+        generated: { candidateSet: CandidateSet };
+      };
+      invalidResult.generated.candidateSet.state = "draft";
+      await pool.query(
+        `UPDATE idempotency_record SET result = $2::jsonb, request_hash = $3
+         WHERE operation = 'agent-task-complete' AND idempotency_key = $1`,
+        [
+          invalidKey,
+          JSON.stringify(invalidResult),
+          completionDigest("final-al17-invalid", invalidResult.generated),
+        ],
+      );
+      await assert.rejects(
+        lifecycleFacade.completeAttempt(
+          invalid.claimed.taskAttempt.attempt.attempt.id,
+          invalid.input,
+          invalid.generated,
         ),
         (error: unknown) => lifecycleCode(error) === "corrupt_record",
       );
