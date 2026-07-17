@@ -222,43 +222,12 @@ importers:
       '@societas/candidate-conflict':
         specifier: workspace:*
         version: link:../candidate-conflict
-    devDependencies:
-      '@societas/board-schema':
-        specifier: workspace:*
-        version: link:../board-schema
-      '@societas/board-service':
-        specifier: workspace:*
-        version: link:../board-service
-      '@societas/candidate-store':
-        specifier: workspace:*
-        version: link:../candidate-store
-      '@societas/persistence-ports':
-        specifier: workspace:*
-        version: link:../persistence-ports
 
   packages/candidate-apply-vertical:
     dependencies:
-      '@societas/agent-contracts':
-        specifier: workspace:*
-        version: link:../agent-contracts
-      '@societas/board-schema':
-        specifier: workspace:*
-        version: link:../board-schema
-      '@societas/board-service':
-        specifier: workspace:*
-        version: link:../board-service
       '@societas/candidate-apply':
         specifier: workspace:*
         version: link:../candidate-apply
-      '@societas/candidate-conflict':
-        specifier: workspace:*
-        version: link:../candidate-conflict
-      '@societas/candidate-store':
-        specifier: workspace:*
-        version: link:../candidate-store
-      '@societas/persistence-ports':
-        specifier: workspace:*
-        version: link:../persistence-ports
 
   packages/candidate-conflict:
     dependencies:

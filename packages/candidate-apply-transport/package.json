@@ -16,11 +16,5 @@
     "@societas/candidate-apply": "workspace:*",
     "@societas/candidate-apply-vertical": "workspace:*",
     "@societas/candidate-conflict": "workspace:*"
-  },
-  "devDependencies": {
-    "@societas/board-schema": "workspace:*",
-    "@societas/board-service": "workspace:*",
-    "@societas/candidate-store": "workspace:*",
-    "@societas/persistence-ports": "workspace:*"
   }
 }

@@ -1,298 +1,303 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type {
-  BoardDocument,
-  BoardOperation,
-  ID,
-  NewElementInput,
-} from "@societas/board-schema";
-import { ROOT_PARENT } from "@societas/board-schema";
 import {
-  BoardService,
-  type ApplyCommandContext,
-} from "@societas/board-service";
-import {
-  InMemoryCandidateApplyIdempotencyStore,
-  type ConflictClassifier,
+  CandidateApplyRejected,
+  type ApplyResult,
+  type CandidateApplyAtomicDeps,
+  type CandidateApplyAtomicPort,
 } from "@societas/candidate-apply";
-import type { ConflictReport } from "@societas/candidate-conflict";
 import {
-  InMemoryCandidateStore,
-  type CandidateRevisionDraft,
-} from "@societas/candidate-store";
-import {
-  InMemoryPersistenceAdapter,
-  type BoardSnapshotRecord,
-} from "@societas/persistence-ports";
-import { handleCandidateApplyRequest } from "../src/index.js";
+  handleCandidateApplyRequest,
+  type CandidateApplyTransportPorts,
+  type DecodedCandidateApplyRequest,
+} from "../src/index.js";
 
-const ACCEPTED_AT = "2026-07-17T00:00:00.000Z";
-const BOARD_ID = "board-1";
-const ACTOR_ID = "agent-1";
-const SET_ID = "set-1";
+const PATH = "/api/boards/board-route/candidate-sets/set-route/apply";
 
-function emptyBoard(): BoardDocument {
+function request(body: unknown, path = PATH): unknown {
+  return { method: "POST", path, body };
+}
+
+function applyBody(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
-    id: BOARD_ID,
-    projectId: "project-1",
-    schemaVersion: 1,
-    boardRevision: 0,
-    contextRevisionId: "context-1",
-    elements: {},
-    orderByParent: { [ROOT_PARENT]: [] },
-    createdAt: ACCEPTED_AT,
-    updatedAt: ACCEPTED_AT,
-  };
-}
-
-function initialSnapshot(): BoardSnapshotRecord {
-  return {
-    snapshotId: "snapshot-0",
-    boardId: BOARD_ID,
-    boardSequence: 0,
-    document: emptyBoard(),
-    contentHash: "initial-hash",
-    createdAt: ACCEPTED_AT,
-    verified: true,
-  };
-}
-
-function shape(id: string): NewElementInput {
-  return {
-    id,
-    type: "shape",
-    schemaVersion: 1,
-    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
-    opacity: 1,
-    visible: true,
-    locked: false,
-    shape: "rectangle",
-    width: 100,
-    height: 80,
-  };
-}
-
-function createOperation(elementId: string): BoardOperation {
-  return {
-    operationId: `operation-${elementId}`,
-    schemaVersion: 1,
-    type: "createElement",
-    element: shape(elementId),
-  };
-}
-
-function revision(id: string, elementId: string): CandidateRevisionDraft {
-  return {
-    id,
-    proposedOperations: [createOperation(elementId)],
-    proposedArtifactRevisions: [],
-    preconditions: [],
-    previewRefs: [],
-    validation: { status: "valid", messages: [] },
-    provenance: {
-      source: "agent-apply",
-      taskId: "task-1",
-      attemptId: "attempt-1",
-      providerId: "provider-1",
-      modelOrAgentId: "model-1",
-    },
-  };
-}
-
-async function readyStore(): Promise<InMemoryCandidateStore> {
-  const store = new InMemoryCandidateStore();
-  await store.createCandidateSet({
-    id: SET_ID,
-    taskId: "task-1",
-    creatorActorId: ACTOR_ID,
-    baseSnapshotId: "snapshot-0",
-    baseBoardSequence: 0,
-    completeness: "complete",
-    previewModeHint: "overlay",
-    idempotencyKey: "create-set-1",
-    requestHash: "hash-create-set-1",
-  });
-  await store.appendCandidateRevision({
-    candidateSetId: SET_ID,
-    actorId: ACTOR_ID,
-    idempotencyKey: "append-revision-1",
-    requestHash: "hash-append-revision-1",
-    revision: revision("revision-1", "shape-a"),
-  });
-  await store.transitionCandidateSet({
-    candidateSetId: SET_ID,
-    actorId: ACTOR_ID,
-    targetState: "ready",
-  });
-  return store;
-}
-
-class NoConflictClassifier implements ConflictClassifier {
-  classify(): ConflictReport | null {
-    return null;
-  }
-}
-
-class AlwaysConflictClassifier implements ConflictClassifier {
-  classify(): ConflictReport {
-    return {
-      conflicts: [
-        { kind: "base_sequence_drift", operationId: "operation-shape-a", detail: {} },
-      ],
-    };
-  }
-}
-
-function boardContext(): ApplyCommandContext {
-  return {
-    tenantId: "tenant-1",
-    actor: { actorId: ACTOR_ID, actorType: "agent" },
-    transactionId: "transaction-1",
-    acceptedAt: ACCEPTED_AT,
-    snapshotId: "snapshot-1",
-    outboxEventId: "outbox-1",
-    outboxSequence: 1,
-    correlationId: "correlation-1",
-  };
-}
-
-async function ports(
-  candidateStore: InMemoryCandidateStore | undefined = undefined,
-  conflictClassifier: ConflictClassifier = new NoConflictClassifier(),
-) {
-  candidateStore ??= await readyStore();
-  const port = new InMemoryPersistenceAdapter([initialSnapshot()]);
-  return {
-    port,
-    transportPorts: {
-      facadePorts: {
-        boardService: new BoardService(port),
-        candidateStore,
-        conflictClassifier,
-        idempotencyStore: new InMemoryCandidateApplyIdempotencyStore(),
-        boardId: BOARD_ID as ID,
-        clientTimestamp: ACCEPTED_AT,
-      },
-      deps: {
-        boardContext: boardContext(),
-        commandId: "command-apply-set-1",
-      },
-    },
-  };
-}
-
-function request(body: unknown): Record<string, unknown> {
-  return {
-    method: "POST",
-    path: `/api/boards/${BOARD_ID}/candidate-sets/${SET_ID}/apply`,
-    body,
-  };
-}
-
-function applyBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    candidateSetId: SET_ID,
-    actorId: ACTOR_ID,
-    idempotencyKey: "apply-set-1",
-    requestHash: "hash-apply-set-1",
+    actorId: "agent-1",
+    idempotencyKey: "apply-1",
+    requestHash: "hash-1",
     expectedBaseBoardSequence: 0,
     ...overrides,
   };
 }
 
-test("a ready candidate set applies on the real board and returns 200", async () => {
-  const { port, transportPorts } = await ports();
-  const response = await handleCandidateApplyRequest(request(applyBody()), transportPorts);
+function deps(
+  sequence: number,
+  boardId = "board-factory",
+): CandidateApplyAtomicDeps {
+  const suffix = String(sequence);
+  const timestamp = `2026-07-17T00:00:0${suffix}.000Z`;
+  return {
+    boardId,
+    commandId: `command-${suffix}`,
+    clientTimestamp: timestamp,
+    boardContext: {
+      tenantId: "tenant-1",
+      actor: { actorId: "agent-1", actorType: "agent" },
+      transactionId: `transaction-${suffix}`,
+      acceptedAt: timestamp,
+      snapshotId: `snapshot-${suffix}`,
+      outboxEventId: `outbox-${suffix}`,
+      outboxSequence: sequence,
+      correlationId: `correlation-${suffix}`,
+    },
+  };
+}
 
-  assert.equal(response.statusCode, 200);
-  if (response.statusCode !== 200) throw new Error("unreachable");
-  assert.equal(response.body.result.status, "applied");
-  assert.deepEqual(response.body.result.appliedRevisionIds, ["revision-1"]);
+class RecordingAtomicApply implements CandidateApplyAtomicPort {
+  readonly calls: Array<{ input: unknown; deps: CandidateApplyAtomicDeps }> = [];
+  run: (
+    input: unknown,
+    deps: CandidateApplyAtomicDeps,
+  ) => Promise<ApplyResult>;
 
-  const snapshot = await port.getLatestBoardSnapshot(BOARD_ID);
-  assert.ok(snapshot);
-  assert.equal(snapshot.document.boardRevision, 1);
-  assert.ok(snapshot.document.elements["shape-a"]);
-});
+  constructor(
+    run: (
+      input: unknown,
+      deps: CandidateApplyAtomicDeps,
+    ) => Promise<ApplyResult>,
+  ) {
+    this.run = run;
+  }
 
-test("a classifier conflict returns 409 with the conflict report and no board write", async () => {
-  const { port, transportPorts } = await ports(
-    await readyStore(),
-    new AlwaysConflictClassifier(),
-  );
-  const response = await handleCandidateApplyRequest(request(applyBody()), transportPorts);
+  async applyCandidateSet(
+    input: unknown,
+    applyDeps: CandidateApplyAtomicDeps,
+  ): Promise<ApplyResult> {
+    this.calls.push({ input, deps: applyDeps });
+    return await this.run(input, applyDeps);
+  }
+}
 
-  assert.equal(response.statusCode, 409);
-  if (response.statusCode !== 409) throw new Error("unreachable");
-  assert.equal(response.body.report.conflicts.length, 1);
+function ports(
+  atomicApply: RecordingAtomicApply,
+  depsFor?: (request: DecodedCandidateApplyRequest) => CandidateApplyAtomicDeps,
+): CandidateApplyTransportPorts {
+  return {
+    facadePorts: { atomicApply },
+    depsFor: depsFor ?? (() => deps(1)),
+  };
+}
 
-  const snapshot = await port.getLatestBoardSnapshot(BOARD_ID);
-  assert.equal(snapshot?.boardSequence, 0);
-});
+test("valid routes return 200 and call the atomic facade once", async () => {
+  const applied: ApplyResult = {
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: ["revision-1"],
+  };
+  const atomicApply = new RecordingAtomicApply(async () => applied);
 
-test("a candidate rejection surfaces as 422", async () => {
-  const { transportPorts } = await ports();
   const response = await handleCandidateApplyRequest(
-    request(applyBody({ expectedBaseBoardSequence: 5 })),
-    transportPorts,
+    request(applyBody()),
+    ports(atomicApply),
   );
 
-  assert.equal(response.statusCode, 422);
-  if (response.statusCode !== 422) throw new Error("unreachable");
-  assert.equal(response.body.rejection.code, "candidate_base_mismatch");
+  assert.deepEqual(response, { statusCode: 200, body: { result: applied } });
+  assert.equal(atomicApply.calls.length, 1);
 });
 
-test("a forbidden body field surfaces as 422 from candidate-apply", async () => {
-  const { transportPorts } = await ports();
+test("route boardId and candidateSetId are authoritative", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  }));
+  let decoded: DecodedCandidateApplyRequest | undefined;
+
+  await handleCandidateApplyRequest(
+    request(applyBody()),
+    ports(atomicApply, (requestValue) => {
+      decoded = requestValue;
+      return deps(1, "board-wrong");
+    }),
+  );
+
+  assert.equal(decoded?.boardId, "board-route");
+  assert.equal(decoded?.candidateSetId, "set-route");
+  assert.equal(atomicApply.calls[0]?.deps.boardId, "board-route");
+  assert.deepEqual(atomicApply.calls[0]?.input, {
+    ...applyBody(),
+    candidateSetId: "set-route",
+  });
+});
+
+test("each valid request receives fresh factory deps", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied",
+    transactionId: "transaction-result",
+    appliedRevisionIds: [],
+  }));
+  const decodedRequests: DecodedCandidateApplyRequest[] = [];
+  let sequence = 0;
+  const transportPorts = ports(atomicApply, (decoded) => {
+    decodedRequests.push(decoded);
+    sequence += 1;
+    return deps(sequence);
+  });
+
+  await handleCandidateApplyRequest(request(applyBody()), transportPorts);
+  await handleCandidateApplyRequest(request(applyBody()), transportPorts);
+
+  assert.equal(decodedRequests.length, 2);
+  assert.equal(atomicApply.calls.length, 2);
+  const first = atomicApply.calls[0]?.deps;
+  const second = atomicApply.calls[1]?.deps;
+  assert.ok(first !== undefined);
+  assert.ok(second !== undefined);
+  assert.notEqual(first.commandId, second.commandId);
+  assert.notEqual(first.clientTimestamp, second.clientTimestamp);
+  assert.notEqual(
+    first.boardContext.transactionId,
+    second.boardContext.transactionId,
+  );
+  assert.notEqual(
+    first.boardContext.snapshotId,
+    second.boardContext.snapshotId,
+  );
+  assert.notEqual(
+    first.boardContext.outboxEventId,
+    second.boardContext.outboxEventId,
+  );
+  assert.notEqual(
+    first.boardContext.outboxSequence,
+    second.boardContext.outboxSequence,
+  );
+  assert.notEqual(first.boardContext.acceptedAt, second.boardContext.acceptedAt);
+});
+
+test("conflicts map to 409 unchanged", async () => {
+  const conflict: ApplyResult = {
+    status: "conflict",
+    report: { conflicts: [] },
+  };
+  const atomicApply = new RecordingAtomicApply(async () => conflict);
+
   const response = await handleCandidateApplyRequest(
-    request(applyBody({ transactionId: "smuggled" })),
-    transportPorts,
+    request(applyBody()),
+    ports(atomicApply),
   );
 
-  assert.equal(response.statusCode, 422);
-  if (response.statusCode !== 422) throw new Error("unreachable");
-  assert.equal(response.body.rejection.code, "forbidden_field");
+  assert.deepEqual(response, {
+    statusCode: 409,
+    body: { report: conflict.report },
+  });
 });
 
-test("envelope, method, route, and body-shape errors map to 400", async () => {
-  const { transportPorts } = await ports();
+test("candidate facade rejections map to 422 unchanged", async () => {
+  const rejection = {
+    code: "forbidden_field" as const,
+    message: "server-owned field is forbidden",
+    detail: { path: "$.commandId" },
+  };
+  const atomicApply = new RecordingAtomicApply(async () => {
+    throw new CandidateApplyRejected(rejection);
+  });
 
-  const badMethod = await handleCandidateApplyRequest(
-    { ...request(applyBody()), method: "GET" },
-    transportPorts,
-  );
-  assert.equal(badMethod.statusCode, 400);
-
-  const badRoute = await handleCandidateApplyRequest(
-    { ...request(applyBody()), path: "/api/boards/board-1/apply" },
-    transportPorts,
-  );
-  assert.equal(badRoute.statusCode, 400);
-
-  const extraKey = await handleCandidateApplyRequest(
-    { ...request(applyBody()), extra: true },
-    transportPorts,
-  );
-  assert.equal(extraKey.statusCode, 400);
-
-  const bodyNotObject = await handleCandidateApplyRequest(
-    request("nope"),
-    transportPorts,
-  );
-  assert.equal(bodyNotObject.statusCode, 400);
-});
-
-test("a route/body candidateSetId mismatch is a 400 before any apply", async () => {
-  const { port, transportPorts } = await ports();
   const response = await handleCandidateApplyRequest(
-    request(applyBody({ candidateSetId: "set-2" })),
-    transportPorts,
+    request(applyBody()),
+    ports(atomicApply),
+  );
+
+  assert.deepEqual(response, { statusCode: 422, body: { rejection } });
+});
+
+test("envelope, method, route, and body errors map to 400", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  }));
+  const transportPorts = ports(atomicApply);
+  const validRequest = request(applyBody()) as Record<string, unknown>;
+  const invalidRequests = [
+    { ...validRequest, method: "GET" },
+    request(applyBody(), "/api/boards/board-route/apply"),
+    { ...validRequest, extra: true },
+    request("not-an-object"),
+  ];
+
+  for (const invalidRequest of invalidRequests) {
+    const response = await handleCandidateApplyRequest(
+      invalidRequest,
+      transportPorts,
+    );
+    assert.equal(response.statusCode, 400);
+  }
+  assert.equal(atomicApply.calls.length, 0);
+});
+
+test("candidateSetId mismatch is 400 before deps or facade calls", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  }));
+  let factoryCalls = 0;
+
+  const response = await handleCandidateApplyRequest(
+    request(applyBody({ candidateSetId: "set-body" })),
+    ports(atomicApply, () => {
+      factoryCalls += 1;
+      return deps(1);
+    }),
   );
 
   assert.equal(response.statusCode, 400);
   if (response.statusCode !== 400) throw new Error("unreachable");
-  assert.equal(response.body.rejection.detail?.["path"], "$.body.candidateSetId");
+  assert.equal(
+    response.body.rejection.detail?.["path"],
+    "$.body.candidateSetId",
+  );
+  assert.equal(factoryCalls, 0);
+  assert.equal(atomicApply.calls.length, 0);
+});
 
-  const snapshot = await port.getLatestBoardSnapshot(BOARD_ID);
-  assert.equal(snapshot?.boardSequence, 0);
+test("awaits the atomic facade before resolving", async () => {
+  let release: ((result: ApplyResult) => void) | undefined;
+  const delayed = new Promise<ApplyResult>((resolve) => {
+    release = resolve;
+  });
+  const atomicApply = new RecordingAtomicApply(async () => delayed);
+  let settled = false;
+
+  const pending = handleCandidateApplyRequest(
+    request(applyBody()),
+    ports(atomicApply),
+  ).then((response) => {
+    settled = true;
+    return response;
+  });
+  await Promise.resolve();
+  assert.equal(settled, false);
+
+  assert.ok(release !== undefined);
+  release({
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  });
+
+  assert.equal((await pending).statusCode, 200);
+  assert.equal(settled, true);
+});
+
+test("unknown operational errors propagate unchanged", async () => {
+  const operationalError = new Error("database unavailable");
+  const atomicApply = new RecordingAtomicApply(async () => {
+    throw operationalError;
+  });
+
+  await assert.rejects(
+    handleCandidateApplyRequest(request(applyBody()), ports(atomicApply)),
+    (error: unknown) => error === operationalError,
+  );
 });

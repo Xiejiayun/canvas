@@ -14,13 +14,7 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
-      "@societas/board-schema": ["../board-schema/src/index.ts"],
-      "@societas/board-service": ["../board-service/src/index.ts"],
-      "@societas/candidate-apply": ["../candidate-apply/src/index.ts"],
-      "@societas/candidate-conflict": ["../candidate-conflict/src/index.ts"],
-      "@societas/candidate-store": ["../candidate-store/src/index.ts"],
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"]
+      "@societas/candidate-apply": ["../candidate-apply/src/index.ts"]
     }
   },
   "include": ["src", "test"]

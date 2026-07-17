@@ -59,10 +59,14 @@ export async function handleCandidateApplyRequest(
 ): Promise<CandidateApplyTransportResponse> {
   try {
     const request = decodeCandidateApplyRequest(raw);
+    const deps = ports.depsFor(request);
     const result = await applyCandidateSetVertical(
-      request.input,
+      {
+        ...(request.input as Record<string, unknown>),
+        candidateSetId: request.candidateSetId,
+      },
       ports.facadePorts,
-      ports.deps,
+      { ...deps, boardId: request.boardId },
     );
     return encodeCandidateApplyResult(result);
   } catch (error: unknown) {

@@ -19,7 +19,7 @@ export interface DecodedCandidateApplyRequest {
 
 export interface CandidateApplyTransportPorts {
   facadePorts: CandidateApplyVerticalPorts;
-  deps: CandidateApplyVerticalDeps;
+  depsFor(request: DecodedCandidateApplyRequest): CandidateApplyVerticalDeps;
 }
 
 export interface FacadeRejectionBody {

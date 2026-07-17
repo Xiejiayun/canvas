@@ -13,12 +13,6 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/agent-contracts": "workspace:*",
-    "@societas/board-schema": "workspace:*",
-    "@societas/board-service": "workspace:*",
-    "@societas/candidate-apply": "workspace:*",
-    "@societas/candidate-conflict": "workspace:*",
-    "@societas/candidate-store": "workspace:*",
-    "@societas/persistence-ports": "workspace:*"
+    "@societas/candidate-apply": "workspace:*"
   }
 }
