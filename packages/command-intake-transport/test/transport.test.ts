@@ -1,309 +1,350 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  ROOT_PARENT,
-  type BoardDocument,
-} from "@societas/board-schema";
-import {
+import type { BoardCommand, BoardTransaction } from "@societas/board-schema";
+import type {
+  ApplyCommandContext,
+  ApplyCommandResult,
   BoardService,
-  type ApplyCommandContext,
 } from "@societas/board-service";
+
 import {
-  InMemoryPersistenceAdapter,
-  type BoardSnapshotRecord,
-} from "@societas/persistence-ports";
+  handleBoardCommandRequest,
+  type BoardCommandTransportDeps,
+  type BoardCommandTransportPorts,
+} from "../src/index.js";
 
-import { handleBoardCommandRequest } from "../src/index.js";
+const CLIENT_TIMESTAMP = "2026-07-16T17:00:00.000Z";
+const PATH = "/api/boards/board-route/commands";
 
-const ACCEPTED_AT = "2026-07-16T17:00:00.000Z";
-const PATH = "/api/boards/board-1/commands";
-
-function board(): BoardDocument {
-  return {
-    id: "board-1",
-    projectId: "project-1",
-    schemaVersion: 1,
-    boardRevision: 0,
-    contextRevisionId: "context-1",
-    elements: {},
-    orderByParent: { [ROOT_PARENT]: [] },
-    createdAt: ACCEPTED_AT,
-    updatedAt: ACCEPTED_AT,
-  };
+function request(body: unknown, path = PATH): Record<string, unknown> {
+  return { method: "POST", path, body };
 }
 
-function snapshot(): BoardSnapshotRecord {
+function commandBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    snapshotId: "snapshot-0",
-    boardId: "board-1",
-    boardSequence: 0,
-    document: board(),
-    contentHash: "initial-hash",
-    createdAt: ACCEPTED_AT,
-    verified: true,
-  };
-}
-
-function context(sequence: number): ApplyCommandContext {
-  return {
-    tenantId: "tenant-1",
-    actor: { actorId: "user-1", actorType: "human" },
-    transactionId: `transaction-${sequence}`,
-    acceptedAt: ACCEPTED_AT,
-    snapshotId: `snapshot-${sequence}`,
-    outboxEventId: `outbox-${sequence}`,
-    correlationId: `correlation-${sequence}`,
-    source: "human",
-  };
-}
-
-function request(body: unknown): Record<string, unknown> {
-  return { method: "POST", path: PATH, body };
-}
-
-function commandBody(
-  sequence: number,
-  expectedRevision: number,
-  operations: Record<string, unknown>[],
-): Record<string, unknown> {
-  return {
-    commandId: `command-${sequence}`,
-    boardId: "board-1",
-    requestedIntent: `Transport command ${sequence}`,
-    idempotencyKey: `idempotency-${sequence}`,
-    baseBoardRevision: expectedRevision,
+    commandId: "command-client",
+    boardId: "board-route",
+    requestedIntent: "Add a shape",
+    idempotencyKey: "idempotency-1",
+    baseBoardRevision: 0,
     preconditions: [
+      { entityType: "board", entityId: "board-route", expectedRevision: 0 },
+    ],
+    operations: [
       {
-        entityType: "board",
-        entityId: "board-1",
-        expectedRevision,
+        operationId: "create-shape",
+        schemaVersion: 1,
+        type: "createElement",
+        element: {
+          id: "shape-1",
+          type: "shape",
+          schemaVersion: 1,
+          transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+          opacity: 1,
+          visible: true,
+          locked: false,
+          shape: "rectangle",
+          width: 100,
+          height: 80,
+        },
       },
     ],
-    operations,
-    clientTimestamp: ACCEPTED_AT,
+    clientTimestamp: CLIENT_TIMESTAMP,
+    ...overrides,
   };
 }
 
-function frame(id: string): Record<string, unknown> {
+function deps(sequence: number): BoardCommandTransportDeps {
+  const suffix = String(sequence);
+  const timestamp = `2026-07-17T00:00:0${suffix}.000Z`;
   return {
-    id,
-    type: "frame",
-    schemaVersion: 1,
-    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
-    opacity: 1,
-    visible: true,
-    locked: false,
-    width: 400,
-    height: 300,
-    clipContent: false,
+    commandId: `command-server-${suffix}`,
+    clientTimestamp: timestamp,
+    applyContext: {
+      tenantId: "tenant-server",
+      actor: { actorId: "user-server", actorType: "human" },
+      transactionId: `transaction-${suffix}`,
+      acceptedAt: timestamp,
+      snapshotId: `snapshot-${suffix}`,
+      outboxEventId: `outbox-${suffix}`,
+      correlationId: `correlation-${suffix}`,
+      source: "human",
+    },
   };
 }
 
-function shape(id: string): Record<string, unknown> {
+function acceptedTransaction(
+  command: BoardCommand,
+  context: ApplyCommandContext,
+): BoardTransaction {
   return {
-    id,
-    type: "shape",
-    schemaVersion: 1,
-    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
-    opacity: 1,
-    visible: true,
-    locked: false,
-    shape: "rectangle",
-    width: 100,
-    height: 80,
+    transactionId: context.transactionId,
+    boardId: command.boardId,
+    actor: context.actor,
+    source: context.source ?? "human",
+    idempotencyKey: command.idempotencyKey,
+    preconditions: command.preconditions,
+    operations: command.operations,
+    beforeBoardRevision: command.baseBoardRevision ?? 0,
+    afterBoardRevision: (command.baseBoardRevision ?? 0) + 1,
+    createdArtifactRevisionIds: [],
+    acceptedAt: context.acceptedAt,
+    boardSequence: (command.baseBoardRevision ?? 0) + 1,
   };
 }
 
-test("accepts create, reorder, and reparent transport requests", async () => {
-  const adapter = new InMemoryPersistenceAdapter([snapshot()]);
-  const service = new BoardService(adapter);
-  const create = await handleBoardCommandRequest(
-    request(
-      commandBody(1, 0, [
-        {
-          operationId: "create-frame-a",
-          schemaVersion: 1,
-          type: "createElement",
-          element: frame("frame-a"),
-        },
-        {
-          operationId: "create-frame-b",
-          schemaVersion: 1,
-          type: "createElement",
-          element: frame("frame-b"),
-        },
-        {
-          operationId: "create-child-a",
-          schemaVersion: 1,
-          type: "createElement",
-          element: shape("child-a"),
-          parentId: "frame-a",
-          index: 0,
-        },
-        {
-          operationId: "create-child-b",
-          schemaVersion: 1,
-          type: "createElement",
-          element: shape("child-b"),
-          parentId: "frame-a",
-          index: 1,
-        },
-      ]),
-    ),
-    { boardService: service, applyContext: context(1) },
-  );
-  assert.equal(create.statusCode, 200);
-  assert.equal("transaction" in create.body, true);
+class RecordingBoardService implements Pick<BoardService, "applyCommand"> {
+  readonly calls: Array<{ command: BoardCommand; context: ApplyCommandContext }> = [];
+  readonly #run: (
+    command: BoardCommand,
+    context: ApplyCommandContext,
+  ) => Promise<ApplyCommandResult>;
 
-  const reorder = await handleBoardCommandRequest(
-    request(
-      commandBody(2, 1, [
-        {
-          operationId: "reorder-frame-a",
-          schemaVersion: 1,
-          type: "reorderChildren",
-          parentKey: "frame-a",
-          orderedChildIds: ["child-b", "child-a"],
-        },
-      ]),
-    ),
-    { boardService: service, applyContext: context(2) },
-  );
-  assert.equal(reorder.statusCode, 200);
+  constructor(
+    run: (
+      command: BoardCommand,
+      context: ApplyCommandContext,
+    ) => Promise<ApplyCommandResult>,
+  ) {
+    this.#run = run;
+  }
 
-  const reparent = await handleBoardCommandRequest(
-    request(
-      commandBody(3, 2, [
-        {
-          operationId: "reparent-child-b",
-          schemaVersion: 1,
-          type: "reparentElements",
-          moves: [{ elementId: "child-b", newParentId: "frame-b", index: 0 }],
-        },
-      ]),
-    ),
-    { boardService: service, applyContext: context(3) },
-  );
-  assert.equal(reparent.statusCode, 200);
+  async applyCommand(
+    command: BoardCommand,
+    context: ApplyCommandContext,
+  ): Promise<ApplyCommandResult> {
+    this.calls.push({ command, context });
+    return await this.#run(command, context);
+  }
+}
 
-  const latest = await adapter.getLatestBoardSnapshot("board-1");
-  assert.equal(latest?.boardSequence, 3);
-  assert.deepEqual(latest?.document.orderByParent[ROOT_PARENT], [
-    "frame-a",
-    "frame-b",
-  ]);
-  assert.deepEqual(latest?.document.orderByParent["frame-a"], ["child-a"]);
-  assert.deepEqual(latest?.document.orderByParent["frame-b"], ["child-b"]);
-  assert.equal(latest?.document.elements["child-b"]?.parentId, "frame-b");
+function acceptingService(): RecordingBoardService {
+  return new RecordingBoardService(async (command, context) => ({
+    status: "accepted",
+    transaction: acceptedTransaction(command, context),
+  }));
+}
+
+function ports(
+  boardService: RecordingBoardService,
+  depsFor?: (command: BoardCommand) => BoardCommandTransportDeps,
+): BoardCommandTransportPorts {
+  return { boardService, depsFor: depsFor ?? (() => deps(1)) };
+}
+
+test("valid requests call the dependency factory and board service once", async () => {
+  const boardService = acceptingService();
+  const decodedCommands: BoardCommand[] = [];
+
+  const response = await handleBoardCommandRequest(
+    request(commandBody()),
+    ports(boardService, (command) => {
+      decodedCommands.push(command);
+      return deps(1);
+    }),
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(decodedCommands.length, 1);
+  assert.equal(boardService.calls.length, 1);
 });
 
-test("maps closed envelope failures to 400", async () => {
-  const service = new BoardService(new InMemoryPersistenceAdapter([snapshot()]));
-  const validBody = commandBody(1, 0, [
-    {
-      operationId: "create-shape",
-      schemaVersion: 1,
-      type: "createElement",
-      element: shape("shape-1"),
-    },
-  ]);
-  const cases: Array<{ raw: unknown; path: string }> = [
-    { raw: { method: "POST", path: PATH }, path: "$.body" },
-    {
-      raw: { method: "POST", path: PATH, body: validBody, headers: {} },
-      path: "$.headers",
-    },
-    { raw: { method: 42, path: PATH, body: validBody }, path: "$.method" },
-    { raw: { method: "GET", path: PATH, body: validBody }, path: "$.method" },
-    {
-      raw: { method: "POST", path: "/api/boards//commands", body: validBody },
-      path: "$.path",
-    },
-    {
-      raw: {
-        method: "POST",
-        path: "/api/boards/other-board/commands",
-        body: validBody,
-      },
-      path: "$.body.boardId",
-    },
-  ];
+test("route boardId is authoritative and server request fields override client values", async () => {
+  const boardService = acceptingService();
+  let decodedCommand: BoardCommand | undefined;
+  const serverDeps = deps(1);
 
-  for (const [index, entry] of cases.entries()) {
-    const response = await handleBoardCommandRequest(entry.raw, {
-      boardService: service,
-      applyContext: context(index + 1),
-    });
-    assert.equal(response.statusCode, 400);
-    assert.equal("rejection" in response.body, true);
-    if (!("rejection" in response.body)) continue;
-    assert.equal(response.body.rejection.code, "invalid_request");
-    assert.equal(response.body.rejection.detail?.["path"], entry.path);
+  await handleBoardCommandRequest(
+    request(commandBody()),
+    ports(boardService, (command) => {
+      decodedCommand = command;
+      return serverDeps;
+    }),
+  );
+
+  assert.equal(decodedCommand?.boardId, "board-route");
+  assert.equal(decodedCommand?.commandId, "command-client");
+  assert.equal(decodedCommand?.clientTimestamp, CLIENT_TIMESTAMP);
+  assert.equal(boardService.calls[0]?.command.boardId, "board-route");
+  assert.equal(boardService.calls[0]?.command.commandId, serverDeps.commandId);
+  assert.equal(
+    boardService.calls[0]?.command.clientTimestamp,
+    serverDeps.clientTimestamp,
+  );
+  assert.deepEqual(boardService.calls[0]?.context, serverDeps.applyContext);
+});
+
+test("each valid request receives fresh server-owned dependencies", async () => {
+  const boardService = acceptingService();
+  let sequence = 0;
+  const transportPorts = ports(boardService, () => {
+    sequence += 1;
+    return deps(sequence);
+  });
+
+  await handleBoardCommandRequest(request(commandBody()), transportPorts);
+  await handleBoardCommandRequest(
+    request(commandBody({ idempotencyKey: "idempotency-2" })),
+    transportPorts,
+  );
+
+  assert.equal(sequence, 2);
+  assert.equal(boardService.calls.length, 2);
+  const first = boardService.calls[0];
+  const second = boardService.calls[1];
+  assert.ok(first !== undefined);
+  assert.ok(second !== undefined);
+  assert.notEqual(first.command.commandId, second.command.commandId);
+  assert.notEqual(first.command.clientTimestamp, second.command.clientTimestamp);
+  assert.notEqual(first.context.transactionId, second.context.transactionId);
+  assert.notEqual(first.context.snapshotId, second.context.snapshotId);
+  assert.notEqual(first.context.outboxEventId, second.context.outboxEventId);
+  assert.notEqual(first.context.acceptedAt, second.context.acceptedAt);
+  assert.notEqual(first.context.correlationId, second.context.correlationId);
+});
+
+test("route and body boardId mismatch is 400 before factory or service", async () => {
+  const boardService = acceptingService();
+  let factoryCalls = 0;
+
+  const response = await handleBoardCommandRequest(
+    request(commandBody({ boardId: "board-body" })),
+    ports(boardService, () => {
+      factoryCalls += 1;
+      return deps(1);
+    }),
+  );
+
+  assert.equal(response.statusCode, 400);
+  if (response.statusCode !== 400) throw new Error("unreachable");
+  assert.equal(response.body.rejection.detail?.["path"], "$.body.boardId");
+  assert.equal(factoryCalls, 0);
+  assert.equal(boardService.calls.length, 0);
+});
+
+test("server-owned identity smuggling is 422 before factory or service", async () => {
+  for (const field of ["actorId", "tenantId", "projectId"]) {
+    const boardService = acceptingService();
+    let factoryCalls = 0;
+    const response = await handleBoardCommandRequest(
+      request(commandBody({ [field]: "forged" })),
+      ports(boardService, () => {
+        factoryCalls += 1;
+        return deps(1);
+      }),
+    );
+
+    assert.equal(response.statusCode, 422);
+    if (response.statusCode !== 422) throw new Error("unreachable");
+    assert.equal(response.body.rejection.code, "forbidden_field");
+    assert.equal(response.body.rejection.detail?.["path"], `$.${field}`);
+    assert.equal(factoryCalls, 0);
+    assert.equal(boardService.calls.length, 0);
   }
 });
 
-test("maps a parsed but invalid command body to 422", async () => {
-  const service = new BoardService(new InMemoryPersistenceAdapter([snapshot()]));
-  const response = await handleBoardCommandRequest(
-    request(
-      commandBody(1, 0, [
-        {
-          operationId: "unsupported-operation",
-          schemaVersion: 1,
-          type: "moveElement",
-        },
-      ]),
-    ),
-    { boardService: service, applyContext: context(1) },
-  );
+test("envelope, method, path, and parsed body errors preserve status codes", async () => {
+  const invalidRequests: Array<{ raw: unknown; statusCode: 400 | 422 }> = [
+    { raw: { method: "POST", path: PATH }, statusCode: 400 },
+    {
+      raw: { method: "POST", path: PATH, body: commandBody(), extra: true },
+      statusCode: 400,
+    },
+    { raw: request(commandBody(), "/api/boards/board-route"), statusCode: 400 },
+    { raw: { ...request(commandBody()), method: "GET" }, statusCode: 400 },
+    {
+      raw: request(
+        commandBody({
+          operations: [
+            {
+              operationId: "unsupported-operation",
+              schemaVersion: 1,
+              type: "moveElement",
+            },
+          ],
+        }),
+      ),
+      statusCode: 422,
+    },
+  ];
 
-  assert.equal(response.statusCode, 422);
-  assert.equal("rejection" in response.body, true);
-  if (!("rejection" in response.body)) return;
-  assert.equal(response.body.rejection.code, "unsupported_value");
-  assert.equal(
-    response.body.rejection.detail?.["path"],
-    "$.operations[0].type",
-  );
+  for (const invalidRequest of invalidRequests) {
+    const boardService = acceptingService();
+    let factoryCalls = 0;
+    const response = await handleBoardCommandRequest(
+      invalidRequest.raw,
+      ports(boardService, () => {
+        factoryCalls += 1;
+        return deps(1);
+      }),
+    );
+
+    assert.equal(response.statusCode, invalidRequest.statusCode);
+    assert.equal(factoryCalls, 0);
+    assert.equal(boardService.calls.length, 0);
+  }
 });
 
-test("maps stale board preconditions to a 409 conflict", async () => {
-  const adapter = new InMemoryPersistenceAdapter([snapshot()]);
-  const service = new BoardService(adapter);
-  const accepted = await handleBoardCommandRequest(
-    request(
-      commandBody(1, 0, [
-        {
-          operationId: "create-shape",
-          schemaVersion: 1,
-          type: "createElement",
-          element: shape("shape-1"),
-        },
-      ]),
-    ),
-    { boardService: service, applyContext: context(1) },
-  );
-  assert.equal(accepted.statusCode, 200);
+test("domain conflicts map to 409 unchanged", async () => {
+  const rejection = {
+    code: "precondition_failed" as const,
+    message: "stale board revision",
+    detail: { expectedRevision: 0, actualRevision: 1 },
+  };
+  const boardService = new RecordingBoardService(async () => ({
+    status: "conflict",
+    rejection,
+  }));
 
-  const conflict = await handleBoardCommandRequest(
-    request(
-      commandBody(2, 0, [
-        {
-          operationId: "update-shape",
-          schemaVersion: 1,
-          type: "updateElementFields",
-          elementId: "shape-1",
-          fields: { opacity: 0.5 },
-        },
-      ]),
-    ),
-    { boardService: service, applyContext: context(2) },
+  const response = await handleBoardCommandRequest(
+    request(commandBody()),
+    ports(boardService),
   );
 
-  assert.equal(conflict.statusCode, 409);
-  assert.equal("rejection" in conflict.body, true);
-  if (!("rejection" in conflict.body)) return;
-  assert.equal(conflict.body.rejection.code, "precondition_failed");
-  assert.equal((await adapter.getLatestBoardSnapshot("board-1"))?.boardSequence, 1);
+  assert.deepEqual(response, { statusCode: 409, body: { rejection } });
+});
+
+test("awaits the board service before resolving", async () => {
+  let release: ((result: ApplyCommandResult) => void) | undefined;
+  const delayed = new Promise<ApplyCommandResult>((resolve) => {
+    release = resolve;
+  });
+  const boardService = new RecordingBoardService(async () => delayed);
+  let settled = false;
+
+  const pending = handleBoardCommandRequest(
+    request(commandBody()),
+    ports(boardService),
+  ).then((response) => {
+    settled = true;
+    return response;
+  });
+  await Promise.resolve();
+  assert.equal(settled, false);
+
+  assert.ok(release !== undefined);
+  const call = boardService.calls[0];
+  assert.ok(call !== undefined);
+  release({
+    status: "accepted",
+    transaction: acceptedTransaction(call.command, call.context),
+  });
+
+  assert.equal((await pending).statusCode, 200);
+  assert.equal(settled, true);
+  assert.equal(boardService.calls.length, 1);
+});
+
+test("unknown operational errors propagate unchanged", async () => {
+  const operationalError = new Error("database unavailable");
+  const boardService = new RecordingBoardService(async () => {
+    throw operationalError;
+  });
+
+  await assert.rejects(
+    handleBoardCommandRequest(request(commandBody()), ports(boardService)),
+    (error: unknown) => error === operationalError,
+  );
+  assert.equal(boardService.calls.length, 1);
 });

@@ -15,7 +15,6 @@
   "dependencies": {
     "@societas/board-schema": "workspace:*",
     "@societas/board-service": "workspace:*",
-    "@societas/command-intake": "workspace:*",
-    "@societas/persistence-ports": "workspace:*"
+    "@societas/command-intake": "workspace:*"
   }
 }

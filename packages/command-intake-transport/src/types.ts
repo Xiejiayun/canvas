@@ -1,5 +1,8 @@
 import type {
+  BoardCommand,
   BoardTransaction,
+  ID,
+  ISODateTime,
 } from "@societas/board-schema";
 import type {
   ApplyCommandContext,
@@ -13,9 +16,15 @@ export interface BoardCommandTransportRequest {
   body: unknown;
 }
 
+export interface BoardCommandTransportDeps {
+  commandId: ID;
+  clientTimestamp: ISODateTime;
+  applyContext: ApplyCommandContext;
+}
+
 export interface BoardCommandTransportPorts {
   boardService: Pick<BoardService, "applyCommand">;
-  applyContext: ApplyCommandContext;
+  depsFor(command: BoardCommand): BoardCommandTransportDeps;
 }
 
 export interface TransportRejectionBody {

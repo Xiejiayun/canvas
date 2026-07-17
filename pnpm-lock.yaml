@@ -279,9 +279,6 @@ importers:
       '@societas/command-intake':
         specifier: workspace:*
         version: link:../command-intake
-      '@societas/persistence-ports':
-        specifier: workspace:*
-        version: link:../persistence-ports
 
   packages/context-projection:
     dependencies:

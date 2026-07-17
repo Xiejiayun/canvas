@@ -16,8 +16,7 @@
     "paths": {
       "@societas/board-schema": ["../board-schema/src/index.ts"],
       "@societas/board-service": ["../board-service/src/index.ts"],
-      "@societas/command-intake": ["../command-intake/src/index.ts"],
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"]
+      "@societas/command-intake": ["../command-intake/src/index.ts"]
     }
   },
   "include": ["src", "test"]

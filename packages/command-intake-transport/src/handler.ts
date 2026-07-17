@@ -16,10 +16,16 @@ export async function handleBoardCommandRequest(
   ports: BoardCommandTransportPorts,
 ): Promise<BoardCommandTransportResponse> {
   try {
-    const command = decodeBoardCommandRequest(raw);
+    const decodedCommand = decodeBoardCommandRequest(raw);
+    const deps = ports.depsFor(decodedCommand);
+    const command = {
+      ...decodedCommand,
+      commandId: deps.commandId,
+      clientTimestamp: deps.clientTimestamp,
+    };
     const result = await ports.boardService.applyCommand(
       command,
-      ports.applyContext,
+      deps.applyContext,
     );
     return encodeApplyCommandResult(result);
   } catch (error: unknown) {
