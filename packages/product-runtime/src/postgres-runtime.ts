@@ -10,7 +10,7 @@ import {
   type DecodedAgentLifecycleRequest,
 } from "@societas/agent-lifecycle-transport";
 import { AgentLifecycleWorker, type WorkerClock } from "@societas/agent-lifecycle-worker";
-import type { ISODateTime } from "@societas/board-schema";
+import type { BoardDocument, ISODateTime } from "@societas/board-schema";
 import { OutboxRelayProjectionPump } from "@societas/outbox-relay-pump";
 import type { OutboxEventDraft } from "@societas/persistence-ports";
 import {
@@ -68,6 +68,38 @@ function hash(value: unknown): string {
   return createHash("sha256").update(canonical(value)).digest("hex");
 }
 
+export async function ensureDevBoardBaseline(
+  sql: SqlClient,
+  config: ProductRuntimeConfig,
+  identity: ProductRuntimeIdentitySource = DEFAULT_IDENTITY_SOURCE,
+): Promise<void> {
+  if (!config.devAuthEnabled || config.nodeEnv === "production") return;
+  const snapshotId = `snapshot:${config.boardId}:0`;
+  const adapter = new PostgresPersistenceAdapter(sql);
+  if (await adapter.getBoardSnapshot(snapshotId) !== undefined) return;
+  const createdAt = identity.now();
+  const document: BoardDocument = {
+    id: config.boardId,
+    projectId: config.projectId,
+    schemaVersion: 1,
+    boardRevision: 0,
+    contextRevisionId: "context-demo",
+    elements: {},
+    orderByParent: { root: [] },
+    createdAt,
+    updatedAt: createdAt,
+  };
+  await adapter.saveBoardSnapshot({
+    snapshotId,
+    boardId: config.boardId,
+    boardSequence: 0,
+    document,
+    contentHash: hash(document),
+    createdAt,
+    verified: true,
+  });
+}
+
 function eventDraft(input: {
   config: ProductRuntimeConfig;
   eventId: string;
@@ -112,11 +144,32 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
     const attempt = context.attempt.attempt;
     const candidateSetId = `candidate-set:${task.id}:${attempt.attemptNumber}`;
     const revisionId = `candidate-revision:${task.id}:${attempt.attemptNumber}:1`;
+    const operationId = `candidate-operation:${task.id}:${attempt.attemptNumber}:1`;
+    const elementId = `candidate-element:${task.id}:${attempt.attemptNumber}:1`;
     const revision: CandidateRevision = {
       id: revisionId,
       candidateSetId,
       revisionNumber: 1,
-      proposedOperations: [],
+      proposedOperations: [{
+        operationId,
+        schemaVersion: 1,
+        type: "createElement",
+        element: {
+          id: elementId,
+          type: "shape",
+          schemaVersion: 1,
+          transform: { x: 120, y: 120, scaleX: 1, scaleY: 1, rotation: 0 },
+          opacity: 1,
+          visible: true,
+          locked: false,
+          shape: "rectangle",
+          fill: "#4f8cff",
+          stroke: "#9fc0ff",
+          strokeWidth: 2,
+          width: 240,
+          height: 140,
+        },
+      }],
       proposedArtifactRevisions: [],
       preconditions: [{
         entityType: "board",
@@ -377,6 +430,7 @@ export function createPostgresRuntimeComposition(
     },
     async migrate(resource) {
       await migratePostgresPersistence(resource.sql);
+      await ensureDevBoardBaseline(resource.sql, config);
     },
     async recover(resource) {
       await recoverUndoLineageProjection(resource.sql);

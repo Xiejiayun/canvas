@@ -112,10 +112,10 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         selectionProjection: {
           selectedElementIds: [],
           pinnedContextRevisionId: "context-1",
-          allowedOperationTypes: [],
+          allowedOperationTypes: ["createElement"],
         },
         contextRevisionId: "context-1",
-        baseBoardRevision: 1,
+        baseBoardRevision: 0,
         visibility: "private",
         idempotencyKey: "runtime-smoke-create",
       },
@@ -169,7 +169,9 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         (SELECT COUNT(*)::int FROM agent_task WHERE task_id = $1) AS tasks,
         (SELECT COUNT(*)::int FROM agent_attempt WHERE task_id = $1) AS attempts,
         (SELECT COUNT(*)::int FROM candidate_set WHERE task_id = $1) AS candidate_sets,
-        (SELECT COUNT(*)::int FROM outbox_event WHERE correlation_id = $1) AS events`,
+        (SELECT COUNT(*)::int FROM outbox_event WHERE correlation_id = $1) AS events,
+        (SELECT COUNT(*)::int FROM board_snapshot WHERE snapshot_id = 'snapshot:board-demo:0' AND board_sequence = 0) AS board_zero,
+        (SELECT jsonb_array_length(payload->'proposedOperations') FROM candidate_revision WHERE candidate_set_id IN (SELECT candidate_set_id FROM candidate_set WHERE task_id = $1) LIMIT 1) AS proposed_operations`,
       [created.task.task.id],
     );
     assert.deepEqual(artifacts.rows[0], {
@@ -178,6 +180,8 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       attempts: 1,
       candidate_sets: 1,
       events: 3,
+      board_zero: 1,
+      proposed_operations: 1,
     });
 
     const shutdownStarted = Date.now();
