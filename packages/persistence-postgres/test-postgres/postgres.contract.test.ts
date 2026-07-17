@@ -107,7 +107,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 and v2 with required relations", async () => {
+test("[01] fresh migration installs v1 through v3 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -115,6 +115,7 @@ test("[01] fresh migration installs v1 and v2 with required relations", async ()
       [
         { version: 1, name: "initial_board_persistence" },
         { version: 2, name: "candidate_persistence" },
+        { version: 3, name: "candidate_apply_idempotency" },
       ],
     );
     const requiredRelations = [
@@ -122,6 +123,7 @@ test("[01] fresh migration installs v1 and v2 with required relations", async ()
       "board_snapshot",
       "board_transaction",
       "candidate_append_idempotency",
+      "candidate_apply_idempotency",
       "candidate_create_idempotency",
       "candidate_revision",
       "candidate_set",
@@ -157,17 +159,18 @@ test("[02] repeated migration is an exact no-op", async () => {
   }, { migrate: false });
 });
 
-test("[03] v1 to v2 upgrade preserves v1 checksum and applied_at", async () => {
+test("[03] v1 to v3 upgrade preserves v1 checksum and applied_at", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     const v1Before = (await migrationLedger(database)).find((row) => row.version === 1);
     assert.ok(v1Before !== undefined);
     await database.client.transaction(async (tx) => {
+      await tx.query("DROP TABLE candidate_apply_idempotency");
       await tx.query("DROP TABLE candidate_append_idempotency");
       await tx.query("DROP TABLE candidate_create_idempotency");
       await tx.query("DROP TABLE candidate_revision");
       await tx.query("DROP TABLE candidate_set");
-      await tx.query("DELETE FROM schema_migrations WHERE version = 2");
+      await tx.query("DELETE FROM schema_migrations WHERE version IN (2, 3)");
     });
 
     await migratePostgresPersistence(database.client);
@@ -175,8 +178,16 @@ test("[03] v1 to v2 upgrade preserves v1 checksum and applied_at", async () => {
     const v1After = ledger.find((row) => row.version === 1);
     assert.deepEqual(v1After, v1Before);
     assert.equal(ledger.find((row) => row.version === 2)?.name, "candidate_persistence");
+    assert.equal(
+      ledger.find((row) => row.version === 3)?.name,
+      "candidate_apply_idempotency",
+    );
     const relation = await database.pool.query("SELECT to_regclass('candidate_revision') AS name");
     assert.equal(relation.rows[0]?.["name"], "candidate_revision");
+    const applyRelation = await database.pool.query(
+      "SELECT to_regclass('candidate_apply_idempotency') AS name",
+    );
+    assert.equal(applyRelation.rows[0]?.["name"], "candidate_apply_idempotency");
   }, { migrate: false });
 });
 
@@ -219,7 +230,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3]);
     }, { migrate: false });
   }
 });
