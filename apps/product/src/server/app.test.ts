@@ -44,6 +44,12 @@ const routeCases = [
     body: { expectedBoardRevision: 3 },
   },
   {
+    name: "candidate preview",
+    handler: "candidateApply",
+    method: "GET",
+    url: "/api/boards/board-1/candidate-sets/candidate-1/preview",
+  },
+  {
     name: "undo",
     handler: "undoRedo",
     method: "POST",

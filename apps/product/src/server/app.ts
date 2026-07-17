@@ -92,6 +92,11 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
     "/api/boards/:boardId/candidate-sets/:candidateSetId/apply",
     handlers.candidateApply,
   );
+  registerGetRoute(
+    app,
+    "/api/boards/:boardId/candidate-sets/:candidateSetId/preview",
+    handlers.candidateApply,
+  );
   registerPostRoute(app, "/api/boards/:boardId/undo", handlers.undoRedo);
   registerPostRoute(app, "/api/boards/:boardId/redo", handlers.undoRedo);
   registerGetRoute(app, "/api/boards/:boardId/presence/jobs", handlers.presence);
