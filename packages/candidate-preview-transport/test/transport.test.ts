@@ -38,6 +38,13 @@ test("decodes only the frozen GET preview route", () => {
     boardId: "board-1",
     candidateSetId: "set-1",
   });
+  assert.deepEqual(decodeCandidatePreviewRequest({
+    method: "GET",
+    path: "/api/boards/board%3Ademo/candidate-sets/candidate-set%3Atask%3A1/preview",
+  }), {
+    boardId: "board:demo",
+    candidateSetId: "candidate-set:task:1",
+  });
   for (const request of [
     { method: "POST", path: PATH },
     { method: "GET", path: `${PATH}?x=1` },

@@ -4,6 +4,16 @@ import type { DecodedCandidatePreviewRequest } from "./types.js";
 const ENVELOPE_KEYS = new Set(["method", "path", "body"]);
 const PREVIEW_PATH = /^\/api\/boards\/([^/]+)\/candidate-sets\/([^/]+)\/preview$/;
 
+function routeSegment(value: string, path: string): string {
+  try {
+    const decoded = decodeURIComponent(value);
+    if (decoded.length === 0 || decoded.includes("/")) throw new Error("invalid route segment");
+    return decoded;
+  } catch {
+    rejectCandidatePreviewTransport("route segment must be valid percent-encoded text", path);
+  }
+}
+
 export function decodeCandidatePreviewRequest(raw: unknown): DecodedCandidatePreviewRequest {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     rejectCandidatePreviewTransport("request envelope must be an object", "$");
@@ -33,5 +43,8 @@ export function decodeCandidatePreviewRequest(raw: unknown): DecodedCandidatePre
   if ("body" in request && request["body"] !== undefined) {
     rejectCandidatePreviewTransport("GET preview does not accept a body", "$.body");
   }
-  return { boardId: match[1], candidateSetId: match[2] };
+  return {
+    boardId: routeSegment(match[1], "$.path.boardId"),
+    candidateSetId: routeSegment(match[2], "$.path.candidateSetId"),
+  };
 }

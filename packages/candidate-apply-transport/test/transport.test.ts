@@ -139,6 +139,26 @@ test("route boardId and candidateSetId are authoritative", async () => {
   });
 });
 
+test("percent-encoded route identifiers are decoded before facade dispatch", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  }));
+  let decoded: DecodedCandidateApplyRequest | undefined;
+
+  await handleCandidateApplyRequest(
+    request(applyBody(), "/api/boards/board%3Ademo/candidate-sets/candidate-set%3Atask%3A1/apply"),
+    ports(atomicApply, (requestValue) => {
+      decoded = requestValue;
+      return deps(1);
+    }),
+  );
+
+  assert.equal(decoded?.boardId, "board:demo");
+  assert.equal(decoded?.candidateSetId, "candidate-set:task:1");
+});
+
 test("canonical request hash is stable and changes with apply semantics", () => {
   const first = canonicalCandidateApplyRequestHash({
     boardId: "board-route",

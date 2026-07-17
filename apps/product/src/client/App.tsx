@@ -44,7 +44,7 @@ const initialForm: CreateFormState = {
   contextRevisionId: "context-demo",
   designSystemRevisionId: "",
   selectedElementIds: "",
-  allowedOperationTypes: "createElement,updateElement,transformElement",
+  allowedOperationTypes: "createElement",
   baseBoardRevision: "0",
   visibility: "private",
   idempotencyKey: `demo-${Date.now()}`,

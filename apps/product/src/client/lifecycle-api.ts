@@ -562,12 +562,14 @@ function rejection(value: unknown, status: number): LifecycleApiError {
   const body = record(value, "errorBody");
   exact(body, ["rejection"], "errorBody");
   const parsed = record(body["rejection"], "rejection");
-  exact(parsed, ["code", "message", "detail"], "rejection");
+  exact(parsed, ["code", "message", "path", "detail"], "rejection");
+  const path = optionalString(parsed["path"], "rejection.path");
+  const detail = parsed["detail"] === undefined ? undefined : jsonObject(parsed["detail"], "rejection.detail");
   return new LifecycleApiError(
     status,
     string(parsed["code"], "rejection.code"),
     string(parsed["message"], "rejection.message"),
-    parsed["detail"] === undefined ? undefined : jsonObject(parsed["detail"], "rejection.detail"),
+    path === undefined ? detail : { ...(detail ?? {}), path },
   );
 }
 

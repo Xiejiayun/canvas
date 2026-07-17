@@ -9,6 +9,16 @@ const BODY_KEYS = new Set(["idempotencyKey", "expectedBaseBoardSequence"]);
 
 type RecordValue = Record<string, unknown>;
 
+function routeSegment(value: string, path: string): string {
+  try {
+    const decoded = decodeURIComponent(value);
+    if (decoded.length === 0 || decoded.includes("/")) throw new Error("invalid route segment");
+    return decoded;
+  } catch {
+    rejectCandidateApplyTransport("route segment must be valid percent-encoded text", path);
+  }
+}
+
 function objectAt(value: unknown, path: string, name: string): RecordValue {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     rejectCandidateApplyTransport(`${name} must be an object`, path);
@@ -46,12 +56,12 @@ export function decodeCandidateApplyRequest(
       "$.path",
     );
   }
-  const boardId = match[1];
-  const candidateSetId = match[2];
-  if (boardId === undefined || boardId.length === 0) {
+  const encodedBoardId = match[1];
+  const encodedCandidateSetId = match[2];
+  if (encodedBoardId === undefined || encodedBoardId.length === 0) {
     rejectCandidateApplyTransport("path boardId must be non-empty", "$.path");
   }
-  if (candidateSetId === undefined || candidateSetId.length === 0) {
+  if (encodedCandidateSetId === undefined || encodedCandidateSetId.length === 0) {
     rejectCandidateApplyTransport(
       "path candidateSetId must be non-empty",
       "$.path",
@@ -66,6 +76,8 @@ export function decodeCandidateApplyRequest(
       );
     }
   }
+  const boardId = routeSegment(encodedBoardId, "$.path.boardId");
+  const candidateSetId = routeSegment(encodedCandidateSetId, "$.path.candidateSetId");
   const idempotencyKey = body["idempotencyKey"];
   if (typeof idempotencyKey !== "string" || idempotencyKey.length === 0) {
     rejectCandidateApplyTransport(

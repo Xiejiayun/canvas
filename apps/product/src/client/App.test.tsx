@@ -324,6 +324,7 @@ describe("Agent lifecycle operator UI", () => {
       rejection: {
         code: "expected_version_mismatch",
         message: "The selected task changed.",
+        path: "$.body.expectedVersion",
         detail: { actualVersion: 5 },
       },
     }, 409));
@@ -333,6 +334,7 @@ describe("Agent lifecycle operator UI", () => {
       status: 409,
       code: "expected_version_mismatch",
       message: "The selected task changed.",
+      detail: { actualVersion: 5, path: "$.body.expectedVersion" },
     } satisfies Partial<LifecycleApiError>);
   });
 

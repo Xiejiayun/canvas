@@ -144,9 +144,19 @@ class RealWorkerClock implements WorkerClock {
 }
 
 class DeterministicLifecycleProvider implements AgentProviderPort {
+  readonly #persistence: PostgresPersistenceAdapter;
+
+  constructor(persistence: PostgresPersistenceAdapter) {
+    this.#persistence = persistence;
+  }
+
   async generate(context: Parameters<AgentProviderPort["generate"]>[0]) {
     const task = context.task.task;
     const attempt = context.attempt.attempt;
+    const baseSnapshot = await this.#persistence.getLatestBoardSnapshot(task.boardId);
+    if (baseSnapshot === undefined || baseSnapshot.boardSequence !== task.baseBoardRevision) {
+      throw new Error("deterministic local Demo provider could not resolve the task base snapshot");
+    }
     const candidateSetId = `candidate-set:${task.id}:${attempt.attemptNumber}`;
     const revisionId = `candidate-revision:${task.id}:${attempt.attemptNumber}:1`;
     const operationId = `candidate-operation:${task.id}:${attempt.attemptNumber}:1`;
@@ -194,7 +204,7 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
     const candidateSet: CandidateSet = {
       id: candidateSetId,
       taskId: task.id,
-      baseSnapshotId: `snapshot:${task.boardId}:${task.baseBoardRevision}`,
+      baseSnapshotId: baseSnapshot.snapshotId,
       baseBoardSequence: task.baseBoardRevision,
       visibility: task.visibility,
       completeness: "complete",
@@ -503,7 +513,7 @@ export function createPostgresRuntimeComposition(
       const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
       const initialDrain = await pump.drain();
       if (initialDrain.status === "failed") throw initialDrain.error;
-      const provider = new DeterministicLifecycleProvider();
+      const provider = new DeterministicLifecycleProvider(adapter);
       const service = new AgentLifecycleService(facade, provider, {
         now,
         computeFinalRequestHash: (taskAttempt) => hash(taskAttempt),
