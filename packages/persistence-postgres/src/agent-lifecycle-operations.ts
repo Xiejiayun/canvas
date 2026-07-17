@@ -319,6 +319,46 @@ function stable(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function completionScope(tenantId: string, taskAttempt: DurableTaskAttempt): IdempotencyScope {
+  return {
+    tenantId,
+    actorId: taskAttempt.task.task.actorId,
+    operation: "agent-task-complete",
+    boardId: taskAttempt.task.task.boardId,
+  };
+}
+
+function completionIdempotencyKey(attemptId: string, leaseVersion: number): string {
+  return `${attemptId}:${leaseVersion}`;
+}
+
+function completionRequestHash(
+  finalRequestHash: string,
+  generated: GeneratedCandidatePayload,
+): string {
+  return createHash("sha256")
+    .update(stable({ finalRequestHash, generated }))
+    .digest("hex");
+}
+
+function decodeCompletionResult(
+  input: unknown,
+  taskId: string,
+  attemptId: string,
+): { taskAttempt: DurableTaskAttempt; generated: GeneratedCandidatePayload } {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    reject("corrupt_record", "completion idempotency result must be an object");
+  }
+  const value = input as Record<string, unknown>;
+  const keys = Object.keys(value).sort();
+  if (keys.length !== 2 || keys[0] !== "generated" || keys[1] !== "taskAttempt") {
+    reject("corrupt_record", "completion idempotency result has unexpected fields");
+  }
+  const taskAttempt = decodeDurableTaskAttempt(value["taskAttempt"]);
+  const generated = decodeGeneratedCandidates(value["generated"], taskId, attemptId);
+  return { taskAttempt, generated };
+}
+
 function lifecycleEvent(
   tenantId: string,
   taskAttempt: DurableTaskAttempt,
@@ -417,6 +457,8 @@ export async function completeAttempt(
 ): Promise<DurableTaskAttempt> {
   const locked = await lockTaskAttemptByAttemptId(tx, attemptId);
   const currentAttempt = locked.taskAttempt.attempt;
+  const scope = completionScope(locked.tenantId, locked.taskAttempt);
+  const key = completionIdempotencyKey(attemptId, input.leaseVersion);
   if (locked.taskAttempt.task.task.status !== "running") {
     const fence = currentAttempt.completingFence;
     if (fence?.leaseToken !== input.leaseToken || fence.leaseVersion !== input.leaseVersion) {
@@ -425,30 +467,48 @@ export async function completeAttempt(
     if (currentAttempt.attempt.status !== "succeeded") {
       reject("invalid_transition", "attempt already finalized without success");
     }
-    if (currentAttempt.finalRequestHash !== input.finalRequestHash) {
+    const replay = await getIdempotencyRecord(tx, scope, key);
+    if (replay === undefined) {
+      reject("corrupt_record", "completed attempt is missing immutable replay authority");
+    }
+    const requestHash = completionRequestHash(input.finalRequestHash, generated);
+    if (currentAttempt.finalRequestHash !== input.finalRequestHash || replay.requestHash !== requestHash) {
       reject("completion_payload_conflict", "completion replay payload differs");
     }
-    const storedSet = await candidateOps.getCandidateSet(
-      tx,
-      generated.candidateSet.id,
-      locked.taskAttempt.task.task.actorId,
+    const stored = decodeCompletionResult(
+      replay.result,
+      locked.taskAttempt.task.task.id,
+      currentAttempt.attempt.id,
     );
-    if (storedSet === undefined) reject("completion_payload_conflict", "completion candidate set differs");
-    const storedRevisions = await candidateOps.listCandidateRevisions(
-      tx,
-      generated.candidateSet.id,
-      locked.taskAttempt.task.task.actorId,
-    );
-    if (stable({ candidateSet: storedSet, revisions: storedRevisions }) !== stable(generated)) {
+    if (stable(stored.taskAttempt) !== stable(locked.taskAttempt)) {
+      reject("corrupt_record", "completion idempotency result diverges from lifecycle rows");
+    }
+    if (stable(stored.generated) !== stable(generated)) {
       reject("completion_payload_conflict", "completion replay payload differs");
     }
-    return structuredClone(locked.taskAttempt);
+    return structuredClone(stored.taskAttempt);
   }
 
+  if (await getIdempotencyRecord(tx, scope, key) !== undefined) {
+    reject("corrupt_record", "completion idempotency row predates terminal lifecycle state");
+  }
   const completed = completeLifecycle(locked.taskAttempt, input);
   await persistGeneratedCandidates(tx, completed, generated, input.finalRequestHash);
   await updateAgentTask(tx, locked.tenantId, completed.task);
   await updateAgentAttempt(tx, completed.attempt);
+  const record: IdempotencyRecord = {
+    scope,
+    idempotencyKey: key,
+    requestHash: completionRequestHash(input.finalRequestHash, generated),
+    result: {
+      taskAttempt: structuredClone(completed),
+      generated: structuredClone(generated),
+    },
+    createdAt: completed.task.updatedAt,
+  };
+  if (!(await insertIdempotencyRecord(tx, record))) {
+    reject("corrupt_record", "completion idempotency row appeared after lifecycle lock");
+  }
   await appendOutboxEvent(tx, lifecycleEvent(locked.tenantId, completed, "agent.attempt.completed.v1"));
   return structuredClone(completed);
 }

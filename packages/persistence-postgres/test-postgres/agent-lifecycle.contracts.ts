@@ -124,6 +124,8 @@ async function lifecycleWriteCounts(
        (SELECT COUNT(*)::int FROM candidate_revision) AS revisions,
        (SELECT COUNT(*)::int FROM candidate_create_idempotency) AS create_idempotency,
        (SELECT COUNT(*)::int FROM candidate_append_idempotency) AS append_idempotency,
+       (SELECT COUNT(*)::int FROM idempotency_record
+        WHERE operation = 'agent-task-complete') AS completion_idempotency,
        (SELECT COUNT(*)::int FROM outbox_event) AS outbox,
        (SELECT last_sequence::int FROM outbox_sequence_state WHERE singleton = TRUE) AS sequence`,
   );
@@ -479,6 +481,55 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
           restartedCandidates.getCandidateSet(privateGenerated.candidateSet.id, "actor-2"),
           (error: unknown) => candidateCode(error) === "candidate_not_visible",
         );
+        await restartedCandidates.shareCandidateSet({
+          candidateSetId: privateGenerated.candidateSet.id,
+          actorId: "actor-1",
+        });
+        assert.equal(
+          (await restartedCandidates.getCandidateSet(privateGenerated.candidateSet.id, "actor-2"))?.visibility,
+          "shared",
+        );
+        assert.deepEqual(
+          await restartedLifecycle.completeAttempt(
+            privateClaim.taskAttempt.attempt.attempt.id,
+            privateComplete,
+            structuredClone(privateGenerated),
+          ),
+          completed,
+        );
+        const changedVisibility = structuredClone(privateGenerated);
+        changedVisibility.candidateSet.visibility = "shared";
+        await assert.rejects(
+          restartedLifecycle.completeAttempt(
+            privateClaim.taskAttempt.attempt.attempt.id,
+            privateComplete,
+            changedVisibility,
+          ),
+          (error: unknown) => lifecycleCode(error) === "completion_payload_conflict",
+        );
+        await restartedCandidates.transitionCandidateSet({
+          candidateSetId: privateGenerated.candidateSet.id,
+          actorId: "actor-1",
+          targetState: "applied",
+        });
+        assert.deepEqual(
+          await restartedLifecycle.completeAttempt(
+            privateClaim.taskAttempt.attempt.attempt.id,
+            privateComplete,
+            structuredClone(privateGenerated),
+          ),
+          completed,
+        );
+        const changedState = structuredClone(privateGenerated);
+        changedState.candidateSet.state = "applied";
+        await assert.rejects(
+          restartedLifecycle.completeAttempt(
+            privateClaim.taskAttempt.attempt.attempt.id,
+            privateComplete,
+            changedState,
+          ),
+          (error: unknown) => lifecycleCode(error) === "completion_payload_conflict",
+        );
         const changed = structuredClone(privateGenerated);
         changed.revisions[0]!.previewRefs.push("changed");
         await assert.rejects(
@@ -552,6 +603,7 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
       /^\s*UPDATE candidate_set SET visibility/u,
       /^\s*UPDATE agent_task SET/u,
       /^\s*UPDATE agent_attempt SET/u,
+      /^\s*INSERT INTO idempotency_record/u,
       /^\s*UPDATE outbox_sequence_state/u,
       /^\s*INSERT INTO outbox_event/u,
     ];
@@ -739,6 +791,59 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
       } finally {
         await secondPool.end();
       }
+    });
+  });
+
+  test("[AL17] missing or malformed immutable completion snapshots fail as corrupt_record", async () => {
+    await harness.withDatabase(async ({ lifecycleFacade, pool }) => {
+      const completeTask = async (suffix: string) => {
+        const taskId = `task-al17-${suffix}`;
+        await lifecycleFacade.createQueuedTask(createQueuedTaskInput(taskId));
+        const claimed = await lifecycleFacade.claimOrReclaim(claimInput(`al17-${suffix}`));
+        if (!claimed.claimed) throw new Error(`expected ${suffix} claim`);
+        const input = completeInput(
+          `lease-al17-${suffix}`,
+          claimed.taskAttempt.attempt.leaseVersion,
+          `al17-${suffix}`,
+        );
+        const generated = generatedCandidates(
+          taskId,
+          claimed.taskAttempt.attempt.attempt.id,
+          `al17-${suffix}`,
+        );
+        await lifecycleFacade.completeAttempt(claimed.taskAttempt.attempt.attempt.id, input, generated);
+        return { claimed, input, generated };
+      };
+
+      const missing = await completeTask("missing");
+      await pool.query(
+        `DELETE FROM idempotency_record
+         WHERE operation = 'agent-task-complete' AND idempotency_key = $1`,
+        [`${missing.claimed.taskAttempt.attempt.attempt.id}:1`],
+      );
+      await assert.rejects(
+        lifecycleFacade.completeAttempt(
+          missing.claimed.taskAttempt.attempt.attempt.id,
+          missing.input,
+          missing.generated,
+        ),
+        (error: unknown) => lifecycleCode(error) === "corrupt_record",
+      );
+
+      const malformed = await completeTask("malformed");
+      await pool.query(
+        `UPDATE idempotency_record SET result = '{}'::jsonb
+         WHERE operation = 'agent-task-complete' AND idempotency_key = $1`,
+        [`${malformed.claimed.taskAttempt.attempt.attempt.id}:1`],
+      );
+      await assert.rejects(
+        lifecycleFacade.completeAttempt(
+          malformed.claimed.taskAttempt.attempt.attempt.id,
+          malformed.input,
+          malformed.generated,
+        ),
+        (error: unknown) => lifecycleCode(error) === "corrupt_record",
+      );
     });
   });
 }
