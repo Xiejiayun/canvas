@@ -19,7 +19,8 @@
       "@societas/board-read-model": ["../board-read-model/src/index.ts"],
       "@societas/board-schema": ["../board-schema/src/index.ts"],
       "@societas/candidate-rebase-preview": ["../candidate-rebase-preview/src/index.ts"],
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"]
+      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"],
+      "@societas/prototype-artifacts": ["../prototype-artifacts/src/index.ts"]
     }
   },
   "include": ["src", "test", "test-postgres"]

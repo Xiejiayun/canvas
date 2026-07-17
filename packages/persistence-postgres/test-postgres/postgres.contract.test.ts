@@ -38,6 +38,7 @@ import { registerCandidatePreviewContracts } from "./candidate-preview.contracts
 import { registerBoardCommandIdempotencyContracts } from "./board-command-idempotency.contracts.js";
 import { registerUndoLineageContracts } from "./undo-lineage.contracts.js";
 import { registerAgentLifecycleContracts } from "./agent-lifecycle.contracts.js";
+import { registerPrototypeArtifactContracts } from "./prototype-artifact.contracts.js";
 
 const harness = new PostgresContractHarness();
 const CONCURRENT_ITERATIONS = 10;
@@ -56,6 +57,7 @@ registerCandidatePreviewContracts(harness);
 registerBoardCommandIdempotencyContracts(harness);
 registerUndoLineageContracts(harness);
 registerAgentLifecycleContracts(harness);
+registerPrototypeArtifactContracts(harness);
 
 test("[OS01] v4 initializes from existing MAX and assigns the next sequence", async () => {
   await harness.withDatabase(async (database) => {
@@ -298,7 +300,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v6 with required relations", async () => {
+test("[01] fresh migration installs v1 through v7 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -310,6 +312,7 @@ test("[01] fresh migration installs v1 through v6 with required relations", asyn
         { version: 4, name: "persistence_owned_outbox_sequence" },
         { version: 5, name: "durable_undo_lineage_projection" },
         { version: 6, name: "durable_agent_lifecycle" },
+        { version: 7, name: "prototype_artifact_persistence" },
       ],
     );
     const requiredRelations = [
@@ -327,6 +330,8 @@ test("[01] fresh migration installs v1 through v6 with required relations", asyn
       "agent_task",
       "agent_attempt",
       "projection_checkpoint",
+      "prototype_artifact",
+      "prototype_artifact_revision",
       "undo_lineage",
       "undo_transaction_role",
     ];
@@ -430,7 +435,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7]);
     }, { migrate: false });
   }
 });

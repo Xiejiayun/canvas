@@ -1,0 +1,216 @@
+import type {
+  PrototypeArtifactRecord,
+  PrototypeArtifactRevisionRecord,
+} from "@societas/prototype-artifacts";
+import {
+  validatePrototypeArtifactRecord,
+  validatePrototypeArtifactRevisionRecord,
+} from "@societas/prototype-artifacts";
+
+import type { SqlClient, SqlExecutor } from "./sql-client.js";
+
+export class PrototypeArtifactStoreError extends Error {
+  readonly code: "conflicting_record" | "missing_record" | "invalid_record";
+  readonly detail: Record<string, unknown> | undefined;
+
+  constructor(
+    code: "conflicting_record" | "missing_record" | "invalid_record",
+    message: string,
+    detail?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "PrototypeArtifactStoreError";
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
+}
+
+function equal(left: unknown, right: unknown): boolean {
+  return canonical(left) === canonical(right);
+}
+
+function iso(value: unknown, path: string): string {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString();
+  if (typeof value === "string") {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  throw new PrototypeArtifactStoreError("invalid_record", `${path} is not a valid timestamp`);
+}
+
+function requiredString(value: unknown, path: string): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new PrototypeArtifactStoreError("invalid_record", `${path} must be a non-empty string`);
+  }
+  return value;
+}
+
+function artifactFromRow(row: Record<string, unknown>): PrototypeArtifactRecord {
+  const record: PrototypeArtifactRecord = {
+    artifactId: requiredString(row["artifact_id"], "artifact.artifactId"),
+    projectId: requiredString(row["project_id"], "artifact.projectId"),
+    kind: requiredString(row["kind"], "artifact.kind") as PrototypeArtifactRecord["kind"],
+    currentRevisionId: requiredString(row["current_revision_id"], "artifact.currentRevisionId"),
+    createdBy: requiredString(row["created_by"], "artifact.createdBy"),
+    createdAt: iso(row["created_at"], "artifact.createdAt"),
+    ...(row["deleted_at"] === null || row["deleted_at"] === undefined
+      ? {}
+      : { deletedAt: iso(row["deleted_at"], "artifact.deletedAt") }),
+  };
+  validatePrototypeArtifactRecord(record);
+  return record;
+}
+
+function revisionFromRow(row: Record<string, unknown>): PrototypeArtifactRevisionRecord {
+  const record: PrototypeArtifactRevisionRecord = {
+    revisionId: requiredString(row["revision_id"], "revision.revisionId"),
+    artifactId: requiredString(row["artifact_id"], "revision.artifactId"),
+    projectId: requiredString(row["project_id"], "revision.projectId"),
+    revisionNumber: Number(row["revision_number"]),
+    ...(row["parent_revision_id"] === null || row["parent_revision_id"] === undefined
+      ? {}
+      : { parentRevisionId: requiredString(row["parent_revision_id"], "revision.parentRevisionId") }),
+    status: requiredString(row["status"], "revision.status") as PrototypeArtifactRevisionRecord["status"],
+    document: row["document"] as PrototypeArtifactRevisionRecord["document"],
+    contentHash: requiredString(row["content_hash"], "revision.contentHash"),
+    createdBy: requiredString(row["created_by"], "revision.createdBy"),
+    createdAt: iso(row["created_at"], "revision.createdAt"),
+  };
+  validatePrototypeArtifactRevisionRecord(record);
+  return record;
+}
+
+const ARTIFACT_COLUMNS =
+  "artifact_id, project_id, kind, current_revision_id, created_by, created_at, deleted_at";
+const REVISION_COLUMNS =
+  "revision_id, artifact_id, project_id, revision_number, parent_revision_id, status, document, content_hash, created_by, created_at";
+
+export class PostgresPrototypeArtifactStore {
+  readonly #client: SqlClient;
+
+  constructor(client: SqlClient) {
+    this.#client = client;
+  }
+
+  async getArtifact(artifactId: string): Promise<PrototypeArtifactRecord | undefined> {
+    const result = await this.#client.query(
+      `SELECT ${ARTIFACT_COLUMNS} FROM prototype_artifact WHERE artifact_id = $1`,
+      [artifactId],
+    );
+    return result.rows[0] === undefined ? undefined : artifactFromRow(result.rows[0]);
+  }
+
+  async getRevision(revisionId: string): Promise<PrototypeArtifactRevisionRecord | undefined> {
+    const result = await this.#client.query(
+      `SELECT ${REVISION_COLUMNS} FROM prototype_artifact_revision WHERE revision_id = $1`,
+      [revisionId],
+    );
+    return result.rows[0] === undefined ? undefined : revisionFromRow(result.rows[0]);
+  }
+
+  async listProjectArtifacts(projectId: string): Promise<PrototypeArtifactRecord[]> {
+    const result = await this.#client.query(
+      `SELECT ${ARTIFACT_COLUMNS} FROM prototype_artifact
+       WHERE project_id = $1 AND deleted_at IS NULL
+       ORDER BY created_at ASC, artifact_id ASC`,
+      [projectId],
+    );
+    return result.rows.map(artifactFromRow);
+  }
+
+  async saveArtifactRevision(
+    artifact: PrototypeArtifactRecord,
+    revision: PrototypeArtifactRevisionRecord,
+  ): Promise<void> {
+    validatePrototypeArtifactRecord(artifact);
+    validatePrototypeArtifactRevisionRecord(revision);
+    if (
+      artifact.artifactId !== revision.artifactId ||
+      artifact.projectId !== revision.projectId ||
+      artifact.kind !== revision.document.kind ||
+      artifact.currentRevisionId !== revision.revisionId
+    ) {
+      throw new PrototypeArtifactStoreError("invalid_record", "artifact and revision identities must match");
+    }
+    await this.#client.transaction(async (tx) => {
+      const existingArtifact = await this.#artifactForUpdate(tx, artifact.artifactId);
+      if (existingArtifact === undefined) {
+        await tx.query(
+          `INSERT INTO prototype_artifact
+             (artifact_id, project_id, kind, current_revision_id, created_by, created_at, deleted_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [artifact.artifactId, artifact.projectId, artifact.kind, artifact.currentRevisionId, artifact.createdBy, artifact.createdAt, artifact.deletedAt ?? null],
+        );
+      } else if (
+        existingArtifact.projectId !== artifact.projectId ||
+        existingArtifact.kind !== artifact.kind ||
+        existingArtifact.createdBy !== artifact.createdBy ||
+        existingArtifact.createdAt !== new Date(artifact.createdAt).toISOString()
+      ) {
+        throw new PrototypeArtifactStoreError("conflicting_record", "artifact identity already refers to different immutable data", { artifactId: artifact.artifactId });
+      }
+
+      if (revision.parentRevisionId !== undefined) {
+        const parent = await tx.query(
+          "SELECT artifact_id FROM prototype_artifact_revision WHERE revision_id = $1",
+          [revision.parentRevisionId],
+        );
+        if (parent.rows[0]?.artifact_id !== revision.artifactId) {
+          throw new PrototypeArtifactStoreError("missing_record", "parent revision is missing or belongs to another artifact", { parentRevisionId: revision.parentRevisionId });
+        }
+      }
+
+      const existingRevision = await this.#revisionForUpdate(tx, revision.revisionId);
+      if (existingRevision === undefined) {
+        await tx.query(
+          `INSERT INTO prototype_artifact_revision
+             (revision_id, artifact_id, project_id, revision_number, parent_revision_id, status, document, content_hash, created_by, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)`,
+          [revision.revisionId, revision.artifactId, revision.projectId, revision.revisionNumber, revision.parentRevisionId ?? null, revision.status, JSON.stringify(revision.document), revision.contentHash, revision.createdBy, revision.createdAt],
+        );
+      } else if (!equal(existingRevision, { ...revision, createdAt: new Date(revision.createdAt).toISOString() })) {
+        throw new PrototypeArtifactStoreError("conflicting_record", "revision id already refers to different data", { revisionId: revision.revisionId });
+      }
+
+      await tx.query(
+        "UPDATE prototype_artifact SET current_revision_id = $2, deleted_at = $3 WHERE artifact_id = $1",
+        [artifact.artifactId, revision.revisionId, artifact.deletedAt ?? null],
+      );
+    });
+  }
+
+  async markRevisionKept(artifactId: string, revisionId: string): Promise<PrototypeArtifactRevisionRecord> {
+    return this.#client.transaction(async (tx) => {
+      const revision = await this.#revisionForUpdate(tx, revisionId);
+      if (revision === undefined || revision.artifactId !== artifactId) {
+        throw new PrototypeArtifactStoreError("missing_record", "prototype revision was not found", { artifactId, revisionId });
+      }
+      await tx.query("UPDATE prototype_artifact_revision SET status = 'kept' WHERE revision_id = $1", [revisionId]);
+      await tx.query("UPDATE prototype_artifact SET current_revision_id = $2 WHERE artifact_id = $1", [artifactId, revisionId]);
+      return { ...revision, status: "kept" };
+    });
+  }
+
+  async #artifactForUpdate(tx: SqlExecutor, artifactId: string): Promise<PrototypeArtifactRecord | undefined> {
+    const result = await tx.query(
+      `SELECT ${ARTIFACT_COLUMNS} FROM prototype_artifact WHERE artifact_id = $1 FOR UPDATE`,
+      [artifactId],
+    );
+    return result.rows[0] === undefined ? undefined : artifactFromRow(result.rows[0]);
+  }
+
+  async #revisionForUpdate(tx: SqlExecutor, revisionId: string): Promise<PrototypeArtifactRevisionRecord | undefined> {
+    const result = await tx.query(
+      `SELECT ${REVISION_COLUMNS} FROM prototype_artifact_revision WHERE revision_id = $1 FOR UPDATE`,
+      [revisionId],
+    );
+    return result.rows[0] === undefined ? undefined : revisionFromRow(result.rows[0]);
+  }
+}

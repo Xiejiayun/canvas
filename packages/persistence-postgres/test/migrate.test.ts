@@ -97,3 +97,28 @@ test("v6 creates lifecycle tables before orphan preflight and the candidate task
   assert.match(queries[attempt] ?? "", /agent_attempt_status_shape_check/);
   assert.match(queries[task] ?? "", /agent_task_payload_projection_check/);
 });
+
+test("v7 creates prototype artifact and revision tables with closed status checks", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+  const artifact = queries.find((query) => query.startsWith("CREATE TABLE prototype_artifact ("));
+  const revision = queries.find((query) => query.startsWith("CREATE TABLE prototype_artifact_revision ("));
+  assert.ok(artifact, JSON.stringify(queries));
+  assert.ok(revision, JSON.stringify(queries));
+  assert.match(artifact, /prototype_artifact_kind_check/);
+  assert.match(revision, /prototype_artifact_revision_status_check/);
+  assert.match(revision, /prototype_artifact_revision_number_key/);
+});

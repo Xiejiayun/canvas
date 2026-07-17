@@ -433,6 +433,41 @@ const MIGRATIONS: readonly Migration[] = [
          FOREIGN KEY (task_id) REFERENCES agent_task (task_id)`,
     ],
   },
+  {
+    version: 7,
+    name: "prototype_artifact_persistence",
+    statements: [
+      `CREATE TABLE prototype_artifact (
+         artifact_id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         kind TEXT NOT NULL,
+         current_revision_id TEXT NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         deleted_at TIMESTAMPTZ,
+         CONSTRAINT prototype_artifact_kind_check CHECK (kind IN ('ui', 'diagram', 'blank'))
+       )`,
+      `CREATE TABLE prototype_artifact_revision (
+         revision_id TEXT PRIMARY KEY,
+         artifact_id TEXT NOT NULL REFERENCES prototype_artifact (artifact_id),
+         project_id TEXT NOT NULL,
+         revision_number INTEGER NOT NULL CHECK (revision_number > 0),
+         parent_revision_id TEXT REFERENCES prototype_artifact_revision (revision_id),
+         status TEXT NOT NULL,
+         document JSONB NOT NULL,
+         content_hash TEXT NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT prototype_artifact_revision_status_check CHECK (status IN ('draft', 'kept')),
+         CONSTRAINT prototype_artifact_revision_number_key UNIQUE (artifact_id, revision_number)
+       )`,
+      `CREATE INDEX prototype_artifact_project_idx
+         ON prototype_artifact (project_id, created_at, artifact_id)
+         WHERE deleted_at IS NULL`,
+      `CREATE INDEX prototype_artifact_revision_artifact_idx
+         ON prototype_artifact_revision (artifact_id, revision_number DESC)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {
