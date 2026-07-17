@@ -25,7 +25,7 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
         logger: true,
         runtime: { isReady: input.isReady },
         apiHandlers: {
-          workspace: unavailableHandler,
+          workspace: input.workspaceHandler,
           boardCommand: unavailableHandler,
           candidateApply: input.candidateHandler,
           undoRedo: unavailableHandler,

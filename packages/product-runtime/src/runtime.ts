@@ -22,12 +22,14 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
   migrate(pool: TPool): Promise<void>;
   recover(pool: TPool): Promise<void>;
   buildLifecycle(pool: TPool): Promise<{
+    workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     worker: RuntimeWorker;
     relay: RuntimeRelay;
   }>;
   buildHttp(input: {
+    workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     isReady(): boolean;
@@ -69,6 +71,7 @@ export class ProductRuntime<TPool extends RuntimePool> {
       this.#worker = lifecycle.worker;
       this.#relay = lifecycle.relay;
       this.#http = await this.#composition.buildHttp({
+        workspaceHandler: lifecycle.workspaceHandler,
         handler: lifecycle.handler,
         candidateHandler: lifecycle.candidateHandler,
         isReady: () => this.isReady(),

@@ -29,6 +29,7 @@ import {
 import { Pool } from "pg";
 
 import type { ProductRuntimeConfig } from "./config.js";
+import { createWorkspaceReadHandler } from "./workspace-handler.js";
 import type {
   RuntimeComposition,
   RuntimeHttpServer,
@@ -43,6 +44,7 @@ export interface PostgresRuntimePool extends RuntimePool {
 
 export interface PostgresRuntimeHttpFactory {
   build(input: {
+    workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     isReady(): boolean;
@@ -530,6 +532,7 @@ export function createPostgresRuntimeComposition(
         idleBackoffMs: config.workerIdleBackoffMs,
       });
       return {
+        workspaceHandler: createWorkspaceReadHandler(adapter, config),
         handler: createPostgresLifecycleHandler(facade, config),
         candidateHandler: createPostgresCandidateHandler(resource.sql, config),
         worker,

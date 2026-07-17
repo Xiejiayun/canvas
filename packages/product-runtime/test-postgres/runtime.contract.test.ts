@@ -80,10 +80,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     };
     let handler: LifecycleHandler | undefined;
     let candidateHandler: LifecycleHandler | undefined;
+    let workspaceHandler: LifecycleHandler | undefined;
     let readiness: (() => boolean) | undefined;
     let listening = false;
     const httpFactory: PostgresRuntimeHttpFactory = {
       async build(input) {
+        workspaceHandler = input.workspaceHandler;
         handler = input.handler;
         candidateHandler = input.candidateHandler;
         readiness = input.isReady;
@@ -105,6 +107,14 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(readiness?.(), true);
     assert.ok(handler);
     assert.ok(candidateHandler);
+    assert.ok(workspaceHandler);
+
+    const workspace = await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/workspace",
+    });
+    assert.equal(workspace.statusCode, 200);
+    assert.deepEqual((workspace.body as { prototypes: unknown[] }).prototypes, []);
 
     const createRequest = {
       method: "POST",
