@@ -6,10 +6,13 @@
 //   3. finalize transaction — complete OR fail the attempt (lifecycle port)
 //
 // The service NEVER allocates attempt numbers or provider ids and never fabricates
-// lease tokens; those are storage-owned and injected via the ports. The provider is
-// handed an already-claimed durable attempt and only proposes content.
+// lease tokens; those are storage-owned and injected via the ports. The replay identity
+// (`finalRequestHash`) is server-owned: it is computed at this boundary BEFORE provider
+// execution and passed into completion — the provider only returns generated content.
+// Finalization time is read fresh from an injected clock, never reused from claim time.
 
 import type { ID } from "@societas/board-schema";
+import type { ISODateTime } from "@societas/board-schema";
 import type {
   AgentLifecyclePort,
   AgentProviderPort,
@@ -17,31 +20,40 @@ import type {
   ClaimInput,
   DurableTaskAttempt,
 } from "./types.js";
+import { reject } from "./errors.js";
 
 export interface RunOutcome {
   ran: boolean;
   taskAttempt?: DurableTaskAttempt;
 }
 
-// Maps a thrown provider error to a closed terminal outcome. Distinguishes timeout
-// from generic failure so the lifecycle records the right terminal task status.
+// Server-owned dependencies injected into the service: a monotonic-ish clock read at
+// finalization time, and a request-hash factory computed from the claimed attempt
+// before the provider runs.
+export interface AgentLifecycleServiceDeps {
+  now(): ISODateTime;
+  computeFinalRequestHash(taskAttempt: DurableTaskAttempt): string;
+}
+
 function providerErrorToOutcome(error: unknown): AttemptTerminalOutcome {
   const reason = error instanceof Error ? error.message : String(error);
-  const timedOut =
-    error instanceof Error && error.name === "ProviderTimeoutError";
-  return {
-    kind: timedOut ? "timed_out" : "failed",
-    reason,
-  };
+  const timedOut = error instanceof Error && error.name === "ProviderTimeoutError";
+  return { kind: timedOut ? "timed_out" : "failed", reason };
 }
 
 export class AgentLifecycleService {
   readonly #lifecycle: AgentLifecyclePort;
   readonly #provider: AgentProviderPort;
+  readonly #deps: AgentLifecycleServiceDeps;
 
-  constructor(lifecycle: AgentLifecyclePort, provider: AgentProviderPort) {
+  constructor(
+    lifecycle: AgentLifecyclePort,
+    provider: AgentProviderPort,
+    deps: AgentLifecycleServiceDeps,
+  ) {
     this.#lifecycle = lifecycle;
     this.#provider = provider;
+    this.#deps = deps;
   }
 
   // Claim one eligible attempt, run the provider outside the lifecycle transaction,
@@ -55,6 +67,8 @@ export class AgentLifecycleService {
     const claimed = outcome.taskAttempt;
     const attemptId = claimed.attempt.attempt.id;
     const lease = requireLease(claimed);
+    // Server-owned replay identity, fixed BEFORE provider execution.
+    const finalRequestHash = this.#deps.computeFinalRequestHash(claimed);
 
     let result;
     try {
@@ -67,7 +81,7 @@ export class AgentLifecycleService {
       const failed = await this.#lifecycle.failAttempt(attemptId, {
         leaseToken: lease.leaseToken,
         leaseVersion: lease.leaseVersion,
-        now: claim.now,
+        now: this.#deps.now(),
         outcome: providerErrorToOutcome(error),
       });
       return { ran: true, taskAttempt: failed };
@@ -78,9 +92,9 @@ export class AgentLifecycleService {
       {
         leaseToken: lease.leaseToken,
         leaseVersion: lease.leaseVersion,
-        now: claim.now,
+        now: this.#deps.now(),
         outputManifestHash: result.outputManifestHash,
-        finalRequestHash: result.finalRequestHash,
+        finalRequestHash,
         completeness: result.completeness,
       },
       result.generated,
@@ -95,7 +109,7 @@ function requireLease(taskAttempt: DurableTaskAttempt): {
 } {
   const lease = taskAttempt.attempt.lease;
   if (lease === undefined) {
-    throw new Error("claimed attempt is missing its lease");
+    reject("corrupt_record", "claimed attempt is missing its lease");
   }
   return { leaseToken: lease.leaseToken, leaseVersion: lease.leaseVersion };
 }

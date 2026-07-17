@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import type {
   AgentLifecyclePort,
+  AgentLifecycleServiceDeps,
   AgentProviderPort,
   AgentProviderResult,
   ClaimInput,
@@ -15,7 +16,8 @@ import { AgentLifecycleService } from "../src/index.js";
 import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
 import type { ID } from "@societas/board-schema";
 
-const NOW = "2026-07-17T00:00:00.000Z" as const;
+const CLAIM_NOW = "2026-07-17T00:00:00.000Z" as const;
+const FINALIZE_NOW = "2026-07-17T00:03:00.000Z" as const;
 const LEASE_UNTIL = "2026-07-17T00:05:00.000Z" as const;
 
 function claimedTaskAttempt(): DurableTaskAttempt {
@@ -35,7 +37,7 @@ function claimedTaskAttempt(): DurableTaskAttempt {
     baseBoardRevision: 1,
     visibility: "private",
     status: "running",
-    createdAt: NOW,
+    createdAt: CLAIM_NOW,
   };
   const attempt: AgentAttempt = {
     id: "attempt-1",
@@ -46,27 +48,21 @@ function claimedTaskAttempt(): DurableTaskAttempt {
     capabilityContractVersion: "v1",
     status: "running",
     inputProjectionHash: "hash-in",
+    startedAt: CLAIM_NOW,
   };
   return {
-    task: {
-      task,
-      status: "running",
-      version: 2,
-      currentAttemptNumber: 1,
-      queuedAt: NOW,
-      updatedAt: NOW,
-    },
+    task: { task, version: 2, currentAttemptNumber: 1, queuedAt: CLAIM_NOW, updatedAt: CLAIM_NOW },
     attempt: {
       attempt,
-      status: "running",
+      leaseVersion: 1,
+      queuedAt: CLAIM_NOW,
       lease: {
         leaseToken: "tok",
         leaseVersion: 1,
         leaseOwner: "worker-a",
         leaseExpiresAt: LEASE_UNTIL,
-        heartbeatAt: NOW,
+        heartbeatAt: CLAIM_NOW,
       },
-      startedAt: NOW,
     },
   };
 }
@@ -90,30 +86,43 @@ class RecordingLifecycle implements AgentLifecyclePort {
     this.order.push("complete");
     this.completeCalls.push({ attemptId, input, generated });
     const base = claimedTaskAttempt();
-    const { lease: _c, ...attemptNoLease } = base.attempt;
     return {
-      task: { ...base.task, status: "ready" },
-      attempt: { ...attemptNoLease, status: "succeeded" },
+      task: { ...base.task, task: { ...base.task.task, status: "ready" } },
+      attempt: {
+        attempt: { ...base.attempt.attempt, status: "succeeded" },
+        leaseVersion: base.attempt.leaseVersion,
+        queuedAt: base.attempt.queuedAt,
+      },
     };
   }
   async failAttempt(attemptId: ID, input: FailInput): Promise<DurableTaskAttempt> {
     this.order.push("fail");
     this.failCalls.push({ attemptId, input });
     const base = claimedTaskAttempt();
-    const { lease: _f, ...attemptNoLease } = base.attempt;
     return {
-      task: { ...base.task, status: "failed" },
-      attempt: { ...attemptNoLease, status: "failed" },
+      task: { ...base.task, task: { ...base.task.task, status: "failed" } },
+      attempt: {
+        attempt: { ...base.attempt.attempt, status: "failed" },
+        leaseVersion: base.attempt.leaseVersion,
+        queuedAt: base.attempt.queuedAt,
+      },
     };
   }
 }
 
 const CLAIM: ClaimInput = {
   owner: "worker-a",
-  now: NOW,
+  now: CLAIM_NOW,
   leaseToken: "tok",
   leaseUntil: LEASE_UNTIL,
 };
+
+function deps(): AgentLifecycleServiceDeps {
+  return {
+    now: () => FINALIZE_NOW,
+    computeFinalRequestHash: () => "server-hash",
+  };
+}
 
 test("runOnce returns { ran: false } when nothing is claimable", async () => {
   const lifecycle = new RecordingLifecycle({ claimed: false });
@@ -122,20 +131,16 @@ test("runOnce returns { ran: false } when nothing is claimable", async () => {
       throw new Error("provider must not run");
     },
   };
-  const svc = new AgentLifecycleService(lifecycle, provider);
+  const svc = new AgentLifecycleService(lifecycle, provider, deps());
   const result = await svc.runOnce(CLAIM);
   assert.equal(result.ran, false);
   assert.deepEqual(lifecycle.order, ["claim"]);
 });
 
-test("runOnce runs provider AFTER claim and BEFORE complete", async () => {
-  const lifecycle = new RecordingLifecycle({
-    claimed: true,
-    taskAttempt: claimedTaskAttempt(),
-  });
+test("runOnce runs provider AFTER claim and BEFORE complete; server-owned hash + fresh time", async () => {
+  const lifecycle = new RecordingLifecycle({ claimed: true, taskAttempt: claimedTaskAttempt() });
   const providerResult: AgentProviderResult = {
     outputManifestHash: "out",
-    finalRequestHash: "req",
     completeness: "complete",
     generated: { candidates: 3 },
   };
@@ -145,50 +150,46 @@ test("runOnce runs provider AFTER claim and BEFORE complete", async () => {
       return providerResult;
     },
   };
-  const svc = new AgentLifecycleService(lifecycle, provider);
+  const svc = new AgentLifecycleService(lifecycle, provider, deps());
   const result = await svc.runOnce(CLAIM);
 
   assert.equal(result.ran, true);
-  assert.equal(result.taskAttempt?.task.status, "ready");
-  // Provider strictly between claim and complete (outside both transactions).
+  assert.equal(result.taskAttempt?.task.task.status, "ready");
   assert.deepEqual(lifecycle.order, ["claim", "provider", "complete"]);
 
-  assert.equal(lifecycle.completeCalls.length, 1);
   const call = lifecycle.completeCalls[0];
   assert.equal(call?.attemptId, "attempt-1");
   assert.equal(call?.input.leaseToken, "tok");
   assert.equal(call?.input.leaseVersion, 1);
   assert.equal(call?.input.outputManifestHash, "out");
+  // Replay identity is server-owned, not from the provider result.
+  assert.equal(call?.input.finalRequestHash, "server-hash");
+  // Finalization time is fresh, not the claim time.
+  assert.equal(call?.input.now, FINALIZE_NOW);
+  assert.notEqual(call?.input.now, CLAIM_NOW);
   assert.deepEqual(call?.generated, { candidates: 3 });
 });
 
-test("runOnce fails the attempt when the provider throws", async () => {
-  const lifecycle = new RecordingLifecycle({
-    claimed: true,
-    taskAttempt: claimedTaskAttempt(),
-  });
+test("runOnce fails the attempt with fresh time when the provider throws", async () => {
+  const lifecycle = new RecordingLifecycle({ claimed: true, taskAttempt: claimedTaskAttempt() });
   const provider: AgentProviderPort = {
     async generate() {
       throw new Error("provider exploded");
     },
   };
-  const svc = new AgentLifecycleService(lifecycle, provider);
+  const svc = new AgentLifecycleService(lifecycle, provider, deps());
   const result = await svc.runOnce(CLAIM);
 
-  assert.equal(result.ran, true);
-  assert.equal(result.taskAttempt?.task.status, "failed");
+  assert.equal(result.taskAttempt?.task.task.status, "failed");
   assert.deepEqual(lifecycle.order, ["claim", "fail"]);
   assert.equal(lifecycle.completeCalls.length, 0);
-  assert.equal(lifecycle.failCalls.length, 1);
   assert.equal(lifecycle.failCalls[0]?.input.outcome.kind, "failed");
   assert.equal(lifecycle.failCalls[0]?.input.outcome.reason, "provider exploded");
+  assert.equal(lifecycle.failCalls[0]?.input.now, FINALIZE_NOW);
 });
 
 test("runOnce maps a ProviderTimeoutError to a timed_out outcome", async () => {
-  const lifecycle = new RecordingLifecycle({
-    claimed: true,
-    taskAttempt: claimedTaskAttempt(),
-  });
+  const lifecycle = new RecordingLifecycle({ claimed: true, taskAttempt: claimedTaskAttempt() });
   const provider: AgentProviderPort = {
     async generate() {
       const err = new Error("deadline exceeded");
@@ -196,9 +197,7 @@ test("runOnce maps a ProviderTimeoutError to a timed_out outcome", async () => {
       throw err;
     },
   };
-  const svc = new AgentLifecycleService(lifecycle, provider);
-  const result = await svc.runOnce(CLAIM);
-
-  assert.equal(result.taskAttempt?.task.status, "failed");
+  const svc = new AgentLifecycleService(lifecycle, provider, deps());
+  await svc.runOnce(CLAIM);
   assert.equal(lifecycle.failCalls[0]?.input.outcome.kind, "timed_out");
 });

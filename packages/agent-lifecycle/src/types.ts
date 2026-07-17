@@ -1,9 +1,12 @@
-// Durable lifecycle metadata for the Agent task/attempt flow (task #95 Slice 1).
+// Durable lifecycle metadata for the Agent task/attempt/attempt flow (task #97 Slice 1).
 //
 // The existing `AgentTask` / `AgentAttempt` in @societas/agent-contracts remain the
-// closed domain payload. This package does NOT widen their validators; instead the
-// durable records *wrap* those payloads with the storage-owned lifecycle metadata
-// (versions, lease fencing, terminal outcome) that the persistence facade will own.
+// closed domain payload AND the single authority for the lifecycle fields they already
+// carry: `AgentTask.status`; `AgentAttempt.status`, `outputManifestHash`, `startedAt`,
+// `finishedAt`. This package does NOT widen those validators and does NOT duplicate
+// those fields — the durable records *wrap* the domain payload with ONLY the new
+// storage-owned metadata (versions, lease fencing, queue timing, terminal outcome, the
+// server-owned request hash) that the persistence facade will own.
 //
 // Everything here is pure data + port signatures. No clock, randomness, or DB access
 // lives in this package; callers inject `now`, ids, and lease tokens.
@@ -31,6 +34,7 @@ export interface AttemptTerminalOutcome {
 
 // A storage-owned lease fences a single running attempt. `leaseVersion` monotonically
 // increments on every claim/reclaim so a stale token from an older lease is rejected.
+// The lease is present exactly while the attempt is `running`.
 export interface AttemptLease {
   leaseToken: ID;
   leaseVersion: number;
@@ -39,29 +43,42 @@ export interface AttemptLease {
   heartbeatAt: ISODateTime;
 }
 
+// The token + version that finalized an attempt. It is preserved after terminal
+// completion/failure so exact completion replay can distinguish the finalizing fence
+// from a stale pre-reclaim token; the live `lease` is cleared on finalization but this
+// evidence survives.
+export interface CompletingFence {
+  leaseToken: ID;
+  leaseVersion: number;
+}
+
 // The durable task wraps the pinned domain payload with storage-owned lifecycle
-// metadata. `version` guards optimistic transitions; `currentAttemptNumber` points at
-// the attempt the task is currently bound to.
+// metadata. `task.status` is authoritative for lifecycle state; this wrapper adds only
+// storage concerns. `version` guards optimistic transitions; `currentAttemptNumber`
+// points at the attempt the task is currently bound to.
 export interface DurableAgentTask {
   task: AgentTask;
-  status: AgentTaskStatus;
   version: number;
   currentAttemptNumber: number;
   queuedAt: ISODateTime;
   updatedAt: ISODateTime;
 }
 
-// The durable attempt wraps the domain attempt with lease fencing and finalization
-// hashes. `lease` is present exactly while (and only while) the attempt is `running`.
+// The durable attempt wraps the domain attempt (authoritative for status, hashes, and
+// start/finish timing) with storage-owned fencing and finalization metadata.
+//   - `leaseVersion` is monotonic and always present: 0 while queued, incremented on
+//     each claim/reclaim, and preserved through terminal states.
+//   - `lease` is present exactly while (and only while) the attempt is `running`.
+//   - `completingFence` records the finalizing token/version and survives completion.
+//   - `finalRequestHash` is the server-owned replay identity (NOT provider-owned).
 export interface DurableAgentAttempt {
   attempt: AgentAttempt;
-  status: AgentAttemptStatus;
+  leaseVersion: number;
+  queuedAt: ISODateTime;
   lease?: AttemptLease;
+  completingFence?: CompletingFence;
   finalRequestHash?: string;
-  outputManifestHash?: string;
   terminalOutcome?: AttemptTerminalOutcome;
-  startedAt?: ISODateTime;
-  finishedAt?: ISODateTime;
 }
 
 export interface DurableTaskAttempt {
@@ -93,6 +110,8 @@ export interface CompleteInput {
   leaseVersion: number;
   now: ISODateTime;
   outputManifestHash: string;
+  // Server-owned replay identity, computed at the lifecycle boundary before provider
+  // execution — never returned by the provider.
   finalRequestHash: string;
   // Whether every proposed candidate was produced; drives ready vs partial.
   completeness: "complete" | "partial";
@@ -121,11 +140,11 @@ export interface CancelInput {
 // ---------------------------------------------------------------------------
 
 // The provider proposes candidate content for a claimed attempt. It never allocates
-// attempt numbers or provider ids and never touches the lifecycle store; the service
-// hands it an already-claimed durable attempt.
+// attempt numbers or provider ids, never owns the replay identity (`finalRequestHash`),
+// and never touches the lifecycle store; the service hands it an already-claimed
+// durable attempt.
 export interface AgentProviderResult {
   outputManifestHash: string;
-  finalRequestHash: string;
   completeness: "complete" | "partial";
   generated: unknown;
 }

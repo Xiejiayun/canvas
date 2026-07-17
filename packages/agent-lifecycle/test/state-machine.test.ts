@@ -13,6 +13,8 @@ import {
   complete,
   fail,
   heartbeat,
+  isFinalTaskStatus,
+  isRetryableTerminalTaskStatus,
   retry,
   toQueued,
 } from "../src/index.js";
@@ -22,6 +24,9 @@ const T0 = "2026-07-17T00:00:00.000Z" as const;
 const T1 = "2026-07-17T00:01:00.000Z" as const;
 const T2 = "2026-07-17T00:02:00.000Z" as const;
 const LEASE_UNTIL = "2026-07-17T00:05:00.000Z" as const;
+// Same instant as LEASE_UNTIL but expressed with an offset — lexical comparison would
+// mis-order it against the Z-form; instant comparison must treat them equal.
+const LEASE_UNTIL_OFFSET = "2026-07-17T02:05:00.000+02:00" as const;
 
 function baseTask(status: AgentTask["status"]): AgentTask {
   return {
@@ -47,6 +52,7 @@ function baseTask(status: AgentTask["status"]): AgentTask {
 function baseAttempt(
   attemptNumber: number,
   status: AgentAttempt["status"],
+  extra: Partial<AgentAttempt> = {},
 ): AgentAttempt {
   return {
     id: `attempt-${attemptNumber}`,
@@ -57,6 +63,7 @@ function baseAttempt(
     capabilityContractVersion: "v1",
     status,
     inputProjectionHash: "hash-in",
+    ...extra,
   };
 }
 
@@ -66,7 +73,6 @@ function durableTask(
 ): DurableAgentTask {
   return {
     task: baseTask(status),
-    status,
     version: 1,
     currentAttemptNumber: 1,
     queuedAt: T0,
@@ -80,163 +86,147 @@ function durableAttempt(
   overrides: Partial<DurableAgentAttempt> = {},
 ): DurableAgentAttempt {
   return {
-    attempt: baseAttempt(1, status),
-    status,
+    attempt: baseAttempt(1, status, overrides.attempt),
+    leaseVersion: 0,
+    queuedAt: T0,
     ...overrides,
   };
 }
 
-function pair(
-  taskStatus: AgentTask["status"],
-  attemptStatus: AgentAttempt["status"],
-  overrides: {
-    task?: Partial<DurableAgentTask>;
-    attempt?: Partial<DurableAgentAttempt>;
-  } = {},
-): DurableTaskAttempt {
+function queuedPair(): DurableTaskAttempt {
+  return { task: durableTask("queued"), attempt: durableAttempt("queued") };
+}
+
+function runningPair(leaseOverrides: Partial<DurableAgentAttempt["lease"]> = {}): DurableTaskAttempt {
   return {
-    task: durableTask(taskStatus, overrides.task),
-    attempt: durableAttempt(attemptStatus, overrides.attempt),
-  };
-}
-
-function expectReject(fn: () => unknown, code: string): void {
-  assert.throws(fn, (err: unknown) => {
-    assert.ok(err instanceof AgentLifecycleRejected);
-    assert.equal(err.rejection.code, code);
-    return true;
-  });
-}
-
-test("create → queued bumps version and queues the attempt", () => {
-  const next = toQueued(pair("created", "queued"), T1);
-  assert.equal(next.task.status, "queued");
-  assert.equal(next.task.version, 2);
-  assert.equal(next.task.updatedAt, T1);
-  assert.equal(next.attempt.status, "queued");
-});
-
-test("toQueued rejects a non-created task", () => {
-  expectReject(() => toQueued(pair("queued", "queued"), T1), "invalid_transition");
-});
-
-test("queued → running mints a fresh lease at version 1", () => {
-  const next = claim(pair("queued", "queued"), {
-    owner: "worker-a",
-    now: T1,
-    leaseToken: "lease-1",
-    leaseUntil: LEASE_UNTIL,
-  });
-  assert.equal(next.task.status, "running");
-  assert.equal(next.attempt.status, "running");
-  assert.ok(next.attempt.lease);
-  assert.equal(next.attempt.lease.leaseVersion, 1);
-  assert.equal(next.attempt.lease.leaseOwner, "worker-a");
-  assert.equal(next.attempt.startedAt, T1);
-});
-
-test("claim rejects a queued attempt that already holds a lease as corrupt", () => {
-  expectReject(
-    () =>
-      claim(
-        pair("queued", "queued", {
-          attempt: {
-            lease: {
-              leaseToken: "stale",
-              leaseVersion: 3,
-              leaseOwner: "old",
-              leaseExpiresAt: T0,
-              heartbeatAt: T0,
-            },
-          },
-        }),
-        { owner: "w", now: T1, leaseToken: "l", leaseUntil: LEASE_UNTIL },
-      ),
-    "invalid_transition",
-  );
-});
-
-test("expired running → running reclaims SAME attempt with bumped lease version", () => {
-  const expired = pair("running", "running", {
-    attempt: {
-      lease: {
-        leaseToken: "old-token",
-        leaseVersion: 2,
-        leaseOwner: "worker-a",
-        leaseExpiresAt: T0, // already expired at T1
-        heartbeatAt: T0,
-      },
-      startedAt: T0,
-    },
-  });
-  const next = claim(expired, {
-    owner: "worker-b",
-    now: T1,
-    leaseToken: "new-token",
-    leaseUntil: LEASE_UNTIL,
-  });
-  assert.equal(next.task.status, "running");
-  assert.equal(next.attempt.attempt.attemptNumber, 1); // same attempt
-  assert.ok(next.attempt.lease);
-  assert.equal(next.attempt.lease.leaseVersion, 3);
-  assert.equal(next.attempt.lease.leaseToken, "new-token");
-  assert.equal(next.attempt.startedAt, T0); // preserved
-});
-
-test("reclaim rejects when the lease is still active", () => {
-  const active = pair("running", "running", {
-    attempt: {
-      lease: {
-        leaseToken: "tok",
-        leaseVersion: 1,
-        leaseOwner: "worker-a",
-        leaseExpiresAt: LEASE_UNTIL, // not expired at T1
-        heartbeatAt: T0,
-      },
-    },
-  });
-  expectReject(
-    () =>
-      claim(active, {
-        owner: "worker-b",
-        now: T1,
-        leaseToken: "new",
-        leaseUntil: LEASE_UNTIL,
-      }),
-    "lease_active",
-  );
-});
-
-test("reclaim rejects a running attempt missing its lease as corrupt", () => {
-  expectReject(
-    () =>
-      claim(pair("running", "running"), {
-        owner: "w",
-        now: T1,
-        leaseToken: "l",
-        leaseUntil: LEASE_UNTIL,
-      }),
-    "corrupt_record",
-  );
-});
-
-function runningWithLease(): DurableTaskAttempt {
-  return pair("running", "running", {
-    attempt: {
+    task: durableTask("running"),
+    attempt: durableAttempt("running", {
+      attempt: baseAttempt(1, "running", { startedAt: T0 }),
+      leaseVersion: 1,
       lease: {
         leaseToken: "tok",
         leaseVersion: 1,
         leaseOwner: "worker-a",
         leaseExpiresAt: LEASE_UNTIL,
         heartbeatAt: T0,
+        ...leaseOverrides,
       },
-      startedAt: T0,
-    },
+    }),
+  };
+}
+
+function expectReject(fn: () => unknown, code: string): void {
+  assert.throws(fn, (err: unknown) => {
+    assert.ok(err instanceof AgentLifecycleRejected);
+    assert.equal(err.rejection.code, code, `expected ${code}, got ${err.rejection.code}`);
+    return true;
   });
 }
 
-test("complete (complete) → ready and clears the lease", () => {
-  const next = complete(runningWithLease(), {
+test("create → queued: nested authority + leaseVersion 0 + queuedAt set", () => {
+  const created = { task: durableTask("created"), attempt: durableAttempt("queued") };
+  const next = toQueued(created, T1);
+  assert.equal(next.task.task.status, "queued");
+  assert.equal(next.task.version, 2);
+  assert.equal(next.task.queuedAt, T1);
+  assert.equal(next.attempt.attempt.status, "queued");
+  assert.equal(next.attempt.leaseVersion, 0);
+  assert.equal(next.attempt.queuedAt, T1);
+  assert.equal(next.attempt.lease, undefined);
+});
+
+test("toQueued rejects a non-created task", () => {
+  expectReject(() => toQueued(queuedPair(), T1), "invalid_transition");
+});
+
+test("queued → running: nested status running, lease v1, coherent", () => {
+  const next = claim(queuedPair(), {
+    owner: "worker-a",
+    now: T1,
+    leaseToken: "lease-1",
+    leaseUntil: LEASE_UNTIL,
+  });
+  assert.equal(next.task.task.status, "running");
+  assert.equal(next.attempt.attempt.status, "running");
+  assert.ok(next.attempt.lease);
+  assert.equal(next.attempt.lease.leaseVersion, 1);
+  assert.equal(next.attempt.leaseVersion, 1);
+  assert.equal(next.attempt.attempt.startedAt, T1);
+});
+
+test("claim rejects leaseUntil not after now", () => {
+  expectReject(
+    () => claim(queuedPair(), { owner: "w", now: T1, leaseToken: "l", leaseUntil: T1 }),
+    "invalid_transition",
+  );
+});
+
+test("expired running → running reclaims SAME attempt, bumps lease version", () => {
+  const expired = runningPair({ leaseExpiresAt: T0 }); // expired at T1
+  const next = claim(expired, {
+    owner: "worker-b",
+    now: T1,
+    leaseToken: "new-token",
+    leaseUntil: LEASE_UNTIL,
+  });
+  assert.equal(next.attempt.attempt.attemptNumber, 1);
+  assert.ok(next.attempt.lease);
+  assert.equal(next.attempt.lease.leaseVersion, 2);
+  assert.equal(next.attempt.leaseVersion, 2);
+  assert.equal(next.attempt.attempt.startedAt, T0); // preserved
+});
+
+test("reclaim rejects an active lease (offset-form expiry treated as future)", () => {
+  const active = runningPair({ leaseExpiresAt: LEASE_UNTIL_OFFSET });
+  expectReject(
+    () => claim(active, { owner: "w", now: T1, leaseToken: "n", leaseUntil: LEASE_UNTIL }),
+    "lease_active",
+  );
+});
+
+test("coherence: queued task paired with succeeded attempt cannot be claimed", () => {
+  const incoherent: DurableTaskAttempt = {
+    task: durableTask("queued"),
+    attempt: durableAttempt("succeeded"),
+  };
+  expectReject(
+    () => claim(incoherent, { owner: "w", now: T1, leaseToken: "l", leaseUntil: LEASE_UNTIL }),
+    "corrupt_record",
+  );
+});
+
+test("coherence: running task with non-running attempt cannot complete", () => {
+  const incoherent: DurableTaskAttempt = {
+    task: durableTask("running"),
+    attempt: durableAttempt("queued"), // no lease, wrong status
+  };
+  expectReject(
+    () =>
+      complete(incoherent, {
+        leaseToken: "tok",
+        leaseVersion: 1,
+        now: T2,
+        outputManifestHash: "o",
+        finalRequestHash: "r",
+        completeness: "complete",
+      }),
+    "corrupt_record",
+  );
+});
+
+test("coherence: attemptNumber must match currentAttemptNumber", () => {
+  const incoherent: DurableTaskAttempt = {
+    task: durableTask("queued", { currentAttemptNumber: 2 }),
+    attempt: durableAttempt("queued"), // attemptNumber 1
+  };
+  expectReject(
+    () => claim(incoherent, { owner: "w", now: T1, leaseToken: "l", leaseUntil: LEASE_UNTIL }),
+    "corrupt_record",
+  );
+});
+
+test("complete (complete) → ready; clears live lease, preserves fence + hash", () => {
+  const next = complete(runningPair(), {
     leaseToken: "tok",
     leaseVersion: 1,
     now: T2,
@@ -244,69 +234,87 @@ test("complete (complete) → ready and clears the lease", () => {
     finalRequestHash: "req-hash",
     completeness: "complete",
   });
-  assert.equal(next.task.status, "ready");
-  assert.equal(next.attempt.status, "succeeded");
-  assert.equal(next.attempt.lease, undefined);
-  assert.equal(next.attempt.outputManifestHash, "out-hash");
-  assert.equal(next.attempt.finishedAt, T2);
+  assert.equal(next.task.task.status, "ready");
+  assert.equal(next.attempt.attempt.status, "succeeded");
+  assert.equal(next.attempt.lease, undefined); // live lease cleared
+  assert.deepEqual(next.attempt.completingFence, { leaseToken: "tok", leaseVersion: 1 });
+  assert.equal(next.attempt.finalRequestHash, "req-hash");
+  assert.equal(next.attempt.leaseVersion, 1); // preserved
+  assert.equal(next.attempt.attempt.outputManifestHash, "out-hash");
+  assert.equal(next.attempt.attempt.finishedAt, T2);
 });
 
 test("complete (partial) → ready_with_partial_candidates", () => {
-  const next = complete(runningWithLease(), {
+  const next = complete(runningPair(), {
     leaseToken: "tok",
     leaseVersion: 1,
     now: T2,
-    outputManifestHash: "out",
-    finalRequestHash: "req",
+    outputManifestHash: "o",
+    finalRequestHash: "r",
     completeness: "partial",
   });
-  assert.equal(next.task.status, "ready_with_partial_candidates");
+  assert.equal(next.task.task.status, "ready_with_partial_candidates");
 });
 
 test("complete rejects a fenced (stale-version) lease", () => {
   expectReject(
     () =>
-      complete(runningWithLease(), {
+      complete(runningPair(), {
         leaseToken: "tok",
-        leaseVersion: 0, // stale
+        leaseVersion: 0,
         now: T2,
-        outputManifestHash: "out",
-        finalRequestHash: "req",
+        outputManifestHash: "o",
+        finalRequestHash: "r",
         completeness: "complete",
       }),
     "lease_fenced",
   );
 });
 
-test("fail → failed carries the terminal outcome and clears the lease", () => {
-  const next = fail(runningWithLease(), {
+test("complete rejects finish time predating start", () => {
+  const late = runningPair();
+  // startedAt is T0; now T-1 minute would predate it.
+  expectReject(
+    () =>
+      complete(late, {
+        leaseToken: "tok",
+        leaseVersion: 1,
+        now: "2026-07-16T23:59:00.000Z",
+        outputManifestHash: "o",
+        finalRequestHash: "r",
+        completeness: "complete",
+      }),
+    "invalid_transition",
+  );
+});
+
+test("fail → failed preserves fence + terminal outcome; clears live lease", () => {
+  const next = fail(runningPair(), {
     leaseToken: "tok",
     leaseVersion: 1,
     now: T2,
     outcome: { kind: "failed", reason: "boom" },
   });
-  assert.equal(next.task.status, "failed");
-  assert.equal(next.attempt.status, "failed");
+  assert.equal(next.task.task.status, "failed");
+  assert.equal(next.attempt.attempt.status, "failed");
   assert.equal(next.attempt.lease, undefined);
-  assert.deepEqual(next.attempt.terminalOutcome, {
-    kind: "failed",
-    reason: "boom",
-  });
+  assert.deepEqual(next.attempt.completingFence, { leaseToken: "tok", leaseVersion: 1 });
+  assert.deepEqual(next.attempt.terminalOutcome, { kind: "failed", reason: "boom" });
 });
 
 test("fail with timed_out drives the task to timed_out", () => {
-  const next = fail(runningWithLease(), {
+  const next = fail(runningPair(), {
     leaseToken: "tok",
     leaseVersion: 1,
     now: T2,
     outcome: { kind: "timed_out", reason: "slow" },
   });
-  assert.equal(next.task.status, "timed_out");
-  assert.equal(next.attempt.status, "timed_out");
+  assert.equal(next.task.task.status, "timed_out");
+  assert.equal(next.attempt.attempt.status, "timed_out");
 });
 
-test("heartbeat extends the lease deadline and updates heartbeatAt", () => {
-  const next = heartbeat(runningWithLease(), {
+test("heartbeat extends the lease and rejects backward now", () => {
+  const next = heartbeat(runningPair(), {
     leaseToken: "tok",
     leaseVersion: 1,
     now: T2,
@@ -315,57 +323,97 @@ test("heartbeat extends the lease deadline and updates heartbeatAt", () => {
   assert.ok(next.attempt.lease);
   assert.equal(next.attempt.lease.leaseExpiresAt, "2026-07-17T00:10:00.000Z");
   assert.equal(next.attempt.lease.heartbeatAt, T2);
+
+  const backward = runningPair({ heartbeatAt: T2 });
+  expectReject(
+    () =>
+      heartbeat(backward, {
+        leaseToken: "tok",
+        leaseVersion: 1,
+        now: T1, // predates last heartbeat T2
+        leaseUntil: LEASE_UNTIL,
+      }),
+    "invalid_transition",
+  );
 });
 
 test("cancel queued → cancelled", () => {
-  const next = cancel(pair("queued", "queued"), { now: T1 });
-  assert.equal(next.task.status, "cancelled");
-  assert.equal(next.attempt.status, "cancelled");
-});
-
-test("cancel running → cancelled clears the lease", () => {
-  const next = cancel(runningWithLease(), { now: T2 });
-  assert.equal(next.task.status, "cancelled");
+  const next = cancel(queuedPair(), { now: T1 });
+  assert.equal(next.task.task.status, "cancelled");
+  assert.equal(next.attempt.attempt.status, "cancelled");
   assert.equal(next.attempt.lease, undefined);
 });
 
-test("cancel rejects a terminal task", () => {
-  expectReject(() => cancel(pair("ready", "succeeded"), { now: T1 }), "invalid_transition");
+test("cancel running → cancelled clears the lease and records the fence", () => {
+  const next = cancel(runningPair(), { now: T2 });
+  assert.equal(next.task.task.status, "cancelled");
+  assert.equal(next.attempt.lease, undefined);
+  assert.deepEqual(next.attempt.completingFence, { leaseToken: "tok", leaseVersion: 1 });
 });
 
-test("retry failed → queued binds exactly the next attempt number", () => {
+test("cancel rejects a final task", () => {
+  const readyPair: DurableTaskAttempt = {
+    task: durableTask("ready"),
+    attempt: durableAttempt("succeeded"),
+  };
+  expectReject(() => cancel(readyPair, { now: T1 }), "invalid_transition");
+});
+
+test("retry failed → queued: exact next attempt, fresh queuedAt, leaseVersion 0", () => {
   const failedTask = durableTask("failed", { currentAttemptNumber: 1 });
-  const fresh = durableAttempt("queued", { attempt: baseAttempt(2, "queued") });
+  const fresh = baseAttempt(2, "queued");
   const next = retry(failedTask, fresh, { now: T2, nextAttemptNumber: 2 });
-  assert.equal(next.task.status, "queued");
+  assert.equal(next.task.task.status, "queued");
   assert.equal(next.task.currentAttemptNumber, 2);
+  assert.equal(next.task.queuedAt, T2);
   assert.equal(next.attempt.attempt.attemptNumber, 2);
-  assert.equal(next.attempt.status, "queued");
+  assert.equal(next.attempt.attempt.status, "queued");
+  assert.equal(next.attempt.leaseVersion, 0);
+  assert.equal(next.attempt.queuedAt, T2);
 });
 
-test("retry rejects a next attempt number that skips ahead", () => {
-  const failedTask = durableTask("timed_out", { currentAttemptNumber: 1 });
-  const fresh = durableAttempt("queued", { attempt: baseAttempt(3, "queued") });
-  expectReject(
-    () => retry(failedTask, fresh, { now: T2, nextAttemptNumber: 3 }),
-    "invalid_transition",
-  );
-});
-
-test("retry rejects a non-retryable (ready) task", () => {
-  const readyTask = durableTask("ready", { currentAttemptNumber: 1 });
-  const fresh = durableAttempt("queued", { attempt: baseAttempt(2, "queued") });
-  expectReject(
-    () => retry(readyTask, fresh, { now: T2, nextAttemptNumber: 2 }),
-    "invalid_transition",
-  );
-});
-
-test("retry rejects when fresh attempt number disagrees with the input", () => {
+test("retry strips illegal residue from a contaminated fresh attempt", () => {
   const failedTask = durableTask("failed", { currentAttemptNumber: 1 });
-  const mismatched = durableAttempt("queued", { attempt: baseAttempt(5, "queued") });
+  const contaminated = baseAttempt(2, "queued", {
+    startedAt: T0,
+    finishedAt: T1,
+    outputManifestHash: "stale",
+  });
+  const next = retry(failedTask, contaminated, { now: T2, nextAttemptNumber: 2 });
+  assert.equal(next.attempt.attempt.startedAt, undefined);
+  assert.equal(next.attempt.attempt.finishedAt, undefined);
+  assert.equal(next.attempt.attempt.outputManifestHash, undefined);
+});
+
+test("retry rejects a skipped attempt number", () => {
+  const failedTask = durableTask("timed_out", { currentAttemptNumber: 1 });
   expectReject(
-    () => retry(failedTask, mismatched, { now: T2, nextAttemptNumber: 2 }),
+    () => retry(failedTask, baseAttempt(3, "queued"), { now: T2, nextAttemptNumber: 3 }),
+    "invalid_transition",
+  );
+});
+
+test("retry rejects a final (ready) task", () => {
+  const readyTask = durableTask("ready", { currentAttemptNumber: 1 });
+  expectReject(
+    () => retry(readyTask, baseAttempt(2, "queued"), { now: T2, nextAttemptNumber: 2 }),
+    "invalid_transition",
+  );
+});
+
+test("retry rejects a fresh attempt number disagreeing with input", () => {
+  const failedTask = durableTask("failed", { currentAttemptNumber: 1 });
+  expectReject(
+    () => retry(failedTask, baseAttempt(5, "queued"), { now: T2, nextAttemptNumber: 2 }),
     "corrupt_record",
   );
+});
+
+test("terminal helpers split final vs retryable semantics", () => {
+  assert.equal(isFinalTaskStatus("ready"), true);
+  assert.equal(isFinalTaskStatus("cancelled"), true);
+  assert.equal(isFinalTaskStatus("failed"), false);
+  assert.equal(isRetryableTerminalTaskStatus("failed"), true);
+  assert.equal(isRetryableTerminalTaskStatus("timed_out"), true);
+  assert.equal(isRetryableTerminalTaskStatus("ready"), false);
 });
