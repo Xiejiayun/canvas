@@ -79,11 +79,13 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       providerMode: "fake",
     };
     let handler: LifecycleHandler | undefined;
+    let candidateHandler: LifecycleHandler | undefined;
     let readiness: (() => boolean) | undefined;
     let listening = false;
     const httpFactory: PostgresRuntimeHttpFactory = {
       async build(input) {
         handler = input.handler;
+        candidateHandler = input.candidateHandler;
         readiness = input.isReady;
         return {
           async listen() {
@@ -102,6 +104,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(listening, true);
     assert.equal(readiness?.(), true);
     assert.ok(handler);
+    assert.ok(candidateHandler);
 
     const createRequest = {
       method: "POST",
@@ -124,8 +127,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const replayed = taskAttemptBody(await handler(createRequest));
     assert.equal(replayed.task.task.id, created.task.task.id);
     assert.equal(replayed.attempt.attempt.id, created.attempt.attempt.id);
+    const secondCreateRequest = structuredClone(createRequest);
+    secondCreateRequest.body.idempotencyKey = "runtime-smoke-create-second";
+    const secondCreated = taskAttemptBody(await handler(secondCreateRequest));
 
     const ready = await waitForReadyTask(handler, created.task.task.id);
+    await waitForReadyTask(handler, secondCreated.task.task.id);
     const events = await handler({
       method: "GET",
       path: `/api/boards/board-demo/agent-tasks/${created.task.task.id}/events?afterSequence=0`,
@@ -152,6 +159,71 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const candidateSetsBody = objectBody(candidateSets);
     assert.ok(Array.isArray(candidateSetsBody["candidateSets"]));
     assert.equal(candidateSetsBody["candidateSets"].length, 1);
+    const candidateSet = (candidateSetsBody["candidateSets"] as Array<{ id: string; state: string }>)[0];
+    assert.ok(candidateSet);
+    const secondCandidateSets = await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${secondCreated.task.task.id}/candidate-sets`,
+    });
+    const secondCandidateSet = (
+      objectBody(secondCandidateSets)["candidateSets"] as Array<{ id: string; state: string }>
+    )[0];
+    assert.ok(secondCandidateSet);
+
+    const preview = await candidateHandler({
+      method: "GET",
+      path: `/api/boards/board-demo/candidate-sets/${candidateSet.id}/preview`,
+    });
+    assert.equal(preview.statusCode, 200);
+    const previewBody = objectBody(preview) as {
+      preview: { verdict: string; currentBoardSequence: number };
+      revisions: Array<{ proposedOperations: unknown[] }>;
+    };
+    assert.equal(previewBody.preview.verdict, "clean");
+    assert.equal(previewBody.preview.currentBoardSequence, 0);
+    assert.equal(previewBody.revisions[0]?.proposedOperations.length, 1);
+
+    const applyRequest = {
+      method: "POST",
+      path: `/api/boards/board-demo/candidate-sets/${candidateSet.id}/apply`,
+      body: { idempotencyKey: "runtime-smoke-apply", expectedBaseBoardSequence: 0 },
+    };
+    const applied = await candidateHandler(applyRequest);
+    const replayedApply = await candidateHandler(applyRequest);
+    assert.equal(applied.statusCode, 200);
+    assert.deepEqual(replayedApply, applied);
+    const appliedBody = objectBody(applied) as { result: { transactionId: string } };
+    assert.ok(appliedBody.result.transactionId.length > 0);
+
+    const refreshedCandidates = await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${created.task.task.id}/candidate-sets`,
+    });
+    assert.equal(
+      (objectBody(refreshedCandidates)["candidateSets"] as Array<{ state: string }>)[0]?.state,
+      "applied",
+    );
+
+    const stalePreview = await candidateHandler({
+      method: "GET",
+      path: `/api/boards/board-demo/candidate-sets/${secondCandidateSet.id}/preview`,
+    });
+    assert.equal(stalePreview.statusCode, 200);
+    assert.equal((objectBody(stalePreview)["preview"] as { verdict: string }).verdict, "stale");
+    const conflictedApply = await candidateHandler({
+      method: "POST",
+      path: `/api/boards/board-demo/candidate-sets/${secondCandidateSet.id}/apply`,
+      body: { idempotencyKey: "runtime-smoke-apply-second", expectedBaseBoardSequence: 0 },
+    });
+    assert.equal(conflictedApply.statusCode, 409);
+    const secondCandidatesAfterConflict = await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${secondCreated.task.task.id}/candidate-sets`,
+    });
+    assert.equal(
+      (objectBody(secondCandidatesAfterConflict)["candidateSets"] as Array<{ state: string }>)[0]?.state,
+      "ready",
+    );
 
     for (const action of ["retry", "cancel"] as const) {
       const conflict: ApiHandlerResponse = await handler({
@@ -171,7 +243,10 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         (SELECT COUNT(*)::int FROM candidate_set WHERE task_id = $1) AS candidate_sets,
         (SELECT COUNT(*)::int FROM outbox_event WHERE correlation_id = $1) AS events,
         (SELECT COUNT(*)::int FROM board_snapshot WHERE snapshot_id = 'snapshot:board-demo:0' AND board_sequence = 0) AS board_zero,
-        (SELECT jsonb_array_length(payload->'proposedOperations') FROM candidate_revision WHERE candidate_set_id IN (SELECT candidate_set_id FROM candidate_set WHERE task_id = $1) LIMIT 1) AS proposed_operations`,
+        (SELECT jsonb_array_length(payload->'proposedOperations') FROM candidate_revision WHERE candidate_set_id IN (SELECT candidate_set_id FROM candidate_set WHERE task_id = $1) LIMIT 1) AS proposed_operations,
+        (SELECT current_sequence::int FROM board_head WHERE board_id = 'board-demo') AS board_sequence,
+        (SELECT COUNT(*)::int FROM board_transaction WHERE board_id = 'board-demo') AS board_transactions,
+        (SELECT COUNT(*)::int FROM candidate_apply_idempotency WHERE candidate_set_id IN (SELECT candidate_set_id FROM candidate_set WHERE task_id = $1)) AS apply_records`,
       [created.task.task.id],
     );
     assert.deepEqual(artifacts.rows[0], {
@@ -182,6 +257,9 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       events: 3,
       board_zero: 1,
       proposed_operations: 1,
+      board_sequence: 1,
+      board_transactions: 1,
+      apply_records: 1,
     });
 
     const shutdownStarted = Date.now();

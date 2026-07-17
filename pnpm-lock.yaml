@@ -295,6 +295,15 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/candidate-preview-transport:
+    dependencies:
+      '@societas/agent-contracts':
+        specifier: workspace:*
+        version: link:../agent-contracts
+      '@societas/candidate-rebase-preview':
+        specifier: workspace:*
+        version: link:../candidate-rebase-preview
+
   packages/candidate-rebase-preview:
     dependencies:
       '@societas/agent-contracts':
@@ -417,6 +426,9 @@ importers:
       '@societas/agent-lifecycle':
         specifier: workspace:*
         version: link:../agent-lifecycle
+      '@societas/board-read-model':
+        specifier: workspace:*
+        version: link:../board-read-model
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema
@@ -429,6 +441,9 @@ importers:
       '@societas/candidate-conflict':
         specifier: workspace:*
         version: link:../candidate-conflict
+      '@societas/candidate-rebase-preview':
+        specifier: workspace:*
+        version: link:../candidate-rebase-preview
       '@societas/candidate-store':
         specifier: workspace:*
         version: link:../candidate-store
@@ -484,6 +499,12 @@ importers:
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema
+      '@societas/candidate-apply-transport':
+        specifier: workspace:*
+        version: link:../candidate-apply-transport
+      '@societas/candidate-preview-transport':
+        specifier: workspace:*
+        version: link:../candidate-preview-transport
       '@societas/outbox-relay-pump':
         specifier: workspace:*
         version: link:../outbox-relay-pump
@@ -1304,7 +1325,7 @@ packages:
     resolution: {integrity: sha1-w94GDdEmQNzIOFFqoqaAPMey6dY=, tarball: https://ms-feed-12.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@pinojs/redact/-/redact-0.4.0.tgz}
 
   '@pkgjs/parseargs@0.11.0':
-    resolution: {integrity: sha1-p36nQvqyV3UUVDTrHSMoz1ATrDM=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@pkgjs/parseargs/-/parseargs-0.11.0.tgz}
+    resolution: {integrity: sha1-p36nQvqyV3UUVDTrHSMoz1ATrDM=, tarball: https://ms-feed-12.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@pkgjs/parseargs/-/parseargs-0.11.0.tgz}
     engines: {node: '>=14'}
 
   '@protobufjs/aspromise@1.1.2':
@@ -1745,7 +1766,7 @@ packages:
         optional: true
 
   bare-path@3.1.1:
-    resolution: {integrity: sha1-1KIHwIhgm0Zjp1VqRqlzQjmL9+I=, tarball: https://ms-feed-12.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/bare-path/-/bare-path-3.1.1.tgz}
+    resolution: {integrity: sha1-1KIHwIhgm0Zjp1VqRqlzQjmL9+I=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/bare-path/-/bare-path-3.1.1.tgz}
 
   bare-stream@2.13.3:
     resolution: {integrity: sha1-9hhsfLtLv1OkVg815IsWNzulHOY=, tarball: https://ms-feed-12.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/bare-stream/-/bare-stream-2.13.3.tgz}
@@ -1887,7 +1908,7 @@ packages:
     resolution: {integrity: sha1-pgQtNjTCsn6TKPg3uWX6yDgI24U=, tarball: https://ms-feed-2.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/core-util-is/-/core-util-is-1.0.3.tgz}
 
   cpu-features@0.0.10:
-    resolution: {integrity: sha1-mq5TbbJxDHJU1+1nyzy8fSmtecU=, tarball: https://ms-feed-12.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/cpu-features/-/cpu-features-0.0.10.tgz}
+    resolution: {integrity: sha1-mq5TbbJxDHJU1+1nyzy8fSmtecU=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/cpu-features/-/cpu-features-0.0.10.tgz}
     engines: {node: '>=10.0.0'}
 
   crc-32@1.2.2:
@@ -2366,7 +2387,7 @@ packages:
     resolution: {integrity: sha1-lQCAV6Vsr63CvGPd5/n/aVWUjjI=, tarball: https://ms-feed-2.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/mz/-/mz-2.7.0.tgz}
 
   nan@2.28.0:
-    resolution: {integrity: sha1-EmcX/TWdWgPT7ffETmzptwf7V/U=, tarball: https://ms-feed-12.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/nan/-/nan-2.28.0.tgz}
+    resolution: {integrity: sha1-EmcX/TWdWgPT7ffETmzptwf7V/U=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/nan/-/nan-2.28.0.tgz}
 
   nanoid@3.3.15:
     resolution: {integrity: sha1-NsSQ+tjG6GyCTJQN/d6Zm2ntQxY=, tarball: https://ms-feed-12.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/nanoid/-/nanoid-3.3.15.tgz}

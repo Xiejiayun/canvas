@@ -19,6 +19,8 @@
     "@societas/agent-lifecycle-transport": "workspace:*",
     "@societas/agent-lifecycle-worker": "workspace:*",
     "@societas/board-schema": "workspace:*",
+    "@societas/candidate-apply-transport": "workspace:*",
+    "@societas/candidate-preview-transport": "workspace:*",
     "@societas/outbox-relay-pump": "workspace:*",
     "@societas/persistence-ports": "workspace:*",
     "@societas/persistence-postgres": "workspace:*",

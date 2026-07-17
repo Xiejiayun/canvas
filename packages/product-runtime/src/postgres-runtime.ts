@@ -11,12 +11,16 @@ import {
 } from "@societas/agent-lifecycle-transport";
 import { AgentLifecycleWorker, type WorkerClock } from "@societas/agent-lifecycle-worker";
 import type { BoardDocument, ISODateTime } from "@societas/board-schema";
+import { handleCandidateApplyRequest } from "@societas/candidate-apply-transport";
+import { handleCandidatePreviewRequest } from "@societas/candidate-preview-transport";
 import { OutboxRelayProjectionPump } from "@societas/outbox-relay-pump";
 import type { OutboxEventDraft } from "@societas/persistence-ports";
 import {
   createPgSqlClient,
   migratePostgresPersistence,
   PostgresAgentLifecycleFacade,
+  PostgresCandidateApplyFacade,
+  PostgresCandidatePreviewFacade,
   PostgresPersistenceAdapter,
   recoverUndoLineageProjection,
   type SqlClient,
@@ -39,6 +43,7 @@ export interface PostgresRuntimePool extends RuntimePool {
 export interface PostgresRuntimeHttpFactory {
   build(input: {
     handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
+    candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     isReady(): boolean;
   }): Promise<RuntimeHttpServer>;
 }
@@ -419,6 +424,63 @@ export function createPostgresLifecycleHandler(
   };
 }
 
+function requestMethod(raw: unknown): string | undefined {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)["method"] as string | undefined
+    : undefined;
+}
+
+export function createPostgresCandidateHandler(
+  sql: SqlClient,
+  config: ProductRuntimeConfig,
+  identity: ProductRuntimeIdentitySource = DEFAULT_IDENTITY_SOURCE,
+) {
+  const previewFacade = new PostgresCandidatePreviewFacade(sql);
+  const applyFacade = new PostgresCandidateApplyFacade(sql, {
+    async resolveCurrentStates(input) {
+      if (input.preconditions.length === 0) return [];
+      const error = new Error("immutable candidate preconditions are unavailable in the local Demo") as Error & {
+        rejection: { code: string; message: string; detail: Record<string, unknown> };
+      };
+      error.rejection = {
+        code: "immutable_state_unavailable",
+        message: "The local Demo cannot resolve artifact, context, or design-system preconditions.",
+        detail: { candidateSetId: input.candidateSet.id },
+      };
+      throw error;
+    },
+  });
+  return async (raw: unknown) => {
+    if (requestMethod(raw) === "GET") {
+      return handleCandidatePreviewRequest(raw, {
+        facade: previewFacade,
+        depsFor: () => ({ requesterActorId: config.agentActorId }),
+      });
+    }
+    return handleCandidateApplyRequest(raw, {
+      facadePorts: { atomicApply: applyFacade },
+      depsFor: (request) => {
+        const acceptedAt = identity.now();
+        const commandId = identity.newId();
+        return {
+          boardId: request.boardId,
+          commandId,
+          clientTimestamp: acceptedAt,
+          boardContext: {
+            tenantId: config.tenantId,
+            actor: { actorId: config.agentActorId, actorType: "agent" },
+            transactionId: identity.newId(),
+            acceptedAt,
+            snapshotId: identity.newId(),
+            outboxEventId: identity.newId(),
+            correlationId: `candidate-apply:${request.candidateSetId}`,
+          },
+        };
+      },
+    });
+  };
+}
+
 export function createPostgresRuntimeComposition(
   config: ProductRuntimeConfig,
   httpFactory: PostgresRuntimeHttpFactory,
@@ -457,6 +519,7 @@ export function createPostgresRuntimeComposition(
       });
       return {
         handler: createPostgresLifecycleHandler(facade, config),
+        candidateHandler: createPostgresCandidateHandler(resource.sql, config),
         worker,
         relay: new RelayLoop(pump, config.relayPollMs),
       };

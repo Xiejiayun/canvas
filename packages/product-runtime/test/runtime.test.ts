@@ -98,6 +98,7 @@ function createComposition(input?: {
       if (input?.failAt === "buildLifecycle") throw new Error("build failed");
       return {
         handler: async () => ({ statusCode: 200, body: {} }),
+        candidateHandler: async () => ({ statusCode: 200, body: {} }),
         worker,
         relay,
       };
