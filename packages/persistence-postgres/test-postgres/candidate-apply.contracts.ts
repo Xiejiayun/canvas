@@ -13,13 +13,14 @@ import type { Pool } from "pg";
 import {
   createPgSqlClient,
   type CandidateApplyImmutableStateResolver,
+  PostgresAgentLifecycleFacade,
   PostgresCandidateApplyFacade,
   PostgresCandidateStore,
   type SqlClient,
   type SqlExecutor,
   type SqlResult,
 } from "../src/index.js";
-import { boardDocument, UTC_TIMESTAMP } from "./fixtures.js";
+import { boardDocument, ensureQueuedLifecycleTask, UTC_TIMESTAMP } from "./fixtures.js";
 import { type PostgresContractHarness, waitForCondition } from "./harness.js";
 
 const ACCEPTED_AT = UTC_TIMESTAMP;
@@ -156,6 +157,12 @@ async function seedReadySet(
   preconditions: Precondition[] = [],
   targetElementId?: string,
 ): Promise<void> {
+  await ensureQueuedLifecycleTask(
+    new PostgresAgentLifecycleFacade(client),
+    "task-1",
+    actorId,
+    BOARD_ID,
+  );
   const store = new PostgresCandidateStore(client);
   await store.createCandidateSet({
     id: candidateSetId,
@@ -429,7 +436,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
       const counts = await boardCounts(pool);
       assert.equal(counts.transactions, 1);
       assert.equal(counts.snapshots, 2);
-      assert.equal(counts.outbox, 1);
+      assert.equal(counts.outbox, 2);
       assert.equal(counts.applyIdem, 1);
       assert.equal(counts.head, 1);
       assert.equal(counts.setState, "applied");
@@ -774,8 +781,8 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
       const counts = await boardCounts(pool);
       assert.equal(counts.transactions, 0);
       assert.equal(counts.snapshots, 1);
-      assert.equal(counts.idempotency, 0);
-      assert.equal(counts.outbox, 0);
+      assert.equal(counts.idempotency, 1);
+      assert.equal(counts.outbox, 1);
       assert.equal(counts.applyIdem, 1);
       assert.equal(counts.head, 0);
       assert.equal(counts.setState, "ready");
@@ -916,8 +923,8 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
       assert.deepEqual(counts, {
         snapshots: 1,
         transactions: 0,
-        idempotency: 0,
-        outbox: 0,
+        idempotency: 1,
+        outbox: 1,
         applyIdem: 1,
         head: 0,
         setState: "ready",
@@ -982,8 +989,8 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
       assert.deepEqual(counts, {
         snapshots: 1,
         transactions: 0,
-        idempotency: 0,
-        outbox: 0,
+        idempotency: 1,
+        outbox: 1,
         applyIdem: 1,
         head: 0,
         setState: "ready",

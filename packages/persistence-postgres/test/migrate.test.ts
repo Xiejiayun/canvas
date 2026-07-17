@@ -69,3 +69,31 @@ test("the candidate_apply_idempotency table enforces the applied/conflict result
   assert.match(create, /result->>'status'/);
   assert.match(create, /applied_transaction_id = result->>'transactionId'/);
 });
+
+test("v6 creates lifecycle tables before orphan preflight and the candidate task FK", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+  const task = queries.findIndex((query) => query.startsWith("CREATE TABLE agent_task"));
+  const attempt = queries.findIndex((query) => query.startsWith("CREATE TABLE agent_attempt"));
+  const preflight = queries.findIndex((query) => query.startsWith("DO $$"));
+  const candidateFk = queries.findIndex((query) =>
+    query.startsWith("ALTER TABLE candidate_set ADD CONSTRAINT candidate_set_task_fkey"),
+  );
+  assert.ok(task >= 0 && attempt > task && preflight > attempt && candidateFk > preflight);
+  assert.match(queries[attempt] ?? "", /agent_attempt_lease_version_check/);
+  assert.match(queries[attempt] ?? "", /agent_attempt_status_shape_check/);
+  assert.match(queries[task] ?? "", /agent_task_payload_projection_check/);
+});

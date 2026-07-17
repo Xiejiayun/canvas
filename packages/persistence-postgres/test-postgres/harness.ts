@@ -10,10 +10,13 @@ import { Pool, type PoolConfig } from "pg";
 import {
   createPgSqlClient,
   migratePostgresPersistence,
+  PostgresAgentLifecycleFacade,
   PostgresCandidateStore,
   PostgresPersistenceAdapter,
   type SqlClient,
 } from "../src/index.js";
+import { parseCreateCandidateSetInput } from "@societas/candidate-store";
+import { ensureQueuedLifecycleTask } from "./fixtures.js";
 
 const POSTGRES_IMAGE = "postgres:16.14-alpine3.24";
 const ADMIN_DATABASE = "canvas_contract_admin";
@@ -27,7 +30,23 @@ export interface TestDatabase {
   client: SqlClient;
   boardAdapter: PostgresPersistenceAdapter;
   candidateStore: PostgresCandidateStore;
+  lifecycleFacade: PostgresAgentLifecycleFacade;
   createPool(max?: number): Pool;
+}
+
+class LifecycleSeededCandidateStore extends PostgresCandidateStore {
+  readonly #lifecycle: PostgresAgentLifecycleFacade;
+
+  constructor(client: SqlClient, lifecycle: PostgresAgentLifecycleFacade) {
+    super(client);
+    this.#lifecycle = lifecycle;
+  }
+
+  override async createCandidateSet(rawInput: unknown) {
+    const input = parseCreateCandidateSetInput(rawInput);
+    await ensureQueuedLifecycleTask(this.#lifecycle, input.taskId, input.creatorActorId);
+    return super.createCandidateSet(input);
+  }
 }
 
 export interface WithDatabaseOptions {
@@ -162,12 +181,14 @@ export class PostgresContractHarness {
       if (options.migrate !== false) {
         await migratePostgresPersistence(client);
       }
+      const lifecycleFacade = new PostgresAgentLifecycleFacade(client);
       return await action({
         databaseName: name,
         pool,
         client,
         boardAdapter: new PostgresPersistenceAdapter(client),
-        candidateStore: new PostgresCandidateStore(client),
+        candidateStore: new LifecycleSeededCandidateStore(client, lifecycleFacade),
+        lifecycleFacade,
         createPool: (max = 8) => this.createPool(name, max),
       });
     } finally {

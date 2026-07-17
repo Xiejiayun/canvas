@@ -1,4 +1,4 @@
-import type { AgentTask, CandidateRevision } from "@societas/agent-contracts";
+import type { AgentAttempt, AgentTask, CandidateRevision } from "@societas/agent-contracts";
 import type { BoardDocument, BoardTransaction } from "@societas/board-schema";
 import type {
   AppendCandidateRevisionInput,
@@ -12,6 +12,10 @@ import type {
   OutboxEvent,
   OutboxEventDraft,
 } from "@societas/persistence-ports";
+import type {
+  CreateQueuedAgentTaskInput,
+  PostgresAgentLifecycleFacade,
+} from "../src/index.js";
 
 export const UTC_TIMESTAMP = "2026-07-16T00:00:00.000Z";
 export const OFFSET_TIMESTAMP = "2026-07-15T20:00:00.000-04:00";
@@ -149,9 +153,66 @@ export function agentTask(taskId = "task-1", boardId = "board-1"): AgentTask {
     contextRevisionId: "context-1",
     baseBoardRevision: 0,
     visibility: "private",
-    status: "running",
+    status: "created",
     createdAt: UTC_TIMESTAMP,
   };
+}
+
+export function agentAttempt(taskId = "task-1", attemptId = `attempt-${taskId}`): AgentAttempt {
+  return {
+    id: attemptId,
+    taskId,
+    attemptNumber: 1,
+    providerId: "provider-1",
+    modelOrAgentId: "model-1",
+    capabilityContractVersion: "1",
+    status: "queued",
+    inputProjectionHash: `input-${taskId}`,
+  };
+}
+
+export function createQueuedTaskInput(
+  taskId = "task-1",
+  actorId = "actor-1",
+  boardId = "board-1",
+): CreateQueuedAgentTaskInput {
+  const task = { ...agentTask(taskId, boardId), actorId };
+  return {
+    tenantId: "tenant-1",
+    task,
+    attempt: agentAttempt(taskId),
+    queuedAt: UTC_TIMESTAMP,
+    idempotencyScope: {
+      tenantId: "tenant-1",
+      actorId,
+      operation: "agent-task-create",
+      boardId,
+    },
+    idempotencyKey: `create-${taskId}`,
+    requestHash: `request-${taskId}`,
+    outboxEvent: {
+      eventId: `event-${taskId}`,
+      eventType: "agent.task.queued.v1",
+      tenantId: "tenant-1",
+      projectId: task.projectId,
+      boardId,
+      actorId,
+      correlationId: `correlation-${taskId}`,
+      causationId: `causation-${taskId}`,
+      payload: { taskId, attemptId: `attempt-${taskId}` },
+      createdAt: UTC_TIMESTAMP,
+    },
+  };
+}
+
+export async function ensureQueuedLifecycleTask(
+  facade: PostgresAgentLifecycleFacade,
+  taskId: string,
+  actorId = "actor-1",
+  boardId = "board-1",
+): Promise<void> {
+  if (await facade.getTask(taskId) !== undefined) return;
+  await facade.createQueuedTask(createQueuedTaskInput(taskId, actorId, boardId));
 }
 
 export function createCandidateInput(

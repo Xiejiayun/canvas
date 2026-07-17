@@ -366,6 +366,9 @@ importers:
       '@societas/agent-contracts':
         specifier: workspace:*
         version: link:../agent-contracts
+      '@societas/agent-lifecycle':
+        specifier: workspace:*
+        version: link:../agent-lifecycle
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema

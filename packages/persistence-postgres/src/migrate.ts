@@ -256,7 +256,181 @@ const MIGRATIONS: readonly Migration[] = [
          last_projected_sequence BIGINT NOT NULL,
          CONSTRAINT projection_checkpoint_sequence_check
            CHECK (last_projected_sequence >= 0)
+      )`,
+    ],
+  },
+  {
+    version: 6,
+    name: "durable_agent_lifecycle",
+    statements: [
+      `CREATE TABLE agent_task (
+         task_id TEXT PRIMARY KEY,
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         board_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         status TEXT NOT NULL,
+         version BIGINT NOT NULL,
+         current_attempt_number BIGINT NOT NULL,
+         queued_at TIMESTAMPTZ NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         payload JSONB NOT NULL,
+         CONSTRAINT agent_task_identity_check
+           CHECK (task_id <> '' AND tenant_id <> '' AND project_id <> '' AND board_id <> '' AND actor_id <> ''),
+         CONSTRAINT agent_task_status_check
+           CHECK (status IN (
+             'created', 'planning', 'queued', 'running', 'ready',
+             'ready_with_partial_candidates', 'failed', 'timed_out', 'cancelled'
+           )),
+         CONSTRAINT agent_task_version_check CHECK (version >= 1),
+         CONSTRAINT agent_task_current_attempt_check CHECK (current_attempt_number >= 1),
+         CONSTRAINT agent_task_payload_projection_check
+           CHECK (
+             jsonb_typeof(payload) = 'object'
+             AND payload->>'id' IS NOT DISTINCT FROM task_id
+             AND payload->>'projectId' IS NOT DISTINCT FROM project_id
+             AND payload->>'boardId' IS NOT DISTINCT FROM board_id
+             AND payload->>'actorId' IS NOT DISTINCT FROM actor_id
+             AND payload->>'status' IS NOT DISTINCT FROM status
+           ),
+         CONSTRAINT agent_task_time_order_check
+           CHECK (
+             payload ? 'createdAt'
+             AND (payload->>'createdAt')::timestamptz <= queued_at
+             AND queued_at <= updated_at
+           )
        )`,
+      `CREATE TABLE agent_attempt (
+         attempt_id TEXT PRIMARY KEY,
+         task_id TEXT NOT NULL,
+         attempt_number BIGINT NOT NULL,
+         status TEXT NOT NULL,
+         lease_version BIGINT NOT NULL,
+         queued_at TIMESTAMPTZ NOT NULL,
+         lease_token TEXT,
+         lease_owner TEXT,
+         lease_expires_at TIMESTAMPTZ,
+         heartbeat_at TIMESTAMPTZ,
+         completing_fence_token TEXT,
+         completing_fence_version BIGINT,
+         final_request_hash TEXT,
+         terminal_outcome JSONB,
+         payload JSONB NOT NULL,
+         CONSTRAINT agent_attempt_task_fkey FOREIGN KEY (task_id) REFERENCES agent_task (task_id),
+         CONSTRAINT agent_attempt_task_number_key UNIQUE (task_id, attempt_number),
+         CONSTRAINT agent_attempt_lease_token_key UNIQUE (lease_token),
+         CONSTRAINT agent_attempt_identity_check CHECK (attempt_id <> '' AND task_id <> ''),
+         CONSTRAINT agent_attempt_number_check CHECK (attempt_number >= 1),
+         CONSTRAINT agent_attempt_lease_version_check CHECK (lease_version >= 0),
+         CONSTRAINT agent_attempt_status_check
+           CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'timed_out', 'cancelled')),
+         CONSTRAINT agent_attempt_payload_projection_check
+           CHECK (
+             jsonb_typeof(payload) = 'object'
+             AND payload->>'id' IS NOT DISTINCT FROM attempt_id
+             AND payload->>'taskId' IS NOT DISTINCT FROM task_id
+             AND payload ? 'attemptNumber'
+             AND (payload->>'attemptNumber')::bigint = attempt_number
+             AND payload->>'status' IS NOT DISTINCT FROM status
+           ),
+         CONSTRAINT agent_attempt_live_lease_check
+           CHECK (
+             (status = 'running'
+               AND lease_token IS NOT NULL AND lease_owner IS NOT NULL
+               AND lease_expires_at IS NOT NULL AND heartbeat_at IS NOT NULL)
+             OR
+             (status <> 'running'
+               AND lease_token IS NULL AND lease_owner IS NULL
+               AND lease_expires_at IS NULL AND heartbeat_at IS NULL)
+           ),
+         CONSTRAINT agent_attempt_live_lease_version_check CHECK (status <> 'running' OR lease_version >= 1),
+         CONSTRAINT agent_attempt_live_lease_time_check
+           CHECK (
+             status <> 'running'
+             OR ((payload->>'startedAt')::timestamptz <= heartbeat_at AND heartbeat_at < lease_expires_at)
+           ),
+         CONSTRAINT agent_attempt_fence_check
+           CHECK (
+             (completing_fence_token IS NULL AND completing_fence_version IS NULL)
+             OR (completing_fence_token IS NOT NULL AND completing_fence_version = lease_version)
+           ),
+         CONSTRAINT agent_attempt_terminal_outcome_check
+           CHECK (
+             terminal_outcome IS NULL
+             OR (jsonb_typeof(terminal_outcome) = 'object'
+               AND terminal_outcome ? 'kind'
+               AND terminal_outcome ? 'reason'
+               AND terminal_outcome->>'kind' IN ('failed', 'timed_out', 'cancelled')
+               AND terminal_outcome->>'reason' <> '')
+           ),
+         CONSTRAINT agent_attempt_status_shape_check
+           CHECK (
+             CASE status
+               WHEN 'queued' THEN
+                 lease_version = 0
+                 AND NOT (payload ? 'startedAt') AND NOT (payload ? 'finishedAt')
+                 AND NOT (payload ? 'outputManifestHash')
+                 AND completing_fence_token IS NULL AND final_request_hash IS NULL
+                 AND terminal_outcome IS NULL
+               WHEN 'running' THEN
+                 payload ? 'startedAt' AND NOT (payload ? 'finishedAt')
+                 AND NOT (payload ? 'outputManifestHash')
+                 AND completing_fence_token IS NULL AND final_request_hash IS NULL
+                 AND terminal_outcome IS NULL
+               WHEN 'succeeded' THEN
+                 payload ? 'startedAt' AND payload ? 'finishedAt'
+                 AND payload ? 'outputManifestHash'
+                 AND completing_fence_token IS NOT NULL AND final_request_hash IS NOT NULL
+                 AND terminal_outcome IS NULL
+               WHEN 'failed' THEN
+                 payload ? 'startedAt' AND payload ? 'finishedAt'
+                 AND NOT (payload ? 'outputManifestHash')
+                 AND completing_fence_token IS NOT NULL AND final_request_hash IS NULL
+                 AND terminal_outcome IS NOT NULL
+                 AND terminal_outcome->>'kind' = 'failed'
+               WHEN 'timed_out' THEN
+                 payload ? 'startedAt' AND payload ? 'finishedAt'
+                 AND NOT (payload ? 'outputManifestHash')
+                 AND completing_fence_token IS NOT NULL AND final_request_hash IS NULL
+                 AND terminal_outcome IS NOT NULL
+                 AND terminal_outcome->>'kind' = 'timed_out'
+               WHEN 'cancelled' THEN
+                 payload ? 'finishedAt' AND NOT (payload ? 'outputManifestHash')
+                 AND final_request_hash IS NULL AND terminal_outcome IS NOT NULL
+                 AND terminal_outcome->>'kind' = 'cancelled'
+                 AND ((payload ? 'startedAt') = (completing_fence_token IS NOT NULL))
+               ELSE FALSE
+             END
+           )
+       )`,
+      `ALTER TABLE agent_task
+         ADD CONSTRAINT agent_task_current_attempt_fkey
+         FOREIGN KEY (task_id, current_attempt_number)
+         REFERENCES agent_attempt (task_id, attempt_number)
+         DEFERRABLE INITIALLY DEFERRED`,
+      `CREATE INDEX agent_task_authorized_read_idx
+         ON agent_task (tenant_id, project_id, board_id, task_id)`,
+      `CREATE INDEX agent_task_live_queue_idx
+         ON agent_task (status, queued_at, task_id)
+         WHERE status IN ('queued', 'running')`,
+      `CREATE INDEX agent_attempt_claim_idx
+         ON agent_attempt (status, queued_at, task_id, attempt_number)
+         WHERE status IN ('queued', 'running')`,
+      `DO $$
+       BEGIN
+         IF EXISTS (
+           SELECT 1 FROM candidate_set candidate
+           LEFT JOIN agent_task task ON task.task_id = candidate.task_id
+           WHERE task.task_id IS NULL
+         ) THEN
+           RAISE EXCEPTION 'candidate_set contains orphan task_id values'
+             USING ERRCODE = '23503', CONSTRAINT = 'candidate_set_task_fkey';
+         END IF;
+       END
+       $$`,
+      `ALTER TABLE candidate_set
+         ADD CONSTRAINT candidate_set_task_fkey
+         FOREIGN KEY (task_id) REFERENCES agent_task (task_id)`,
     ],
   },
 ];

@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@societas/agent-contracts": "workspace:*",
+    "@societas/agent-lifecycle": "workspace:*",
     "@societas/board-schema": "workspace:*",
     "@societas/board-service": "workspace:*",
     "@societas/candidate-apply": "workspace:*",
