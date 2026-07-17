@@ -19,6 +19,7 @@ function createHandlers(overrides: Partial<ProductApiHandlers> = {}): ProductApi
   }));
 
   return {
+    workspace: defaultHandler,
     boardCommand: defaultHandler,
     candidateApply: defaultHandler,
     undoRedo: defaultHandler,
@@ -29,6 +30,84 @@ function createHandlers(overrides: Partial<ProductApiHandlers> = {}): ProductApi
 }
 
 const routeCases = [
+  {
+    name: "workspace read",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/workspace",
+  },
+  {
+    name: "create generation",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/generations",
+    body: { preset: "mobile", intent: "Design a habit tracker" },
+  },
+  {
+    name: "read generation",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/generations/generation-1",
+  },
+  {
+    name: "generation drafts",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/generations/generation-1/drafts",
+  },
+  {
+    name: "keep draft",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/drafts/draft-1/keep",
+    body: { expectedBoardRevision: 3 },
+  },
+  {
+    name: "discard draft",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/drafts/draft-1/discard",
+    body: { expectedDraftRevision: 1 },
+  },
+  {
+    name: "workspace command",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/commands",
+    body: { type: "updateNode" },
+  },
+  {
+    name: "workspace undo",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/undo",
+    body: { expectedBoardRevision: 3 },
+  },
+  {
+    name: "workspace redo",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/redo",
+    body: { expectedBoardRevision: 4 },
+  },
+  {
+    name: "artifact revision",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1",
+  },
+  {
+    name: "diagram SVG export",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.svg",
+  },
+  {
+    name: "diagram PNG export",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.png",
+  },
   {
     name: "board command",
     handler: "boardCommand",
@@ -293,6 +372,7 @@ describe("product server", () => {
     [
       "missing key",
       {
+        workspace: vi.fn(),
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),
@@ -302,6 +382,7 @@ describe("product server", () => {
     [
       "extra key",
       {
+        workspace: vi.fn(),
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),
@@ -313,6 +394,7 @@ describe("product server", () => {
     [
       "non-function key",
       {
+        workspace: vi.fn(),
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),

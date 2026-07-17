@@ -12,6 +12,7 @@ export interface ApiHandlerResponse {
 export type ApiHandler = (raw: unknown) => Promise<ApiHandlerResponse>;
 
 export interface ProductApiHandlers {
+  workspace: ApiHandler;
   boardCommand: ApiHandler;
   candidateApply: ApiHandler;
   undoRedo: ApiHandler;
@@ -31,6 +32,7 @@ export interface ProductServerOptions {
 }
 
 const apiHandlerKeys = [
+  "workspace",
   "boardCommand",
   "candidateApply",
   "undoRedo",
@@ -40,7 +42,7 @@ const apiHandlerKeys = [
 
 function validateApiHandlers(apiHandlers: unknown): ProductApiHandlers {
   if (typeof apiHandlers !== "object" || apiHandlers === null || Array.isArray(apiHandlers)) {
-    throw new TypeError("apiHandlers must be an object with exactly five handlers.");
+    throw new TypeError("apiHandlers must be an object with exactly six handlers.");
   }
 
   const ownKeys = Reflect.ownKeys(apiHandlers);
@@ -86,6 +88,46 @@ function registerGetRoute(app: FastifyInstance, path: string, handler: ApiHandle
 }
 
 function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): void {
+  registerGetRoute(app, "/api/projects/:projectId/workspace", handlers.workspace);
+  registerPostRoute(app, "/api/projects/:projectId/generations", handlers.workspace);
+  registerGetRoute(
+    app,
+    "/api/projects/:projectId/generations/:generationId",
+    handlers.workspace,
+  );
+  registerGetRoute(
+    app,
+    "/api/projects/:projectId/generations/:generationId/drafts",
+    handlers.workspace,
+  );
+  registerPostRoute(
+    app,
+    "/api/projects/:projectId/drafts/:draftId/keep",
+    handlers.workspace,
+  );
+  registerPostRoute(
+    app,
+    "/api/projects/:projectId/drafts/:draftId/discard",
+    handlers.workspace,
+  );
+  registerPostRoute(app, "/api/projects/:projectId/commands", handlers.workspace);
+  registerPostRoute(app, "/api/projects/:projectId/undo", handlers.workspace);
+  registerPostRoute(app, "/api/projects/:projectId/redo", handlers.workspace);
+  registerGetRoute(
+    app,
+    "/api/projects/:projectId/artifacts/:artifactId/revisions/:revisionId",
+    handlers.workspace,
+  );
+  registerGetRoute(
+    app,
+    "/api/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/export.svg",
+    handlers.workspace,
+  );
+  registerGetRoute(
+    app,
+    "/api/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/export.png",
+    handlers.workspace,
+  );
   registerPostRoute(app, "/api/boards/:boardId/commands", handlers.boardCommand);
   registerPostRoute(
     app,
