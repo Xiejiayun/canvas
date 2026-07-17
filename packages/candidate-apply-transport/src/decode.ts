@@ -5,6 +5,7 @@ const REQUEST_KEYS = new Set(["method", "path", "body"]);
 const REQUIRED_REQUEST_KEYS = ["method", "path", "body"] as const;
 const APPLY_PATH =
   /^\/api\/boards\/([^/]+)\/candidate-sets\/([^/]+)\/apply$/;
+const BODY_KEYS = new Set(["idempotencyKey", "expectedBaseBoardSequence"]);
 
 type RecordValue = Record<string, unknown>;
 
@@ -57,22 +58,34 @@ export function decodeCandidateApplyRequest(
     );
   }
   const body = objectAt(request["body"], "$.body", "body");
-  if ("actorId" in body) {
+  for (const key of Object.keys(body)) {
+    if (!BODY_KEYS.has(key)) {
+      rejectCandidateApplyTransport(
+        "field is not part of the client apply contract",
+        `$.body.${key}`,
+      );
+    }
+  }
+  const idempotencyKey = body["idempotencyKey"];
+  if (typeof idempotencyKey !== "string" || idempotencyKey.length === 0) {
     rejectCandidateApplyTransport(
-      "actorId is server-authoritative and must not be supplied by the client",
-      "$.body.actorId",
+      "idempotencyKey must be a non-empty string",
+      "$.body.idempotencyKey",
     );
   }
-  const bodyCandidateSetId = body["candidateSetId"];
-  if (
-    bodyCandidateSetId !== undefined &&
-    bodyCandidateSetId !== candidateSetId
-  ) {
+  const expectedBaseBoardSequence = body["expectedBaseBoardSequence"];
+  if (!Number.isSafeInteger(expectedBaseBoardSequence) || Number(expectedBaseBoardSequence) < 0) {
     rejectCandidateApplyTransport(
-      "body candidateSetId must match the route",
-      "$.body.candidateSetId",
-      { route: candidateSetId },
+      "expectedBaseBoardSequence must be a safe integer >= 0",
+      "$.body.expectedBaseBoardSequence",
     );
   }
-  return { boardId, candidateSetId, input: body };
+  return {
+    boardId,
+    candidateSetId,
+    input: {
+      idempotencyKey,
+      expectedBaseBoardSequence: Number(expectedBaseBoardSequence),
+    },
+  };
 }

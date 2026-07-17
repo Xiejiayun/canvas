@@ -8,6 +8,7 @@ import {
 } from "@societas/candidate-apply";
 import {
   CandidateApplyTrustedActorError,
+  canonicalCandidateApplyRequestHash,
   handleCandidateApplyRequest,
   type CandidateApplyTransportPorts,
   type DecodedCandidateApplyRequest,
@@ -24,7 +25,6 @@ function applyBody(
 ): Record<string, unknown> {
   return {
     idempotencyKey: "apply-1",
-    requestHash: "hash-1",
     expectedBaseBoardSequence: 0,
     ...overrides,
   };
@@ -131,7 +131,33 @@ test("route boardId and candidateSetId are authoritative", async () => {
     ...applyBody(),
     candidateSetId: "set-route",
     actorId: "trusted-agent",
+    requestHash: canonicalCandidateApplyRequestHash({
+      boardId: "board-route",
+      candidateSetId: "set-route",
+      expectedBaseBoardSequence: 0,
+    }),
   });
+});
+
+test("canonical request hash is stable and changes with apply semantics", () => {
+  const first = canonicalCandidateApplyRequestHash({
+    boardId: "board-route",
+    candidateSetId: "set-route",
+    expectedBaseBoardSequence: 0,
+  });
+  const replay = canonicalCandidateApplyRequestHash({
+    candidateSetId: "set-route",
+    boardId: "board-route",
+    expectedBaseBoardSequence: 0,
+  });
+  const changed = canonicalCandidateApplyRequestHash({
+    boardId: "board-route",
+    candidateSetId: "set-route",
+    expectedBaseBoardSequence: 1,
+  });
+
+  assert.equal(first, replay);
+  assert.notEqual(first, changed);
 });
 
 test("each valid request receives fresh factory deps", async () => {
@@ -235,7 +261,7 @@ test("envelope, method, route, and body errors map to 400", async () => {
   assert.equal(atomicApply.calls.length, 0);
 });
 
-test("candidateSetId mismatch is 400 before deps or facade calls", async () => {
+test("server-owned candidateSetId and requestHash are rejected before deps or facade calls", async () => {
   const atomicApply = new RecordingAtomicApply(async () => ({
     status: "applied",
     transactionId: "transaction-1",
@@ -243,20 +269,19 @@ test("candidateSetId mismatch is 400 before deps or facade calls", async () => {
   }));
   let factoryCalls = 0;
 
-  const response = await handleCandidateApplyRequest(
-    request(applyBody({ candidateSetId: "set-body" })),
-    ports(atomicApply, () => {
-      factoryCalls += 1;
-      return deps(1);
-    }),
-  );
+  for (const [field, value] of [["candidateSetId", "set-body"], ["requestHash", "client-hash"]] as const) {
+    const response = await handleCandidateApplyRequest(
+      request(applyBody({ [field]: value })),
+      ports(atomicApply, () => {
+        factoryCalls += 1;
+        return deps(1);
+      }),
+    );
 
-  assert.equal(response.statusCode, 400);
-  if (response.statusCode !== 400) throw new Error("unreachable");
-  assert.equal(
-    response.body.rejection.detail?.["path"],
-    "$.body.candidateSetId",
-  );
+    assert.equal(response.statusCode, 400);
+    if (response.statusCode !== 400) throw new Error("unreachable");
+    assert.equal(response.body.rejection.detail?.["path"], `$.body.${field}`);
+  }
   assert.equal(factoryCalls, 0);
   assert.equal(atomicApply.calls.length, 0);
 });

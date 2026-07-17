@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { applyCandidateSetVertical } from "@societas/candidate-apply-vertical";
 
 import { decodeCandidateApplyRequest } from "./decode.js";
@@ -91,6 +93,21 @@ function trustedActorId(deps: CandidateApplyVerticalDeps): string {
   return actorId;
 }
 
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  const object = value as Record<string, unknown>;
+  return `{${Object.keys(object).sort().map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`).join(",")}}`;
+}
+
+export function canonicalCandidateApplyRequestHash(input: {
+  boardId: string;
+  candidateSetId: string;
+  expectedBaseBoardSequence: number;
+}): string {
+  return createHash("sha256").update(canonical(input)).digest("hex");
+}
+
 export async function handleCandidateApplyRequest(
   raw: unknown,
   ports: CandidateApplyTransportPorts,
@@ -101,9 +118,14 @@ export async function handleCandidateApplyRequest(
     const actorId = trustedActorId(deps);
     const result = await applyCandidateSetVertical(
       {
-        ...(request.input as Record<string, unknown>),
+        ...request.input,
         candidateSetId: request.candidateSetId,
         actorId,
+        requestHash: canonicalCandidateApplyRequestHash({
+          boardId: request.boardId,
+          candidateSetId: request.candidateSetId,
+          expectedBaseBoardSequence: request.input.expectedBaseBoardSequence,
+        }),
       },
       ports.facadePorts,
       { ...deps, boardId: request.boardId },

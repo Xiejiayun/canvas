@@ -18,7 +18,10 @@ export interface CandidateApplyTransportRequest {
 export interface DecodedCandidateApplyRequest {
   boardId: string;
   candidateSetId: string;
-  input: unknown;
+  input: {
+    idempotencyKey: string;
+    expectedBaseBoardSequence: number;
+  };
 }
 
 export interface CandidateApplyTransportPorts {
