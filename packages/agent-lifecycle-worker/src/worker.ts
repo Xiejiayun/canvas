@@ -211,9 +211,7 @@ export class AgentLifecycleWorker {
   // the single in-flight attempt (if any) to finish its finalize transaction. Idempotent:
   // repeated calls simply await the same in-flight work.
   async stop(): Promise<void> {
-    if (this.#state === "running") {
-      this.#state = "stopping";
-    }
+    this.#state = "stopping";
     if (this.#inFlight !== undefined) {
       await this.#inFlight;
     }

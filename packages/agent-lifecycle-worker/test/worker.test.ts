@@ -427,3 +427,21 @@ test("a second concurrent run() fails closed", async () => {
   await worker.stop();
   await runPromise;
 });
+
+test("stop before run is terminal and prevents any claim", async () => {
+  const lifecycle = new ScriptedLifecycle([{ claimed: true, taskAttempt: claimedTaskAttempt() }]);
+  const clock = new ManualClock();
+  const heartbeat = new RecordingHeartbeat();
+  const provider: AgentProviderPort = {
+    async generate() {
+      throw new Error("provider must not run");
+    },
+  };
+  const worker = new AgentLifecycleWorker(service(lifecycle, provider), deps(clock, heartbeat));
+
+  await worker.stop();
+
+  assert.equal(worker.stopping, true);
+  await assert.rejects(worker.run(), /run\(\) is already active/);
+  assert.equal(lifecycle.claims.length, 0);
+});
