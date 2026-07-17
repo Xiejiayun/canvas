@@ -98,6 +98,18 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/agent-lifecycle-worker:
+    dependencies:
+      '@societas/agent-contracts':
+        specifier: workspace:*
+        version: link:../agent-contracts
+      '@societas/agent-lifecycle':
+        specifier: workspace:*
+        version: link:../agent-lifecycle
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/agent-pipeline:
     dependencies:
       '@societas/agent-contracts':
@@ -106,6 +118,24 @@ importers:
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema
+
+  packages/agent-provider-adapter:
+    dependencies:
+      '@societas/agent-contracts':
+        specifier: workspace:*
+        version: link:../agent-contracts
+      '@societas/agent-lifecycle':
+        specifier: workspace:*
+        version: link:../agent-lifecycle
+      '@societas/agent-pipeline':
+        specifier: workspace:*
+        version: link:../agent-pipeline
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+      '@societas/provider-bridge':
+        specifier: workspace:*
+        version: link:../provider-bridge
 
   packages/agent-runtime:
     dependencies:
