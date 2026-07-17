@@ -27,6 +27,7 @@ export interface WorkspaceReadPort {
 export interface WorkspaceProductPort extends WorkspaceReadPort {
   getArtifact(artifactId: ID): Promise<PrototypeArtifactRecord | undefined>;
   getRevision(revisionId: ID): Promise<PrototypeArtifactRevisionRecord | undefined>;
+  listArtifactRevisions(artifactId: ID): Promise<PrototypeArtifactRevisionRecord[]>;
   saveArtifactRevision(
     artifact: PrototypeArtifactRecord,
     revision: PrototypeArtifactRevisionRecord,
@@ -122,6 +123,7 @@ function productPort(port: WorkspaceReadPort): WorkspaceProductPort | undefined 
   const candidate = port as Partial<WorkspaceProductPort>;
   return typeof candidate.getArtifact === "function"
     && typeof candidate.getRevision === "function"
+    && typeof candidate.listArtifactRevisions === "function"
     && typeof candidate.saveArtifactRevision === "function"
     && typeof candidate.markRevisionKept === "function"
     && typeof candidate.discardDraft === "function"
@@ -642,6 +644,23 @@ export function createWorkspaceReadHandler(
         || revision.artifactId !== artifact.artifactId
       ) return rejection(404, "artifact_revision_not_found", "Artifact revision was not found.");
       return { statusCode: 200, body: { schemaVersion: 1, artifact, revision } };
+    }
+
+    const historyMatch = /^\/artifacts\/([^/]+)\/revisions$/.exec(suffix);
+    if (request.method === "GET" && historyMatch !== null) {
+      const artifactId = decodePathSegment(historyMatch[1]);
+      const artifact = artifactId === undefined ? undefined : await products.getArtifact(artifactId);
+      if (artifact === undefined || artifact.projectId !== projectId) {
+        return rejection(404, "artifact_not_found", "Prototype was not found.");
+      }
+      return {
+        statusCode: 200,
+        body: {
+          schemaVersion: 1,
+          artifact,
+          revisions: await products.listArtifactRevisions(artifact.artifactId),
+        },
+      };
     }
 
     const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png)$/.exec(suffix);

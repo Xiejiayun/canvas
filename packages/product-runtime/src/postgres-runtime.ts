@@ -540,6 +540,7 @@ export function createPostgresRuntimeComposition(
           getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
           getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
           getRevision: (revisionId) => artifactStore.getRevision(revisionId),
+          listArtifactRevisions: (artifactId) => artifactStore.listArtifactRevisions(artifactId),
           saveArtifactRevision: (artifact, revision) => artifactStore.saveArtifactRevision(artifact, revision),
           markRevisionKept: (artifactId, revisionId) => artifactStore.markRevisionKept(artifactId, revisionId),
           discardDraft: (artifactId, revisionId, deletedAt) => artifactStore.discardDraft(artifactId, revisionId, deletedAt),

@@ -48,6 +48,7 @@ export function registerPrototypeArtifactContracts(harness: PostgresContractHarn
 
       assert.deepEqual(await store.getArtifact(input.artifact.artifactId), input.artifact);
       assert.deepEqual(await store.getRevision(input.revision.revisionId), input.revision);
+      assert.deepEqual(await store.listArtifactRevisions(input.artifact.artifactId), [input.revision]);
       assert.deepEqual(await store.listProjectArtifacts("project-demo"), [input.artifact]);
 
       const recovered = new PostgresPrototypeArtifactStore(database.client);

@@ -428,6 +428,20 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       Object.values(recoveredPrototypes[0]!.revision.document.pages[recoveredFirstPageId]!.nodes)
         .some((node) => node.type === "text" && node.text === "Edited and durably kept heading"),
     );
+    const versionHistory = await workspaceHandler({
+      method: "GET",
+      path: `/api/projects/project-demo/artifacts/${encodeURIComponent(generatedDraft.artifact.artifactId)}/revisions`,
+    });
+    assert.equal(versionHistory.statusCode, 200);
+    const versions = objectBody(versionHistory)["revisions"] as Array<{
+      revisionNumber: number;
+      parentRevisionId?: string;
+      status: string;
+    }>;
+    assert.deepEqual(versions.map((version) => version.revisionNumber), [1, 2]);
+    assert.equal(versions[0]?.status, "draft");
+    assert.equal(versions[1]?.status, "kept");
+    assert.ok(versions[1]?.parentRevisionId);
 
     const diagramGeneration = await workspaceHandler({
       method: "POST",

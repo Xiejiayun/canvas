@@ -120,6 +120,11 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
   );
   registerGetRoute(
     app,
+    "/api/projects/:projectId/artifacts/:artifactId/revisions",
+    handlers.workspace,
+  );
+  registerGetRoute(
+    app,
     "/api/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/export.svg",
     handlers.workspace,
   );

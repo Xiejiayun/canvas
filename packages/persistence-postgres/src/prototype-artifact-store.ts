@@ -115,6 +115,16 @@ export class PostgresPrototypeArtifactStore {
     return result.rows[0] === undefined ? undefined : revisionFromRow(result.rows[0]);
   }
 
+  async listArtifactRevisions(artifactId: string): Promise<PrototypeArtifactRevisionRecord[]> {
+    const result = await this.#client.query(
+      `SELECT ${REVISION_COLUMNS} FROM prototype_artifact_revision
+       WHERE artifact_id = $1
+       ORDER BY revision_number ASC, revision_id ASC`,
+      [artifactId],
+    );
+    return result.rows.map(revisionFromRow);
+  }
+
   async listProjectArtifacts(projectId: string): Promise<PrototypeArtifactRecord[]> {
     const result = await this.#client.query(
       `SELECT ${ARTIFACT_COLUMNS} FROM prototype_artifact
