@@ -23,6 +23,7 @@ function createHandlers(overrides: Partial<ProductApiHandlers> = {}): ProductApi
     candidateApply: defaultHandler,
     undoRedo: defaultHandler,
     presence: defaultHandler,
+    agentLifecycle: defaultHandler,
     ...overrides,
   };
 }
@@ -73,6 +74,45 @@ const routeCases = [
     handler: "presence",
     method: "GET",
     url: "/api/boards/board-1/presence/members/member-1",
+  },
+  {
+    name: "create agent task",
+    handler: "agentLifecycle",
+    method: "POST",
+    url: "/api/boards/board-1/agent-tasks",
+    body: { capability: "layout", idempotencyKey: "create-1" },
+  },
+  {
+    name: "read agent task",
+    handler: "agentLifecycle",
+    method: "GET",
+    url: "/api/boards/board-1/agent-tasks/task-1",
+  },
+  {
+    name: "agent task events",
+    handler: "agentLifecycle",
+    method: "GET",
+    url: "/api/boards/board-1/agent-tasks/task-1/events",
+  },
+  {
+    name: "agent task candidate sets",
+    handler: "agentLifecycle",
+    method: "GET",
+    url: "/api/boards/board-1/agent-tasks/task-1/candidate-sets",
+  },
+  {
+    name: "retry agent task",
+    handler: "agentLifecycle",
+    method: "POST",
+    url: "/api/boards/board-1/agent-tasks/task-1/retry",
+    body: { expectedVersion: 4 },
+  },
+  {
+    name: "cancel agent task",
+    handler: "agentLifecycle",
+    method: "POST",
+    url: "/api/boards/board-1/agent-tasks/task-1/cancel",
+    body: { expectedVersion: 5 },
   },
 ] as const;
 
@@ -180,6 +220,30 @@ describe("product server", () => {
     });
   });
 
+  it("preserves the events cursor query for the lifecycle handler", async () => {
+    const agentLifecycle = vi.fn(async () => ({
+      statusCode: 200,
+      body: { events: [], nextAfterSequence: null },
+    }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ agentLifecycle }),
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/boards/board-1/agent-tasks/task-1/events?afterSequence=7",
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(agentLifecycle).toHaveBeenCalledTimes(1);
+    expect(agentLifecycle).toHaveBeenCalledWith({
+      method: "GET",
+      path: "/api/boards/board-1/agent-tasks/task-1/events?afterSequence=7",
+    });
+  });
+
   it("lets unknown handler errors follow Fastify's 500 flow", async () => {
     const boardCommand = vi.fn(async () => {
       throw new Error("handler failed");
@@ -220,7 +284,15 @@ describe("product server", () => {
   });
 
   it.each([
-    ["missing key", { boardCommand: vi.fn(), candidateApply: vi.fn(), undoRedo: vi.fn() }],
+    [
+      "missing key",
+      {
+        boardCommand: vi.fn(),
+        candidateApply: vi.fn(),
+        undoRedo: vi.fn(),
+        presence: vi.fn(),
+      },
+    ],
     [
       "extra key",
       {
@@ -228,6 +300,7 @@ describe("product server", () => {
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),
         presence: vi.fn(),
+        agentLifecycle: vi.fn(),
         extra: vi.fn(),
       },
     ],
@@ -237,7 +310,8 @@ describe("product server", () => {
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),
-        presence: "not-a-function",
+        presence: vi.fn(),
+        agentLifecycle: "not-a-function",
       },
     ],
   ])("fails fast for an invalid handler set: %s", async (_name, apiHandlers) => {
@@ -275,5 +349,45 @@ describe("product server", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: "ok" });
+  });
+
+  it("defaults readiness to ready when no runtime is supplied", async () => {
+    const server = await createProductServer({ serveStatic: false });
+    servers.push(server);
+
+    const response = await server.inject({ method: "GET", url: "/ready" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status: "ready" });
+  });
+
+  it("reflects injected readiness transitions", async () => {
+    let ready = false;
+    const server = await createProductServer({
+      runtime: { isReady: () => ready },
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    const unavailable = await server.inject({ method: "GET", url: "/ready" });
+    ready = true;
+    const available = await server.inject({ method: "GET", url: "/ready" });
+
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.json()).toEqual({ status: "not_ready" });
+    expect(available.statusCode).toBe(200);
+    expect(available.json()).toEqual({ status: "ready" });
+  });
+
+  it("never serves the static client fallback for readiness", async () => {
+    const server = await createProductServer({ serveStatic: true });
+    servers.push(server);
+
+    const response = await server.inject({ method: "POST", url: "/ready" });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.headers["content-type"]).toContain("application/json");
+    expect(response.json()).toEqual({ error: "not_found" });
+    expect(response.body).not.toContain("<html");
   });
 });

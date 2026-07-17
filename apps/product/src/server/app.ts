@@ -16,11 +16,17 @@ export interface ProductApiHandlers {
   candidateApply: ApiHandler;
   undoRedo: ApiHandler;
   presence: ApiHandler;
+  agentLifecycle: ApiHandler;
+}
+
+export interface ProductRuntimeReadiness {
+  isReady(): boolean;
 }
 
 export interface ProductServerOptions {
   apiHandlers?: ProductApiHandlers;
   logger?: boolean;
+  runtime?: ProductRuntimeReadiness;
   serveStatic?: boolean;
 }
 
@@ -29,11 +35,12 @@ const apiHandlerKeys = [
   "candidateApply",
   "undoRedo",
   "presence",
+  "agentLifecycle",
 ] as const satisfies readonly (keyof ProductApiHandlers)[];
 
 function validateApiHandlers(apiHandlers: unknown): ProductApiHandlers {
   if (typeof apiHandlers !== "object" || apiHandlers === null || Array.isArray(apiHandlers)) {
-    throw new TypeError("apiHandlers must be an object with exactly four handlers.");
+    throw new TypeError("apiHandlers must be an object with exactly five handlers.");
   }
 
   const ownKeys = Reflect.ownKeys(apiHandlers);
@@ -90,6 +97,28 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
   registerGetRoute(app, "/api/boards/:boardId/presence/jobs", handlers.presence);
   registerGetRoute(app, "/api/boards/:boardId/presence/jobs/:jobId", handlers.presence);
   registerGetRoute(app, "/api/boards/:boardId/presence/members/:memberId", handlers.presence);
+  registerPostRoute(app, "/api/boards/:boardId/agent-tasks", handlers.agentLifecycle);
+  registerGetRoute(app, "/api/boards/:boardId/agent-tasks/:taskId", handlers.agentLifecycle);
+  registerGetRoute(
+    app,
+    "/api/boards/:boardId/agent-tasks/:taskId/events",
+    handlers.agentLifecycle,
+  );
+  registerGetRoute(
+    app,
+    "/api/boards/:boardId/agent-tasks/:taskId/candidate-sets",
+    handlers.agentLifecycle,
+  );
+  registerPostRoute(
+    app,
+    "/api/boards/:boardId/agent-tasks/:taskId/retry",
+    handlers.agentLifecycle,
+  );
+  registerPostRoute(
+    app,
+    "/api/boards/:boardId/agent-tasks/:taskId/cancel",
+    handlers.agentLifecycle,
+  );
 }
 
 export async function createProductServer(
@@ -100,6 +129,13 @@ export async function createProductServer(
   const app = Fastify({ logger: options.logger ?? false });
 
   app.get("/health", async () => ({ status: "ok" as const }));
+  app.get("/ready", async (_request, reply) => {
+    if (options.runtime?.isReady() ?? true) {
+      return reply.code(200).send({ status: "ready" as const });
+    }
+
+    return reply.code(503).send({ status: "not_ready" as const });
+  });
 
   if (apiHandlers !== undefined) {
     registerApiRoutes(app, apiHandlers);
@@ -120,7 +156,12 @@ export async function createProductServer(
   }
 
   app.setNotFoundHandler(async (request, reply) => {
-    if (request.url.startsWith("/api/") || request.url === "/health") {
+    const requestPath = request.url.split("?", 1)[0];
+    if (
+      request.url.startsWith("/api/") ||
+      requestPath === "/health" ||
+      requestPath === "/ready"
+    ) {
       return reply.code(404).send({ error: "not_found" });
     }
 
