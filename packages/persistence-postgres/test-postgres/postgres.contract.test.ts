@@ -34,6 +34,7 @@ import {
   type TestDatabase,
 } from "./harness.js";
 import { registerCandidateApplyContracts } from "./candidate-apply.contracts.js";
+import { registerCandidatePreviewContracts } from "./candidate-preview.contracts.js";
 import { registerBoardCommandIdempotencyContracts } from "./board-command-idempotency.contracts.js";
 import { registerUndoLineageContracts } from "./undo-lineage.contracts.js";
 import { registerAgentLifecycleContracts } from "./agent-lifecycle.contracts.js";
@@ -51,6 +52,7 @@ after(async () => {
 });
 
 registerCandidateApplyContracts(harness);
+registerCandidatePreviewContracts(harness);
 registerBoardCommandIdempotencyContracts(harness);
 registerUndoLineageContracts(harness);
 registerAgentLifecycleContracts(harness);

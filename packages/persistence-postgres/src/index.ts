@@ -8,6 +8,14 @@ export type {
 export { decodeGeneratedCandidates } from "./agent-lifecycle-codec.js";
 export { PostgresCandidateStore } from "./candidate-adapter.js";
 export { PostgresCandidateApplyFacade } from "./candidate-apply-facade.js";
+export {
+  CandidatePreviewFacadeRejected,
+  PostgresCandidatePreviewFacade,
+} from "./candidate-preview-facade.js";
+export type {
+  CandidatePreviewFacadeRejection,
+  CandidatePreviewResult,
+} from "./candidate-preview-facade.js";
 export * from "./candidate-apply-current-state.js";
 export { PostgresCodecError } from "./codec.js";
 export { migratePostgresPersistence, PostgresMigrationError } from "./migrate.js";

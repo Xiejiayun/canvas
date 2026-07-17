@@ -16,7 +16,9 @@
     "paths": {
       "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
       "@societas/agent-lifecycle": ["../agent-lifecycle/src/index.ts"],
+      "@societas/board-read-model": ["../board-read-model/src/index.ts"],
       "@societas/board-schema": ["../board-schema/src/index.ts"],
+      "@societas/candidate-rebase-preview": ["../candidate-rebase-preview/src/index.ts"],
       "@societas/persistence-ports": ["../persistence-ports/src/index.ts"]
     }
   },
