@@ -24,6 +24,17 @@ function toResult(result: { rows: unknown[]; rowCount: number | null }): SqlResu
   };
 }
 
+export function bindSqlClientToTransaction(tx: SqlExecutor): SqlClient {
+  return {
+    query(text, params) {
+      return tx.query(text, params);
+    },
+    async transaction(fn) {
+      return fn(tx);
+    },
+  };
+}
+
 export function createPgSqlClient(pool: Pool): SqlClient {
   return {
     async query(text, params) {

@@ -236,6 +236,17 @@ async function requireRevision(tx: SqlExecutor, revisionId: ID): Promise<Candida
   return revision;
 }
 
+export async function reserveCandidateForApply(
+  tx: SqlExecutor,
+  candidateSetId: ID,
+  actorId: ID,
+): Promise<CandidateSet> {
+  await lockScope(tx, `candidate-apply:${candidateSetId}`);
+  const stored = requireSet(await loadSetForUpdate(tx, candidateSetId), candidateSetId);
+  requireCreator(stored, actorId);
+  return stored.candidateSet;
+}
+
 export async function createCandidateSet(
   tx: SqlExecutor,
   input: CreateCandidateSetInput,

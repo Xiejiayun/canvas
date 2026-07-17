@@ -394,6 +394,15 @@ importers:
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema
+      '@societas/board-service':
+        specifier: workspace:*
+        version: link:../board-service
+      '@societas/candidate-apply':
+        specifier: workspace:*
+        version: link:../candidate-apply
+      '@societas/candidate-conflict':
+        specifier: workspace:*
+        version: link:../candidate-conflict
       '@societas/candidate-store':
         specifier: workspace:*
         version: link:../candidate-store

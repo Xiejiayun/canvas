@@ -1,5 +1,6 @@
 export { PostgresPersistenceAdapter } from "./adapter.js";
 export { PostgresCandidateStore } from "./candidate-adapter.js";
+export { PostgresCandidateApplyFacade } from "./candidate-apply-facade.js";
 export { PostgresCodecError } from "./codec.js";
 export { migratePostgresPersistence, PostgresMigrationError } from "./migrate.js";
 export { createPgSqlClient } from "./sql-client.js";

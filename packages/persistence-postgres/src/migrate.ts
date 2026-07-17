@@ -157,6 +157,46 @@ const MIGRATIONS: readonly Migration[] = [
        )`,
     ],
   },
+  {
+    version: 3,
+    name: "candidate_apply_idempotency",
+    statements: [
+      `CREATE TABLE candidate_apply_idempotency (
+         actor_id TEXT NOT NULL,
+         candidate_set_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         result JSONB NOT NULL,
+         applied_transaction_id TEXT,
+         created_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT candidate_apply_idempotency_pkey
+           PRIMARY KEY (actor_id, candidate_set_id, idempotency_key),
+         CONSTRAINT candidate_apply_idempotency_set_fkey
+           FOREIGN KEY (candidate_set_id)
+           REFERENCES candidate_set (candidate_set_id),
+         CONSTRAINT candidate_apply_idempotency_transaction_fkey
+           FOREIGN KEY (applied_transaction_id)
+           REFERENCES board_transaction (transaction_id),
+         CONSTRAINT candidate_apply_idempotency_result_check
+           CHECK (
+             COALESCE(
+               CASE result->>'status'
+                 WHEN 'applied' THEN
+                   applied_transaction_id IS NOT NULL
+                   AND applied_transaction_id = result->>'transactionId'
+                 WHEN 'conflict' THEN
+                   applied_transaction_id IS NULL
+                 ELSE FALSE
+               END,
+               FALSE
+             )
+           )
+       )`,
+      `CREATE UNIQUE INDEX candidate_apply_idempotency_applied_set_idx
+         ON candidate_apply_idempotency (candidate_set_id)
+         WHERE applied_transaction_id IS NOT NULL`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

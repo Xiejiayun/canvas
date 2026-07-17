@@ -12,6 +12,7 @@ import type {
   ApplyCandidateSetContext,
   ApplyCandidateSetInput,
   ApplyResult,
+  CandidateApplyIdempotencyKey,
   CandidateApplyIdempotencyRecord,
 } from "./types.js";
 import { parseApplyCandidateSetInput } from "./validators.js";
@@ -20,8 +21,12 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
-function scope(input: ApplyCandidateSetInput): string {
-  return `${input.actorId}:candidate-apply:${input.candidateSetId}`;
+function idempotencyKeyFor(input: ApplyCandidateSetInput): CandidateApplyIdempotencyKey {
+  return {
+    actorId: input.actorId,
+    candidateSetId: input.candidateSetId,
+    idempotencyKey: input.idempotencyKey,
+  };
 }
 
 function sortedRevisions(revisions: CandidateRevision[]): CandidateRevision[] {
@@ -61,8 +66,7 @@ async function saveResult(
   result: ApplyResult,
 ): Promise<ApplyResult> {
   const record: CandidateApplyIdempotencyRecord = {
-    scope: scope(input),
-    idempotencyKey: input.idempotencyKey,
+    ...idempotencyKeyFor(input),
     requestHash: input.requestHash,
     result: clone(result),
   };
@@ -126,22 +130,20 @@ export async function applyCandidateSet(
   context: ApplyCandidateSetContext,
 ): Promise<ApplyResult> {
   const input = parseApplyCandidateSetInput(rawInput);
-  const idempotencyScope = scope(input);
-  const replay = await context.idempotencyStore.get(
-    idempotencyScope,
-    input.idempotencyKey,
-  );
+  requireAgentContext(input, context);
+  const idempotencyKey = idempotencyKeyFor(input);
+  const replay = await context.idempotencyStore.get(idempotencyKey);
   if (replay !== undefined) {
     if (replay.requestHash !== input.requestHash) {
       reject("idempotency_key_reused", "idempotency key was reused with a different request", {
         path: "$.idempotencyKey",
-        scope: idempotencyScope,
+        actorId: input.actorId,
+        candidateSetId: input.candidateSetId,
       });
     }
     return clone(replay.result);
   }
 
-  requireAgentContext(input, context);
   const candidateSet = await requireReadyCandidate(input, context);
   const revisions = sortedRevisions(
     await context.candidateStore.listCandidateRevisions(candidateSet.id, input.actorId),

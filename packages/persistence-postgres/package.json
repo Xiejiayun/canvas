@@ -16,6 +16,9 @@
   "dependencies": {
     "@societas/agent-contracts": "workspace:*",
     "@societas/board-schema": "workspace:*",
+    "@societas/board-service": "workspace:*",
+    "@societas/candidate-apply": "workspace:*",
+    "@societas/candidate-conflict": "workspace:*",
     "@societas/candidate-store": "workspace:*",
     "@societas/persistence-ports": "workspace:*",
     "pg": "^8.13.1"

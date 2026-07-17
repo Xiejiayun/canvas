@@ -50,28 +50,41 @@ export type ApplyResult =
       report: ConflictReport;
     };
 
-export interface CandidateApplyIdempotencyRecord {
-  scope: string;
+export interface CandidateApplyIdempotencyKey {
+  actorId: ID;
+  candidateSetId: ID;
   idempotencyKey: string;
+}
+
+export interface CandidateApplyIdempotencyRecord extends CandidateApplyIdempotencyKey {
   requestHash: string;
   result: ApplyResult;
 }
 
 export interface CandidateApplyIdempotencyStore {
   get(
-    scope: string,
-    idempotencyKey: string,
+    key: CandidateApplyIdempotencyKey,
   ): Promise<CandidateApplyIdempotencyRecord | undefined>;
   save(record: CandidateApplyIdempotencyRecord): Promise<void>;
 }
 
-export interface ApplyCandidateSetContext {
-  candidateStore: CandidateStore;
-  boardApply: BoardApplyPort;
-  conflictClassifier: ConflictClassifier;
-  idempotencyStore: CandidateApplyIdempotencyStore;
+export interface CandidateApplyAtomicDeps {
   boardId: ID;
   commandId: ID;
   clientTimestamp: ISODateTime;
   boardContext: ApplyCommandContext;
+}
+
+export interface CandidateApplyAtomicPort {
+  applyCandidateSet(
+    input: unknown,
+    deps: CandidateApplyAtomicDeps,
+  ): Promise<ApplyResult>;
+}
+
+export interface ApplyCandidateSetContext extends CandidateApplyAtomicDeps {
+  candidateStore: CandidateStore;
+  boardApply: BoardApplyPort;
+  conflictClassifier: ConflictClassifier;
+  idempotencyStore: CandidateApplyIdempotencyStore;
 }
