@@ -17,6 +17,8 @@ import {
   type PrototypeArtifactRevisionRecord,
 } from "@societas/prototype-artifacts";
 
+import { diagramToPng, diagramToSvg } from "./diagram-export.js";
+
 export interface WorkspaceReadPort {
   getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined>;
 }
@@ -540,6 +542,37 @@ export function createWorkspaceReadHandler(
         || revision.artifactId !== artifact.artifactId
       ) return rejection(404, "artifact_revision_not_found", "Artifact revision was not found.");
       return { statusCode: 200, body: { schemaVersion: 1, artifact, revision } };
+    }
+
+    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png)$/.exec(suffix);
+    if (request.method === "GET" && exportMatch !== null) {
+      const artifactId = decodePathSegment(exportMatch[1]);
+      const revisionId = decodePathSegment(exportMatch[2]);
+      const format = exportMatch[3];
+      const artifact = artifactId === undefined ? undefined : await products.getArtifact(artifactId);
+      const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
+      if (
+        artifact === undefined
+        || revision === undefined
+        || artifact.projectId !== projectId
+        || revision.projectId !== projectId
+        || revision.artifactId !== artifact.artifactId
+      ) return rejection(404, "artifact_revision_not_found", "Artifact revision was not found.");
+      if (revision.document.kind !== "diagram") {
+        return rejection(422, "artifact_not_exportable", "Only Diagram revisions support SVG and PNG export.");
+      }
+      const filename = `${revision.document.name.replaceAll(/[^a-z0-9_-]+/gi, "-").replaceAll(/^-|-$/g, "") || "diagram"}.${format}`;
+      if (format === "svg") {
+        return {
+          statusCode: 200,
+          body: { schemaVersion: 1, format, filename, content: diagramToSvg(revision.document) },
+        };
+      }
+      const png = diagramToPng(revision.document);
+      return {
+        statusCode: 200,
+        body: { schemaVersion: 1, format, filename, dataUrl: `data:image/png;base64,${png.toString("base64")}` },
+      };
     }
 
     return rejection(501, "workspace_route_not_available", "This product workspace route is not available yet.");

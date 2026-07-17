@@ -398,6 +398,32 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(recoveredPrototypes[0]?.revision.document.kind, "ui");
     assert.equal(recoveredPrototypes[0]?.revision.document.pageOrder.length, 3);
 
+    const diagramGeneration = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/generations",
+      body: {
+        idempotencyKey: "runtime-sequence-generation",
+        intent: "Sequence diagram for checkout",
+        kind: "sequence",
+        scope: "project",
+        anchor: { x: 760, y: 160 },
+      },
+    });
+    assert.equal(diagramGeneration.statusCode, 201);
+    const diagramDraft = (objectBody(diagramGeneration)["drafts"] as Array<{
+      artifact: { artifactId: string };
+      revision: { revisionId: string; document: { kind: string } };
+    }>)[0];
+    assert.ok(diagramDraft);
+    assert.equal(diagramDraft.revision.document.kind, "diagram");
+    const exportBase = `/api/projects/project-demo/artifacts/${encodeURIComponent(diagramDraft.artifact.artifactId)}/revisions/${encodeURIComponent(diagramDraft.revision.revisionId)}`;
+    const svgExport = await workspaceHandler({ method: "GET", path: `${exportBase}/export.svg` });
+    assert.equal(svgExport.statusCode, 200);
+    assert.match(objectBody(svgExport)["content"] as string, /^<svg /);
+    const pngExport = await workspaceHandler({ method: "GET", path: `${exportBase}/export.png` });
+    assert.equal(pngExport.statusCode, 200);
+    assert.match(objectBody(pngExport)["dataUrl"] as string, /^data:image\/png;base64,iVBOR/);
+
     shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);
