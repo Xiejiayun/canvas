@@ -1,13 +1,335 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App } from "./App";
+import { OperatorDashboard } from "./App";
+import {
+  createLifecycleApi,
+  LifecycleApiError,
+  type DurableTaskAttempt,
+} from "./lifecycle-api";
+import { initialOperatorState, operatorReducer } from "./operator-state";
 
-describe("App", () => {
-  it("renders the product scaffold status", () => {
-    const markup = renderToStaticMarkup(<App />);
+const NOW = "2026-07-17T08:00:00.000Z";
 
-    expect(markup).toContain("Societas Canvas");
-    expect(markup).toContain("Phase 0 scaffold online");
+function taskAttempt(status: "queued" | "running" | "failed" | "cancelled" = "running"): DurableTaskAttempt {
+  const attemptStatus = status === "failed" ? "failed" : status === "cancelled" ? "cancelled" : status;
+  return {
+    task: {
+      task: {
+        id: "task-1",
+        projectId: "project-1",
+        boardId: "board-1",
+        actorId: "agent-1",
+        capability: "layout",
+        structuredIntent: { goal: "align" },
+        selectionProjection: {
+          selectedElementIds: ["element-1"],
+          pinnedContextRevisionId: "context-1",
+          allowedOperationTypes: ["createElement"],
+        },
+        contextRevisionId: "context-1",
+        baseBoardRevision: 3,
+        visibility: "private",
+        status,
+        createdAt: NOW,
+      },
+      version: 4,
+      currentAttemptNumber: 1,
+      queuedAt: NOW,
+      updatedAt: NOW,
+    },
+    attempt: {
+      attempt: {
+        id: "attempt-1",
+        taskId: "task-1",
+        attemptNumber: 1,
+        providerId: "provider-1",
+        modelOrAgentId: "model-1",
+        capabilityContractVersion: "v1",
+        status: attemptStatus,
+        inputProjectionHash: "projection-1",
+        ...(status === "running" ? { startedAt: NOW } : {}),
+        ...(status === "failed" || status === "cancelled" ? { finishedAt: NOW } : {}),
+      },
+      leaseVersion: status === "queued" ? 0 : 1,
+      queuedAt: NOW,
+      ...(status === "running"
+        ? {
+            lease: {
+              leaseToken: "lease-1",
+              leaseVersion: 1,
+              leaseOwner: "worker-1",
+              leaseExpiresAt: "2026-07-17T08:02:00.000Z",
+              heartbeatAt: "2026-07-17T08:01:00.000Z",
+            },
+          }
+        : {}),
+      ...(status === "failed"
+        ? { terminalOutcome: { kind: "failed" as const, reason: "provider_error" } }
+        : status === "cancelled"
+          ? { terminalOutcome: { kind: "cancelled" as const, reason: "task cancelled" } }
+          : {}),
+    },
+  };
+}
+
+function response(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => structuredClone(body),
+  };
+}
+
+const noopActions = {
+  setBoardId: () => undefined,
+  setTaskId: () => undefined,
+  selectTask: () => undefined,
+  refreshTask: () => undefined,
+  refreshEvents: () => undefined,
+  refreshCandidates: () => undefined,
+  retryTask: () => undefined,
+  cancelTask: () => undefined,
+};
+
+describe("Agent lifecycle operator UI", () => {
+  it("decodes create and selects the returned durable task", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const api = createLifecycleApi(async (input, init) => {
+      calls.push({ input, init });
+      return response({ taskAttempt: taskAttempt("queued") });
+    });
+
+    const created = await api.createTask("board-1", {
+      capability: "layout",
+      structuredIntent: { goal: "align" },
+      selectionProjection: {
+        selectedElementIds: [],
+        pinnedContextRevisionId: "context-1",
+        allowedOperationTypes: ["createElement"],
+      },
+      contextRevisionId: "context-1",
+      baseBoardRevision: 3,
+      visibility: "private",
+      idempotencyKey: "create-1",
+    });
+    const selected = operatorReducer(initialOperatorState, { type: "taskLoaded", taskAttempt: created });
+
+    expect(selected.taskId).toBe("task-1");
+    expect(selected.selected?.task.task.status).toBe("queued");
+    expect(calls[0]?.input).toBe("/api/boards/board-1/agent-tasks");
+    expect(calls[0]?.init?.method).toBe("POST");
+  });
+
+  it("renders refreshed status, version, attempt, lease, events, candidates, and rejection state", () => {
+    const state = operatorReducer(
+      {
+        ...initialOperatorState,
+        boardId: "board-1",
+        taskId: "task-1",
+        events: [{
+          eventId: "event-7",
+          sequence: 7,
+          eventType: "agent.attempt.running.v1",
+          tenantId: "tenant-1",
+          projectId: "project-1",
+          boardId: "board-1",
+          actorId: "agent-1",
+          correlationId: "task-1",
+          causationId: "attempt-1",
+          payload: { taskId: "task-1" },
+          createdAt: NOW,
+        }],
+        candidateSets: [{
+          id: "set-1",
+          taskId: "task-1",
+          baseSnapshotId: "snapshot-1",
+          baseBoardSequence: 3,
+          visibility: "private",
+          completeness: "complete",
+          previewModeHint: "overlay",
+          state: "ready",
+          revisionIds: ["revision-1"],
+        }],
+        afterSequence: 7,
+        rejection: { code: "expected_version_mismatch", message: "Refresh and try again." },
+      },
+      { type: "taskLoaded", taskAttempt: taskAttempt("running") },
+    );
+    const markup = renderToStaticMarkup(
+      <OperatorDashboard
+        state={{ ...state, rejection: { code: "expected_version_mismatch", message: "Refresh and try again." } }}
+        actions={noopActions}
+      />,
+    );
+
+    expect(markup).toContain("running");
+    expect(markup).toContain("Task version");
+    expect(markup).toContain("#1");
+    expect(markup).toContain("worker-1");
+    expect(markup).toContain("agent.attempt.running.v1");
+    expect(markup).toContain("set-1");
+    expect(markup).toContain("expected_version_mismatch");
+    expect(markup).toContain("Refresh and try again.");
+  });
+
+  it("preserves the cursor when an incremental event page is empty", () => {
+    const state = operatorReducer(
+      {
+        ...initialOperatorState,
+        afterSequence: 7,
+        events: [{
+          eventId: "event-7",
+          sequence: 7,
+          eventType: "agent.attempt.running.v1",
+          tenantId: "tenant-1",
+          projectId: "project-1",
+          boardId: "board-1",
+          actorId: "agent-1",
+          correlationId: "task-1",
+          causationId: "attempt-1",
+          payload: {},
+          createdAt: NOW,
+        }],
+      },
+      { type: "eventsLoaded", events: [], nextAfterSequence: null, append: true },
+    );
+
+    expect(state.afterSequence).toBe(7);
+    expect(state.events.map((event) => event.eventId)).toEqual(["event-7"]);
+  });
+
+  it("clears stale task mutation context when the board changes", () => {
+    const previous = {
+      ...initialOperatorState,
+      boardId: "board-1",
+      taskId: "task-1",
+      selected: taskAttempt("running"),
+      events: [{
+        eventId: "event-7",
+        sequence: 7,
+        eventType: "agent.attempt.running.v1",
+        tenantId: "tenant-1",
+        projectId: "project-1",
+        boardId: "board-1",
+        actorId: "agent-1",
+        correlationId: "task-1",
+        causationId: "attempt-1",
+        payload: {},
+        createdAt: NOW,
+      }],
+      candidateSets: [{
+        id: "set-1",
+        taskId: "task-1",
+        baseSnapshotId: "snapshot-1",
+        baseBoardSequence: 3,
+        visibility: "private" as const,
+        completeness: "complete" as const,
+        previewModeHint: "overlay" as const,
+        state: "ready" as const,
+        revisionIds: ["revision-1"],
+      }],
+      afterSequence: 7,
+      busy: "cancel" as const,
+      rejection: { code: "expected_version_mismatch", message: "Refresh and try again." },
+    };
+
+    const state = operatorReducer(previous, { type: "context", boardId: "board-2" });
+    const markup = renderToStaticMarkup(<OperatorDashboard state={state} actions={noopActions} />);
+
+    expect(state).toEqual({
+      boardId: "board-2",
+      taskId: "",
+      events: [],
+      candidateSets: [],
+      afterSequence: null,
+    });
+    expect(markup).toContain("No task selected");
+    expect(markup).not.toContain("Retry v4");
+    expect(markup).not.toContain("Cancel v4");
+  });
+
+  it("sends the exact selected task version for retry and cancel", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const api = createLifecycleApi(async (input, init) => {
+      calls.push({ input, init });
+      return response({ taskAttempt: taskAttempt(input.endsWith("/cancel") ? "cancelled" : "queued") });
+    });
+
+    await api.retryTask("board-1", "task-1", 4);
+    await api.cancelTask("board-1", "task-1", 5);
+
+    expect(calls.map((call) => call.input)).toEqual([
+      "/api/boards/board-1/agent-tasks/task-1/retry",
+      "/api/boards/board-1/agent-tasks/task-1/cancel",
+    ]);
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ expectedVersion: 4 });
+    expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ expectedVersion: 5 });
+  });
+
+  it("decodes completing fences and rejects open response shapes", async () => {
+    const fenced = taskAttempt("running");
+    fenced.attempt.completingFence = { leaseToken: "lease-1", leaseVersion: 1 };
+    const api = createLifecycleApi(async () => response({ taskAttempt: fenced }));
+
+    await expect(api.getTask("board-1", "task-1")).resolves.toMatchObject({
+      attempt: { completingFence: { leaseToken: "lease-1", leaseVersion: 1 } },
+    });
+
+    const invalidFence = structuredClone(fenced) as DurableTaskAttempt & {
+      attempt: DurableTaskAttempt["attempt"] & { completingFence: { leaseToken: string; leaseVersion: number; extra: boolean } };
+    };
+    invalidFence.attempt.completingFence.extra = true;
+    const invalidApi = createLifecycleApi(async () => response({ taskAttempt: invalidFence }));
+
+    await expect(invalidApi.getTask("board-1", "task-1")).rejects.toThrow(
+      "completingFence has unexpected field 'extra'",
+    );
+  });
+
+  it("requests incremental events with afterSequence and keeps the returned cursor", async () => {
+    const calls: string[] = [];
+    const api = createLifecycleApi(async (input) => {
+      calls.push(input);
+      return response({
+        events: [{
+          eventId: "event-8",
+          sequence: 8,
+          eventType: "agent.attempt.completed.v1",
+          tenantId: "tenant-1",
+          projectId: "project-1",
+          boardId: "board-1",
+          actorId: "agent-1",
+          correlationId: "task-1",
+          causationId: "attempt-1",
+          payload: { taskId: "task-1" },
+          createdAt: NOW,
+        }],
+        nextAfterSequence: 8,
+      });
+    });
+
+    const result = await api.listEvents("board-1", "task-1", 7);
+
+    expect(calls[0]).toBe("/api/boards/board-1/agent-tasks/task-1/events?afterSequence=7");
+    expect(result.nextAfterSequence).toBe(8);
+    expect(result.events[0]?.sequence).toBe(8);
+  });
+
+  it("fails closed and surfaces structured API rejections", async () => {
+    const api = createLifecycleApi(async () => response({
+      rejection: {
+        code: "expected_version_mismatch",
+        message: "The selected task changed.",
+        detail: { actualVersion: 5 },
+      },
+    }, 409));
+
+    await expect(api.retryTask("board-1", "task-1", 4)).rejects.toMatchObject({
+      name: "LifecycleApiError",
+      status: 409,
+      code: "expected_version_mismatch",
+      message: "The selected task changed.",
+    } satisfies Partial<LifecycleApiError>);
   });
 });
