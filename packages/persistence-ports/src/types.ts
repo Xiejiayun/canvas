@@ -87,6 +87,7 @@ export interface IdempotencyRepository {
 export interface OutboxRepository {
   appendOutboxEvent(event: OutboxEventDraft): Promise<OutboxEvent>;
   listPendingOutboxEvents(afterSequence?: number): Promise<OutboxEvent[]>;
+  listOutboxEventsAfter(afterSequence?: number): Promise<OutboxEvent[]>;
   markOutboxEventPublished(eventId: ID, publishedAt: ISODateTime): Promise<void>;
 }
 

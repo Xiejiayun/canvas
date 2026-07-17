@@ -478,6 +478,16 @@ export class PostgresPersistenceAdapter implements PersistencePort {
     return result.rows.map((row) => rowToOutbox(row as never));
   }
 
+  async listOutboxEventsAfter(afterSequence = -1): Promise<OutboxEvent[]> {
+    const result = await this.#client.query(
+      `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+       WHERE sequence > $1
+       ORDER BY sequence ASC, event_id ASC`,
+      [afterSequence],
+    );
+    return result.rows.map((row) => rowToOutbox(row as never));
+  }
+
   async markOutboxEventPublished(eventId: ID, publishedAt: ISODateTime): Promise<void> {
     requireNonEmpty(eventId, "eventId");
     requireNonEmpty(publishedAt, "publishedAt");

@@ -307,6 +307,21 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
       .map(clone);
   }
 
+  async listOutboxEventsAfter(afterSequence = -1): Promise<OutboxEvent[]> {
+    return [...this.#outboxEvents.values()]
+      .filter((event) => event.sequence > afterSequence)
+      .sort((left, right) =>
+        left.sequence !== right.sequence
+          ? left.sequence - right.sequence
+          : left.eventId < right.eventId
+            ? -1
+            : left.eventId > right.eventId
+              ? 1
+              : 0,
+      )
+      .map(clone);
+  }
+
   async markOutboxEventPublished(eventId: ID, publishedAt: ISODateTime): Promise<void> {
     requireNonEmpty(eventId, "eventId");
     requireNonEmpty(publishedAt, "publishedAt");

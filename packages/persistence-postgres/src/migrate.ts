@@ -210,6 +210,55 @@ const MIGRATIONS: readonly Migration[] = [
          FROM outbox_event`,
     ],
   },
+  {
+    version: 5,
+    name: "durable_undo_lineage_projection",
+    statements: [
+      `CREATE TABLE undo_lineage (
+         original_transaction_id TEXT PRIMARY KEY,
+         state TEXT NOT NULL,
+         undo_transaction_id TEXT,
+         redo_transaction_id TEXT,
+         CONSTRAINT undo_lineage_state_check
+           CHECK (state IN ('active', 'undone', 'redone')),
+         CONSTRAINT undo_lineage_undone_requires_undo_check
+           CHECK (
+             state <> 'undone'
+             OR (undo_transaction_id IS NOT NULL AND redo_transaction_id IS NULL)
+           ),
+         CONSTRAINT undo_lineage_redone_requires_both_check
+           CHECK (
+             state <> 'redone'
+             OR (undo_transaction_id IS NOT NULL AND redo_transaction_id IS NOT NULL)
+           ),
+         CONSTRAINT undo_lineage_active_has_no_compensation_check
+           CHECK (
+             state <> 'active'
+             OR (undo_transaction_id IS NULL AND redo_transaction_id IS NULL)
+           )
+       )`,
+      `CREATE TABLE undo_transaction_role (
+         transaction_id TEXT PRIMARY KEY,
+         original_transaction_id TEXT NOT NULL,
+         role TEXT NOT NULL,
+         CONSTRAINT undo_transaction_role_role_check
+           CHECK (role IN ('original', 'undo', 'redo')),
+         CONSTRAINT undo_transaction_role_original_fkey
+           FOREIGN KEY (original_transaction_id)
+           REFERENCES undo_lineage (original_transaction_id),
+         CONSTRAINT undo_transaction_role_original_self_check
+           CHECK (role <> 'original' OR transaction_id = original_transaction_id),
+         CONSTRAINT undo_transaction_role_original_role_key
+           UNIQUE (original_transaction_id, role)
+       )`,
+      `CREATE TABLE projection_checkpoint (
+         projection_name TEXT PRIMARY KEY,
+         last_projected_sequence BIGINT NOT NULL,
+         CONSTRAINT projection_checkpoint_sequence_check
+           CHECK (last_projected_sequence >= 0)
+       )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

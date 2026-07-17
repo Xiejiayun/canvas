@@ -34,6 +34,7 @@ import {
   type TestDatabase,
 } from "./harness.js";
 import { registerCandidateApplyContracts } from "./candidate-apply.contracts.js";
+import { registerUndoLineageContracts } from "./undo-lineage.contracts.js";
 
 const harness = new PostgresContractHarness();
 const CONCURRENT_ITERATIONS = 10;
@@ -48,6 +49,7 @@ after(async () => {
 });
 
 registerCandidateApplyContracts(harness);
+registerUndoLineageContracts(harness);
 
 test("[OS01] v4 initializes from existing MAX and assigns the next sequence", async () => {
   await harness.withDatabase(async (database) => {
@@ -290,7 +292,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v4 with required relations", async () => {
+test("[01] fresh migration installs v1 through v5 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -300,6 +302,7 @@ test("[01] fresh migration installs v1 through v4 with required relations", asyn
         { version: 2, name: "candidate_persistence" },
         { version: 3, name: "candidate_apply_idempotency" },
         { version: 4, name: "persistence_owned_outbox_sequence" },
+        { version: 5, name: "durable_undo_lineage_projection" },
       ],
     );
     const requiredRelations = [
@@ -314,6 +317,9 @@ test("[01] fresh migration installs v1 through v4 with required relations", asyn
       "idempotency_record",
       "outbox_event",
       "outbox_sequence_state",
+      "projection_checkpoint",
+      "undo_lineage",
+      "undo_transaction_role",
     ];
     const relations = await database.pool.query(
       `SELECT relname
@@ -415,7 +421,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5]);
     }, { migrate: false });
   }
 });

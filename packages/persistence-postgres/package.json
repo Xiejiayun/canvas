@@ -21,6 +21,8 @@
     "@societas/candidate-conflict": "workspace:*",
     "@societas/candidate-store": "workspace:*",
     "@societas/persistence-ports": "workspace:*",
+    "@societas/undo-lineage-projection": "workspace:*",
+    "@societas/undo-lineage-store": "workspace:*",
     "pg": "^8.13.1"
   },
   "devDependencies": {

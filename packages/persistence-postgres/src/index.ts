@@ -5,3 +5,8 @@ export { PostgresCodecError } from "./codec.js";
 export { migratePostgresPersistence, PostgresMigrationError } from "./migrate.js";
 export { createPgSqlClient } from "./sql-client.js";
 export type { SqlClient, SqlExecutor, SqlResult, SqlRow } from "./sql-client.js";
+export {
+  PostgresUndoLineageStore,
+  recoverUndoLineageProjection,
+} from "./undo-lineage-adapter.js";
+export type { UndoLineageRecoveryResult } from "./undo-lineage-adapter.js";

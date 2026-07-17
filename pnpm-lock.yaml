@@ -375,6 +375,12 @@ importers:
       '@societas/persistence-ports':
         specifier: workspace:*
         version: link:../persistence-ports
+      '@societas/undo-lineage-projection':
+        specifier: workspace:*
+        version: link:../undo-lineage-projection
+      '@societas/undo-lineage-store':
+        specifier: workspace:*
+        version: link:../undo-lineage-store
       pg:
         specifier: ^8.13.1
         version: 8.22.0
