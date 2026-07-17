@@ -7,6 +7,7 @@ import {
   type CandidateApplyAtomicPort,
 } from "@societas/candidate-apply";
 import {
+  CandidateApplyTrustedActorError,
   handleCandidateApplyRequest,
   type CandidateApplyTransportPorts,
   type DecodedCandidateApplyRequest,
@@ -22,7 +23,6 @@ function applyBody(
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return {
-    actorId: "agent-1",
     idempotencyKey: "apply-1",
     requestHash: "hash-1",
     expectedBaseBoardSequence: 0,
@@ -33,6 +33,10 @@ function applyBody(
 function deps(
   sequence: number,
   boardId = "board-factory",
+  actor: { actorId: string; actorType: "human" | "agent" } = {
+    actorId: "trusted-agent",
+    actorType: "agent",
+  },
 ): CandidateApplyAtomicDeps {
   const suffix = String(sequence);
   const timestamp = `2026-07-17T00:00:0${suffix}.000Z`;
@@ -42,7 +46,7 @@ function deps(
     clientTimestamp: timestamp,
     boardContext: {
       tenantId: "tenant-1",
-      actor: { actorId: "agent-1", actorType: "agent" },
+      actor,
       transactionId: `transaction-${suffix}`,
       acceptedAt: timestamp,
       snapshotId: `snapshot-${suffix}`,
@@ -126,6 +130,7 @@ test("route boardId and candidateSetId are authoritative", async () => {
   assert.deepEqual(atomicApply.calls[0]?.input, {
     ...applyBody(),
     candidateSetId: "set-route",
+    actorId: "trusted-agent",
   });
 });
 
@@ -295,4 +300,148 @@ test("unknown operational errors propagate unchanged", async () => {
     handleCandidateApplyRequest(request(applyBody()), ports(atomicApply)),
     (error: unknown) => error === operationalError,
   );
+});
+
+test("client-supplied actorId is rejected 400 before deps or facade", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  }));
+  let factoryCalls = 0;
+
+  const response = await handleCandidateApplyRequest(
+    request(applyBody({ actorId: "client-spoofed" })),
+    ports(atomicApply, () => {
+      factoryCalls += 1;
+      return deps(1);
+    }),
+  );
+
+  assert.equal(response.statusCode, 400);
+  if (response.statusCode !== 400) throw new Error("unreachable");
+  assert.equal(response.body.rejection.detail?.["path"], "$.body.actorId");
+  assert.equal(factoryCalls, 0);
+  assert.equal(atomicApply.calls.length, 0);
+});
+
+test("trusted server actorId is injected, not taken from the client", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  }));
+
+  await handleCandidateApplyRequest(
+    request(applyBody()),
+    ports(atomicApply, () =>
+      deps(1, "board-factory", {
+        actorId: "server-authoritative-agent",
+        actorType: "agent",
+      }),
+    ),
+  );
+
+  assert.equal(atomicApply.calls.length, 1);
+  const input = atomicApply.calls[0]?.input as Record<string, unknown>;
+  assert.equal(input["actorId"], "server-authoritative-agent");
+});
+
+test("non-agent trusted actor is a config error with zero facade calls", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  }));
+
+  await assert.rejects(
+    handleCandidateApplyRequest(
+      request(applyBody()),
+      ports(atomicApply, () =>
+        deps(1, "board-factory", {
+          actorId: "human-1",
+          actorType: "human",
+        }),
+      ),
+    ),
+    (error: unknown) => error instanceof CandidateApplyTrustedActorError,
+  );
+  assert.equal(atomicApply.calls.length, 0);
+});
+
+test("empty trusted actorId is a config error with zero facade calls", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied",
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  }));
+
+  await assert.rejects(
+    handleCandidateApplyRequest(
+      request(applyBody()),
+      ports(atomicApply, () =>
+        deps(1, "board-factory", { actorId: "", actorType: "agent" }),
+      ),
+    ),
+    (error: unknown) => error instanceof CandidateApplyTrustedActorError,
+  );
+  assert.equal(atomicApply.calls.length, 0);
+});
+
+test("malformed trusted deps fail closed with zero facade calls", async () => {
+  const atomicApply = new RecordingAtomicApply(async () => ({
+    status: "applied" as const,
+    transactionId: "transaction-1",
+    appliedRevisionIds: [],
+  }));
+  const base = deps(1);
+  const malformed: unknown[] = [
+    undefined,
+    null,
+    "not-an-object",
+    {},
+    { ...base, boardContext: undefined },
+    { ...base, boardContext: "nope" },
+    { ...base, boardContext: { ...base.boardContext, actor: undefined } },
+    { ...base, boardContext: { ...base.boardContext, actor: null } },
+    {
+      ...base,
+      boardContext: { ...base.boardContext, actor: { actorType: "agent" } },
+    },
+    {
+      ...base,
+      boardContext: {
+        ...base.boardContext,
+        actor: { actorId: 42, actorType: "agent" },
+      },
+    },
+    {
+      ...base,
+      boardContext: {
+        ...base.boardContext,
+        actor: { actorId: null, actorType: "agent" },
+      },
+    },
+    {
+      ...base,
+      boardContext: {
+        ...base.boardContext,
+        actor: { actorId: { id: "x" }, actorType: "agent" },
+      },
+    },
+  ];
+
+  for (const value of malformed) {
+    await assert.rejects(
+      handleCandidateApplyRequest(
+        request(applyBody()),
+        ports(
+          atomicApply,
+          () => value as unknown as CandidateApplyAtomicDeps,
+        ),
+      ),
+      (error: unknown) => error instanceof CandidateApplyTrustedActorError,
+    );
+  }
+  assert.equal(atomicApply.calls.length, 0);
 });

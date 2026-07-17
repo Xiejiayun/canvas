@@ -15,6 +15,13 @@ export class CandidateApplyTransportRejected extends Error {
   }
 }
 
+export class CandidateApplyTrustedActorError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CandidateApplyTrustedActorError";
+  }
+}
+
 export function rejectCandidateApplyTransport(
   message: string,
   path: string,

@@ -6,10 +6,14 @@ import {
   encodeCandidateApplyTransportError,
   encodeFacadeRejection,
 } from "./encode.js";
-import { CandidateApplyTransportRejected } from "./errors.js";
+import {
+  CandidateApplyTransportRejected,
+  CandidateApplyTrustedActorError,
+} from "./errors.js";
 import type {
   CandidateApplyTransportPorts,
   CandidateApplyTransportResponse,
+  CandidateApplyVerticalDeps,
   FacadeRejectionBody,
 } from "./types.js";
 
@@ -53,6 +57,40 @@ function facadeRejection(error: unknown): FacadeRejectionBody | undefined {
   };
 }
 
+function plainObject(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  return value as Record<string, unknown>;
+}
+
+function trustedActorId(deps: CandidateApplyVerticalDeps): string {
+  const depsObject = plainObject(deps);
+  const boardContext =
+    depsObject === undefined
+      ? undefined
+      : plainObject(depsObject["boardContext"]);
+  const actor =
+    boardContext === undefined ? undefined : plainObject(boardContext["actor"]);
+  if (actor === undefined) {
+    throw new CandidateApplyTrustedActorError(
+      "trusted server deps must carry a boardContext actor",
+    );
+  }
+  if (actor["actorType"] !== "agent") {
+    throw new CandidateApplyTrustedActorError(
+      "trusted server deps must carry an agent actor",
+    );
+  }
+  const actorId = actor["actorId"];
+  if (typeof actorId !== "string" || actorId.length === 0) {
+    throw new CandidateApplyTrustedActorError(
+      "trusted server deps must carry a non-empty string actorId",
+    );
+  }
+  return actorId;
+}
+
 export async function handleCandidateApplyRequest(
   raw: unknown,
   ports: CandidateApplyTransportPorts,
@@ -60,10 +98,12 @@ export async function handleCandidateApplyRequest(
   try {
     const request = decodeCandidateApplyRequest(raw);
     const deps = ports.depsFor(request);
+    const actorId = trustedActorId(deps);
     const result = await applyCandidateSetVertical(
       {
         ...(request.input as Record<string, unknown>),
         candidateSetId: request.candidateSetId,
+        actorId,
       },
       ports.facadePorts,
       { ...deps, boardId: request.boardId },

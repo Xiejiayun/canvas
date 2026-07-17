@@ -57,6 +57,12 @@ export function decodeCandidateApplyRequest(
     );
   }
   const body = objectAt(request["body"], "$.body", "body");
+  if ("actorId" in body) {
+    rejectCandidateApplyTransport(
+      "actorId is server-authoritative and must not be supplied by the client",
+      "$.body.actorId",
+    );
+  }
   const bodyCandidateSetId = body["candidateSetId"];
   if (
     bodyCandidateSetId !== undefined &&

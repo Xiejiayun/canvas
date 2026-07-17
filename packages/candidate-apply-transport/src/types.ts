@@ -5,6 +5,10 @@ import type {
 } from "@societas/candidate-apply-vertical";
 import type { ConflictReport } from "@societas/candidate-conflict";
 
+export type {
+  CandidateApplyVerticalDeps,
+} from "@societas/candidate-apply-vertical";
+
 export interface CandidateApplyTransportRequest {
   method: string;
   path: string;
