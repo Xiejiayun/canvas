@@ -118,6 +118,29 @@ function isLeaseExpired(lease: AttemptLease, now: ISODateTime): boolean {
   return instant(lease.leaseExpiresAt, "leaseExpiresAt") <= instant(now, "now");
 }
 
+// Every transition advances durable state, so `now` may never regress before the last
+// durable mutation (`updatedAt`) or the task's creation. This blocks clock rewind /
+// out-of-order replay from corrupting the monotonic timeline.
+function requireForwardTime(task: DurableAgentTask, now: ISODateTime): void {
+  requireNotBefore(now, task.task.createdAt, "now", "createdAt");
+  requireNotBefore(now, task.updatedAt, "now", "updatedAt");
+}
+
+// Finalization (complete/fail/cancel of a running attempt) must not predate the latest
+// lease heartbeat, which is a tighter bound than startedAt.
+function requireNotBeforeLatestActivity(
+  attempt: DurableAgentAttempt,
+  now: ISODateTime,
+): void {
+  const startedAt = attempt.attempt.startedAt;
+  if (startedAt !== undefined) {
+    requireNotBefore(now, startedAt, "now", "startedAt");
+  }
+  if (attempt.lease !== undefined) {
+    requireNotBefore(now, attempt.lease.heartbeatAt, "now", "heartbeatAt");
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Coherence guard. Every transition first proves the durable record is internally
 // consistent, so illegal residue or mismatched ids can never be transitioned.
@@ -141,9 +164,17 @@ function assertCoherent(taskAttempt: DurableTaskAttempt): void {
       { currentAttemptNumber: task.currentAttemptNumber, attemptNumber: a.attemptNumber },
     );
   }
-  if (attempt.leaseVersion < 0) {
-    reject("corrupt_record", "leaseVersion must be non-negative", {
+  if (attempt.leaseVersion < 0 || !Number.isInteger(attempt.leaseVersion)) {
+    reject("corrupt_record", "leaseVersion must be a non-negative integer", {
       leaseVersion: attempt.leaseVersion,
+    });
+  }
+
+  // task/attempt queue timing must agree for the current attempt.
+  if (attempt.queuedAt !== task.queuedAt) {
+    reject("corrupt_record", "attempt.queuedAt diverges from task.queuedAt", {
+      taskQueuedAt: task.queuedAt,
+      attemptQueuedAt: attempt.queuedAt,
     });
   }
 
@@ -164,10 +195,153 @@ function assertCoherent(taskAttempt: DurableTaskAttempt): void {
       taskStatus: t.status,
     });
   }
-  if (attempt.lease !== undefined && attempt.lease.leaseVersion !== attempt.leaseVersion) {
-    reject("corrupt_record", "lease.leaseVersion diverges from attempt.leaseVersion", {
+  if (attempt.lease !== undefined) {
+    if (attempt.lease.leaseVersion !== attempt.leaseVersion) {
+      reject("corrupt_record", "lease.leaseVersion diverges from attempt.leaseVersion", {
+        leaseVersion: attempt.leaseVersion,
+        leaseLeaseVersion: attempt.lease.leaseVersion,
+      });
+    }
+    assertLeaseTimingCoherent(attempt.lease, a.startedAt);
+  }
+
+  assertShapeForStatus(taskAttempt);
+}
+
+// Reject any lifecycle-field residue that does not belong to the current durable
+// status. This is what makes the record shape (not just the status label) authoritative
+// for v6, so corrupted terminal/run residue can never survive into a later transition.
+function assertShapeForStatus(taskAttempt: DurableTaskAttempt): void {
+  const { task, attempt } = taskAttempt;
+  const a = attempt.attempt;
+  const has = {
+    started: a.startedAt !== undefined,
+    finished: a.finishedAt !== undefined,
+    output: a.outputManifestHash !== undefined,
+    fence: attempt.completingFence !== undefined,
+    requestHash: attempt.finalRequestHash !== undefined,
+    outcome: attempt.terminalOutcome !== undefined,
+    lease: attempt.lease !== undefined,
+  };
+  const forbid = (cond: boolean, field: string): void => {
+    if (cond) {
+      reject("corrupt_record", `illegal residue: ${field} present in status '${task.task.status}'`, {
+        status: task.task.status,
+        field,
+      });
+    }
+  };
+  const require = (cond: boolean, field: string): void => {
+    if (!cond) {
+      reject("corrupt_record", `missing required field: ${field} for status '${task.task.status}'`, {
+        status: task.task.status,
+        field,
+      });
+    }
+  };
+
+  switch (task.task.status) {
+    case "created":
+    case "planning":
+      break;
+    case "queued":
+      if (attempt.leaseVersion !== 0) {
+        reject("corrupt_record", "queued attempt must have leaseVersion 0", {
+          leaseVersion: attempt.leaseVersion,
+        });
+      }
+      forbid(has.started, "startedAt");
+      forbid(has.finished, "finishedAt");
+      forbid(has.output, "outputManifestHash");
+      forbid(has.fence, "completingFence");
+      forbid(has.requestHash, "finalRequestHash");
+      forbid(has.outcome, "terminalOutcome");
+      break;
+    case "running":
+      if (attempt.leaseVersion < 1) {
+        reject("corrupt_record", "running attempt must have leaseVersion >= 1", {
+          leaseVersion: attempt.leaseVersion,
+        });
+      }
+      require(has.started, "startedAt");
+      forbid(has.finished, "finishedAt");
+      forbid(has.output, "outputManifestHash");
+      forbid(has.fence, "completingFence");
+      forbid(has.requestHash, "finalRequestHash");
+      forbid(has.outcome, "terminalOutcome");
+      break;
+    case "ready":
+    case "ready_with_partial_candidates":
+      require(has.started, "startedAt");
+      require(has.finished, "finishedAt");
+      require(has.output, "outputManifestHash");
+      require(has.fence, "completingFence");
+      require(has.requestHash, "finalRequestHash");
+      forbid(has.outcome, "terminalOutcome");
+      requireFenceVersion(attempt);
+      break;
+    case "failed":
+    case "timed_out":
+      require(has.started, "startedAt");
+      require(has.finished, "finishedAt");
+      require(has.fence, "completingFence");
+      require(has.outcome, "terminalOutcome");
+      forbid(has.output, "outputManifestHash");
+      forbid(has.requestHash, "finalRequestHash");
+      requireFenceVersion(attempt);
+      if (attempt.terminalOutcome !== undefined && attempt.terminalOutcome.kind !== task.task.status) {
+        reject("corrupt_record", "terminalOutcome.kind disagrees with task status", {
+          status: task.task.status,
+          outcomeKind: attempt.terminalOutcome.kind,
+        });
+      }
+      break;
+    case "cancelled":
+      require(has.outcome, "terminalOutcome");
+      forbid(has.output, "outputManifestHash");
+      forbid(has.requestHash, "finalRequestHash");
+      // A cancelled attempt that ran carries start/finish + fence together; one that was
+      // cancelled while queued carries none of them.
+      if (has.started || has.fence) {
+        require(has.started, "startedAt");
+        require(has.finished, "finishedAt");
+        require(has.fence, "completingFence");
+        requireFenceVersion(attempt);
+      } else {
+        forbid(has.finished, "finishedAt");
+      }
+      break;
+  }
+}
+
+// The preserved finalizing fence version must equal the attempt's preserved leaseVersion,
+// so exact-completion replay can trust the fence against the durable lease version.
+function requireFenceVersion(attempt: DurableAgentAttempt): void {
+  if (
+    attempt.completingFence !== undefined &&
+    attempt.completingFence.leaseVersion !== attempt.leaseVersion
+  ) {
+    reject("corrupt_record", "completingFence.leaseVersion diverges from attempt.leaseVersion", {
       leaseVersion: attempt.leaseVersion,
-      leaseLeaseVersion: attempt.lease.leaseVersion,
+      fenceVersion: attempt.completingFence.leaseVersion,
+    });
+  }
+}
+
+// Lease instants must be internally ordered: startedAt <= heartbeatAt < leaseExpiresAt.
+function assertLeaseTimingCoherent(lease: AttemptLease, startedAt: ISODateTime | undefined): void {
+  const heartbeat = instant(lease.heartbeatAt, "heartbeatAt");
+  const expires = instant(lease.leaseExpiresAt, "leaseExpiresAt");
+  if (startedAt !== undefined && instant(startedAt, "startedAt") > heartbeat) {
+    reject("corrupt_record", "lease heartbeatAt predates startedAt", {
+      startedAt,
+      heartbeatAt: lease.heartbeatAt,
+    });
+  }
+  if (heartbeat >= expires) {
+    reject("corrupt_record", "lease heartbeatAt is not before leaseExpiresAt", {
+      heartbeatAt: lease.heartbeatAt,
+      leaseExpiresAt: lease.leaseExpiresAt,
     });
   }
 }
@@ -281,6 +455,7 @@ export function toQueued(
       to: "queued",
     });
   }
+  requireForwardTime(task, now);
   return {
     task: bumpTask(task, "queued", now, { queuedAt: now }),
     attempt: queuedAttempt(attempt.attempt, now, 0),
@@ -299,6 +474,8 @@ export function claim(
 
   if (status === "queued") {
     const leaseVersion = attempt.leaseVersion + 1;
+    requireForwardTime(task, input.now);
+    requireNotBefore(input.now, task.queuedAt, "now", "queuedAt");
     requireAfter(input.leaseUntil, input.now, "leaseUntil", "now");
     return {
       task: bumpTask(task, "running", input.now),
@@ -317,6 +494,7 @@ export function claim(
         now: input.now,
       });
     }
+    requireForwardTime(task, input.now);
     requireAfter(input.leaseUntil, input.now, "leaseUntil", "now");
     // Reclaim the SAME attempt; never invent a retry attempt here. Preserve the
     // original startedAt.
@@ -346,6 +524,7 @@ export function heartbeat(
     });
   }
   const lease = requireFencedLease(attempt, input.leaseToken, input.leaseVersion);
+  requireForwardTime(task, input.now);
   requireAfter(input.leaseUntil, input.now, "leaseUntil", "now");
   requireNotBefore(input.now, lease.heartbeatAt, "now", "heartbeatAt");
   return {
@@ -371,11 +550,10 @@ export function complete(
     });
   }
   requireFencedLease(attempt, input.leaseToken, input.leaseVersion);
-  const startedAt = attempt.attempt.startedAt;
-  if (startedAt !== undefined) {
-    requireNotBefore(input.now, startedAt, "now", "startedAt");
-  }
+  requireForwardTime(task, input.now);
+  requireNotBeforeLatestActivity(attempt, input.now);
 
+  const startedAt = attempt.attempt.startedAt;
   const taskStatus: AgentTaskStatus =
     input.completeness === "complete" ? "ready" : "ready_with_partial_candidates";
 
@@ -418,11 +596,10 @@ export function fail(
     });
   }
   requireFencedLease(attempt, input.leaseToken, input.leaseVersion);
-  const startedAt = attempt.attempt.startedAt;
-  if (startedAt !== undefined) {
-    requireNotBefore(input.now, startedAt, "now", "startedAt");
-  }
+  requireForwardTime(task, input.now);
+  requireNotBeforeLatestActivity(attempt, input.now);
 
+  const startedAt = attempt.attempt.startedAt;
   const taskStatus = TERMINAL_KIND_TO_TASK_STATUS[input.outcome.kind];
   const domain: AgentAttempt = {
     id: attempt.attempt.id,
@@ -462,6 +639,8 @@ export function cancel(
       to: "cancelled",
     });
   }
+  requireForwardTime(task, input.now);
+  requireNotBeforeLatestActivity(attempt, input.now);
   const startedAt = attempt.attempt.startedAt;
   const domain: AgentAttempt = {
     id: attempt.attempt.id,
@@ -524,6 +703,8 @@ export function retry(
       attemptTaskId: freshAttempt.taskId,
     });
   }
+  requireForwardTime(task, input.now);
+  requireNotBefore(input.now, task.queuedAt, "now", "queuedAt");
   return {
     task: bumpTask(task, "queued", input.now, {
       currentAttemptNumber: input.nextAttemptNumber,

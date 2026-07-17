@@ -21,6 +21,7 @@ import {
 import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
 
 const T0 = "2026-07-17T00:00:00.000Z" as const;
+const THALF = "2026-07-17T00:00:30.000Z" as const;
 const T1 = "2026-07-17T00:01:00.000Z" as const;
 const T2 = "2026-07-17T00:02:00.000Z" as const;
 const LEASE_UNTIL = "2026-07-17T00:05:00.000Z" as const;
@@ -115,6 +116,22 @@ function runningPair(leaseOverrides: Partial<DurableAgentAttempt["lease"]> = {})
   };
 }
 
+function readyPair(): DurableTaskAttempt {
+  return {
+    task: durableTask("ready", { updatedAt: T2 }),
+    attempt: durableAttempt("succeeded", {
+      attempt: baseAttempt(1, "succeeded", {
+        startedAt: T0,
+        finishedAt: T2,
+        outputManifestHash: "out",
+      }),
+      leaseVersion: 1,
+      completingFence: { leaseToken: "tok", leaseVersion: 1 },
+      finalRequestHash: "req",
+    }),
+  };
+}
+
 function expectReject(fn: () => unknown, code: string): void {
   assert.throws(fn, (err: unknown) => {
     assert.ok(err instanceof AgentLifecycleRejected);
@@ -162,7 +179,7 @@ test("claim rejects leaseUntil not after now", () => {
 });
 
 test("expired running → running reclaims SAME attempt, bumps lease version", () => {
-  const expired = runningPair({ leaseExpiresAt: T0 }); // expired at T1
+  const expired = runningPair({ leaseExpiresAt: THALF }); // startedAt/heartbeat T0, expired by T1
   const next = claim(expired, {
     owner: "worker-b",
     now: T1,
@@ -352,11 +369,7 @@ test("cancel running → cancelled clears the lease and records the fence", () =
 });
 
 test("cancel rejects a final task", () => {
-  const readyPair: DurableTaskAttempt = {
-    task: durableTask("ready"),
-    attempt: durableAttempt("succeeded"),
-  };
-  expectReject(() => cancel(readyPair, { now: T1 }), "invalid_transition");
+  expectReject(() => cancel(readyPair(), { now: T2 }), "invalid_transition");
 });
 
 test("retry failed → queued: exact next attempt, fresh queuedAt, leaseVersion 0", () => {
@@ -416,4 +429,156 @@ test("terminal helpers split final vs retryable semantics", () => {
   assert.equal(isRetryableTerminalTaskStatus("failed"), true);
   assert.equal(isRetryableTerminalTaskStatus("timed_out"), true);
   assert.equal(isRetryableTerminalTaskStatus("ready"), false);
+});
+
+// ---------------------------------------------------------------------------
+// Shape-corruption guards: illegal residue / missing required fields per status.
+// ---------------------------------------------------------------------------
+
+test("corrupt: queued attempt carrying startedAt residue cannot be claimed", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("queued"),
+    attempt: durableAttempt("queued", { attempt: baseAttempt(1, "queued", { startedAt: T0 }) }),
+  };
+  expectReject(
+    () => claim(corrupt, { owner: "w", now: T1, leaseToken: "l", leaseUntil: LEASE_UNTIL }),
+    "corrupt_record",
+  );
+});
+
+test("corrupt: queued attempt with nonzero leaseVersion cannot be claimed", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("queued"),
+    attempt: durableAttempt("queued", { leaseVersion: 5 }),
+  };
+  expectReject(
+    () => claim(corrupt, { owner: "w", now: T1, leaseToken: "l", leaseUntil: LEASE_UNTIL }),
+    "corrupt_record",
+  );
+});
+
+test("corrupt: running attempt carrying terminal residue cannot heartbeat", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("running"),
+    attempt: durableAttempt("running", {
+      attempt: baseAttempt(1, "running", { startedAt: T0, finishedAt: T2 }),
+      leaseVersion: 1,
+      terminalOutcome: { kind: "failed", reason: "stale" },
+      lease: {
+        leaseToken: "tok",
+        leaseVersion: 1,
+        leaseOwner: "worker-a",
+        leaseExpiresAt: LEASE_UNTIL,
+        heartbeatAt: T0,
+      },
+    }),
+  };
+  expectReject(
+    () =>
+      heartbeat(corrupt, {
+        leaseToken: "tok",
+        leaseVersion: 1,
+        now: T2,
+        leaseUntil: "2026-07-17T00:10:00.000Z",
+      }),
+    "corrupt_record",
+  );
+});
+
+test("corrupt: ready attempt missing completingFence cannot cancel/transition", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("ready", { updatedAt: T2 }),
+    attempt: durableAttempt("succeeded", {
+      attempt: baseAttempt(1, "succeeded", {
+        startedAt: T0,
+        finishedAt: T2,
+        outputManifestHash: "out",
+      }),
+      leaseVersion: 1,
+      finalRequestHash: "req",
+      // completingFence intentionally absent
+    }),
+  };
+  expectReject(() => cancel(corrupt, { now: T2 }), "corrupt_record");
+});
+
+test("corrupt: fence version diverging from preserved leaseVersion is rejected", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("failed", { updatedAt: T2 }),
+    attempt: durableAttempt("failed", {
+      attempt: baseAttempt(1, "failed", { startedAt: T0, finishedAt: T2 }),
+      leaseVersion: 1,
+      completingFence: { leaseToken: "tok", leaseVersion: 9 }, // != leaseVersion 1
+      terminalOutcome: { kind: "failed", reason: "boom" },
+    }),
+  };
+  // cancel runs assertCoherent, which enforces fence.leaseVersion == attempt.leaseVersion.
+  expectReject(() => cancel(corrupt, { now: T2 }), "corrupt_record");
+});
+
+test("corrupt: attempt queuedAt diverging from task queuedAt is rejected", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("queued"),
+    attempt: durableAttempt("queued", { queuedAt: T1 }), // task.queuedAt is T0
+  };
+  expectReject(
+    () => claim(corrupt, { owner: "w", now: T1, leaseToken: "l", leaseUntil: LEASE_UNTIL }),
+    "corrupt_record",
+  );
+});
+
+test("corrupt: lease heartbeatAt not before leaseExpiresAt is rejected", () => {
+  const corrupt = runningPair({ heartbeatAt: LEASE_UNTIL }); // heartbeat == expiry
+  expectReject(
+    () =>
+      heartbeat(corrupt, {
+        leaseToken: "tok",
+        leaseVersion: 1,
+        now: T2,
+        leaseUntil: "2026-07-17T00:10:00.000Z",
+      }),
+    "corrupt_record",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Temporal-regression guards: `now` may never predate durable state.
+// ---------------------------------------------------------------------------
+
+test("time-regression: claim rejects now predating task.updatedAt", () => {
+  const late = { task: durableTask("queued", { updatedAt: T2 }), attempt: durableAttempt("queued") };
+  expectReject(
+    () => claim(late, { owner: "w", now: T1, leaseToken: "l", leaseUntil: LEASE_UNTIL }),
+    "invalid_transition",
+  );
+});
+
+test("time-regression: complete rejects finish predating latest heartbeat, not just startedAt", () => {
+  // startedAt T0, heartbeat T2 → completing at T1 (after start, before heartbeat) must reject.
+  const beat = runningPair({ heartbeatAt: T2 });
+  expectReject(
+    () =>
+      complete(beat, {
+        leaseToken: "tok",
+        leaseVersion: 1,
+        now: T1,
+        outputManifestHash: "o",
+        finalRequestHash: "r",
+        completeness: "complete",
+      }),
+    "invalid_transition",
+  );
+});
+
+test("time-regression: cancel rejects now predating latest heartbeat", () => {
+  const beat = runningPair({ heartbeatAt: T2 });
+  expectReject(() => cancel(beat, { now: T1 }), "invalid_transition");
+});
+
+test("time-regression: retry rejects now predating the current queuedAt", () => {
+  const failedTask = durableTask("failed", { currentAttemptNumber: 1, queuedAt: T2, updatedAt: T2 });
+  expectReject(
+    () => retry(failedTask, baseAttempt(2, "queued"), { now: T1, nextAttemptNumber: 2 }),
+    "invalid_transition",
+  );
 });
