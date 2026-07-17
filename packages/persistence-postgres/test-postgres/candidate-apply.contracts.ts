@@ -4,13 +4,15 @@ import { test } from "node:test";
 import type {
   ApplyResult,
   CandidateApplyAtomicDeps,
-  ConflictClassifier,
 } from "@societas/candidate-apply";
 import { CandidateApplyRejected } from "@societas/candidate-apply";
+import type { BoardDocument, Precondition } from "@societas/board-schema";
+import type { CurrentPreconditionState } from "@societas/candidate-conflict";
 import type { Pool } from "pg";
 
 import {
   createPgSqlClient,
+  type CandidateApplyImmutableStateResolver,
   PostgresCandidateApplyFacade,
   PostgresCandidateStore,
   type SqlClient,
@@ -24,16 +26,60 @@ const ACCEPTED_AT = UTC_TIMESTAMP;
 const BOARD_ID = "board-1";
 const BASE_SNAPSHOT_ID = "snapshot-board-1-0";
 
-function noConflictClassifier(): ConflictClassifier {
-  return { classify: () => null };
+function immutableStateResolver(
+  states: CurrentPreconditionState[] = [],
+): CandidateApplyImmutableStateResolver {
+  return {
+    async resolveCurrentStates() {
+      return structuredClone(states);
+    },
+  };
 }
 
-function conflictClassifier(): ConflictClassifier {
-  return {
-    classify: () => ({
-      conflicts: [{ kind: "base_sequence_drift", operationId: "op-1", detail: {} }],
-    }),
-  };
+function immutablePreconditions(): Precondition[] {
+  return [
+    {
+      entityType: "context",
+      entityId: "context-1",
+      expectedRevisionId: "context-revision-1",
+      expectedContentHash: "context-hash-1",
+    },
+    {
+      entityType: "designSystem",
+      entityId: "design-system-1",
+      expectedRevisionId: "design-system-revision-1",
+      expectedContentHash: "design-system-hash-1",
+    },
+    {
+      entityType: "artifact",
+      entityId: "artifact-1",
+      expectedRevisionId: "artifact-revision-1",
+      expectedContentHash: "artifact-hash-1",
+    },
+  ];
+}
+
+function matchingImmutableStates(): CurrentPreconditionState[] {
+  return [
+    {
+      entityType: "context",
+      entityId: "context-1",
+      revisionId: "context-revision-1",
+      contentHash: "context-hash-1",
+    },
+    {
+      entityType: "designSystem",
+      entityId: "design-system-1",
+      revisionId: "design-system-revision-1",
+      contentHash: "design-system-hash-1",
+    },
+    {
+      entityType: "artifact",
+      entityId: "artifact-1",
+      revisionId: "artifact-revision-1",
+      contentHash: "artifact-hash-1",
+    },
+  ];
 }
 
 function deps(actorId = "agent-1"): CandidateApplyAtomicDeps {
@@ -79,6 +125,7 @@ async function seedBoardSnapshot(
   client: SqlClient,
   boardId = BOARD_ID,
   snapshotId = BASE_SNAPSHOT_ID,
+  document: BoardDocument = { ...boardDocument(0, boardId), id: boardId },
 ): Promise<void> {
   await client.transaction(async (tx) => {
     await tx.query(
@@ -89,7 +136,7 @@ async function seedBoardSnapshot(
         snapshotId,
         boardId,
         0,
-        { ...boardDocument(0, boardId), id: boardId },
+        document,
         `hash-${boardId}-0`,
         ACCEPTED_AT,
       ],
@@ -106,6 +153,8 @@ async function seedReadySet(
   candidateSetId = "set-1",
   baseSnapshotId = BASE_SNAPSHOT_ID,
   actorId = "agent-1",
+  preconditions: Precondition[] = [],
+  targetElementId?: string,
 ): Promise<void> {
   const store = new PostgresCandidateStore(client);
   await store.createCandidateSet({
@@ -126,9 +175,37 @@ async function seedReadySet(
     requestHash: `hash-append-${candidateSetId}`,
     revision: {
       id: `revision-${candidateSetId}`,
-      proposedOperations: [],
+      proposedOperations: targetElementId === undefined
+        ? [
+            {
+              operationId: `operation-${candidateSetId}`,
+              schemaVersion: 1,
+              type: "createElement",
+              element: {
+                id: `shape-${candidateSetId}`,
+                type: "shape",
+                schemaVersion: 1,
+                transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+                opacity: 1,
+                visible: true,
+                locked: false,
+                shape: "rectangle",
+                width: 100,
+                height: 80,
+              },
+            },
+          ]
+        : [
+            {
+              operationId: `operation-${candidateSetId}`,
+              schemaVersion: 1,
+              type: "updateElementFields",
+              elementId: targetElementId,
+              fields: { opacity: 0.5 },
+            },
+          ],
       proposedArtifactRevisions: [],
-      preconditions: [],
+      preconditions,
       previewRefs: [],
       validation: { status: "valid", messages: [] },
       provenance: {
@@ -141,6 +218,59 @@ async function seedReadySet(
     },
   });
   await store.transitionCandidateSet({ candidateSetId, actorId, targetState: "ready" });
+}
+
+function boardDocumentWithElement(elementRevision: number): BoardDocument {
+  const document = boardDocument(0, BOARD_ID);
+  document.elements["shape-1"] = {
+    id: "shape-1",
+    type: "shape",
+    schemaVersion: 1,
+    elementRevision,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    opacity: 1,
+    visible: true,
+    locked: false,
+    createdBy: "agent-1",
+    updatedBy: "agent-1",
+    shape: "rectangle",
+    width: 100,
+    height: 80,
+  };
+  document.orderByParent.root = ["shape-1"];
+  return document;
+}
+
+async function replaceLatestSnapshotDocument(
+  client: SqlClient,
+  document: BoardDocument,
+): Promise<void> {
+  await client.query(
+    "UPDATE board_snapshot SET document = $2, content_hash = $3 WHERE snapshot_id = $1",
+    [BASE_SNAPSHOT_ID, document, `mutated-${document.elements["shape-1"]?.elementRevision ?? "deleted"}`],
+  );
+}
+
+async function advanceBoardSnapshot(client: SqlClient): Promise<void> {
+  await client.transaction(async (tx) => {
+    await tx.query(
+      `INSERT INTO board_snapshot
+         (snapshot_id, board_id, board_sequence, document, content_hash, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        "snapshot-board-1-1-current",
+        BOARD_ID,
+        1,
+        { ...boardDocument(1, BOARD_ID), id: BOARD_ID },
+        "hash-board-1-1-current",
+        ACCEPTED_AT,
+      ],
+    );
+    await tx.query(
+      "UPDATE board_head SET current_sequence = $2 WHERE board_id = $1",
+      [BOARD_ID, 1],
+    );
+  });
 }
 
 interface BoardCounts {
@@ -278,12 +408,20 @@ async function ungrantedAdvisoryLockCount(pool: Pool): Promise<number> {
   return (result.rows[0] as { count: number }).count;
 }
 
+async function backendIsWaitingOnLock(pool: Pool, processId: number): Promise<boolean> {
+  const result = await pool.query(
+    "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1",
+    [processId],
+  );
+  return (result.rows[0] as { wait_event_type?: string } | undefined)?.wait_event_type === "Lock";
+}
+
 export function registerCandidateApplyContracts(harness: PostgresContractHarness): void {
   test("[CA01] candidate apply commits the board, transitions the set, and durably records the result", async () => {
     await harness.withDatabase(async ({ client, pool }) => {
       await seedBoardSnapshot(client);
       await seedReadySet(client);
-      const facade = new PostgresCandidateApplyFacade(client, noConflictClassifier());
+      const facade = new PostgresCandidateApplyFacade(client, immutableStateResolver());
 
       const result = await facade.applyCandidateSet(applyInput(), deps());
 
@@ -316,7 +454,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
           occurrence: 1,
           error: injected,
         });
-        const facade = new PostgresCandidateApplyFacade(failing, noConflictClassifier());
+        const facade = new PostgresCandidateApplyFacade(failing, immutableStateResolver());
 
         const error = await rejectionOf(() => facade.applyCandidateSet(applyInput(), deps()));
         assert.equal(error, injected);
@@ -351,7 +489,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
           occurrence: 1,
           error: injected,
         });
-        const facade = new PostgresCandidateApplyFacade(failing, noConflictClassifier());
+        const facade = new PostgresCandidateApplyFacade(failing, immutableStateResolver());
 
         const error = await rejectionOf(() => facade.applyCandidateSet(applyInput(), deps()));
         assert.equal(error, injected);
@@ -384,7 +522,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
       const poolA = createPool(4);
       let first: ApplyResult;
       try {
-        const facadeA = new PostgresCandidateApplyFacade(createPgSqlClient(poolA), noConflictClassifier());
+        const facadeA = new PostgresCandidateApplyFacade(createPgSqlClient(poolA), immutableStateResolver());
         first = await facadeA.applyCandidateSet(applyInput(), deps());
         assert.equal(first.status, "applied");
       } finally {
@@ -393,7 +531,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
 
       const poolB = createPool(4);
       try {
-        const facadeB = new PostgresCandidateApplyFacade(createPgSqlClient(poolB), noConflictClassifier());
+        const facadeB = new PostgresCandidateApplyFacade(createPgSqlClient(poolB), immutableStateResolver());
         const replay = await facadeB.applyCandidateSet(applyInput(), deps());
         assert.deepEqual(replay, first);
         const counts = await boardCounts(poolB);
@@ -430,10 +568,10 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
             occurrence: 1,
             gate,
           });
-          const firstFacade = new PostgresCandidateApplyFacade(pausingA, noConflictClassifier());
+          const firstFacade = new PostgresCandidateApplyFacade(pausingA, immutableStateResolver());
           const secondFacade = new PostgresCandidateApplyFacade(
             createPgSqlClient(poolB),
-            noConflictClassifier(),
+            immutableStateResolver(),
           );
 
           const first = firstFacade.applyCandidateSet(applyInputFor(setId, "apply-1"), localDeps);
@@ -493,7 +631,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
         );
       });
       const baseline = await boardCounts(pool);
-      const facade = new PostgresCandidateApplyFacade(client, noConflictClassifier());
+      const facade = new PostgresCandidateApplyFacade(client, immutableStateResolver());
 
       const error = await rejectionOf(() => facade.applyCandidateSet(applyInput(), deps()));
       assert.equal(rejectionCode(error), "candidate_base_mismatch");
@@ -512,7 +650,8 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
     await harness.withDatabase(async ({ client, pool }) => {
       await seedBoardSnapshot(client);
       await seedReadySet(client);
-      const facade = new PostgresCandidateApplyFacade(client, conflictClassifier());
+      await advanceBoardSnapshot(client);
+      const facade = new PostgresCandidateApplyFacade(client, immutableStateResolver());
 
       const result = await facade.applyCandidateSet(applyInput(), deps());
       assert.equal(result.status, "conflict");
@@ -548,10 +687,10 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
           occurrence: 1,
           gate,
         });
-        const facadeA = new PostgresCandidateApplyFacade(pausingA, noConflictClassifier());
+        const facadeA = new PostgresCandidateApplyFacade(pausingA, immutableStateResolver());
         const facadeB = new PostgresCandidateApplyFacade(
           createPgSqlClient(poolB),
-          noConflictClassifier(),
+          immutableStateResolver(),
         );
 
         const applyA = facadeA.applyCandidateSet(applyInputFor("set-1", "apply-a"), deps());
@@ -579,6 +718,281 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
         await poolB.end();
         await poolA.end();
       }
+    });
+  });
+
+  test("[CA09] matching immutable pins apply and persist the full original preconditions", async () => {
+    await harness.withDatabase(async ({ client, pool }) => {
+      const preconditions = immutablePreconditions();
+      await seedBoardSnapshot(client);
+      await seedReadySet(client, "set-1", BASE_SNAPSHOT_ID, "agent-1", preconditions);
+      const facade = new PostgresCandidateApplyFacade(
+        client,
+        immutableStateResolver(matchingImmutableStates()),
+      );
+
+      const result = await facade.applyCandidateSet(applyInput(), deps());
+      assert.equal(result.status, "applied");
+      const stored = await pool.query(
+        "SELECT payload FROM board_transaction WHERE transaction_id = $1",
+        ["transaction-1"],
+      );
+      const payload = (stored.rows[0] as { payload: { preconditions: Precondition[] } }).payload;
+      assert.deepEqual(payload.preconditions, [
+        {
+          entityType: "board",
+          entityId: BOARD_ID,
+          expectedRevision: 0,
+        },
+        ...preconditions,
+      ]);
+    });
+  });
+
+  test("[CA10] mismatching immutable pins durably conflict without board writes", async () => {
+    await harness.withDatabase(async ({ client, pool }) => {
+      await seedBoardSnapshot(client);
+      await seedReadySet(
+        client,
+        "set-1",
+        BASE_SNAPSHOT_ID,
+        "agent-1",
+        immutablePreconditions(),
+      );
+      const mismatchingStates = matchingImmutableStates().map((state) =>
+        state.entityType === "artifact"
+          ? { ...state, contentHash: "artifact-hash-current" }
+          : state,
+      );
+      const facade = new PostgresCandidateApplyFacade(
+        client,
+        immutableStateResolver(mismatchingStates),
+      );
+
+      const result = await facade.applyCandidateSet(applyInput(), deps());
+      assert.equal(result.status, "conflict");
+      const counts = await boardCounts(pool);
+      assert.equal(counts.transactions, 0);
+      assert.equal(counts.snapshots, 1);
+      assert.equal(counts.idempotency, 0);
+      assert.equal(counts.outbox, 0);
+      assert.equal(counts.applyIdem, 1);
+      assert.equal(counts.head, 0);
+      assert.equal(counts.setState, "ready");
+
+      const replay = await facade.applyCandidateSet(applyInput(), deps());
+      assert.deepEqual(replay, result);
+      assert.equal((await boardCounts(pool)).applyIdem, 1);
+    });
+  });
+
+  test("[CA11] immutable resolver failure rolls back the whole candidate apply unit", async () => {
+    await harness.withDatabase(async ({ client, pool }) => {
+      await seedBoardSnapshot(client);
+      await seedReadySet(
+        client,
+        "set-1",
+        BASE_SNAPSHOT_ID,
+        "agent-1",
+        immutablePreconditions(),
+      );
+      const baseline = await boardCounts(pool);
+      const injected = new Error("immutable resolver unavailable");
+      const facade = new PostgresCandidateApplyFacade(client, {
+        async resolveCurrentStates() {
+          throw injected;
+        },
+      });
+
+      const error = await rejectionOf(() => facade.applyCandidateSet(applyInput(), deps()));
+      assert.equal(error, injected);
+      assert.deepEqual(await boardCounts(pool), baseline);
+    });
+  });
+
+  test("[CA12] the board-head lock is held until the candidate apply transaction commits", async () => {
+    await harness.withDatabase(async ({ createPool }) => {
+      const seedPool = createPool(2);
+      try {
+        const seedClient = createPgSqlClient(seedPool);
+        await seedBoardSnapshot(seedClient);
+        await seedReadySet(seedClient);
+      } finally {
+        await seedPool.end();
+      }
+
+      const applyPool = createPool(3);
+      const writerPool = createPool(3);
+      const monitorPool = createPool(2);
+      const writer = await writerPool.connect();
+      try {
+        const gate = new Gate();
+        const facade = new PostgresCandidateApplyFacade(createPgSqlClient(applyPool), {
+          async resolveCurrentStates() {
+            await gate.markArrived();
+            return [];
+          },
+        });
+        const applying = facade.applyCandidateSet(applyInput(), deps());
+        await gate.arrived;
+
+        const processResult = await writer.query("SELECT pg_backend_pid()::int AS pid");
+        const processId = (processResult.rows[0] as { pid: number }).pid;
+        const writing = writer.query(
+          "UPDATE board_head SET current_sequence = current_sequence WHERE board_id = $1",
+          [BOARD_ID],
+        );
+        await waitForCondition(
+          () => backendIsWaitingOnLock(monitorPool, processId),
+          async () => "board writer did not wait on the candidate apply board-head lock",
+        );
+
+        gate.release();
+        const result = await applying;
+        assert.equal(result.status, "applied");
+        await writing;
+        const counts = await boardCounts(monitorPool);
+        assert.equal(counts.transactions, 1);
+        assert.equal(counts.applyIdem, 1);
+        assert.equal(counts.setState, "applied");
+      } finally {
+        writer.release();
+        await monitorPool.end();
+        await writerPool.end();
+        await applyPool.end();
+      }
+    });
+  });
+
+  test("[CA13] latest-snapshot element revision drift is classified and durably replayed", async () => {
+    await harness.withDatabase(async ({ client, pool }) => {
+      const elementPrecondition: Precondition = {
+        entityType: "element",
+        entityId: "shape-1",
+        expectedRevision: 3,
+      };
+      await seedBoardSnapshot(
+        client,
+        BOARD_ID,
+        BASE_SNAPSHOT_ID,
+        boardDocumentWithElement(3),
+      );
+      await seedReadySet(
+        client,
+        "set-1",
+        BASE_SNAPSHOT_ID,
+        "agent-1",
+        [elementPrecondition],
+        "shape-1",
+      );
+      await replaceLatestSnapshotDocument(client, boardDocumentWithElement(4));
+      let resolverCalls = 0;
+      let resolvedDocument: BoardDocument | undefined;
+      const facade = new PostgresCandidateApplyFacade(client, {
+        async resolveCurrentStates(input) {
+          resolverCalls += 1;
+          resolvedDocument = structuredClone(input.document);
+          return [];
+        },
+      });
+
+      const result = await facade.applyCandidateSet(applyInput(), deps());
+      assert.deepEqual(result, {
+        status: "conflict",
+        report: {
+          conflicts: [
+            {
+              kind: "element_revision_drift",
+              operationId: "operation-set-1",
+              elementId: "shape-1",
+              detail: { expectedRevision: 3, actualRevision: 4 },
+            },
+          ],
+        },
+      });
+      assert.equal(resolverCalls, 1);
+      assert.equal(resolvedDocument?.elements["shape-1"]?.elementRevision, 4);
+      const counts = await boardCounts(pool);
+      assert.deepEqual(counts, {
+        snapshots: 1,
+        transactions: 0,
+        idempotency: 0,
+        outbox: 0,
+        applyIdem: 1,
+        head: 0,
+        setState: "ready",
+      });
+
+      const replay = await facade.applyCandidateSet(applyInput(), deps());
+      assert.deepEqual(replay, result);
+      assert.equal(resolverCalls, 1);
+      assert.deepEqual(await boardCounts(pool), counts);
+    });
+  });
+
+  test("[CA14] a target deleted from the latest snapshot is classified and durably replayed", async () => {
+    await harness.withDatabase(async ({ client, pool }) => {
+      const elementPrecondition: Precondition = {
+        entityType: "element",
+        entityId: "shape-1",
+        expectedRevision: 3,
+      };
+      await seedBoardSnapshot(
+        client,
+        BOARD_ID,
+        BASE_SNAPSHOT_ID,
+        boardDocumentWithElement(3),
+      );
+      await seedReadySet(
+        client,
+        "set-1",
+        BASE_SNAPSHOT_ID,
+        "agent-1",
+        [elementPrecondition],
+        "shape-1",
+      );
+      await replaceLatestSnapshotDocument(client, boardDocument(0, BOARD_ID));
+      let resolverCalls = 0;
+      let resolvedDocument: BoardDocument | undefined;
+      const facade = new PostgresCandidateApplyFacade(client, {
+        async resolveCurrentStates(input) {
+          resolverCalls += 1;
+          resolvedDocument = structuredClone(input.document);
+          return [];
+        },
+      });
+
+      const result = await facade.applyCandidateSet(applyInput(), deps());
+      assert.deepEqual(result, {
+        status: "conflict",
+        report: {
+          conflicts: [
+            {
+              kind: "target_deleted",
+              operationId: "operation-set-1",
+              elementId: "shape-1",
+              detail: { expectedRevision: 3, actualRevision: null },
+            },
+          ],
+        },
+      });
+      assert.equal(resolverCalls, 1);
+      assert.equal(resolvedDocument?.elements["shape-1"], undefined);
+      const counts = await boardCounts(pool);
+      assert.deepEqual(counts, {
+        snapshots: 1,
+        transactions: 0,
+        idempotency: 0,
+        outbox: 0,
+        applyIdem: 1,
+        head: 0,
+        setState: "ready",
+      });
+
+      const replay = await facade.applyCandidateSet(applyInput(), deps());
+      assert.deepEqual(replay, result);
+      assert.equal(resolverCalls, 1);
+      assert.deepEqual(await boardCounts(pool), counts);
     });
   });
 }

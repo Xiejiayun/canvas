@@ -5,6 +5,7 @@ import type {
   BoardDocument,
   CreateElementOperation,
   NewElementInput,
+  Precondition,
 } from "@societas/board-schema";
 import { ROOT_PARENT } from "@societas/board-schema";
 import {
@@ -343,4 +344,84 @@ test("stale precondition conflict is saved and replayed without canonical writes
       undefined,
     true,
   );
+});
+
+test("trusted immutable reference states are validated and preserved on the transaction", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+  const preconditions: Precondition[] = [
+    {
+      entityType: "context",
+      entityId: "context-ref",
+      expectedRevisionId: "context-1",
+    },
+    {
+      entityType: "designSystem",
+      entityId: "design-ref",
+      expectedRevisionId: "design-1",
+    },
+    {
+      entityType: "artifact",
+      entityId: "artifact-1",
+      expectedRevisionId: "artifact-revision-1",
+      expectedContentHash: "artifact-hash-1",
+    },
+  ];
+
+  const result = await service.applyCommand(
+    { ...command(), preconditions },
+    {
+      ...context(),
+      currentPreconditionStates: [
+        {
+          entityType: "context",
+          entityId: "context-ref",
+          revisionId: "context-1",
+        },
+        {
+          entityType: "designSystem",
+          entityId: "design-ref",
+          revisionId: "design-1",
+        },
+        {
+          entityType: "artifact",
+          entityId: "artifact-1",
+          revisionId: "artifact-revision-1",
+          contentHash: "artifact-hash-1",
+        },
+      ],
+    },
+  );
+
+  assert.equal(result.status, "accepted");
+  if (result.status !== "accepted") return;
+  assert.deepEqual(result.transaction.preconditions, preconditions);
+});
+
+test("missing trusted immutable reference state fails closed without canonical writes", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+  const externalCommand: BoardCommand = {
+    ...command(),
+    preconditions: [
+      {
+        entityType: "artifact",
+        entityId: "artifact-1",
+        expectedContentHash: "artifact-hash-1",
+      },
+    ],
+  };
+
+  const first = await service.applyCommand(externalCommand, context());
+  const replay = await service.applyCommand(externalCommand, context("2"));
+
+  assert.deepEqual(replay, first);
+  assert.equal(first.status, "conflict");
+  if (first.status !== "conflict") return;
+  assert.equal(first.rejection.code, "precondition_failed");
+  assert.equal((await port.listBoardTransactions("board-1")).length, 0);
+  assert.equal((await port.listOutboxEventsAfter()).length, 0);
+  assert.equal((await port.getLatestBoardSnapshot("board-1"))?.boardSequence, 0);
 });

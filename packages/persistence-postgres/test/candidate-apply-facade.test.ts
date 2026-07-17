@@ -5,15 +5,14 @@ import type { CandidateRevisionDraft } from "@societas/candidate-store";
 import type {
   ApplyResult,
   CandidateApplyAtomicDeps,
-  ConflictClassifier,
 } from "@societas/candidate-apply";
 import { CandidateApplyRejected } from "@societas/candidate-apply";
-import type { ConflictReport } from "@societas/candidate-conflict";
 
 import {
   PostgresCandidateApplyFacade,
   PostgresCandidateStore,
   PostgresCodecError,
+  type CandidateApplyImmutableStateResolver,
   type SqlClient,
   type SqlExecutor,
   type SqlResult,
@@ -385,7 +384,25 @@ function createFakeClient(db: FakeDb, options: ClientOptions = {}): SqlClient {
 function revisionDraft(id = "revision-1"): CandidateRevisionDraft {
   return {
     id,
-    proposedOperations: [],
+    proposedOperations: [
+      {
+        operationId: `operation-${id}`,
+        schemaVersion: 1,
+        type: "createElement",
+        element: {
+          id: `shape-${id}`,
+          type: "shape",
+          schemaVersion: 1,
+          transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+          opacity: 1,
+          visible: true,
+          locked: false,
+          shape: "rectangle",
+          width: 100,
+          height: 80,
+        },
+      },
+    ],
     proposedArtifactRevisions: [],
     preconditions: [],
     previewRefs: [],
@@ -439,6 +456,18 @@ function seedBoardSnapshot(db: FakeDb): void {
   db.head.set(BOARD_ID, 0);
 }
 
+function advanceBoardSnapshot(db: FakeDb): void {
+  db.snapshots.push({
+    snapshot_id: "snapshot-board-1-1-current",
+    board_id: BOARD_ID,
+    board_sequence: 1,
+    document: jsonb(board(1)),
+    content_hash: "hash-board-1-1-current",
+    created_at: ACCEPTED_AT,
+  });
+  db.head.set(BOARD_ID, 1);
+}
+
 function deps(actorId = "agent-1"): CandidateApplyAtomicDeps {
   return {
     boardId: BOARD_ID,
@@ -465,16 +494,12 @@ function applyInput(
   return { candidateSetId, actorId, idempotencyKey, requestHash, expectedBaseBoardSequence: 0 };
 }
 
-function noConflictClassifier(): ConflictClassifier {
-  return { classify: () => null };
-}
-
-function conflictReport(): ConflictReport {
-  return { conflicts: [{ kind: "base_sequence_drift", operationId: "op-1", detail: {} }] };
-}
-
-function conflictClassifier(): ConflictClassifier {
-  return { classify: () => conflictReport() };
+function immutableStateResolver(): CandidateApplyImmutableStateResolver {
+  return {
+    async resolveCurrentStates() {
+      return [];
+    },
+  };
 }
 
 async function rejectionOf(action: () => Promise<unknown>): Promise<unknown> {
@@ -494,7 +519,7 @@ test("happy path applies the board command, transitions the set, and durably rec
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
 
   const result = await facade.applyCandidateSet(applyInput(), deps());
 
@@ -513,7 +538,7 @@ test("all collaborators run inside a single outer transaction", async () => {
   const txDepth = { begins: 0 };
   const facade = new PostgresCandidateApplyFacade(
     createFakeClient(db, { txDepth }),
-    noConflictClassifier(),
+    immutableStateResolver(),
   );
 
   await facade.applyCandidateSet(applyInput(), deps());
@@ -525,7 +550,7 @@ test("exact replay returns the durable applied result without a second board wri
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
 
   const first = await facade.applyCandidateSet(applyInput(), deps());
   const replay = await facade.applyCandidateSet(applyInput(), deps());
@@ -539,7 +564,7 @@ test("reusing an idempotency key with a different request hash is rejected", asy
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
 
   await facade.applyCandidateSet(applyInput(), deps());
   const error = await rejectionOf(() =>
@@ -554,7 +579,8 @@ test("a preflight conflict durably records the conflict result and writes no boa
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), conflictClassifier());
+  advanceBoardSnapshot(db);
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
 
   const result = await facade.applyCandidateSet(applyInput(), deps());
 
@@ -573,7 +599,7 @@ test("a distinct key against an already-applied set is rejected as not-ready wit
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
 
   await facade.applyCandidateSet(applyInput(), deps());
   assert.equal(db.transactions.length, 1);
@@ -590,7 +616,7 @@ test("a non-creator is rejected before any apply-idempotency lookup or board wri
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db, "agent-1");
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
 
   const error = await rejectionOf(() =>
     facade.applyCandidateSet(applyInput("agent-2", "set-1", "apply-x", "hash-x"), deps("agent-2")),
@@ -604,7 +630,7 @@ test("the durable apply codec round-trips an applied result and rejects a corrup
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
   await facade.applyCandidateSet(applyInput(), deps());
 
   const row = db.applyIdem[0];
@@ -622,7 +648,7 @@ test("input taxonomy rejects a non-object with invalid_input before opening a tr
   const txDepth = { begins: 0 };
   const facade = new PostgresCandidateApplyFacade(
     createFakeClient(db, { txDepth }),
-    noConflictClassifier(),
+    immutableStateResolver(),
   );
 
   const error = await rejectionOf(() => facade.applyCandidateSet(null, deps()));
@@ -637,7 +663,7 @@ test("input taxonomy rejects an unknown field with forbidden_field before openin
   const txDepth = { begins: 0 };
   const facade = new PostgresCandidateApplyFacade(
     createFakeClient(db, { txDepth }),
-    noConflictClassifier(),
+    immutableStateResolver(),
   );
 
   const error = await rejectionOf(() =>
@@ -651,7 +677,7 @@ test("a replay whose apply context is not the applying agent is rejected with in
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
   await facade.applyCandidateSet(applyInput(), deps());
   assert.equal(db.applyIdem.length, 1);
 
@@ -680,7 +706,7 @@ test("a candidate whose base snapshot belongs to another board is rejected with 
   const foreignSet = db.sets.find((r) => r.candidate_set_id === "set-1");
   assert.ok(foreignSet);
   foreignSet.base_snapshot_id = "snapshot-board-2-0";
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
 
   const error = await rejectionOf(() => facade.applyCandidateSet(applyInput(), deps()));
   assert.equal(rejectionCode(error), "candidate_base_mismatch");
@@ -692,7 +718,7 @@ test("the durable apply record stamps created_at from the board accepted timesta
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
 
   await facade.applyCandidateSet(applyInput(), deps());
 
@@ -703,7 +729,7 @@ test("the apply codec rejects a stored result carrying an unexpected key", async
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), noConflictClassifier());
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
   const applied = await facade.applyCandidateSet(applyInput(), deps());
   assert.equal(applied.status, "applied");
 
@@ -719,7 +745,8 @@ test("the apply codec rejects a stored conflict report carrying an unknown confl
   const db = new FakeDb();
   seedBoardSnapshot(db);
   await seedReadySet(db);
-  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), conflictClassifier());
+  advanceBoardSnapshot(db);
+  const facade = new PostgresCandidateApplyFacade(createFakeClient(db), immutableStateResolver());
   const conflict = await facade.applyCandidateSet(applyInput(), deps());
   assert.equal(conflict.status, "conflict");
 

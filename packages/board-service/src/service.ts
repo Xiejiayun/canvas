@@ -29,6 +29,10 @@ import {
   boardCommandRequestHash,
   hashCanonicalJson,
 } from "./request-hash.js";
+import {
+  evaluateTrustedPreconditionStates,
+  type TrustedPreconditionState,
+} from "./precondition-states.js";
 
 export interface BootstrapBoardInput {
   initialSnapshot: BoardSnapshotRecord;
@@ -51,6 +55,7 @@ export interface ApplyCommandContext {
   correlationId: ID;
   causationId?: ID;
   source?: TransactionSource;
+  currentPreconditionStates?: readonly TrustedPreconditionState[];
 }
 
 export type BoardCommandConflict = Rejection | BoardServiceRejection;
@@ -183,7 +188,18 @@ export class BoardService {
 
     let nextDocument;
     try {
-      evaluateBoardPreconditions(current.document, command.preconditions);
+      evaluateBoardPreconditions(
+        current.document,
+        command.preconditions.filter(
+          (precondition) =>
+            precondition.entityType === "board" ||
+            precondition.entityType === "element",
+        ),
+      );
+      evaluateTrustedPreconditionStates(
+        command.preconditions,
+        context.currentPreconditionStates ?? [],
+      );
       nextDocument = reduce(current.document, command.operations, {
         actorId: context.actor.actorId,
         acceptedBoardSequence: current.boardSequence + 1,

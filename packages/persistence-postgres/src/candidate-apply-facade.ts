@@ -5,7 +5,6 @@ import type {
   CandidateApplyIdempotencyKey,
   CandidateApplyIdempotencyRecord,
   CandidateApplyIdempotencyStore,
-  ConflictClassifier,
 } from "@societas/candidate-apply";
 import {
   applyCandidateSet,
@@ -20,6 +19,10 @@ import {
   candidateApplyToRow,
   rowToCandidateApply,
 } from "./candidate-apply-codec.js";
+import {
+  type CandidateApplyImmutableStateResolver,
+  PostgresCandidateApplyCurrentState,
+} from "./candidate-apply-current-state.js";
 import { reserveCandidateForApply } from "./candidate-operations.js";
 import { bindSqlClientToTransaction } from "./sql-client.js";
 import type { SqlClient, SqlExecutor } from "./sql-client.js";
@@ -69,11 +72,14 @@ class TransactionBoundApplyIdempotencyStore implements CandidateApplyIdempotency
 
 export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
   readonly #client: SqlClient;
-  readonly #conflictClassifier: ConflictClassifier;
+  readonly #immutableStateResolver: CandidateApplyImmutableStateResolver;
 
-  constructor(client: SqlClient, conflictClassifier: ConflictClassifier) {
+  constructor(
+    client: SqlClient,
+    immutableStateResolver: CandidateApplyImmutableStateResolver,
+  ) {
     this.#client = client;
-    this.#conflictClassifier = conflictClassifier;
+    this.#immutableStateResolver = immutableStateResolver;
   }
 
   async applyCandidateSet(
@@ -87,6 +93,11 @@ export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
       const adapter = new PostgresPersistenceAdapter(bound);
       const candidateStore = new PostgresCandidateStore(bound);
       const boardApply = new BoardService(adapter);
+      const currentState = new PostgresCandidateApplyCurrentState(
+        tx,
+        adapter,
+        this.#immutableStateResolver,
+      );
       const idempotencyStore = new TransactionBoundApplyIdempotencyStore(
         tx,
         deps.boardContext.acceptedAt,
@@ -111,7 +122,7 @@ export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
       return applyCandidateSet(parsed, {
         candidateStore,
         boardApply,
-        conflictClassifier: this.#conflictClassifier,
+        currentState,
         idempotencyStore,
         boardId: deps.boardId,
         commandId: deps.commandId,

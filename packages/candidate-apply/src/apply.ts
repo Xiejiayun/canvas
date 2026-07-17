@@ -6,7 +6,11 @@ import type {
   BoardCommand,
   Precondition,
 } from "@societas/board-schema";
-import type { ConflictReport } from "@societas/candidate-conflict";
+import {
+  classifyConflicts,
+  type ConflictReport,
+  type CurrentPreconditionState,
+} from "@societas/candidate-conflict";
 import { reject } from "./errors.js";
 import type {
   ApplyCandidateSetContext,
@@ -76,6 +80,43 @@ async function saveResult(
 
 function conflictResult(report: ConflictReport): ApplyResult {
   return { status: "conflict", report: clone(report) };
+}
+
+function proposedOperations(revisions: CandidateRevision[]) {
+  return revisions.flatMap((revision) =>
+    revision.proposedOperations.map((operation) => ({
+      operation: clone(operation),
+      preconditions: clone(revision.preconditions),
+    })),
+  );
+}
+
+async function classifyCurrentState(
+  candidateSet: CandidateSet,
+  revisions: CandidateRevision[],
+  context: ApplyCandidateSetContext,
+): Promise<{
+  report: ConflictReport;
+  currentPreconditionStates: CurrentPreconditionState[];
+}> {
+  const current = await context.currentState.loadCurrentState({
+    boardId: context.boardId,
+    candidateSet: clone(candidateSet),
+    revisions: clone(revisions),
+  });
+  return {
+    report: classifyConflicts(
+      {
+        baseSnapshotId: candidateSet.baseSnapshotId,
+        baseBoardSequence: candidateSet.baseBoardSequence,
+        currentBoardSequence: current.currentBoardSequence,
+        proposedOperations: proposedOperations(revisions),
+        currentPreconditionStates: clone(current.currentPreconditionStates),
+      },
+      current.board,
+    ),
+    currentPreconditionStates: clone(current.currentPreconditionStates),
+  };
 }
 
 async function requireReadyCandidate(
@@ -148,24 +189,23 @@ export async function applyCandidateSet(
   const revisions = sortedRevisions(
     await context.candidateStore.listCandidateRevisions(candidateSet.id, input.actorId),
   );
-  const classifierInput = {
-    candidateSet: clone(candidateSet),
-    revisions: clone(revisions),
-    expectedBaseBoardSequence: input.expectedBaseBoardSequence,
-  };
-  const preflight = context.conflictClassifier.classify(classifierInput);
-  if (preflight !== null && preflight.conflicts.length > 0) {
-    return saveResult(input, context, conflictResult(preflight));
+  const preflight = await classifyCurrentState(candidateSet, revisions, context);
+  if (preflight.report.conflicts.length > 0) {
+    return saveResult(input, context, conflictResult(preflight.report));
   }
 
   const boardResult = await context.boardApply.applyCommand(
     commandFor(input, context, revisions),
-    { ...context.boardContext, source: "agent-apply" },
+    {
+      ...context.boardContext,
+      source: "agent-apply",
+      currentPreconditionStates: preflight.currentPreconditionStates,
+    },
   );
   if (boardResult.status === "conflict") {
-    const classified = context.conflictClassifier.classify(classifierInput);
-    if (classified !== null && classified.conflicts.length > 0) {
-      return saveResult(input, context, conflictResult(classified));
+    const classified = await classifyCurrentState(candidateSet, revisions, context);
+    if (classified.report.conflicts.length > 0) {
+      return saveResult(input, context, conflictResult(classified.report));
     }
     reject("unclassified_board_conflict", "board apply returned a conflict without a classifier report", {
       rejection: boardResult.rejection,

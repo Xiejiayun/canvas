@@ -8,6 +8,7 @@ import { InMemoryCandidateStore } from "@societas/candidate-store";
 import type {
   BoardCommand,
   BoardTransaction,
+  Precondition,
 } from "@societas/board-schema";
 import type {
   ApplyCommandContext,
@@ -19,20 +20,20 @@ import {
   InMemoryCandidateApplyIdempotencyStore,
   type ApplyCandidateSetContext,
   type BoardApplyPort,
-  type ConflictClassifier,
+  type CandidateApplyCurrentStateInput,
+  type CandidateApplyCurrentStatePort,
 } from "../src/index.js";
-import type { ConflictReport } from "@societas/candidate-conflict";
 
 const APPLIED_AT = "2026-07-16T14:30:00.000Z";
 
-function revision(id: string): CandidateRevisionDraft {
+function revision(id: string, preconditions: Precondition[]): CandidateRevisionDraft {
   return {
     id,
     proposedOperations: [
       { operationId: `operation-${id}`, schemaVersion: 1, type: "createElement" } as never,
     ],
     proposedArtifactRevisions: [],
-    preconditions: [],
+    preconditions,
     previewRefs: [],
     validation: { status: "valid", messages: [] },
     provenance: {
@@ -58,13 +59,29 @@ async function readyStore(): Promise<InMemoryCandidateStore> {
     idempotencyKey: "create-set-1",
     requestHash: "hash-create-set-1",
   });
-  for (const id of ["revision-1", "revision-2"]) {
+  const revisions = [
+    revision("revision-1", [
+      {
+        entityType: "context",
+        entityId: "context-1",
+        expectedRevisionId: "context-revision-1",
+      },
+    ]),
+    revision("revision-2", [
+      {
+        entityType: "artifact",
+        entityId: "artifact-1",
+        expectedContentHash: "artifact-hash-1",
+      },
+    ]),
+  ];
+  for (const candidateRevision of revisions) {
     await store.appendCandidateRevision({
       candidateSetId: "set-1",
       actorId: "actor-1",
-      idempotencyKey: `append-${id}`,
-      requestHash: `hash-append-${id}`,
-      revision: revision(id),
+      idempotencyKey: `append-${candidateRevision.id}`,
+      requestHash: `hash-append-${candidateRevision.id}`,
+      revision: candidateRevision,
     });
   }
   await store.transitionCandidateSet({
@@ -111,13 +128,37 @@ class FakeBoardApply implements BoardApplyPort {
   }
 }
 
-class FakeClassifier implements ConflictClassifier {
-  calls = 0;
-  report: ConflictReport | null = null;
+class FakeCurrentState implements CandidateApplyCurrentStatePort {
+  readonly calls: CandidateApplyCurrentStateInput[] = [];
+  boardSequences = [7];
+  currentPreconditionStates: Array<{
+    entityType: "artifact" | "context" | "designSystem";
+    entityId: string;
+    revisionId?: string;
+    contentHash?: string;
+  }> = [
+    {
+      entityType: "context",
+      entityId: "context-1",
+      revisionId: "context-revision-1",
+    },
+    {
+      entityType: "artifact",
+      entityId: "artifact-1",
+      contentHash: "artifact-hash-1",
+    },
+  ];
 
-  classify(): ConflictReport | null {
-    this.calls += 1;
-    return this.report === null ? null : structuredClone(this.report);
+  async loadCurrentState(input: CandidateApplyCurrentStateInput) {
+    this.calls.push(structuredClone(input));
+    const currentBoardSequence =
+      this.boardSequences[Math.min(this.calls.length - 1, this.boardSequences.length - 1)] ??
+      7;
+    return {
+      currentBoardSequence,
+      board: { elementRevision: () => undefined },
+      currentPreconditionStates: structuredClone(this.currentPreconditionStates),
+    };
   }
 }
 
@@ -167,16 +208,16 @@ class DelayedCandidateStore implements CandidateStore {
 async function context(
   candidateStore: CandidateStore | undefined = undefined,
   boardApply = new FakeBoardApply(),
-  conflictClassifier = new FakeClassifier(),
+  currentState = new FakeCurrentState(),
 ): Promise<ApplyCandidateSetContext & {
   boardApply: FakeBoardApply;
-  conflictClassifier: FakeClassifier;
+  currentState: FakeCurrentState;
 }> {
   candidateStore ??= await readyStore();
   return {
     candidateStore,
     boardApply,
-    conflictClassifier,
+    currentState,
     idempotencyStore: new InMemoryCandidateApplyIdempotencyStore(),
     boardId: "board-1",
     commandId: "command-apply-set-1",
@@ -232,6 +273,32 @@ test("ready candidate revisions flatten into one atomic board command and transi
     entityId: "board-1",
     expectedRevision: 7,
   });
+  assert.deepEqual(ctx.currentState.calls, [
+    {
+      boardId: "board-1",
+      candidateSet: {
+        ...(await ctx.candidateStore.getCandidateSet("set-1", "actor-1")),
+        state: "ready",
+      },
+      revisions: await ctx.candidateStore.listCandidateRevisions("set-1", "actor-1"),
+    },
+  ]);
+  assert.deepEqual(ctx.boardApply.calls[0]?.command.preconditions.slice(1), [
+    {
+      entityType: "context",
+      entityId: "context-1",
+      expectedRevisionId: "context-revision-1",
+    },
+    {
+      entityType: "artifact",
+      entityId: "artifact-1",
+      expectedContentHash: "artifact-hash-1",
+    },
+  ]);
+  assert.deepEqual(
+    ctx.boardApply.calls[0]?.context.currentPreconditionStates,
+    ctx.currentState.currentPreconditionStates,
+  );
   assert.equal(
     (await ctx.candidateStore.getCandidateSet("set-1", "actor-1"))?.state,
     "applied",
@@ -267,21 +334,19 @@ test("non-ready candidate rejects before classifier or board apply", async () =>
   });
   const ctx = await context(store);
   assert.equal(await rejectionCode(() => applyCandidateSet(input(), ctx)), "candidate_set_not_ready");
-  assert.equal(ctx.conflictClassifier.calls, 0);
+  assert.equal(ctx.currentState.calls.length, 0);
   assert.equal(ctx.boardApply.calls.length, 0);
 });
 
 test("classifier conflict is returned idempotently without board apply or transition", async () => {
   const ctx = await context();
-  ctx.conflictClassifier.report = {
-    conflicts: [{ kind: "base_sequence_drift", operationId: "operation-revision-1", detail: {} }],
-  };
+  ctx.currentState.boardSequences = [8];
   const first = await applyCandidateSet(input(), ctx);
-  ctx.conflictClassifier.report = null;
+  ctx.currentState.boardSequences = [7];
   const replay = await applyCandidateSet(input(), ctx);
   assert.deepEqual(replay, first);
   assert.equal(first.status, "conflict");
-  assert.equal(ctx.conflictClassifier.calls, 1);
+  assert.equal(ctx.currentState.calls.length, 1);
   assert.equal(ctx.boardApply.calls.length, 0);
   assert.equal(
     (await ctx.candidateStore.getCandidateSet("set-1", "actor-1"))?.state,
@@ -295,7 +360,7 @@ test("successful apply replays after the set becomes terminal without a second b
   const replay = await applyCandidateSet(input(), ctx);
   assert.deepEqual(replay, first);
   assert.equal(ctx.boardApply.calls.length, 1);
-  assert.equal(ctx.conflictClassifier.calls, 1);
+  assert.equal(ctx.currentState.calls.length, 1);
 });
 
 test("same idempotency key with a different request hash rejects", async () => {
@@ -313,15 +378,11 @@ test("same idempotency key with a different request hash rejects", async () => {
 test("board conflict is reclassified and never transitions the candidate", async () => {
   const ctx = await context();
   ctx.boardApply.result = "conflict";
-  ctx.conflictClassifier.classify = function classify() {
-    this.calls += 1;
-    return this.calls === 1
-      ? null
-      : { conflicts: [{ kind: "element_revision_drift", operationId: "operation-revision-1", detail: {} }] };
-  };
+  ctx.currentState.boardSequences = [7, 8];
   const result = await applyCandidateSet(input(), ctx);
   assert.equal(result.status, "conflict");
   assert.equal(ctx.boardApply.calls.length, 1);
+  assert.equal(ctx.currentState.calls.length, 2);
   assert.equal(
     (await ctx.candidateStore.getCandidateSet("set-1", "actor-1"))?.state,
     "ready",

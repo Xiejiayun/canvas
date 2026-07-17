@@ -11,7 +11,11 @@ import type {
   ApplyCommandContext,
   ApplyCommandResult,
 } from "@societas/board-service";
-import type { ConflictReport } from "@societas/candidate-conflict";
+import type {
+  BoardStateView,
+  ConflictReport,
+  CurrentPreconditionState,
+} from "@societas/candidate-conflict";
 import type { CandidateStore } from "@societas/candidate-store";
 
 export interface ApplyCandidateSetInput {
@@ -22,14 +26,22 @@ export interface ApplyCandidateSetInput {
   expectedBaseBoardSequence: number;
 }
 
-export interface ConflictClassifierInput {
+export interface CandidateApplyCurrentStateInput {
+  boardId: ID;
   candidateSet: CandidateSet;
   revisions: CandidateRevision[];
-  expectedBaseBoardSequence: number;
 }
 
-export interface ConflictClassifier {
-  classify(input: ConflictClassifierInput): ConflictReport | null;
+export interface CandidateApplyCurrentState {
+  currentBoardSequence: number;
+  board: BoardStateView;
+  currentPreconditionStates: CurrentPreconditionState[];
+}
+
+export interface CandidateApplyCurrentStatePort {
+  loadCurrentState(
+    input: CandidateApplyCurrentStateInput,
+  ): Promise<CandidateApplyCurrentState>;
 }
 
 export interface BoardApplyPort {
@@ -85,6 +97,6 @@ export interface CandidateApplyAtomicPort {
 export interface ApplyCandidateSetContext extends CandidateApplyAtomicDeps {
   candidateStore: CandidateStore;
   boardApply: BoardApplyPort;
-  conflictClassifier: ConflictClassifier;
+  currentState: CandidateApplyCurrentStatePort;
   idempotencyStore: CandidateApplyIdempotencyStore;
 }
