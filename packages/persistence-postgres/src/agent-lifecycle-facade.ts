@@ -5,10 +5,22 @@ import {
 } from "@societas/agent-contracts";
 import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
 import { reject, toQueued } from "@societas/agent-lifecycle";
-import type { DurableAgentAttempt, DurableAgentTask, DurableTaskAttempt } from "@societas/agent-lifecycle";
+import type {
+  AgentLifecyclePort,
+  ClaimInput,
+  ClaimOutcome,
+  CompleteInput,
+  DurableAgentAttempt,
+  DurableAgentTask,
+  DurableTaskAttempt,
+  FailInput,
+} from "@societas/agent-lifecycle";
 import type { IdempotencyScope, OutboxEventDraft } from "@societas/persistence-ports";
 
-import { assertLifecycleCoherent } from "./agent-lifecycle-codec.js";
+import {
+  assertLifecycleCoherent,
+  decodeGeneratedCandidates,
+} from "./agent-lifecycle-codec.js";
 import * as lifecycleOps from "./agent-lifecycle-operations.js";
 import { canonicalizeOutboxDraftInput } from "./codec.js";
 import type { SqlClient } from "./sql-client.js";
@@ -82,7 +94,7 @@ function validateCreateInput(input: CreateQueuedAgentTaskInput): CreateQueuedAge
   };
 }
 
-export class PostgresAgentLifecycleFacade {
+export class PostgresAgentLifecycleFacade implements AgentLifecyclePort {
   readonly #client: SqlClient;
 
   constructor(client: SqlClient) {
@@ -113,6 +125,27 @@ export class PostgresAgentLifecycleFacade {
       requestHash: input.requestHash,
       outboxEvent: input.outboxEvent,
     }));
+  }
+
+  async claimOrReclaim(input: ClaimInput): Promise<ClaimOutcome> {
+    return this.#client.transaction((tx) => lifecycleOps.claimOrReclaim(tx, structuredClone(input)));
+  }
+
+  async completeAttempt(
+    attemptId: string,
+    input: CompleteInput,
+    generated: unknown,
+  ): Promise<DurableTaskAttempt> {
+    const decoded = decodeGeneratedCandidates(generated, undefined, attemptId);
+    return this.#client.transaction((tx) =>
+      lifecycleOps.completeAttempt(tx, attemptId, structuredClone(input), decoded),
+    );
+  }
+
+  async failAttempt(attemptId: string, input: FailInput): Promise<DurableTaskAttempt> {
+    return this.#client.transaction((tx) =>
+      lifecycleOps.failAttempt(tx, attemptId, structuredClone(input)),
+    );
   }
 
   async getTask(taskId: string): Promise<DurableAgentTask | undefined> {

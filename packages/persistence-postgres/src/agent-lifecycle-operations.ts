@@ -1,23 +1,36 @@
 import { createHash } from "node:crypto";
 
-import { reject } from "@societas/agent-lifecycle";
+import {
+  claim,
+  complete as completeLifecycle,
+  fail as failLifecycle,
+  reject,
+} from "@societas/agent-lifecycle";
 import type {
+  ClaimInput,
+  ClaimOutcome,
+  CompleteInput,
   DurableAgentAttempt,
   DurableAgentTask,
   DurableTaskAttempt,
+  FailInput,
 } from "@societas/agent-lifecycle";
 import type { IdempotencyRecord, IdempotencyScope, OutboxEventDraft } from "@societas/persistence-ports";
+import type { CandidateRevisionDraft } from "@societas/candidate-store";
 
 import {
   agentAttemptToRow,
   agentTaskToRow,
   assertLifecycleCoherent,
+  decodeGeneratedCandidates,
   decodeDurableTaskAttempt,
+  type GeneratedCandidatePayload,
   rowToAgentAttempt,
   rowToAgentTask,
 } from "./agent-lifecycle-codec.js";
 import { getIdempotencyRecord, insertIdempotencyRecord } from "./idempotency-operations.js";
 import { appendOutboxEvent, getOutboxEvent } from "./outbox-operations.js";
+import * as candidateOps from "./candidate-operations.js";
 import type { SqlExecutor } from "./sql-client.js";
 
 const TASK_COLUMNS =
@@ -97,6 +110,61 @@ export async function insertAgentAttempt(
       row.payload,
     ],
   );
+}
+
+export async function updateAgentTask(
+  tx: SqlExecutor,
+  tenantId: string,
+  task: DurableAgentTask,
+): Promise<void> {
+  const row = agentTaskToRow(tenantId, task);
+  const result = await tx.query(
+    `UPDATE agent_task SET
+       status = $2, version = $3, current_attempt_number = $4,
+       queued_at = $5, updated_at = $6, payload = $7
+     WHERE task_id = $1`,
+    [
+      row.task_id,
+      row.status,
+      row.version,
+      row.current_attempt_number,
+      row.queued_at,
+      row.updated_at,
+      row.payload,
+    ],
+  );
+  if (result.rowCount !== 1) reject("not_found", "agent task disappeared during update");
+}
+
+export async function updateAgentAttempt(
+  tx: SqlExecutor,
+  attempt: DurableAgentAttempt,
+): Promise<void> {
+  const row = agentAttemptToRow(attempt);
+  const result = await tx.query(
+    `UPDATE agent_attempt SET
+       status = $2, lease_version = $3, queued_at = $4,
+       lease_token = $5, lease_owner = $6, lease_expires_at = $7, heartbeat_at = $8,
+       completing_fence_token = $9, completing_fence_version = $10,
+       final_request_hash = $11, terminal_outcome = $12, payload = $13
+     WHERE attempt_id = $1`,
+    [
+      row.attempt_id,
+      row.status,
+      row.lease_version,
+      row.queued_at,
+      row.lease_token ?? null,
+      row.lease_owner ?? null,
+      row.lease_expires_at ?? null,
+      row.heartbeat_at ?? null,
+      row.completing_fence_token ?? null,
+      row.completing_fence_version ?? null,
+      row.final_request_hash ?? null,
+      row.terminal_outcome ?? null,
+      row.payload,
+    ],
+  );
+  if (result.rowCount !== 1) reject("not_found", "agent attempt disappeared during update");
 }
 
 export async function getAgentTask(
@@ -181,4 +249,229 @@ export async function createQueuedTask(
   }
   await appendOutboxEvent(tx, input.outboxEvent);
   return structuredClone(input.taskAttempt);
+}
+
+async function lockTaskAttemptByAttemptId(
+  tx: SqlExecutor,
+  attemptId: string,
+): Promise<{ tenantId: string; taskAttempt: DurableTaskAttempt }> {
+  const locked = await tx.query(
+    `SELECT task.task_id
+     FROM agent_task task
+     JOIN agent_attempt attempt
+       ON attempt.task_id = task.task_id
+      AND attempt.attempt_number = task.current_attempt_number
+     WHERE attempt.attempt_id = $1
+     FOR UPDATE OF task, attempt`,
+    [attemptId],
+  );
+  const taskId = locked.rows[0]?.["task_id"];
+  if (typeof taskId !== "string") reject("not_found", "agent attempt was not found", { attemptId });
+  const taskRecord = await getAgentTask(tx, taskId);
+  const attempt = await getAgentAttempt(tx, attemptId);
+  if (taskRecord === undefined || attempt === undefined) reject("corrupt_record", "locked lifecycle rows disappeared");
+  const taskAttempt = { task: taskRecord.durable, attempt };
+  assertLifecycleCoherent(taskAttempt);
+  return { tenantId: taskRecord.tenantId, taskAttempt };
+}
+
+export async function claimOrReclaim(
+  tx: SqlExecutor,
+  input: ClaimInput,
+): Promise<ClaimOutcome> {
+  const selected = await tx.query(
+    `SELECT task.task_id
+     FROM agent_task task
+     JOIN agent_attempt attempt
+       ON attempt.task_id = task.task_id
+      AND attempt.attempt_number = task.current_attempt_number
+     WHERE task.status = 'queued'
+        OR (task.status = 'running' AND attempt.lease_expires_at <= $1)
+     ORDER BY task.queued_at ASC, task.task_id ASC, attempt.attempt_number ASC
+     FOR UPDATE OF task, attempt SKIP LOCKED
+     LIMIT 1`,
+    [input.now],
+  );
+  const taskId = selected.rows[0]?.["task_id"];
+  if (typeof taskId !== "string") return { claimed: false };
+  const taskRecord = await getAgentTask(tx, taskId);
+  if (taskRecord === undefined) reject("corrupt_record", "selected task disappeared");
+  const current = await getCurrentAgentTaskAttempt(tx, taskId);
+  if (current === undefined) reject("corrupt_record", "selected task lost its current attempt");
+  const claimed = claim(current, input);
+  await updateAgentTask(tx, taskRecord.tenantId, claimed.task);
+  await updateAgentAttempt(tx, claimed.attempt);
+  await appendOutboxEvent(
+    tx,
+    lifecycleEvent(taskRecord.tenantId, claimed, "agent.attempt.running.v1"),
+  );
+  return { claimed: true, taskAttempt: structuredClone(claimed) };
+}
+
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, child]) => `${JSON.stringify(key)}:${stable(child)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function lifecycleEvent(
+  tenantId: string,
+  taskAttempt: DurableTaskAttempt,
+  eventType:
+    | "agent.attempt.running.v1"
+    | "agent.attempt.completed.v1"
+    | "agent.attempt.terminal.v1",
+): OutboxEventDraft {
+  const { task, attempt } = taskAttempt;
+  return {
+    eventId: `${eventType}:${attempt.attempt.id}:${attempt.leaseVersion}`,
+    eventType,
+    tenantId,
+    projectId: task.task.projectId,
+    boardId: task.task.boardId,
+    actorId: task.task.actorId,
+    correlationId: task.task.id,
+    causationId: attempt.attempt.id,
+    payload: {
+      taskId: task.task.id,
+      attemptId: attempt.attempt.id,
+      status: attempt.attempt.status,
+      leaseVersion: attempt.leaseVersion,
+    },
+    createdAt: task.updatedAt,
+  };
+}
+
+async function persistGeneratedCandidates(
+  tx: SqlExecutor,
+  taskAttempt: DurableTaskAttempt,
+  generated: GeneratedCandidatePayload,
+  finalRequestHash: string,
+): Promise<void> {
+  if (generated.candidateSet.taskId !== taskAttempt.task.task.id) {
+    reject("corrupt_record", "generated candidate task diverges from lifecycle task");
+  }
+  if (generated.candidateSet.state !== "ready") {
+    reject("corrupt_record", "completed generated candidate set must be ready");
+  }
+  if (generated.candidateSet.completeness !== (
+    taskAttempt.task.task.status === "ready" ? "complete" : "partial"
+  )) {
+    reject("corrupt_record", "generated candidate completeness diverges from task status");
+  }
+  const expectedRevisionIds = generated.revisions.map((revision) => revision.id);
+  if (stable(expectedRevisionIds) !== stable(generated.candidateSet.revisionIds)) {
+    reject("corrupt_record", "generated candidate revisionIds are not ordered revisions");
+  }
+  const created = await candidateOps.createCandidateSet(tx, {
+    id: generated.candidateSet.id,
+    taskId: generated.candidateSet.taskId,
+    creatorActorId: taskAttempt.task.task.actorId,
+    baseSnapshotId: generated.candidateSet.baseSnapshotId,
+    baseBoardSequence: generated.candidateSet.baseBoardSequence,
+    completeness: generated.candidateSet.completeness,
+    previewModeHint: generated.candidateSet.previewModeHint,
+    idempotencyKey: `lifecycle-complete:${taskAttempt.attempt.attempt.id}:create`,
+    requestHash: finalRequestHash,
+  });
+  if (created.id !== generated.candidateSet.id) reject("corrupt_record", "candidate create replay diverged");
+  for (const revision of generated.revisions) {
+    const {
+      candidateSetId: _candidateSetId,
+      revisionNumber: _revisionNumber,
+      parentRevisionId: _parentRevisionId,
+      ...revisionDraft
+    } = revision;
+    const stored = await candidateOps.appendCandidateRevision(tx, {
+      candidateSetId: generated.candidateSet.id,
+      actorId: taskAttempt.task.task.actorId,
+      idempotencyKey: `lifecycle-complete:${taskAttempt.attempt.attempt.id}:revision:${revision.id}`,
+      requestHash: finalRequestHash,
+      revision: revisionDraft as CandidateRevisionDraft,
+    });
+    if (stable(stored) !== stable(revision)) reject("corrupt_record", "generated revision lineage diverged");
+  }
+  await candidateOps.transitionCandidateSet(tx, {
+    candidateSetId: generated.candidateSet.id,
+    actorId: taskAttempt.task.task.actorId,
+    targetState: "ready",
+  });
+  if (generated.candidateSet.visibility === "shared") {
+    await candidateOps.shareCandidateSet(tx, {
+      candidateSetId: generated.candidateSet.id,
+      actorId: taskAttempt.task.task.actorId,
+    });
+  }
+}
+
+export async function completeAttempt(
+  tx: SqlExecutor,
+  attemptId: string,
+  input: CompleteInput,
+  generated: GeneratedCandidatePayload,
+): Promise<DurableTaskAttempt> {
+  const locked = await lockTaskAttemptByAttemptId(tx, attemptId);
+  const currentAttempt = locked.taskAttempt.attempt;
+  if (locked.taskAttempt.task.task.status !== "running") {
+    const fence = currentAttempt.completingFence;
+    if (fence?.leaseToken !== input.leaseToken || fence.leaseVersion !== input.leaseVersion) {
+      reject("lease_fenced", "completion fence is stale");
+    }
+    if (currentAttempt.attempt.status !== "succeeded") {
+      reject("invalid_transition", "attempt already finalized without success");
+    }
+    if (currentAttempt.finalRequestHash !== input.finalRequestHash) {
+      reject("completion_payload_conflict", "completion replay payload differs");
+    }
+    const storedSet = await candidateOps.getCandidateSet(
+      tx,
+      generated.candidateSet.id,
+      locked.taskAttempt.task.task.actorId,
+    );
+    if (storedSet === undefined) reject("completion_payload_conflict", "completion candidate set differs");
+    const storedRevisions = await candidateOps.listCandidateRevisions(
+      tx,
+      generated.candidateSet.id,
+      locked.taskAttempt.task.task.actorId,
+    );
+    if (stable({ candidateSet: storedSet, revisions: storedRevisions }) !== stable(generated)) {
+      reject("completion_payload_conflict", "completion replay payload differs");
+    }
+    return structuredClone(locked.taskAttempt);
+  }
+
+  const completed = completeLifecycle(locked.taskAttempt, input);
+  await persistGeneratedCandidates(tx, completed, generated, input.finalRequestHash);
+  await updateAgentTask(tx, locked.tenantId, completed.task);
+  await updateAgentAttempt(tx, completed.attempt);
+  await appendOutboxEvent(tx, lifecycleEvent(locked.tenantId, completed, "agent.attempt.completed.v1"));
+  return structuredClone(completed);
+}
+
+export async function failAttempt(
+  tx: SqlExecutor,
+  attemptId: string,
+  input: FailInput,
+): Promise<DurableTaskAttempt> {
+  const locked = await lockTaskAttemptByAttemptId(tx, attemptId);
+  if (locked.taskAttempt.task.task.status !== "running") {
+    const fence = locked.taskAttempt.attempt.completingFence;
+    if (fence?.leaseToken !== input.leaseToken || fence.leaseVersion !== input.leaseVersion) {
+      reject("lease_fenced", "failure fence is stale");
+    }
+    if (stable(locked.taskAttempt.attempt.terminalOutcome) !== stable(input.outcome)) {
+      reject("completion_payload_conflict", "failure replay outcome differs");
+    }
+    return structuredClone(locked.taskAttempt);
+  }
+  const failed = failLifecycle(locked.taskAttempt, input);
+  await updateAgentTask(tx, locked.tenantId, failed.task);
+  await updateAgentAttempt(tx, failed.attempt);
+  await appendOutboxEvent(tx, lifecycleEvent(locked.tenantId, failed, "agent.attempt.terminal.v1"));
+  return structuredClone(failed);
 }

@@ -490,7 +490,11 @@ export function decodeDurableTaskAttempt(input: unknown): DurableTaskAttempt {
   return result;
 }
 
-export function decodeGeneratedCandidates(input: unknown, taskId: string): GeneratedCandidatePayload {
+export function decodeGeneratedCandidates(
+  input: unknown,
+  taskId?: string,
+  attemptId?: string,
+): GeneratedCandidatePayload {
   const value = recordOf(input, "generated");
   const keys = Object.keys(value).sort();
   if (keys.length !== 2 || keys[0] !== "candidateSet" || keys[1] !== "revisions") {
@@ -510,11 +514,18 @@ export function decodeGeneratedCandidates(input: unknown, taskId: string): Gener
     }
     throw error;
   }
-  if (candidateSet.taskId !== taskId) corrupt("generated candidateSet.taskId diverges from lifecycle task");
+  if (taskId !== undefined && candidateSet.taskId !== taskId) {
+    corrupt("generated candidateSet.taskId diverges from lifecycle task");
+  }
   const typedRevisions = revisions as CandidateRevision[];
   for (const revision of typedRevisions) {
     if (revision.candidateSetId !== candidateSet.id) corrupt("generated revision links to another candidate set");
-    if (revision.provenance.taskId !== taskId) corrupt("generated revision provenance diverges from lifecycle task");
+    if (revision.provenance.taskId !== candidateSet.taskId) {
+      corrupt("generated revision provenance diverges from candidate task");
+    }
+    if (attemptId !== undefined && revision.provenance.attemptId !== attemptId) {
+      corrupt("generated revision provenance diverges from lifecycle attempt");
+    }
   }
   return { candidateSet, revisions: typedRevisions };
 }
