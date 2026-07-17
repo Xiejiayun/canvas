@@ -31,6 +31,7 @@ import {
   waitForCondition,
   type TestDatabase,
 } from "./harness.js";
+import { registerCandidateApplyContracts } from "./candidate-apply.contracts.js";
 
 const harness = new PostgresContractHarness();
 const CONCURRENT_ITERATIONS = 10;
@@ -43,6 +44,8 @@ before(async () => {
 after(async () => {
   await harness.stop();
 });
+
+registerCandidateApplyContracts(harness);
 
 function countValue(row: Record<string, unknown> | undefined): number {
   assert.ok(row !== undefined);
