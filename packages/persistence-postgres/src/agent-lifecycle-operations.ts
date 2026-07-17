@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
 
 import {
+  cancel as cancelLifecycle,
   claim,
   complete as completeLifecycle,
   fail as failLifecycle,
+  heartbeat as heartbeatLifecycle,
   reject,
+  retry as retryLifecycle,
 } from "@societas/agent-lifecycle";
 import type {
+  CancelInput,
   ClaimInput,
   ClaimOutcome,
   CompleteInput,
@@ -14,7 +18,10 @@ import type {
   DurableAgentTask,
   DurableTaskAttempt,
   FailInput,
+  HeartbeatInput,
+  RetryInput,
 } from "@societas/agent-lifecycle";
+import type { AgentAttempt } from "@societas/agent-contracts";
 import type { IdempotencyRecord, IdempotencyScope, OutboxEventDraft } from "@societas/persistence-ports";
 import type { CandidateRevisionDraft } from "@societas/candidate-store";
 
@@ -28,6 +35,7 @@ import {
   rowToAgentAttempt,
   rowToAgentTask,
 } from "./agent-lifecycle-codec.js";
+import { canonicalizeOutboxDraftInput } from "./codec.js";
 import { getIdempotencyRecord, insertIdempotencyRecord } from "./idempotency-operations.js";
 import { appendOutboxEvent, getOutboxEvent } from "./outbox-operations.js";
 import * as candidateOps from "./candidate-operations.js";
@@ -275,6 +283,41 @@ async function lockTaskAttemptByAttemptId(
   return { tenantId: taskRecord.tenantId, taskAttempt };
 }
 
+async function lockTaskAttemptByTaskId(
+  tx: SqlExecutor,
+  taskId: string,
+): Promise<{ tenantId: string; taskAttempt: DurableTaskAttempt }> {
+  const locked = await tx.query(
+    `SELECT task.task_id
+     FROM agent_task task
+     JOIN agent_attempt attempt
+       ON attempt.task_id = task.task_id
+      AND attempt.attempt_number = task.current_attempt_number
+     WHERE task.task_id = $1
+     FOR UPDATE OF task, attempt`,
+    [taskId],
+  );
+  if (locked.rows[0] === undefined) reject("not_found", "agent task was not found", { taskId });
+  const taskRecord = await getAgentTask(tx, taskId);
+  const taskAttempt = await getCurrentAgentTaskAttempt(tx, taskId);
+  if (taskRecord === undefined || taskAttempt === undefined) {
+    reject("corrupt_record", "locked lifecycle rows disappeared");
+  }
+  return { tenantId: taskRecord.tenantId, taskAttempt };
+}
+
+function requireExpectedVersion(task: DurableAgentTask, expectedVersion: number): void {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    reject("invalid_transition", "expectedVersion must be a positive safe integer");
+  }
+  if (task.version !== expectedVersion) {
+    reject("expected_version_mismatch", "agent task version does not match", {
+      expectedVersion,
+      actualVersion: task.version,
+    });
+  }
+}
+
 export async function claimOrReclaim(
   tx: SqlExecutor,
   input: ClaimInput,
@@ -363,6 +406,7 @@ function lifecycleEvent(
   tenantId: string,
   taskAttempt: DurableTaskAttempt,
   eventType:
+    | "agent.task.queued.v1"
     | "agent.attempt.running.v1"
     | "agent.attempt.completed.v1"
     | "agent.attempt.terminal.v1",
@@ -385,6 +429,70 @@ function lifecycleEvent(
     },
     createdAt: task.updatedAt,
   };
+}
+
+function requireLifecycleEvent(
+  provided: OutboxEventDraft,
+  expected: OutboxEventDraft,
+): void {
+  if (stable(provided) !== stable(canonicalizeOutboxDraftInput(expected))) {
+    reject("invalid_transition", "outbox event does not match the lifecycle transition");
+  }
+}
+
+export async function heartbeatAttempt(
+  tx: SqlExecutor,
+  attemptId: string,
+  input: HeartbeatInput,
+): Promise<DurableTaskAttempt> {
+  const locked = await lockTaskAttemptByAttemptId(tx, attemptId);
+  const heartbeated = heartbeatLifecycle(locked.taskAttempt, input);
+  await updateAgentTask(tx, locked.tenantId, heartbeated.task);
+  await updateAgentAttempt(tx, heartbeated.attempt);
+  return structuredClone(heartbeated);
+}
+
+export interface RetryTaskOperationInput extends RetryInput {
+  expectedVersion: number;
+  freshAttempt: AgentAttempt;
+  outboxEvent: OutboxEventDraft;
+}
+
+export async function retryTask(
+  tx: SqlExecutor,
+  taskId: string,
+  input: RetryTaskOperationInput,
+): Promise<DurableTaskAttempt> {
+  const locked = await lockTaskAttemptByTaskId(tx, taskId);
+  requireExpectedVersion(locked.taskAttempt.task, input.expectedVersion);
+  const retried = retryLifecycle(locked.taskAttempt.task, input.freshAttempt, input);
+  const expectedEvent = lifecycleEvent(locked.tenantId, retried, "agent.task.queued.v1");
+  requireLifecycleEvent(input.outboxEvent, expectedEvent);
+  await insertAgentAttempt(tx, retried.attempt);
+  await updateAgentTask(tx, locked.tenantId, retried.task);
+  await appendOutboxEvent(tx, input.outboxEvent);
+  return structuredClone(retried);
+}
+
+export interface CancelTaskOperationInput extends CancelInput {
+  expectedVersion: number;
+  outboxEvent: OutboxEventDraft;
+}
+
+export async function cancelTask(
+  tx: SqlExecutor,
+  taskId: string,
+  input: CancelTaskOperationInput,
+): Promise<DurableTaskAttempt> {
+  const locked = await lockTaskAttemptByTaskId(tx, taskId);
+  requireExpectedVersion(locked.taskAttempt.task, input.expectedVersion);
+  const cancelled = cancelLifecycle(locked.taskAttempt, input);
+  const expectedEvent = lifecycleEvent(locked.tenantId, cancelled, "agent.attempt.terminal.v1");
+  requireLifecycleEvent(input.outboxEvent, expectedEvent);
+  await updateAgentTask(tx, locked.tenantId, cancelled.task);
+  await updateAgentAttempt(tx, cancelled.attempt);
+  await appendOutboxEvent(tx, input.outboxEvent);
+  return structuredClone(cancelled);
 }
 
 function assertGeneratedCompletionCoherent(

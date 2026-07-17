@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import type { CandidateRevision, CandidateSet } from "@societas/agent-contracts";
+import type { AgentAttempt, CandidateRevision, CandidateSet } from "@societas/agent-contracts";
 import {
   AgentLifecycleRejected,
   type ClaimInput,
@@ -19,7 +19,7 @@ import {
   PostgresMigrationError,
   type SqlClient,
 } from "../src/index.js";
-import { candidateRevisionDraft, createQueuedTaskInput } from "./fixtures.js";
+import { agentAttempt, candidateRevisionDraft, createQueuedTaskInput } from "./fixtures.js";
 import { Barrier, sqlState, type PostgresContractHarness } from "./harness.js";
 
 async function counts(pool: { query(text: string): Promise<{ rows: Record<string, unknown>[] }> }) {
@@ -113,6 +113,35 @@ function generatedCandidates(
       revisionIds: [revisionId],
     },
     revisions: [revision],
+  };
+}
+
+function lifecycleEvent(
+  eventType: "agent.task.queued.v1" | "agent.attempt.terminal.v1",
+  taskId: string,
+  attemptId: string,
+  leaseVersion: number,
+  status: "queued" | "cancelled",
+  createdAt: string,
+) {
+  return {
+    eventId: `${eventType}:${attemptId}:${leaseVersion}`,
+    eventType,
+    tenantId: "tenant-1",
+    projectId: "project-1",
+    boardId: "board-1",
+    actorId: "actor-1",
+    correlationId: taskId,
+    causationId: attemptId,
+    payload: { taskId, attemptId, status, leaseVersion },
+    createdAt,
+  };
+}
+
+function retryAttempt(taskId: string, attemptNumber: number, suffix: string): AgentAttempt {
+  return {
+    ...agentAttempt(taskId, `attempt-${suffix}`),
+    attemptNumber,
   };
 }
 
@@ -916,6 +945,343 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
         ),
         (error: unknown) => lifecycleCode(error) === "corrupt_record",
       );
+    });
+  });
+
+  test("[AL18] heartbeat extends the live lease without emitting events and stale fences fail", async () => {
+    await harness.withDatabase(async ({ lifecycleFacade, pool }) => {
+      await lifecycleFacade.createQueuedTask(createQueuedTaskInput("task-al18"));
+      const claimed = await lifecycleFacade.claimOrReclaim(claimInput("al18"));
+      if (!claimed.claimed) throw new Error("expected claim");
+      const attemptId = claimed.taskAttempt.attempt.attempt.id;
+      const before = await lifecycleWriteCounts(pool);
+      const heartbeated = await lifecycleFacade.heartbeatAttempt(attemptId, {
+        leaseToken: "lease-al18",
+        leaseVersion: 1,
+        now: "2026-07-16T00:01:30.000Z",
+        leaseUntil: "2026-07-16T00:03:00.000Z",
+      });
+      assert.equal(heartbeated.attempt.lease?.heartbeatAt, "2026-07-16T00:01:30.000Z");
+      assert.equal(heartbeated.attempt.lease?.leaseExpiresAt, "2026-07-16T00:03:00.000Z");
+      assert.deepEqual(await lifecycleWriteCounts(pool), before);
+      assert.deepEqual(
+        await lifecycleFacade.claimOrReclaim({
+          ...claimInput("al18-too-early", "2026-07-16T00:02:30.000Z"),
+          leaseUntil: "2026-07-16T00:03:30.000Z",
+        }),
+        { claimed: false },
+      );
+      await assert.rejects(
+        lifecycleFacade.heartbeatAttempt(attemptId, {
+          leaseToken: "lease-al18-stale",
+          leaseVersion: 1,
+          now: "2026-07-16T00:02:31.000Z",
+          leaseUntil: "2026-07-16T00:03:31.000Z",
+        }),
+        (error: unknown) => lifecycleCode(error) === "lease_fenced",
+      );
+      const reclaimed = await lifecycleFacade.claimOrReclaim({
+        ...claimInput("al18-reclaim", "2026-07-16T00:03:00.000Z"),
+        leaseUntil: "2026-07-16T00:04:00.000Z",
+      });
+      if (!reclaimed.claimed) throw new Error("expected reclaim");
+      assert.equal(reclaimed.taskAttempt.attempt.leaseVersion, 2);
+      await assert.rejects(
+        lifecycleFacade.heartbeatAttempt(attemptId, {
+          leaseToken: "lease-al18",
+          leaseVersion: 1,
+          now: "2026-07-16T00:03:10.000Z",
+          leaseUntil: "2026-07-16T00:04:10.000Z",
+        }),
+        (error: unknown) => lifecycleCode(error) === "lease_fenced",
+      );
+    });
+  });
+
+  test("[AL19] retry is version-CAS atomic, creates exactly one next attempt, and rolls back", async () => {
+    await harness.withDatabase(async ({ createPool, lifecycleFacade, pool }) => {
+      await lifecycleFacade.createQueuedTask(createQueuedTaskInput("task-al19"));
+      const claimed = await lifecycleFacade.claimOrReclaim(claimInput("al19"));
+      if (!claimed.claimed) throw new Error("expected claim");
+      const failed = await lifecycleFacade.failAttempt(
+        claimed.taskAttempt.attempt.attempt.id,
+        failInput("lease-al19", 1, "failed"),
+      );
+      const freshAttempt = retryAttempt("task-al19", 2, "al19-retry");
+      const input = {
+        expectedVersion: failed.task.version,
+        freshAttempt,
+        now: "2026-07-16T00:02:00.000Z",
+        outboxEvent: lifecycleEvent(
+          "agent.task.queued.v1",
+          "task-al19",
+          freshAttempt.id,
+          0,
+          "queued",
+          "2026-07-16T00:02:00.000Z",
+        ),
+      };
+      const secondPool = createPool(2);
+      try {
+        const secondFacade = new PostgresAgentLifecycleFacade(createPgSqlClient(secondPool));
+        const results = await Promise.allSettled([
+          lifecycleFacade.retryTask("task-al19", input),
+          secondFacade.retryTask("task-al19", structuredClone(input)),
+        ]);
+        assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+        const rejected = results.find((result) => result.status === "rejected");
+        assert.equal(
+          rejected?.status === "rejected" ? lifecycleCode(rejected.reason) : undefined,
+          "expected_version_mismatch",
+        );
+      } finally {
+        await secondPool.end();
+      }
+      const durable = await lifecycleFacade.getCurrentTaskAttempt("task-al19");
+      assert.equal(durable?.task.currentAttemptNumber, 2);
+      assert.equal(durable?.task.task.status, "queued");
+      assert.equal(durable?.attempt.attempt.id, freshAttempt.id);
+      const rows = await pool.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM agent_attempt WHERE task_id = 'task-al19') AS attempts,
+           (SELECT COUNT(*)::int FROM outbox_event
+            WHERE event_type = 'agent.task.queued.v1' AND payload ->> 'taskId' = 'task-al19') AS queued_events`,
+      );
+      assert.deepEqual(rows.rows[0], { attempts: 2, queued_events: 2 });
+    });
+
+    const failurePatterns = [
+      /^\s*INSERT INTO agent_attempt/u,
+      /^\s*UPDATE agent_task SET/u,
+      /^\s*UPDATE outbox_sequence_state/u,
+      /^\s*INSERT INTO outbox_event/u,
+    ];
+    for (const [index, pattern] of failurePatterns.entries()) {
+      await harness.withDatabase(async ({ client, lifecycleFacade, pool }) => {
+        const taskId = `task-al19-rollback-${index}`;
+        await lifecycleFacade.createQueuedTask(createQueuedTaskInput(taskId));
+        const claimed = await lifecycleFacade.claimOrReclaim(claimInput(`al19-rollback-${index}`));
+        if (!claimed.claimed) throw new Error("expected claim");
+        const failed = await lifecycleFacade.failAttempt(
+          claimed.taskAttempt.attempt.attempt.id,
+          failInput(`lease-al19-rollback-${index}`, 1, "failed"),
+        );
+        const before = await lifecycleWriteCounts(pool);
+        const freshAttempt = retryAttempt(taskId, 2, `al19-rollback-${index}`);
+        const faultClient: SqlClient = {
+          query: client.query.bind(client),
+          transaction: (fn) => client.transaction((tx) => fn({
+            async query(text, params) {
+              const result = await tx.query(text, params);
+              if (pattern.test(text)) throw new Error(`injected retry failure ${index}`);
+              return result;
+            },
+          })),
+        };
+        await assert.rejects(
+          new PostgresAgentLifecycleFacade(faultClient).retryTask(taskId, {
+            expectedVersion: failed.task.version,
+            freshAttempt,
+            now: "2026-07-16T00:02:00.000Z",
+            outboxEvent: lifecycleEvent(
+              "agent.task.queued.v1",
+              taskId,
+              freshAttempt.id,
+              0,
+              "queued",
+              "2026-07-16T00:02:00.000Z",
+            ),
+          }),
+          new RegExp(`injected retry failure ${index}`, "u"),
+        );
+        assert.deepEqual(await lifecycleWriteCounts(pool), before);
+        assert.equal((await lifecycleFacade.getCurrentTaskAttempt(taskId))?.task.task.status, "failed");
+      });
+    }
+  });
+
+  test("[AL20] queued and running cancellation are atomic terminal transitions with one event", async () => {
+    await harness.withDatabase(async ({ createPool, lifecycleFacade, pool }) => {
+      await lifecycleFacade.createQueuedTask(createQueuedTaskInput("task-al20-queued"));
+      const queued = await lifecycleFacade.getCurrentTaskAttempt("task-al20-queued");
+      if (queued === undefined) throw new Error("expected queued task");
+      const queuedInput = {
+        expectedVersion: queued.task.version,
+        now: "2026-07-16T00:01:00.000Z",
+        outboxEvent: lifecycleEvent(
+          "agent.attempt.terminal.v1",
+          "task-al20-queued",
+          queued.attempt.attempt.id,
+          0,
+          "cancelled",
+          "2026-07-16T00:01:00.000Z",
+        ),
+      };
+      const secondPool = createPool(2);
+      try {
+        const secondFacade = new PostgresAgentLifecycleFacade(createPgSqlClient(secondPool));
+        const results = await Promise.allSettled([
+          lifecycleFacade.cancelTask("task-al20-queued", queuedInput),
+          secondFacade.cancelTask("task-al20-queued", structuredClone(queuedInput)),
+        ]);
+        assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+        const rejected = results.find((result) => result.status === "rejected");
+        assert.equal(
+          rejected?.status === "rejected" ? lifecycleCode(rejected.reason) : undefined,
+          "expected_version_mismatch",
+        );
+      } finally {
+        await secondPool.end();
+      }
+      const queuedCancelled = await lifecycleFacade.getCurrentTaskAttempt("task-al20-queued");
+      assert.equal(queuedCancelled?.attempt.attempt.startedAt, undefined);
+      assert.equal(queuedCancelled?.attempt.completingFence, undefined);
+
+      await lifecycleFacade.createQueuedTask(createQueuedTaskInput("task-al20-running"));
+      const claimed = await lifecycleFacade.claimOrReclaim(claimInput("al20-running"));
+      if (!claimed.claimed) throw new Error("expected claim");
+      const runningCancelled = await lifecycleFacade.cancelTask("task-al20-running", {
+        expectedVersion: claimed.taskAttempt.task.version,
+        now: "2026-07-16T00:01:30.000Z",
+        outboxEvent: lifecycleEvent(
+          "agent.attempt.terminal.v1",
+          "task-al20-running",
+          claimed.taskAttempt.attempt.attempt.id,
+          1,
+          "cancelled",
+          "2026-07-16T00:01:30.000Z",
+        ),
+      });
+      assert.equal(runningCancelled.attempt.attempt.startedAt, "2026-07-16T00:01:00.000Z");
+      assert.deepEqual(runningCancelled.attempt.completingFence, {
+        leaseToken: "lease-al20-running",
+        leaseVersion: 1,
+      });
+      const events = await pool.query(
+        `SELECT event_type, payload FROM outbox_event
+         WHERE event_type = 'agent.attempt.terminal.v1'
+         ORDER BY sequence ASC`,
+      );
+      assert.equal(events.rows.length, 2);
+      assert.deepEqual(events.rows.map((row) => row["event_type"]), [
+        "agent.attempt.terminal.v1",
+        "agent.attempt.terminal.v1",
+      ]);
+    });
+
+    const failurePatterns = [
+      /^\s*UPDATE agent_task SET/u,
+      /^\s*UPDATE agent_attempt SET/u,
+      /^\s*UPDATE outbox_sequence_state/u,
+      /^\s*INSERT INTO outbox_event/u,
+    ];
+    for (const [index, pattern] of failurePatterns.entries()) {
+      await harness.withDatabase(async ({ client, lifecycleFacade, pool }) => {
+        const taskId = `task-al20-rollback-${index}`;
+        await lifecycleFacade.createQueuedTask(createQueuedTaskInput(taskId));
+        const queued = await lifecycleFacade.getCurrentTaskAttempt(taskId);
+        if (queued === undefined) throw new Error("expected queued task");
+        const before = await lifecycleWriteCounts(pool);
+        const faultClient: SqlClient = {
+          query: client.query.bind(client),
+          transaction: (fn) => client.transaction((tx) => fn({
+            async query(text, params) {
+              const result = await tx.query(text, params);
+              if (pattern.test(text)) throw new Error(`injected cancel failure ${index}`);
+              return result;
+            },
+          })),
+        };
+        await assert.rejects(
+          new PostgresAgentLifecycleFacade(faultClient).cancelTask(taskId, {
+            expectedVersion: queued.task.version,
+            now: "2026-07-16T00:01:00.000Z",
+            outboxEvent: lifecycleEvent(
+              "agent.attempt.terminal.v1",
+              taskId,
+              queued.attempt.attempt.id,
+              0,
+              "cancelled",
+              "2026-07-16T00:01:00.000Z",
+            ),
+          }),
+          new RegExp(`injected cancel failure ${index}`, "u"),
+        );
+        assert.deepEqual(await lifecycleWriteCounts(pool), before);
+        assert.equal((await lifecycleFacade.getCurrentTaskAttempt(taskId))?.task.task.status, "queued");
+      });
+    }
+  });
+
+  test("[AL21] restart reads include published and pending task events and authorized candidate sets", async () => {
+    await harness.withDatabase(async ({ boardAdapter, createPool, lifecycleFacade }) => {
+      const createInput = createQueuedTaskInput("task-al21");
+      createInput.outboxEvent.correlationId = "task-al21";
+      await lifecycleFacade.createQueuedTask(createInput);
+      const claimed = await lifecycleFacade.claimOrReclaim(claimInput("al21"));
+      if (!claimed.claimed) throw new Error("expected claim");
+      const generated = generatedCandidates(
+        "task-al21",
+        claimed.taskAttempt.attempt.attempt.id,
+        "al21",
+      );
+      await lifecycleFacade.completeAttempt(
+        claimed.taskAttempt.attempt.attempt.id,
+        completeInput("lease-al21", 1, "al21"),
+        generated,
+      );
+      await boardAdapter.appendOutboxEvent({
+        eventId: "event-al21-forged-payload",
+        eventType: "agent.test.forged-payload.v1",
+        tenantId: "tenant-1",
+        projectId: "project-1",
+        boardId: "board-1",
+        actorId: "actor-1",
+        correlationId: "task-foreign",
+        causationId: "attempt-foreign",
+        payload: { taskId: "task-al21" },
+        createdAt: "2026-07-16T00:03:00.000Z",
+      });
+      await boardAdapter.appendOutboxEvent({
+        eventId: "event-al21-correlation-owned",
+        eventType: "agent.test.correlation-owned.v1",
+        tenantId: "tenant-1",
+        projectId: "project-1",
+        boardId: "board-1",
+        actorId: "actor-1",
+        correlationId: "task-al21",
+        causationId: "attempt-al21-drifted",
+        payload: { taskId: "task-drifted" },
+        createdAt: "2026-07-16T00:03:30.000Z",
+      });
+      await boardAdapter.markOutboxEventPublished("event-task-al21", "2026-07-16T00:04:00.000Z");
+      const restartPool = createPool(2);
+      try {
+        const restarted = new PostgresAgentLifecycleFacade(createPgSqlClient(restartPool));
+        const events = await restarted.listTaskEventsAfter("task-al21");
+        assert.deepEqual(events.map((event) => event.eventType), [
+          "agent.task.queued.v1",
+          "agent.attempt.running.v1",
+          "agent.attempt.completed.v1",
+          "agent.test.correlation-owned.v1",
+        ]);
+        assert.equal(events[0]?.publishedAt, "2026-07-16T00:04:00.000Z");
+        assert.equal(events[1]?.publishedAt, undefined);
+        assert.deepEqual(
+          await restarted.listTaskEventsAfter("task-al21", events[0]?.sequence),
+          events.slice(1),
+        );
+        assert.deepEqual(
+          await restarted.listCandidateSetsForTask("task-al21", "actor-1"),
+          [generated.candidateSet],
+        );
+        assert.deepEqual(
+          await restarted.listCandidateSetsForTask("task-al21", "actor-2"),
+          [],
+        );
+      } finally {
+        await restartPool.end();
+      }
     });
   });
 }

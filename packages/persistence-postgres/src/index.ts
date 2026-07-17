@@ -1,6 +1,10 @@
 export { PostgresPersistenceAdapter } from "./adapter.js";
 export { PostgresAgentLifecycleFacade } from "./agent-lifecycle-facade.js";
-export type { CreateQueuedAgentTaskInput } from "./agent-lifecycle-facade.js";
+export type {
+  CancelAgentTaskInput,
+  CreateQueuedAgentTaskInput,
+  RetryAgentTaskInput,
+} from "./agent-lifecycle-facade.js";
 export { decodeGeneratedCandidates } from "./agent-lifecycle-codec.js";
 export { PostgresCandidateStore } from "./candidate-adapter.js";
 export { PostgresCandidateApplyFacade } from "./candidate-apply-facade.js";

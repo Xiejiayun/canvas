@@ -96,6 +96,20 @@ export async function getOutboxEvent(
   return row === undefined ? undefined : rowToOutbox(row as never);
 }
 
+export async function listTaskOutboxEventsAfter(
+  tx: SqlExecutor,
+  taskId: string,
+  afterSequence = -1,
+): Promise<OutboxEvent[]> {
+  const result = await tx.query(
+    `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+     WHERE sequence > $1 AND correlation_id = $2
+     ORDER BY sequence ASC, event_id ASC`,
+    [afterSequence, taskId],
+  );
+  return result.rows.map((row) => rowToOutbox(row as never));
+}
+
 export async function insertOutboxEvent(
   tx: SqlExecutor,
   event: OutboxEvent,

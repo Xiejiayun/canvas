@@ -3,10 +3,11 @@ import {
   validateAgentAttempt,
   validateAgentTask,
 } from "@societas/agent-contracts";
-import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
+import type { AgentAttempt, AgentTask, CandidateSet } from "@societas/agent-contracts";
 import { reject, toQueued } from "@societas/agent-lifecycle";
 import type {
   AgentLifecyclePort,
+  CancelInput,
   ClaimInput,
   ClaimOutcome,
   CompleteInput,
@@ -14,15 +15,18 @@ import type {
   DurableAgentTask,
   DurableTaskAttempt,
   FailInput,
+  HeartbeatInput,
 } from "@societas/agent-lifecycle";
-import type { IdempotencyScope, OutboxEventDraft } from "@societas/persistence-ports";
+import type { IdempotencyScope, OutboxEvent, OutboxEventDraft } from "@societas/persistence-ports";
 
 import {
   assertLifecycleCoherent,
   decodeGeneratedCandidates,
 } from "./agent-lifecycle-codec.js";
 import * as lifecycleOps from "./agent-lifecycle-operations.js";
+import * as candidateOps from "./candidate-operations.js";
 import { canonicalizeOutboxDraftInput } from "./codec.js";
+import { listTaskOutboxEventsAfter } from "./outbox-operations.js";
 import type { SqlClient } from "./sql-client.js";
 
 export interface CreateQueuedAgentTaskInput {
@@ -34,6 +38,32 @@ export interface CreateQueuedAgentTaskInput {
   idempotencyKey: string;
   requestHash: string;
   outboxEvent: OutboxEventDraft;
+}
+
+export interface RetryAgentTaskInput {
+  expectedVersion: number;
+  freshAttempt: AgentAttempt;
+  now: string;
+  outboxEvent: OutboxEventDraft;
+}
+
+export interface CancelAgentTaskInput extends CancelInput {
+  expectedVersion: number;
+  outboxEvent: OutboxEventDraft;
+}
+
+function validateFreshAttempt(attempt: AgentAttempt): AgentAttempt {
+  try {
+    validateAgentAttempt(attempt);
+  } catch (error) {
+    if (error instanceof ContractRejected) {
+      reject("invalid_transition", "retry attempt violates the closed agent contract", {
+        contractCode: error.rejection.code,
+      });
+    }
+    throw error;
+  }
+  return structuredClone(attempt);
 }
 
 function nonEmpty(value: string, field: string): void {
@@ -148,6 +178,33 @@ export class PostgresAgentLifecycleFacade implements AgentLifecyclePort {
     );
   }
 
+  async heartbeatAttempt(attemptId: string, input: HeartbeatInput): Promise<DurableTaskAttempt> {
+    return this.#client.transaction((tx) =>
+      lifecycleOps.heartbeatAttempt(tx, attemptId, structuredClone(input)),
+    );
+  }
+
+  async retryTask(taskId: string, input: RetryAgentTaskInput): Promise<DurableTaskAttempt> {
+    const outboxEvent = canonicalizeOutboxDraftInput(input.outboxEvent);
+    const freshAttempt = validateFreshAttempt(input.freshAttempt);
+    return this.#client.transaction((tx) => lifecycleOps.retryTask(tx, taskId, {
+      expectedVersion: input.expectedVersion,
+      freshAttempt,
+      now: input.now,
+      nextAttemptNumber: freshAttempt.attemptNumber,
+      outboxEvent,
+    }));
+  }
+
+  async cancelTask(taskId: string, input: CancelAgentTaskInput): Promise<DurableTaskAttempt> {
+    const outboxEvent = canonicalizeOutboxDraftInput(input.outboxEvent);
+    return this.#client.transaction((tx) => lifecycleOps.cancelTask(tx, taskId, {
+      expectedVersion: input.expectedVersion,
+      now: input.now,
+      outboxEvent,
+    }));
+  }
+
   async getTask(taskId: string): Promise<DurableAgentTask | undefined> {
     const record = await lifecycleOps.getAgentTask(this.#client, taskId);
     return record === undefined ? undefined : structuredClone(record.durable);
@@ -161,5 +218,20 @@ export class PostgresAgentLifecycleFacade implements AgentLifecyclePort {
   async getCurrentTaskAttempt(taskId: string): Promise<DurableTaskAttempt | undefined> {
     const value = await lifecycleOps.getCurrentAgentTaskAttempt(this.#client, taskId);
     return value === undefined ? undefined : structuredClone(value);
+  }
+
+  async listTaskEventsAfter(taskId: string, afterSequence = -1): Promise<OutboxEvent[]> {
+    return structuredClone(await listTaskOutboxEventsAfter(this.#client, taskId, afterSequence));
+  }
+
+  async listCandidateSetsForTask(
+    taskId: string,
+    requesterActorId: string,
+  ): Promise<CandidateSet[]> {
+    return structuredClone(await candidateOps.listCandidateSetsForTask(
+      this.#client,
+      taskId,
+      requesterActorId,
+    ));
   }
 }
