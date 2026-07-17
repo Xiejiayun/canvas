@@ -10,6 +10,7 @@ import type {
   CommitBoardTransactionInput,
   IdempotencyRecord,
   OutboxEvent,
+  OutboxEventDraft,
 } from "@societas/persistence-ports";
 
 export const UTC_TIMESTAMP = "2026-07-16T00:00:00.000Z";
@@ -103,10 +104,9 @@ export function outboxEvent(
   payload: OutboxEvent["payload"] = {
     transactionId: `transaction-${boardId}-1-${suffix}`,
   },
-): OutboxEvent {
+): OutboxEventDraft {
   return {
     eventId: `event-${boardId}-${sequence}-${suffix}`,
-    sequence,
     eventType: "board.transaction.accepted.v1",
     tenantId: "tenant-1",
     projectId: "project-1",
@@ -124,13 +124,12 @@ export function boardBundle(
   boardId = "board-1",
   suffix = "a",
   timestamp = UTC_TIMESTAMP,
-  outboxSequence = sequence,
 ): CommitBoardTransactionInput {
   return {
     snapshot: boardSnapshot(sequence, boardId, suffix, timestamp),
     transaction: boardTransaction(sequence, boardId, suffix, timestamp),
     idempotencyRecord: idempotencyRecord(sequence, boardId, suffix, timestamp),
-    outboxEvent: outboxEvent(outboxSequence, boardId, suffix, timestamp),
+    outboxEvent: outboxEvent(sequence, boardId, suffix, timestamp),
   };
 }
 

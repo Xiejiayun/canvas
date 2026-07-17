@@ -119,7 +119,6 @@ function context(suffix = "1"): ApplyCommandContext {
     acceptedAt: ACCEPTED_AT,
     snapshotId: `snapshot-${suffix}`,
     outboxEventId: `outbox-${suffix}`,
-    outboxSequence: Number(suffix),
     correlationId: "correlation-1",
   };
 }

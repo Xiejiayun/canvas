@@ -48,7 +48,6 @@ function deps(actorId = "agent-1"): CandidateApplyAtomicDeps {
       acceptedAt: ACCEPTED_AT,
       snapshotId: "snapshot-board-1-1",
       outboxEventId: "event-1",
-      outboxSequence: 1,
       correlationId: "correlation-1",
     },
   };
@@ -596,7 +595,6 @@ function depsFor(boardId: string, iteration: number): CandidateApplyAtomicDeps {
       acceptedAt: ACCEPTED_AT,
       snapshotId: `snapshot-${boardId}-1`,
       outboxEventId: `event-${boardId}-1`,
-      outboxSequence: iteration + 1,
       correlationId: `correlation-${boardId}`,
     },
   };

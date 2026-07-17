@@ -99,7 +99,6 @@ function context(sequence: number): ApplyCommandContext {
     acceptedAt: ACCEPTED_AT,
     snapshotId: `snapshot-${sequence}`,
     outboxEventId: `outbox-${sequence}`,
-    outboxSequence: sequence,
     correlationId: `correlation-${sequence}`,
     source: "human",
   };

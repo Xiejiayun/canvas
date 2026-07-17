@@ -197,6 +197,19 @@ const MIGRATIONS: readonly Migration[] = [
          WHERE applied_transaction_id IS NOT NULL`,
     ],
   },
+  {
+    version: 4,
+    name: "persistence_owned_outbox_sequence",
+    statements: [
+      `CREATE TABLE outbox_sequence_state (
+         singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+         last_sequence BIGINT NOT NULL CHECK (last_sequence >= 0)
+       )`,
+      `INSERT INTO outbox_sequence_state (singleton, last_sequence)
+         SELECT TRUE, COALESCE(MAX(sequence), 0)
+         FROM outbox_event`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

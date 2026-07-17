@@ -18,7 +18,6 @@ const deps: CandidateApplyAtomicDeps = {
     acceptedAt: "2026-07-17T00:00:00.000Z",
     snapshotId: "snapshot-1",
     outboxEventId: "outbox-1",
-    outboxSequence: 1,
     correlationId: "correlation-1",
   },
 };

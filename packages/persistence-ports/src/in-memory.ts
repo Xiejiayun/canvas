@@ -12,6 +12,7 @@ import type {
   IdempotencyRecord,
   IdempotencyScope,
   OutboxEvent,
+  OutboxEventDraft,
   PersistencePort,
 } from "./types.js";
 
@@ -106,9 +107,14 @@ function validateIdempotency(record: IdempotencyRecord): void {
   requireNonEmpty(record.createdAt, "idempotency.createdAt");
 }
 
-function validateOutbox(event: OutboxEvent): void {
+function validateOutboxDraft(event: OutboxEventDraft): void {
+  if ("sequence" in event || "publishedAt" in event) {
+    rejectPersistence(
+      "invalid_record",
+      "outbox sequence and publishedAt are persistence-owned",
+    );
+  }
   requireNonEmpty(event.eventId, "outbox.eventId");
-  requireSequence(event.sequence, "outbox.sequence");
   requireNonEmpty(event.eventType, "outbox.eventType");
   requireNonEmpty(event.tenantId, "outbox.tenantId");
   requireNonEmpty(event.projectId, "outbox.projectId");
@@ -117,7 +123,11 @@ function validateOutbox(event: OutboxEvent): void {
   requireNonEmpty(event.correlationId, "outbox.correlationId");
   requireNonEmpty(event.causationId, "outbox.causationId");
   requireNonEmpty(event.createdAt, "outbox.createdAt");
-  if (event.publishedAt !== undefined) requireNonEmpty(event.publishedAt, "outbox.publishedAt");
+}
+
+function draftOf(event: OutboxEvent): OutboxEventDraft {
+  const { sequence: _sequence, publishedAt: _publishedAt, ...draft } = event;
+  return draft;
 }
 
 function scopeKey(scope: IdempotencyScope, idempotencyKey: string): string {
@@ -140,6 +150,7 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
   readonly #transactions = new Map<ID, BoardTransaction>();
   readonly #idempotencyRecords = new Map<string, IdempotencyRecord>();
   readonly #outboxEvents = new Map<ID, OutboxEvent>();
+  #outboxSequence = 0;
 
   constructor(initialSnapshots: readonly BoardSnapshotRecord[] = []) {
     for (const input of initialSnapshots) {
@@ -265,17 +276,20 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
     this.#idempotencyRecords.set(key, stored);
   }
 
-  async appendOutboxEvent(event: OutboxEvent): Promise<void> {
+  async appendOutboxEvent(event: OutboxEventDraft): Promise<OutboxEvent> {
     const stored = clone(event);
-    validateOutbox(stored);
+    validateOutboxDraft(stored);
     const existing = this.#outboxEvents.get(stored.eventId);
     if (existing !== undefined) {
-      if (deepEqual(existing, stored)) return;
+      if (deepEqual(draftOf(existing), stored)) return clone(existing);
       conflict("eventId already refers to a different outbox event", {
         eventId: stored.eventId,
       });
     }
-    this.#outboxEvents.set(stored.eventId, stored);
+    const persisted = { ...stored, sequence: this.#outboxSequence + 1 };
+    this.#outboxEvents.set(stored.eventId, persisted);
+    this.#outboxSequence = persisted.sequence;
+    return clone(persisted);
   }
 
   async listPendingOutboxEvents(afterSequence = -1): Promise<OutboxEvent[]> {
@@ -312,7 +326,7 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
     validateSnapshot(stored.snapshot);
     validateTransaction(stored.transaction);
     validateIdempotency(stored.idempotencyRecord);
-    validateOutbox(stored.outboxEvent);
+    validateOutboxDraft(stored.outboxEvent);
     const { snapshot, transaction, idempotencyRecord, outboxEvent } = stored;
     if (
       snapshot.boardId !== transaction.boardId ||
@@ -340,11 +354,14 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
     ];
     if (existingRecords.some((record) => record !== undefined)) {
       if (
-        existingRecords.every((record) => record !== undefined) &&
+        existingSnapshot !== undefined &&
+        existingTransaction !== undefined &&
+        existingIdempotency !== undefined &&
+        existingOutbox !== undefined &&
         deepEqual(existingSnapshot, snapshot) &&
         deepEqual(existingTransaction, transaction) &&
         deepEqual(existingIdempotency, idempotencyRecord) &&
-        deepEqual(existingOutbox, outboxEvent)
+        deepEqual(draftOf(existingOutbox), outboxEvent)
       ) {
         return;
       }
@@ -386,6 +403,8 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
     this.#snapshots.set(snapshot.snapshotId, snapshot);
     this.#transactions.set(transaction.transactionId, transaction);
     this.#idempotencyRecords.set(idempotencyStorageKey, idempotencyRecord);
-    this.#outboxEvents.set(outboxEvent.eventId, outboxEvent);
+    const persistedOutbox = { ...outboxEvent, sequence: this.#outboxSequence + 1 };
+    this.#outboxEvents.set(outboxEvent.eventId, persistedOutbox);
+    this.#outboxSequence = persistedOutbox.sequence;
   }
 }

@@ -13,6 +13,8 @@ import {
   PostgresCodecError,
   PostgresMigrationError,
   PostgresPersistenceAdapter,
+  type SqlClient,
+  type SqlExecutor,
 } from "../src/index.js";
 import {
   appendCandidateInput,
@@ -46,6 +48,184 @@ after(async () => {
 });
 
 registerCandidateApplyContracts(harness);
+
+test("[OS01] v4 initializes from existing MAX and assigns the next sequence", async () => {
+  await harness.withDatabase(async (database) => {
+    await database.pool.query(
+      `INSERT INTO outbox_event (
+         event_id, sequence, event_type, tenant_id, project_id, board_id, actor_id,
+         correlation_id, causation_id, payload, created_at, published_at
+       ) VALUES ($1, 41, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL)`,
+      [
+        "existing-41",
+        "board.transaction.accepted.v1",
+        "tenant-1",
+        "project-1",
+        "board-1",
+        "actor-1",
+        "correlation-existing",
+        "causation-existing",
+        {},
+        UTC_TIMESTAMP,
+      ],
+    );
+    await database.pool.query("DROP TABLE outbox_sequence_state");
+    await database.pool.query("DELETE FROM schema_migrations WHERE version = 4");
+    await migratePostgresPersistence(database.client);
+    const state = await database.pool.query(
+      "SELECT last_sequence FROM outbox_sequence_state WHERE singleton = TRUE",
+    );
+    assert.equal(String(state.rows[0]?.["last_sequence"]), "41");
+    const persisted = await database.boardAdapter.appendOutboxEvent(
+      outboxEvent(42, "board-1", "next"),
+    );
+    assert.equal(persisted.sequence, 42);
+  });
+});
+
+test("[OS02] separate pools share one monotonic sequence across board and standalone writes", async () => {
+  await harness.withDatabase(async (database) => {
+    const secondPool = database.createPool(2);
+    try {
+      const second = new PostgresPersistenceAdapter(createPgSqlClient(secondPool));
+      const first = await database.boardAdapter.appendOutboxEvent(
+        outboxEvent(1, "board-1", "standalone-a"),
+      );
+      await second.saveBoardSnapshot(boardSnapshot(0, "board-2", "seed"));
+      await second.commitBoardTransaction(boardBundle(1, "board-2", "commit"));
+      const third = await database.boardAdapter.appendOutboxEvent(
+        outboxEvent(3, "board-1", "standalone-b"),
+      );
+      assert.equal(first.sequence, 1);
+      assert.equal(third.sequence, 3);
+      const rows = await database.pool.query(
+        "SELECT sequence FROM outbox_event ORDER BY sequence ASC",
+      );
+      assert.deepEqual(rows.rows.map((row) => Number(row["sequence"])), [1, 2, 3]);
+    } finally {
+      await secondPool.end();
+    }
+  });
+});
+
+test("[OS03] allocator row lock blocks another pool until the holder commits", async () => {
+  await harness.withDatabase(async (database) => {
+    const holder = await database.pool.connect();
+    const secondPool = database.createPool(1);
+    const worker = await secondPool.connect();
+    const workerResult = (result: { rows: unknown[]; rowCount: number | null }) => ({
+      rows: result.rows as Record<string, unknown>[],
+      rowCount: result.rowCount ?? 0,
+    });
+    const workerClient: SqlClient = {
+      async query(text, params) {
+        return workerResult(await worker.query(text, params as unknown[] | undefined));
+      },
+      async transaction(fn) {
+        await worker.query("BEGIN");
+        const executor: SqlExecutor = {
+          async query(text, params) {
+            return workerResult(await worker.query(text, params as unknown[] | undefined));
+          },
+        };
+        try {
+          const result = await fn(executor);
+          await worker.query("COMMIT");
+          return result;
+        } catch (error) {
+          await worker.query("ROLLBACK");
+          throw error;
+        }
+      },
+    };
+    try {
+      const pid = Number((await worker.query("SELECT pg_backend_pid() AS pid")).rows[0]?.["pid"]);
+      await holder.query("BEGIN");
+      await holder.query(
+        "UPDATE outbox_sequence_state SET last_sequence = last_sequence WHERE singleton = TRUE",
+      );
+      const blocked = new PostgresPersistenceAdapter(workerClient).appendOutboxEvent(
+        outboxEvent(1, "board-1", "blocked"),
+      );
+      await waitForCondition(
+        async () => {
+          const status = await database.pool.query(
+            "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1",
+            [pid],
+          );
+          return status.rows[0]?.["wait_event_type"] === "Lock";
+        },
+        () => `worker pid ${pid} did not block on the allocator row`,
+      );
+      await holder.query("COMMIT");
+      assert.equal((await blocked).sequence, 1);
+    } finally {
+      try { await holder.query("ROLLBACK"); } catch {}
+      holder.release();
+      worker.release();
+      await secondPool.end();
+    }
+  });
+});
+
+test("[OS04] failure after allocation rolls back both the event and counter", async () => {
+  await harness.withDatabase(async (database) => {
+    const faultClient: SqlClient = {
+      query: database.client.query.bind(database.client),
+      transaction: (fn) => database.client.transaction((tx) => fn({
+        query(text, params) {
+          if (/^\s*INSERT INTO outbox_event/u.test(text)) {
+            throw new Error("injected post-allocation failure");
+          }
+          return tx.query(text, params);
+        },
+      })),
+    };
+    await assert.rejects(
+      new PostgresPersistenceAdapter(faultClient).appendOutboxEvent(
+        outboxEvent(1, "board-1", "rollback"),
+      ),
+      /injected post-allocation failure/u,
+    );
+    assert.equal(await tableCount(database, "outbox_event"), 0);
+    const state = await database.pool.query(
+      "SELECT last_sequence FROM outbox_sequence_state WHERE singleton = TRUE",
+    );
+    assert.equal(String(state.rows[0]?.["last_sequence"]), "0");
+  });
+});
+
+test("[OS05] exact replay returns the assigned event without advancing the allocator", async () => {
+  await harness.withDatabase(async (database) => {
+    const draft = outboxEvent(1, "board-1", "replay");
+    const first = await database.boardAdapter.appendOutboxEvent(draft);
+    const second = await database.boardAdapter.appendOutboxEvent(draft);
+    assert.deepEqual(second, first);
+    assert.equal(await tableCount(database, "outbox_event"), 1);
+    const state = await database.pool.query(
+      "SELECT last_sequence FROM outbox_sequence_state WHERE singleton = TRUE",
+    );
+    assert.equal(String(state.rows[0]?.["last_sequence"]), "1");
+  });
+});
+
+test("[OS06] BIGINT beyond the JavaScript safe range fails closed and rolls back", async () => {
+  await harness.withDatabase(async (database) => {
+    await database.pool.query(
+      "UPDATE outbox_sequence_state SET last_sequence = $1 WHERE singleton = TRUE",
+      [Number.MAX_SAFE_INTEGER],
+    );
+    await assert.rejects(
+      database.boardAdapter.appendOutboxEvent(outboxEvent(1, "board-1", "overflow")),
+      (error: unknown) => error instanceof PostgresCodecError,
+    );
+    assert.equal(await tableCount(database, "outbox_event"), 0);
+    const state = await database.pool.query(
+      "SELECT last_sequence FROM outbox_sequence_state WHERE singleton = TRUE",
+    );
+    assert.equal(String(state.rows[0]?.["last_sequence"]), String(Number.MAX_SAFE_INTEGER));
+  });
+});
 
 function countValue(row: Record<string, unknown> | undefined): number {
   assert.ok(row !== undefined);
@@ -110,7 +290,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v3 with required relations", async () => {
+test("[01] fresh migration installs v1 through v4 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -119,6 +299,7 @@ test("[01] fresh migration installs v1 through v3 with required relations", asyn
         { version: 1, name: "initial_board_persistence" },
         { version: 2, name: "candidate_persistence" },
         { version: 3, name: "candidate_apply_idempotency" },
+        { version: 4, name: "persistence_owned_outbox_sequence" },
       ],
     );
     const requiredRelations = [
@@ -132,6 +313,7 @@ test("[01] fresh migration installs v1 through v3 with required relations", asyn
       "candidate_set",
       "idempotency_record",
       "outbox_event",
+      "outbox_sequence_state",
     ];
     const relations = await database.pool.query(
       `SELECT relname
@@ -233,7 +415,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4]);
     }, { migrate: false });
   }
 });
@@ -323,7 +505,7 @@ test("[09] same-revision board commits CAS to exactly one winner", async () => {
       const run = async (suffix: string): Promise<void> => {
         await barrier.wait();
         await boardAdapter.commitBoardTransaction(
-          boardBundle(1, boardId, suffix, UTC_TIMESTAMP, iteration + 1),
+          boardBundle(1, boardId, suffix, UTC_TIMESTAMP),
         );
       };
       const results = await Promise.allSettled([run("a"), run("b")]);

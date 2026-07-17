@@ -8,7 +8,6 @@ export type CoarseJobPresenceStatus = "queued" | "running" | "done" | "failed";
 export interface JobPresenceEventContext {
   tenantId: string;
   eventId: string;
-  sequence: number;
   correlationId: string;
   causationId: string;
   createdAt: string;

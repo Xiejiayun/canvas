@@ -11,6 +11,7 @@ import type {
   IdempotencyScope,
   JsonValue,
   OutboxEvent,
+  OutboxEventDraft,
 } from "@societas/persistence-ports";
 
 export const EMPTY_BOARD_SCOPE = "";
@@ -253,6 +254,13 @@ export function canonicalizeOutboxInput(event: OutboxEvent): OutboxEvent {
   return event.publishedAt === undefined
     ? base
     : { ...base, publishedAt: normalizeInputTimestamp(event.publishedAt, "outbox.publishedAt") };
+}
+
+export function canonicalizeOutboxDraftInput(event: OutboxEventDraft): OutboxEventDraft {
+  return {
+    ...event,
+    createdAt: normalizeInputTimestamp(event.createdAt, "outbox.createdAt"),
+  };
 }
 
 export function requireStringColumn(value: unknown, field: string): string {

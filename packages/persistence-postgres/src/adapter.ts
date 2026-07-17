@@ -6,6 +6,7 @@ import type {
   IdempotencyRecord,
   IdempotencyScope,
   OutboxEvent,
+  OutboxEventDraft,
   PersistencePort,
 } from "@societas/persistence-ports";
 
@@ -13,6 +14,7 @@ import {
   assertJsonCompatible,
   boardScopeOf,
   canonicalizeIdempotencyInput,
+  canonicalizeOutboxDraftInput,
   canonicalizeOutboxInput,
   canonicalizeSnapshotInput,
   canonicalizeTransactionInput,
@@ -90,9 +92,14 @@ function validateIdempotency(record: IdempotencyRecord): void {
   requireNonEmpty(record.createdAt, "idempotency.createdAt");
 }
 
-function validateOutbox(event: OutboxEvent): void {
+function validateOutboxDraft(event: OutboxEventDraft): void {
+  if ("sequence" in event || "publishedAt" in event) {
+    rejectPersistence(
+      "invalid_record",
+      "outbox sequence and publishedAt are persistence-owned",
+    );
+  }
   requireNonEmpty(event.eventId, "outbox.eventId");
-  requireSequence(event.sequence, "outbox.sequence");
   requireNonEmpty(event.eventType, "outbox.eventType");
   requireNonEmpty(event.tenantId, "outbox.tenantId");
   requireNonEmpty(event.projectId, "outbox.projectId");
@@ -101,7 +108,11 @@ function validateOutbox(event: OutboxEvent): void {
   requireNonEmpty(event.correlationId, "outbox.correlationId");
   requireNonEmpty(event.causationId, "outbox.causationId");
   requireNonEmpty(event.createdAt, "outbox.createdAt");
-  if (event.publishedAt !== undefined) requireNonEmpty(event.publishedAt, "outbox.publishedAt");
+}
+
+function draftOf(event: OutboxEvent): OutboxEventDraft {
+  const { sequence: _sequence, publishedAt: _publishedAt, ...draft } = event;
+  return draft;
 }
 
 function deepEqual(left: unknown, right: unknown): boolean {
@@ -363,11 +374,56 @@ export class PostgresPersistenceAdapter implements PersistencePort {
     );
   }
 
-  async appendOutboxEvent(event: OutboxEvent): Promise<void> {
-    validateOutbox(event);
-    await this.#client.transaction(async (tx) => {
-      await this.#insertOutbox(tx, event);
+  async appendOutboxEvent(event: OutboxEventDraft): Promise<OutboxEvent> {
+    validateOutboxDraft(event);
+    return this.#client.transaction(async (tx) => {
+      await this.#lockOutboxSequenceState(tx);
+      const canonicalDraft = canonicalizeOutboxDraftInput(event);
+      const existing = await this.#existsOutbox(tx, event.eventId);
+      if (existing !== undefined) {
+        if (deepEqual(draftOf(existing), canonicalDraft)) return structuredClone(existing);
+        conflict("eventId already refers to a different outbox event", {
+          eventId: event.eventId,
+        });
+      }
+      const persisted = {
+        ...canonicalDraft,
+        sequence: await this.#allocateOutboxSequence(tx),
+      };
+      await this.#insertOutbox(tx, persisted);
+      return structuredClone(persisted);
     });
+  }
+
+  async #lockOutboxSequenceState(tx: SqlExecutor): Promise<number> {
+    const result = await tx.query(
+      "SELECT last_sequence FROM outbox_sequence_state WHERE singleton = TRUE FOR UPDATE",
+    );
+    const row = result.rows[0] as { last_sequence?: unknown } | undefined;
+    if (row?.last_sequence === undefined) {
+      throw new PostgresCodecError(
+        "outbox sequence state singleton is missing",
+        "outbox_sequence_state.last_sequence",
+      );
+    }
+    return int8ToSafeNumber(row.last_sequence, "outbox_sequence_state.last_sequence");
+  }
+
+  async #allocateOutboxSequence(tx: SqlExecutor): Promise<number> {
+    const result = await tx.query(
+      `UPDATE outbox_sequence_state
+       SET last_sequence = last_sequence + 1
+       WHERE singleton = TRUE
+       RETURNING last_sequence`,
+    );
+    const row = result.rows[0] as { last_sequence?: unknown } | undefined;
+    if (row?.last_sequence === undefined) {
+      throw new PostgresCodecError(
+        "outbox sequence state singleton is missing",
+        "outbox_sequence_state.last_sequence",
+      );
+    }
+    return int8ToSafeNumber(row.last_sequence, "outbox_sequence_state.last_sequence");
   }
 
   async #insertOutbox(tx: SqlExecutor, event: OutboxEvent): Promise<boolean> {
@@ -452,7 +508,7 @@ export class PostgresPersistenceAdapter implements PersistencePort {
     validateSnapshot(input.snapshot);
     validateTransaction(input.transaction);
     validateIdempotency(input.idempotencyRecord);
-    validateOutbox(input.outboxEvent);
+    validateOutboxDraft(input.outboxEvent);
     const { snapshot, transaction, idempotencyRecord, outboxEvent } = input;
     if (
       snapshot.boardId !== transaction.boardId ||
@@ -468,9 +524,10 @@ export class PostgresPersistenceAdapter implements PersistencePort {
       const canonicalSnapshot = canonicalizeSnapshotInput(snapshot);
       const canonicalTransaction = canonicalizeTransactionInput(transaction);
       const canonicalIdempotency = canonicalizeIdempotencyInput(idempotencyRecord);
-      const canonicalOutbox = canonicalizeOutboxInput(outboxEvent);
+      const canonicalOutbox = canonicalizeOutboxDraftInput(outboxEvent);
 
       const currentSequence = await this.#lockBoardHead(tx, transaction.boardId);
+      await this.#lockOutboxSequenceState(tx);
       const latest = await this.#getLatestBoardSnapshot(tx, transaction.boardId);
       const latestSequence = latest?.boardSequence ?? 0;
       if (currentSequence !== latestSequence) {
@@ -503,7 +560,7 @@ export class PostgresPersistenceAdapter implements PersistencePort {
           deepEqual(existingSnapshot, canonicalSnapshot) &&
           deepEqual(existingTransaction, canonicalTransaction) &&
           deepEqual(existingIdempotency, canonicalIdempotency) &&
-          deepEqual(existingOutbox, canonicalOutbox)
+          deepEqual(draftOf(existingOutbox), canonicalOutbox)
         ) {
           return;
         }
@@ -548,7 +605,10 @@ export class PostgresPersistenceAdapter implements PersistencePort {
       await this.#insertSnapshot(tx, snapshot);
       await this.#insertTransaction(tx, canonicalTransaction);
       await this.#insertIdempotency(tx, idempotencyRecord);
-      await this.#insertOutbox(tx, outboxEvent);
+      await this.#insertOutbox(tx, {
+        ...canonicalOutbox,
+        sequence: await this.#allocateOutboxSequence(tx),
+      });
 
       await this.#advanceBoardHead(
         tx,

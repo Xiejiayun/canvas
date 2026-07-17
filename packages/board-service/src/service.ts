@@ -18,7 +18,7 @@ import type {
   IdempotencyRecord,
   IdempotencyScope,
   JsonValue,
-  OutboxEvent,
+  OutboxEventDraft,
   PersistencePort,
 } from "@societas/persistence-ports";
 import {
@@ -45,7 +45,6 @@ export interface ApplyCommandContext {
   acceptedAt: ISODateTime;
   snapshotId: ID;
   outboxEventId: ID;
-  outboxSequence: number;
   correlationId: ID;
   causationId?: ID;
   source?: TransactionSource;
@@ -242,9 +241,8 @@ export class BoardService {
       createdAt: context.acceptedAt,
       verified: true,
     };
-    const outboxEvent: OutboxEvent = {
+    const outboxEvent: OutboxEventDraft = {
       eventId: context.outboxEventId,
-      sequence: context.outboxSequence,
       eventType: "board.transaction.accepted",
       tenantId: context.tenantId,
       projectId: nextDocument.projectId,

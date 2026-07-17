@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   InMemoryPersistenceAdapter,
-  type OutboxEvent,
+  type OutboxEventDraft,
 } from "@societas/persistence-ports";
 import type { JobPresenceStatus } from "@societas/presence-projection";
 
@@ -22,10 +22,9 @@ function presenceEvent(
   status: JobPresenceStatus,
   boardId: string | null = BOARD_ID,
   type = "diagram",
-): OutboxEvent {
+): OutboxEventDraft {
   return {
     eventId: `presence-${sequence}`,
-    sequence,
     eventType: "agent.job.presence.changed",
     tenantId: "tenant-1",
     projectId: "project-1",
@@ -38,10 +37,9 @@ function presenceEvent(
   };
 }
 
-function nonPresenceEvent(sequence: number): OutboxEvent {
+function nonPresenceEvent(sequence: number): OutboxEventDraft {
   return {
     eventId: `board-${sequence}`,
-    sequence,
     eventType: "board.transaction.accepted",
     tenantId: "tenant-1",
     projectId: "project-1",
@@ -69,7 +67,7 @@ function rejectionCode(response: PresenceTransportResponse): string | undefined 
 
 async function append(
   adapter: InMemoryPersistenceAdapter,
-  ...events: OutboxEvent[]
+  ...events: OutboxEventDraft[]
 ): Promise<void> {
   for (const event of events) {
     await adapter.appendOutboxEvent(event);

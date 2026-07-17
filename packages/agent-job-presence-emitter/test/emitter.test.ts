@@ -11,6 +11,7 @@ import {
   InMemoryPersistenceAdapter,
   PersistenceRejected,
   type OutboxEvent,
+  type OutboxEventDraft,
 } from "@societas/persistence-ports";
 import { projectPresenceFromOutbox } from "@societas/presence-projection";
 
@@ -79,7 +80,6 @@ function input(
     context: {
       tenantId: "tenant-1",
       eventId: `event-${sequence}`,
-      sequence,
       correlationId: `trace-${sequence}`,
       causationId: `transition-${sequence}`,
       createdAt: `2026-07-16T00:00:${String(sequence).padStart(2, "0")}.000Z`,
@@ -89,9 +89,13 @@ function input(
 
 class CapturePort implements JobPresenceOutboxPort {
   events: OutboxEvent[] = [];
+  #sequence = 0;
 
-  async appendOutboxEvent(event: OutboxEvent): Promise<void> {
-    this.events.push(event);
+  async appendOutboxEvent(event: OutboxEventDraft): Promise<OutboxEvent> {
+    const persisted = { ...event, sequence: this.#sequence + 1 };
+    this.#sequence = persisted.sequence;
+    this.events.push(persisted);
+    return persisted;
   }
 }
 
@@ -161,7 +165,7 @@ test("identity derives from task while trace metadata remains server-injected", 
   );
   assert.deepEqual(event, {
     eventId: "event-7",
-    sequence: 7,
+    sequence: 1,
     eventType: "agent.job.presence.changed",
     tenantId: "tenant-1",
     projectId: "project-1",
@@ -222,16 +226,6 @@ test("input and server-owned context are closed and validated", async () => {
     "$.extra",
   );
 
-  const badSequence = input({ kind: "task", task: task("queued") }) as unknown as {
-    context: Record<string, unknown>;
-  };
-  badSequence.context.sequence = -1;
-  const sequenceError = await emitterRejection(() =>
-    emitJobPresenceEvent(badSequence, new CapturePort()),
-  );
-  assert.equal(sequenceError.rejection.code, "invalid_value");
-  assert.equal(sequenceError.rejection.path, "$.context.sequence");
-
   const missingTrace = input({ kind: "task", task: task("queued") }) as unknown as {
     context: Record<string, unknown>;
   };
@@ -260,7 +254,7 @@ test("same-input retry is idempotent and same event id with different data confl
   );
 });
 
-test("two injected sequences project end to end into one advancing task job", async () => {
+test("persistence-assigned sequences project end to end into one advancing task job", async () => {
   const port = new InMemoryPersistenceAdapter();
   await emitJobPresenceEvent(input({ kind: "task", task: task("queued") }, 1), port);
   await emitJobPresenceEvent(input({ kind: "attempt", task: task("running"), attempt: attempt("running") }, 2), port);
@@ -287,12 +281,14 @@ test("emitter is not an Agent transition plus outbox atomic unit of work", async
   assert.equal(port.events.length, 1);
 });
 
-test("returned event is defensive against port mutation", async () => {
-  let captured: OutboxEvent | undefined;
+test("returned event is defensive against port input mutation", async () => {
+  let captured: OutboxEventDraft | undefined;
   const port: JobPresenceOutboxPort = {
-    async appendOutboxEvent(event): Promise<void> {
+    async appendOutboxEvent(event): Promise<OutboxEvent> {
+      const persisted = { ...structuredClone(event), sequence: 1 };
       captured = event;
       (event.payload as { status: string }).status = "failed";
+      return persisted;
     },
   };
   const returned = await emitJobPresenceEvent(

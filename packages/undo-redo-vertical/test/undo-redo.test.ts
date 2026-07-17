@@ -117,7 +117,6 @@ class Harness {
       acceptedAt: ACCEPTED_AT,
       snapshotId: `snapshot-${suffix}`,
       outboxEventId: `outbox-${suffix}`,
-      outboxSequence: this.#applyCounter,
       correlationId: `correlation-${suffix}`,
     };
   }

@@ -47,7 +47,6 @@ function deps(
       acceptedAt: timestamp,
       snapshotId: `snapshot-${suffix}`,
       outboxEventId: `outbox-${suffix}`,
-      outboxSequence: sequence,
       correlationId: `correlation-${suffix}`,
     },
   };
@@ -166,10 +165,6 @@ test("each valid request receives fresh factory deps", async () => {
   assert.notEqual(
     first.boardContext.outboxEventId,
     second.boardContext.outboxEventId,
-  );
-  assert.notEqual(
-    first.boardContext.outboxSequence,
-    second.boardContext.outboxSequence,
   );
   assert.notEqual(first.boardContext.acceptedAt, second.boardContext.acceptedAt);
 });

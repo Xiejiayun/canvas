@@ -53,11 +53,13 @@ export interface OutboxEvent {
   publishedAt?: ISODateTime;
 }
 
+export type OutboxEventDraft = Omit<OutboxEvent, "sequence" | "publishedAt">;
+
 export interface CommitBoardTransactionInput {
   snapshot: BoardSnapshotRecord;
   transaction: BoardTransaction;
   idempotencyRecord: IdempotencyRecord;
-  outboxEvent: OutboxEvent;
+  outboxEvent: OutboxEventDraft;
 }
 
 export interface BoardSnapshotRepository {
@@ -83,7 +85,7 @@ export interface IdempotencyRepository {
 }
 
 export interface OutboxRepository {
-  appendOutboxEvent(event: OutboxEvent): Promise<void>;
+  appendOutboxEvent(event: OutboxEventDraft): Promise<OutboxEvent>;
   listPendingOutboxEvents(afterSequence?: number): Promise<OutboxEvent[]>;
   markOutboxEventPublished(eventId: ID, publishedAt: ISODateTime): Promise<void>;
 }

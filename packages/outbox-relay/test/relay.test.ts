@@ -3,15 +3,14 @@ import { test } from "node:test";
 
 import {
   InMemoryPersistenceAdapter,
-  type OutboxEvent,
+  type OutboxEventDraft,
 } from "@societas/persistence-ports";
 
 import { OutboxRelay, OutboxRelayRejected } from "../src/index.js";
 
-function event(sequence: number): OutboxEvent {
+function event(sequence: number): OutboxEventDraft {
   return {
     eventId: `event-${sequence}`,
-    sequence,
     eventType: "board.transaction.accepted.v1",
     tenantId: "tenant-1",
     projectId: "project-1",
@@ -26,7 +25,7 @@ function event(sequence: number): OutboxEvent {
 
 async function seededPort(count = 3): Promise<InMemoryPersistenceAdapter> {
   const port = new InMemoryPersistenceAdapter();
-  for (let sequence = count; sequence >= 1; sequence -= 1) {
+  for (let sequence = 1; sequence <= count; sequence += 1) {
     await port.appendOutboxEvent(event(sequence));
   }
   return port;

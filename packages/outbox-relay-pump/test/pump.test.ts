@@ -11,6 +11,7 @@ import type { OutboxRelayPort } from "@societas/outbox-relay";
 import {
   InMemoryPersistenceAdapter,
   type OutboxEvent,
+  type OutboxEventDraft,
 } from "@societas/persistence-ports";
 import { UndoLineageProjectionRejected } from "@societas/undo-lineage-projection";
 import { UndoLineageRejected } from "@societas/undo-lineage-store";
@@ -66,11 +67,10 @@ function event(
   sequence: number,
   source: BoardTransaction["source"] = "human",
   requestedIntent?: string,
-): OutboxEvent {
+): OutboxEventDraft {
   const tx = transaction(sequence, source);
   return {
     eventId: `event-${sequence}`,
-    sequence,
     eventType: "board.transaction.accepted",
     tenantId: "tenant-1",
     projectId: "project-1",
@@ -124,9 +124,9 @@ test("empty source drains as a deterministic no-op", async () => {
 
 test("one drain projects a sorted batch and advances the cursor", async () => {
   const port = new InMemoryPersistenceAdapter();
-  await port.appendOutboxEvent(event(3, "human", "redo:transaction-1"));
   await port.appendOutboxEvent(event(1));
   await port.appendOutboxEvent(event(2, "undo", "undo:transaction-1"));
+  await port.appendOutboxEvent(event(3, "human", "redo:transaction-1"));
   const subject = pump(port);
   const result = await subject.drain();
   assert.equal(result.status, "drained");
@@ -201,13 +201,15 @@ test("lineage projection and store conflicts preserve original error identity", 
 });
 
 test("non-monotonic new events fail without moving the cursor", async () => {
-  const seededPort = new InMemoryPersistenceAdapter();
-  await seededPort.appendOutboxEvent(event(1));
-  const seeded = pump(seededPort);
+  const first: OutboxEvent = { ...event(1), sequence: 1 };
+  const older: OutboxEvent = { ...event(1), eventId: "event-older", sequence: 1 };
+  let reads = 0;
+  const port: OutboxRelayPort = {
+    listPendingOutboxEvents: async () => reads++ === 0 ? [first] : [older],
+    markOutboxEventPublished: async () => undefined,
+  };
+  const seeded = pump(port);
   await seeded.drain();
-  const older = event(1);
-  older.eventId = "event-older";
-  await seededPort.appendOutboxEvent(older);
   const result = await seeded.drain();
   assert.equal(result.status, "failed");
   assert.ok(result.error instanceof OutboxRelayPumpRejected);

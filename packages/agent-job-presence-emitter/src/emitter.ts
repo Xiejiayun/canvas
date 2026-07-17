@@ -10,7 +10,7 @@ import {
   type AgentAttempt,
   type AgentTask,
 } from "@societas/agent-contracts";
-import type { OutboxEvent } from "@societas/persistence-ports";
+import type { OutboxEvent, OutboxEventDraft } from "@societas/persistence-ports";
 
 import { rejectJobPresenceEmitter } from "./errors.js";
 import {
@@ -30,7 +30,6 @@ const ATTEMPT_SOURCE_KEYS = new Set(["kind", "task", "attempt"]);
 const CONTEXT_KEYS = new Set([
   "tenantId",
   "eventId",
-  "sequence",
   "correlationId",
   "causationId",
   "createdAt",
@@ -83,22 +82,6 @@ function stringAt(value: RecordValue, key: string, path: string): string {
   return field;
 }
 
-function sequenceAt(value: RecordValue, path: string): number {
-  const fieldPath = `${path}.sequence`;
-  const field = fieldAt(value, "sequence", path);
-  if (typeof field !== "number") {
-    rejectJobPresenceEmitter("invalid_type", "must be a number", fieldPath);
-  }
-  if (!Number.isSafeInteger(field) || field < 0) {
-    rejectJobPresenceEmitter(
-      "invalid_value",
-      "must be a safe integer >= 0",
-      fieldPath,
-    );
-  }
-  return field;
-}
-
 function contextAt(value: unknown): JobPresenceEventContext {
   const path = "$.context";
   const context = recordAt(value, path);
@@ -106,7 +89,6 @@ function contextAt(value: unknown): JobPresenceEventContext {
   return {
     tenantId: stringAt(context, "tenantId", path),
     eventId: stringAt(context, "eventId", path),
-    sequence: sequenceAt(context, path),
     correlationId: stringAt(context, "correlationId", path),
     causationId: stringAt(context, "causationId", path),
     createdAt: stringAt(context, "createdAt", path),
@@ -188,7 +170,7 @@ function attemptStatus(status: AgentAttempt["status"]): CoarseJobPresenceStatus 
   }
 }
 
-function eventFor(input: EmitJobPresenceEventInput): OutboxEvent {
+function eventFor(input: EmitJobPresenceEventInput): OutboxEventDraft {
   const { source, context } = input;
   const task = source.task;
   const status = source.kind === "task"
@@ -196,7 +178,6 @@ function eventFor(input: EmitJobPresenceEventInput): OutboxEvent {
     : attemptStatus(source.attempt.status);
   return {
     eventId: context.eventId,
-    sequence: context.sequence,
     eventType: AGENT_JOB_PRESENCE_CHANGED,
     tenantId: context.tenantId,
     projectId: task.projectId,
@@ -219,6 +200,5 @@ export async function emitJobPresenceEvent(
   port: JobPresenceOutboxPort,
 ): Promise<OutboxEvent> {
   const event = eventFor(inputAt(input));
-  await port.appendOutboxEvent(clone(event));
-  return clone(event);
+  return clone(await port.appendOutboxEvent(clone(event)));
 }

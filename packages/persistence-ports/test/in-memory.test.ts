@@ -12,7 +12,7 @@ import {
   type BoardSnapshotRecord,
   type CommitBoardTransactionInput,
   type IdempotencyRecord,
-  type OutboxEvent,
+  type OutboxEventDraft,
 } from "../src/index.js";
 
 const ACCEPTED_AT = "2026-07-16T00:00:00.000Z";
@@ -75,10 +75,9 @@ function idempotency(sequence: number, boardId = "board-1"): IdempotencyRecord {
   };
 }
 
-function outbox(sequence: number, boardId = "board-1"): OutboxEvent {
+function outbox(sequence: number, boardId = "board-1"): OutboxEventDraft {
   return {
     eventId: `event-${boardId}-${sequence}`,
-    sequence,
     eventType: "board.transaction.accepted.v1",
     tenantId: "tenant-1",
     projectId: "project-1",
@@ -206,7 +205,6 @@ test("transaction and outbox reads are deterministically ordered", async () => {
     const boardId = sequence % 2 === 0 ? "board-a" : "board-b";
     const boardSequence = Math.ceil(sequence / 2);
     const input = bundle(boardSequence, boardId);
-    input.outboxEvent.sequence = 13 - sequence;
     await adapter.commitBoardTransaction(input);
   }
   assert.deepEqual(

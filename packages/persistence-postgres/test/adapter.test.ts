@@ -7,7 +7,7 @@ import {
   type BoardSnapshotRecord,
   type CommitBoardTransactionInput,
   type IdempotencyRecord,
-  type OutboxEvent,
+  type OutboxEventDraft,
 } from "@societas/persistence-ports";
 
 import {
@@ -85,10 +85,9 @@ function idempotency(sequence: number, boardId = "board-1"): IdempotencyRecord {
   };
 }
 
-function outbox(sequence: number, boardId = "board-1"): OutboxEvent {
+function outbox(sequence: number, boardId = "board-1"): OutboxEventDraft {
   return {
     eventId: `event-${boardId}-${sequence}`,
-    sequence,
     eventType: "board.transaction.accepted.v1",
     tenantId: "tenant-1",
     projectId: "project-1",
@@ -170,6 +169,7 @@ class FakeDb {
   transactions: FakeTransactionRow[] = [];
   idempotency: FakeIdempotencyRow[] = [];
   outbox: FakeOutboxRow[] = [];
+  outboxSequence = 0;
   head = new Map<string, number>();
 }
 
@@ -304,6 +304,13 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
     return { rows: [{ idempotency_key }], rowCount: 1 };
   }
 
+  if (text.startsWith("SELECT last_sequence FROM outbox_sequence_state")) {
+    return { rows: [{ last_sequence: db.outboxSequence }], rowCount: 1 };
+  }
+  if (text.startsWith("UPDATE outbox_sequence_state SET last_sequence")) {
+    db.outboxSequence += 1;
+    return { rows: [{ last_sequence: db.outboxSequence }], rowCount: 1 };
+  }
   if (text.startsWith("SELECT published_at FROM outbox_event WHERE event_id")) {
     const row = db.outbox.find((r) => r.event_id === p[0]);
     return row === undefined
@@ -352,6 +359,7 @@ function snapshotDb(db: FakeDb): FakeDb {
   copy.transactions = structuredClone(db.transactions);
   copy.idempotency = structuredClone(db.idempotency);
   copy.outbox = structuredClone(db.outbox);
+  copy.outboxSequence = db.outboxSequence;
   copy.head = new Map(db.head);
   return copy;
 }
@@ -361,6 +369,7 @@ function restoreDb(target: FakeDb, source: FakeDb): void {
   target.transactions = source.transactions;
   target.idempotency = source.idempotency;
   target.outbox = source.outbox;
+  target.outboxSequence = source.outboxSequence;
   target.head = source.head;
 }
 
@@ -499,7 +508,6 @@ test("stale beforeBoardRevision is a conflicting_record", async () => {
   stale.transaction.transactionId = "transaction-x";
   stale.idempotencyRecord.idempotencyKey = "key-x";
   stale.outboxEvent.eventId = "event-x";
-  stale.outboxEvent.sequence = 99;
   await expectRejected(adapter.commitBoardTransaction(stale), "conflicting_record");
 });
 
@@ -603,7 +611,6 @@ test("a subsequent commit CASes against the head that saveBoardSnapshot advanced
   stale.transaction.transactionId = "transaction-stale";
   stale.idempotencyRecord.idempotencyKey = "key-stale";
   stale.outboxEvent.eventId = "event-stale";
-  stale.outboxEvent.sequence = 77;
   await expectRejected(adapter.commitBoardTransaction(stale), "conflicting_record");
 });
 

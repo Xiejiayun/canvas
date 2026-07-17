@@ -127,6 +127,7 @@ class FakeDb {
   transactions: TransactionRow[] = [];
   idempotency: IdemRow[] = [];
   outbox: OutboxRow[] = [];
+  outboxSequence = 0;
   head = new Map<string, number>();
   sets: SetRow[] = [];
   revisions: RevisionRow[] = [];
@@ -218,6 +219,13 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
     return { rows: [{ idempotency_key }], rowCount: 1 };
   }
 
+  if (text.startsWith("SELECT last_sequence FROM outbox_sequence_state")) {
+    return { rows: [{ last_sequence: db.outboxSequence }], rowCount: 1 };
+  }
+  if (text.startsWith("UPDATE outbox_sequence_state SET last_sequence")) {
+    db.outboxSequence += 1;
+    return { rows: [{ last_sequence: db.outboxSequence }], rowCount: 1 };
+  }
   if (text.startsWith("SELECT published_at FROM outbox_event WHERE event_id")) {
     const row = db.outbox.find((r) => r.event_id === p[0]);
     return row === undefined ? empty() : { rows: [{ published_at: row.published_at }], rowCount: 1 };
@@ -328,6 +336,7 @@ function snapshotDb(db: FakeDb): FakeDb {
   copy.transactions = structuredClone(db.transactions);
   copy.idempotency = structuredClone(db.idempotency);
   copy.outbox = structuredClone(db.outbox);
+  copy.outboxSequence = db.outboxSequence;
   copy.head = new Map(db.head);
   copy.sets = structuredClone(db.sets);
   copy.revisions = structuredClone(db.revisions);
@@ -339,6 +348,7 @@ function restoreDb(target: FakeDb, source: FakeDb): void {
   target.transactions = source.transactions;
   target.idempotency = source.idempotency;
   target.outbox = source.outbox;
+  target.outboxSequence = source.outboxSequence;
   target.head = source.head;
   target.sets = source.sets;
   target.revisions = source.revisions;
@@ -441,7 +451,6 @@ function deps(actorId = "agent-1"): CandidateApplyAtomicDeps {
       acceptedAt: ACCEPTED_AT,
       snapshotId: "snapshot-board-1-1",
       outboxEventId: "event-1",
-      outboxSequence: 1,
       correlationId: "correlation-1",
     },
   };

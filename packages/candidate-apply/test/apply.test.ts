@@ -188,7 +188,6 @@ async function context(
       acceptedAt: APPLIED_AT,
       snapshotId: "snapshot-8",
       outboxEventId: "outbox-8",
-      outboxSequence: 8,
       correlationId: "correlation-1",
     },
   };
