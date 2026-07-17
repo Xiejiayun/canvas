@@ -12,24 +12,30 @@ import type {
 
 import {
   assertJsonCompatible,
-  boardScopeOf,
   canonicalizeIdempotencyInput,
   canonicalizeOutboxDraftInput,
-  canonicalizeOutboxInput,
   canonicalizeSnapshotInput,
   canonicalizeTransactionInput,
-  idempotencyToRow,
   int8ToSafeNumber,
   normalizeInputTimestamp,
-  outboxToRow,
   PostgresCodecError,
-  rowToIdempotency,
   rowToOutbox,
   rowToSnapshot,
   rowToTransaction,
   snapshotToRow,
   toCanonicalUtc,
 } from "./codec.js";
+import {
+  getIdempotencyRecord as getIdempotencyRecordOperation,
+  insertIdempotencyRecord,
+} from "./idempotency-operations.js";
+import {
+  allocateOutboxSequence,
+  appendOutboxEvent as appendOutboxEventOperation,
+  getOutboxEvent,
+  insertOutboxEvent,
+  lockOutboxSequenceState,
+} from "./outbox-operations.js";
 import type { SqlExecutor, SqlClient } from "./sql-client.js";
 
 function requireNonEmpty(value: string, field: string): void {
@@ -151,8 +157,6 @@ function conflict(message: string, detail: Record<string, unknown>): never {
 const SNAPSHOT_COLUMNS =
   "snapshot_id, board_id, board_sequence, document, content_hash, created_at";
 const TRANSACTION_COLUMNS = "transaction_id, board_id, board_sequence, payload";
-const IDEMPOTENCY_COLUMNS =
-  "tenant_id, actor_id, operation, board_id, idempotency_key, request_hash, result, created_at";
 const OUTBOX_COLUMNS =
   "event_id, sequence, event_type, tenant_id, project_id, board_id, actor_id, " +
   "correlation_id, causation_id, payload, created_at, published_at";
@@ -323,14 +327,7 @@ export class PostgresPersistenceAdapter implements PersistencePort {
     scope: IdempotencyScope,
     idempotencyKey: string,
   ): Promise<IdempotencyRecord | undefined> {
-    const result = await tx.query(
-      `SELECT ${IDEMPOTENCY_COLUMNS} FROM idempotency_record
-       WHERE tenant_id = $1 AND actor_id = $2 AND operation = $3
-         AND board_scope = $4 AND idempotency_key = $5`,
-      [scope.tenantId, scope.actorId, scope.operation, boardScopeOf(scope), idempotencyKey],
-    );
-    const row = result.rows[0];
-    return row === undefined ? undefined : rowToIdempotency(row as never);
+    return getIdempotencyRecordOperation(tx, scope, idempotencyKey);
   }
 
   async saveIdempotencyRecord(record: IdempotencyRecord): Promise<void> {
@@ -341,131 +338,24 @@ export class PostgresPersistenceAdapter implements PersistencePort {
   }
 
   async #insertIdempotency(tx: SqlExecutor, record: IdempotencyRecord): Promise<boolean> {
-    const row = idempotencyToRow(record);
-    const inserted = await tx.query(
-      `INSERT INTO idempotency_record
-         (tenant_id, actor_id, operation, board_scope, idempotency_key,
-          board_id, request_hash, result, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       ON CONFLICT DO NOTHING
-       RETURNING idempotency_key`,
-      [
-        row.tenantId,
-        row.actorId,
-        row.operation,
-        row.boardScope,
-        row.idempotencyKey,
-        row.boardId,
-        row.requestHash,
-        row.result,
-        row.createdAt,
-      ],
-    );
-    if (inserted.rowCount === 1) return true;
-
-    const existing = await this.#getIdempotencyRecord(tx, record.scope, record.idempotencyKey);
-    if (existing !== undefined && deepEqual(existing, canonicalizeIdempotencyInput(record))) {
-      return false;
-    }
-    rejectPersistence(
-      "idempotency_key_reused",
-      "idempotency key was reused with different data",
-      { idempotencyKey: record.idempotencyKey },
-    );
+    return insertIdempotencyRecord(tx, record);
   }
 
   async appendOutboxEvent(event: OutboxEventDraft): Promise<OutboxEvent> {
     validateOutboxDraft(event);
-    return this.#client.transaction(async (tx) => {
-      await this.#lockOutboxSequenceState(tx);
-      const canonicalDraft = canonicalizeOutboxDraftInput(event);
-      const existing = await this.#existsOutbox(tx, event.eventId);
-      if (existing !== undefined) {
-        if (deepEqual(draftOf(existing), canonicalDraft)) return structuredClone(existing);
-        conflict("eventId already refers to a different outbox event", {
-          eventId: event.eventId,
-        });
-      }
-      const persisted = {
-        ...canonicalDraft,
-        sequence: await this.#allocateOutboxSequence(tx),
-      };
-      await this.#insertOutbox(tx, persisted);
-      return structuredClone(persisted);
-    });
+    return this.#client.transaction((tx) => appendOutboxEventOperation(tx, event));
   }
 
   async #lockOutboxSequenceState(tx: SqlExecutor): Promise<number> {
-    const result = await tx.query(
-      "SELECT last_sequence FROM outbox_sequence_state WHERE singleton = TRUE FOR UPDATE",
-    );
-    const row = result.rows[0] as { last_sequence?: unknown } | undefined;
-    if (row?.last_sequence === undefined) {
-      throw new PostgresCodecError(
-        "outbox sequence state singleton is missing",
-        "outbox_sequence_state.last_sequence",
-      );
-    }
-    return int8ToSafeNumber(row.last_sequence, "outbox_sequence_state.last_sequence");
+    return lockOutboxSequenceState(tx);
   }
 
   async #allocateOutboxSequence(tx: SqlExecutor): Promise<number> {
-    const result = await tx.query(
-      `UPDATE outbox_sequence_state
-       SET last_sequence = last_sequence + 1
-       WHERE singleton = TRUE
-       RETURNING last_sequence`,
-    );
-    const row = result.rows[0] as { last_sequence?: unknown } | undefined;
-    if (row?.last_sequence === undefined) {
-      throw new PostgresCodecError(
-        "outbox sequence state singleton is missing",
-        "outbox_sequence_state.last_sequence",
-      );
-    }
-    return int8ToSafeNumber(row.last_sequence, "outbox_sequence_state.last_sequence");
+    return allocateOutboxSequence(tx);
   }
 
   async #insertOutbox(tx: SqlExecutor, event: OutboxEvent): Promise<boolean> {
-    const row = outboxToRow(event);
-    const inserted = await tx.query(
-      `INSERT INTO outbox_event (${OUTBOX_COLUMNS})
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-       ON CONFLICT DO NOTHING
-       RETURNING event_id`,
-      [
-        row.eventId,
-        row.sequence,
-        row.eventType,
-        row.tenantId,
-        row.projectId,
-        row.boardId,
-        row.actorId,
-        row.correlationId,
-        row.causationId,
-        row.payload,
-        row.createdAt,
-        row.publishedAt,
-      ],
-    );
-    if (inserted.rowCount === 1) return true;
-
-    const byId = await tx.query(
-      `SELECT ${OUTBOX_COLUMNS} FROM outbox_event WHERE event_id = $1`,
-      [row.eventId],
-    );
-    const existingById = byId.rows[0];
-    if (existingById !== undefined) {
-      if (deepEqual(rowToOutbox(existingById as never), canonicalizeOutboxInput(event))) {
-        return false;
-      }
-      conflict("eventId already refers to a different outbox event", {
-        eventId: event.eventId,
-      });
-    }
-    conflict("sequence already refers to a different outbox event", {
-      sequence: event.sequence,
-    });
+    return insertOutboxEvent(tx, event);
   }
 
   async listPendingOutboxEvents(afterSequence = -1): Promise<OutboxEvent[]> {
@@ -648,12 +538,7 @@ export class PostgresPersistenceAdapter implements PersistencePort {
   }
 
   async #existsOutbox(tx: SqlExecutor, eventId: ID): Promise<OutboxEvent | undefined> {
-    const result = await tx.query(
-      `SELECT ${OUTBOX_COLUMNS} FROM outbox_event WHERE event_id = $1`,
-      [eventId],
-    );
-    const row = result.rows[0];
-    return row === undefined ? undefined : rowToOutbox(row as never);
+    return getOutboxEvent(tx, eventId);
   }
 
   async #insertTransaction(tx: SqlExecutor, transaction: BoardTransaction): Promise<void> {
