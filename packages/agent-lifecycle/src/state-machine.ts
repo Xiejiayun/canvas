@@ -242,7 +242,31 @@ function assertShapeForStatus(taskAttempt: DurableTaskAttempt): void {
 
   switch (task.task.status) {
     case "created":
+      // create→queued is the only supported entry. A created task must be paired with the
+      // exact clean initial attempt: nested status queued, leaseVersion 0, no residue.
+      if (attempt.attempt.status !== "queued") {
+        reject("corrupt_record", "created task must pair with a queued initial attempt", {
+          attemptStatus: attempt.attempt.status,
+        });
+      }
+      if (attempt.leaseVersion !== 0) {
+        reject("corrupt_record", "created attempt must have leaseVersion 0", {
+          leaseVersion: attempt.leaseVersion,
+        });
+      }
+      forbid(has.started, "startedAt");
+      forbid(has.finished, "finishedAt");
+      forbid(has.output, "outputManifestHash");
+      forbid(has.fence, "completingFence");
+      forbid(has.requestHash, "finalRequestHash");
+      forbid(has.outcome, "terminalOutcome");
+      break;
     case "planning":
+      // `planning` is not a supported input in this package's create→queued path. Fail
+      // closed rather than silently accepting an undefined shape.
+      reject("corrupt_record", "planning is not a supported lifecycle input in this package", {
+        status: task.task.status,
+      });
       break;
     case "queued":
       if (attempt.leaseVersion !== 0) {
@@ -297,18 +321,17 @@ function assertShapeForStatus(taskAttempt: DurableTaskAttempt): void {
       }
       break;
     case "cancelled":
+      // Every terminal attempt records finishedAt + outcome (closed validator).
+      require(has.finished, "finishedAt");
       require(has.outcome, "terminalOutcome");
       forbid(has.output, "outputManifestHash");
       forbid(has.requestHash, "finalRequestHash");
-      // A cancelled attempt that ran carries start/finish + fence together; one that was
-      // cancelled while queued carries none of them.
+      // A cancelled attempt that ran carries startedAt + fence together; one cancelled
+      // while queued carries neither.
       if (has.started || has.fence) {
         require(has.started, "startedAt");
-        require(has.finished, "finishedAt");
         require(has.fence, "completingFence");
         requireFenceVersion(attempt);
-      } else {
-        forbid(has.finished, "finishedAt");
       }
       break;
   }
@@ -641,6 +664,10 @@ export function cancel(
   }
   requireForwardTime(task, input.now);
   requireNotBeforeLatestActivity(attempt, input.now);
+  // Every terminal AgentAttempt records finishedAt (closed validator). A running attempt
+  // that is cancelled also ran, so it preserves startedAt and the finalizing fence; a
+  // queued attempt never ran, so it records finishedAt + outcome but no startedAt/fence.
+  const ran = attempt.lease !== undefined;
   const startedAt = attempt.attempt.startedAt;
   const domain: AgentAttempt = {
     id: attempt.attempt.id,
@@ -651,11 +678,11 @@ export function cancel(
     capabilityContractVersion: attempt.attempt.capabilityContractVersion,
     status: "cancelled",
     inputProjectionHash: attempt.attempt.inputProjectionHash,
-    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(ran && startedAt !== undefined ? { startedAt } : {}),
     finishedAt: input.now,
   };
   const fence =
-    attempt.lease !== undefined
+    ran && attempt.lease !== undefined
       ? { leaseToken: attempt.lease.leaseToken, leaseVersion: attempt.lease.leaseVersion }
       : undefined;
   return {

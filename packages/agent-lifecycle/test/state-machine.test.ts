@@ -19,6 +19,7 @@ import {
   toQueued,
 } from "../src/index.js";
 import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
+import { validateAgentAttempt } from "@societas/agent-contracts";
 
 const T0 = "2026-07-17T00:00:00.000Z" as const;
 const THALF = "2026-07-17T00:00:30.000Z" as const;
@@ -581,4 +582,64 @@ test("time-regression: retry rejects now predating the current queuedAt", () => 
     () => retry(failedTask, baseAttempt(2, "queued"), { now: T1, nextAttemptNumber: 2 }),
     "invalid_transition",
   );
+});
+
+test("queued-cancel records finishedAt + outcome, no startedAt/fence, re-validates coherent", () => {
+  const next = cancel(queuedPair(), { now: T1 });
+  assert.equal(next.task.task.status, "cancelled");
+  assert.equal(next.attempt.attempt.startedAt, undefined);
+  assert.equal(next.attempt.attempt.finishedAt, T1); // terminal validator requires finishedAt
+  assert.equal(next.attempt.completingFence, undefined);
+  assert.deepEqual(next.attempt.terminalOutcome, { kind: "cancelled", reason: "task cancelled" });
+  // Validator-backed: the produced domain attempt satisfies the closed AgentAttempt
+  // validator (which requires finishedAt for terminal statuses).
+  validateAgentAttempt(next.attempt.attempt);
+  // The cancelled record must itself be coherent (re-read safe): cancel() of a final task
+  // rejects with invalid_transition (coherence passed), never corrupt_record.
+  expectReject(() => cancel(next, { now: T2 }), "invalid_transition");
+});
+
+test("running-cancel carries start/finish + fence together and re-validates coherent", () => {
+  const next = cancel(runningPair(), { now: T2 });
+  assert.equal(next.attempt.attempt.startedAt, T0);
+  assert.equal(next.attempt.attempt.finishedAt, T2);
+  assert.deepEqual(next.attempt.completingFence, { leaseToken: "tok", leaseVersion: 1 });
+  validateAgentAttempt(next.attempt.attempt);
+  expectReject(() => cancel(next, { now: T2 }), "invalid_transition");
+});
+
+test("corrupt: created attempt carrying terminal residue is rejected", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("created"),
+    attempt: durableAttempt("queued", {
+      terminalOutcome: { kind: "failed", reason: "stale" },
+    }),
+  };
+  expectReject(() => toQueued(corrupt, T1), "corrupt_record");
+});
+
+test("corrupt: created attempt with nonzero leaseVersion is rejected", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("created"),
+    attempt: durableAttempt("queued", { leaseVersion: 3 }),
+  };
+  expectReject(() => toQueued(corrupt, T1), "corrupt_record");
+});
+
+test("corrupt: created task paired with a running attempt is rejected", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("created"),
+    attempt: durableAttempt("queued", {
+      attempt: baseAttempt(1, "running", { startedAt: T0 }),
+    }),
+  };
+  expectReject(() => toQueued(corrupt, T1), "corrupt_record");
+});
+
+test("corrupt: planning is fail-closed rejected as unsupported input", () => {
+  const corrupt: DurableTaskAttempt = {
+    task: durableTask("planning"),
+    attempt: durableAttempt("queued"),
+  };
+  expectReject(() => toQueued(corrupt, T1), "corrupt_record");
 });
