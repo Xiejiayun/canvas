@@ -332,6 +332,72 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.deepEqual(restartState.rows[0], { board_sequence: 2, published: true });
     assert.equal(readiness?.(), true);
 
+    assert.ok(workspaceHandler);
+    const generationRequest = {
+      method: "POST",
+      path: "/api/projects/project-demo/generations",
+      body: {
+        idempotencyKey: "runtime-mobile-generation",
+        intent: "A mobile operations workspace",
+        kind: "mobile",
+        scope: "project",
+        anchor: { x: 180, y: 120 },
+      },
+    };
+    const generated = await workspaceHandler(generationRequest);
+    assert.equal(generated.statusCode, 201);
+    const generatedBody = objectBody(generated) as {
+      drafts: Array<{ draftId: string; artifact: { artifactId: string }; revision: { status: string } }>;
+    };
+    const generatedDraft = generatedBody.drafts[0];
+    assert.ok(generatedDraft);
+    assert.equal(generatedDraft.revision.status, "draft");
+    assert.deepEqual(await workspaceHandler(generationRequest), generated);
+
+    const kept = await workspaceHandler({
+      method: "POST",
+      path: `/api/projects/project-demo/drafts/${encodeURIComponent(generatedDraft.draftId)}/keep`,
+      body: {},
+    });
+    assert.equal(kept.statusCode, 200);
+    assert.equal((objectBody(kept)["draft"] as { status: string }).status, "kept");
+
+    const prototypeState = await verificationPool.query(
+      `SELECT
+        (SELECT COUNT(*)::int FROM schema_migrations WHERE version = 7) AS migration_v7,
+        (SELECT COUNT(*)::int FROM prototype_artifact WHERE project_id = 'project-demo' AND deleted_at IS NULL) AS artifacts,
+        (SELECT COUNT(*)::int FROM prototype_artifact_revision WHERE status = 'kept') AS kept_revisions,
+        (SELECT current_sequence::int FROM board_head WHERE board_id = 'board-demo') AS board_sequence`,
+    );
+    assert.deepEqual(prototypeState.rows[0], {
+      migration_v7: 1,
+      artifacts: 1,
+      kept_revisions: 1,
+      board_sequence: 3,
+    });
+
+    shutdownStarted = Date.now();
+    await runtime.stop();
+    assert.ok(Date.now() - shutdownStarted < 5_000);
+    runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory));
+    await runtime.start();
+    assert.equal(readiness?.(), true);
+    assert.ok(workspaceHandler);
+    const recoveredWorkspace = await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/workspace",
+    });
+    assert.equal(recoveredWorkspace.statusCode, 200);
+    const recoveredPrototypes = (objectBody(recoveredWorkspace)["prototypes"] as Array<{
+      artifactId: string;
+      revision: { status: string; document: { kind: string; pageOrder: string[] } };
+    }>);
+    assert.equal(recoveredPrototypes.length, 1);
+    assert.equal(recoveredPrototypes[0]?.artifactId, generatedDraft.artifact.artifactId);
+    assert.equal(recoveredPrototypes[0]?.revision.status, "kept");
+    assert.equal(recoveredPrototypes[0]?.revision.document.kind, "ui");
+    assert.equal(recoveredPrototypes[0]?.revision.document.pageOrder.length, 3);
+
     shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);

@@ -1,13 +1,46 @@
-import type { BoardElement, ID } from "@societas/board-schema";
+import { createHash } from "node:crypto";
+
+import type {
+  BoardCommand,
+  BoardElement,
+  CreateElementOperation,
+  ID,
+  ISODateTime,
+} from "@societas/board-schema";
+import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-service";
 import type { BoardSnapshotRecord } from "@societas/persistence-ports";
+import {
+  generateDemoPrototype,
+  type DemoGenerationKind,
+  type PrototypeArtifactDocument,
+  type PrototypeArtifactRecord,
+  type PrototypeArtifactRevisionRecord,
+} from "@societas/prototype-artifacts";
 
 export interface WorkspaceReadPort {
   getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined>;
 }
 
+export interface WorkspaceProductPort extends WorkspaceReadPort {
+  getArtifact(artifactId: ID): Promise<PrototypeArtifactRecord | undefined>;
+  getRevision(revisionId: ID): Promise<PrototypeArtifactRevisionRecord | undefined>;
+  saveArtifactRevision(
+    artifact: PrototypeArtifactRecord,
+    revision: PrototypeArtifactRevisionRecord,
+  ): Promise<void>;
+  markRevisionKept(artifactId: ID, revisionId: ID): Promise<PrototypeArtifactRevisionRecord>;
+  applyCommand(command: BoardCommand, context: ApplyCommandContext): Promise<ApplyCommandResult>;
+}
+
 export interface WorkspaceReadConfig {
   projectId: ID;
   boardId: ID;
+  tenantId?: ID;
+  actorId?: ID;
+}
+
+export interface WorkspaceIdentitySource {
+  now(): ISODateTime;
 }
 
 interface HandlerResponse {
@@ -15,15 +48,76 @@ interface HandlerResponse {
   body: unknown;
 }
 
-function rejection(statusCode: number, code: string, message: string): HandlerResponse {
-  return { statusCode, body: { rejection: { code, message } } };
+interface RequestEnvelope {
+  method: string;
+  path: string;
+  body?: unknown;
 }
 
-function requestEnvelope(raw: unknown): { method: string; path: string } | undefined {
+interface GenerationInput {
+  idempotencyKey: string;
+  intent: string;
+  kind: Exclude<DemoGenerationKind, "blank">;
+  scope: "project" | "prototype" | "page" | "selection";
+  anchor: { x: number; y: number };
+}
+
+const DEFAULT_IDENTITY: WorkspaceIdentitySource = {
+  now: () => new Date().toISOString() as ISODateTime,
+};
+
+const GENERATION_KINDS = new Set<GenerationInput["kind"]>([
+  "mobile",
+  "web",
+  "architecture",
+  "flowchart",
+  "sequence",
+]);
+const GENERATION_SCOPES = new Set<GenerationInput["scope"]>([
+  "project",
+  "prototype",
+  "page",
+  "selection",
+]);
+
+function rejection(statusCode: number, code: string, message: string, detail?: unknown): HandlerResponse {
+  return {
+    statusCode,
+    body: {
+      rejection: detail === undefined ? { code, message } : { code, message, detail },
+    },
+  };
+}
+
+function requestEnvelope(raw: unknown): RequestEnvelope | undefined {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
   const record = raw as Record<string, unknown>;
-  return typeof record["method"] === "string" && typeof record["path"] === "string"
-    ? { method: record["method"], path: record["path"] }
+  if (typeof record["method"] !== "string" || typeof record["path"] !== "string") return undefined;
+  return {
+    method: record["method"],
+    path: record["path"],
+    ...(Object.hasOwn(record, "body") ? { body: record["body"] } : {}),
+  };
+}
+
+function decodePathSegment(encoded: string | undefined): string | undefined {
+  if (encoded === undefined) return undefined;
+  try {
+    const decoded = decodeURIComponent(encoded);
+    return decoded.length === 0 ? undefined : decoded;
+  } catch {
+    return undefined;
+  }
+}
+
+function productPort(port: WorkspaceReadPort): WorkspaceProductPort | undefined {
+  const candidate = port as Partial<WorkspaceProductPort>;
+  return typeof candidate.getArtifact === "function"
+    && typeof candidate.getRevision === "function"
+    && typeof candidate.saveArtifactRevision === "function"
+    && typeof candidate.markRevisionKept === "function"
+    && typeof candidate.applyCommand === "function"
+    ? candidate as WorkspaceProductPort
     : undefined;
 }
 
@@ -43,9 +137,140 @@ function prototypePlacement(element: BoardElement): Record<string, unknown> | un
   };
 }
 
-export function createWorkspaceReadHandler(
+function closedObject(value: unknown, allowedKeys: readonly string[]): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  return Object.keys(record).every((key) => allowedKeys.includes(key)) ? record : undefined;
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function generationInput(body: unknown): GenerationInput | undefined {
+  const record = closedObject(body, ["idempotencyKey", "intent", "kind", "scope", "anchor"]);
+  if (record === undefined) return undefined;
+  const idempotencyKey = nonEmptyString(record["idempotencyKey"]);
+  const intent = nonEmptyString(record["intent"]);
+  const kind = record["kind"];
+  const scope = record["scope"] ?? "project";
+  const anchor = closedObject(record["anchor"], ["x", "y"]);
+  const x = finiteNumber(anchor?.["x"]);
+  const y = finiteNumber(anchor?.["y"]);
+  if (
+    idempotencyKey === undefined
+    || intent === undefined
+    || intent.length > 4_000
+    || !GENERATION_KINDS.has(kind as GenerationInput["kind"])
+    || !GENERATION_SCOPES.has(scope as GenerationInput["scope"])
+    || x === undefined
+    || y === undefined
+  ) return undefined;
+  return {
+    idempotencyKey,
+    intent,
+    kind: kind as GenerationInput["kind"],
+    scope: scope as GenerationInput["scope"],
+    anchor: { x, y },
+  };
+}
+
+function digest(value: string): string {
+  return createHash("sha256").update(value).digest("hex").slice(0, 24);
+}
+
+function contentHash(value: unknown): string {
+  const canonical = (input: unknown): string => {
+    if (input === null || typeof input !== "object") return JSON.stringify(input);
+    if (Array.isArray(input)) return `[${input.map(canonical).join(",")}]`;
+    const record = input as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
+  };
+  return createHash("sha256").update(canonical(value)).digest("hex");
+}
+
+function generatedIds(projectId: ID, idempotencyKey: string) {
+  const key = digest(`${projectId}\0${idempotencyKey}`);
+  const artifactId = `artifact:${key}`;
+  return {
+    key,
+    generationId: `generation:${key}`,
+    prototypeId: artifactId,
+    artifactId,
+    revisionId: `revision:${key}:1`,
+    elementId: `prototype-element:${key}`,
+  };
+}
+
+function revisionIdForGeneration(generationId: string): string | undefined {
+  const match = /^generation:([a-f0-9]{24})$/.exec(generationId);
+  return match?.[1] === undefined ? undefined : `revision:${match[1]}:1`;
+}
+
+function artifactSize(document: PrototypeArtifactDocument): { width: number; height: number } {
+  if (document.kind === "ui") return document.defaultViewport;
+  if (document.kind === "diagram") return { width: 960, height: 620 };
+  return { width: 720, height: 480 };
+}
+
+function artifactElement(
+  document: PrototypeArtifactDocument,
+  ids: ReturnType<typeof generatedIds>,
+  anchor: GenerationInput["anchor"],
+): CreateElementOperation["element"] {
+  if (document.kind === "blank") throw new TypeError("Blank artifacts cannot be placed by the Demo generator.");
+  const size = artifactSize(document);
+  return {
+    id: ids.elementId,
+    type: document.kind,
+    schemaVersion: 1,
+    transform: { x: anchor.x, y: anchor.y, scaleX: 1, scaleY: 1, rotation: 0 },
+    opacity: 1,
+    visible: true,
+    locked: false,
+    artifactId: ids.artifactId,
+    artifactRevisionId: ids.revisionId,
+    width: size.width,
+    height: size.height,
+  };
+}
+
+async function placementWithRevision(
   port: WorkspaceReadPort,
+  element: BoardElement,
+): Promise<Record<string, unknown> | undefined> {
+  if (element.type !== "ui" && element.type !== "diagram") return undefined;
+  const placement = prototypePlacement(element);
+  if (placement === undefined) return undefined;
+  const products = productPort(port);
+  if (products === undefined) return placement;
+  const revision = await products.getRevision(element.artifactRevisionId);
+  return revision === undefined ? placement : { ...placement, revision };
+}
+
+function draftBody(
+  generationId: string,
+  artifact: PrototypeArtifactRecord,
+  revision: PrototypeArtifactRevisionRecord,
+  placement?: Record<string, unknown>,
+) {
+  return {
+    draftId: revision.revisionId,
+    generationId,
+    artifact,
+    revision,
+    ...(placement === undefined ? {} : { placement }),
+  };
+}
+
+export function createWorkspaceReadHandler(
+  port: WorkspaceReadPort | WorkspaceProductPort,
   config: WorkspaceReadConfig,
+  identity: WorkspaceIdentitySource = DEFAULT_IDENTITY,
 ) {
   return async (raw: unknown): Promise<HandlerResponse> => {
     const request = requestEnvelope(raw);
@@ -54,47 +279,203 @@ export function createWorkspaceReadHandler(
     }
 
     const path = request.path.split("?", 1)[0] ?? "";
-    const match = /^\/api\/projects\/([^/]+)\/workspace$/.exec(path);
-    if (request.method !== "GET" || match === null) {
-      return rejection(
-        501,
-        "workspace_route_not_available",
-        "This product workspace route is not available yet.",
-      );
-    }
-
-    const encodedProjectId = match[1];
-    if (encodedProjectId === undefined) {
-      return rejection(400, "invalid_project_id", "Project id is missing.");
-    }
-    let projectId: string;
-    try {
-      projectId = decodeURIComponent(encodedProjectId);
-    } catch {
-      return rejection(400, "invalid_project_id", "Project id is not valid URL encoding.");
+    const route = /^\/api\/projects\/([^/]+)(\/.*)$/.exec(path);
+    const projectId = decodePathSegment(route?.[1]);
+    if (route === null || projectId === undefined) {
+      return rejection(400, "invalid_project_id", "Project id is missing or invalid.");
     }
     if (projectId !== config.projectId) {
       return rejection(404, "project_not_found", "Project was not found.");
     }
-
-    const snapshot = await port.getLatestBoardSnapshot(config.boardId);
-    if (snapshot === undefined || snapshot.document.projectId !== projectId) {
-      return rejection(404, "workspace_not_found", "Project workspace was not found.");
+    const suffix = route[2];
+    if (suffix === undefined) {
+      return rejection(400, "invalid_workspace_request", "Workspace request path is malformed.");
     }
 
-    return {
-      statusCode: 200,
-      body: {
-        schemaVersion: 1,
-        projectId,
-        boardId: config.boardId,
-        board: snapshot.document,
-        prototypes: Object.values(snapshot.document.elements)
-          .map(prototypePlacement)
-          .filter((placement) => placement !== undefined),
-        generations: [],
-        conversation: [],
-      },
-    };
+    if (request.method === "GET" && suffix === "/workspace") {
+      const snapshot = await port.getLatestBoardSnapshot(config.boardId);
+      if (snapshot === undefined || snapshot.document.projectId !== projectId) {
+        return rejection(404, "workspace_not_found", "Project workspace was not found.");
+      }
+      const prototypes = (await Promise.all(
+        Object.values(snapshot.document.elements).map((element) => placementWithRevision(port, element)),
+      )).filter((placement) => placement !== undefined);
+      return {
+        statusCode: 200,
+        body: {
+          schemaVersion: 1,
+          projectId,
+          boardId: config.boardId,
+          board: snapshot.document,
+          prototypes,
+          generations: [],
+          conversation: [],
+        },
+      };
+    }
+
+    const products = productPort(port);
+    if (products === undefined) {
+      return rejection(501, "workspace_route_not_available", "This product workspace route is not available yet.");
+    }
+
+    if (request.method === "POST" && suffix === "/generations") {
+      const input = generationInput(request.body);
+      if (input === undefined) {
+        return rejection(400, "invalid_generation", "Generation input must include intent, kind, anchor, and idempotencyKey.");
+      }
+      const ids = generatedIds(projectId, input.idempotencyKey);
+      let revision = await products.getRevision(ids.revisionId);
+      let artifact = await products.getArtifact(ids.artifactId);
+      if (revision === undefined || artifact === undefined) {
+        const createdAt = identity.now();
+        const document = generateDemoPrototype({
+          kind: input.kind,
+          prototypeId: ids.prototypeId,
+          intent: input.intent,
+          now: createdAt,
+        });
+        revision = {
+          revisionId: ids.revisionId,
+          artifactId: ids.artifactId,
+          projectId,
+          revisionNumber: 1,
+          status: "draft",
+          document,
+          contentHash: contentHash(document),
+          createdBy: config.actorId ?? "human-demo",
+          createdAt,
+        };
+        artifact = {
+          artifactId: ids.artifactId,
+          projectId,
+          kind: document.kind,
+          currentRevisionId: ids.revisionId,
+          createdBy: config.actorId ?? "human-demo",
+          createdAt,
+        };
+        await products.saveArtifactRevision(artifact, revision);
+      }
+      if (revision.projectId !== projectId || artifact.projectId !== projectId) {
+        return rejection(409, "generation_identity_conflict", "Generation idempotency resolved outside this Project.");
+      }
+
+      let snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      if (snapshot === undefined) return rejection(404, "workspace_not_found", "Project workspace was not found.");
+      const existing = snapshot.document.elements[ids.elementId];
+      if (existing === undefined) {
+        const operation: CreateElementOperation = {
+          operationId: `operation:${ids.key}:place`,
+          schemaVersion: 1,
+          type: "createElement",
+          element: artifactElement(revision.document, ids, input.anchor),
+        };
+        const command: BoardCommand = {
+          commandId: `command:${ids.key}:place`,
+          boardId: config.boardId,
+          requestedIntent: input.intent,
+          idempotencyKey: `generation:${ids.key}:place:${snapshot.boardSequence}`,
+          baseBoardRevision: snapshot.boardSequence,
+          preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: snapshot.boardSequence }],
+          operations: [operation],
+          clientTimestamp: revision.createdAt,
+        };
+        const acceptedAt = identity.now();
+        const result = await products.applyCommand(command, {
+          tenantId: config.tenantId ?? "tenant-demo",
+          actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
+          transactionId: `transaction:${ids.key}:place:${snapshot.boardSequence}`,
+          acceptedAt,
+          snapshotId: `snapshot:${ids.key}:place:${snapshot.boardSequence + 1}`,
+          outboxEventId: `outbox:${ids.key}:place:${snapshot.boardSequence + 1}`,
+          correlationId: ids.generationId,
+          source: "system",
+        });
+        if (result.status === "conflict") {
+          return rejection(409, "generation_placement_conflict", "Draft was generated but could not be placed.", result.rejection);
+        }
+        snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      } else if (
+        (existing.type !== "ui" && existing.type !== "diagram")
+        || existing.artifactId !== artifact.artifactId
+        || existing.artifactRevisionId !== revision.revisionId
+      ) {
+        return rejection(409, "generation_placement_conflict", "Generation placement id is already in use.");
+      }
+
+      const placed = snapshot?.document.elements[ids.elementId];
+      const placement = placed === undefined ? undefined : prototypePlacement(placed);
+      return {
+        statusCode: 201,
+        body: {
+          schemaVersion: 1,
+          generation: {
+            generationId: ids.generationId,
+            status: "completed",
+            provider: "deterministic-demo",
+            intent: input.intent,
+            kind: input.kind,
+            scope: input.scope,
+            createdAt: revision.createdAt,
+          },
+          drafts: [draftBody(ids.generationId, artifact, revision, placement)],
+        },
+      };
+    }
+
+    const generationMatch = /^\/generations\/([^/]+)(\/drafts)?$/.exec(suffix);
+    if (request.method === "GET" && generationMatch !== null) {
+      const generationId = decodePathSegment(generationMatch[1]);
+      const revisionId = generationId === undefined ? undefined : revisionIdForGeneration(generationId);
+      const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
+      const artifact = revision === undefined ? undefined : await products.getArtifact(revision.artifactId);
+      if (generationId === undefined || revision === undefined || artifact === undefined || revision.projectId !== projectId) {
+        return rejection(404, "generation_not_found", "Generation was not found.");
+      }
+      const draft = draftBody(generationId, artifact, revision);
+      return generationMatch[2] === "/drafts"
+        ? { statusCode: 200, body: { schemaVersion: 1, drafts: [draft] } }
+        : {
+            statusCode: 200,
+            body: {
+              schemaVersion: 1,
+              generation: {
+                generationId,
+                status: "completed",
+                provider: "deterministic-demo",
+                createdAt: revision.createdAt,
+              },
+            },
+          };
+    }
+
+    const keepMatch = /^\/drafts\/([^/]+)\/keep$/.exec(suffix);
+    if (request.method === "POST" && keepMatch !== null) {
+      const revisionId = decodePathSegment(keepMatch[1]);
+      const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
+      if (revision === undefined || revision.projectId !== projectId) {
+        return rejection(404, "draft_not_found", "Draft was not found.");
+      }
+      const kept = await products.markRevisionKept(revision.artifactId, revision.revisionId);
+      return { statusCode: 200, body: { schemaVersion: 1, draft: kept } };
+    }
+
+    const artifactMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)$/.exec(suffix);
+    if (request.method === "GET" && artifactMatch !== null) {
+      const artifactId = decodePathSegment(artifactMatch[1]);
+      const revisionId = decodePathSegment(artifactMatch[2]);
+      const artifact = artifactId === undefined ? undefined : await products.getArtifact(artifactId);
+      const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
+      if (
+        artifact === undefined
+        || revision === undefined
+        || artifact.projectId !== projectId
+        || revision.projectId !== projectId
+        || revision.artifactId !== artifact.artifactId
+      ) return rejection(404, "artifact_revision_not_found", "Artifact revision was not found.");
+      return { statusCode: 200, body: { schemaVersion: 1, artifact, revision } };
+    }
+
+    return rejection(501, "workspace_route_not_available", "This product workspace route is not available yet.");
   };
 }

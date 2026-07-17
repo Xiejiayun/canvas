@@ -10,6 +10,7 @@ import {
   type DecodedAgentLifecycleRequest,
 } from "@societas/agent-lifecycle-transport";
 import { AgentLifecycleWorker, type WorkerClock } from "@societas/agent-lifecycle-worker";
+import { BoardService } from "@societas/board-service";
 import type { BoardDocument, ISODateTime } from "@societas/board-schema";
 import { handleCandidateApplyRequest } from "@societas/candidate-apply-transport";
 import { handleCandidatePreviewRequest } from "@societas/candidate-preview-transport";
@@ -23,6 +24,7 @@ import {
   PostgresCandidateApplyFacade,
   PostgresCandidatePreviewFacade,
   PostgresPersistenceAdapter,
+  PostgresPrototypeArtifactStore,
   recoverUndoLineageProjection,
   type SqlClient,
 } from "@societas/persistence-postgres";
@@ -513,6 +515,8 @@ export function createPostgresRuntimeComposition(
     async buildLifecycle(resource) {
       const facade = new PostgresAgentLifecycleFacade(resource.sql);
       const adapter = new PostgresPersistenceAdapter(resource.sql);
+      const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
+      const boardService = new BoardService(adapter);
       const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
       await pump.recover(await listOutboxEventsAfter(resource.sql));
       const initialDrain = await pump.drain();
@@ -532,7 +536,19 @@ export function createPostgresRuntimeComposition(
         idleBackoffMs: config.workerIdleBackoffMs,
       });
       return {
-        workspaceHandler: createWorkspaceReadHandler(adapter, config),
+        workspaceHandler: createWorkspaceReadHandler({
+          getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
+          getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
+          getRevision: (revisionId) => artifactStore.getRevision(revisionId),
+          saveArtifactRevision: (artifact, revision) => artifactStore.saveArtifactRevision(artifact, revision),
+          markRevisionKept: (artifactId, revisionId) => artifactStore.markRevisionKept(artifactId, revisionId),
+          applyCommand: (command, context) => boardService.applyCommand(command, context),
+        }, {
+          projectId: config.projectId,
+          boardId: config.boardId,
+          tenantId: config.tenantId,
+          actorId: config.callerActorId,
+        }),
         handler: createPostgresLifecycleHandler(facade, config),
         candidateHandler: createPostgresCandidateHandler(resource.sql, config),
         worker,
