@@ -74,7 +74,7 @@ async function append(
   }
 }
 
-test("active jobs rebuild from mixed pending outbox events", async () => {
+test("active jobs rebuild from mixed full-history outbox events", async () => {
   const adapter = new InMemoryPersistenceAdapter();
   await append(
     adapter,
@@ -206,16 +206,16 @@ test("board filtering excludes other-board and unscoped presence", async () => {
   }
 });
 
-test("each request rebuilds from the full current pending stream", async () => {
+test("each request rebuilds from the full current history", async () => {
   const adapter = new InMemoryPersistenceAdapter();
   await adapter.appendOutboxEvent(
     presenceEvent(1, "job-1", "member-1", "queued"),
   );
   let readCount = 0;
   const port = {
-    listPendingOutboxEvents: async () => {
+    listOutboxEventsAfter: async () => {
       readCount += 1;
-      return adapter.listPendingOutboxEvents();
+      return adapter.listOutboxEventsAfter();
     },
   };
 
@@ -236,6 +236,85 @@ test("each request rebuilds from the full current pending stream", async () => {
     ["job-2"],
   );
   assert.equal(readCount, 2);
+});
+
+test("published history survives a restart-style transport reconstruction", async () => {
+  const adapter = new InMemoryPersistenceAdapter();
+  await append(
+    adapter,
+    presenceEvent(1, "job-1", "member-1", "queued"),
+    presenceEvent(2, "job-1", "member-1", "running"),
+    presenceEvent(3, "job-2", "member-2", "failed"),
+  );
+  await adapter.markOutboxEventPublished(
+    "presence-1",
+    "2026-07-16T00:01:01.000Z",
+  );
+  await adapter.markOutboxEventPublished(
+    "presence-2",
+    "2026-07-16T00:01:02.000Z",
+  );
+
+  const beforeRestart = await handlePresenceRequest(
+    get(`${BOARD_PATH}/jobs/job-1`),
+    { port: adapter },
+  );
+  const restartedPorts = {
+    port: {
+      listOutboxEventsAfter: (afterSequence?: number) =>
+        adapter.listOutboxEventsAfter(afterSequence),
+    },
+  };
+  const afterRestart = await handlePresenceRequest(
+    get(`${BOARD_PATH}/jobs/job-1`),
+    restartedPorts,
+  );
+  const terminalAfterRestart = await handlePresenceRequest(
+    get(`${BOARD_PATH}/members/member-2`),
+    restartedPorts,
+  );
+
+  assert.deepEqual(afterRestart, beforeRestart);
+  assert.deepEqual(afterRestart, {
+    statusCode: 200,
+    body: {
+      job: {
+        jobId: "job-1",
+        memberId: "member-1",
+        type: "diagram",
+        status: "running",
+        updatedAt: "2026-07-16T00:00:02.000Z",
+      },
+    },
+  });
+  assert.deepEqual(
+    "jobs" in terminalAfterRestart.body
+      ? terminalAfterRestart.body.jobs.map((job) => [job.jobId, job.status])
+      : [],
+    [["job-2", "failed"]],
+  );
+});
+
+test("full-history events fold in sequence order even when the source returns them out of order", async () => {
+  const adapter = new InMemoryPersistenceAdapter();
+  await append(
+    adapter,
+    presenceEvent(1, "job-1", "member-1", "queued"),
+    presenceEvent(2, "job-1", "member-1", "running"),
+    presenceEvent(3, "job-1", "member-1", "done"),
+  );
+  const history = await adapter.listOutboxEventsAfter();
+  const response = await handlePresenceRequest(
+    get(`${BOARD_PATH}/jobs/job-1`),
+    {
+      port: {
+        listOutboxEventsAfter: async () => [...history].reverse(),
+      },
+    },
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.equal("job" in response.body ? response.body.job.status : undefined, "done");
 });
 
 test("envelope, method, body, and route errors map to 400", async (t) => {
@@ -281,7 +360,7 @@ test("unknown source failures are rethrown", async () => {
   await assert.rejects(
     handlePresenceRequest(get(`${BOARD_PATH}/jobs`), {
       port: {
-        listPendingOutboxEvents: async () => {
+        listOutboxEventsAfter: async () => {
           throw sentinel;
         },
       },

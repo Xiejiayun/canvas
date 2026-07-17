@@ -7,7 +7,7 @@ export type DecodedPresenceRequest =
   | { kind: "listJobsForMember"; boardId: string; memberId: string };
 
 export interface PresenceTransportPorts {
-  port: Pick<PersistencePort, "listPendingOutboxEvents">;
+  port: Pick<PersistencePort, "listOutboxEventsAfter">;
 }
 
 export interface PresenceNotFoundRejection {

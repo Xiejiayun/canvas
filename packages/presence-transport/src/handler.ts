@@ -28,7 +28,7 @@ export async function handlePresenceRequest(
     throw error;
   }
 
-  const events = await ports.port.listPendingOutboxEvents();
+  const events = await ports.port.listOutboxEventsAfter();
   const boardEvents = events.filter((event) => event.boardId === request.boardId);
   const { readModel } = await projectPresenceFromOutbox(boardEvents);
 
