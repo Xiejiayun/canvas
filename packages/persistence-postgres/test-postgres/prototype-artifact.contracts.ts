@@ -87,4 +87,28 @@ export function registerPrototypeArtifactContracts(harness: PostgresContractHarn
       );
     });
   });
+
+  test("[PA04] discards only Draft revisions and hides the artifact from project lists", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresPrototypeArtifactStore(database.client);
+      const draft = records("mobile", "discard");
+      await store.saveArtifactRevision(draft.artifact, draft.revision);
+      const deletedAt = "2026-07-17T00:10:00.000Z";
+      assert.equal(
+        (await store.discardDraft(draft.artifact.artifactId, draft.revision.revisionId, deletedAt)).deletedAt,
+        deletedAt,
+      );
+      assert.deepEqual(await store.listProjectArtifacts("project-demo"), []);
+      assert.equal((await store.getArtifact(draft.artifact.artifactId))?.deletedAt, deletedAt);
+      assert.equal((await store.getRevision(draft.revision.revisionId))?.status, "draft");
+
+      const kept = records("architecture", "kept-discard");
+      await store.saveArtifactRevision(kept.artifact, kept.revision);
+      await store.markRevisionKept(kept.artifact.artifactId, kept.revision.revisionId);
+      await assert.rejects(
+        store.discardDraft(kept.artifact.artifactId, kept.revision.revisionId, deletedAt),
+        (error: unknown) => error instanceof PrototypeArtifactStoreError && error.code === "conflicting_record",
+      );
+    });
+  });
 }

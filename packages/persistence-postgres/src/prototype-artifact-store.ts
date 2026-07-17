@@ -198,6 +198,42 @@ export class PostgresPrototypeArtifactStore {
     });
   }
 
+  async discardDraft(
+    artifactId: string,
+    revisionId: string,
+    deletedAt: string,
+  ): Promise<PrototypeArtifactRecord> {
+    const canonicalDeletedAt = iso(deletedAt, "artifact.deletedAt");
+    return this.#client.transaction(async (tx) => {
+      const artifact = await this.#artifactForUpdate(tx, artifactId);
+      const revision = await this.#revisionForUpdate(tx, revisionId);
+      if (artifact === undefined || revision === undefined || revision.artifactId !== artifactId) {
+        throw new PrototypeArtifactStoreError("missing_record", "prototype draft was not found", {
+          artifactId,
+          revisionId,
+        });
+      }
+      if (revision.status !== "draft") {
+        throw new PrototypeArtifactStoreError("conflicting_record", "a kept revision cannot be discarded", {
+          artifactId,
+          revisionId,
+        });
+      }
+      if (artifact.deletedAt !== undefined) {
+        if (artifact.deletedAt === canonicalDeletedAt) return artifact;
+        throw new PrototypeArtifactStoreError("conflicting_record", "prototype artifact was already discarded", {
+          artifactId,
+          revisionId,
+        });
+      }
+      await tx.query("UPDATE prototype_artifact SET deleted_at = $2 WHERE artifact_id = $1", [
+        artifactId,
+        canonicalDeletedAt,
+      ]);
+      return { ...artifact, deletedAt: canonicalDeletedAt };
+    });
+  }
+
   async #artifactForUpdate(tx: SqlExecutor, artifactId: string): Promise<PrototypeArtifactRecord | undefined> {
     const result = await tx.query(
       `SELECT ${ARTIFACT_COLUMNS} FROM prototype_artifact WHERE artifact_id = $1 FOR UPDATE`,

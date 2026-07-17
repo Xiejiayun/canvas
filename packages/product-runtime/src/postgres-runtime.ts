@@ -542,6 +542,7 @@ export function createPostgresRuntimeComposition(
           getRevision: (revisionId) => artifactStore.getRevision(revisionId),
           saveArtifactRevision: (artifact, revision) => artifactStore.saveArtifactRevision(artifact, revision),
           markRevisionKept: (artifactId, revisionId) => artifactStore.markRevisionKept(artifactId, revisionId),
+          discardDraft: (artifactId, revisionId, deletedAt) => artifactStore.discardDraft(artifactId, revisionId, deletedAt),
           applyCommand: (command, context) => boardService.applyCommand(command, context),
         }, {
           projectId: config.projectId,

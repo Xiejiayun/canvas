@@ -29,6 +29,7 @@ export interface WorkspaceProductPort extends WorkspaceReadPort {
     revision: PrototypeArtifactRevisionRecord,
   ): Promise<void>;
   markRevisionKept(artifactId: ID, revisionId: ID): Promise<PrototypeArtifactRevisionRecord>;
+  discardDraft(artifactId: ID, revisionId: ID, deletedAt: ISODateTime): Promise<PrototypeArtifactRecord>;
   applyCommand(command: BoardCommand, context: ApplyCommandContext): Promise<ApplyCommandResult>;
 }
 
@@ -116,6 +117,7 @@ function productPort(port: WorkspaceReadPort): WorkspaceProductPort | undefined 
     && typeof candidate.getRevision === "function"
     && typeof candidate.saveArtifactRevision === "function"
     && typeof candidate.markRevisionKept === "function"
+    && typeof candidate.discardDraft === "function"
     && typeof candidate.applyCommand === "function"
     ? candidate as WorkspaceProductPort
     : undefined;
@@ -359,6 +361,9 @@ export function createWorkspaceReadHandler(
       if (revision.projectId !== projectId || artifact.projectId !== projectId) {
         return rejection(409, "generation_identity_conflict", "Generation idempotency resolved outside this Project.");
       }
+      if (artifact.deletedAt !== undefined) {
+        return rejection(409, "generation_was_discarded", "This Generation was already discarded.");
+      }
 
       let snapshot = await products.getLatestBoardSnapshot(config.boardId);
       if (snapshot === undefined) return rejection(404, "workspace_not_found", "Project workspace was not found.");
@@ -458,6 +463,67 @@ export function createWorkspaceReadHandler(
       }
       const kept = await products.markRevisionKept(revision.artifactId, revision.revisionId);
       return { statusCode: 200, body: { schemaVersion: 1, draft: kept } };
+    }
+
+    const discardMatch = /^\/drafts\/([^/]+)\/discard$/.exec(suffix);
+    if (request.method === "POST" && discardMatch !== null) {
+      const revisionId = decodePathSegment(discardMatch[1]);
+      const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
+      const artifact = revision === undefined ? undefined : await products.getArtifact(revision.artifactId);
+      if (
+        revision === undefined
+        || artifact === undefined
+        || revision.projectId !== projectId
+        || artifact.projectId !== projectId
+      ) return rejection(404, "draft_not_found", "Draft was not found.");
+      if (revision.status !== "draft") {
+        return rejection(409, "draft_already_kept", "A kept Draft cannot be discarded.");
+      }
+
+      const snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      if (snapshot === undefined) return rejection(404, "workspace_not_found", "Project workspace was not found.");
+      const elementIds = Object.values(snapshot.document.elements)
+        .filter((element) => (element.type === "ui" || element.type === "diagram") && element.artifactId === artifact.artifactId)
+        .map((element) => element.id);
+      if (elementIds.length > 0) {
+        const key = digest(`${projectId}\0${revision.revisionId}\0discard`);
+        const acceptedAt = identity.now();
+        const result = await products.applyCommand({
+          commandId: `command:${key}`,
+          boardId: config.boardId,
+          idempotencyKey: `draft:${key}:discard:${snapshot.boardSequence}`,
+          baseBoardRevision: snapshot.boardSequence,
+          preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: snapshot.boardSequence }],
+          operations: [{
+            operationId: `operation:${key}`,
+            schemaVersion: 1,
+            type: "deleteElements",
+            elementIds,
+          }],
+          clientTimestamp: acceptedAt,
+        }, {
+          tenantId: config.tenantId ?? "tenant-demo",
+          actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
+          transactionId: `transaction:${key}:${snapshot.boardSequence}`,
+          acceptedAt,
+          snapshotId: `snapshot:${key}:${snapshot.boardSequence + 1}`,
+          outboxEventId: `outbox:${key}:${snapshot.boardSequence + 1}`,
+          correlationId: revision.revisionId,
+          source: "system",
+        });
+        if (result.status === "conflict") {
+          return rejection(409, "draft_discard_conflict", "Draft could not be removed from the Canvas.", result.rejection);
+        }
+      }
+      const discarded = await products.discardDraft(artifact.artifactId, revision.revisionId, identity.now());
+      return {
+        statusCode: 200,
+        body: {
+          schemaVersion: 1,
+          draft: { revisionId: revision.revisionId, status: "discarded" },
+          artifact: discarded,
+        },
+      };
     }
 
     const artifactMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)$/.exec(suffix);
