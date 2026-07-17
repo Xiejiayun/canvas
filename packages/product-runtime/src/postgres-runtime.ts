@@ -17,6 +17,7 @@ import { OutboxRelayProjectionPump } from "@societas/outbox-relay-pump";
 import type { OutboxEventDraft } from "@societas/persistence-ports";
 import {
   createPgSqlClient,
+  listOutboxEventsAfter,
   migratePostgresPersistence,
   PostgresAgentLifecycleFacade,
   PostgresCandidateApplyFacade,
@@ -511,6 +512,7 @@ export function createPostgresRuntimeComposition(
       const facade = new PostgresAgentLifecycleFacade(resource.sql);
       const adapter = new PostgresPersistenceAdapter(resource.sql);
       const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
+      await pump.recover(await listOutboxEventsAfter(resource.sql));
       const initialDrain = await pump.drain();
       if (initialDrain.status === "failed") throw initialDrain.error;
       const provider = new DeterministicLifecycleProvider(adapter);

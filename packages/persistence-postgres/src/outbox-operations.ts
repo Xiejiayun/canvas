@@ -110,6 +110,19 @@ export async function listTaskOutboxEventsAfter(
   return result.rows.map((row) => rowToOutbox(row as never));
 }
 
+export async function listOutboxEventsAfter(
+  tx: SqlExecutor,
+  afterSequence = -1,
+): Promise<OutboxEvent[]> {
+  const result = await tx.query(
+    `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+     WHERE sequence > $1
+     ORDER BY sequence ASC, event_id ASC`,
+    [afterSequence],
+  );
+  return result.rows.map((row) => rowToOutbox(row as never));
+}
+
 export async function insertOutboxEvent(
   tx: SqlExecutor,
   event: OutboxEvent,

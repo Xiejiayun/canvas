@@ -20,6 +20,7 @@ export * from "./candidate-apply-current-state.js";
 export { PostgresCodecError } from "./codec.js";
 export { migratePostgresPersistence, PostgresMigrationError } from "./migrate.js";
 export { createPgSqlClient } from "./sql-client.js";
+export { listOutboxEventsAfter } from "./outbox-operations.js";
 export type { SqlClient, SqlExecutor, SqlResult, SqlRow } from "./sql-client.js";
 export {
   PostgresUndoLineageStore,

@@ -149,6 +149,22 @@ test("a second drain projects only newly pending events", async () => {
   assert.deepEqual((await subject.drain()).publishedEventIds, []);
 });
 
+test("recovery hydrates published history before projecting a new pending event", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const first = await port.appendOutboxEvent(event(1));
+  await port.markOutboxEventPublished(first.eventId, "2026-07-16T15:00:00.000Z");
+  await port.appendOutboxEvent(event(2));
+
+  const subject = pump(port);
+  await subject.recover([{ ...first, publishedAt: "2026-07-16T15:00:00.000Z" }]);
+  const result = await subject.drain();
+
+  assert.equal(result.status, "drained");
+  assert.deepEqual(result.publishedEventIds, ["event-2"]);
+  assert.deepEqual(subject.snapshot().collectedEventIds, ["event-1", "event-2"]);
+  assert.equal(subject.snapshot().boardReadModel.boardRevision, 2);
+});
+
 test("mark retry redelivers publish without double projection", async () => {
   const delegate = new InMemoryPersistenceAdapter();
   await delegate.appendOutboxEvent(event(1));

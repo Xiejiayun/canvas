@@ -93,6 +93,12 @@ export class OutboxRelayProjectionPump {
     );
   }
 
+  async recover(events: readonly OutboxEvent[]): Promise<void> {
+    for (const event of events) {
+      await this.#publish(event);
+    }
+  }
+
   async drain(): Promise<OutboxRelayPumpDrainResult> {
     const publishedEventIds: string[] = [];
     while (true) {

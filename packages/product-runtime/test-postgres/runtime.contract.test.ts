@@ -262,7 +262,67 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       apply_records: 1,
     });
 
-    const shutdownStarted = Date.now();
+    let shutdownStarted = Date.now();
+    await runtime.stop();
+    assert.ok(Date.now() - shutdownStarted < 5_000);
+    assert.equal(listening, false);
+    assert.equal(readiness?.(), false);
+
+    runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory));
+    await runtime.start();
+    assert.equal(listening, true);
+    assert.equal(readiness?.(), true);
+    assert.ok(handler);
+    assert.ok(candidateHandler);
+
+    const restartCreateRequest = structuredClone(createRequest);
+    restartCreateRequest.body.baseBoardRevision = 1;
+    restartCreateRequest.body.idempotencyKey = "runtime-smoke-create-after-restart";
+    const restartCreated = taskAttemptBody(await handler(restartCreateRequest));
+    await waitForReadyTask(handler, restartCreated.task.task.id);
+    const restartCandidateSets = await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${restartCreated.task.task.id}/candidate-sets`,
+    });
+    const restartCandidateSet = (
+      objectBody(restartCandidateSets)["candidateSets"] as Array<{ id: string }>
+    )[0];
+    assert.ok(restartCandidateSet);
+    const restartApply = await candidateHandler({
+      method: "POST",
+      path: `/api/boards/board-demo/candidate-sets/${restartCandidateSet.id}/apply`,
+      body: {
+        idempotencyKey: "runtime-smoke-apply-after-restart",
+        expectedBaseBoardSequence: 1,
+      },
+    });
+    assert.equal(restartApply.statusCode, 200);
+    const restartTransactionId = (
+      objectBody(restartApply) as { result: { transactionId: string } }
+    ).result.transactionId;
+    const publishDeadline = Date.now() + 5_000;
+    while (Date.now() < publishDeadline) {
+      const published = await verificationPool.query(
+        `SELECT published_at FROM outbox_event
+         WHERE payload->'transaction'->>'transactionId' = $1`,
+        [restartTransactionId],
+      );
+      if (published.rows[0]?.published_at !== null && published.rows[0]?.published_at !== undefined) {
+        break;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+    const restartState = await verificationPool.query(
+      `SELECT
+        (SELECT current_sequence::int FROM board_head WHERE board_id = 'board-demo') AS board_sequence,
+        (SELECT published_at IS NOT NULL FROM outbox_event
+         WHERE payload->'transaction'->>'transactionId' = $1) AS published`,
+      [restartTransactionId],
+    );
+    assert.deepEqual(restartState.rows[0], { board_sequence: 2, published: true });
+    assert.equal(readiness?.(), true);
+
+    shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);
     assert.equal(listening, false);
