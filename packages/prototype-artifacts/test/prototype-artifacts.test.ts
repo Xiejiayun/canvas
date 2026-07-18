@@ -20,7 +20,13 @@ test("deterministic generator produces editable multi-page mobile and web protot
     assert.equal(Object.keys(first.pages).length, 3);
     const firstPage = first.pages[first.pageOrder[0] ?? ""];
     assert.ok(firstPage);
-    assert.ok(Object.values(firstPage.nodes).some((node) => node.type === "button"));
+    const nodes = Object.values(firstPage.nodes);
+    assert.ok(nodes.length >= 12);
+    assert.ok(nodes.some((node) => node.type === "button"));
+    assert.ok(nodes.some((node) => node.type === "image"));
+    assert.ok(nodes.some((node) => node.type === "input"));
+    assert.ok(nodes.filter((node) => node.type === "container").length >= 3);
+    assert.ok(nodes.some((node) => node.type === "text" && node.fontSize >= 30));
   }
 });
 
@@ -36,6 +42,18 @@ test("deterministic generator produces native architecture, flowchart, and seque
       assert.ok(Object.values(document.edges).every((edge) => edge.kind === "message"));
     }
   }
+});
+
+test("different intents produce visibly different deterministic UI copy", () => {
+  const wellness = generateDemoPrototype({ kind: "mobile", prototypeId: "prototype-mobile", intent: "Calm wellness companion", now: NOW });
+  const travel = generateDemoPrototype({ kind: "mobile", prototypeId: "prototype-mobile", intent: "Adventure travel planner", now: NOW });
+  assert.equal(wellness.kind, "ui");
+  assert.equal(travel.kind, "ui");
+  const wellnessCopy = wellness.pages[wellness.pageOrder[0]!]!.nodes["prototype-mobile:page:1:copy"];
+  const travelCopy = travel.pages[travel.pageOrder[0]!]!.nodes["prototype-mobile:page:1:copy"];
+  assert.equal(wellnessCopy?.type, "text");
+  assert.equal(travelCopy?.type, "text");
+  assert.notEqual(wellnessCopy.text, travelCopy.text);
 });
 
 test("validators reject unknown keys, dangling UI children, and dangling Diagram edges", () => {

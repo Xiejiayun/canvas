@@ -28,13 +28,25 @@ function page(
   pageName: string,
   index: number,
   size: { width: number; height: number },
+  intentName: string,
   nextPageId?: string,
 ): UiPage {
   const pageId = `${prototypeId}:page:${index}`;
   const rootId = `${pageId}:root`;
+  const eyebrowId = `${pageId}:eyebrow`;
   const headingId = `${pageId}:heading`;
   const copyId = `${pageId}:copy`;
+  const imageId = `${pageId}:image`;
+  const primaryCardId = `${pageId}:card:primary`;
+  const primaryTitleId = `${pageId}:card:primary:title`;
+  const primaryMetaId = `${pageId}:card:primary:meta`;
+  const secondaryCardId = `${pageId}:card:secondary`;
+  const secondaryTitleId = `${pageId}:card:secondary:title`;
+  const secondaryMetaId = `${pageId}:card:secondary:meta`;
+  const inputId = `${pageId}:input`;
   const buttonId = `${pageId}:button`;
+  const mobile = size.width < 600;
+  const childIds = [eyebrowId, headingId, copyId, imageId, primaryCardId, secondaryCardId, inputId, buttonId];
   const nodes: Record<string, UiNode> = {
     [rootId]: {
       id: rootId,
@@ -43,43 +55,151 @@ function page(
       y: 0,
       width: size.width,
       height: size.height,
-      layout: "vertical",
-      childIds: [headingId, copyId, buttonId],
-      fill: index % 2 === 0 ? "#f8fafc" : "#eef2ff",
-      gap: 20,
-      padding: 28,
+      layout: "free",
+      childIds,
+      fill: index % 2 === 0 ? "#f5f7ff" : "#f7f6fb",
+      gap: 16,
+      padding: mobile ? 28 : 40,
+    },
+    [eyebrowId]: {
+      id: eyebrowId,
+      type: "text",
+      parentId: rootId,
+      x: mobile ? 28 : 260,
+      y: mobile ? 70 : 70,
+      width: mobile ? size.width - 56 : 720,
+      height: 24,
+      text: mobile ? "PERSONAL WORKSPACE" : "TEAM WORKSPACE",
+      fontSize: 12,
+      color: "#6b5ce7",
     },
     [headingId]: {
       id: headingId,
       type: "text",
       parentId: rootId,
-      x: 28,
-      y: 32,
-      width: size.width - 56,
-      height: 54,
-      text: pageName,
-      fontSize: 32,
-      color: "#111827",
+      x: mobile ? 28 : 260,
+      y: mobile ? 104 : 100,
+      width: mobile ? size.width - 56 : 760,
+      height: mobile ? 64 : 58,
+      text: mobile ? `${pageName} at a glance` : `${pageName} workspace`,
+      fontSize: mobile ? 30 : 34,
+      color: "#202432",
     },
     [copyId]: {
       id: copyId,
       type: "text",
       parentId: rootId,
-      x: 28,
-      y: 112,
-      width: size.width - 56,
-      height: 96,
-      text: `Editable content for ${pageName}`,
+      x: mobile ? 28 : 260,
+      y: mobile ? 176 : 164,
+      width: mobile ? size.width - 56 : 720,
+      height: mobile ? 48 : 52,
+      text: `${intentName} brings the most important ${pageName.toLowerCase()} decisions into one editable surface.`,
+      fontSize: mobile ? 16 : 18,
+      color: "#5f6675",
+    },
+    [imageId]: {
+      id: imageId,
+      type: "image",
+      parentId: rootId,
+      x: mobile ? 28 : 260,
+      y: mobile ? 244 : 380,
+      width: mobile ? size.width - 56 : 760,
+      height: mobile ? 132 : 330,
+      alt: `${intentName} ${pageName.toLowerCase()} visual summary`,
+    },
+    [primaryCardId]: {
+      id: primaryCardId,
+      type: "container",
+      parentId: rootId,
+      x: mobile ? 28 : 260,
+      y: mobile ? 400 : 230,
+      width: mobile ? 160 : 230,
+      height: mobile ? 112 : 116,
+      layout: "vertical",
+      childIds: [primaryTitleId, primaryMetaId],
+      fill: "#ffffff",
+      gap: 8,
+      padding: 16,
+    },
+    [primaryTitleId]: {
+      id: primaryTitleId,
+      type: "text",
+      parentId: primaryCardId,
+      x: mobile ? 44 : 280,
+      y: mobile ? 418 : 248,
+      width: mobile ? 128 : 190,
+      height: 30,
+      text: `${pageName} ${index % 2 === 0 ? "momentum" : "progress"}`,
       fontSize: 17,
-      color: "#475569",
+      color: "#242938",
+    },
+    [primaryMetaId]: {
+      id: primaryMetaId,
+      type: "text",
+      parentId: primaryCardId,
+      x: mobile ? 44 : 280,
+      y: mobile ? 458 : 286,
+      width: mobile ? 128 : 190,
+      height: 34,
+      text: `${intentName.slice(0, 28)} · ${72 + index * 4}% on track`,
+      fontSize: 13,
+      color: "#717888",
+    },
+    [secondaryCardId]: {
+      id: secondaryCardId,
+      type: "container",
+      parentId: rootId,
+      x: mobile ? 202 : 520,
+      y: mobile ? 400 : 230,
+      width: mobile ? 160 : 230,
+      height: mobile ? 112 : 116,
+      layout: "vertical",
+      childIds: [secondaryTitleId, secondaryMetaId],
+      fill: index % 2 === 0 ? "#eeeaff" : "#e8f3ef",
+      gap: 8,
+      padding: 16,
+    },
+    [secondaryTitleId]: {
+      id: secondaryTitleId,
+      type: "text",
+      parentId: secondaryCardId,
+      x: mobile ? 218 : 540,
+      y: mobile ? 418 : 248,
+      width: mobile ? 128 : 190,
+      height: 30,
+      text: index % 2 === 0 ? "Next focus" : `${pageName} highlights`,
+      fontSize: 17,
+      color: "#242938",
+    },
+    [secondaryMetaId]: {
+      id: secondaryMetaId,
+      type: "text",
+      parentId: secondaryCardId,
+      x: mobile ? 218 : 540,
+      y: mobile ? 458 : 286,
+      width: mobile ? 128 : 190,
+      height: 34,
+      text: `${3 + index} items ready`,
+      fontSize: 13,
+      color: "#717888",
+    },
+    [inputId]: {
+      id: inputId,
+      type: "input",
+      parentId: rootId,
+      x: mobile ? 28 : 1070,
+      y: mobile ? 548 : 230,
+      width: mobile ? size.width - 56 : 330,
+      height: mobile ? 48 : 52,
+      placeholder: `Search ${pageName.toLowerCase()}`,
     },
     [buttonId]: {
       id: buttonId,
       type: "button",
       parentId: rootId,
-      x: 28,
-      y: size.height - 92,
-      width: Math.min(220, size.width - 56),
+      x: mobile ? 28 : 1070,
+      y: mobile ? size.height - 84 : 760,
+      width: mobile ? size.width - 56 : 220,
       height: 48,
       label: nextPageId === undefined ? "Done" : "Continue",
       ...(nextPageId === undefined ? {} : { navigateToPageId: nextPageId }),
@@ -91,16 +211,17 @@ function page(
 function uiDocument(input: DemoGenerationInput, preset: "mobile" | "web"): UiPrototypeDocument {
   const size = preset === "mobile" ? { width: 390, height: 844 } : { width: 1440, height: 1024 };
   const names = preset === "mobile" ? ["Home", "Insights", "Settings"] : ["Dashboard", "Projects", "Settings"];
+  const intentName = title(input.intent, preset === "mobile" ? "Mobile App" : "Web App");
   const pageIds = names.map((_, index) => `${input.prototypeId}:page:${index + 1}`);
   const pages = Object.fromEntries(names.map((name, index) => {
-    const result = page(input.prototypeId, name, index + 1, size, pageIds[index + 1]);
+    const result = page(input.prototypeId, name, index + 1, size, intentName, pageIds[index + 1]);
     return [result.id, result];
   }));
   return {
     schemaVersion: 1,
     kind: "ui",
     prototypeId: input.prototypeId,
-    name: title(input.intent, preset === "mobile" ? "Mobile App" : "Web App"),
+    name: intentName,
     preset,
     defaultViewport: size,
     pageOrder: pageIds,

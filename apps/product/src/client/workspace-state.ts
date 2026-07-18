@@ -179,6 +179,28 @@ function selectedPageId(state: WorkspaceState, prototype: Prototype): string | u
   return state.selection.pageId ?? prototype.activePageId;
 }
 
+function subtreeIds(nodes: UiNode[], initialIds: Iterable<string>): Set<string> {
+  const ids = new Set(initialIds);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of nodes) {
+      if (ids.has(node.id) || node.parentId === undefined || !ids.has(node.parentId)) continue;
+      ids.add(node.id);
+      changed = true;
+    }
+  }
+  return ids;
+}
+
+function attachToRoot(page: { rootNodeIds?: string[]; nodes: UiNode[] }, node: UiNode): UiNode {
+  const rootId = page.rootNodeIds?.[0] ?? page.nodes.find((item) => item.parentId === undefined && item.kind === "container")?.id;
+  if (rootId === undefined) return node;
+  const root = page.nodes.find((item) => item.id === rootId);
+  if (root !== undefined) root.childIds = [...new Set([...(root.childIds ?? []), node.id])];
+  return { ...node, parentId: rootId };
+}
+
 function mutateSelectedUiNodes(
   state: WorkspaceState,
   mutate: (nodes: UiNode[], selectedIds: Set<string>) => void,
@@ -285,7 +307,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       if (prototype.kind === "mobile" || prototype.kind === "web") {
         const page = prototype.pages.find((item) => item.id === action.pageId);
         const node = page?.nodes.find((item) => item.id === action.nodeId);
-        if (node !== undefined) { node.x = action.x; node.y = action.y; }
+        if (node !== undefined && page !== undefined) {
+          const delta = { x: action.x - node.x, y: action.y - node.y };
+          const movedIds = subtreeIds(page.nodes, [node.id]);
+          page.nodes.forEach((item) => { if (movedIds.has(item.id)) { item.x += delta.x; item.y += delta.y; } });
+        }
       } else if (prototype.kind === "diagram") {
         const node = prototype.nodes.find((item) => item.id === action.nodeId);
         if (node !== undefined) { node.x = action.x; node.y = action.y; }
@@ -349,7 +375,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return updatePrototype(state, prototypeId, (prototype) => {
         if (prototype.kind === "mobile" || prototype.kind === "web") {
           const page = prototype.pages.find((item) => item.id === selectedPageId(state, prototype));
-          page?.nodes.push(action.node);
+          if (page !== undefined) page.nodes.push(attachToRoot(page, action.node));
         } else if (prototype.kind === "blank") prototype.nodes.push(action.node);
         else prototype.nodes.push({
           id: action.node.id,
@@ -377,12 +403,23 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         return record({ ...state, selection: { prototypeId: duplicate.id, nodeIds: [] } }, [...state.prototypes, duplicate], "Duplicated prototype");
       }
       return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
-        const copies = nodes.filter((node) => selectedIds.has(node.id)).map((node, index) => ({
+        const cloneIds = subtreeIds(nodes, selectedIds);
+        const originals = nodes.filter((node) => cloneIds.has(node.id));
+        const idMap = new Map(originals.map((node, index) => [node.id, `${node.id}:${action.idSuffix}:${index}`]));
+        const copies = originals.map((node) => ({
           ...structuredClone(node),
-          id: `${node.id}:${action.idSuffix}:${index}`,
+          id: idMap.get(node.id)!,
           x: node.x + 24,
           y: node.y + 24,
+          ...(node.parentId === undefined ? {} : { parentId: idMap.get(node.parentId) ?? node.parentId }),
+          ...(node.childIds === undefined ? {} : { childIds: node.childIds.map((id) => idMap.get(id) ?? id) }),
         }));
+        for (const original of originals) {
+          if (original.parentId === undefined || cloneIds.has(original.parentId)) continue;
+          const parent = nodes.find((node) => node.id === original.parentId);
+          const copyId = idMap.get(original.id);
+          if (parent !== undefined && copyId !== undefined) parent.childIds = [...new Set([...(parent.childIds ?? []), copyId])];
+        }
         nodes.push(...copies);
       }, "Duplicated selection");
     }
@@ -398,7 +435,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const updated = updatePrototype(state, prototypeId, (prototype) => {
         if (prototype.kind === "mobile" || prototype.kind === "web") {
           const page = prototype.pages.find((item) => item.id === selectedPageId(state, prototype));
-          if (page !== undefined) page.nodes = page.nodes.filter((node) => !selectedIds.has(node.id));
+          if (page !== undefined) {
+            const deletedIds = subtreeIds(page.nodes, selectedIds);
+            page.nodes = page.nodes.filter((node) => !deletedIds.has(node.id)).map((node) => node.childIds === undefined ? node : { ...node, childIds: node.childIds.filter((id) => !deletedIds.has(id)) });
+            page.rootNodeIds = page.rootNodeIds?.filter((id) => !deletedIds.has(id));
+          }
         } else if (prototype.kind === "diagram") {
           prototype.nodes = prototype.nodes.filter((node) => !selectedIds.has(node.id));
           prototype.edges = prototype.edges.filter((edge) => !selectedIds.has(edge.id) && !selectedIds.has(edge.sourceId) && !selectedIds.has(edge.targetId));

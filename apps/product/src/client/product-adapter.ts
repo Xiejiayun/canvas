@@ -6,6 +6,7 @@ import {
   type EntryRequest,
   type GenerationRequest,
   type Prototype,
+  type UiNode,
   type UiPrototype,
   type WorkspaceSnapshot,
 } from "./model";
@@ -154,7 +155,7 @@ interface HttpAdapterOptions {
 }
 
 type ArtifactDocument =
-  | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; nodes: Record<string, Record<string, unknown>> }> }
+  | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }> }
   | { kind: "diagram"; prototypeId: string; name: string; diagramType: "architecture" | "flowchart" | "sequence"; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>> }
   | { kind: "blank"; prototypeId: string; name: string };
 
@@ -206,17 +207,27 @@ function draft(value: unknown): DraftPayload {
   };
 }
 
-function uiNodeFromArtifact(value: Record<string, unknown>) {
+function uiNodeFromArtifact(value: Record<string, unknown>): UiNode {
   const type = string(value["type"]);
+  const layout = value["layout"];
   const kind = type === "text" ? "text" : type === "image" ? "image" : type === "container" ? "container" : "component";
+  const alt = type === "image" ? string(value["alt"]) : undefined;
   const text = type === "text" ? string(value["text"]) : type === "button" ? string(value["label"]) : type === "input" ? String(value["placeholder"] ?? "Input") : undefined;
   const fill = typeof value["fill"] === "string" ? value["fill"] : type === "text" ? "transparent" : type === "button" ? "#6b5ce7" : type === "input" ? "#f8fafc" : type === "image" ? "#e9edf6" : "#ffffff";
   const color = typeof value["color"] === "string" ? value["color"] : type === "button" ? "#ffffff" : "#1f2933";
   return {
-    id: string(value["id"]), kind, label: text ?? type, x: number(value["x"]), y: number(value["y"]),
+    id: string(value["id"]), kind, label: text ?? alt ?? type, x: number(value["x"]), y: number(value["y"]),
     width: number(value["width"], 120), height: number(value["height"], 48), fill, color, ...(text === undefined ? {} : { text }),
-    ...(typeof value["navigateToPageId"] === "string" ? { targetPageId: value["navigateToPageId"] } : {}), borderRadius: type === "button" ? 14 : type === "input" ? 12 : 4,
-  } as const;
+    ...(type === "text" ? { fontSize: number(value["fontSize"], 16) } : {}),
+    ...(typeof value["parentId"] === "string" ? { parentId: value["parentId"] } : {}),
+    ...(Array.isArray(value["childIds"]) ? { childIds: value["childIds"].map(string) } : {}),
+    ...(layout === "free" || layout === "horizontal" || layout === "vertical" ? { layout } : {}),
+    ...(typeof value["gap"] === "number" ? { gap: value["gap"] } : {}),
+    ...(typeof value["padding"] === "number" ? { padding: value["padding"] } : {}),
+    ...(alt === undefined ? {} : { alt }),
+    ...(typeof value["assetId"] === "string" ? { assetId: value["assetId"] } : {}),
+    ...(typeof value["navigateToPageId"] === "string" ? { targetPageId: value["navigateToPageId"] } : {}), borderRadius: type === "button" ? 14 : type === "input" ? 12 : type === "container" || type === "image" ? 18 : 4,
+  };
 }
 
 function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload = {}, generationId?: string): Prototype {
@@ -229,7 +240,7 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
       const page = document.pages[pageId];
       if (page === undefined) throw new Error("Product API returned a missing UI page.");
       const nodes = Object.values(page.nodes).map(uiNodeFromArtifact).sort((left, right) => Number(left.kind !== "container") - Number(right.kind !== "container"));
-      return { id: page.id, name: page.name, width: page.width, height: page.height, background: "#f8fafc", nodes };
+      return { id: page.id, name: page.name, width: page.width, height: page.height, background: "#f8fafc", rootNodeIds: page.rootNodeIds ?? nodes.filter((node) => node.parentId === undefined).map((node) => node.id), nodes };
     });
     return { ...base, kind: document.preset, pages, activePageId: pages[0]?.id ?? "" };
   }
@@ -252,15 +263,17 @@ function artifactDocument(prototype: Prototype): ArtifactDocument & { schemaVers
   const timestamp = new Date().toISOString();
   if (prototype.kind === "mobile" || prototype.kind === "web") {
     const pages = Object.fromEntries(prototype.pages.map((page) => {
-      const root = page.nodes.find((node) => node.kind === "container") ?? page.nodes[0];
+      const rootIds = page.rootNodeIds?.filter((rootId) => page.nodes.some((node) => node.id === rootId)) ?? page.nodes.filter((node) => node.parentId === undefined).map((node) => node.id);
+      const root = page.nodes.find((node) => rootIds.includes(node.id)) ?? page.nodes.find((node) => node.kind === "container") ?? page.nodes[0];
       const nodes = Object.fromEntries(page.nodes.map((node) => {
-        const base = { id: node.id, x: node.x, y: node.y, width: node.width, height: node.height, ...(node.id === root?.id ? {} : root === undefined ? {} : { parentId: root.id }) };
-        if (node.kind === "container") return [node.id, { ...base, type: "container", layout: "free", childIds: page.nodes.filter((item) => item.id !== node.id).map((item) => item.id), fill: node.fill }];
-        if (node.kind === "text") return [node.id, { ...base, type: "text", text: node.text ?? node.label, fontSize: 17, color: node.color }];
-        if (node.kind === "image") return [node.id, { ...base, type: "image", alt: node.label }];
+        const parentId = node.parentId ?? (node.id === root?.id || root === undefined ? undefined : root.id);
+        const base = { id: node.id, x: node.x, y: node.y, width: node.width, height: node.height, ...(parentId === undefined ? {} : { parentId }) };
+        if (node.kind === "container") return [node.id, { ...base, type: "container", layout: node.layout ?? "free", childIds: node.childIds ?? page.nodes.filter((item) => item.parentId === node.id).map((item) => item.id), fill: node.fill, ...(node.gap === undefined ? {} : { gap: node.gap }), ...(node.padding === undefined ? {} : { padding: node.padding }) }];
+        if (node.kind === "text") return [node.id, { ...base, type: "text", text: node.text ?? node.label, fontSize: node.fontSize ?? 17, color: node.color }];
+        if (node.kind === "image") return [node.id, { ...base, type: "image", alt: node.alt ?? node.label, ...(node.assetId === undefined ? {} : { assetId: node.assetId }) }];
         return [node.id, { ...base, type: "button", label: node.text ?? node.label, ...(node.targetPageId === undefined ? {} : { navigateToPageId: node.targetPageId }) }];
       }));
-      return [page.id, { id: page.id, name: page.name, width: page.width, height: page.height, rootNodeIds: root === undefined ? [] : [root.id], nodes }];
+      return [page.id, { id: page.id, name: page.name, width: page.width, height: page.height, rootNodeIds: rootIds.length > 0 ? rootIds : root === undefined ? [] : [root.id], nodes }];
     }));
     return { schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, defaultViewport: { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt: timestamp, updatedAt: timestamp };
   }

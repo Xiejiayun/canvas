@@ -19,9 +19,14 @@ const revision = {
         name: "Home",
         width: 390,
         height: 844,
+        rootNodeIds: ["root"],
         nodes: {
-          heading: { id: "heading", type: "text", x: 24, y: 24, width: 320, height: 50, text: "Welcome", fontSize: 30 },
-          root: { id: "root", type: "container", x: 0, y: 0, width: 390, height: 844, layout: "vertical", childIds: ["heading"], fill: "#f8fafc" },
+          heading: { id: "heading", type: "text", parentId: "root", x: 24, y: 24, width: 320, height: 50, text: "Welcome", fontSize: 30 },
+          card: { id: "card", type: "container", parentId: "root", x: 24, y: 120, width: 342, height: 160, layout: "vertical", childIds: ["card-title"], fill: "#ffffff", gap: 8, padding: 16 },
+          "card-title": { id: "card-title", type: "text", parentId: "card", x: 40, y: 140, width: 280, height: 36, text: "Daily momentum", fontSize: 20, color: "#202432" },
+          hero: { id: "hero", type: "image", parentId: "root", x: 24, y: 310, width: 342, height: 180, alt: "Wellness activity summary", assetId: "asset-hero" },
+          next: { id: "next", type: "button", parentId: "root", x: 24, y: 760, width: 342, height: 48, label: "Continue", navigateToPageId: "page-1" },
+          root: { id: "root", type: "container", x: 0, y: 0, width: 390, height: 844, layout: "free", childIds: ["heading", "card", "hero", "next"], fill: "#f8fafc" },
         },
       },
     },
@@ -92,5 +97,28 @@ describe("HTTP product adapter", () => {
 
     const sent = JSON.parse(String(calls[1]?.init?.body));
     expect(sent).toMatchObject({ kind: "architecture", scope: "project" });
+  });
+
+  it("round-trips UI hierarchy, typography, image metadata, and navigation through Keep", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      calls.push({ input, init });
+      if (input.endsWith("/workspace")) return response({ prototypes: [{ transform: { x: 5, y: 6 }, width: 390, height: 844, revision }] });
+      return response({ draft: { ...revision, status: "kept" } });
+    } });
+
+    const snapshot = await adapter.loadWorkspace();
+    const prototype = snapshot.prototypes[0];
+    if (prototype === undefined) throw new Error("Expected recovered prototype");
+    await adapter.keep(prototype);
+    const sent = JSON.parse(String(calls[1]?.init?.body));
+    const page = sent.document.pages["page-1"];
+
+    expect(page.rootNodeIds).toEqual(["root"]);
+    expect(page.nodes.root).toMatchObject({ childIds: ["heading", "card", "hero", "next"], layout: "free" });
+    expect(page.nodes.card).toMatchObject({ parentId: "root", childIds: ["card-title"], layout: "vertical", gap: 8, padding: 16 });
+    expect(page.nodes["card-title"]).toMatchObject({ parentId: "card", text: "Daily momentum", fontSize: 20 });
+    expect(page.nodes.hero).toMatchObject({ parentId: "root", alt: "Wellness activity summary", assetId: "asset-hero" });
+    expect(page.nodes.next).toMatchObject({ parentId: "root", navigateToPageId: "page-1" });
   });
 });

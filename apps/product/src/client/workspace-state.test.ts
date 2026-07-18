@@ -52,4 +52,28 @@ describe("workspace reducer", () => {
     expect(state.prototypes[1]?.x).toBeGreaterThan(first.pages.length * 390);
     expect(state.prototypes[1]?.y).toBe(0);
   });
+
+  it("moves and deletes a semantic container with its full subtree", () => {
+    const prototype = createMobilePrototype("mobile-1", "Nested cards", { x: 0, y: 0 });
+    const page = prototype.pages[0];
+    if (page === undefined) throw new Error("Expected page fixture");
+    page.rootNodeIds = ["root"];
+    page.nodes = [
+      { id: "root", kind: "container", label: "root", x: 0, y: 0, width: 390, height: 844, fill: "#fff", color: "#111", childIds: ["card"] },
+      { id: "card", kind: "container", label: "card", parentId: "root", x: 20, y: 100, width: 350, height: 180, fill: "#fff", color: "#111", childIds: ["title"] },
+      { id: "title", kind: "text", label: "Title", text: "Title", parentId: "card", x: 40, y: 120, width: 280, height: 40, fill: "transparent", color: "#111", fontSize: 24 },
+    ];
+    const initial = createInitialWorkspaceState({ ...snapshot(), prototypes: [prototype] });
+    const selected = workspaceReducer(initial, { type: "selectNode", prototypeId: prototype.id, pageId: page.id, nodeId: "card", additive: false });
+    const moved = workspaceReducer(selected, { type: "moveNode", prototypeId: prototype.id, pageId: page.id, nodeId: "card", x: 80, y: 160 });
+    const movedPage = moved.prototypes[0]?.kind === "mobile" ? moved.prototypes[0].pages[0] : undefined;
+
+    expect(movedPage?.nodes.find((node) => node.id === "card")).toMatchObject({ x: 80, y: 160 });
+    expect(movedPage?.nodes.find((node) => node.id === "title")).toMatchObject({ x: 100, y: 180 });
+
+    const deleted = workspaceReducer(moved, { type: "deleteSelection" });
+    const deletedPage = deleted.prototypes[0]?.kind === "mobile" ? deleted.prototypes[0].pages[0] : undefined;
+    expect(deletedPage?.nodes.map((node) => node.id)).toEqual(["root"]);
+    expect(deletedPage?.nodes[0]?.childIds).toEqual([]);
+  });
 });

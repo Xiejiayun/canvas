@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, type Dispatch, type FormEvent } from "react";
+import * as Tooltip from "@radix-ui/react-tooltip";
+import { Boxes, Download, History, Images, Layers3, Play, Redo2, RotateCcw, Save, SlidersHorizontal, Sparkles, Undo2, WandSparkles, type LucideIcon } from "lucide-react";
 
 import { nextClientId } from "./client-id";
 import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
@@ -16,14 +18,14 @@ interface WorkspaceShellProps {
   onRevert(): void;
 }
 
-const panelItems: Array<{ mode: PanelMode; label: string; glyph: string }> = [
-  { mode: "prompt", label: "Prompt", glyph: "✦" },
-  { mode: "tools", label: "Tools", glyph: "⌁" },
-  { mode: "prototypes", label: "Prototypes", glyph: "▣" },
-  { mode: "assets", label: "Assets", glyph: "◫" },
-  { mode: "layers", label: "Layers", glyph: "≡" },
-  { mode: "properties", label: "Properties", glyph: "◈" },
-  { mode: "history", label: "History", glyph: "↺" },
+const panelItems: Array<{ mode: PanelMode; label: string; icon: LucideIcon }> = [
+  { mode: "prompt", label: "Prompt", icon: Sparkles },
+  { mode: "tools", label: "Tools", icon: WandSparkles },
+  { mode: "prototypes", label: "Prototypes", icon: Boxes },
+  { mode: "assets", label: "Assets", icon: Images },
+  { mode: "layers", label: "Layers", icon: Layers3 },
+  { mode: "properties", label: "Properties", icon: SlidersHorizontal },
+  { mode: "history", label: "History", icon: History },
 ];
 
 function nodeTemplate(kind: UiNode["kind"]): UiNode {
@@ -208,20 +210,23 @@ export function WorkspaceShell({ state, dispatch, onPrompt, onGenerateVariants, 
   }, [dispatch, state.previewPrototypeId, state.selection.prototypeId]);
 
   return (
-    <div className="workspace-shell">
+    <div className="workspace-shell antialiased">
       <header className="workspace-header">
         <div className="workspace-brand"><span className="brand-symbol">S</span><input aria-label="Project name" value={state.projectName} onChange={(event) => dispatch({ type: "setProjectName", value: event.target.value })} /></div>
         <div className="header-actions">
-          <button type="button" onClick={() => dispatch({ type: "undo" })} disabled={state.past.length === 0} title="Undo">↶</button>
-          <button type="button" onClick={() => dispatch({ type: "redo" })} disabled={state.future.length === 0} title="Redo">↷</button>
-          <button type="button" onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })} disabled={selected === undefined || selected.status === "generating"}>Preview</button>
-          {selected?.kind === "diagram" ? <><button type="button" onClick={() => downloadDiagramSvg(selected)}>SVG</button><button type="button" onClick={() => void downloadDiagramPng(selected)}>PNG</button></> : <button type="button" disabled>Export</button>}
-          {selected?.status === "draft" ? <><button className="keep-button" type="button" onClick={onKeep}>Keep</button><button type="button" onClick={onRevert}>Revert</button></> : null}
+          <button className="icon-button" type="button" onClick={() => dispatch({ type: "undo" })} disabled={state.past.length === 0} title="Undo" aria-label="Undo"><Undo2 size={16} /></button>
+          <button className="icon-button" type="button" onClick={() => dispatch({ type: "redo" })} disabled={state.future.length === 0} title="Redo" aria-label="Redo"><Redo2 size={16} /></button>
+          <button type="button" onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })} disabled={selected === undefined || selected.status === "generating"}><Play size={15} />Preview</button>
+          {selected?.kind === "diagram" ? <><button type="button" onClick={() => downloadDiagramSvg(selected)}><Download size={15} />SVG</button><button type="button" onClick={() => void downloadDiagramPng(selected)}><Download size={15} />PNG</button></> : <button type="button" disabled><Download size={15} />Export</button>}
+          {selected?.status === "draft" ? <><button className="keep-button" type="button" onClick={onKeep}><Save size={15} />Keep</button><button type="button" onClick={onRevert}><RotateCcw size={15} />Revert</button></> : null}
           <span className={`sync-status ${state.syncStatus}`}><i />{state.syncStatus}</span>
         </div>
       </header>
       <div className="workspace-body">
-        <nav className="tool-rail" aria-label="Workspace modes">{panelItems.map((item) => <button type="button" key={item.mode} className={state.activePanel === item.mode ? "active" : ""} onClick={() => dispatch({ type: "setPanel", panel: item.mode })} title={item.label}><span>{item.glyph}</span><small>{item.label}</small></button>)}</nav>
+        <Tooltip.Provider delayDuration={250}><nav className="tool-rail" aria-label="Workspace modes">{panelItems.map((item) => {
+          const Icon = item.icon;
+          return <Tooltip.Root key={item.mode}><Tooltip.Trigger asChild><button type="button" className={state.activePanel === item.mode ? "active" : ""} onClick={() => dispatch({ type: "setPanel", panel: item.mode })} aria-label={item.label}><Icon size={18} strokeWidth={1.8} /><small>{item.label}</small></button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="rail-tooltip" side="right" sideOffset={10}>{item.label}<Tooltip.Arrow className="rail-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
+        })}</nav></Tooltip.Provider>
         <Panel state={state} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onKeep={onKeep} onRevert={onRevert} />
         <main className="canvas-region"><InfiniteCanvas state={state} dispatch={dispatch} /><div className="renderer-stats" title="Renderer fixture evidence">{state.prototypes.length} prototypes · {countSelectableObjects(state.prototypes)} objects</div></main>
       </div>

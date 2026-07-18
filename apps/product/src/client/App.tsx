@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, type Dispatch, type FormEvent } from "react";
+import { ArrowUpRight, MonitorUp, Shapes, Smartphone, type LucideIcon } from "lucide-react";
 
 import { nextClientId } from "./client-id";
 import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type PanelMode, type Viewport, type WorkspaceSnapshot } from "./model";
@@ -10,6 +11,12 @@ interface AppProps {
   adapter?: ProductAdapter;
   initialSnapshot?: WorkspaceSnapshot;
 }
+
+const entryPresets: Array<{ preset: EntryPreset; title: string; description: string; icon: LucideIcon }> = [
+  { preset: "mobile", title: "Mobile App", description: "Interactive multi-page app", icon: Smartphone },
+  { preset: "web", title: "Web App", description: "Responsive product workspace", icon: MonitorUp },
+  { preset: "custom", title: "Custom", description: "Diagram, blank, or custom size", icon: Shapes },
+];
 
 function rendererSpikeSnapshot(): WorkspaceSnapshot | undefined {
   if (typeof window === "undefined") return undefined;
@@ -35,7 +42,7 @@ export function IntentEntry({
 }) {
   const recommendation = recommendedPreset(state.intent);
   return (
-    <main className="entry-shell">
+    <main className="entry-shell antialiased">
       <header className="entry-brand"><span className="brand-symbol">S</span><span>Societas Canvas</span></header>
       <form className="intent-card" onSubmit={onCreate}>
         <div className="entry-kicker">Intent → editable prototypes</div>
@@ -46,13 +53,9 @@ export function IntentEntry({
           <textarea autoFocus required rows={4} value={state.intent} onChange={(event) => dispatch({ type: "setIntent", value: event.target.value })} placeholder="Design a calm travel app with discovery, trip details, and a checkout flow…" />
         </label>
         <div className="preset-grid" role="radiogroup" aria-label="Output preset">
-          {([
-            ["mobile", "Mobile App", "Interactive multi-page app"],
-            ["web", "Web App", "Responsive product workspace"],
-            ["custom", "Custom", "Diagram, blank, or custom size"],
-          ] as const).map(([preset, title, description]) => (
+          {entryPresets.map(({ preset, title, description, icon: Icon }) => (
             <button type="button" role="radio" aria-checked={state.preset === preset} key={preset} className={state.preset === preset ? "selected" : ""} onClick={() => dispatch({ type: "setPreset", preset })}>
-              <span>{title}{recommendation === preset && state.preset !== preset ? <small>Recommended</small> : null}</span><p>{description}</p>
+              <div className="preset-card-head"><span className="preset-icon"><Icon size={18} strokeWidth={1.8} /></span>{recommendation === preset && state.preset !== preset ? <small>Recommended</small> : null}</div><strong>{title}</strong><p>{description}</p>
             </button>
           ))}
         </div>
@@ -61,7 +64,7 @@ export function IntentEntry({
           {state.customOutput === "software-diagram" ? <label><span>Diagram type</span><select value={state.customDiagramType} onChange={(event) => dispatch({ type: "setCustomDiagramType", diagramType: event.target.value as typeof state.customDiagramType })}><option value="architecture">Architecture</option><option value="flowchart">Flowchart</option><option value="sequence">Sequence</option></select></label> : null}
           {state.customOutput !== "custom-size" ? null : <div className="field-pair"><label><span>Width</span><input type="number" min={320} value={state.customWidth} onChange={(event) => dispatch({ type: "setCustomSize", width: Number(event.target.value) })} /></label><label><span>Height</span><input type="number" min={240} value={state.customHeight} onChange={(event) => dispatch({ type: "setCustomSize", height: Number(event.target.value) })} /></label></div>}
         </div> : null}
-        <div className="entry-actions"><button className="create-button" type="submit" disabled={state.preset === undefined}>Create workspace <span>↗</span></button><span>{state.preset === undefined ? "Choose an output preset" : "A structured Draft appears immediately"}</span></div>
+        <div className="entry-actions"><button className="create-button" type="submit" disabled={state.preset === undefined}>Create workspace <ArrowUpRight size={17} /></button><span>{state.preset === undefined ? "Choose an output preset" : "A structured Draft appears immediately"}</span></div>
         <div className="example-prompts"><span>Try</span>{[
           "A mobile wellness companion",
           "A web analytics workspace",

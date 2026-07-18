@@ -33,6 +33,14 @@ export interface UiNode {
   fill: string;
   color: string;
   text?: string;
+  fontSize?: number;
+  parentId?: string;
+  childIds?: string[];
+  layout?: "free" | "horizontal" | "vertical";
+  gap?: number;
+  padding?: number;
+  alt?: string;
+  assetId?: string;
   borderRadius?: number;
   targetPageId?: string;
   groupId?: string;
@@ -43,6 +51,7 @@ export interface UiPage extends Size {
   id: string;
   name: string;
   background: string;
+  rootNodeIds?: string[];
   nodes: UiNode[];
 }
 

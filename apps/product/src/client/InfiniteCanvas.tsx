@@ -22,6 +22,7 @@ function nodeStyle(node: UiNode, preview?: Point): CSSProperties {
     height: node.height,
     background: node.fill,
     color: node.color,
+    fontSize: node.fontSize,
     borderRadius: node.borderRadius ?? 10,
   };
 }
@@ -30,6 +31,7 @@ function UiNodeView({
   node,
   prototypeId,
   pageId,
+  root,
   selected,
   preview,
   onPointerDown,
@@ -38,6 +40,7 @@ function UiNodeView({
   node: UiNode;
   prototypeId: string;
   pageId?: string;
+  root?: boolean;
   selected: boolean;
   preview?: Point;
   onPointerDown(event: ReactPointerEvent, node: UiNode): void;
@@ -46,12 +49,12 @@ function UiNodeView({
   const editable = node.kind === "text" || node.kind === "component";
   return (
     <div
-      className={`ui-node ${node.kind}${selected ? " selected" : ""}${node.locked === true ? " locked" : ""}`}
+      className={`ui-node ${node.kind}${root === true ? " root-container" : ""}${selected ? " selected" : ""}${node.locked === true ? " locked" : ""}`}
       style={nodeStyle(node, preview)}
       data-render-object={node.id}
       onPointerDown={(event) => onPointerDown(event, node)}
     >
-      {node.kind === "image" ? <span className="image-placeholder">Image</span> : node.kind === "container" ? null : (
+      {node.kind === "image" ? <span className="image-placeholder">{node.alt ?? node.label}</span> : node.kind === "container" ? null : (
         <span
           contentEditable={editable && selected}
           suppressContentEditableWarning
@@ -102,6 +105,7 @@ function UiPageView({
           node={node}
           prototypeId={prototype.id}
           pageId={page.id}
+          root={page.rootNodeIds?.includes(node.id) ?? (node.parentId === undefined && node.kind === "container")}
           selected={selectedNodeIds.includes(node.id)}
           preview={nodePreview[node.id]}
           dispatch={dispatch}
