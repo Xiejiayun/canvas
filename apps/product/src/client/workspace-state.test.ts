@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+
+import { createMobilePrototype, type WorkspaceSnapshot } from "./model";
+import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
+
+function snapshot(): WorkspaceSnapshot {
+  return {
+    projectId: "project-1",
+    projectName: "A24 client",
+    intent: "Build a marketplace",
+    prototypes: [createMobilePrototype("mobile-1", "Build a marketplace", { x: 0, y: 0 })],
+    conversations: [],
+  };
+}
+
+describe("workspace reducer", () => {
+  it("selects and edits a node with undo and redo", () => {
+    const initial = createInitialWorkspaceState(snapshot());
+    const prototype = initial.prototypes[0];
+    if (prototype?.kind !== "mobile") throw new Error("Expected mobile fixture");
+    const page = prototype.pages[0];
+    const node = page?.nodes[0];
+    if (page === undefined || node === undefined) throw new Error("Expected page node fixture");
+
+    const selected = workspaceReducer(initial, { type: "selectNode", prototypeId: prototype.id, pageId: page.id, nodeId: node.id, additive: false });
+    const edited = workspaceReducer(selected, { type: "updateSelectedNode", fields: { text: "Edited headline" } });
+    const undone = workspaceReducer(edited, { type: "undo" });
+    const redone = workspaceReducer(undone, { type: "redo" });
+
+    expect(selected.selection.nodeIds).toEqual([node.id]);
+    expect((edited.prototypes[0]?.kind === "mobile" ? edited.prototypes[0].pages[0]?.nodes[0]?.text : undefined)).toBe("Edited headline");
+    expect((undone.prototypes[0]?.kind === "mobile" ? undone.prototypes[0].pages[0]?.nodes[0]?.text : undefined)).toBe(node.text);
+    expect((redone.prototypes[0]?.kind === "mobile" ? redone.prototypes[0].pages[0]?.nodes[0]?.text : undefined)).toBe("Edited headline");
+  });
+
+  it("keeps or reverts the selected draft", () => {
+    const initial = createInitialWorkspaceState(snapshot());
+    const kept = workspaceReducer(initial, { type: "keepSelected" });
+    const reverted = workspaceReducer(initial, { type: "revertSelected" });
+
+    expect(kept.prototypes[0]?.status).toBe("kept");
+    expect(reverted.prototypes).toEqual([]);
+    expect(reverted.selection).toEqual({ nodeIds: [] });
+  });
+
+  it("offsets recovered prototypes whose persisted placements overlap", () => {
+    const first = createMobilePrototype("mobile-1", "First", { x: 0, y: 0 });
+    const second = createMobilePrototype("mobile-2", "Second", { x: 0, y: 0 });
+    const state = createInitialWorkspaceState({ ...snapshot(), prototypes: [first, second] });
+
+    expect(state.prototypes[0]?.x).toBe(0);
+    expect(state.prototypes[1]?.x).toBeGreaterThan(first.pages.length * 390);
+    expect(state.prototypes[1]?.y).toBe(0);
+  });
+});

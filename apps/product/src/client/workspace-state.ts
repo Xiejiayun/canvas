@@ -1,0 +1,519 @@
+import {
+  createPlaceholder,
+  prototypeSize,
+  type CanvasTool,
+  type ConversationEntry,
+  type CustomOutput,
+  type EntryPreset,
+  type PanelMode,
+  type Point,
+  type PromptScope,
+  type Prototype,
+  type UiNode,
+  type Viewport,
+  type WorkspaceSnapshot,
+} from "./model";
+
+export interface SelectionState {
+  prototypeId?: string;
+  pageId?: string;
+  nodeIds: string[];
+}
+
+interface PrototypeHistorySnapshot {
+  prototypes: Prototype[];
+  label: string;
+}
+
+export interface WorkspaceState {
+  stage: "entry" | "workspace";
+  intent: string;
+  preset?: EntryPreset;
+  customOutput?: CustomOutput;
+  customWidth: number;
+  customHeight: number;
+  customDiagramType: "architecture" | "flowchart" | "sequence";
+  projectId?: string;
+  projectName: string;
+  prototypes: Prototype[];
+  conversations: ConversationEntry[];
+  selection: SelectionState;
+  focusedPrototypeId?: string;
+  activePanel: PanelMode;
+  tool: CanvasTool;
+  promptScope: PromptScope;
+  viewport: Viewport;
+  previewPrototypeId?: string;
+  syncStatus: "saved" | "saving" | "offline" | "error";
+  busyGenerationIds: string[];
+  past: PrototypeHistorySnapshot[];
+  future: PrototypeHistorySnapshot[];
+  history: Array<{ id: string; label: string; createdAt: string }>;
+}
+
+export type WorkspaceAction =
+  | { type: "setIntent"; value: string }
+  | { type: "setPreset"; preset: EntryPreset }
+  | { type: "setCustomOutput"; output: CustomOutput }
+  | { type: "setCustomSize"; width?: number; height?: number }
+  | { type: "setCustomDiagramType"; diagramType: WorkspaceState["customDiagramType"] }
+  | { type: "enterWorkspace"; placeholderId: string; anchor: Point }
+  | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
+  | { type: "workspaceFailed"; placeholderId: string; message: string }
+  | { type: "setPanel"; panel: PanelMode }
+  | { type: "setTool"; tool: CanvasTool }
+  | { type: "setPromptScope"; scope: PromptScope }
+  | { type: "setViewport"; viewport: Viewport }
+  | { type: "selectPrototype"; prototypeId?: string }
+  | { type: "focusPrototype"; prototypeId?: string }
+  | { type: "setActivePage"; prototypeId: string; pageId: string }
+  | { type: "selectNode"; prototypeId: string; pageId?: string; nodeId: string; additive: boolean }
+  | { type: "clearNodeSelection" }
+  | { type: "movePrototype"; prototypeId: string; x: number; y: number }
+  | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
+  | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string }
+  | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
+  | { type: "generationFailed"; placeholderId: string; message: string }
+  | { type: "keepSelected"; artifactRevisionId?: string; version?: number }
+  | { type: "revertSelected" }
+  | { type: "updateSelectedNode"; fields: Partial<Pick<UiNode, "text" | "fill" | "color" | "x" | "y" | "width" | "height">> }
+  | { type: "updateNode"; prototypeId: string; pageId?: string; nodeId: string; fields: Partial<Pick<UiNode, "text" | "fill" | "color" | "x" | "y" | "width" | "height">> }
+  | { type: "addNode"; node: UiNode }
+  | { type: "duplicateSelection"; idSuffix: string }
+  | { type: "deleteSelection" }
+  | { type: "alignSelection" }
+  | { type: "distributeSelection" }
+  | { type: "groupSelection"; groupId: string }
+  | { type: "ungroupSelection" }
+  | { type: "connectSelection"; edgeId: string }
+  | { type: "togglePrototypeLock" }
+  | { type: "renamePrototype"; value: string }
+  | { type: "updateDiagramNode"; nodeId: string; label?: string; fill?: string }
+  | { type: "openPreview"; prototypeId: string }
+  | { type: "closePreview" }
+  | { type: "undo" }
+  | { type: "redo" }
+  | { type: "setProjectName"; value: string }
+  | { type: "setSyncStatus"; status: WorkspaceState["syncStatus"] };
+
+const DEFAULT_VIEWPORT: Viewport = { x: 180, y: 110, zoom: 0.72 };
+const PROTOTYPE_GAP = 96;
+
+function placeWithoutOverlaps(prototypes: Prototype[]): Prototype[] {
+  const placed: Array<{ left: number; top: number; right: number; bottom: number }> = [];
+  return prototypes.map((prototype) => {
+    const size = prototypeSize(prototype);
+    let x = prototype.x;
+    const top = prototype.y;
+    const bottom = top + size.height + 42;
+    let collision = placed.find((bounds) => x < bounds.right + PROTOTYPE_GAP && x + size.width + PROTOTYPE_GAP > bounds.left && top < bounds.bottom + PROTOTYPE_GAP && bottom + PROTOTYPE_GAP > bounds.top);
+    while (collision !== undefined) {
+      x = collision.right + PROTOTYPE_GAP;
+      collision = placed.find((bounds) => x < bounds.right + PROTOTYPE_GAP && x + size.width + PROTOTYPE_GAP > bounds.left && top < bounds.bottom + PROTOTYPE_GAP && bottom + PROTOTYPE_GAP > bounds.top);
+    }
+    const positioned = x === prototype.x ? prototype : { ...prototype, x };
+    placed.push({ left: x, top, right: x + size.width, bottom });
+    return positioned;
+  });
+}
+
+export function createInitialWorkspaceState(snapshot?: WorkspaceSnapshot): WorkspaceState {
+  const prototypes = placeWithoutOverlaps(snapshot?.prototypes ?? []);
+  const selected = prototypes[0];
+  return {
+    stage: snapshot === undefined ? "entry" : "workspace",
+    intent: snapshot?.intent ?? "",
+    preset: undefined,
+    customOutput: "software-diagram",
+    customWidth: 1200,
+    customHeight: 800,
+    customDiagramType: "architecture",
+    projectId: snapshot?.projectId,
+    projectName: snapshot?.projectName ?? "Untitled project",
+    prototypes,
+    conversations: snapshot?.conversations ?? [],
+    selection: selected === undefined ? { nodeIds: [] } : { prototypeId: selected.id, nodeIds: [] },
+    focusedPrototypeId: undefined,
+    activePanel: "prompt",
+    tool: "select",
+    promptScope: "canvas",
+    viewport: DEFAULT_VIEWPORT,
+    previewPrototypeId: undefined,
+    syncStatus: "saved",
+    busyGenerationIds: [],
+    past: [],
+    future: [],
+    history: [],
+  };
+}
+
+function clonePrototypes(prototypes: Prototype[]): Prototype[] {
+  return structuredClone(prototypes);
+}
+
+function record(state: WorkspaceState, prototypes: Prototype[], label: string): WorkspaceState {
+  return {
+    ...state,
+    prototypes,
+    syncStatus: "saving",
+    past: [...state.past.slice(-39), { prototypes: clonePrototypes(state.prototypes), label }],
+    future: [],
+    history: [{ id: `${Date.now()}:${state.history.length}`, label, createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
+  };
+}
+
+function updatePrototype(state: WorkspaceState, prototypeId: string, mutate: (prototype: Prototype) => void, label: string): WorkspaceState {
+  const prototypes = clonePrototypes(state.prototypes);
+  const prototype = prototypes.find((item) => item.id === prototypeId);
+  if (prototype === undefined) return state;
+  mutate(prototype);
+  return record(state, prototypes, label);
+}
+
+function selectedPrototype(state: WorkspaceState): Prototype | undefined {
+  return state.prototypes.find((prototype) => prototype.id === state.selection.prototypeId);
+}
+
+function selectedPageId(state: WorkspaceState, prototype: Prototype): string | undefined {
+  if (prototype.kind !== "mobile" && prototype.kind !== "web") return undefined;
+  return state.selection.pageId ?? prototype.activePageId;
+}
+
+function mutateSelectedUiNodes(
+  state: WorkspaceState,
+  mutate: (nodes: UiNode[], selectedIds: Set<string>) => void,
+  label: string,
+): WorkspaceState {
+  const prototypeId = state.selection.prototypeId;
+  if (prototypeId === undefined || state.selection.nodeIds.length === 0) return state;
+  return updatePrototype(state, prototypeId, (prototype) => {
+    if (prototype.kind === "mobile" || prototype.kind === "web") {
+      const page = prototype.pages.find((item) => item.id === selectedPageId(state, prototype));
+      if (page !== undefined) mutate(page.nodes, new Set(state.selection.nodeIds));
+    } else if (prototype.kind === "blank") {
+      mutate(prototype.nodes, new Set(state.selection.nodeIds));
+    }
+  }, label);
+}
+
+export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
+  switch (action.type) {
+    case "setIntent": return { ...state, intent: action.value };
+    case "setPreset": return { ...state, preset: action.preset };
+    case "setCustomOutput": return { ...state, customOutput: action.output };
+    case "setCustomSize": return {
+      ...state,
+      customWidth: action.width ?? state.customWidth,
+      customHeight: action.height ?? state.customHeight,
+    };
+    case "setCustomDiagramType": return { ...state, customDiagramType: action.diagramType };
+    case "enterWorkspace": {
+      const placeholder = createPlaceholder(action.placeholderId, action.anchor, "Creating first prototype");
+      return {
+        ...state,
+        stage: "workspace",
+        projectName: state.intent.trim().slice(0, 42) || "Untitled project",
+        prototypes: [placeholder],
+        selection: { prototypeId: placeholder.id, nodeIds: [] },
+        busyGenerationIds: [placeholder.id],
+        syncStatus: "saving",
+      };
+    }
+    case "workspaceLoaded": {
+      const prototypes = placeWithoutOverlaps([
+        ...state.prototypes.filter((prototype) => prototype.id !== action.placeholderId),
+        ...action.snapshot.prototypes,
+      ]);
+      const resolved = prototypes[0];
+      return {
+        ...state,
+        stage: "workspace",
+        intent: action.snapshot.intent,
+        projectId: action.snapshot.projectId,
+        projectName: action.snapshot.projectName,
+        prototypes,
+        conversations: action.snapshot.conversations,
+        selection: resolved === undefined ? { nodeIds: [] } : { prototypeId: resolved.id, nodeIds: [] },
+        busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
+        syncStatus: "saved",
+        history: [{ id: `${Date.now()}:create`, label: "Created first structured draft", createdAt: new Date().toISOString() }],
+      };
+    }
+    case "workspaceFailed": return {
+      ...state,
+      prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId
+        ? { ...prototype, status: "failed", generationLabel: action.message }
+        : prototype),
+      busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
+      syncStatus: "error",
+    };
+    case "setPanel": return { ...state, activePanel: action.panel };
+    case "setTool": return { ...state, tool: action.tool, activePanel: "tools" };
+    case "setPromptScope": return { ...state, promptScope: action.scope };
+    case "setViewport": return { ...state, viewport: action.viewport };
+    case "selectPrototype": return {
+      ...state,
+      selection: action.prototypeId === undefined ? { nodeIds: [] } : { prototypeId: action.prototypeId, nodeIds: [] },
+      promptScope: action.prototypeId === undefined ? "canvas" : "prototype",
+    };
+    case "focusPrototype": return {
+      ...state,
+      focusedPrototypeId: action.prototypeId,
+      selection: action.prototypeId === undefined ? state.selection : { prototypeId: action.prototypeId, nodeIds: [] },
+    };
+    case "setActivePage": return updatePrototype(state, action.prototypeId, (prototype) => {
+      if (prototype.kind === "mobile" || prototype.kind === "web") prototype.activePageId = action.pageId;
+    }, "Changed active page");
+    case "selectNode": {
+      const current = state.selection.prototypeId === action.prototypeId && action.additive ? state.selection.nodeIds : [];
+      const selected = current.includes(action.nodeId)
+        ? current.filter((id) => id !== action.nodeId)
+        : [...current, action.nodeId];
+      return {
+        ...state,
+        selection: { prototypeId: action.prototypeId, ...(action.pageId === undefined ? {} : { pageId: action.pageId }), nodeIds: selected },
+        activePanel: "properties",
+        promptScope: selected.length === 0 ? "page" : "selection",
+      };
+    }
+    case "clearNodeSelection": return { ...state, selection: { ...state.selection, nodeIds: [] } };
+    case "movePrototype": return updatePrototype(state, action.prototypeId, (prototype) => {
+      prototype.x = action.x;
+      prototype.y = action.y;
+    }, "Moved prototype");
+    case "moveNode": return updatePrototype(state, action.prototypeId, (prototype) => {
+      if (prototype.kind === "mobile" || prototype.kind === "web") {
+        const page = prototype.pages.find((item) => item.id === action.pageId);
+        const node = page?.nodes.find((item) => item.id === action.nodeId);
+        if (node !== undefined) { node.x = action.x; node.y = action.y; }
+      } else if (prototype.kind === "diagram") {
+        const node = prototype.nodes.find((item) => item.id === action.nodeId);
+        if (node !== undefined) { node.x = action.x; node.y = action.y; }
+      } else {
+        const node = prototype.nodes.find((item) => item.id === action.nodeId);
+        if (node !== undefined) { node.x = action.x; node.y = action.y; }
+      }
+    }, "Moved node");
+    case "generationStarted": {
+      const placeholder = createPlaceholder(action.placeholderId, action.anchor, action.label);
+      return {
+        ...state,
+        prototypes: [...state.prototypes, placeholder],
+        selection: { prototypeId: placeholder.id, nodeIds: [] },
+        busyGenerationIds: [...state.busyGenerationIds, placeholder.id],
+        syncStatus: "saving",
+      };
+    }
+    case "generationResolved": return record({
+      ...state,
+      conversations: [...state.conversations, action.prompt, action.response],
+      busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
+      selection: { prototypeId: action.prototype.id, nodeIds: [] },
+      syncStatus: "saved",
+    }, state.prototypes.map((prototype) => prototype.id === action.placeholderId ? action.prototype : prototype), "Generated structured draft");
+    case "generationFailed": return {
+      ...state,
+      prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId
+        ? { ...prototype, status: "failed", generationLabel: action.message }
+        : prototype),
+      busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
+      syncStatus: "error",
+    };
+    case "keepSelected": {
+      const prototypeId = state.selection.prototypeId;
+      if (prototypeId === undefined) return state;
+      return updatePrototype(state, prototypeId, (prototype) => { prototype.status = "kept"; if (action.artifactRevisionId !== undefined) prototype.artifactRevisionId = action.artifactRevisionId; if (action.version !== undefined) prototype.version = action.version; }, "Kept draft");
+    }
+    case "revertSelected": {
+      const prototype = selectedPrototype(state);
+      if (prototype === undefined || prototype.status !== "draft") return state;
+      const prototypes = state.prototypes.filter((item) => item.id !== prototype.id);
+      return record({ ...state, selection: { nodeIds: [] } }, prototypes, "Reverted draft");
+    }
+    case "updateSelectedNode": return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
+      nodes.forEach((node) => { if (selectedIds.has(node.id)) Object.assign(node, action.fields); });
+    }, "Edited selection");
+    case "updateNode": return updatePrototype(state, action.prototypeId, (prototype) => {
+      if (prototype.kind === "mobile" || prototype.kind === "web") {
+        const page = prototype.pages.find((item) => item.id === action.pageId);
+        const node = page?.nodes.find((item) => item.id === action.nodeId);
+        if (node !== undefined) Object.assign(node, action.fields);
+      } else if (prototype.kind === "blank") {
+        const node = prototype.nodes.find((item) => item.id === action.nodeId);
+        if (node !== undefined) Object.assign(node, action.fields);
+      }
+    }, "Edited node");
+    case "addNode": {
+      const prototypeId = state.selection.prototypeId;
+      if (prototypeId === undefined) return state;
+      return updatePrototype(state, prototypeId, (prototype) => {
+        if (prototype.kind === "mobile" || prototype.kind === "web") {
+          const page = prototype.pages.find((item) => item.id === selectedPageId(state, prototype));
+          page?.nodes.push(action.node);
+        } else if (prototype.kind === "blank") prototype.nodes.push(action.node);
+        else prototype.nodes.push({
+          id: action.node.id,
+          label: action.node.text ?? action.node.label,
+          x: action.node.x,
+          y: action.node.y,
+          width: action.node.width,
+          height: action.node.height,
+          shape: action.node.kind === "shape" ? "rounded" : "rectangle",
+          fill: action.node.fill,
+          color: action.node.color,
+        });
+      }, `Added ${action.node.kind}`);
+    }
+    case "duplicateSelection": {
+      if (state.selection.nodeIds.length === 0) {
+        const prototype = selectedPrototype(state);
+        if (prototype === undefined) return state;
+        const duplicate = structuredClone(prototype);
+        duplicate.id = `${prototype.id}:${action.idSuffix}`;
+        duplicate.title = `${prototype.title} copy`;
+        duplicate.x += prototypeSize(prototype).width + 96;
+        duplicate.status = "draft";
+        duplicate.variantOf = prototype.id;
+        return record({ ...state, selection: { prototypeId: duplicate.id, nodeIds: [] } }, [...state.prototypes, duplicate], "Duplicated prototype");
+      }
+      return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
+        const copies = nodes.filter((node) => selectedIds.has(node.id)).map((node, index) => ({
+          ...structuredClone(node),
+          id: `${node.id}:${action.idSuffix}:${index}`,
+          x: node.x + 24,
+          y: node.y + 24,
+        }));
+        nodes.push(...copies);
+      }, "Duplicated selection");
+    }
+    case "deleteSelection": {
+      if (state.selection.nodeIds.length === 0) {
+        const prototypeId = state.selection.prototypeId;
+        if (prototypeId === undefined) return state;
+        return record({ ...state, selection: { nodeIds: [] }, focusedPrototypeId: undefined }, state.prototypes.filter((item) => item.id !== prototypeId), "Deleted prototype");
+      }
+      const selectedIds = new Set(state.selection.nodeIds);
+      const prototypeId = state.selection.prototypeId;
+      if (prototypeId === undefined) return state;
+      const updated = updatePrototype(state, prototypeId, (prototype) => {
+        if (prototype.kind === "mobile" || prototype.kind === "web") {
+          const page = prototype.pages.find((item) => item.id === selectedPageId(state, prototype));
+          if (page !== undefined) page.nodes = page.nodes.filter((node) => !selectedIds.has(node.id));
+        } else if (prototype.kind === "diagram") {
+          prototype.nodes = prototype.nodes.filter((node) => !selectedIds.has(node.id));
+          prototype.edges = prototype.edges.filter((edge) => !selectedIds.has(edge.id) && !selectedIds.has(edge.sourceId) && !selectedIds.has(edge.targetId));
+        } else prototype.nodes = prototype.nodes.filter((node) => !selectedIds.has(node.id));
+      }, "Deleted selection");
+      return { ...updated, selection: { ...updated.selection, nodeIds: [] } };
+    }
+    case "alignSelection": return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
+      const selected = nodes.filter((node) => selectedIds.has(node.id));
+      const left = Math.min(...selected.map((node) => node.x));
+      selected.forEach((node) => { node.x = left; });
+    }, "Aligned selection");
+    case "distributeSelection": return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
+      const selected = nodes.filter((node) => selectedIds.has(node.id)).sort((left, right) => left.x - right.x);
+      if (selected.length < 3) return;
+      const first = selected[0];
+      const last = selected.at(-1);
+      if (first === undefined || last === undefined) return;
+      const step = (last.x - first.x) / (selected.length - 1);
+      selected.forEach((node, index) => { node.x = first.x + step * index; });
+    }, "Distributed selection");
+    case "groupSelection": return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
+      nodes.forEach((node) => { if (selectedIds.has(node.id)) node.groupId = action.groupId; });
+    }, "Grouped selection");
+    case "ungroupSelection": return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
+      nodes.forEach((node) => { if (selectedIds.has(node.id)) delete node.groupId; });
+    }, "Ungrouped selection");
+    case "connectSelection": {
+      const prototypeId = state.selection.prototypeId;
+      if (prototypeId === undefined || state.selection.nodeIds.length < 2) return state;
+      return updatePrototype(state, prototypeId, (prototype) => {
+        const [sourceId, targetId] = state.selection.nodeIds;
+        if (sourceId === undefined || targetId === undefined) return;
+        if (prototype.kind === "diagram") prototype.edges.push({ id: action.edgeId, sourceId, targetId });
+        if (prototype.kind === "mobile" || prototype.kind === "web") {
+          for (const page of prototype.pages) {
+            const source = page.nodes.find((node) => node.id === sourceId);
+            const targetPage = prototype.pages.find((candidate) => candidate.nodes.some((node) => node.id === targetId));
+            if (source !== undefined && targetPage !== undefined) source.targetPageId = targetPage.id;
+          }
+        }
+      }, "Connected selection");
+    }
+    case "togglePrototypeLock": {
+      const prototypeId = state.selection.prototypeId;
+      if (prototypeId === undefined) return state;
+      return updatePrototype(state, prototypeId, (prototype) => { prototype.locked = !prototype.locked; }, "Toggled prototype lock");
+    }
+    case "renamePrototype": {
+      const prototypeId = state.selection.prototypeId;
+      if (prototypeId === undefined) return state;
+      return updatePrototype(state, prototypeId, (prototype) => { prototype.title = action.value; }, "Renamed prototype");
+    }
+    case "updateDiagramNode": {
+      const prototypeId = state.selection.prototypeId;
+      if (prototypeId === undefined) return state;
+      return updatePrototype(state, prototypeId, (prototype) => {
+        if (prototype.kind !== "diagram") return;
+        const node = prototype.nodes.find((item) => item.id === action.nodeId);
+        if (node === undefined) return;
+        if (action.label !== undefined) node.label = action.label;
+        if (action.fill !== undefined) node.fill = action.fill;
+      }, "Edited diagram node");
+    }
+    case "openPreview": return { ...state, previewPrototypeId: action.prototypeId };
+    case "closePreview": return { ...state, previewPrototypeId: undefined };
+    case "undo": {
+      const previous = state.past.at(-1);
+      if (previous === undefined) return state;
+      return {
+        ...state,
+        prototypes: clonePrototypes(previous.prototypes),
+        past: state.past.slice(0, -1),
+        future: [{ prototypes: clonePrototypes(state.prototypes), label: previous.label }, ...state.future],
+        syncStatus: "saving",
+      };
+    }
+    case "redo": {
+      const next = state.future[0];
+      if (next === undefined) return state;
+      return {
+        ...state,
+        prototypes: clonePrototypes(next.prototypes),
+        past: [...state.past, { prototypes: clonePrototypes(state.prototypes), label: next.label }],
+        future: state.future.slice(1),
+        syncStatus: "saving",
+      };
+    }
+    case "setProjectName": return { ...state, projectName: action.value, syncStatus: "saving" };
+    case "setSyncStatus": return { ...state, syncStatus: action.status };
+  }
+}
+
+export function currentPrototype(state: WorkspaceState): Prototype | undefined {
+  return selectedPrototype(state);
+}
+
+export function currentPage(state: WorkspaceState) {
+  const prototype = selectedPrototype(state);
+  if (prototype?.kind !== "mobile" && prototype?.kind !== "web") return undefined;
+  return prototype.pages.find((page) => page.id === selectedPageId(state, prototype));
+}
+
+export function currentUiNodes(state: WorkspaceState): UiNode[] {
+  const prototype = selectedPrototype(state);
+  if (prototype?.kind === "blank") return prototype.nodes;
+  return currentPage(state)?.nodes ?? [];
+}
+
+export function scopeLabel(state: WorkspaceState): string {
+  const prototype = selectedPrototype(state);
+  const page = currentPage(state);
+  if (state.promptScope === "selection") return `${state.selection.nodeIds.length} selected objects`;
+  if (state.promptScope === "page") return page === undefined ? "Current page" : `Page · ${page.name}`;
+  if (state.promptScope === "prototype") return prototype === undefined ? "Current prototype" : `Prototype · ${prototype.title}`;
+  if (state.promptScope === "generate-here") return "Generate here";
+  return "Entire canvas";
+}

@@ -1,0 +1,410 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  createLifecycleApi,
+  LifecycleApiError,
+  type DurableTaskAttempt,
+} from "./lifecycle-api";
+import { initialOperatorState, operatorReducer } from "./operator-state";
+
+const NOW = "2026-07-17T08:00:00.000Z";
+
+function taskAttempt(status: "queued" | "running" | "failed" | "cancelled" = "running"): DurableTaskAttempt {
+  const attemptStatus = status === "failed" ? "failed" : status === "cancelled" ? "cancelled" : status;
+  return {
+    task: {
+      task: {
+        id: "task-1",
+        projectId: "project-1",
+        boardId: "board-1",
+        actorId: "agent-1",
+        capability: "layout",
+        structuredIntent: { goal: "align" },
+        selectionProjection: {
+          selectedElementIds: ["element-1"],
+          pinnedContextRevisionId: "context-1",
+          allowedOperationTypes: ["createElement"],
+        },
+        contextRevisionId: "context-1",
+        baseBoardRevision: 3,
+        visibility: "private",
+        status,
+        createdAt: NOW,
+      },
+      version: 4,
+      currentAttemptNumber: 1,
+      queuedAt: NOW,
+      updatedAt: NOW,
+    },
+    attempt: {
+      attempt: {
+        id: "attempt-1",
+        taskId: "task-1",
+        attemptNumber: 1,
+        providerId: "provider-1",
+        modelOrAgentId: "model-1",
+        capabilityContractVersion: "v1",
+        status: attemptStatus,
+        inputProjectionHash: "projection-1",
+        ...(status === "running" ? { startedAt: NOW } : {}),
+        ...(status === "failed" || status === "cancelled" ? { finishedAt: NOW } : {}),
+      },
+      leaseVersion: status === "queued" ? 0 : 1,
+      queuedAt: NOW,
+      ...(status === "running"
+        ? {
+            lease: {
+              leaseToken: "lease-1",
+              leaseVersion: 1,
+              leaseOwner: "worker-1",
+              leaseExpiresAt: "2026-07-17T08:02:00.000Z",
+              heartbeatAt: "2026-07-17T08:01:00.000Z",
+            },
+          }
+        : {}),
+      ...(status === "failed"
+        ? { terminalOutcome: { kind: "failed" as const, reason: "provider_error" } }
+        : status === "cancelled"
+          ? { terminalOutcome: { kind: "cancelled" as const, reason: "task cancelled" } }
+          : {}),
+    },
+  };
+}
+
+function response(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => structuredClone(body),
+  };
+}
+
+describe("Agent lifecycle API and reducer", () => {
+  it("decodes create and selects the returned durable task", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const api = createLifecycleApi(async (input, init) => {
+      calls.push({ input, init });
+      return response({ taskAttempt: taskAttempt("queued") });
+    });
+
+    const created = await api.createTask("board-1", {
+      capability: "layout",
+      structuredIntent: { goal: "align" },
+      selectionProjection: {
+        selectedElementIds: [],
+        pinnedContextRevisionId: "context-1",
+        allowedOperationTypes: ["createElement"],
+      },
+      contextRevisionId: "context-1",
+      baseBoardRevision: 3,
+      visibility: "private",
+      idempotencyKey: "create-1",
+    });
+    const selected = operatorReducer(initialOperatorState, { type: "taskLoaded", taskAttempt: created });
+
+    expect(selected.taskId).toBe("task-1");
+    expect(selected.selected?.task.task.status).toBe("queued");
+    expect(calls[0]?.input).toBe("/api/boards/board-1/agent-tasks");
+    expect(calls[0]?.init?.method).toBe("POST");
+  });
+
+  it("stores refreshed status, version, attempt, lease, events, candidates, and rejection state", () => {
+    const state = operatorReducer(
+      {
+        ...initialOperatorState,
+        boardId: "board-1",
+        taskId: "task-1",
+        events: [{
+          eventId: "event-7",
+          sequence: 7,
+          eventType: "agent.attempt.running.v1",
+          tenantId: "tenant-1",
+          projectId: "project-1",
+          boardId: "board-1",
+          actorId: "agent-1",
+          correlationId: "task-1",
+          causationId: "attempt-1",
+          payload: { taskId: "task-1" },
+          createdAt: NOW,
+        }],
+        candidateSets: [{
+          id: "set-1",
+          taskId: "task-1",
+          baseSnapshotId: "snapshot-1",
+          baseBoardSequence: 3,
+          visibility: "private",
+          completeness: "complete",
+          previewModeHint: "overlay",
+          state: "ready",
+          revisionIds: ["revision-1"],
+        }],
+        afterSequence: 7,
+        rejection: { code: "expected_version_mismatch", message: "Refresh and try again." },
+      },
+      { type: "taskLoaded", taskAttempt: taskAttempt("running") },
+    );
+    expect(state.selected?.task.task.status).toBe("running");
+    expect(state.selected?.task.version).toBe(4);
+    expect(state.selected?.attempt.attempt.attemptNumber).toBe(1);
+    expect(state.selected?.attempt.lease?.leaseOwner).toBe("worker-1");
+    expect(state.events[0]?.eventType).toBe("agent.attempt.running.v1");
+    expect(state.candidateSets[0]?.id).toBe("set-1");
+    expect(state.rejection).toBeUndefined();
+  });
+
+  it("preserves the cursor when an incremental event page is empty", () => {
+    const state = operatorReducer(
+      {
+        ...initialOperatorState,
+        afterSequence: 7,
+        events: [{
+          eventId: "event-7",
+          sequence: 7,
+          eventType: "agent.attempt.running.v1",
+          tenantId: "tenant-1",
+          projectId: "project-1",
+          boardId: "board-1",
+          actorId: "agent-1",
+          correlationId: "task-1",
+          causationId: "attempt-1",
+          payload: {},
+          createdAt: NOW,
+        }],
+      },
+      { type: "eventsLoaded", events: [], nextAfterSequence: null, append: true },
+    );
+
+    expect(state.afterSequence).toBe(7);
+    expect(state.events.map((event) => event.eventId)).toEqual(["event-7"]);
+  });
+
+  it("clears stale task mutation context when the board changes", () => {
+    const previous = {
+      ...initialOperatorState,
+      boardId: "board-1",
+      taskId: "task-1",
+      selected: taskAttempt("running"),
+      events: [{
+        eventId: "event-7",
+        sequence: 7,
+        eventType: "agent.attempt.running.v1",
+        tenantId: "tenant-1",
+        projectId: "project-1",
+        boardId: "board-1",
+        actorId: "agent-1",
+        correlationId: "task-1",
+        causationId: "attempt-1",
+        payload: {},
+        createdAt: NOW,
+      }],
+      candidateSets: [{
+        id: "set-1",
+        taskId: "task-1",
+        baseSnapshotId: "snapshot-1",
+        baseBoardSequence: 3,
+        visibility: "private" as const,
+        completeness: "complete" as const,
+        previewModeHint: "overlay" as const,
+        state: "ready" as const,
+        revisionIds: ["revision-1"],
+      }],
+      afterSequence: 7,
+      busy: "cancel" as const,
+      rejection: { code: "expected_version_mismatch", message: "Refresh and try again." },
+    };
+
+    const state = operatorReducer(previous, { type: "context", boardId: "board-2" });
+    expect(state).toEqual({
+      boardId: "board-2",
+      taskId: "",
+      events: [],
+      candidateSets: [],
+      candidateActions: {},
+      afterSequence: null,
+    });
+  });
+
+  it("sends the exact selected task version for retry and cancel", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const api = createLifecycleApi(async (input, init) => {
+      calls.push({ input, init });
+      return response({ taskAttempt: taskAttempt(input.endsWith("/cancel") ? "cancelled" : "queued") });
+    });
+
+    await api.retryTask("board-1", "task-1", 4);
+    await api.cancelTask("board-1", "task-1", 5);
+
+    expect(calls.map((call) => call.input)).toEqual([
+      "/api/boards/board-1/agent-tasks/task-1/retry",
+      "/api/boards/board-1/agent-tasks/task-1/cancel",
+    ]);
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ expectedVersion: 4 });
+    expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ expectedVersion: 5 });
+  });
+
+  it("decodes completing fences and rejects open response shapes", async () => {
+    const fenced = taskAttempt("running");
+    fenced.attempt.completingFence = { leaseToken: "lease-1", leaseVersion: 1 };
+    const api = createLifecycleApi(async () => response({ taskAttempt: fenced }));
+
+    await expect(api.getTask("board-1", "task-1")).resolves.toMatchObject({
+      attempt: { completingFence: { leaseToken: "lease-1", leaseVersion: 1 } },
+    });
+
+    const invalidFence = structuredClone(fenced) as DurableTaskAttempt & {
+      attempt: DurableTaskAttempt["attempt"] & { completingFence: { leaseToken: string; leaseVersion: number; extra: boolean } };
+    };
+    invalidFence.attempt.completingFence.extra = true;
+    const invalidApi = createLifecycleApi(async () => response({ taskAttempt: invalidFence }));
+
+    await expect(invalidApi.getTask("board-1", "task-1")).rejects.toThrow(
+      "completingFence has unexpected field 'extra'",
+    );
+  });
+
+  it("requests incremental events with afterSequence and keeps the returned cursor", async () => {
+    const calls: string[] = [];
+    const api = createLifecycleApi(async (input) => {
+      calls.push(input);
+      return response({
+        events: [{
+          eventId: "event-8",
+          sequence: 8,
+          eventType: "agent.attempt.completed.v1",
+          tenantId: "tenant-1",
+          projectId: "project-1",
+          boardId: "board-1",
+          actorId: "agent-1",
+          correlationId: "task-1",
+          causationId: "attempt-1",
+          payload: { taskId: "task-1" },
+          createdAt: NOW,
+        }],
+        nextAfterSequence: 8,
+      });
+    });
+
+    const result = await api.listEvents("board-1", "task-1", 7);
+
+    expect(calls[0]).toBe("/api/boards/board-1/agent-tasks/task-1/events?afterSequence=7");
+    expect(result.nextAfterSequence).toBe(8);
+    expect(result.events[0]?.sequence).toBe(8);
+  });
+
+  it("fails closed and surfaces structured API rejections", async () => {
+    const api = createLifecycleApi(async () => response({
+      rejection: {
+        code: "expected_version_mismatch",
+        message: "The selected task changed.",
+        path: "$.body.expectedVersion",
+        detail: { actualVersion: 5 },
+      },
+    }, 409));
+
+    await expect(api.retryTask("board-1", "task-1", 4)).rejects.toMatchObject({
+      name: "LifecycleApiError",
+      status: 409,
+      code: "expected_version_mismatch",
+      message: "The selected task changed.",
+      detail: { actualVersion: 5, path: "$.body.expectedVersion" },
+    } satisfies Partial<LifecycleApiError>);
+  });
+
+  it("decodes clean and stale candidate previews with operations and drift", async () => {
+    const candidate = {
+      id: "set-1",
+      taskId: "task-1",
+      baseSnapshotId: "snapshot-1",
+      baseBoardSequence: 3,
+      visibility: "private" as const,
+      completeness: "complete" as const,
+      previewModeHint: "overlay" as const,
+      state: "ready" as const,
+      revisionIds: ["revision-1"],
+    };
+    const revision = {
+      id: "revision-1",
+      candidateSetId: "set-1",
+      revisionNumber: 1,
+      proposedOperations: [{ operationId: "operation-1", schemaVersion: 1, type: "createElement", element: { id: "element-2" } }],
+      proposedArtifactRevisions: [],
+      preconditions: [],
+      previewRefs: [],
+      validation: { status: "valid", findings: [] },
+      provenance: { providerId: "provider-1" },
+    };
+    const api = createLifecycleApi(async () => response({
+      candidateSet: candidate,
+      revisions: [revision],
+      preview: {
+        candidateSetId: "set-1",
+        baseBoardSequence: 3,
+        currentBoardSequence: 4,
+        verdict: "stale",
+        drifts: [{
+          kind: "base_sequence_drift",
+          entityType: "board",
+          entityId: "set-1",
+          expected: 3,
+          current: 4,
+        }],
+      },
+    }));
+
+    const preview = await api.previewCandidate("board-1", "set-1");
+    const state = operatorReducer({ ...initialOperatorState, candidateSets: [candidate] }, {
+      type: "candidatePreviewLoaded",
+      candidateSetId: "set-1",
+      preview,
+    });
+    expect(preview.preview.verdict).toBe("stale");
+    expect(preview.revisions[0]?.proposedOperations[0]?.type).toBe("createElement");
+    expect(state.candidateActions["set-1"]?.preview?.preview.drifts[0]?.kind).toBe("base_sequence_drift");
+  });
+
+  it("sends only server-safe apply fields and decodes success and conflicts", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    let conflict = false;
+    const api = createLifecycleApi(async (input, init) => {
+      calls.push({ input, init });
+      return conflict
+        ? response({ report: { conflicts: [{ kind: "base_sequence_drift", operationId: "operation-1", detail: { currentBoardSequence: 4 } }] } }, 409)
+        : response({ result: { status: "applied", transactionId: "transaction-1", appliedRevisionIds: ["revision-1"] } });
+    });
+
+    await expect(api.applyCandidate("board-1", "set-1", {
+      idempotencyKey: "apply-1",
+      expectedBaseBoardSequence: 3,
+    })).resolves.toEqual({ status: "applied", transactionId: "transaction-1", appliedRevisionIds: ["revision-1"] });
+    expect(calls[0]?.input).toBe("/api/boards/board-1/candidate-sets/set-1/apply");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ idempotencyKey: "apply-1", expectedBaseBoardSequence: 3 });
+    expect(String(calls[0]?.init?.body)).not.toContain("requestHash");
+    expect(String(calls[0]?.init?.body)).not.toContain("actorId");
+
+    conflict = true;
+    await expect(api.applyCandidate("board-1", "set-1", {
+      idempotencyKey: "apply-1",
+      expectedBaseBoardSequence: 3,
+    })).resolves.toMatchObject({ status: "conflict", report: { conflicts: [{ kind: "base_sequence_drift" }] } });
+  });
+
+  it("tracks candidate busy, applied, conflict, and context cleanup independently", () => {
+    const busy = operatorReducer(initialOperatorState, { type: "candidateActionBusy", candidateSetId: "set-1", action: "apply" });
+    const applied = operatorReducer(busy, {
+      type: "candidateApplied",
+      candidateSetId: "set-1",
+      transactionId: "transaction-1",
+      appliedRevisionIds: ["revision-1"],
+    });
+    const conflicted = operatorReducer(applied, {
+      type: "candidateConflict",
+      candidateSetId: "set-1",
+      report: { conflicts: [{ kind: "target_deleted", operationId: "operation-1", elementId: "element-1", detail: {} }] },
+    });
+
+    expect(busy.candidateActions["set-1"]?.busy).toBe("apply");
+    expect(applied.candidateActions["set-1"]?.applied?.transactionId).toBe("transaction-1");
+    expect(conflicted.candidateActions["set-1"]?.conflict?.conflicts[0]?.elementId).toBe("element-1");
+    expect(operatorReducer(conflicted, { type: "context", boardId: "board-2" }).candidateActions).toEqual({});
+  });
+});
