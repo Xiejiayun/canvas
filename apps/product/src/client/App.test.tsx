@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
 
-describe("A24 product client", () => {
-  it("renders the minimal intent entry by default", () => {
+describe("A25 product client", () => {
+  it("renders session history beside the search-style prompt", () => {
     const markup = renderToStaticMarkup(<App />);
 
-    expect(markup).toContain("What do you want to create?");
-    expect(markup).toContain("Mobile App");
-    expect(markup).toContain("Web App");
-    expect(markup).toContain("Custom");
+    expect(markup).toContain("History");
+    expect(markup).toContain("What do you want to make?");
+    expect(markup).toContain('aria-label="Creation prompt"');
+    expect(markup).toContain("Enter");
   });
 
   it("renders the deterministic renderer workspace from the query switch", () => {
@@ -22,10 +22,7 @@ describe("A24 product client", () => {
 
     try {
       const markup = renderToStaticMarkup(<App />);
-      expect(markup).toContain("A24 renderer gate · 10 prototypes / 500 objects");
-      expect(markup).toContain('aria-label="Infinite prototype canvas"');
-      expect(markup).toContain("Architecture");
-      expect(markup).toContain("10 prototypes · 500 objects");
+      expect(markup).toContain("Opening Canvas");
     } finally {
       Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
     }

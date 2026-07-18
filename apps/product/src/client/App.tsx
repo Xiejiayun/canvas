@@ -1,22 +1,17 @@
-import { useEffect, useMemo, useReducer, type Dispatch, type FormEvent } from "react";
-import { ArrowUpRight, MonitorUp, Shapes, Smartphone, type LucideIcon } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useReducer, type Dispatch, type FormEvent } from "react";
+import { CornerDownLeft, History, Plus, Sparkles } from "lucide-react";
 
 import { nextClientId } from "./client-id";
-import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type PanelMode, type Viewport, type WorkspaceSnapshot } from "./model";
+import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type WorkspaceSnapshot } from "./model";
 import { createHttpProductAdapter, type ProductAdapter } from "./product-adapter";
-import { WorkspaceShell } from "./WorkspaceShell";
 import { createInitialWorkspaceState, currentPrototype, workspaceReducer } from "./workspace-state";
+
+const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
 
 interface AppProps {
   adapter?: ProductAdapter;
   initialSnapshot?: WorkspaceSnapshot;
 }
-
-const entryPresets: Array<{ preset: EntryPreset; title: string; description: string; icon: LucideIcon }> = [
-  { preset: "mobile", title: "Mobile App", description: "Interactive multi-page app", icon: Smartphone },
-  { preset: "web", title: "Web App", description: "Responsive product workspace", icon: MonitorUp },
-  { preset: "custom", title: "Custom", description: "Diagram, blank, or custom size", icon: Shapes },
-];
 
 function rendererSpikeSnapshot(): WorkspaceSnapshot | undefined {
   if (typeof window === "undefined") return undefined;
@@ -35,43 +30,33 @@ export function IntentEntry({
   state,
   dispatch,
   onCreate,
+  onOpenSession,
 }: {
   state: ReturnType<typeof createInitialWorkspaceState>;
   dispatch: Dispatch<Parameters<typeof workspaceReducer>[1]>;
   onCreate(event: FormEvent<HTMLFormElement>): void;
+  onOpenSession(): void;
 }) {
-  const recommendation = recommendedPreset(state.intent);
+  const hasSession = state.prototypes.length > 0;
   return (
-    <main className="entry-shell antialiased">
-      <header className="entry-brand"><span className="brand-symbol">S</span><span>Societas Canvas</span></header>
-      <form className="intent-card" onSubmit={onCreate}>
-        <div className="entry-kicker">Intent → editable prototypes</div>
-        <h1>What do you want to create?</h1>
-        <p>Describe the product, experience, or system. You can keep adding prototypes and diagrams on one infinite Canvas.</p>
-        <label className="intent-field">
-          <span className="sr-only">Creation intent</span>
-          <textarea autoFocus required rows={4} value={state.intent} onChange={(event) => dispatch({ type: "setIntent", value: event.target.value })} placeholder="Design a calm travel app with discovery, trip details, and a checkout flow…" />
-        </label>
-        <div className="preset-grid" role="radiogroup" aria-label="Output preset">
-          {entryPresets.map(({ preset, title, description, icon: Icon }) => (
-            <button type="button" role="radio" aria-checked={state.preset === preset} key={preset} className={state.preset === preset ? "selected" : ""} onClick={() => dispatch({ type: "setPreset", preset })}>
-              <div className="preset-card-head"><span className="preset-icon"><Icon size={18} strokeWidth={1.8} /></span>{recommendation === preset && state.preset !== preset ? <small>Recommended</small> : null}</div><strong>{title}</strong><p>{description}</p>
-            </button>
-          ))}
+    <main className="home-shell antialiased">
+      <aside className="session-sidebar">
+        <header><span className="brand-symbol">S</span><strong>Canvas</strong></header>
+        <button className="new-session" type="button" onClick={() => dispatch({ type: "setIntent", value: "" })}><Plus size={16} />New session</button>
+        <div className="session-heading"><History size={14} /><span>History</span></div>
+        <div className="session-list">
+          {hasSession ? <button className="session-card" type="button" onClick={onOpenSession}><strong>{state.projectName}</strong><span>{state.prototypes.length} prototypes</span></button> : <p>No sessions yet. Start with a prompt.</p>}
         </div>
-        {state.preset === "custom" ? <div className="custom-options">
-          <label><span>Output type</span><select value={state.customOutput} onChange={(event) => dispatch({ type: "setCustomOutput", output: event.target.value as NonNullable<typeof state.customOutput> })}><option value="software-diagram">Software Diagram</option><option value="blank-canvas">Blank Canvas</option><option value="custom-size">Custom format / size</option></select></label>
-          {state.customOutput === "software-diagram" ? <label><span>Diagram type</span><select value={state.customDiagramType} onChange={(event) => dispatch({ type: "setCustomDiagramType", diagramType: event.target.value as typeof state.customDiagramType })}><option value="architecture">Architecture</option><option value="flowchart">Flowchart</option><option value="sequence">Sequence</option></select></label> : null}
-          {state.customOutput !== "custom-size" ? null : <div className="field-pair"><label><span>Width</span><input type="number" min={320} value={state.customWidth} onChange={(event) => dispatch({ type: "setCustomSize", width: Number(event.target.value) })} /></label><label><span>Height</span><input type="number" min={240} value={state.customHeight} onChange={(event) => dispatch({ type: "setCustomSize", height: Number(event.target.value) })} /></label></div>}
-        </div> : null}
-        <div className="entry-actions"><button className="create-button" type="submit" disabled={state.preset === undefined}>Create workspace <ArrowUpRight size={17} /></button><span>{state.preset === undefined ? "Choose an output preset" : "A structured Draft appears immediately"}</span></div>
-        <div className="example-prompts"><span>Try</span>{[
-          "A mobile wellness companion",
-          "A web analytics workspace",
-          "A platform architecture diagram",
-        ].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}>{example}</button>)}</div>
-      </form>
-      <footer>Structured UI artifacts · native diagrams · multiple prototypes</footer>
+        <small>Local workspace</small>
+      </aside>
+      <section className="home-main">
+        <div className="home-intro"><span><Sparkles size={14} />Intent to canvas</span><h1>What do you want to make?</h1><p>Create an editable app, web experience, or software diagram.</p></div>
+        <form className="home-composer" onSubmit={onCreate}>
+          <textarea autoFocus required rows={1} value={state.intent} onChange={(event) => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Describe a product, experience, or system…" aria-label="Creation prompt" />
+          <button type="submit" disabled={state.intent.trim() === ""} aria-label="Create session"><span>Enter</span><CornerDownLeft size={17} /></button>
+        </form>
+        <div className="prompt-examples">{["Mobile finance app", "Web analytics workspace", "Platform architecture diagram"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}>{example}</button>)}</div>
+      </section>
     </main>
   );
 }
@@ -85,26 +70,9 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
   useEffect(() => {
     if (initialSnapshot !== undefined || rendererSnapshot !== undefined) return;
     void adapter.loadWorkspace().then((snapshot) => {
-      if (snapshot.prototypes.length > 0) dispatch({ type: "workspaceLoaded", placeholderId: "recovery", snapshot });
+      if (snapshot.prototypes.length > 0) dispatch({ type: "sessionLoaded", snapshot });
     }, () => undefined);
   }, [adapter, initialSnapshot, rendererSnapshot]);
-
-  useEffect(() => {
-    if (state.stage !== "workspace" || typeof window === "undefined") return;
-    const saved = window.localStorage.getItem("societas:a24:preferences");
-    if (saved !== null) {
-      try {
-        const parsed = JSON.parse(saved) as { viewport?: Viewport; activePanel?: PanelMode };
-        if (parsed.viewport !== undefined) dispatch({ type: "setViewport", viewport: parsed.viewport });
-        if (parsed.activePanel !== undefined) dispatch({ type: "setPanel", panel: parsed.activePanel });
-      } catch { window.localStorage.removeItem("societas:a24:preferences"); }
-    }
-  }, [state.stage]);
-
-  useEffect(() => {
-    if (state.stage !== "workspace" || typeof window === "undefined") return;
-    window.localStorage.setItem("societas:a24:preferences", JSON.stringify({ viewport: state.viewport, activePanel: state.activePanel }));
-  }, [state.activePanel, state.stage, state.viewport]);
 
   useEffect(() => {
     if (state.syncStatus !== "saving") return;
@@ -114,15 +82,15 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
 
   const createWorkspace = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (state.preset === undefined) return;
+    const intent = state.intent.trim();
+    if (intent === "") return;
+    const preset = recommendedPreset(intent) ?? "web";
     const placeholderId = nextClientId("prototype");
     const anchor = { x: 0, y: 0 };
     const request = {
-      intent: state.intent,
-      preset: state.preset,
-      ...(state.preset !== "custom" ? {} : { customOutput: state.customOutput }),
-      ...(state.customOutput !== "custom-size" ? {} : { customSize: { width: state.customWidth, height: state.customHeight } }),
-      ...(state.preset === "custom" && state.customOutput === "software-diagram" ? { diagramType: state.customDiagramType } : {}),
+      intent,
+      preset,
+      ...(preset !== "custom" ? {} : { customOutput: "software-diagram" as const, diagramType: state.customDiagramType }),
       placeholderId,
       anchor,
     };
@@ -209,6 +177,6 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
     );
   };
 
-  if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} onCreate={createWorkspace} />;
-  return <WorkspaceShell state={state} dispatch={dispatch} onPrompt={submitPrompt} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} />;
+  if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} onCreate={createWorkspace} onOpenSession={() => dispatch({ type: "openSession" })} />;
+  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} dispatch={dispatch} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} /></Suspense>;
 }

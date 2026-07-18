@@ -2,7 +2,6 @@ export type EntryPreset = "mobile" | "web" | "custom";
 export type CustomOutput = "software-diagram" | "blank-canvas" | "custom-size";
 export type PrototypeKind = "mobile" | "web" | "diagram" | "blank";
 export type PrototypeStatus = "generating" | "draft" | "kept" | "failed" | "interrupted";
-export type PanelMode = "prompt" | "tools" | "prototypes" | "assets" | "layers" | "properties" | "history";
 export type CanvasTool = "select" | "text" | "shape" | "connector" | "asset";
 export type PromptScope = "canvas" | "prototype" | "page" | "selection" | "generate-here";
 

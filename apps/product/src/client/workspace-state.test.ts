@@ -14,6 +14,21 @@ function snapshot(): WorkspaceSnapshot {
 }
 
 describe("workspace reducer", () => {
+  it("loads session history without auto-opening and supports home navigation", () => {
+    const initial = createInitialWorkspaceState();
+    const loaded = workspaceReducer(initial, { type: "sessionLoaded", snapshot: snapshot() });
+    const opened = workspaceReducer(loaded, { type: "openSession" });
+    const home = workspaceReducer(opened, { type: "returnHome" });
+
+    expect(loaded.stage).toBe("entry");
+    expect(loaded.projectName).toBe("A24 client");
+    expect(loaded.prototypes).toHaveLength(1);
+    expect(opened.stage).toBe("workspace");
+    expect(opened.focusedPrototypeId).toBe(opened.selection.prototypeId);
+    expect(home.stage).toBe("entry");
+    expect(home.prototypes).toHaveLength(1);
+  });
+
   it("selects and edits a node with undo and redo", () => {
     const initial = createInitialWorkspaceState(snapshot());
     const prototype = initial.prototypes[0];
@@ -75,5 +90,21 @@ describe("workspace reducer", () => {
     const deletedPage = deleted.prototypes[0]?.kind === "mobile" ? deleted.prototypes[0].pages[0] : undefined;
     expect(deletedPage?.nodes.map((node) => node.id)).toEqual(["root"]);
     expect(deletedPage?.nodes[0]?.childIds).toEqual([]);
+  });
+
+  it("selects a newly added node for immediate editing", () => {
+    const initial = createInitialWorkspaceState(snapshot());
+    const prototype = initial.prototypes[0];
+    if (prototype?.kind !== "mobile") throw new Error("Expected mobile fixture");
+    const page = prototype.pages[0];
+    if (page === undefined) throw new Error("Expected page fixture");
+    const added = workspaceReducer(initial, {
+      type: "addNode",
+      node: { id: "new-text", kind: "text", label: "New text", text: "Edit this text", x: 72, y: 92, width: 240, height: 54, fill: "transparent", color: "#1f2430" },
+    });
+
+    expect(added.selection).toEqual({ prototypeId: prototype.id, pageId: page.id, nodeIds: ["new-text"] });
+    expect(added.promptScope).toBe("selection");
+    expect(added.prototypes[0]?.kind === "mobile" && added.prototypes[0].pages[0]?.nodes.some((node) => node.id === "new-text")).toBe(true);
   });
 });

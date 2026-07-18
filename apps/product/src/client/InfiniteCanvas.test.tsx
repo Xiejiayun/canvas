@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { clampZoom, fitViewport } from "./canvas-viewport";
 import { createBlankPrototype } from "./model";
+import { canonicalNodeChanges, shouldFitFocusedPrototype } from "./react-flow-adapter";
 
 describe("infinite canvas viewport", () => {
   it("clamps zoom to the supported range", () => {
@@ -18,5 +19,24 @@ describe("infinite canvas viewport", () => {
     expect(viewport.zoom).toBeLessThanOrEqual(4);
     expect(viewport.x).toBeCloseTo(600 - (prototype.x + prototype.width / 2) * viewport.zoom);
     expect(viewport.y).toBeCloseTo(450 - (prototype.y + (prototype.height + 42) / 2) * viewport.zoom);
+  });
+
+  it("keeps React Flow selection derived from the canonical workspace", () => {
+    const changes = canonicalNodeChanges([
+      { id: "prototype-1", type: "select", selected: true },
+      { id: "prototype-1", type: "position", position: { x: 40, y: 60 }, dragging: true },
+    ]);
+
+    expect(changes).toEqual([
+      { id: "prototype-1", type: "position", position: { x: 40, y: 60 }, dragging: true },
+    ]);
+  });
+
+  it("fits a focused prototype only once until focus identity changes", () => {
+    expect(shouldFitFocusedPrototype(undefined, "prototype-1", true)).toBe(true);
+    expect(shouldFitFocusedPrototype("prototype-1", "prototype-1", true)).toBe(false);
+    expect(shouldFitFocusedPrototype("prototype-1", "prototype-2", true)).toBe(true);
+    expect(shouldFitFocusedPrototype("prototype-1", "prototype-2", false)).toBe(false);
+    expect(shouldFitFocusedPrototype("prototype-1", undefined, false)).toBe(false);
   });
 });

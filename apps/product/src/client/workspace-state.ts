@@ -1,11 +1,11 @@
 import {
+  countSelectableObjects,
   createPlaceholder,
   prototypeSize,
   type CanvasTool,
   type ConversationEntry,
   type CustomOutput,
   type EntryPreset,
-  type PanelMode,
   type Point,
   type PromptScope,
   type Prototype,
@@ -39,7 +39,6 @@ export interface WorkspaceState {
   conversations: ConversationEntry[];
   selection: SelectionState;
   focusedPrototypeId?: string;
-  activePanel: PanelMode;
   tool: CanvasTool;
   promptScope: PromptScope;
   viewport: Viewport;
@@ -57,10 +56,12 @@ export type WorkspaceAction =
   | { type: "setCustomOutput"; output: CustomOutput }
   | { type: "setCustomSize"; width?: number; height?: number }
   | { type: "setCustomDiagramType"; diagramType: WorkspaceState["customDiagramType"] }
+  | { type: "sessionLoaded"; snapshot: WorkspaceSnapshot }
+  | { type: "openSession" }
+  | { type: "returnHome" }
   | { type: "enterWorkspace"; placeholderId: string; anchor: Point }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
   | { type: "workspaceFailed"; placeholderId: string; message: string }
-  | { type: "setPanel"; panel: PanelMode }
   | { type: "setTool"; tool: CanvasTool }
   | { type: "setPromptScope"; scope: PromptScope }
   | { type: "setViewport"; viewport: Viewport }
@@ -134,7 +135,6 @@ export function createInitialWorkspaceState(snapshot?: WorkspaceSnapshot): Works
     conversations: snapshot?.conversations ?? [],
     selection: selected === undefined ? { nodeIds: [] } : { prototypeId: selected.id, nodeIds: [] },
     focusedPrototypeId: undefined,
-    activePanel: "prompt",
     tool: "select",
     promptScope: "canvas",
     viewport: DEFAULT_VIEWPORT,
@@ -229,6 +229,26 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       customHeight: action.height ?? state.customHeight,
     };
     case "setCustomDiagramType": return { ...state, customDiagramType: action.diagramType };
+    case "sessionLoaded": {
+      const prototypes = placeWithoutOverlaps(action.snapshot.prototypes);
+      const selected = prototypes.reduce<Prototype | undefined>((best, prototype) => best === undefined || countSelectableObjects([prototype]) > countSelectableObjects([best]) ? prototype : best, undefined);
+      return {
+        ...state,
+        projectId: action.snapshot.projectId,
+        projectName: action.snapshot.projectName,
+        prototypes,
+        conversations: action.snapshot.conversations,
+        selection: selected === undefined ? { nodeIds: [] } : { prototypeId: selected.id, nodeIds: [] },
+      };
+    }
+    case "openSession": return { ...state, stage: "workspace", focusedPrototypeId: state.selection.prototypeId };
+    case "returnHome": return {
+      ...state,
+      stage: "entry",
+      focusedPrototypeId: undefined,
+      previewPrototypeId: undefined,
+      selection: state.prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: state.prototypes[0].id, nodeIds: [] },
+    };
     case "enterWorkspace": {
       const placeholder = createPlaceholder(action.placeholderId, action.anchor, "Creating first prototype");
       return {
@@ -256,6 +276,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         prototypes,
         conversations: action.snapshot.conversations,
         selection: resolved === undefined ? { nodeIds: [] } : { prototypeId: resolved.id, nodeIds: [] },
+        focusedPrototypeId: resolved?.id,
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
         syncStatus: "saved",
         history: [{ id: `${Date.now()}:create`, label: "Created first structured draft", createdAt: new Date().toISOString() }],
@@ -269,8 +290,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
       syncStatus: "error",
     };
-    case "setPanel": return { ...state, activePanel: action.panel };
-    case "setTool": return { ...state, tool: action.tool, activePanel: "tools" };
+    case "setTool": return { ...state, tool: action.tool };
     case "setPromptScope": return { ...state, promptScope: action.scope };
     case "setViewport": return { ...state, viewport: action.viewport };
     case "selectPrototype": return {
@@ -294,7 +314,6 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return {
         ...state,
         selection: { prototypeId: action.prototypeId, ...(action.pageId === undefined ? {} : { pageId: action.pageId }), nodeIds: selected },
-        activePanel: "properties",
         promptScope: selected.length === 0 ? "page" : "selection",
       };
     }
@@ -372,12 +391,15 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "addNode": {
       const prototypeId = state.selection.prototypeId;
       if (prototypeId === undefined) return state;
-      return updatePrototype(state, prototypeId, (prototype) => {
-        if (prototype.kind === "mobile" || prototype.kind === "web") {
-          const page = prototype.pages.find((item) => item.id === selectedPageId(state, prototype));
+      const prototype = selectedPrototype(state);
+      if (prototype === undefined) return state;
+      const pageId = selectedPageId(state, prototype);
+      const updated = updatePrototype(state, prototypeId, (draft) => {
+        if (draft.kind === "mobile" || draft.kind === "web") {
+          const page = draft.pages.find((item) => item.id === pageId);
           if (page !== undefined) page.nodes.push(attachToRoot(page, action.node));
-        } else if (prototype.kind === "blank") prototype.nodes.push(action.node);
-        else prototype.nodes.push({
+        } else if (draft.kind === "blank") draft.nodes.push(action.node);
+        else draft.nodes.push({
           id: action.node.id,
           label: action.node.text ?? action.node.label,
           x: action.node.x,
@@ -389,6 +411,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           color: action.node.color,
         });
       }, `Added ${action.node.kind}`);
+      return updated === state ? state : {
+        ...updated,
+        selection: { prototypeId, ...(pageId === undefined ? {} : { pageId }), nodeIds: [action.node.id] },
+        promptScope: "selection",
+      };
     }
     case "duplicateSelection": {
       if (state.selection.nodeIds.length === 0) {
