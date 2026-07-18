@@ -210,7 +210,19 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/artifact-bindings:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/artifacts:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
+  packages/blob-store-contracts:
     dependencies:
       '@societas/board-schema':
         specifier: workspace:*
@@ -340,6 +352,12 @@ importers:
       '@societas/agent-contracts':
         specifier: workspace:*
         version: link:../agent-contracts
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
+  packages/code-project-contracts:
+    dependencies:
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema
@@ -581,6 +599,12 @@ importers:
         version: link:../board-schema
 
   packages/redo-service:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
+  packages/solution-branch-contracts:
     dependencies:
       '@societas/board-schema':
         specifier: workspace:*
