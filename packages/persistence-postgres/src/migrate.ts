@@ -468,6 +468,245 @@ const MIGRATIONS: readonly Migration[] = [
          ON prototype_artifact_revision (artifact_id, revision_number DESC)`,
     ],
   },
+  {
+    version: 8,
+    name: "a26_changeset_uow_and_blob_store",
+    statements: [
+      `CREATE TABLE solution_branch_head (
+         head_id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         branch_id TEXT NOT NULL,
+         sequence BIGINT NOT NULL CHECK (sequence >= 1),
+         parent_head_id TEXT,
+         spec_revision_id TEXT NOT NULL,
+         code_revision_id TEXT NOT NULL,
+         design_system_revision_id TEXT NOT NULL,
+         requirement_set_revision_id TEXT NOT NULL,
+         spec_revision_kind TEXT GENERATED ALWAYS AS ('prototype') STORED,
+         code_revision_kind TEXT GENERATED ALWAYS AS ('code_project') STORED,
+         design_system_revision_kind TEXT GENERATED ALWAYS AS ('design_system') STORED,
+         requirement_set_revision_kind TEXT GENERATED ALWAYS AS ('requirement_set') STORED,
+         advanced_by TEXT NOT NULL,
+         advanced_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT solution_branch_head_sequence_key UNIQUE (project_id, branch_id, sequence),
+         CONSTRAINT solution_branch_head_scope_id_key UNIQUE (project_id, branch_id, head_id),
+         CONSTRAINT solution_branch_head_parent_fkey
+           FOREIGN KEY (project_id, branch_id, parent_head_id)
+           REFERENCES solution_branch_head (project_id, branch_id, head_id),
+         CONSTRAINT solution_branch_head_parent_shape_check CHECK (
+           (sequence = 1 AND parent_head_id IS NULL) OR
+           (sequence > 1 AND parent_head_id IS NOT NULL)
+         )
+       )`,
+      `CREATE TABLE draft_change_set (
+         draft_change_set_id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         branch_id TEXT NOT NULL,
+         base_head_id TEXT NOT NULL,
+         intent_revision_id TEXT NOT NULL,
+         status TEXT NOT NULL,
+         latest_revision_id TEXT,
+         next_revision_number BIGINT NOT NULL CHECK (next_revision_number >= 1),
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT draft_change_set_base_head_fkey
+           FOREIGN KEY (project_id, branch_id, base_head_id)
+           REFERENCES solution_branch_head (project_id, branch_id, head_id),
+         CONSTRAINT draft_change_set_status_check
+           CHECK (status IN ('draft', 'evaluating', 'ready_for_review', 'blocked', 'applied', 'rejected', 'expired')),
+         CONSTRAINT draft_change_set_project_id_key UNIQUE (project_id, draft_change_set_id)
+       )`,
+      `CREATE TABLE draft_candidate_revision (
+         candidate_revision_id TEXT NOT NULL,
+         draft_change_set_id TEXT NOT NULL REFERENCES draft_change_set (draft_change_set_id),
+         revision_number BIGINT NOT NULL CHECK (revision_number >= 1),
+         parent_revision_id TEXT,
+         delta JSONB NOT NULL,
+         payload_hash TEXT NOT NULL,
+         policy_hash TEXT NOT NULL,
+         evidence_digest TEXT NOT NULL,
+         sealed_digest TEXT,
+         sealed_at TIMESTAMPTZ,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (candidate_revision_id),
+         CONSTRAINT draft_candidate_revision_scope_id_key
+           UNIQUE (draft_change_set_id, candidate_revision_id),
+         CONSTRAINT draft_candidate_revision_number_key
+           UNIQUE (draft_change_set_id, revision_number),
+         CONSTRAINT draft_candidate_revision_parent_fkey
+           FOREIGN KEY (draft_change_set_id, parent_revision_id)
+           REFERENCES draft_candidate_revision (draft_change_set_id, candidate_revision_id),
+         CONSTRAINT draft_candidate_revision_seal_check CHECK (
+           (sealed_digest IS NULL AND sealed_at IS NULL) OR
+           (sealed_digest IS NOT NULL AND sealed_at IS NOT NULL)
+         )
+       )`,
+      `ALTER TABLE draft_change_set
+         ADD CONSTRAINT draft_change_set_latest_revision_fkey
+         FOREIGN KEY (draft_change_set_id, latest_revision_id)
+         REFERENCES draft_candidate_revision (draft_change_set_id, candidate_revision_id)`,
+      `CREATE TABLE a26_artifact_revision (
+         project_id TEXT NOT NULL,
+         revision_id TEXT NOT NULL,
+         artifact_id TEXT NOT NULL,
+         kind TEXT NOT NULL,
+         parent_revision_id TEXT,
+         content_hash TEXT NOT NULL,
+         payload JSONB NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, revision_id),
+         CONSTRAINT a26_artifact_revision_project_id_kind_key UNIQUE (project_id, revision_id, kind),
+         CONSTRAINT a26_artifact_revision_lineage_key UNIQUE (project_id, revision_id, artifact_id, kind),
+         CONSTRAINT a26_artifact_revision_parent_fkey
+           FOREIGN KEY (project_id, parent_revision_id, artifact_id, kind)
+           REFERENCES a26_artifact_revision (project_id, revision_id, artifact_id, kind),
+         CONSTRAINT a26_artifact_revision_kind_check
+           CHECK (kind IN ('prototype', 'code_project', 'design_system', 'requirement_set'))
+       )`,
+      `CREATE TABLE a26_placement_transaction (
+         project_id TEXT NOT NULL,
+         transaction_id TEXT NOT NULL,
+         board_id TEXT NOT NULL,
+         operations_hash TEXT NOT NULL,
+         payload JSONB NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, transaction_id)
+       )`,
+      `CREATE TABLE a26_change_set_approval (
+         project_id TEXT NOT NULL,
+         approval_id TEXT NOT NULL,
+         candidate_revision_id TEXT NOT NULL,
+         sealed_digest TEXT NOT NULL,
+         policy_hash TEXT NOT NULL,
+         reviewer_actor_id TEXT NOT NULL,
+         reviewer_role TEXT NOT NULL CHECK (reviewer_role IN ('owner', 'reviewer', 'admin')),
+         approval_scope TEXT NOT NULL CHECK (approval_scope IN ('candidate', 'project')),
+         conditions_hash TEXT NOT NULL,
+         status TEXT NOT NULL CHECK (status IN ('approved', 'rejected', 'revoked')),
+         expires_at TIMESTAMPTZ NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, approval_id)
+       )`,
+      `CREATE TABLE a26_evidence_receipt (
+         project_id TEXT NOT NULL,
+         receipt_id TEXT NOT NULL,
+         candidate_revision_id TEXT NOT NULL,
+         sealed_digest TEXT NOT NULL,
+         policy_hash TEXT NOT NULL,
+         evidence_digest TEXT NOT NULL,
+         domain TEXT NOT NULL CHECK (domain IN ('build', 'test', 'runtime', 'responsive', 'accessibility', 'security', 'visual', 'acceptance')),
+         status TEXT NOT NULL CHECK (status IN ('passed', 'failed')),
+         evidence_blob_hash TEXT NOT NULL,
+         evidence_blob_scope JSONB NOT NULL,
+         issued_by TEXT NOT NULL,
+         issued_at TIMESTAMPTZ NOT NULL,
+         expires_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, receipt_id)
+       )`,
+      `CREATE TABLE a26_evidence_gate_policy (
+         project_id TEXT NOT NULL,
+         policy_hash TEXT NOT NULL,
+         required_hard_domains JSONB NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, policy_hash),
+         CONSTRAINT a26_evidence_gate_policy_domains_array CHECK (jsonb_typeof(required_hard_domains) = 'array')
+       )`,
+      `CREATE TABLE a26_change_set_approval_ref (
+         project_id TEXT NOT NULL,
+         draft_change_set_id TEXT NOT NULL,
+         approval_ref TEXT NOT NULL,
+         PRIMARY KEY (project_id, draft_change_set_id, approval_ref),
+         FOREIGN KEY (project_id, draft_change_set_id)
+           REFERENCES draft_change_set (project_id, draft_change_set_id),
+         FOREIGN KEY (project_id, approval_ref)
+           REFERENCES a26_change_set_approval (project_id, approval_id)
+       )`,
+      `CREATE TABLE a26_change_set_evidence_ref (
+         project_id TEXT NOT NULL,
+         draft_change_set_id TEXT NOT NULL,
+         evidence_receipt_id TEXT NOT NULL,
+         PRIMARY KEY (project_id, draft_change_set_id, evidence_receipt_id),
+         FOREIGN KEY (project_id, draft_change_set_id)
+           REFERENCES draft_change_set (project_id, draft_change_set_id),
+         FOREIGN KEY (project_id, evidence_receipt_id)
+           REFERENCES a26_evidence_receipt (project_id, receipt_id)
+       )`,
+      `CREATE TABLE content_blob (
+         project_id TEXT NOT NULL,
+         content_hash TEXT NOT NULL,
+         blob_class TEXT NOT NULL,
+         media_type TEXT NOT NULL,
+         size_bytes BIGINT NOT NULL CHECK (size_bytes >= 0),
+         bytes BYTEA NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, content_hash, blob_class),
+         CONSTRAINT content_blob_class_check CHECK (blob_class IN ('source', 'derived', 'evidence')),
+         CONSTRAINT content_blob_size_check CHECK (octet_length(bytes) = size_bytes)
+       )`,
+      `CREATE TABLE content_blob_descriptor (
+         project_id TEXT NOT NULL,
+         content_hash TEXT NOT NULL,
+         blob_class TEXT NOT NULL,
+         scope_key TEXT NOT NULL,
+         scope JSONB NOT NULL,
+         retention JSONB NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, content_hash, blob_class, scope_key),
+         FOREIGN KEY (project_id, content_hash, blob_class)
+           REFERENCES content_blob (project_id, content_hash, blob_class) ON DELETE CASCADE
+       )`,
+      `CREATE TABLE change_set_apply_idempotency (
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         result JSONB NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, actor_id, idempotency_key)
+       )`,
+      `ALTER TABLE solution_branch_head
+         ADD CONSTRAINT solution_branch_head_spec_revision_fkey
+           FOREIGN KEY (project_id, spec_revision_id, spec_revision_kind)
+           REFERENCES a26_artifact_revision (project_id, revision_id, kind),
+         ADD CONSTRAINT solution_branch_head_code_revision_fkey
+           FOREIGN KEY (project_id, code_revision_id, code_revision_kind)
+           REFERENCES a26_artifact_revision (project_id, revision_id, kind),
+         ADD CONSTRAINT solution_branch_head_design_revision_fkey
+           FOREIGN KEY (project_id, design_system_revision_id, design_system_revision_kind)
+           REFERENCES a26_artifact_revision (project_id, revision_id, kind),
+         ADD CONSTRAINT solution_branch_head_requirement_revision_fkey
+           FOREIGN KEY (project_id, requirement_set_revision_id, requirement_set_revision_kind)
+           REFERENCES a26_artifact_revision (project_id, revision_id, kind)`,
+      `CREATE FUNCTION enforce_solution_branch_head_predecessor()
+         RETURNS trigger LANGUAGE plpgsql AS $$
+         DECLARE parent_sequence BIGINT;
+         BEGIN
+           IF NEW.sequence = 1 THEN RETURN NEW; END IF;
+           SELECT sequence INTO parent_sequence
+             FROM solution_branch_head
+            WHERE project_id = NEW.project_id
+              AND branch_id = NEW.branch_id
+              AND head_id = NEW.parent_head_id;
+           IF parent_sequence IS NULL OR parent_sequence <> NEW.sequence - 1 THEN
+             RAISE EXCEPTION 'solution branch head parent must be the exact predecessor'
+               USING ERRCODE = '23514';
+           END IF;
+           RETURN NEW;
+         END $$`,
+      `CREATE TRIGGER solution_branch_head_predecessor_trigger
+         BEFORE INSERT ON solution_branch_head
+         FOR EACH ROW EXECUTE FUNCTION enforce_solution_branch_head_predecessor()`,
+      `CREATE INDEX solution_branch_head_latest_idx
+         ON solution_branch_head (project_id, branch_id, sequence DESC)`,
+      `CREATE INDEX draft_change_set_project_branch_idx
+         ON draft_change_set (project_id, branch_id, updated_at DESC)`,
+      `CREATE INDEX content_blob_descriptor_retention_idx
+         ON content_blob_descriptor ((retention->>'kind'))`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

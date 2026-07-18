@@ -356,6 +356,18 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/change-set-contracts:
+    dependencies:
+      '@societas/blob-store-contracts':
+        specifier: workspace:*
+        version: link:../blob-store-contracts
+      '@societas/code-project-contracts':
+        specifier: workspace:*
+        version: link:../code-project-contracts
+      '@societas/solution-branch-contracts':
+        specifier: workspace:*
+        version: link:../solution-branch-contracts
+
   packages/code-project-contracts:
     dependencies:
       '@societas/board-schema':
@@ -466,6 +478,9 @@ importers:
       '@societas/agent-lifecycle':
         specifier: workspace:*
         version: link:../agent-lifecycle
+      '@societas/blob-store-contracts':
+        specifier: workspace:*
+        version: link:../blob-store-contracts
       '@societas/board-read-model':
         specifier: workspace:*
         version: link:../board-read-model
@@ -487,12 +502,21 @@ importers:
       '@societas/candidate-store':
         specifier: workspace:*
         version: link:../candidate-store
+      '@societas/change-set-contracts':
+        specifier: workspace:*
+        version: link:../change-set-contracts
+      '@societas/code-project-contracts':
+        specifier: workspace:*
+        version: link:../code-project-contracts
       '@societas/persistence-ports':
         specifier: workspace:*
         version: link:../persistence-ports
       '@societas/prototype-artifacts':
         specifier: workspace:*
         version: link:../prototype-artifacts
+      '@societas/solution-branch-contracts':
+        specifier: workspace:*
+        version: link:../solution-branch-contracts
       '@societas/undo-lineage-projection':
         specifier: workspace:*
         version: link:../undo-lineage-projection

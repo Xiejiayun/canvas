@@ -122,3 +122,37 @@ test("v7 creates prototype artifact and revision tables with closed status check
   assert.match(revision, /prototype_artifact_revision_status_check/);
   assert.match(revision, /prototype_artifact_revision_number_key/);
 });
+
+test("v8 creates immutable heads, cross-draft-safe revisions, and canonical blobs", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+  const head = queries.find((query) => query.startsWith("CREATE TABLE solution_branch_head ("));
+  const draft = queries.find((query) => query.startsWith("CREATE TABLE draft_change_set ("));
+  const revision = queries.find((query) => query.startsWith("CREATE TABLE draft_candidate_revision ("));
+  const descriptor = queries.find((query) => query.startsWith("CREATE TABLE content_blob_descriptor ("));
+  const idempotency = queries.find((query) => query.startsWith("CREATE TABLE change_set_apply_idempotency ("));
+
+  assert.ok(head, JSON.stringify(queries));
+  assert.ok(draft, JSON.stringify(queries));
+  assert.ok(revision, JSON.stringify(queries));
+  assert.ok(descriptor, JSON.stringify(queries));
+  assert.ok(idempotency, JSON.stringify(queries));
+  assert.match(head, /solution_branch_head_parent_fkey/);
+  assert.match(head, /UNIQUE \(project_id, branch_id, sequence\)/);
+  assert.match(revision, /FOREIGN KEY \(draft_change_set_id, parent_revision_id\)/);
+  assert.match(descriptor, /REFERENCES content_blob .* ON DELETE CASCADE/);
+  assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, idempotency_key\)/);
+});

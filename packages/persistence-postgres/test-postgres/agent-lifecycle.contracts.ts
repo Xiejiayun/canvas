@@ -327,7 +327,7 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
       const ledger = await pool.query("SELECT COUNT(*)::int AS count FROM schema_migrations WHERE version = 6");
       assert.equal(ledger.rows[0]?.["count"], 0);
       const preserved = await pool.query("SELECT version FROM schema_migrations ORDER BY version ASC");
-      assert.deepEqual(preserved.rows.map((row) => Number(row["version"])), [1, 2, 3, 4, 5, 7]);
+      assert.deepEqual(preserved.rows.map((row) => Number(row["version"])), [1, 2, 3, 4, 5, 7, 8]);
       const tables = await pool.query(
         "SELECT to_regclass('agent_task') AS task, to_regclass('agent_attempt') AS attempt",
       );
@@ -359,8 +359,8 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
         before.rows.slice(0, 5),
       );
       assert.equal(after.rows[5]?.["checksum"], "drifted-v6");
-      assert.deepEqual(after.rows[6], before.rows[6]);
-      assert.equal(after.rows.length, 7);
+      assert.deepEqual(after.rows.slice(6), before.rows.slice(6));
+      assert.equal(after.rows.length, 8);
     });
   });
 

@@ -1,4 +1,16 @@
 export { PostgresPersistenceAdapter } from "./adapter.js";
+export { A26BlobStoreError, PostgresA26BlobStore } from "./a26-blob-store.js";
+export type { A26BlobStoreErrorCode } from "./a26-blob-store.js";
+export {
+  A26ChangeSetStoreError,
+  PostgresA26ChangeSetApply,
+  PostgresA26DraftChangeSetStore,
+} from "./a26-change-set-store.js";
+export type {
+  A26ChangeSetStoreErrorCode,
+  A26KeepBoundary,
+  PostgresA26ChangeSetOptions,
+} from "./a26-change-set-store.js";
 export { PostgresAgentLifecycleFacade } from "./agent-lifecycle-facade.js";
 export type {
   CancelAgentTaskInput,
