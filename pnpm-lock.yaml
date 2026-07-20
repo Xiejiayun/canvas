@@ -126,6 +126,12 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/agent-lifecycle-contracts:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
+
   packages/agent-lifecycle-transport:
     dependencies:
       '@societas/agent-contracts':
