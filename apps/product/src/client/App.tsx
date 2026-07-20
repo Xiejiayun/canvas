@@ -4,7 +4,7 @@ import { CornerDownLeft, History, Plus, Sparkles } from "lucide-react";
 import { nextClientId } from "./client-id";
 import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type WorkspaceSnapshot } from "./model";
 import { createHttpProductAdapter, type ProductAdapter } from "./product-adapter";
-import { createInitialWorkspaceState, currentPrototype, workspaceReducer } from "./workspace-state";
+import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
 
@@ -105,9 +105,12 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
     const selected = currentPrototype(state);
     const selectedSize = selected === undefined ? { width: 520, height: 360 } : prototypeSize(selected);
     const placeholderId = nextClientId("prototype");
-    const anchor = selected === undefined
+    const preferredAnchor = selected === undefined
       ? { x: (640 - state.viewport.x) / state.viewport.zoom, y: (300 - state.viewport.y) / state.viewport.zoom }
       : { x: selected.x + selectedSize.width + 96, y: selected.y };
+    const anchor = state.promptScope === "generate-here"
+      ? preferredAnchor
+      : nextAutomaticPrototypeAnchor(state.prototypes, preferredAnchor, selectedSize);
     dispatch({ type: "generationStarted", placeholderId, anchor, label: "Generating structured draft" });
     void adapter.generate({
       prompt,
@@ -132,9 +135,13 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
     const selected = currentPrototype(state);
     if (selected === undefined) return;
     const size = prototypeSize(selected);
+    const planned = [...state.prototypes];
+    let preferredAnchor = { x: selected.x + size.width + 96, y: selected.y };
     for (let index = 0; index < 2; index += 1) {
       const placeholderId = nextClientId("variant");
-      const anchor = { x: selected.x + (index + 1) * (size.width + 96), y: selected.y };
+      const anchor = nextAutomaticPrototypeAnchor(planned, preferredAnchor, size);
+      planned.push({ ...selected, id: placeholderId, x: anchor.x, y: anchor.y });
+      preferredAnchor = { x: anchor.x + size.width + 96, y: anchor.y };
       dispatch({ type: "generationStarted", placeholderId, anchor, label: `Generating variant ${index + 1}` });
       void adapter.generate({
         prompt: `Create variant ${index + 1} of ${selected.title}`,

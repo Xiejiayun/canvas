@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { createMobilePrototype, type WorkspaceSnapshot } from "./model";
-import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
+import { createBlankPrototype, createMobilePrototype, type WorkspaceSnapshot } from "./model";
+import { AUTOMATIC_LAYOUT_MAX_ROW_WIDTH, createInitialWorkspaceState, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
 
 function snapshot(): WorkspaceSnapshot {
   return {
@@ -66,6 +66,31 @@ describe("workspace reducer", () => {
     expect(state.prototypes[0]?.x).toBe(0);
     expect(state.prototypes[1]?.x).toBeGreaterThan(first.pages.length * 390);
     expect(state.prototypes[1]?.y).toBe(0);
+  });
+
+  it("wraps automatic placement below the occupied row at the horizontal boundary", () => {
+    const first = createBlankPrototype("blank-1", "First", { x: 0, y: 0 }, { width: 2_500, height: 600 });
+    const second = createBlankPrototype("blank-2", "Second", { x: 2_596, y: 0 }, { width: 2_500, height: 600 });
+    const anchor = nextAutomaticPrototypeAnchor(
+      [first, second],
+      { x: AUTOMATIC_LAYOUT_MAX_ROW_WIDTH + 96, y: 0 },
+      { width: 1_200, height: 500 },
+    );
+
+    expect(anchor.x).toBe(0);
+    expect(anchor.y).toBeGreaterThan(600);
+  });
+
+  it("normalizes recovered automatic rows into bounded wrapped rows", () => {
+    const first = createBlankPrototype("blank-1", "First", { x: 0, y: 0 }, { width: 2_500, height: 600 });
+    const second = createBlankPrototype("blank-2", "Second", { x: 2_596, y: 0 }, { width: 2_500, height: 600 });
+    const third = createBlankPrototype("blank-3", "Third", { x: 5_192, y: 0 }, { width: 1_200, height: 500 });
+    const fourth = createBlankPrototype("blank-4", "Fourth", { x: 6_488, y: 0 }, { width: 1_200, height: 500 });
+    const state = createInitialWorkspaceState({ ...snapshot(), prototypes: [first, second, third, fourth] });
+
+    expect(state.prototypes[2]).toMatchObject({ x: 0 });
+    expect(state.prototypes[2]?.y).toBeGreaterThan(600);
+    expect(state.prototypes[3]).toMatchObject({ x: 1_296, y: state.prototypes[2]?.y });
   });
 
   it("moves and deletes a semantic container with its full subtree", () => {

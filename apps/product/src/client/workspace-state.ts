@@ -9,6 +9,7 @@ import {
   type Point,
   type PromptScope,
   type Prototype,
+  type Size,
   type UiNode,
   type Viewport,
   type WorkspaceSnapshot,
@@ -99,21 +100,75 @@ export type WorkspaceAction =
 
 const DEFAULT_VIEWPORT: Viewport = { x: 180, y: 110, zoom: 0.72 };
 const PROTOTYPE_GAP = 96;
+const PROTOTYPE_CHROME_HEIGHT = 42;
+export const AUTOMATIC_LAYOUT_MAX_ROW_WIDTH = 5_200;
+
+interface PrototypeBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function boundsFor(prototype: Prototype): PrototypeBounds {
+  const size = prototypeSize(prototype);
+  return {
+    left: prototype.x,
+    top: prototype.y,
+    right: prototype.x + size.width,
+    bottom: prototype.y + size.height + PROTOTYPE_CHROME_HEIGHT,
+  };
+}
+
+function overlaps(left: PrototypeBounds, right: PrototypeBounds): boolean {
+  return left.left < right.right + PROTOTYPE_GAP
+    && left.right + PROTOTYPE_GAP > right.left
+    && left.top < right.bottom + PROTOTYPE_GAP
+    && left.bottom + PROTOTYPE_GAP > right.top;
+}
+
+export function nextAutomaticPrototypeAnchor(prototypes: Prototype[], preferred: Point, size: Size): Point {
+  const occupied = prototypes.map(boundsFor);
+  let x = preferred.x;
+  let y = preferred.y;
+  const nextRowTop = () => occupied.length === 0
+    ? preferred.y
+    : Math.max(...occupied.map((bounds) => bounds.bottom)) + PROTOTYPE_GAP;
+  const wrap = () => {
+    x = 0;
+    y = Math.max(y, nextRowTop());
+  };
+
+  if (size.width <= AUTOMATIC_LAYOUT_MAX_ROW_WIDTH && x >= 0 && x + size.width > AUTOMATIC_LAYOUT_MAX_ROW_WIDTH) wrap();
+
+  for (let attempt = 0; attempt <= occupied.length; attempt += 1) {
+    const candidate = { left: x, top: y, right: x + size.width, bottom: y + size.height + PROTOTYPE_CHROME_HEIGHT };
+    const collision = occupied.find((bounds) => overlaps(candidate, bounds));
+    if (collision === undefined) return { x, y };
+    x = collision.right + PROTOTYPE_GAP;
+    if (size.width <= AUTOMATIC_LAYOUT_MAX_ROW_WIDTH && x >= 0 && x + size.width > AUTOMATIC_LAYOUT_MAX_ROW_WIDTH) wrap();
+  }
+
+  return { x, y };
+}
 
 function placeWithoutOverlaps(prototypes: Prototype[]): Prototype[] {
-  const placed: Array<{ left: number; top: number; right: number; bottom: number }> = [];
+  const placed: Prototype[] = [];
   return prototypes.map((prototype) => {
     const size = prototypeSize(prototype);
-    let x = prototype.x;
-    const top = prototype.y;
-    const bottom = top + size.height + 42;
-    let collision = placed.find((bounds) => x < bounds.right + PROTOTYPE_GAP && x + size.width + PROTOTYPE_GAP > bounds.left && top < bounds.bottom + PROTOTYPE_GAP && bottom + PROTOTYPE_GAP > bounds.top);
-    while (collision !== undefined) {
-      x = collision.right + PROTOTYPE_GAP;
-      collision = placed.find((bounds) => x < bounds.right + PROTOTYPE_GAP && x + size.width + PROTOTYPE_GAP > bounds.left && top < bounds.bottom + PROTOTYPE_GAP && bottom + PROTOTYPE_GAP > bounds.top);
-    }
-    const positioned = x === prototype.x ? prototype : { ...prototype, x };
-    placed.push({ left: x, top, right: x + size.width, bottom });
+    const previous = placed.at(-1);
+    const preferred = prototype.x >= 0
+      && size.width <= AUTOMATIC_LAYOUT_MAX_ROW_WIDTH
+      && prototype.x + size.width > AUTOMATIC_LAYOUT_MAX_ROW_WIDTH
+      && previous !== undefined
+      ? {
+          x: previous.x + prototypeSize(previous).width + PROTOTYPE_GAP,
+          y: previous.y,
+        }
+      : prototype;
+    const anchor = nextAutomaticPrototypeAnchor(placed, preferred, size);
+    const positioned = anchor.x === prototype.x && anchor.y === prototype.y ? prototype : { ...prototype, ...anchor };
+    placed.push(positioned);
     return positioned;
   });
 }
@@ -349,13 +404,16 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         syncStatus: "saving",
       };
     }
-    case "generationResolved": return record({
-      ...state,
-      conversations: [...state.conversations, action.prompt, action.response],
-      busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
-      selection: { prototypeId: action.prototype.id, nodeIds: [] },
-      syncStatus: "saved",
-    }, state.prototypes.map((prototype) => prototype.id === action.placeholderId ? action.prototype : prototype), "Generated structured draft");
+    case "generationResolved": {
+      const prototypes = placeWithoutOverlaps(state.prototypes.map((prototype) => prototype.id === action.placeholderId ? action.prototype : prototype));
+      return record({
+        ...state,
+        conversations: [...state.conversations, action.prompt, action.response],
+        busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
+        selection: { prototypeId: action.prototype.id, nodeIds: [] },
+        syncStatus: "saved",
+      }, prototypes, "Generated structured draft");
+    }
     case "generationFailed": return {
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId
