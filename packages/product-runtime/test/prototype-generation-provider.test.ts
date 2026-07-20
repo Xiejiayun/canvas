@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { AerialPrototypeGenerationProvider } from "../src/index.js";
+
+function uiNode(overrides: Record<string, unknown>) {
+  return {
+    key: "node",
+    type: "text",
+    parentKey: null,
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 40,
+    ...overrides,
+  };
+}
+
+const artifact = {
+  name: "Field Operations",
+  preset: "web",
+  pageOrderKeys: ["control", "detail"],
+  pages: [
+    {
+      key: "control",
+      name: "Control Room",
+      width: 1280,
+      height: 800,
+      rootNodeKeys: ["root"],
+      nodes: [
+        uiNode({ key: "root", type: "container", width: 1280, height: 800, layout: "vertical", childKeys: ["hero", "copy", "action"], fill: "#F7F3EA", gap: 20, padding: 48 }),
+        uiNode({ key: "hero", parentKey: "root", x: 48, y: 64, width: 760, height: 80, text: "Coordinate every field team", fontSize: 52, color: "#1F252B" }),
+        uiNode({ key: "copy", parentKey: "root", x: 48, y: 172, width: 640, height: 70, text: "Prioritize dispatches and protect response time.", fontSize: 20, color: "#65707A" }),
+        uiNode({ key: "action", type: "button", parentKey: "root", x: 48, y: 280, width: 220, height: 52, label: "Open dispatch", navigateToPageKey: "detail" }),
+      ],
+    },
+    {
+      key: "detail",
+      name: "Dispatch Detail",
+      width: 1280,
+      height: 800,
+      rootNodeKeys: ["root"],
+      nodes: [
+        uiNode({ key: "root", type: "container", width: 1280, height: 800, layout: "free", childKeys: ["heading", "copy", "search"], fill: "#FFFFFF", gap: 0, padding: 40 }),
+        uiNode({ key: "heading", parentKey: "root", x: 40, y: 40, width: 600, height: 64, text: "Dispatch detail", fontSize: 40, color: "#1F252B" }),
+        uiNode({ key: "copy", parentKey: "root", x: 40, y: 104, width: 600, height: 32, text: "Review the incident timeline and assigned responders.", fontSize: 18, color: "#65707A" }),
+        uiNode({ key: "search", type: "input", parentKey: "root", x: 40, y: 140, width: 420, height: 48, placeholder: "Search incidents" }),
+      ],
+    },
+  ],
+};
+
+test("Aerial provider calls the local Responses API and closes output into a UI artifact", async () => {
+  let requestedUrl = "";
+  let requestedInit: RequestInit | undefined;
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    requestedUrl = String(input);
+    requestedInit = init;
+    return new Response(JSON.stringify({
+      output: [{ content: [{ type: "output_text", text: JSON.stringify(artifact) }] }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1/",
+    apiKeyFile: "C:\\secrets\\aerial-key",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl,
+    readApiKey: async () => "test-api-key\n",
+  });
+
+  const result = await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-1",
+    intent: "Coordinate field operations",
+    now: "2026-07-19T00:00:00.000Z",
+  });
+
+  assert.equal(requestedUrl, "http://127.0.0.1:18181/v1/responses");
+  assert.equal(new Headers(requestedInit?.headers).get("authorization"), "Bearer test-api-key");
+  const body = JSON.parse(String(requestedInit?.body)) as Record<string, unknown>;
+  assert.equal(body["model"], "gpt-5.6-sol");
+  assert.match(String(body["instructions"]), /complete editable Prototype graphs/);
+  assert.deepEqual(body["reasoning"], { effort: "low" });
+  assert.equal(body["max_output_tokens"], 8_000);
+  assert.equal(result.providerId, "aerial-local");
+  assert.equal(result.document.kind, "ui");
+  if (result.document.kind !== "ui") throw new Error("expected UI document");
+  assert.equal(result.document.name, "Field Operations");
+  assert.equal(result.document.pageOrder.length, 2);
+  const firstPage = result.document.pages[result.document.pageOrder[0]!];
+  assert.equal(firstPage?.name, "Control Room");
+  assert.equal(Object.keys(firstPage?.nodes ?? {}).length, 4);
+  const root = firstPage?.nodes["prototype-1:page:1:node:1"];
+  const action = firstPage?.nodes["prototype-1:page:1:node:4"];
+  assert.equal(root?.type === "container" ? root.childIds.length : undefined, 3);
+  assert.equal(action?.type === "button" ? action.label : undefined, "Open dispatch");
+  assert.equal(action?.type === "button" ? action.navigateToPageId : undefined, "prototype-1:page:2");
+});
+
+test("Aerial provider fails closed on an upstream error", async () => {
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async () => new Response("unavailable", { status: 503 })) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  await assert.rejects(() => provider.generate({
+    kind: "architecture",
+    prototypeId: "prototype-2",
+    intent: "Design a reliable API",
+    now: "2026-07-19T00:00:00.000Z",
+  }), /HTTP 503/);
+});
+
+test("Aerial provider asks the model to repair an invalid graph before closing it", async () => {
+  let calls = 0;
+  let repairInput = "";
+  const invalidArtifact = structuredClone(artifact);
+  (invalidArtifact.pages[0]!.nodes[0]! as Record<string, unknown>)["childKeys"] = ["missing-node"];
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async (_input, init) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (calls === 2) repairInput = String(body["input"]);
+      const value = calls === 1 ? invalidArtifact : artifact;
+      return new Response(JSON.stringify({
+        output: [{ content: [{ type: "output_text", text: JSON.stringify(value) }] }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  const result = await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-repair",
+    intent: "Coordinate field operations",
+    now: "2026-07-19T00:00:00.000Z",
+  });
+
+  assert.equal(calls, 2);
+  assert.match(repairInput, /Return the entire corrected graph, not a patch/);
+  assert.match(repairInput, /references unknown key missing-node/);
+  assert.equal(result.document.kind, "ui");
+});

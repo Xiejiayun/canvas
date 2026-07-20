@@ -31,6 +31,10 @@ import {
 import { Pool } from "pg";
 
 import type { ProductRuntimeConfig } from "./config.js";
+import {
+  AerialPrototypeGenerationProvider,
+  deterministicPrototypeGenerationProvider,
+} from "./prototype-generation-provider.js";
 import { createWorkspaceReadHandler } from "./workspace-handler.js";
 import type {
   RuntimeComposition,
@@ -522,6 +526,14 @@ export function createPostgresRuntimeComposition(
       const initialDrain = await pump.drain();
       if (initialDrain.status === "failed") throw initialDrain.error;
       const provider = new DeterministicLifecycleProvider(adapter);
+      const generationProvider = config.providerMode === "aerial"
+        ? new AerialPrototypeGenerationProvider({
+            baseUrl: config.aerialBaseUrl,
+            apiKeyFile: config.aerialApiKeyFile!,
+            model: config.modelOrAgentId,
+            timeoutMs: config.aerialTimeoutMs,
+          })
+        : deterministicPrototypeGenerationProvider;
       const service = new AgentLifecycleService(facade, provider, {
         now,
         computeFinalRequestHash: (taskAttempt) => hash(taskAttempt),
@@ -550,7 +562,7 @@ export function createPostgresRuntimeComposition(
           boardId: config.boardId,
           tenantId: config.tenantId,
           actorId: config.callerActorId,
-        }),
+        }, undefined, generationProvider),
         handler: createPostgresLifecycleHandler(facade, config),
         candidateHandler: createPostgresCandidateHandler(resource.sql, config),
         worker,

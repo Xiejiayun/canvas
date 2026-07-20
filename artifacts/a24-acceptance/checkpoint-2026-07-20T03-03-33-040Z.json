@@ -1,0 +1,185 @@
+{
+  "schema": "a24-acceptance/checkpoint@1",
+  "runId": "2026-07-20T03-03-33-040Z",
+  "generatedAt": "2026-07-20T03:07:05.357Z",
+  "config": {
+    "baseUrl": "http://127.0.0.1:3300",
+    "projectId": "project-demo",
+    "requestTimeoutMs": 120000
+  },
+  "summary": {
+    "total": 11,
+    "passed": 10,
+    "failed": 1,
+    "aborted": null
+  },
+  "checks": [
+    {
+      "name": "health",
+      "ok": true,
+      "detail": "status=200 body={\"status\":\"ok\"}"
+    },
+    {
+      "name": "generate:web-a",
+      "ok": false,
+      "detail": "status=502 genStatus=undefined provider=undefined 76308ms"
+    },
+    {
+      "name": "generate:web-b",
+      "ok": true,
+      "detail": "status=201 genStatus=completed provider=aerial-local 95550ms"
+    },
+    {
+      "name": "export.svg-rejected:web-b",
+      "ok": true,
+      "detail": "status=422 (UI export must be 422)"
+    },
+    {
+      "name": "export.png-rejected:web-b",
+      "ok": true,
+      "detail": "status=422 (UI export must be 422)"
+    },
+    {
+      "name": "generate:diagram-arch",
+      "ok": true,
+      "detail": "status=201 genStatus=completed provider=aerial-local 9348ms"
+    },
+    {
+      "name": "export.svg:diagram-arch",
+      "ok": true,
+      "detail": "status=200 len=3574"
+    },
+    {
+      "name": "export.png:diagram-arch",
+      "ok": true,
+      "detail": "status=200 len=8750"
+    },
+    {
+      "name": "generate:mobile-a",
+      "ok": true,
+      "detail": "status=201 genStatus=completed provider=aerial-local 30978ms"
+    },
+    {
+      "name": "export.svg-rejected:mobile-a",
+      "ok": true,
+      "detail": "status=422 (UI export must be 422)"
+    },
+    {
+      "name": "export.png-rejected:mobile-a",
+      "ok": true,
+      "detail": "status=422 (UI export must be 422)"
+    }
+  ],
+  "generations": [
+    {
+      "label": "web-a",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T03-03-33-040Z-web-a",
+        "intent": "A serene Kyoto ceramics studio site: hero, kiln process story, gallery of glazes, and a workshop booking page",
+        "kind": "web"
+      },
+      "status": 502,
+      "durationMs": 76308
+    },
+    {
+      "label": "web-b",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T03-03-33-040Z-web-b",
+        "intent": "A wildfire incident command dashboard: live map, resource roster, evacuation zones, and situation reports",
+        "kind": "web"
+      },
+      "status": 201,
+      "durationMs": 95550,
+      "provider": "aerial-local",
+      "topology": {
+        "kind": "ui:web",
+        "name": "CinderWatch Incident Command",
+        "pageCount": 3,
+        "nodeCountPerPage": [
+          18,
+          16,
+          16
+        ],
+        "totalNodes": 50,
+        "signature": "pages=3;nodes=18,16,16"
+      },
+      "export": {
+        "svg": {
+          "name": "export.svg-rejected:web-b",
+          "ok": true,
+          "detail": "status=422 (UI export must be 422)"
+        },
+        "png": {
+          "name": "export.png-rejected:web-b",
+          "ok": true,
+          "detail": "status=422 (UI export must be 422)"
+        }
+      }
+    },
+    {
+      "label": "diagram-arch",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T03-03-33-040Z-arch",
+        "intent": "System architecture for an event-driven order pipeline: API gateway, order service, payment service, Kafka bus, and a Postgres store",
+        "kind": "architecture"
+      },
+      "status": 201,
+      "durationMs": 9348,
+      "provider": "aerial-local",
+      "topology": {
+        "kind": "diagram:architecture",
+        "name": "Event-Driven Order Pipeline",
+        "totalNodes": 5,
+        "edgeCount": 7,
+        "signature": "nodes=5;edges=7"
+      },
+      "export": {
+        "svg": {
+          "name": "export.svg:diagram-arch",
+          "ok": true,
+          "detail": "status=200 len=3574"
+        },
+        "png": {
+          "name": "export.png:diagram-arch",
+          "ok": true,
+          "detail": "status=200 len=8750"
+        }
+      }
+    },
+    {
+      "label": "mobile-a",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T03-03-33-040Z-mobile-a",
+        "intent": "A neighborhood plant-swap mobile app: home feed, plant detail, swap request flow, and a user profile",
+        "kind": "mobile"
+      },
+      "status": 201,
+      "durationMs": 30978,
+      "provider": "aerial-local",
+      "topology": {
+        "kind": "ui:mobile",
+        "name": "SproutCircle — Neighborhood Plant Swap",
+        "pageCount": 3,
+        "nodeCountPerPage": [
+          15,
+          14,
+          16
+        ],
+        "totalNodes": 45,
+        "signature": "pages=3;nodes=15,14,16"
+      },
+      "export": {
+        "svg": {
+          "name": "export.svg-rejected:mobile-a",
+          "ok": true,
+          "detail": "status=422 (UI export must be 422)"
+        },
+        "png": {
+          "name": "export.png-rejected:mobile-a",
+          "ok": true,
+          "detail": "status=422 (UI export must be 422)"
+        }
+      }
+    }
+  ]
+}

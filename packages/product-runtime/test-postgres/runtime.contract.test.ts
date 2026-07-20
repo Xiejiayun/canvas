@@ -77,6 +77,8 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       relayPollMs: 10,
       devAuthEnabled: true,
       providerMode: "fake",
+      aerialBaseUrl: "http://127.0.0.1:18181/v1",
+      aerialTimeoutMs: 180_000,
     };
     let handler: LifecycleHandler | undefined;
     let candidateHandler: LifecycleHandler | undefined;

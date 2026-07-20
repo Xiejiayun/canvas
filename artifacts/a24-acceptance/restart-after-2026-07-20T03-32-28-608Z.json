@@ -1,0 +1,54 @@
+{
+  "schema": "a24-acceptance/restart-after@1",
+  "label": "actual runtime-restart proof (post controlled 3300 restart)",
+  "runId": "2026-07-20T03-32-28-608Z",
+  "generatedAt": "2026-07-20T03:32:28.846Z",
+  "baselineFrozenAt": "2026-07-20T03:28:44.068Z",
+  "ids": {
+    "projectId": "project-demo",
+    "artifactId": "artifact:3d2725bfeaa84cf4f524686b",
+    "revisionId": "revision:3d2725bfeaa84cf4f524686b:1"
+  },
+  "observed": {
+    "workspaceHash": "0f929e8e727ff8ad226822fc8850ae9f40168d1c2d6c369dfc0e2dc7c567a859",
+    "revisionDocumentHash": "6cc1301944e6b4125125f8e02d0221866a25de5c578d1774b3dfb39b1e5ae835",
+    "revStatus": "kept"
+  },
+  "summary": {
+    "total": 6,
+    "passed": 6,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "restart-after:health",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "restart-after:workspace-contains-artifact",
+      "ok": true,
+      "detail": "status=200 present=true"
+    },
+    {
+      "name": "restart-after:workspace-hash-matches-baseline",
+      "ok": true,
+      "detail": "hash=0f929e8e727f… (identical)"
+    },
+    {
+      "name": "restart-after:revision-readable",
+      "ok": true,
+      "detail": "status=200 kind=diagram"
+    },
+    {
+      "name": "restart-after:revision-status-kept (lineage preserved)",
+      "ok": true,
+      "detail": "after=kept baseline=kept"
+    },
+    {
+      "name": "restart-after:revision-document-hash-matches-baseline",
+      "ok": true,
+      "detail": "hash=6cc1301944e6… (identical)"
+    }
+  ]
+}

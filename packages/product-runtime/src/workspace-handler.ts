@@ -10,7 +10,6 @@ import type {
 import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-service";
 import type { BoardSnapshotRecord } from "@societas/persistence-ports";
 import {
-  generateDemoPrototype,
   validatePrototypeArtifactDocument,
   type DemoGenerationKind,
   type PrototypeArtifactDocument,
@@ -19,6 +18,10 @@ import {
 } from "@societas/prototype-artifacts";
 
 import { diagramToPng, diagramToSvg } from "./diagram-export.js";
+import {
+  deterministicPrototypeGenerationProvider,
+  type PrototypeGenerationProvider,
+} from "./prototype-generation-provider.js";
 
 export interface WorkspaceReadPort {
   getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined>;
@@ -296,6 +299,7 @@ export function createWorkspaceReadHandler(
   port: WorkspaceReadPort | WorkspaceProductPort,
   config: WorkspaceReadConfig,
   identity: WorkspaceIdentitySource = DEFAULT_IDENTITY,
+  generationProvider: PrototypeGenerationProvider = deterministicPrototypeGenerationProvider,
 ) {
   return async (raw: unknown): Promise<HandlerResponse> => {
     const request = requestEnvelope(raw);
@@ -352,14 +356,26 @@ export function createWorkspaceReadHandler(
       const ids = generatedIds(projectId, input.idempotencyKey);
       let revision = await products.getRevision(ids.revisionId);
       let artifact = await products.getArtifact(ids.artifactId);
+      let providerId = generationProvider.id;
       if (revision === undefined || artifact === undefined) {
         const createdAt = identity.now();
-        const document = generateDemoPrototype({
-          kind: input.kind,
-          prototypeId: ids.prototypeId,
-          intent: input.intent,
-          now: createdAt,
-        });
+        let document: PrototypeArtifactDocument;
+        try {
+          const generated = await generationProvider.generate({
+            kind: input.kind,
+            prototypeId: ids.prototypeId,
+            intent: input.intent,
+            now: createdAt,
+          });
+          document = generated.document;
+          providerId = generated.providerId;
+          validatePrototypeArtifactDocument(document);
+        } catch {
+          return rejection(502, "generation_provider_failed", "The configured generation provider could not produce a valid draft.");
+        }
+        if (document.prototypeId !== ids.prototypeId || document.kind === "blank") {
+          return rejection(502, "generation_provider_failed", "The configured generation provider returned invalid artifact identity.");
+        }
         revision = {
           revisionId: ids.revisionId,
           artifactId: ids.artifactId,
@@ -440,7 +456,7 @@ export function createWorkspaceReadHandler(
           generation: {
             generationId: ids.generationId,
             status: "completed",
-            provider: "deterministic-demo",
+            provider: providerId,
             intent: input.intent,
             kind: input.kind,
             scope: input.scope,
@@ -470,7 +486,7 @@ export function createWorkspaceReadHandler(
               generation: {
                 generationId,
                 status: "completed",
-                provider: "deterministic-demo",
+                provider: generationProvider.id,
                 createdAt: revision.createdAt,
               },
             },

@@ -18,7 +18,10 @@ export interface ProductRuntimeConfig {
   workerIdleBackoffMs: number;
   relayPollMs: number;
   devAuthEnabled: boolean;
-  providerMode: "fake";
+  providerMode: "fake" | "aerial";
+  aerialBaseUrl: string;
+  aerialApiKeyFile?: string;
+  aerialTimeoutMs: number;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -66,8 +69,13 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     throw new Error("ProductRuntime config: dev auth is forbidden in production");
   }
   const providerMode = env["PROVIDER_MODE"] ?? "fake";
-  if (providerMode !== "fake") {
-    throw new Error("ProductRuntime config: only the deterministic fake provider is available");
+  if (providerMode !== "fake" && providerMode !== "aerial") {
+    throw new Error("ProductRuntime config: PROVIDER_MODE is unsupported");
+  }
+  const aerialApiKeyFile = env["AERIAL_API_KEY_FILE"]?.trim()
+    || (env["APPDATA"] === undefined ? undefined : `${env["APPDATA"]}\\aerial\\api_key`);
+  if (providerMode === "aerial" && aerialApiKeyFile === undefined) {
+    throw new Error("ProductRuntime config: AERIAL_API_KEY_FILE or APPDATA is required for aerial mode");
   }
   const workerLeaseMs = positiveInteger(env, "WORKER_LEASE_MS", 30_000);
   const workerHeartbeatMs = positiveInteger(env, "WORKER_HEARTBEAT_MS", 5_000);
@@ -85,8 +93,8 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     boardId: nonEmpty(env, "CANVAS_BOARD_ID", "board-demo"),
     callerActorId: nonEmpty(env, "DEV_CALLER_ACTOR_ID", "human-demo"),
     agentActorId: nonEmpty(env, "AGENT_ACTOR_ID", "agent-demo"),
-    providerId: nonEmpty(env, "PROVIDER_ID", "deterministic-fake-provider"),
-    modelOrAgentId: nonEmpty(env, "MODEL_OR_AGENT_ID", "deterministic-fake-v1"),
+    providerId: nonEmpty(env, "PROVIDER_ID", providerMode === "aerial" ? "aerial-local" : "deterministic-fake-provider"),
+    modelOrAgentId: nonEmpty(env, "MODEL_OR_AGENT_ID", providerMode === "aerial" ? "gpt-5.6-sol" : "deterministic-fake-v1"),
     capabilityContractVersion: nonEmpty(env, "CAPABILITY_CONTRACT_VERSION", "v1"),
     workerOwner: nonEmpty(env, "WORKER_OWNER", "local-product-runtime"),
     workerLeaseMs,
@@ -95,5 +103,8 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     relayPollMs: positiveInteger(env, "RELAY_POLL_MS", 100),
     devAuthEnabled,
     providerMode,
+    aerialBaseUrl: nonEmpty(env, "AERIAL_BASE_URL", "http://127.0.0.1:18181/v1"),
+    ...(aerialApiKeyFile === undefined ? {} : { aerialApiKeyFile }),
+    aerialTimeoutMs: positiveInteger(env, "AERIAL_TIMEOUT_MS", 180_000),
   };
 }

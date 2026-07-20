@@ -1,0 +1,175 @@
+{
+  "schema": "a24-acceptance/checkpoint@1",
+  "runId": "2026-07-20T02-52-05-931Z",
+  "generatedAt": "2026-07-20T02:55:25.389Z",
+  "config": {
+    "baseUrl": "http://127.0.0.1:3300",
+    "projectId": "project-demo",
+    "requestTimeoutMs": 120000
+  },
+  "summary": {
+    "total": 11,
+    "passed": 11,
+    "failed": 0,
+    "aborted": null
+  },
+  "checks": [
+    {
+      "name": "health",
+      "ok": true,
+      "detail": "status=200 body={\"status\":\"ok\"}"
+    },
+    {
+      "name": "generate:web-a",
+      "ok": true,
+      "detail": "status=201 genStatus=completed provider=aerial-local 107129ms"
+    },
+    {
+      "name": "export.svg-rejected:web-a",
+      "ok": true,
+      "detail": "status=422 (UI export must be 422)"
+    },
+    {
+      "name": "export.png-rejected:web-a",
+      "ok": true,
+      "detail": "status=422 (UI export must be 422)"
+    },
+    {
+      "name": "generate:web-b",
+      "ok": true,
+      "detail": "status=201 genStatus=completed provider=aerial-local 79175ms"
+    },
+    {
+      "name": "export.svg-rejected:web-b",
+      "ok": true,
+      "detail": "status=422 (UI export must be 422)"
+    },
+    {
+      "name": "export.png-rejected:web-b",
+      "ok": true,
+      "detail": "status=422 (UI export must be 422)"
+    },
+    {
+      "name": "generate:diagram-arch",
+      "ok": true,
+      "detail": "status=201 genStatus=completed provider=aerial-local 13009ms"
+    },
+    {
+      "name": "export.svg:diagram-arch",
+      "ok": true,
+      "detail": "status=200 len=3615"
+    },
+    {
+      "name": "export.png:diagram-arch",
+      "ok": true,
+      "detail": "status=200 len=8522"
+    },
+    {
+      "name": "topology-diff:web-a!=web-b",
+      "ok": true,
+      "detail": "a=[Tsukikage Kyoto Ceramics Studio pages=3;nodes=18,18,18] b=[Fireline Incident Command pages=3;nodes=18,16,15]"
+    }
+  ],
+  "generations": [
+    {
+      "label": "web-a",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T02-52-05-931Z-web-a",
+        "intent": "A serene Kyoto ceramics studio site: hero, kiln process story, gallery of glazes, and a workshop booking page",
+        "kind": "web"
+      },
+      "status": 201,
+      "durationMs": 107129,
+      "provider": "aerial-local",
+      "topology": {
+        "kind": "ui:web",
+        "name": "Tsukikage Kyoto Ceramics Studio",
+        "pageCount": 3,
+        "nodeCountPerPage": [
+          18,
+          18,
+          18
+        ],
+        "totalNodes": 54,
+        "signature": "pages=3;nodes=18,18,18"
+      },
+      "export": {
+        "svg": {
+          "name": "export.svg-rejected:web-a",
+          "ok": true,
+          "detail": "status=422 (UI export must be 422)"
+        },
+        "png": {
+          "name": "export.png-rejected:web-a",
+          "ok": true,
+          "detail": "status=422 (UI export must be 422)"
+        }
+      }
+    },
+    {
+      "label": "web-b",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T02-52-05-931Z-web-b",
+        "intent": "A wildfire incident command dashboard: live map, resource roster, evacuation zones, and situation reports",
+        "kind": "web"
+      },
+      "status": 201,
+      "durationMs": 79175,
+      "provider": "aerial-local",
+      "topology": {
+        "kind": "ui:web",
+        "name": "Fireline Incident Command",
+        "pageCount": 3,
+        "nodeCountPerPage": [
+          18,
+          16,
+          15
+        ],
+        "totalNodes": 49,
+        "signature": "pages=3;nodes=18,16,15"
+      },
+      "export": {
+        "svg": {
+          "name": "export.svg-rejected:web-b",
+          "ok": true,
+          "detail": "status=422 (UI export must be 422)"
+        },
+        "png": {
+          "name": "export.png-rejected:web-b",
+          "ok": true,
+          "detail": "status=422 (UI export must be 422)"
+        }
+      }
+    },
+    {
+      "label": "diagram-arch",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T02-52-05-931Z-arch",
+        "intent": "System architecture for an event-driven order pipeline: API gateway, order service, payment service, Kafka bus, and a Postgres store",
+        "kind": "architecture"
+      },
+      "status": 201,
+      "durationMs": 13009,
+      "provider": "aerial-local",
+      "topology": {
+        "kind": "diagram:architecture",
+        "name": "Event-Driven Order Pipeline Architecture",
+        "totalNodes": 5,
+        "edgeCount": 7,
+        "signature": "nodes=5;edges=7"
+      },
+      "export": {
+        "svg": {
+          "name": "export.svg:diagram-arch",
+          "ok": true,
+          "detail": "status=200 len=3615"
+        },
+        "png": {
+          "name": "export.png:diagram-arch",
+          "ok": true,
+          "detail": "status=200 len=8522"
+        }
+      }
+    }
+  ]
+}

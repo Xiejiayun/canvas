@@ -1,0 +1,175 @@
+{
+  "schema": "a24-acceptance/checkpoint@1",
+  "runId": "2026-07-20T02-50-26-358Z",
+  "generatedAt": "2026-07-20T02:51:00.229Z",
+  "config": {
+    "baseUrl": "http://127.0.0.1:3300",
+    "projectId": "project-demo",
+    "requestTimeoutMs": 120000
+  },
+  "summary": {
+    "total": 11,
+    "passed": 7,
+    "failed": 4,
+    "aborted": null
+  },
+  "checks": [
+    {
+      "name": "health",
+      "ok": true,
+      "detail": "status=200 body={\"status\":\"ok\"}"
+    },
+    {
+      "name": "generate:web-a",
+      "ok": true,
+      "detail": "status=201 genStatus=completed provider=aerial-local 10691ms"
+    },
+    {
+      "name": "export.svg:web-a",
+      "ok": false,
+      "detail": "status=422 len=0"
+    },
+    {
+      "name": "export.png:web-a",
+      "ok": false,
+      "detail": "status=422 len=0"
+    },
+    {
+      "name": "generate:web-b",
+      "ok": true,
+      "detail": "status=201 genStatus=completed provider=aerial-local 11814ms"
+    },
+    {
+      "name": "export.svg:web-b",
+      "ok": false,
+      "detail": "status=422 len=0"
+    },
+    {
+      "name": "export.png:web-b",
+      "ok": false,
+      "detail": "status=422 len=0"
+    },
+    {
+      "name": "generate:diagram-arch",
+      "ok": true,
+      "detail": "status=201 genStatus=completed provider=aerial-local 11097ms"
+    },
+    {
+      "name": "export.svg:diagram-arch",
+      "ok": true,
+      "detail": "status=200 len=2398"
+    },
+    {
+      "name": "export.png:diagram-arch",
+      "ok": true,
+      "detail": "status=200 len=8878"
+    },
+    {
+      "name": "topology-diff:web-a!=web-b",
+      "ok": true,
+      "detail": "a=[Quiet Kiln — Kyoto Ceramics Studio pages=3;nodes=13,13,13] b=[Fireline Command pages=3;nodes=13,13,13]"
+    }
+  ],
+  "generations": [
+    {
+      "label": "web-a",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T02-50-26-358Z-web-a",
+        "intent": "A serene Kyoto ceramics studio site: hero, kiln process story, gallery of glazes, and a workshop booking page",
+        "kind": "web"
+      },
+      "status": 201,
+      "durationMs": 10691,
+      "provider": "aerial-local",
+      "topology": {
+        "kind": "ui:web",
+        "name": "Quiet Kiln — Kyoto Ceramics Studio",
+        "pageCount": 3,
+        "nodeCountPerPage": [
+          13,
+          13,
+          13
+        ],
+        "totalNodes": 39,
+        "signature": "pages=3;nodes=13,13,13"
+      },
+      "export": {
+        "svg": {
+          "name": "export.svg:web-a",
+          "ok": false,
+          "detail": "status=422 len=0"
+        },
+        "png": {
+          "name": "export.png:web-a",
+          "ok": false,
+          "detail": "status=422 len=0"
+        }
+      }
+    },
+    {
+      "label": "web-b",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T02-50-26-358Z-web-b",
+        "intent": "A wildfire incident command dashboard: live map, resource roster, evacuation zones, and situation reports",
+        "kind": "web"
+      },
+      "status": 201,
+      "durationMs": 11814,
+      "provider": "aerial-local",
+      "topology": {
+        "kind": "ui:web",
+        "name": "Fireline Command",
+        "pageCount": 3,
+        "nodeCountPerPage": [
+          13,
+          13,
+          13
+        ],
+        "totalNodes": 39,
+        "signature": "pages=3;nodes=13,13,13"
+      },
+      "export": {
+        "svg": {
+          "name": "export.svg:web-b",
+          "ok": false,
+          "detail": "status=422 len=0"
+        },
+        "png": {
+          "name": "export.png:web-b",
+          "ok": false,
+          "detail": "status=422 len=0"
+        }
+      }
+    },
+    {
+      "label": "diagram-arch",
+      "request": {
+        "idempotencyKey": "c2-2026-07-20T02-50-26-358Z-arch",
+        "intent": "System architecture for an event-driven order pipeline: API gateway, order service, payment service, Kafka bus, and a Postgres store",
+        "kind": "architecture"
+      },
+      "status": 201,
+      "durationMs": 11097,
+      "provider": "aerial-local",
+      "topology": {
+        "kind": "diagram:architecture",
+        "name": "Order Event Pipeline Architecture",
+        "totalNodes": 4,
+        "edgeCount": 3,
+        "signature": "nodes=4;edges=3"
+      },
+      "export": {
+        "svg": {
+          "name": "export.svg:diagram-arch",
+          "ok": true,
+          "detail": "status=200 len=2398"
+        },
+        "png": {
+          "name": "export.png:diagram-arch",
+          "ok": true,
+          "detail": "status=200 len=8878"
+        }
+      }
+    }
+  ]
+}

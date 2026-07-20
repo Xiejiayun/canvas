@@ -1,0 +1,84 @@
+{
+  "schema": "a24-acceptance/renderer@1",
+  "runId": "2026-07-20T03-21-23-304Z",
+  "generatedAt": "2026-07-20T03:21:44.837Z",
+  "target": "http://127.0.0.1:3300/?rendererSpike=1",
+  "expectedObjects": 500,
+  "environment": {
+    "browserVersion": "Chrome/149.0.7827.55",
+    "executablePath": "C:\\Users\\jiaxie\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe",
+    "headless": true,
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "node": "v24.14.1",
+    "os": {
+      "platform": "win32",
+      "release": "10.0.26200",
+      "arch": "x64"
+    },
+    "cpu": {
+      "model": "AMD EPYC 7763 64-Core Processor                ",
+      "cores": 16
+    },
+    "memory": {
+      "totalGB": 63.95,
+      "freeGB": 34.07
+    }
+  },
+  "metrics": {
+    "domContentLoadedMs": 1406,
+    "wallTo500Ms": 2,
+    "renderObjectCount": 500,
+    "timeSinceNavigateMs": 11482,
+    "interactionsMs": {
+      "zoom": 28,
+      "select": 63,
+      "drag": 189,
+      "pan": 183
+    }
+  },
+  "summary": {
+    "total": 7,
+    "passed": 6,
+    "failed": 1
+  },
+  "checks": [
+    {
+      "name": "renderer:DOMContentLoaded",
+      "ok": true,
+      "detail": "1406ms"
+    },
+    {
+      "name": "renderer:wall-to-500",
+      "ok": true,
+      "detail": "count=500 in 2ms (since navigate 11482ms)"
+    },
+    {
+      "name": "renderer:interaction:zoom",
+      "ok": true,
+      "detail": "28ms"
+    },
+    {
+      "name": "renderer:interaction:select",
+      "ok": true,
+      "detail": "63ms"
+    },
+    {
+      "name": "renderer:interaction:drag",
+      "ok": true,
+      "detail": "189ms"
+    },
+    {
+      "name": "renderer:interaction:pan",
+      "ok": true,
+      "detail": "183ms"
+    },
+    {
+      "name": "renderer:run",
+      "ok": false,
+      "detail": "page eval failed: Uncaught"
+    }
+  ]
+}

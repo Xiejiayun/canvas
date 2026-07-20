@@ -41,6 +41,8 @@ const CONFIG: ProductRuntimeConfig = {
   relayPollMs: 100,
   devAuthEnabled: true,
   providerMode: "fake",
+  aerialBaseUrl: "http://127.0.0.1:18181/v1",
+  aerialTimeoutMs: 180_000,
 };
 
 function taskAttempt(): DurableTaskAttempt {

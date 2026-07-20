@@ -1,0 +1,60 @@
+{
+  "schema": "a24-acceptance/recovery@1",
+  "runId": "2026-07-20T03-15-21-281Z",
+  "generatedAt": "2026-07-20T03:15:36.988Z",
+  "config": {
+    "baseUrl": "http://127.0.0.1:3300",
+    "projectId": "project-demo",
+    "requestTimeoutMs": 120000,
+    "pgContainer": "canvas-demo-postgres",
+    "pgDb": "canvas"
+  },
+  "summary": {
+    "total": 8,
+    "passed": 8,
+    "failed": 0,
+    "aborted": null
+  },
+  "checks": [
+    {
+      "name": "health",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "generate:diagram",
+      "ok": true,
+      "detail": "status=201 provider=aerial-local artifact=artifact:3d2725bfeaa84cf4f524686b"
+    },
+    {
+      "name": "keep:draft",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "refresh:workspace-contains-artifact",
+      "ok": true,
+      "detail": "status=200 present=true"
+    },
+    {
+      "name": "refresh:revision-readable",
+      "ok": true,
+      "detail": "status=200 status=kept"
+    },
+    {
+      "name": "postgres:artifact-row-persisted",
+      "ok": true,
+      "detail": "rows=1 table=prototype_artifact"
+    },
+    {
+      "name": "postgres:revision-row-persisted",
+      "ok": true,
+      "detail": "rows=1 table=prototype_artifact_revision"
+    },
+    {
+      "name": "postgres:board-snapshot-references-artifact",
+      "ok": true,
+      "detail": "matching-snapshots=1"
+    }
+  ]
+}
