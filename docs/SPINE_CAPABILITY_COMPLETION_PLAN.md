@@ -210,3 +210,45 @@ Before every commit and push:
 6. record evidence and known limits in the relevant contract or acceptance artifact;
 7. commit one coherent capability and push `main`;
 8. confirm local `main` and `origin/main` point to the same commit.
+
+## 5. Spine reference baseline
+
+Verified against Spine's official public documentation and product site on
+2026-07-31. The comparison baseline includes:
+
+- [visual Canvas and Swarm/Manual hybrid operation](https://docs.getspine.ai/app/what-is-spine);
+- [multi-Agent architecture](https://docs.getspine.ai/app/advanced/agent-architecture),
+  [context management](https://docs.getspine.ai/app/advanced/context-management),
+  [branch/rerun](https://docs.getspine.ai/app/advanced/duplicate-rerun-branch), and
+  [cross-model variations](https://docs.getspine.ai/app/advanced/cross-model-variations);
+- the documented block surface, including Deep Research, Browser Use, File,
+  Folder Synthesis, Web Page, YouTube, Image Generation, Slides, Excel, and App;
+- [scheduled runs](https://docs.getspine.ai/app/advanced/scheduled-runs),
+  [shared workspaces](https://docs.getspine.ai/app/team/shared-workspaces),
+  [MCP](https://docs.getspine.ai/app/advanced/mcp), asynchronous Run/task/DAG APIs,
+  webhooks, and TypeScript/Python SDKs;
+- the product claim of parallel Agent swarms across 300+ models producing
+  reports, PPTX, DOCX, formula-bearing spreadsheets, and interactive dashboards
+  from the [Spine product site](https://www.getspine.ai/).
+
+This evidence confirms that the remaining gap is not one feature but the full
+workflow from native artifact editing through orchestration, branching,
+research, deliverables, collaboration, automation, and production operations.
+Phases 1–8 remain the implementation order because each later capability
+depends on durable revision, graph, and Agent truth established earlier.
+
+## 6. Progress ledger
+
+- Phase 0 is complete: the current product ships an editable infinite Canvas,
+  native UI/Diagram artifacts, Diagram export, draft recovery, Keep, and Discard.
+- Phase 1 batch 1 is complete: direct edits auto-save durably; selected Board
+  elements can enter an observable Agent task, Candidate Preview/Apply, and
+  visible conflict flow without direct Agent write authority.
+- Phase 1 batch 2 is complete: Page/Selection identities are closed server
+  contracts; semantic Candidate payloads are staged by hash; Preview resolves
+  artifact drift; Apply atomically creates one formal Prototype revision, pins
+  the Board element, records lineage, and retains the payload. Selection changes
+  only its declared semantic nodes, while Page edits declare the selected page.
+- Remaining Phase 1 work: replace the deterministic local semantic edit with a
+  capability-gated production provider, add richer artifact diff rendering, and
+  close draft-save artifact/Board atomicity before beginning the workflow graph.

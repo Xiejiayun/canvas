@@ -135,7 +135,7 @@ function validateBlobScopeAt(input: unknown, path: string, expectedClass: BlobCl
     requiredString(value, "revisionId", path);
     optionalString(value, "attemptId", path);
     const outputKind = requiredString(value, "outputKind", path);
-    if (!(["bundle", "source_index", "selection_handle", "diagnostic", "capture", "zip"] as const).includes(outputKind as never)) {
+    if (!(["bundle", "source_index", "selection_handle", "diagnostic", "capture", "zip", "prototype_document"] as const).includes(outputKind as never)) {
       fail("invalid_value", `${path}.outputKind`, "is unsupported");
     }
   }

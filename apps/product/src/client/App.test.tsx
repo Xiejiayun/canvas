@@ -84,7 +84,9 @@ function agentUiFixture(): {
         type: "transformElements",
         targetElementIds: ["element-1"],
       }],
+      proposedArtifactRevisions: [],
       preconditions: [],
+      previewRefs: ["semantic-node-1"],
     }],
     preview: {
       candidateSetId: candidate.id,
@@ -168,6 +170,7 @@ describe("A25 product client", () => {
     expect(markup).toContain("ready · attempt 1");
     expect(markup).toContain("attempt.completed");
     expect(markup).toContain("transformElements · 1 target");
+    expect(markup).toContain("1 semantic target · semantic-node-1");
     expect(markup).toContain(">Preview<");
     expect(markup).toContain(">Apply<");
 

@@ -28,6 +28,9 @@ const TASK_KEYS = new Set([
 
 const SELECTION_KEYS = new Set([
   "selectedElementIds",
+  "selectedArtifactRevisionId",
+  "selectedPageId",
+  "selectedSemanticObjectIds",
   "pinnedContextRevisionId",
   "pinnedDesignSystemRevisionId",
   "allowedOperationTypes",
@@ -232,6 +235,24 @@ function selectionAt(value: RecordValue): SelectionProjection {
   );
   if (pinnedDesignSystemRevisionId !== undefined) {
     projected.pinnedDesignSystemRevisionId = pinnedDesignSystemRevisionId;
+  }
+  const selectedArtifactRevisionId = optionalStringAt(
+    selection,
+    "selectedArtifactRevisionId",
+    path,
+  );
+  if (selectedArtifactRevisionId !== undefined) {
+    projected.selectedArtifactRevisionId = selectedArtifactRevisionId;
+  }
+  const selectedPageId = optionalStringAt(selection, "selectedPageId", path);
+  if (selectedPageId !== undefined) projected.selectedPageId = selectedPageId;
+  if (selection["selectedSemanticObjectIds"] !== undefined) {
+    projected.selectedSemanticObjectIds = stringArrayAt(
+      selection,
+      "selectedSemanticObjectIds",
+      path,
+      false,
+    );
   }
 
   try {

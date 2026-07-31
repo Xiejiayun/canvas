@@ -44,6 +44,19 @@ export interface CandidateApplyCurrentStatePort {
   ): Promise<CandidateApplyCurrentState>;
 }
 
+export interface CandidateArtifactMaterializationInput {
+  candidateSet: CandidateSet;
+  revisions: CandidateRevision[];
+  actorId: ID;
+  createdAt: ISODateTime;
+}
+
+export interface CandidateArtifactMaterializerPort {
+  materializeProposedArtifactRevisions(
+    input: CandidateArtifactMaterializationInput,
+  ): Promise<ID[]>;
+}
+
 export interface BoardApplyPort {
   applyCommand(
     command: BoardCommand,
@@ -99,4 +112,5 @@ export interface ApplyCandidateSetContext extends CandidateApplyAtomicDeps {
   boardApply: BoardApplyPort;
   currentState: CandidateApplyCurrentStatePort;
   idempotencyStore: CandidateApplyIdempotencyStore;
+  artifactMaterializer?: CandidateArtifactMaterializerPort;
 }

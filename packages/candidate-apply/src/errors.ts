@@ -7,6 +7,9 @@ export type CandidateApplyRejectionCode =
   | "invalid_apply_context"
   | "idempotency_key_reused"
   | "idempotency_result_conflict"
+  | "invalid_candidate"
+  | "artifact_materializer_unavailable"
+  | "artifact_materialization_mismatch"
   | "unclassified_board_conflict";
 
 export interface CandidateApplyRejection {

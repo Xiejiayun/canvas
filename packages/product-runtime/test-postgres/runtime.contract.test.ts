@@ -216,12 +216,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       "applied",
     );
 
-    const stalePreview = await candidateHandler({
+    const staleBoardPreview = await candidateHandler({
       method: "GET",
       path: `/api/boards/board-demo/candidate-sets/${secondCandidateSet.id}/preview`,
     });
-    assert.equal(stalePreview.statusCode, 200);
-    assert.equal((objectBody(stalePreview)["preview"] as { verdict: string }).verdict, "stale");
+    assert.equal(staleBoardPreview.statusCode, 200);
+    assert.equal((objectBody(staleBoardPreview)["preview"] as { verdict: string }).verdict, "stale");
     const conflictedApply = await candidateHandler({
       method: "POST",
       path: `/api/boards/board-demo/candidate-sets/${secondCandidateSet.id}/apply`,
@@ -493,7 +493,269 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       body: { document: editedDocument },
     });
     assert.equal(kept.statusCode, 200);
-    assert.equal((objectBody(kept)["draft"] as { status: string }).status, "kept");
+    const keptRevision = objectBody(kept)["draft"] as {
+      revisionId: string;
+      artifactId: string;
+      contentHash: string;
+      status: string;
+      document: typeof editedDocument;
+    };
+    assert.equal(keptRevision.status, "kept");
+
+    const semanticPageId = keptRevision.document.pageOrder[0];
+    assert.ok(semanticPageId);
+    const semanticNode = Object.values(keptRevision.document.pages[semanticPageId]!.nodes)
+      .find((node) => node.type === "text") as (typeof editedHeading & {
+        id: string;
+        x: number;
+        y: number;
+      }) | undefined;
+    assert.ok(semanticNode);
+    const semanticBaseNodes = structuredClone(keptRevision.document.pages[semanticPageId]!.nodes) as Record<
+      string,
+      { id: string; x: number; y: number; type: string; text?: string }
+    >;
+    const semanticBoardHead = await verificationPool.query(
+      "SELECT current_sequence::int FROM board_head WHERE board_id = 'board-demo'",
+    );
+    const semanticBaseBoardSequence = semanticBoardHead.rows[0]?.current_sequence as number;
+    const semanticTask = taskAttemptBody(await handler({
+      method: "POST",
+      path: "/api/boards/board-demo/agent-tasks",
+      body: {
+        capability: "prototype-edit",
+        structuredIntent: {
+          goal: "Move only the selected semantic heading",
+          scope: "selection",
+          artifactRevisionId: keptRevision.revisionId,
+          pageId: semanticPageId,
+          semanticObjectIds: [semanticNode.id],
+        },
+        selectionProjection: {
+          selectedElementIds: [selectedElementId],
+          selectedArtifactRevisionId: keptRevision.revisionId,
+          selectedPageId: semanticPageId,
+          selectedSemanticObjectIds: [semanticNode.id],
+          pinnedContextRevisionId: generatedBody.contextRevisionId,
+          allowedOperationTypes: ["replaceArtifactRevision"],
+        },
+        contextRevisionId: generatedBody.contextRevisionId,
+        baseBoardRevision: semanticBaseBoardSequence,
+        visibility: "private",
+        idempotencyKey: "runtime-semantic-selection-task",
+      },
+    }));
+    await waitForReadyTask(handler, semanticTask.task.task.id);
+    const semanticCandidateSets = await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${semanticTask.task.task.id}/candidate-sets`,
+    });
+    const semanticCandidate = (
+      objectBody(semanticCandidateSets)["candidateSets"] as Array<{ id: string; baseBoardSequence: number }>
+    )[0];
+    assert.ok(semanticCandidate);
+    const semanticPreview = await candidateHandler({
+      method: "GET",
+      path: `/api/boards/board-demo/candidate-sets/${semanticCandidate.id}/preview`,
+    });
+    assert.equal(semanticPreview.statusCode, 200);
+    const semanticPreviewBody = objectBody(semanticPreview) as {
+      preview: { verdict: string };
+      revisions: Array<{
+        proposedOperations: Array<{
+          type: string;
+          elementId: string;
+          artifactId: string;
+          artifactRevisionId: string;
+        }>;
+        proposedArtifactRevisions: Array<{
+          proposedRevisionId: string;
+          artifactId: string;
+          baseArtifactRevisionId: string;
+          recipeKind: string;
+          contentHash: string;
+        }>;
+        previewRefs: string[];
+      }>;
+    };
+    assert.equal(semanticPreviewBody.preview.verdict, "clean");
+    assert.deepEqual(semanticPreviewBody.revisions[0]?.previewRefs, [semanticNode.id]);
+    assert.deepEqual(
+      semanticPreviewBody.revisions[0]?.proposedOperations.map((operation) => operation.type),
+      ["replaceArtifactRevision"],
+    );
+    const semanticProposal = semanticPreviewBody.revisions[0]?.proposedArtifactRevisions[0];
+    assert.ok(semanticProposal);
+    assert.equal(semanticProposal.baseArtifactRevisionId, keptRevision.revisionId);
+    assert.equal(semanticProposal.recipeKind, "prototype_document");
+    const semanticApply = await candidateHandler({
+      method: "POST",
+      path: `/api/boards/board-demo/candidate-sets/${semanticCandidate.id}/apply`,
+      body: {
+        idempotencyKey: "runtime-semantic-selection-apply",
+        expectedBaseBoardSequence: semanticBaseBoardSequence,
+      },
+    });
+    assert.equal(semanticApply.statusCode, 200);
+    const semanticDurable = await verificationPool.query(
+      `SELECT
+         a.current_revision_id,
+         r.status,
+         r.document,
+         b.document->'elements'->$2->>'artifactRevisionId' AS pinned_revision_id,
+         t.created_artifact_revision_ids,
+         d.retention->>'kind' AS retention_kind
+       FROM prototype_artifact a
+       JOIN prototype_artifact_revision r ON r.revision_id = a.current_revision_id
+       JOIN LATERAL (
+         SELECT document FROM board_snapshot WHERE board_id = $1 ORDER BY board_sequence DESC LIMIT 1
+       ) b ON true
+       JOIN LATERAL (
+         SELECT payload->'createdArtifactRevisionIds' AS created_artifact_revision_ids
+         FROM board_transaction WHERE board_id = $1 ORDER BY board_sequence DESC LIMIT 1
+       ) t ON true
+       JOIN content_blob_descriptor d
+         ON d.project_id = a.project_id
+        AND d.content_hash = r.content_hash
+        AND d.blob_class = 'derived'
+       WHERE a.artifact_id = $3`,
+      ["board-demo", selectedElementId, keptRevision.artifactId],
+    );
+    assert.equal(semanticDurable.rows[0]?.current_revision_id, semanticProposal.proposedRevisionId);
+    assert.equal(semanticDurable.rows[0]?.status, "kept");
+    assert.equal(semanticDurable.rows[0]?.pinned_revision_id, semanticProposal.proposedRevisionId);
+    assert.deepEqual(semanticDurable.rows[0]?.created_artifact_revision_ids, [semanticProposal.proposedRevisionId]);
+    assert.equal(semanticDurable.rows[0]?.retention_kind, "referenced");
+    const semanticDocument = semanticDurable.rows[0]?.document as typeof keptRevision.document;
+    const semanticNodes = semanticDocument.pages[semanticPageId]!.nodes as typeof semanticBaseNodes;
+    assert.equal(semanticNodes[semanticNode.id]?.x, semanticNode.x + 24);
+    assert.equal(semanticNodes[semanticNode.id]?.y, semanticNode.y + 16);
+    for (const [nodeId, node] of Object.entries(semanticBaseNodes)) {
+      if (nodeId !== semanticNode.id) assert.deepEqual(semanticNodes[nodeId], node);
+    }
+
+    const pageTask = taskAttemptBody(await handler({
+      method: "POST",
+      path: "/api/boards/board-demo/agent-tasks",
+      body: {
+        capability: "prototype-edit",
+        structuredIntent: { goal: "Refine only the selected page", scope: "page" },
+        selectionProjection: {
+          selectedElementIds: [selectedElementId],
+          selectedArtifactRevisionId: semanticProposal.proposedRevisionId,
+          selectedPageId: semanticPageId,
+          selectedSemanticObjectIds: [],
+          pinnedContextRevisionId: generatedBody.contextRevisionId,
+          allowedOperationTypes: ["replaceArtifactRevision"],
+        },
+        contextRevisionId: generatedBody.contextRevisionId,
+        baseBoardRevision: semanticBaseBoardSequence + 1,
+        visibility: "private",
+        idempotencyKey: "runtime-semantic-page-task",
+      },
+    }));
+    await waitForReadyTask(handler, pageTask.task.task.id);
+    const pageCandidateSets = await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${pageTask.task.task.id}/candidate-sets`,
+    });
+    const pageCandidate = (objectBody(pageCandidateSets)["candidateSets"] as Array<{ id: string }>)[0];
+    assert.ok(pageCandidate);
+    const pagePreview = objectBody(await candidateHandler({
+      method: "GET",
+      path: `/api/boards/board-demo/candidate-sets/${pageCandidate.id}/preview`,
+    })) as { preview: { verdict: string }; revisions: Array<{ previewRefs: string[] }> };
+    assert.equal(pagePreview.preview.verdict, "clean");
+    assert.deepEqual(pagePreview.revisions[0]?.previewRefs, [semanticPageId]);
+
+    const staleTask = taskAttemptBody(await handler({
+      method: "POST",
+      path: "/api/boards/board-demo/agent-tasks",
+      body: {
+        capability: "prototype-edit",
+        structuredIntent: { goal: "Prepare a stale semantic edit", scope: "selection" },
+        selectionProjection: {
+          selectedElementIds: [selectedElementId],
+          selectedArtifactRevisionId: semanticProposal.proposedRevisionId,
+          selectedPageId: semanticPageId,
+          selectedSemanticObjectIds: [semanticNode.id],
+          pinnedContextRevisionId: generatedBody.contextRevisionId,
+          allowedOperationTypes: ["replaceArtifactRevision"],
+        },
+        contextRevisionId: generatedBody.contextRevisionId,
+        baseBoardRevision: semanticBaseBoardSequence + 1,
+        visibility: "private",
+        idempotencyKey: "runtime-stale-semantic-task",
+      },
+    }));
+    await waitForReadyTask(handler, staleTask.task.task.id);
+    const staleCandidateSets = await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${staleTask.task.task.id}/candidate-sets`,
+    });
+    const staleCandidate = (objectBody(staleCandidateSets)["candidateSets"] as Array<{ id: string }>)[0];
+    assert.ok(staleCandidate);
+    const stalePreparedPreview = objectBody(await candidateHandler({
+      method: "GET",
+      path: `/api/boards/board-demo/candidate-sets/${staleCandidate.id}/preview`,
+    })) as { revisions: Array<{ proposedArtifactRevisions: Array<{ proposedRevisionId: string }> }> };
+    const staleProposedRevisionId = stalePreparedPreview.revisions[0]!.proposedArtifactRevisions[0]!.proposedRevisionId;
+    const driftRevisionId = "artifact-drift-revision";
+    const driftDocument = structuredClone(semanticDocument);
+    const driftDocumentRecord = driftDocument as typeof driftDocument & { name: string };
+    driftDocumentRecord.name = `${driftDocumentRecord.name} drift`;
+    await verificationPool.query("BEGIN");
+    try {
+      await verificationPool.query(
+        `INSERT INTO prototype_artifact_revision
+           (revision_id, artifact_id, project_id, revision_number, parent_revision_id, status, document, content_hash, created_by, created_at)
+         VALUES ($1, $2, 'project-demo', 4, $3, 'draft', $4::jsonb, 'artifact-drift-hash', 'human-demo', NOW())`,
+        [driftRevisionId, keptRevision.artifactId, semanticProposal.proposedRevisionId, JSON.stringify(driftDocument)],
+      );
+      await verificationPool.query(
+        "UPDATE prototype_artifact SET current_revision_id = $2 WHERE artifact_id = $1",
+        [keptRevision.artifactId, driftRevisionId],
+      );
+      await verificationPool.query("COMMIT");
+    } catch (error) {
+      await verificationPool.query("ROLLBACK");
+      throw error;
+    }
+    const staleArtifactPreview = await candidateHandler({
+      method: "GET",
+      path: `/api/boards/board-demo/candidate-sets/${staleCandidate.id}/preview`,
+    });
+    assert.equal(staleArtifactPreview.statusCode, 200);
+    assert.equal((objectBody(staleArtifactPreview)["preview"] as { verdict: string }).verdict, "stale");
+    const staleApply = await candidateHandler({
+      method: "POST",
+      path: `/api/boards/board-demo/candidate-sets/${staleCandidate.id}/apply`,
+      body: {
+        idempotencyKey: "runtime-stale-semantic-apply",
+        expectedBaseBoardSequence: semanticBaseBoardSequence + 1,
+      },
+    });
+    assert.equal(staleApply.statusCode, 409);
+    const absentMaterialization = await verificationPool.query(
+      "SELECT COUNT(*)::int AS count FROM prototype_artifact_revision WHERE revision_id = $1",
+      [staleProposedRevisionId],
+    );
+    assert.equal(absentMaterialization.rows[0]?.count, 0);
+    await verificationPool.query("BEGIN");
+    try {
+      await verificationPool.query(
+        "UPDATE prototype_artifact SET current_revision_id = $2 WHERE artifact_id = $1",
+        [keptRevision.artifactId, semanticProposal.proposedRevisionId],
+      );
+      await verificationPool.query(
+        "DELETE FROM prototype_artifact_revision WHERE revision_id = $1",
+        [driftRevisionId],
+      );
+      await verificationPool.query("COMMIT");
+    } catch (error) {
+      await verificationPool.query("ROLLBACK");
+      throw error;
+    }
 
     const prototypeState = await verificationPool.query(
       `SELECT
@@ -505,8 +767,8 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.deepEqual(prototypeState.rows[0], {
       migration_v7: 1,
       artifacts: 1,
-      kept_revisions: 1,
-      board_sequence: 5,
+      kept_revisions: 2,
+      board_sequence: 6,
     });
 
     shutdownStarted = Date.now();
@@ -553,10 +815,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       parentRevisionId?: string;
       status: string;
     }>;
-    assert.deepEqual(versions.map((version) => version.revisionNumber), [1, 2]);
+    assert.deepEqual(versions.map((version) => version.revisionNumber), [1, 2, 3]);
     assert.equal(versions[0]?.status, "draft");
     assert.equal(versions[1]?.status, "kept");
+    assert.equal(versions[2]?.status, "kept");
     assert.ok(versions[1]?.parentRevisionId);
+    assert.equal(versions[2]?.parentRevisionId, keptRevision.revisionId);
 
     const diagramGeneration = await workspaceHandler({
       method: "POST",

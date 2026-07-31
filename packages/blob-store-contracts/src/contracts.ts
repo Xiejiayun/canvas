@@ -20,7 +20,7 @@ export interface DerivedBlobScope {
   class: "derived";
   revisionId: ID;
   attemptId?: ID;
-  outputKind: "bundle" | "source_index" | "selection_handle" | "diagnostic" | "capture" | "zip";
+  outputKind: "bundle" | "source_index" | "selection_handle" | "diagnostic" | "capture" | "zip" | "prototype_document";
 }
 
 export interface EvidenceBlobScope {

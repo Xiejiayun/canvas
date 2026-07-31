@@ -101,10 +101,12 @@ function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetry
       const action = operator.candidateActions[candidate.id];
       const preview = action?.preview;
       const operations = preview?.revisions.flatMap((revision) => revision.proposedOperations) ?? [];
+      const semanticTargets = [...new Set(preview?.revisions.flatMap((revision) => revision.previewRefs) ?? [])];
       const candidateStatus = action?.conflict === undefined ? preview?.preview.verdict ?? candidate.state : "conflict";
       return <article className="candidate-card" key={candidate.id}>
         <div><strong>Candidate</strong><span className={candidateStatus}>{candidateStatus}</span></div>
         <small>{operations.length === 0 ? "Preview to inspect the declared write set" : operations.map((operation) => `${operation.type} · ${operation.targetElementIds.length} target`).join(", ")}</small>
+        {semanticTargets.length === 0 ? null : <small title={semanticTargets.join(", ")}>{semanticTargets.length} semantic target{semanticTargets.length === 1 ? "" : "s"} · {semanticTargets.join(", ")}</small>}
         {preview?.preview.drifts.length ? <p className="candidate-warning">{preview.preview.drifts.length} conflict signal{preview.preview.drifts.length === 1 ? "" : "s"}</p> : null}
         {action?.conflict === undefined ? null : <p className="candidate-warning">Apply blocked by {action.conflict.conflicts.length} conflict{action.conflict.conflicts.length === 1 ? "" : "s"}.</p>}
         {action?.error === undefined ? null : <p className="candidate-warning">{action.error.message}</p>}

@@ -29,6 +29,9 @@ function rejectionCode(fn: () => void): AgentRejectionCode {
 function selection(): unknown {
   return {
     selectedElementIds: ["el-1", "el-2"],
+    selectedArtifactRevisionId: "artifact-revision-1",
+    selectedPageId: "page-1",
+    selectedSemanticObjectIds: ["node-1", "node-2"],
     pinnedContextRevisionId: "ctx-1",
     pinnedDesignSystemRevisionId: "ds-1",
     allowedOperationTypes: ["createElement", "updateElementFields"],
@@ -140,6 +143,9 @@ test("valid contracts pass", () => {
 test("optional fields may be omitted", () => {
   const sel = selection() as Record<string, unknown>;
   delete sel["pinnedDesignSystemRevisionId"];
+  delete sel["selectedArtifactRevisionId"];
+  delete sel["selectedPageId"];
+  delete sel["selectedSemanticObjectIds"];
   validateSelectionProjection(sel);
 
   // human-origin provenance may omit the four lineage fields

@@ -335,9 +335,15 @@ describe("Agent lifecycle API and reducer", () => {
           { elementId: "element-2", transform: { x: 64, y: 48 } },
         ],
       }],
-      proposedArtifactRevisions: [],
+      proposedArtifactRevisions: [{
+        proposedRevisionId: "artifact-revision-2",
+        artifactId: "artifact-1",
+        baseArtifactRevisionId: "artifact-revision-1",
+        recipeKind: "prototype_document",
+        contentHash: "sha256:abc",
+      }],
       preconditions: [],
-      previewRefs: [],
+      previewRefs: ["semantic-node-1"],
       validation: { status: "valid", findings: [] },
       provenance: { providerId: "provider-1" },
     };
@@ -370,6 +376,11 @@ describe("Agent lifecycle API and reducer", () => {
       type: "transformElements",
       targetElementIds: ["element-1", "element-2"],
     });
+    expect(preview.revisions[0]?.proposedArtifactRevisions[0]).toMatchObject({
+      proposedRevisionId: "artifact-revision-2",
+      recipeKind: "prototype_document",
+    });
+    expect(preview.revisions[0]?.previewRefs).toEqual(["semantic-node-1"]);
     expect(state.candidateActions["set-1"]?.preview?.preview.drifts[0]?.kind).toBe("base_sequence_drift");
   });
 

@@ -150,7 +150,9 @@ test("accepted command atomically writes snapshot, transaction, idempotency and 
   const service = new BoardService(port);
   await service.bootstrapBoard({ initialSnapshot: snapshot() });
 
-  const result = await service.applyCommand(command(), context());
+  const applyContext = context();
+  applyContext.createdArtifactRevisionIds = ["artifact-revision-1"];
+  const result = await service.applyCommand(command(), applyContext);
 
   assert.equal(result.status, "accepted");
   if (result.status !== "accepted") return;
@@ -158,6 +160,7 @@ test("accepted command atomically writes snapshot, transaction, idempotency and 
   assert.equal(result.transaction.beforeBoardRevision, 0);
   assert.equal(result.transaction.afterBoardRevision, 1);
   assert.equal(result.transaction.boardSequence, 1);
+  assert.deepEqual(result.transaction.createdArtifactRevisionIds, ["artifact-revision-1"]);
   assert.equal((await port.getLatestBoardSnapshot("board-1"))?.boardSequence, 1);
   assert.equal((await port.listBoardTransactions("board-1")).length, 1);
   assert.equal((await port.listPendingOutboxEvents()).length, 1);

@@ -186,12 +186,20 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     const boardId = state.boardId;
     const boardRevision = state.boardRevision;
     const contextRevisionId = state.contextRevisionId;
-    if (boardId === undefined || boardRevision === undefined || contextRevisionId === undefined || selected.boardElementId === undefined) return false;
+    const semanticScope = state.promptScope === "page" || state.promptScope === "selection";
+    if (
+      boardId === undefined
+      || boardRevision === undefined
+      || contextRevisionId === undefined
+      || selected.boardElementId === undefined
+      || (state.promptScope === "page" && state.selection.pageId === undefined)
+      || (state.promptScope === "selection" && state.selection.nodeIds.length === 0)
+    ) return false;
     dispatch({ type: "conversationAdded", entry: { id: nextClientId("conversation"), role: "user", text: prompt, createdAt: new Date().toISOString() } });
     dispatchOperator({ type: "context", boardId });
     dispatchOperator({ type: "busy", action: "create" });
     void lifecycleApi.createTask(boardId, {
-      capability: "layout",
+      capability: semanticScope ? "prototype-edit" : "layout",
       structuredIntent: {
         goal: prompt,
         scope: state.promptScope,
@@ -201,8 +209,13 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       },
       selectionProjection: {
         selectedElementIds: [selected.boardElementId],
+        ...(semanticScope ? {
+          selectedArtifactRevisionId: selected.artifactRevisionId,
+          ...(state.selection.pageId === undefined ? {} : { selectedPageId: state.selection.pageId }),
+          selectedSemanticObjectIds: state.selection.nodeIds,
+        } : {}),
         pinnedContextRevisionId: contextRevisionId,
-        allowedOperationTypes: ["transformElements"],
+        allowedOperationTypes: [semanticScope ? "replaceArtifactRevision" : "transformElements"],
       },
       contextRevisionId,
       baseBoardRevision: boardRevision,
@@ -219,7 +232,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     const selected = currentPrototype(state);
     if (
       selected !== undefined
-      && state.promptScope === "prototype"
+      && (state.promptScope === "prototype" || state.promptScope === "page" || state.promptScope === "selection")
       && submitAgentTask(prompt, selected)
     ) return;
     const selectedSize = selected === undefined ? { width: 520, height: 360 } : prototypeSize(selected);

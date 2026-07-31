@@ -21,6 +21,7 @@ import {
   listOutboxEventsAfter,
   migratePostgresPersistence,
   PostgresAgentLifecycleFacade,
+  PostgresA26BlobStore,
   PostgresCandidateApplyFacade,
   PostgresCandidatePreviewFacade,
   PostgresPersistenceAdapter,
@@ -29,6 +30,7 @@ import {
   type SqlClient,
 } from "@societas/persistence-postgres";
 import { Pool } from "pg";
+import type { PrototypeArtifactDocument } from "@societas/prototype-artifacts";
 
 import type { ProductRuntimeConfig } from "./config.js";
 import {
@@ -80,6 +82,57 @@ function canonical(value: unknown): string {
 
 function hash(value: unknown): string {
   return createHash("sha256").update(canonical(value)).digest("hex");
+}
+
+function canonicalDocumentBytes(document: PrototypeArtifactDocument): Uint8Array {
+  return new TextEncoder().encode(canonical(document));
+}
+
+function blobHash(bytes: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+function semanticDocumentEdit(
+  document: PrototypeArtifactDocument,
+  scope: "page" | "selection",
+  pageId: string | undefined,
+  semanticObjectIds: readonly string[],
+  updatedAt: ISODateTime,
+): { document: PrototypeArtifactDocument; previewRefs: string[] } {
+  const next = structuredClone(document);
+  if (next.kind === "blank") throw new Error("blank Prototypes do not expose semantic objects");
+  if (scope === "page") {
+    if (next.kind !== "ui" || pageId === undefined || next.pages[pageId] === undefined) {
+      throw new Error("page-scoped task does not identify a UI page in the selected Prototype revision");
+    }
+    next.pages[pageId]!.name = `${next.pages[pageId]!.name} · Revised`;
+    next.updatedAt = updatedAt;
+    return { document: next, previewRefs: [pageId] };
+  }
+  if (semanticObjectIds.length === 0) {
+    throw new Error("selection-scoped task must declare semantic object ids");
+  }
+  if (next.kind === "ui") {
+    if (pageId === undefined || next.pages[pageId] === undefined) {
+      throw new Error("selection-scoped UI task does not identify its page");
+    }
+    const page = next.pages[pageId]!;
+    for (const objectId of semanticObjectIds) {
+      const node = page.nodes[objectId];
+      if (node === undefined) throw new Error(`selected semantic object ${objectId} is missing from page ${pageId}`);
+      node.x += 24;
+      node.y += 16;
+    }
+  } else {
+    for (const objectId of semanticObjectIds) {
+      const node = next.nodes[objectId];
+      if (node === undefined) throw new Error(`selected semantic object ${objectId} is missing from the Diagram`);
+      node.x += 24;
+      node.y += 16;
+    }
+  }
+  next.updatedAt = updatedAt;
+  return { document: next, previewRefs: [...semanticObjectIds] };
 }
 
 export async function ensureDevBoardBaseline(
@@ -154,9 +207,17 @@ class RealWorkerClock implements WorkerClock {
 
 class DeterministicLifecycleProvider implements AgentProviderPort {
   readonly #persistence: PostgresPersistenceAdapter;
+  readonly #artifactStore: PostgresPrototypeArtifactStore;
+  readonly #blobStore: PostgresA26BlobStore;
 
-  constructor(persistence: PostgresPersistenceAdapter) {
+  constructor(
+    persistence: PostgresPersistenceAdapter,
+    artifactStore: PostgresPrototypeArtifactStore,
+    blobStore: PostgresA26BlobStore,
+  ) {
     this.#persistence = persistence;
+    this.#artifactStore = artifactStore;
+    this.#blobStore = blobStore;
   }
 
   async generate(context: Parameters<AgentProviderPort["generate"]>[0]) {
@@ -175,10 +236,17 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
       return element;
     });
     const selected = selectedElements.length > 0;
-    if (selected && !task.selectionProjection.allowedOperationTypes.includes("transformElements")) {
+    const requestedScope = task.structuredIntent["scope"];
+    const semanticScope = requestedScope === "page" || requestedScope === "selection"
+      ? requestedScope
+      : undefined;
+    if (selected && semanticScope === undefined && !task.selectionProjection.allowedOperationTypes.includes("transformElements")) {
       throw new Error("selection-aware task does not allow transformElements");
     }
-    const proposedOperations: CandidateRevision["proposedOperations"] = selected
+    if (semanticScope !== undefined && !task.selectionProjection.allowedOperationTypes.includes("replaceArtifactRevision")) {
+      throw new Error("semantic Prototype task does not allow replaceArtifactRevision");
+    }
+    let proposedOperations: CandidateRevision["proposedOperations"] = selected
       ? [{
           operationId,
           schemaVersion: 1,
@@ -208,12 +276,93 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
             height: 140,
           },
         }];
+    let proposedArtifactRevisions: CandidateRevision["proposedArtifactRevisions"] = [];
+    let artifactPreconditions: CandidateRevision["preconditions"] = [];
+    let previewRefs: string[] = [];
+    if (semanticScope !== undefined) {
+      if (selectedElements.length !== 1) {
+        throw new Error("semantic Prototype tasks require exactly one selected Board element");
+      }
+      const element = selectedElements[0]!;
+      if (element.type !== "ui" && element.type !== "diagram") {
+        throw new Error("semantic Prototype task must target a UI or Diagram element");
+      }
+      const baseArtifactRevisionId = task.selectionProjection.selectedArtifactRevisionId;
+      if (
+        baseArtifactRevisionId === undefined
+        || baseArtifactRevisionId !== element.artifactRevisionId
+      ) {
+        throw new Error("semantic Prototype task artifact revision does not match the selected Board element");
+      }
+      const baseRevision = await this.#artifactStore.getRevision(baseArtifactRevisionId);
+      if (
+        baseRevision === undefined
+        || baseRevision.artifactId !== element.artifactId
+        || baseRevision.projectId !== task.projectId
+      ) {
+        throw new Error("semantic Prototype task could not resolve its selected artifact revision");
+      }
+      const generatedAt = (attempt.startedAt ?? task.createdAt) as ISODateTime;
+      const semanticEdit = semanticDocumentEdit(
+        baseRevision.document,
+        semanticScope,
+        task.selectionProjection.selectedPageId,
+        task.selectionProjection.selectedSemanticObjectIds ?? [],
+        generatedAt,
+      );
+      const proposedRevisionId = `prototype-revision:${task.id}:${attempt.attemptNumber}:1`;
+      const bytes = canonicalDocumentBytes(semanticEdit.document);
+      const contentHash = blobHash(bytes);
+      await this.#blobStore.put({
+        access: {
+          actorId: task.actorId,
+          projectId: task.projectId,
+          capabilities: ["write"],
+        },
+        expectedHash: contentHash,
+        class: "derived",
+        scope: {
+          class: "derived",
+          revisionId: proposedRevisionId,
+          attemptId: attempt.id,
+          outputKind: "prototype_document",
+        },
+        mediaType: "application/json",
+        retention: {
+          kind: "preview_cache",
+          expiresAt: new Date(Date.parse(generatedAt) + 7 * 24 * 60 * 60 * 1_000).toISOString(),
+        },
+        bytes,
+      });
+      proposedOperations = [{
+        operationId,
+        schemaVersion: 1,
+        type: "replaceArtifactRevision",
+        elementId: element.id,
+        artifactId: element.artifactId,
+        artifactRevisionId: proposedRevisionId,
+      }];
+      proposedArtifactRevisions = [{
+        proposedRevisionId,
+        artifactId: element.artifactId,
+        baseArtifactRevisionId,
+        recipeKind: "prototype_document",
+        contentHash,
+      }];
+      artifactPreconditions = [{
+        entityType: "artifact",
+        entityId: element.artifactId,
+        expectedRevisionId: baseArtifactRevisionId,
+        expectedContentHash: baseRevision.contentHash,
+      }];
+      previewRefs = semanticEdit.previewRefs;
+    }
     const revision: CandidateRevision = {
       id: revisionId,
       candidateSetId,
       revisionNumber: 1,
       proposedOperations,
-      proposedArtifactRevisions: [],
+      proposedArtifactRevisions,
       preconditions: [{
         entityType: "board",
         entityId: task.boardId,
@@ -222,9 +371,9 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
         entityType: "element" as const,
         entityId: element.id,
         expectedRevision: element.elementRevision,
-      }))],
-      previewRefs: [],
-      validation: { status: "valid", messages: [selected ? "selection-aware deterministic proposal" : "deterministic local Demo provider"] },
+      })), ...artifactPreconditions],
+      previewRefs,
+      validation: { status: "valid", messages: [semanticScope === undefined ? (selected ? "selection-aware deterministic Board proposal" : "deterministic local Demo provider") : `semantic ${semanticScope} Prototype proposal`] },
       provenance: {
         source: "agent-apply",
         taskId: task.id,
@@ -240,7 +389,7 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
       baseBoardSequence: task.baseBoardRevision,
       visibility: task.visibility,
       completeness: "complete",
-      previewModeHint: "overlay",
+      previewModeHint: semanticScope === undefined ? "overlay" : "preview-branch",
       state: "ready",
       revisionIds: [revisionId],
     };
@@ -548,7 +697,8 @@ export function createPostgresRuntimeComposition(
       await pump.recover(await listOutboxEventsAfter(resource.sql));
       const initialDrain = await pump.drain();
       if (initialDrain.status === "failed") throw initialDrain.error;
-      const provider = new DeterministicLifecycleProvider(adapter);
+      const blobStore = new PostgresA26BlobStore(resource.sql);
+      const provider = new DeterministicLifecycleProvider(adapter, artifactStore, blobStore);
       const generationProvider = config.providerMode === "aerial"
         ? new AerialPrototypeGenerationProvider({
             baseUrl: config.aerialBaseUrl,

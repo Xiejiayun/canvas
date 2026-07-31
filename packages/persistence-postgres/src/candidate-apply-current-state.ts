@@ -8,6 +8,7 @@ import type { BoardDocument, Precondition } from "@societas/board-schema";
 import type { CurrentPreconditionState } from "@societas/candidate-conflict";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
+import { loadCandidateArtifactStates } from "./candidate-artifact-state.js";
 import { int8ToSafeNumber, PostgresCodecError } from "./codec.js";
 import type { SqlExecutor } from "./sql-client.js";
 
@@ -87,14 +88,22 @@ export class PostgresCandidateApplyCurrentState
 
     const document = clone(snapshot.document);
     const preconditions = immutablePreconditions(input.revisions);
-    const currentPreconditionStates =
-      await this.#immutableStateResolver.resolveCurrentStates({
-        boardId: input.boardId,
-        document: clone(document),
-        candidateSet: clone(input.candidateSet),
-        revisions: clone(input.revisions),
-        preconditions: clone(preconditions),
-      });
+    const artifactStates = await loadCandidateArtifactStates(
+      this.#tx,
+      preconditions,
+      true,
+    );
+    const unresolvedPreconditions = preconditions.filter(
+      (precondition) => precondition.entityType !== "artifact",
+    );
+    const resolvedStates = await this.#immutableStateResolver.resolveCurrentStates({
+      boardId: input.boardId,
+      document: clone(document),
+      candidateSet: clone(input.candidateSet),
+      revisions: clone(input.revisions),
+      preconditions: clone(unresolvedPreconditions),
+    });
+    const currentPreconditionStates = [...artifactStates, ...resolvedStates];
     const internalDocument = clone(document);
     return {
       currentBoardSequence,

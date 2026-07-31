@@ -19,7 +19,11 @@ export type AttemptStatus =
 
 export interface SelectionProjection {
   selectedElementIds: string[];
+  selectedArtifactRevisionId?: string;
+  selectedPageId?: string;
+  selectedSemanticObjectIds?: string[];
   pinnedContextRevisionId: string;
+  pinnedDesignSystemRevisionId?: string;
   allowedOperationTypes: string[];
 }
 
@@ -131,7 +135,15 @@ export interface CandidateRevisionView {
   revisionNumber: number;
   parentRevisionId?: string;
   proposedOperations: CandidateOperationSummary[];
+  proposedArtifactRevisions: Array<{
+    proposedRevisionId: string;
+    artifactId: string;
+    baseArtifactRevisionId?: string;
+    recipeKind: string;
+    contentHash: string;
+  }>;
   preconditions: CandidatePrecondition[];
+  previewRefs: string[];
 }
 
 export interface CandidateDrift {
@@ -284,10 +296,22 @@ function jsonValue(value: unknown, path: string): void {
 
 function selection(value: unknown): SelectionProjection {
   const parsed = record(value, "selectionProjection");
-  exact(parsed, ["selectedElementIds", "pinnedContextRevisionId", "allowedOperationTypes"], "selectionProjection");
+  exact(parsed, [
+    "selectedElementIds", "selectedArtifactRevisionId", "selectedPageId", "selectedSemanticObjectIds",
+    "pinnedContextRevisionId", "pinnedDesignSystemRevisionId", "allowedOperationTypes",
+  ], "selectionProjection");
+  const selectedArtifactRevisionId = optionalString(parsed["selectedArtifactRevisionId"], "selectionProjection.selectedArtifactRevisionId");
+  const selectedPageId = optionalString(parsed["selectedPageId"], "selectionProjection.selectedPageId");
+  const pinnedDesignSystemRevisionId = optionalString(parsed["pinnedDesignSystemRevisionId"], "selectionProjection.pinnedDesignSystemRevisionId");
   return {
     selectedElementIds: stringArray(parsed["selectedElementIds"], "selectionProjection.selectedElementIds"),
+    ...(selectedArtifactRevisionId === undefined ? {} : { selectedArtifactRevisionId }),
+    ...(selectedPageId === undefined ? {} : { selectedPageId }),
+    ...(parsed["selectedSemanticObjectIds"] === undefined ? {} : {
+      selectedSemanticObjectIds: stringArray(parsed["selectedSemanticObjectIds"], "selectionProjection.selectedSemanticObjectIds"),
+    }),
     pinnedContextRevisionId: string(parsed["pinnedContextRevisionId"], "selectionProjection.pinnedContextRevisionId"),
+    ...(pinnedDesignSystemRevisionId === undefined ? {} : { pinnedDesignSystemRevisionId }),
     allowedOperationTypes: stringArray(parsed["allowedOperationTypes"], "selectionProjection.allowedOperationTypes"),
   };
 }
@@ -511,8 +535,20 @@ function candidateRevision(value: unknown, path: string): CandidateRevisionView 
   if (!Array.isArray(parsed["proposedOperations"])) throw new Error(`${path}.proposedOperations must be an array`);
   if (!Array.isArray(parsed["preconditions"])) throw new Error(`${path}.preconditions must be an array`);
   if (!Array.isArray(parsed["proposedArtifactRevisions"])) throw new Error(`${path}.proposedArtifactRevisions must be an array`);
-  parsed["proposedArtifactRevisions"].forEach((item, index) => jsonObject(item, `${path}.proposedArtifactRevisions[${index}]`));
-  stringArray(parsed["previewRefs"], `${path}.previewRefs`);
+  const proposedArtifactRevisions = parsed["proposedArtifactRevisions"].map((item, index) => {
+    const artifactPath = `${path}.proposedArtifactRevisions[${index}]`;
+    const artifact = record(item, artifactPath);
+    exact(artifact, ["proposedRevisionId", "artifactId", "baseArtifactRevisionId", "recipeKind", "contentHash"], artifactPath);
+    const baseArtifactRevisionId = optionalString(artifact["baseArtifactRevisionId"], `${artifactPath}.baseArtifactRevisionId`);
+    return {
+      proposedRevisionId: string(artifact["proposedRevisionId"], `${artifactPath}.proposedRevisionId`),
+      artifactId: string(artifact["artifactId"], `${artifactPath}.artifactId`),
+      ...(baseArtifactRevisionId === undefined ? {} : { baseArtifactRevisionId }),
+      recipeKind: string(artifact["recipeKind"], `${artifactPath}.recipeKind`),
+      contentHash: string(artifact["contentHash"], `${artifactPath}.contentHash`),
+    };
+  });
+  const previewRefs = stringArray(parsed["previewRefs"], `${path}.previewRefs`);
   jsonObject(parsed["validation"], `${path}.validation`);
   jsonObject(parsed["provenance"], `${path}.provenance`);
   const parentRevisionId = optionalString(parsed["parentRevisionId"], `${path}.parentRevisionId`);
@@ -522,7 +558,9 @@ function candidateRevision(value: unknown, path: string): CandidateRevisionView 
     revisionNumber: safeInteger(parsed["revisionNumber"], `${path}.revisionNumber`, 1),
     ...(parentRevisionId === undefined ? {} : { parentRevisionId }),
     proposedOperations: parsed["proposedOperations"].map((item, index) => candidateOperation(item, `${path}.proposedOperations[${index}]`)),
+    proposedArtifactRevisions,
     preconditions: parsed["preconditions"].map((item, index) => candidatePrecondition(item, `${path}.preconditions[${index}]`)),
+    previewRefs,
   };
 }
 

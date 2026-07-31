@@ -37,11 +37,14 @@ export interface ValidationResult {
   messages: string[];
 }
 
-// Capability-scoped selection projection (DESIGN.md §9.2). MVP-0 carries only the
-// pinned revisions and the allowlisted operation set the capability may propose;
-// the full Y.Doc is never included.
+// Capability-scoped selection projection (DESIGN.md §9.2). It carries only the
+// selected Board and semantic identities, pinned revisions, and the allowlisted
+// operation set the capability may propose; the full document is never included.
 export interface SelectionProjection {
   selectedElementIds: ID[];
+  selectedArtifactRevisionId?: ID;
+  selectedPageId?: ID;
+  selectedSemanticObjectIds?: ID[];
   pinnedContextRevisionId: ID;
   pinnedDesignSystemRevisionId?: ID;
   allowedOperationTypes: string[];
@@ -49,7 +52,7 @@ export interface SelectionProjection {
 
 // An artifact revision an Agent proposes but has not materialized. It references
 // (does not embed) the base artifact and revision it derives from; formal revisions
-// are only created on apply. Blob payloads are out of MVP-0 scope.
+// are only created on apply from a capability-scoped staged payload.
 export interface ProposedArtifactRevision {
   proposedRevisionId: ID;
   artifactId: ID;

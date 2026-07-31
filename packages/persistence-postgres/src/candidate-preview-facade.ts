@@ -6,6 +6,7 @@ import {
 } from "@societas/candidate-rebase-preview";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
+import { loadCandidateArtifactStates } from "./candidate-artifact-state.js";
 import * as candidateOps from "./candidate-operations.js";
 import { int8ToSafeNumber, PostgresCodecError } from "./codec.js";
 import type { SqlClient } from "./sql-client.js";
@@ -115,12 +116,19 @@ export class PostgresCandidatePreviewFacade {
           "boardHead.currentSequence",
         );
       }
-      const board = buildBoardReadModel([], { baseDocument: currentSnapshot.document });
+      const preconditions = revisions.flatMap((revision) =>
+        structuredClone(revision.preconditions),
+      );
+      const entityStates = await loadCandidateArtifactStates(tx, preconditions, false);
+      const board = buildBoardReadModel([], {
+        baseDocument: currentSnapshot.document,
+        entityStates,
+      });
       const preview = buildRebasePreview(
         {
           candidateSetId: candidateSet.id,
           baseBoardSequence: candidateSet.baseBoardSequence,
-          preconditions: revisions.flatMap((revision) => structuredClone(revision.preconditions)),
+          preconditions,
         },
         board,
       );

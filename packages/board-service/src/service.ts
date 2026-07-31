@@ -56,6 +56,7 @@ export interface ApplyCommandContext {
   causationId?: ID;
   source?: TransactionSource;
   currentPreconditionStates?: readonly TrustedPreconditionState[];
+  createdArtifactRevisionIds?: readonly ID[];
 }
 
 export type BoardCommandConflict = Rejection | BoardServiceRejection;
@@ -227,7 +228,7 @@ export class BoardService {
       operations: clone(command.operations),
       beforeBoardRevision: current.boardSequence,
       afterBoardRevision: nextDocument.boardRevision,
-      createdArtifactRevisionIds: [],
+      createdArtifactRevisionIds: [...(context.createdArtifactRevisionIds ?? [])],
       acceptedAt: context.acceptedAt,
       boardSequence: nextDocument.boardRevision,
     };

@@ -14,6 +14,7 @@ import {
 import { BoardService } from "@societas/board-service";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
+import { PostgresCandidateArtifactMaterializer } from "./candidate-artifact-materializer.js";
 import { PostgresCandidateStore } from "./candidate-adapter.js";
 import {
   candidateApplyToRow,
@@ -102,6 +103,7 @@ export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
         tx,
         deps.boardContext.acceptedAt,
       );
+      const artifactMaterializer = new PostgresCandidateArtifactMaterializer(bound);
 
       const reservation = await reserveCandidateForApply(
         tx,
@@ -124,6 +126,7 @@ export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
         boardApply,
         currentState,
         idempotencyStore,
+        artifactMaterializer,
         boardId: deps.boardId,
         commandId: deps.commandId,
         clientTimestamp: deps.clientTimestamp,

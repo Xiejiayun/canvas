@@ -91,6 +91,18 @@ function proposedOperations(revisions: CandidateRevision[]) {
   );
 }
 
+function proposedArtifactRevisionIds(revisions: CandidateRevision[]): string[] {
+  const ids = revisions.flatMap((revision) =>
+    revision.proposedArtifactRevisions.map((artifact) => artifact.proposedRevisionId),
+  );
+  if (new Set(ids).size !== ids.length) {
+    reject("invalid_candidate", "proposed artifact revision ids must be unique", {
+      proposedArtifactRevisionIds: ids,
+    });
+  }
+  return ids;
+}
+
 async function classifyCurrentState(
   candidateSet: CandidateSet,
   revisions: CandidateRevision[],
@@ -194,12 +206,20 @@ export async function applyCandidateSet(
     return saveResult(input, context, conflictResult(preflight.report));
   }
 
+  const artifactRevisionIds = proposedArtifactRevisionIds(revisions);
+  if (artifactRevisionIds.length > 0 && context.artifactMaterializer === undefined) {
+    reject("artifact_materializer_unavailable", "candidate proposes artifact revisions but no materializer is configured", {
+      candidateSetId: candidateSet.id,
+    });
+  }
+
   const boardResult = await context.boardApply.applyCommand(
     commandFor(input, context, revisions),
     {
       ...context.boardContext,
       source: "agent-apply",
       currentPreconditionStates: preflight.currentPreconditionStates,
+      createdArtifactRevisionIds: artifactRevisionIds,
     },
   );
   if (boardResult.status === "conflict") {
@@ -210,6 +230,24 @@ export async function applyCandidateSet(
     reject("unclassified_board_conflict", "board apply returned a conflict without a classifier report", {
       rejection: boardResult.rejection,
     });
+  }
+
+  if (context.artifactMaterializer !== undefined && artifactRevisionIds.length > 0) {
+    const materializedIds = await context.artifactMaterializer.materializeProposedArtifactRevisions({
+      candidateSet: clone(candidateSet),
+      revisions: clone(revisions),
+      actorId: input.actorId,
+      createdAt: context.boardContext.acceptedAt,
+    });
+    if (
+      materializedIds.length !== artifactRevisionIds.length
+      || materializedIds.some((id, index) => id !== artifactRevisionIds[index])
+    ) {
+      reject("artifact_materialization_mismatch", "artifact materializer returned unexpected revision ids", {
+        expected: artifactRevisionIds,
+        actual: materializedIds,
+      });
+    }
   }
 
   await context.candidateStore.transitionCandidateSet({

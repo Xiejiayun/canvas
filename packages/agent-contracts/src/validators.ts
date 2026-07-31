@@ -244,6 +244,9 @@ function requirePlainObject(obj: Rec, field: string, what: string): void {
 
 const SELECTION_KEYS = [
   "selectedElementIds",
+  "selectedArtifactRevisionId",
+  "selectedPageId",
+  "selectedSemanticObjectIds",
   "pinnedContextRevisionId",
   "pinnedDesignSystemRevisionId",
   "allowedOperationTypes",
@@ -256,6 +259,16 @@ export function validateSelectionProjection(
   assertNoExtraKeys(obj, SELECTION_KEYS, "SelectionProjection");
   requireStringArray(obj, "selectedElementIds", "SelectionProjection");
   assertUniqueStrings(obj["selectedElementIds"] as string[], "selectedElementIds", "SelectionProjection");
+  optionalString(obj, "selectedArtifactRevisionId", "SelectionProjection");
+  optionalString(obj, "selectedPageId", "SelectionProjection");
+  if (obj["selectedSemanticObjectIds"] !== undefined) {
+    requireStringArray(obj, "selectedSemanticObjectIds", "SelectionProjection");
+    assertUniqueStrings(
+      obj["selectedSemanticObjectIds"] as string[],
+      "selectedSemanticObjectIds",
+      "SelectionProjection",
+    );
+  }
   requireString(obj, "pinnedContextRevisionId", "SelectionProjection");
   optionalString(obj, "pinnedDesignSystemRevisionId", "SelectionProjection");
   requireStringArray(obj, "allowedOperationTypes", "SelectionProjection");

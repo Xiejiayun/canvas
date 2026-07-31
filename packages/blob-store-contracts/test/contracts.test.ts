@@ -51,7 +51,7 @@ test("descriptor closes source, derived, and evidence class-specific scope and r
     validateBlobDescriptor(
       descriptor({
         class: "derived",
-        scope: { class: "derived", revisionId: "code-1", attemptId: "attempt-1", outputKind: "bundle" },
+        scope: { class: "derived", revisionId: "code-1", attemptId: "attempt-1", outputKind: "prototype_document" },
         retention: { kind: "preview_cache", expiresAt: "2026-07-19T00:00:00Z" },
       }),
     ),

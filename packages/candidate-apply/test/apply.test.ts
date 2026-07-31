@@ -305,6 +305,78 @@ test("ready candidate revisions flatten into one atomic board command and transi
   );
 });
 
+test("artifact proposals materialize after Board acceptance and are recorded on the transaction context", async () => {
+  const store = new InMemoryCandidateStore();
+  await store.createCandidateSet({
+    id: "set-1",
+    taskId: "task-1",
+    creatorActorId: "actor-1",
+    baseSnapshotId: "snapshot-7",
+    baseBoardSequence: 7,
+    completeness: "complete",
+    previewModeHint: "preview-branch",
+    idempotencyKey: "create-artifact-set",
+    requestHash: "hash-create-artifact-set",
+  });
+  const artifactRevision = revision("revision-artifact", [{
+    entityType: "artifact",
+    entityId: "artifact-1",
+    expectedRevisionId: "artifact-revision-1",
+    expectedContentHash: "artifact-hash-1",
+  }]);
+  artifactRevision.proposedOperations = [{
+    operationId: "operation-replace-artifact",
+    schemaVersion: 1,
+    type: "replaceArtifactRevision",
+    elementId: "element-1",
+    artifactId: "artifact-1",
+    artifactRevisionId: "artifact-revision-2",
+  }];
+  artifactRevision.proposedArtifactRevisions = [{
+    proposedRevisionId: "artifact-revision-2",
+    artifactId: "artifact-1",
+    baseArtifactRevisionId: "artifact-revision-1",
+    recipeKind: "prototype_document",
+    contentHash: "artifact-hash-2",
+  }];
+  await store.appendCandidateRevision({
+    candidateSetId: "set-1",
+    actorId: "actor-1",
+    idempotencyKey: "append-artifact-revision",
+    requestHash: "hash-append-artifact-revision",
+    revision: artifactRevision,
+  });
+  await store.transitionCandidateSet({
+    candidateSetId: "set-1",
+    actorId: "actor-1",
+    targetState: "ready",
+  });
+  const boardApply = new FakeBoardApply();
+  const currentState = new FakeCurrentState();
+  currentState.currentPreconditionStates = [{
+    entityType: "artifact",
+    entityId: "artifact-1",
+    revisionId: "artifact-revision-1",
+    contentHash: "artifact-hash-1",
+  }];
+  const ctx = await context(store, boardApply, currentState);
+  const materialized: string[] = [];
+  ctx.artifactMaterializer = {
+    async materializeProposedArtifactRevisions(materializeInput) {
+      assert.equal(boardApply.calls.length, 1);
+      assert.equal(materializeInput.actorId, "actor-1");
+      materialized.push("artifact-revision-2");
+      return ["artifact-revision-2"];
+    },
+  };
+
+  const result = await applyCandidateSet(input(), ctx);
+
+  assert.equal(result.status, "applied");
+  assert.deepEqual(materialized, ["artifact-revision-2"]);
+  assert.deepEqual(boardApply.calls[0]?.context.createdArtifactRevisionIds, ["artifact-revision-2"]);
+});
+
 test("awaits delayed candidate reads and transition before returning applied", async () => {
   const candidateStore = new DelayedCandidateStore(await readyStore());
   const ctx = await context(candidateStore);
