@@ -1062,6 +1062,85 @@ const MIGRATIONS: readonly Migration[] = [
          WHERE document ? 'branch'`,
     ],
   },
+  {
+    version: 16,
+    name: "research_source_revisions",
+    statements: [
+      `CREATE TABLE research_source (
+         project_id TEXT NOT NULL,
+         source_id TEXT NOT NULL,
+         kind TEXT NOT NULL CHECK (kind IN ('note')),
+         title TEXT NOT NULL,
+         current_revision_id TEXT NOT NULL,
+         current_revision_number BIGINT NOT NULL CHECK (current_revision_number >= 1),
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, source_id),
+         UNIQUE (project_id, source_id, current_revision_id, current_revision_number),
+         CONSTRAINT research_source_identity_check
+           CHECK (project_id <> '' AND source_id <> '' AND title <> '' AND created_by <> ''),
+         CONSTRAINT research_source_time_check CHECK (created_at <= updated_at)
+       )`,
+      `CREATE TABLE research_source_revision (
+         project_id TEXT NOT NULL,
+         source_id TEXT NOT NULL,
+         revision_id TEXT NOT NULL,
+         revision_number BIGINT NOT NULL CHECK (revision_number >= 1),
+         parent_revision_id TEXT,
+         kind TEXT NOT NULL CHECK (kind IN ('note')),
+         title TEXT NOT NULL,
+         content_hash TEXT NOT NULL,
+         blob_class TEXT NOT NULL DEFAULT 'source' CHECK (blob_class = 'source'),
+         media_type TEXT NOT NULL CHECK (media_type = 'text/plain;charset=utf-8'),
+         size_bytes BIGINT NOT NULL CHECK (size_bytes >= 0),
+         search_excerpt TEXT NOT NULL,
+         search_vector TSVECTOR NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, revision_id),
+         UNIQUE (project_id, source_id, revision_number),
+         UNIQUE (project_id, source_id, revision_id, revision_number),
+         CONSTRAINT research_source_revision_source_fkey
+           FOREIGN KEY (project_id, source_id)
+           REFERENCES research_source (project_id, source_id)
+           DEFERRABLE INITIALLY DEFERRED,
+         CONSTRAINT research_source_revision_parent_fkey
+           FOREIGN KEY (project_id, parent_revision_id)
+           REFERENCES research_source_revision (project_id, revision_id),
+         CONSTRAINT research_source_revision_blob_fkey
+           FOREIGN KEY (project_id, content_hash, blob_class)
+           REFERENCES content_blob (project_id, content_hash, blob_class),
+         CONSTRAINT research_source_revision_identity_check
+           CHECK (project_id <> '' AND source_id <> '' AND revision_id <> '' AND title <> '' AND created_by <> '')
+       )`,
+      `ALTER TABLE research_source
+         ADD CONSTRAINT research_source_current_revision_fkey
+         FOREIGN KEY (project_id, source_id, current_revision_id, current_revision_number)
+         REFERENCES research_source_revision (project_id, source_id, revision_id, revision_number)
+         DEFERRABLE INITIALLY DEFERRED`,
+      `CREATE TABLE research_source_ingest_idempotency (
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         source_id TEXT NOT NULL,
+         revision_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, actor_id, idempotency_key),
+         CONSTRAINT research_source_ingest_source_fkey
+           FOREIGN KEY (project_id, source_id)
+           REFERENCES research_source (project_id, source_id),
+         CONSTRAINT research_source_ingest_revision_fkey
+           FOREIGN KEY (project_id, revision_id)
+           REFERENCES research_source_revision (project_id, revision_id)
+       )`,
+      `CREATE INDEX research_source_updated_idx
+         ON research_source (project_id, updated_at DESC, source_id)`,
+      `CREATE INDEX research_source_revision_search_idx
+         ON research_source_revision USING GIN (search_vector)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

@@ -339,3 +339,27 @@ test("v15 indexes durable workflow branch-family recovery without rewriting v14"
   assert.ok(branchBaseIndex, JSON.stringify(queries));
   assert.match(branchBaseIndex, /\(document->'branch'\)->>'baseRunId'/);
 });
+
+test("v16 binds searchable ResearchSource heads to exact source blobs", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) { queries.push(normalize(text)); return empty(); },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> { return action(executor); },
+  };
+
+  await migratePostgresPersistence(client);
+  const source = queries.find((query) => query.startsWith("CREATE TABLE research_source ("));
+  const revision = queries.find((query) => query.startsWith("CREATE TABLE research_source_revision ("));
+  const head = queries.find((query) => query.startsWith("ALTER TABLE research_source ADD CONSTRAINT research_source_current_revision_fkey"));
+  const search = queries.find((query) => query.startsWith("CREATE INDEX research_source_revision_search_idx"));
+  assert.ok(source, JSON.stringify(queries));
+  assert.ok(revision, JSON.stringify(queries));
+  assert.ok(head, JSON.stringify(queries));
+  assert.ok(search, JSON.stringify(queries));
+  assert.match(revision, /research_source_revision_blob_fkey/);
+  assert.match(head, /DEFERRABLE INITIALLY DEFERRED/);
+  assert.match(search, /USING GIN \(search_vector\)/);
+});

@@ -37,6 +37,7 @@ import {
   PostgresProjectContextStore,
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
+  PostgresResearchSourceStore,
   PostgresWorkflowGraphStore,
   PostgresWorkflowBranchDecisionStore,
   PostgresWorkflowRunStore,
@@ -81,6 +82,7 @@ import type {
 import { ProductAgentNodeExecutor } from "./agent-node-executor.js";
 import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.js";
 import { createProjectContextHandler } from "./project-context-handler.js";
+import { createResearchSourceHandler } from "./research-source-handler.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -873,6 +875,7 @@ export function createPostgresRuntimeComposition(
       const workflowBranchDecisions = new PostgresWorkflowBranchDecisionStore(resource.sql);
       const agentOrchestrationStore = new PostgresAgentOrchestrationStore(resource.sql);
       const projectContextStore = new PostgresProjectContextStore(resource.sql);
+      const researchSourceStore = new PostgresResearchSourceStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
@@ -945,13 +948,20 @@ export function createPostgresRuntimeComposition(
           newId: randomUUID,
         },
       );
+      const researchSourceHandler = createResearchSourceHandler(researchSourceStore, {
+        projectId: config.projectId,
+        actorId: config.callerActorId,
+        authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
+        now,
+        newId: randomUUID,
+      });
       const workspaceHandler = (raw: unknown) => {
         const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? (raw as Record<string, unknown>)["path"]
           : undefined;
-        return typeof path === "string" && /^\/api\/projects\/[^/]+\/context(?:\?|$)/u.test(path)
-          ? projectContextHandler(raw)
-          : workspaceLifecycleHandler(raw);
+        if (typeof path === "string" && /^\/api\/projects\/[^/]+\/context(?:\?|$)/u.test(path)) return projectContextHandler(raw);
+        if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-sources(?:\/|\?|$)/u.test(path)) return researchSourceHandler(raw);
+        return workspaceLifecycleHandler(raw);
       };
       const researchProvider = config.providerMode === "aerial"
         ? new AerialWorkflowResearchProvider(aerialOptions)

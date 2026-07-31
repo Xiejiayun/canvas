@@ -1,0 +1,110 @@
+import type { ResearchSource, ResearchSourceRevision } from "./types.js";
+
+export class ResearchSourceContractError extends Error {
+  constructor(readonly path: string, message: string) {
+    super(`${path}: ${message}`);
+    this.name = "ResearchSourceContractError";
+  }
+}
+
+function fail(path: string, message: string): never {
+  throw new ResearchSourceContractError(path, message);
+}
+
+function record(value: unknown, path: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) fail(path, "must be an object");
+  return value as Record<string, unknown>;
+}
+
+function closed(value: Record<string, unknown>, allowed: readonly string[], path: string): void {
+  const unexpected = Object.keys(value).find((key) => !allowed.includes(key));
+  if (unexpected !== undefined) fail(`${path}.${unexpected}`, "is not allowed");
+}
+
+function text(value: unknown, path: string, maximum: number): string {
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > maximum) {
+    fail(path, `must be a non-empty string of at most ${maximum} characters`);
+  }
+  return value;
+}
+
+function timestamp(value: unknown, path: string): string {
+  const result = text(value, path, 64);
+  const parsed = new Date(result);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString() !== result) fail(path, "must be a canonical UTC timestamp");
+  return result;
+}
+
+function positiveInteger(value: unknown, path: string): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 1) fail(path, "must be a positive safe integer");
+  return Number(value);
+}
+
+function nonNegativeInteger(value: unknown, path: string): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 0) fail(path, "must be a non-negative safe integer");
+  return Number(value);
+}
+
+function hash(value: unknown, path: string): string {
+  if (typeof value !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(value)) fail(path, "must be a lowercase sha256 digest");
+  return value;
+}
+
+export function validateResearchSource(value: unknown): ResearchSource {
+  const input = record(value, "source");
+  closed(input, ["id", "projectId", "kind", "title", "currentRevisionId", "currentRevisionNumber", "createdBy", "createdAt", "updatedAt"], "source");
+  if (input["kind"] !== "note") fail("source.kind", "is unsupported");
+  const createdAt = timestamp(input["createdAt"], "source.createdAt");
+  const updatedAt = timestamp(input["updatedAt"], "source.updatedAt");
+  if (Date.parse(updatedAt) < Date.parse(createdAt)) fail("source.updatedAt", "cannot precede createdAt");
+  return {
+    id: text(input["id"], "source.id", 240),
+    projectId: text(input["projectId"], "source.projectId", 240),
+    kind: "note",
+    title: text(input["title"], "source.title", 120),
+    currentRevisionId: text(input["currentRevisionId"], "source.currentRevisionId", 240),
+    currentRevisionNumber: positiveInteger(input["currentRevisionNumber"], "source.currentRevisionNumber"),
+    createdBy: text(input["createdBy"], "source.createdBy", 240),
+    createdAt,
+    updatedAt,
+  };
+}
+
+export function validateResearchSourceRevision(value: unknown): ResearchSourceRevision {
+  const input = record(value, "revision");
+  closed(input, ["id", "sourceId", "projectId", "revisionNumber", "parentRevisionId", "kind", "title", "contentHash", "mediaType", "sizeBytes", "searchExcerpt", "createdBy", "createdAt"], "revision");
+  if (input["kind"] !== "note") fail("revision.kind", "is unsupported");
+  if (input["mediaType"] !== "text/plain;charset=utf-8") fail("revision.mediaType", "is unsupported");
+  const id = text(input["id"], "revision.id", 240);
+  const revisionNumber = positiveInteger(input["revisionNumber"], "revision.revisionNumber");
+  const parentRevisionId = input["parentRevisionId"] === undefined ? undefined : text(input["parentRevisionId"], "revision.parentRevisionId", 240);
+  if (parentRevisionId === id) fail("revision.parentRevisionId", "cannot reference this revision");
+  if ((revisionNumber === 1) !== (parentRevisionId === undefined)) fail("revision.parentRevisionId", "must be absent only for revision 1");
+  const result = {
+    id,
+    sourceId: text(input["sourceId"], "revision.sourceId", 240),
+    projectId: text(input["projectId"], "revision.projectId", 240),
+    revisionNumber,
+    kind: "note" as const,
+    title: text(input["title"], "revision.title", 120),
+    contentHash: hash(input["contentHash"], "revision.contentHash"),
+    mediaType: "text/plain;charset=utf-8" as const,
+    sizeBytes: nonNegativeInteger(input["sizeBytes"], "revision.sizeBytes"),
+    searchExcerpt: typeof input["searchExcerpt"] === "string" && input["searchExcerpt"].length <= 280 ? input["searchExcerpt"] : fail("revision.searchExcerpt", "must be at most 280 characters"),
+    createdBy: text(input["createdBy"], "revision.createdBy", 240),
+    createdAt: timestamp(input["createdAt"], "revision.createdAt"),
+  };
+  return parentRevisionId === undefined ? result : { ...result, parentRevisionId };
+}
+
+export function validateResearchSourcePair(sourceValue: unknown, revisionValue: unknown): { source: ResearchSource; revision: ResearchSourceRevision } {
+  const source = validateResearchSource(sourceValue);
+  const revision = validateResearchSourceRevision(revisionValue);
+  if (source.projectId !== revision.projectId || source.id !== revision.sourceId || source.kind !== revision.kind) {
+    fail("record", "source and revision identity must match");
+  }
+  if (source.currentRevisionId !== revision.id || source.currentRevisionNumber !== revision.revisionNumber || source.title !== revision.title) {
+    fail("record", "source head must identify the supplied revision");
+  }
+  return { source, revision };
+}

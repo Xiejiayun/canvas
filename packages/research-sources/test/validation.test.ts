@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { ResearchSourceContractError, validateResearchSourcePair } from "../src/index.js";
+
+const revision = {
+  id: "revision-1",
+  sourceId: "source-1",
+  projectId: "project-1",
+  revisionNumber: 1,
+  kind: "note" as const,
+  title: "Launch evidence",
+  contentHash: `sha256:${"a".repeat(64)}`,
+  mediaType: "text/plain;charset=utf-8" as const,
+  sizeBytes: 18,
+  searchExcerpt: "Durable source text",
+  createdBy: "actor-1",
+  createdAt: "2026-08-01T00:00:00.000Z",
+};
+
+const source = {
+  id: "source-1",
+  projectId: "project-1",
+  kind: "note" as const,
+  title: "Launch evidence",
+  currentRevisionId: "revision-1",
+  currentRevisionNumber: 1,
+  createdBy: "actor-1",
+  createdAt: "2026-08-01T00:00:00.000Z",
+  updatedAt: "2026-08-01T00:00:00.000Z",
+};
+
+test("ResearchSource closes one hash-addressed Note revision", () => {
+  assert.deepEqual(validateResearchSourcePair(source, revision), { source, revision });
+});
+
+test("ResearchSource rejects head drift, smuggled fields, and malformed hashes", () => {
+  assert.throws(() => validateResearchSourcePair({ ...source, currentRevisionId: "revision-x" }, revision), ResearchSourceContractError);
+  assert.throws(() => validateResearchSourcePair({ ...source, hidden: true }, revision), ResearchSourceContractError);
+  assert.throws(() => validateResearchSourcePair(source, { ...revision, contentHash: "bad" }), ResearchSourceContractError);
+});

@@ -170,6 +170,19 @@ const routeCases = [
     body: { action: "set_bookmark" },
   },
   {
+    name: "research source collection",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/research-sources",
+    body: { kind: "note", title: "Evidence", text: "Durable source", idempotencyKey: "source-1" },
+  },
+  {
+    name: "research source read",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/research-sources/source-1",
+  },
+  {
     name: "save draft",
     handler: "workspace",
     method: "POST",

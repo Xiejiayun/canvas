@@ -538,6 +538,9 @@ importers:
       '@societas/prototype-artifacts':
         specifier: workspace:*
         version: link:../prototype-artifacts
+      '@societas/research-sources':
+        specifier: workspace:*
+        version: link:../research-sources
       '@societas/solution-branch-contracts':
         specifier: workspace:*
         version: link:../solution-branch-contracts
@@ -626,6 +629,9 @@ importers:
       '@societas/prototype-artifacts':
         specifier: workspace:*
         version: link:../prototype-artifacts
+      '@societas/research-sources':
+        specifier: workspace:*
+        version: link:../research-sources
       '@societas/workflow-graph':
         specifier: workspace:*
         version: link:../workflow-graph
@@ -672,6 +678,8 @@ importers:
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema
+
+  packages/research-sources: {}
 
   packages/solution-branch-contracts:
     dependencies:

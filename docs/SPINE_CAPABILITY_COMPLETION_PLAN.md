@@ -454,3 +454,18 @@ depends on durable revision, graph, and Agent truth established earlier.
   1440x1000.
 - Phase 4 is complete. Phase 5 research ingestion and finished deliverables is
   next.
+- Phase 5 batch 1 is complete: a dedicated `ResearchSource` domain now owns
+  Project-scoped, hash-addressed Note ingestion instead of borrowing Candidate
+  or CodeProject persistence. PostgreSQL v16 persists immutable source
+  revisions, an exact durable head, semantic ingest idempotency, full-text
+  search, and a source-blob reference in one rollback-safe transaction. The
+  runtime exposes collection POST/list/search and exact source-plus-text GET;
+  server-owned identity, canonical excerpt/hash/byte metadata, 1 MB UTF-8
+  bounds, cross-Project isolation, concurrent retry convergence, changed-key
+  conflict, and restart recovery all fail closed. ResearchSource tests pass
+  2/2, BlobStore contract tests 7/7, Persistence unit tests 91/91, Product
+  Runtime tests 58/58, Product tests 178/178, the complete 136-case real
+  PostgreSQL suite and runtime PostgreSQL E2E pass, and repository-wide
+  verification succeeds. File, URL/Web Page, YouTube, Folder, synthesis, and UI
+  blocks remain later Phase 5 batches; this batch does not claim those
+  capabilities.

@@ -125,7 +125,7 @@ function validateBlobScopeAt(input: unknown, path: string, expectedClass: BlobCl
   if (scopeClass === "source") {
     closed(value, ["class", "ownerKind", "ownerRevisionId"], path);
     const ownerKind = requiredString(value, "ownerKind", path);
-    if (ownerKind !== "candidate_revision" && ownerKind !== "code_project_revision") {
+    if (ownerKind !== "candidate_revision" && ownerKind !== "code_project_revision" && ownerKind !== "research_source_revision") {
       fail("invalid_value", `${path}.ownerKind`, "is unsupported");
     }
     requiredString(value, "ownerRevisionId", path);

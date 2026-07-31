@@ -72,6 +72,15 @@ export type {
   ProjectContextStoreErrorCode,
   SaveProjectContextInput,
 } from "./project-context-store.js";
+export {
+  PostgresResearchSourceStore,
+  ResearchSourceStoreError,
+  researchNoteExcerpt,
+} from "./research-source-store.js";
+export type {
+  IngestResearchNoteInput,
+  ResearchSourceStoreErrorCode,
+} from "./research-source-store.js";
 export { PostgresProjectContextSaveFacade } from "./project-context-save-facade.js";
 export type {
   ProjectContextBoardWrite,

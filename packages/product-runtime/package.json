@@ -30,6 +30,7 @@
     "@societas/persistence-postgres": "workspace:*",
     "@societas/project-context": "workspace:*",
     "@societas/prototype-artifacts": "workspace:*",
+    "@societas/research-sources": "workspace:*",
     "@societas/workflow-graph": "workspace:*",
     "pg": "^8.13.1"
   },

@@ -11,6 +11,7 @@ import {
   validateBlobPutRequest,
   validateBlobReadRequest,
   validateBlobRetentionUpdateRequest,
+  validateBlobScope,
 } from "../src/index.js";
 
 const digest = (character: string): string => `sha256:${character.repeat(64)}`;
@@ -78,6 +79,14 @@ test("descriptor closes source, derived, and evidence class-specific scope and r
   );
   invalid(() => validateBlobDescriptor(descriptor({ class: "evidence" })), "invariant_violation");
   invalid(() => validateBlobDescriptor(descriptor({ retention: { kind: "preview_cache", expiresAt: "2026-07-19T00:00:00Z" } })), "invariant_violation");
+});
+
+test("research source revisions own Project-scoped source blobs", () => {
+  assert.doesNotThrow(() => validateBlobScope({
+    class: "source",
+    ownerKind: "research_source_revision",
+    ownerRevisionId: "research-revision-1",
+  }));
 });
 
 test("put requires trusted write capability and exact class-scoped bytes metadata", () => {

@@ -1630,6 +1630,31 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     });
     assert.equal(collapsedWorkspace.prototypes.find((prototype) => prototype.elementId === referencePrototype.elementId)?.parentId, frameId);
 
+    const noteRequest = {
+      method: "POST",
+      path: "/api/projects/project-demo/research-sources",
+      body: {
+        kind: "note",
+        title: "Runtime restart evidence",
+        text: "Hash-addressed research survives a forced runtime restart and remains searchable.",
+        idempotencyKey: "runtime-research-note",
+      },
+    };
+    const noteCreated = await workspaceHandler(noteRequest);
+    assert.equal(noteCreated.statusCode, 201);
+    assert.deepEqual(await workspaceHandler(noteRequest), noteCreated);
+    const noteSourceId = (objectBody(noteCreated)["source"] as { id: string }).id;
+    const noteSearch = objectBody(await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/research-sources?query=runtime+restart",
+    }))["sources"] as Array<{ source: { id: string }; rank: number }>;
+    assert.equal(noteSearch[0]?.source.id, noteSourceId);
+    assert.ok((noteSearch[0]?.rank ?? 0) > 0);
+    assert.equal(
+      objectBody(await workspaceHandler({ method: "GET", path: `/api/projects/project-demo/research-sources/${encodeURIComponent(noteSourceId)}` }))["text"],
+      noteRequest.body.text,
+    );
+
     shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);
@@ -1666,6 +1691,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       childElementIds: [referencePrototype.elementId],
     });
     assert.equal((objectBody(workspaceAfterContextRestart)["prototypes"] as Array<{ elementId: string; parentId?: string }>).find((prototype) => prototype.elementId === referencePrototype.elementId)?.parentId, frameId);
+    const recoveredNote = objectBody(await workspaceHandler({
+      method: "GET",
+      path: `/api/projects/project-demo/research-sources/${encodeURIComponent(noteSourceId)}`,
+    }));
+    assert.equal(recoveredNote["text"], noteRequest.body.text);
+    assert.match((recoveredNote["revision"] as { contentHash: string }).contentHash, /^sha256:[a-f0-9]{64}$/u);
 
     shutdownStarted = Date.now();
     await runtime.stop();

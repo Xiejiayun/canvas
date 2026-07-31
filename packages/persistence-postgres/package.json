@@ -30,6 +30,7 @@
     "@societas/persistence-ports": "workspace:*",
     "@societas/project-context": "workspace:*",
     "@societas/prototype-artifacts": "workspace:*",
+    "@societas/research-sources": "workspace:*",
     "@societas/solution-branch-contracts": "workspace:*",
     "@societas/undo-lineage-projection": "workspace:*",
     "@societas/undo-lineage-store": "workspace:*",
