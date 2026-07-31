@@ -532,6 +532,9 @@ importers:
       '@societas/undo-lineage-store':
         specifier: workspace:*
         version: link:../undo-lineage-store
+      '@societas/workflow-graph':
+        specifier: workspace:*
+        version: link:../workflow-graph
       pg:
         specifier: ^8.13.1
         version: 8.22.0
@@ -729,6 +732,12 @@ importers:
       '@societas/operations':
         specifier: workspace:*
         version: link:../operations
+
+  packages/workflow-graph:
+    dependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../board-schema
 
 packages:
 

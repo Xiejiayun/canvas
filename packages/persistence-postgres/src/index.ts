@@ -51,6 +51,14 @@ export type {
 } from "./prototype-draft-save-facade.js";
 export type { SqlClient, SqlExecutor, SqlResult, SqlRow } from "./sql-client.js";
 export {
+  PostgresWorkflowGraphStore,
+  WorkflowGraphStoreError,
+} from "./workflow-graph-store.js";
+export type {
+  SaveWorkflowGraphInput,
+  WorkflowGraphStoreErrorCode,
+} from "./workflow-graph-store.js";
+export {
   PostgresUndoLineageStore,
   recoverUndoLineageProjection,
 } from "./undo-lineage-adapter.js";

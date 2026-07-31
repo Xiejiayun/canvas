@@ -156,3 +156,32 @@ test("v8 creates immutable heads, cross-draft-safe revisions, and canonical blob
   assert.match(descriptor, /REFERENCES content_blob .* ON DELETE CASCADE/);
   assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, idempotency_key\)/);
 });
+
+test("v9 creates immutable workflow revisions with a deferred CAS head", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+  const head = queries.find((query) => query.startsWith("CREATE TABLE workflow_graph ("));
+  const revision = queries.find((query) => query.startsWith("CREATE TABLE workflow_graph_revision ("));
+  const headFk = queries.find((query) => query.startsWith("ALTER TABLE workflow_graph ADD CONSTRAINT workflow_graph_current_revision_fkey"));
+  const idempotency = queries.find((query) => query.startsWith("CREATE TABLE workflow_graph_save_idempotency ("));
+  assert.ok(head, JSON.stringify(queries));
+  assert.ok(revision, JSON.stringify(queries));
+  assert.ok(headFk, JSON.stringify(queries));
+  assert.ok(idempotency, JSON.stringify(queries));
+  assert.match(revision, /workflow_graph_revision_projection_check/);
+  assert.match(headFk, /DEFERRABLE INITIALLY DEFERRED/);
+  assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, graph_id, idempotency_key\)/);
+});

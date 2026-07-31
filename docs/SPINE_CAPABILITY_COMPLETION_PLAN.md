@@ -263,4 +263,14 @@ depends on durable revision, graph, and Agent truth established earlier.
   PostgreSQL end-to-end test, and browser acceptance proved that one selected
   heading alone moved from `(260, 100)` to `(284, 116)`, the Candidate applied,
   and refresh recovered the resulting `web · v2 / kept` revision.
-- Next delivery scope: Phase 2 workflow graph contracts and persistence.
+- Phase 2 batch 1 is complete: Workflow Graph is a separate domain from Board
+  and Agent phase DAGs, with eight closed initial block kinds, derived typed
+  ports, deterministic topological ordering, and fail-closed block, port,
+  cardinality, context, duplicate-route, and cycle validation. PostgreSQL v9
+  stores immutable graph revisions behind a deferred-FK CAS head with exact
+  replay, Project isolation, concurrent single-winner semantics, and atomic
+  rollback; the complete 110-case PostgreSQL suite and repository verification
+  pass.
+- Remaining Phase 2 work: durable run/event/block status, bounded topological
+  execution with retry and cancellation, followed by graph editing and execution
+  in the product API and infinite-canvas UI.

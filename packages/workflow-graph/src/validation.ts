@@ -1,0 +1,264 @@
+import {
+  WORKFLOW_BLOCK_KINDS,
+  WORKFLOW_BLOCK_PORTS,
+  WORKFLOW_EXPORT_FORMATS,
+  type WorkflowBlock,
+  type WorkflowBlockKind,
+  type WorkflowEdge,
+  type WorkflowGraphDocument,
+} from "./contracts.js";
+
+export type WorkflowGraphValidationCode =
+  | "invalid_type"
+  | "missing_field"
+  | "unexpected_field"
+  | "invalid_value"
+  | "unknown_block"
+  | "unknown_port"
+  | "incompatible_context"
+  | "cycle";
+
+export class WorkflowGraphValidationError extends Error {
+  constructor(
+    readonly code: WorkflowGraphValidationCode,
+    readonly path: string,
+    message: string,
+  ) {
+    super(`${path} ${message}`);
+    this.name = "WorkflowGraphValidationError";
+  }
+}
+
+type JsonRecord = Record<string, unknown>;
+
+function fail(code: WorkflowGraphValidationCode, path: string, message: string): never {
+  throw new WorkflowGraphValidationError(code, path, message);
+}
+
+function object(value: unknown, path: string): JsonRecord {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    fail("invalid_type", path, "must be an object");
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    fail("invalid_type", path, "must be a plain object");
+  }
+  return value as JsonRecord;
+}
+
+function closed(value: JsonRecord, fields: readonly string[], path: string): void {
+  const allowed = new Set(fields);
+  const unexpected = Reflect.ownKeys(value).find(
+    (field) => typeof field !== "string" || !allowed.has(field),
+  );
+  if (unexpected !== undefined) {
+    const field = typeof unexpected === "symbol" ? unexpected.toString() : unexpected;
+    fail("unexpected_field", `${path}.${field}`, "is not allowed");
+  }
+}
+
+function array(value: unknown, path: string): unknown[] {
+  if (!Array.isArray(value)) fail(value === undefined ? "missing_field" : "invalid_type", path, "must be an array");
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) fail("invalid_value", `${path}[${index}]`, "must not be a sparse array hole");
+  }
+  return value;
+}
+
+function string(value: JsonRecord, field: string, path: string, allowEmpty = false): string {
+  const item = value[field];
+  if (typeof item !== "string" || (!allowEmpty && item.length === 0)) {
+    fail(item === undefined ? "missing_field" : "invalid_type", `${path}.${field}`, allowEmpty ? "must be a string" : "must be a non-empty string");
+  }
+  return item;
+}
+
+function enumValue<const T extends readonly string[]>(
+  value: JsonRecord,
+  field: string,
+  values: T,
+  path: string,
+): T[number] {
+  const item = string(value, field, path);
+  if (!values.includes(item)) fail("invalid_value", `${path}.${field}`, "is unsupported");
+  return item as T[number];
+}
+
+function safeInteger(value: JsonRecord, field: string, path: string, minimum: number): number {
+  const item = value[field];
+  if (!Number.isSafeInteger(item) || (item as number) < minimum) {
+    fail(item === undefined ? "missing_field" : "invalid_value", `${path}.${field}`, `must be a safe integer >= ${minimum}`);
+  }
+  return item as number;
+}
+
+function finite(value: JsonRecord, field: string, path: string): number {
+  const item = value[field];
+  if (typeof item !== "number" || !Number.isFinite(item) || Math.abs(item) > 10_000_000) {
+    fail(item === undefined ? "missing_field" : "invalid_value", `${path}.${field}`, "must be a bounded finite number");
+  }
+  return item;
+}
+
+function stringArray(value: JsonRecord, field: string, path: string): string[] {
+  const item = array(value[field], `${path}.${field}`);
+  const result = item.map((entry, index) => {
+    if (typeof entry !== "string" || entry.length === 0) {
+      fail("invalid_type", `${path}.${field}[${index}]`, "must be a non-empty string");
+    }
+    return entry;
+  });
+  if (new Set(result).size !== result.length) fail("invalid_value", `${path}.${field}`, "must contain unique values");
+  return result;
+}
+
+const UTC_MILLIS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
+
+function timestamp(value: JsonRecord, field: string, path: string): string {
+  const item = string(value, field, path);
+  if (!UTC_MILLIS.test(item) || Number.isNaN(Date.parse(item))) {
+    fail("invalid_value", `${path}.${field}`, "must be an ISO-8601 UTC date-time with millisecond precision");
+  }
+  return item;
+}
+
+function validateConfig(kind: WorkflowBlockKind, value: unknown, path: string): void {
+  const config = object(value, path);
+  if (kind === "input") {
+    closed(config, ["text"], path);
+    string(config, "text", path, true);
+  } else if (kind === "source") {
+    closed(config, ["sourceRefs"], path);
+    stringArray(config, "sourceRefs", path);
+  } else if (kind === "prompt") {
+    closed(config, ["template"], path);
+    string(config, "template", path, true);
+  } else if (kind === "research") {
+    closed(config, ["instructions"], path);
+    string(config, "instructions", path, true);
+  } else if (kind === "prototype" || kind === "diagram") {
+    closed(config, ["intent"], path);
+    string(config, "intent", path, true);
+  } else if (kind === "review") {
+    closed(config, ["rubric"], path);
+    string(config, "rubric", path, true);
+  } else {
+    closed(config, ["format"], path);
+    enumValue(config, "format", WORKFLOW_EXPORT_FORMATS, path);
+  }
+}
+
+function validateBlock(value: unknown, path: string): WorkflowBlock {
+  const block = object(value, path);
+  closed(block, ["blockId", "kind", "label", "position", "config"], path);
+  string(block, "blockId", path);
+  const kind = enumValue(block, "kind", WORKFLOW_BLOCK_KINDS, path);
+  string(block, "label", path);
+  const position = object(block["position"], `${path}.position`);
+  closed(position, ["x", "y"], `${path}.position`);
+  finite(position, "x", `${path}.position`);
+  finite(position, "y", `${path}.position`);
+  validateConfig(kind, block["config"], `${path}.config`);
+  return block as unknown as WorkflowBlock;
+}
+
+function validateEdge(value: unknown, path: string): WorkflowEdge {
+  const edge = object(value, path);
+  closed(edge, ["edgeId", "sourceBlockId", "sourcePortId", "targetBlockId", "targetPortId"], path);
+  string(edge, "edgeId", path);
+  string(edge, "sourceBlockId", path);
+  string(edge, "sourcePortId", path);
+  string(edge, "targetBlockId", path);
+  string(edge, "targetPortId", path);
+  return edge as unknown as WorkflowEdge;
+}
+
+function topologicalOrder(blocks: readonly WorkflowBlock[], edges: readonly WorkflowEdge[]): string[] {
+  const outgoing = new Map(blocks.map((block) => [block.blockId, [] as string[]]));
+  const indegree = new Map(blocks.map((block) => [block.blockId, 0]));
+  for (const edge of edges) {
+    outgoing.get(edge.sourceBlockId)!.push(edge.targetBlockId);
+    indegree.set(edge.targetBlockId, indegree.get(edge.targetBlockId)! + 1);
+  }
+  for (const targets of outgoing.values()) targets.sort();
+  const ready = [...indegree.entries()].filter(([, count]) => count === 0).map(([id]) => id).sort();
+  const ordered: string[] = [];
+  while (ready.length > 0) {
+    const id = ready.shift()!;
+    ordered.push(id);
+    for (const targetId of outgoing.get(id)!) {
+      const next = indegree.get(targetId)! - 1;
+      indegree.set(targetId, next);
+      if (next === 0) {
+        ready.push(targetId);
+        ready.sort();
+      }
+    }
+  }
+  if (ordered.length !== blocks.length) fail("cycle", "$.edges", "must form an acyclic graph");
+  return ordered;
+}
+
+export function validateWorkflowGraphDocument(value: unknown): asserts value is WorkflowGraphDocument {
+  const graph = object(value, "$" );
+  closed(graph, [
+    "graphId", "projectId", "boardId", "version", "blocks", "edges",
+    "createdBy", "updatedBy", "createdAt", "updatedAt",
+  ], "$" );
+  string(graph, "graphId", "$" );
+  string(graph, "projectId", "$" );
+  string(graph, "boardId", "$" );
+  safeInteger(graph, "version", "$", 1);
+  const rawBlocks = array(graph["blocks"], "$.blocks");
+  const rawEdges = array(graph["edges"], "$.edges");
+  const blockIds = new Set<string>();
+  const blocks = rawBlocks.map((item, index) => {
+    const block = validateBlock(item, `$.blocks[${index}]`);
+    if (blockIds.has(block.blockId)) fail("invalid_value", `$.blocks[${index}].blockId`, "must be unique");
+    blockIds.add(block.blockId);
+    return block;
+  });
+  const byBlockId = new Map(blocks.map((block) => [block.blockId, block]));
+  const edgeIds = new Set<string>();
+  const routes = new Set<string>();
+  const incoming = new Map<string, number>();
+  const edges = rawEdges.map((item, index) => {
+    const path = `$.edges[${index}]`;
+    const edge = validateEdge(item, path);
+    if (edgeIds.has(edge.edgeId)) fail("invalid_value", `${path}.edgeId`, "must be unique");
+    edgeIds.add(edge.edgeId);
+    const source = byBlockId.get(edge.sourceBlockId);
+    const target = byBlockId.get(edge.targetBlockId);
+    if (source === undefined) fail("unknown_block", `${path}.sourceBlockId`, "references an unknown block");
+    if (target === undefined) fail("unknown_block", `${path}.targetBlockId`, "references an unknown block");
+    if (source.blockId === target.blockId) fail("cycle", path, "must not connect a block to itself");
+    const sourcePort = WORKFLOW_BLOCK_PORTS[source.kind].outputs.find((port) => port.portId === edge.sourcePortId);
+    const targetPort = WORKFLOW_BLOCK_PORTS[target.kind].inputs.find((port) => port.portId === edge.targetPortId);
+    if (sourcePort === undefined) fail("unknown_port", `${path}.sourcePortId`, "is not an output port on the source block");
+    if (targetPort === undefined) fail("unknown_port", `${path}.targetPortId`, "is not an input port on the target block");
+    if (!targetPort.accepts.includes(sourcePort.provides)) {
+      fail("incompatible_context", path, `cannot pass ${sourcePort.provides} to ${target.kind}.${targetPort.portId}`);
+    }
+    const route = `${edge.sourceBlockId}\u0000${edge.sourcePortId}\u0000${edge.targetBlockId}\u0000${edge.targetPortId}`;
+    if (routes.has(route)) fail("invalid_value", path, "duplicates an existing connection");
+    routes.add(route);
+    const targetKey = `${edge.targetBlockId}\u0000${edge.targetPortId}`;
+    const count = (incoming.get(targetKey) ?? 0) + 1;
+    incoming.set(targetKey, count);
+    if (!targetPort.allowMultiple && count > 1) {
+      fail("invalid_value", `${path}.targetPortId`, "accepts only one incoming connection");
+    }
+    return edge;
+  });
+  topologicalOrder(blocks, edges);
+  string(graph, "createdBy", "$" );
+  string(graph, "updatedBy", "$" );
+  const createdAt = timestamp(graph, "createdAt", "$" );
+  const updatedAt = timestamp(graph, "updatedAt", "$" );
+  if (Date.parse(updatedAt) < Date.parse(createdAt)) fail("invalid_value", "$.updatedAt", "must not precede createdAt");
+}
+
+export function topologicalWorkflowBlockIds(value: unknown): string[] {
+  validateWorkflowGraphDocument(value);
+  return topologicalOrder(value.blocks, value.edges);
+}

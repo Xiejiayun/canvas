@@ -707,6 +707,69 @@ const MIGRATIONS: readonly Migration[] = [
          ON content_blob_descriptor ((retention->>'kind'))`,
     ],
   },
+  {
+    version: 9,
+    name: "workflow_graph_revisions",
+    statements: [
+      `CREATE TABLE workflow_graph (
+         project_id TEXT NOT NULL,
+         graph_id TEXT NOT NULL,
+         board_id TEXT NOT NULL,
+         current_version BIGINT NOT NULL CHECK (current_version >= 1),
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, graph_id),
+         CONSTRAINT workflow_graph_identity_check
+           CHECK (project_id <> '' AND graph_id <> '' AND board_id <> '' AND created_by <> ''),
+         CONSTRAINT workflow_graph_time_order_check CHECK (created_at <= updated_at),
+         CONSTRAINT workflow_graph_current_version_key
+           UNIQUE (project_id, graph_id, current_version)
+       )`,
+      `CREATE TABLE workflow_graph_revision (
+         project_id TEXT NOT NULL,
+         graph_id TEXT NOT NULL,
+         version BIGINT NOT NULL CHECK (version >= 1),
+         document JSONB NOT NULL,
+         content_hash TEXT NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, graph_id, version),
+         CONSTRAINT workflow_graph_revision_graph_fkey
+           FOREIGN KEY (project_id, graph_id)
+           REFERENCES workflow_graph (project_id, graph_id),
+         CONSTRAINT workflow_graph_revision_projection_check CHECK (
+           jsonb_typeof(document) = 'object'
+           AND document->>'projectId' IS NOT DISTINCT FROM project_id
+           AND document->>'graphId' IS NOT DISTINCT FROM graph_id
+           AND document ? 'version'
+           AND (document->>'version')::bigint = version
+           AND document->>'updatedBy' IS NOT DISTINCT FROM created_by
+           AND (document->>'updatedAt')::timestamptz = created_at
+         )
+       )`,
+      `ALTER TABLE workflow_graph
+         ADD CONSTRAINT workflow_graph_current_revision_fkey
+         FOREIGN KEY (project_id, graph_id, current_version)
+         REFERENCES workflow_graph_revision (project_id, graph_id, version)
+         DEFERRABLE INITIALLY DEFERRED`,
+      `CREATE TABLE workflow_graph_save_idempotency (
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         graph_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         version BIGINT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, actor_id, graph_id, idempotency_key),
+         CONSTRAINT workflow_graph_save_revision_fkey
+           FOREIGN KEY (project_id, graph_id, version)
+           REFERENCES workflow_graph_revision (project_id, graph_id, version)
+       )`,
+      `CREATE INDEX workflow_graph_board_idx
+         ON workflow_graph (project_id, board_id, updated_at, graph_id)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

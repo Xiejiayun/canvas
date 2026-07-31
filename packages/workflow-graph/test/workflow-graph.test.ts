@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  topologicalWorkflowBlockIds,
+  validateWorkflowGraphDocument,
+  WorkflowGraphValidationError,
+  type WorkflowBlock,
+  type WorkflowEdge,
+  type WorkflowGraphDocument,
+} from "../src/index.js";
+
+const NOW = "2026-07-31T10:00:00.000Z";
+
+function block(blockId: string, kind: WorkflowBlock["kind"], x: number): WorkflowBlock {
+  const base = { blockId, kind, label: blockId, position: { x, y: 80 } };
+  if (kind === "input") return { ...base, kind, config: { text: "Build an operations dashboard" } };
+  if (kind === "source") return { ...base, kind, config: { sourceRefs: ["source-1"] } };
+  if (kind === "prompt") return { ...base, kind, config: { template: "Use the supplied context" } };
+  if (kind === "research") return { ...base, kind, config: { instructions: "Find supporting evidence" } };
+  if (kind === "prototype") return { ...base, kind, config: { intent: "Create a UI" } };
+  if (kind === "diagram") return { ...base, kind, config: { intent: "Create a diagram" } };
+  if (kind === "review") return { ...base, kind, config: { rubric: "Check clarity" } };
+  return { ...base, kind, config: { format: "png" } };
+}
+
+function edge(
+  edgeId: string,
+  sourceBlockId: string,
+  sourcePortId: string,
+  targetBlockId: string,
+  targetPortId: string,
+): WorkflowEdge {
+  return { edgeId, sourceBlockId, sourcePortId, targetBlockId, targetPortId };
+}
+
+function graph(overrides: Partial<WorkflowGraphDocument> = {}): WorkflowGraphDocument {
+  return {
+    graphId: "workflow-1",
+    projectId: "project-1",
+    boardId: "board-1",
+    version: 1,
+    blocks: [
+      block("input", "input", 0),
+      block("research", "research", 240),
+      block("prototype", "prototype", 480),
+      block("review", "review", 720),
+      block("export", "export", 960),
+    ],
+    edges: [
+      edge("e1", "input", "value", "research", "query"),
+      edge("e2", "research", "research", "prototype", "instructions"),
+      edge("e3", "prototype", "artifact", "review", "artifact"),
+      edge("e4", "prototype", "artifact", "export", "artifact"),
+      edge("e5", "review", "review", "export", "review"),
+    ],
+    createdBy: "human-1",
+    updatedBy: "human-1",
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+test("validates the initial block vocabulary and returns a deterministic topological order", () => {
+  const value = graph();
+  assert.doesNotThrow(() => validateWorkflowGraphDocument(value));
+  assert.deepEqual(
+    topologicalWorkflowBlockIds(value),
+    ["input", "research", "prototype", "review", "export"],
+  );
+  const allKinds: WorkflowBlock["kind"][] = [
+    "input", "source", "prompt", "research", "prototype", "diagram", "review", "export",
+  ];
+  assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({
+    blocks: allKinds.map((kind, index) => block(kind, kind, index * 160)),
+    edges: [],
+  })));
+});
+
+test("allows an empty editable graph but keeps block configs closed", () => {
+  assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({ blocks: [], edges: [] })));
+  const invalid = graph();
+  invalid.blocks[0] = {
+    ...invalid.blocks[0]!,
+    config: { text: "hello", secret: "not allowed" },
+  } as unknown as WorkflowBlock;
+  assert.throws(
+    () => validateWorkflowGraphDocument(invalid),
+    (error: unknown) => error instanceof WorkflowGraphValidationError
+      && error.code === "unexpected_field"
+      && error.path === "$.blocks[0].config.secret",
+  );
+});
+
+test("rejects unknown blocks, ports, incompatible contexts, and duplicate single-input edges", () => {
+  const unknownBlock = graph({
+    edges: [edge("bad", "missing", "value", "research", "query")],
+  });
+  assert.throws(() => validateWorkflowGraphDocument(unknownBlock), /unknown block/u);
+
+  const unknownPort = graph({
+    edges: [edge("bad", "input", "missing", "research", "query")],
+  });
+  assert.throws(() => validateWorkflowGraphDocument(unknownPort), /not an output port/u);
+
+  const incompatible = graph({
+    edges: [edge("bad", "input", "value", "review", "artifact")],
+  });
+  assert.throws(
+    () => validateWorkflowGraphDocument(incompatible),
+    (error: unknown) => error instanceof WorkflowGraphValidationError
+      && error.code === "incompatible_context",
+  );
+
+  const duplicateInput = graph({
+    blocks: [block("a", "input", 0), block("b", "input", 120), block("research", "research", 240)],
+    edges: [
+      edge("e1", "a", "value", "research", "query"),
+      edge("e2", "b", "value", "research", "query"),
+    ],
+  });
+  assert.throws(() => validateWorkflowGraphDocument(duplicateInput), /only one incoming/u);
+});
+
+test("rejects duplicate routes and cycles before execution", () => {
+  const duplicate = graph({
+    edges: [
+      edge("e1", "input", "value", "research", "query"),
+      edge("e2", "input", "value", "research", "query"),
+    ],
+  });
+  assert.throws(() => validateWorkflowGraphDocument(duplicate), /duplicates an existing connection/u);
+
+  const cycle = graph({
+    blocks: [block("a", "prompt", 0), block("b", "prompt", 240)],
+    edges: [
+      edge("e1", "a", "prompt", "b", "context"),
+      edge("e2", "b", "prompt", "a", "context"),
+    ],
+  });
+  assert.throws(
+    () => validateWorkflowGraphDocument(cycle),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.code === "cycle",
+  );
+});
+
+test("rejects non-finite positions and non-canonical timestamps", () => {
+  const badPosition = graph();
+  badPosition.blocks[0]!.position.x = Number.POSITIVE_INFINITY;
+  assert.throws(() => validateWorkflowGraphDocument(badPosition), /bounded finite number/u);
+  assert.throws(
+    () => validateWorkflowGraphDocument(graph({ updatedAt: "2026-07-31T18:00:00+08:00" })),
+    /UTC date-time/u,
+  );
+});
+
+test("rejects class instances, symbol fields, and sparse arrays at the JSON boundary", () => {
+  class GraphRecord {
+    constructor() {
+      Object.assign(this, graph());
+    }
+  }
+  assert.throws(() => validateWorkflowGraphDocument(new GraphRecord()), /plain object/u);
+
+  const symbolField = graph() as WorkflowGraphDocument & { [key: symbol]: string };
+  symbolField[Symbol("hidden")] = "value";
+  assert.throws(() => validateWorkflowGraphDocument(symbolField), /Symbol\(hidden\).*not allowed/u);
+
+  const sparse = graph();
+  const sourceBlock = block("source", "source", 0);
+  if (sourceBlock.kind !== "source") throw new Error("expected Source block fixture");
+  sparse.blocks[0] = sourceBlock;
+  const refs = sourceBlock.config.sourceRefs;
+  refs.length = 2;
+  delete refs[1];
+  assert.throws(() => validateWorkflowGraphDocument(sparse), /sparse array hole/u);
+});

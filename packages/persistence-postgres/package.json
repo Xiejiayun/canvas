@@ -31,6 +31,7 @@
     "@societas/solution-branch-contracts": "workspace:*",
     "@societas/undo-lineage-projection": "workspace:*",
     "@societas/undo-lineage-store": "workspace:*",
+    "@societas/workflow-graph": "workspace:*",
     "pg": "^8.13.1"
   },
   "devDependencies": {
