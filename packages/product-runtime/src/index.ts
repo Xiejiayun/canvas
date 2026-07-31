@@ -18,4 +18,5 @@ export * from "./workflow-block-executor.js";
 export * from "./workflow-graph-handler.js";
 export * from "./workflow-research-provider.js";
 export * from "./workflow-list-provider.js";
+export * from "./workflow-table-provider.js";
 export * from "./workflow-run-handler.js";

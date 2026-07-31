@@ -4,6 +4,7 @@ export const WORKFLOW_BLOCK_KINDS = [
   "input",
   "source",
   "list",
+  "table",
   "prompt",
   "research",
   "prototype",
@@ -18,6 +19,7 @@ export const WORKFLOW_CONTEXT_KINDS = [
   "text",
   "source-set",
   "item-list",
+  "table-data",
   "research-result",
   "artifact-revision",
   "review-result",
@@ -53,6 +55,17 @@ export interface ListWorkflowBlock extends WorkflowBlockBase {
     prompt: string;
     items: string[];
     maxItems: number;
+  };
+}
+
+export interface TableWorkflowBlock extends WorkflowBlockBase {
+  kind: "table";
+  config: {
+    prompt: string;
+    columns: string[];
+    rows: string[][];
+    maxRows: number;
+    webSearch: boolean;
   };
 }
 
@@ -93,6 +106,7 @@ export type WorkflowBlock =
   | InputWorkflowBlock
   | SourceWorkflowBlock
   | ListWorkflowBlock
+  | TableWorkflowBlock
   | PromptWorkflowBlock
   | ResearchWorkflowBlock
   | PrototypeWorkflowBlock
@@ -156,10 +170,19 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     }],
     outputs: [{ portId: "items", provides: "item-list" }],
   },
+  table: {
+    inputs: [{
+      portId: "context",
+      accepts: ["text", "source-set", "item-list", "table-data", "research-result"],
+      required: false,
+      allowMultiple: true,
+    }],
+    outputs: [{ portId: "table", provides: "table-data" }],
+  },
   prompt: {
     inputs: [{
       portId: "context",
-      accepts: ["text", "source-set", "research-result", "item-list"],
+      accepts: ["text", "source-set", "research-result", "item-list", "table-data"],
       required: false,
       allowMultiple: true,
     }],
@@ -176,7 +199,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     inputs: [
       {
         portId: "instructions",
-        accepts: ["text", "research-result", "item-list"],
+        accepts: ["text", "research-result", "item-list", "table-data"],
         required: true,
         allowMultiple: false,
       },
@@ -188,7 +211,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     inputs: [
       {
         portId: "instructions",
-        accepts: ["text", "research-result", "item-list"],
+        accepts: ["text", "research-result", "item-list", "table-data"],
         required: true,
         allowMultiple: false,
       },

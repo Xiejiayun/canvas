@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
+  WorkflowBlockExecutionError,
   type WorkflowBlock,
   type WorkflowBlockExecutionInput,
   type WorkflowGraphDocument,
@@ -13,6 +14,7 @@ import {
   AerialWorkflowResearchProvider,
   deterministicWorkflowListProvider,
   deterministicWorkflowResearchProvider,
+  deterministicWorkflowTableProvider,
   ProductWorkflowBlockExecutor,
 } from "../src/index.js";
 
@@ -47,6 +49,7 @@ test("executes Input, Source, Prompt, and simulated Research with typed context"
     workspaceHandler: async () => ({ statusCode: 500, body: {} }),
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
   });
   assert.deepEqual(await executor.executeBlock(executeInput({
     blockId: "input",
@@ -95,6 +98,7 @@ test("List preserves manual items and fans downstream Prompt work out by stable 
     workspaceHandler: async () => ({ statusCode: 500, body: {} }),
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: { id: "must-not-run", async generate() { throw new Error("manual List called provider"); } },
+    tableProvider: deterministicWorkflowTableProvider,
   });
   const list = await executor.executeBlock(executeInput({
     blockId: "list",
@@ -152,6 +156,7 @@ test("List fan-out shares Run maxParallelism across concurrent downstream blocks
   const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
     workspaceHandler: async () => ({ statusCode: 500, body: {} }),
     listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
     researchProvider: {
       id: "bounded-research",
       async research(input) {
@@ -209,6 +214,7 @@ test("List fan-out gives every generated artifact an item-scoped idempotency key
   const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
     workspaceHandler: async (raw) => {
       const key = (raw as { body: { idempotencyKey: string } }).body.idempotencyKey;
       keys.push(key);
@@ -252,11 +258,101 @@ test("List fan-out gives every generated artifact an item-scoped idempotency key
   );
 });
 
+test("Table aggregates a List batch into one structured durable table", async () => {
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
+  });
+  const list = await executor.executeBlock(executeInput({
+    blockId: "list",
+    kind: "list",
+    label: "Companies",
+    position: { x: 0, y: 0 },
+    config: { prompt: "", items: ["Alpha", "Beta"], maxItems: 2 },
+  }));
+  const table = await executor.executeBlock(executeInput({
+    blockId: "table",
+    kind: "table",
+    label: "Comparison",
+    position: { x: 0, y: 0 },
+    config: {
+      prompt: "Create one row per company",
+      columns: ["Company"],
+      rows: [],
+      maxRows: 10,
+      webSearch: false,
+    },
+  }, [{ portId: "context", values: [list[0]!.context] }]));
+  assert.deepEqual(table, [{
+    portId: "table",
+    context: {
+      kind: "table-data",
+      value: {
+        tableId: "run-1:table:1",
+        providerId: "deterministic-table-v1",
+        mode: "deterministic",
+        webSearchUsed: false,
+        columns: [{ columnId: "column-1", label: "Company" }],
+        rows: [
+          {
+            rowId: "row-1",
+            cells: [{ columnId: "column-1", value: "Alpha" }],
+            sourceUrls: [],
+          },
+          {
+            rowId: "row-2",
+            cells: [{ columnId: "column-1", value: "Beta" }],
+            sourceUrls: [],
+          },
+        ],
+        sources: [],
+      },
+    },
+  }]);
+});
+
+test("Table preserves manual rows without provider work and fails closed when Web search is unavailable", async () => {
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    tableProvider: {
+      id: "manual-only-table",
+      supportsWebSearch: false,
+      async generate() { throw new Error("manual table called provider"); },
+    },
+  });
+  const block = {
+    blockId: "table",
+    kind: "table" as const,
+    label: "Comparison",
+    position: { x: 0, y: 0 },
+    config: {
+      prompt: "",
+      columns: ["Name", "Score"],
+      rows: [["Alpha", "9"]],
+      maxRows: 10,
+      webSearch: false,
+    },
+  };
+  const manual = await executor.executeBlock(executeInput(block));
+  assert.equal((manual[0]?.context.value as { mode: string }).mode, "manual");
+  await assert.rejects(
+    executor.executeBlock(executeInput({ ...block, config: { ...block.config, webSearch: true } })),
+    (error: unknown) => error instanceof WorkflowBlockExecutionError
+      && error.code === "table_web_search_unavailable"
+      && error.retryable === false,
+  );
+});
+
 test("List fan-out fails closed without starting later items after an item failure", async () => {
   const started: string[] = [];
   const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
     workspaceHandler: async () => ({ statusCode: 500, body: {} }),
     listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
     researchProvider: {
       id: "failing-research",
       async research(input) {
@@ -303,6 +399,7 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
   const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
     workspaceHandler: async (raw) => {
       const request = raw as { method: string; path: string; body?: unknown };
       requests.push(structuredClone(request));

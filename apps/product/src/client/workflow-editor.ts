@@ -11,6 +11,7 @@ const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   input: "Input",
   source: "Source",
   list: "List",
+  table: "Table",
   prompt: "Prompt",
   research: "Research",
   prototype: "Prototype",
@@ -39,6 +40,13 @@ export interface WorkflowListExpansionResult {
   targetBlockIds: string[];
 }
 
+export interface WorkflowTableView {
+  webSearchUsed: boolean;
+  columns: Array<{ columnId: string; label: string }>;
+  rows: Array<{ rowId: string; values: string[]; sourceUrls: string[] }>;
+  sources: Array<{ url: string; title: string }>;
+}
+
 export function workflowBlockLabel(kind: WorkflowBlockKind): string {
   return BLOCK_LABELS[kind];
 }
@@ -60,6 +68,11 @@ export function createWorkflowBlock(
     ...base,
     kind,
     config: { prompt: "Turn the supplied context into an actionable list.", items: [], maxItems: 10 },
+  };
+  if (kind === "table") return {
+    ...base,
+    kind,
+    config: { prompt: "Structure the supplied context as a concise table.", columns: [], rows: [], maxRows: 20, webSearch: false },
   };
   if (kind === "prompt") return { ...base, kind, config: { template: "Turn this context into clear instructions." } };
   if (kind === "research") return { ...base, kind, config: { instructions: "Find evidence and state uncertainty." } };
@@ -103,6 +116,15 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function httpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export function readWorkflowListItems(value: unknown): WorkflowListExpansionItem[] | undefined {
   const envelope = record(value);
   if (envelope === undefined || !Array.isArray(envelope["items"])) return undefined;
@@ -127,6 +149,106 @@ export function readWorkflowListItems(value: unknown): WorkflowListExpansionItem
   return items.length > 0 && items.length <= 50 && items.every((item) => item !== undefined)
     ? items as WorkflowListExpansionItem[]
     : undefined;
+}
+
+export function readWorkflowTable(value: unknown): WorkflowTableView | undefined {
+  const table = record(value);
+  if (
+    table === undefined
+    || typeof table["webSearchUsed"] !== "boolean"
+    || !Array.isArray(table["columns"])
+    || table["columns"].length < 1
+    || table["columns"].length > 12
+    || !Array.isArray(table["rows"])
+    || table["rows"].length < 1
+    || table["rows"].length > 50
+    || !Array.isArray(table["sources"])
+    || table["sources"].length > 100
+  ) return undefined;
+  const columnIds = new Set<string>();
+  const columns = table["columns"].map((raw): WorkflowTableView["columns"][number] | undefined => {
+    const column = record(raw);
+    if (
+      column === undefined
+      || typeof column["columnId"] !== "string"
+      || column["columnId"].length === 0
+      || columnIds.has(column["columnId"])
+      || typeof column["label"] !== "string"
+      || column["label"].length === 0
+      || column["label"].length > 80
+    ) return undefined;
+    columnIds.add(column["columnId"]);
+    return { columnId: column["columnId"], label: column["label"] };
+  });
+  if (columns.some((column) => column === undefined)) return undefined;
+  const expectedColumnIds = columns.map((column) => column!.columnId);
+  const rowIds = new Set<string>();
+  const rows = table["rows"].map((raw): WorkflowTableView["rows"][number] | undefined => {
+    const row = record(raw);
+    if (
+      row === undefined
+      || typeof row["rowId"] !== "string"
+      || row["rowId"].length === 0
+      || rowIds.has(row["rowId"])
+      || !Array.isArray(row["cells"])
+      || row["cells"].length !== expectedColumnIds.length
+      || !Array.isArray(row["sourceUrls"])
+      || row["sourceUrls"].length > 8
+      || row["sourceUrls"].some((url) => typeof url !== "string")
+      || new Set(row["sourceUrls"]).size !== row["sourceUrls"].length
+    ) return undefined;
+    const values = row["cells"].map((rawCell, index): string | undefined => {
+      const cell = record(rawCell);
+      return cell !== undefined
+        && cell["columnId"] === expectedColumnIds[index]
+        && typeof cell["value"] === "string"
+        && cell["value"].length <= 512
+        ? cell["value"]
+        : undefined;
+    });
+    if (values.some((cell) => cell === undefined)) return undefined;
+    rowIds.add(row["rowId"]);
+    return { rowId: row["rowId"], values: values as string[], sourceUrls: [...row["sourceUrls"]] as string[] };
+  });
+  if (rows.some((row) => row === undefined)) return undefined;
+  const sources = table["sources"].map((raw): WorkflowTableView["sources"][number] | undefined => {
+    const source = record(raw);
+    return source !== undefined
+      && typeof source["url"] === "string"
+      && source["url"].length <= 2_048
+      && httpUrl(source["url"])
+      && typeof source["title"] === "string"
+      && source["title"].length > 0
+      && source["title"].length <= 300
+      ? { url: source["url"], title: source["title"] }
+      : undefined;
+  });
+  if (sources.some((source) => source === undefined)) return undefined;
+  const sourceUrls = new Set(sources.map((source) => source!.url));
+  if (sourceUrls.size !== sources.length) return undefined;
+  if (rows.some((row) => row!.sourceUrls.some((url) => !sourceUrls.has(url)))) return undefined;
+  return {
+    webSearchUsed: table["webSearchUsed"],
+    columns: columns as WorkflowTableView["columns"],
+    rows: rows as WorkflowTableView["rows"],
+    sources: sources as WorkflowTableView["sources"],
+  };
+}
+
+function csvCell(value: string): string {
+  const safeValue = /^[\t\r\n ]*[=+@-]/u.test(value) ? `'${value}` : value;
+  return /[",\r\n]/u.test(safeValue) ? `"${safeValue.replaceAll('"', '""')}"` : safeValue;
+}
+
+export function workflowTableCsv(value: unknown): string {
+  const table = readWorkflowTable(value);
+  if (table === undefined) throw new Error("Workflow Table output is invalid");
+  const includeSources = table.rows.some((row) => row.sourceUrls.length > 0);
+  const lines = [
+    [...table.columns.map((column) => column.label), ...(includeSources ? ["Sources"] : [])],
+    ...table.rows.map((row) => [...row.values, ...(includeSources ? [row.sourceUrls.join(" ")] : [])]),
+  ];
+  return lines.map((row) => row.map(csvCell).join(",")).join("\r\n");
 }
 
 export function expandWorkflowListItems(
@@ -212,6 +334,13 @@ export function workflowConfigSummary(block: WorkflowBlock): string {
     return block.config.items.length > 0
       ? `${block.config.items.length} manual item${block.config.items.length === 1 ? "" : "s"}`
       : `Generate up to ${block.config.maxItems} items`;
+  }
+  if (block.kind === "table") {
+    return block.config.rows.length > 0
+      ? `${block.config.rows.length} manual row${block.config.rows.length === 1 ? "" : "s"}`
+      : `${block.config.columns.length === 0
+        ? "Auto columns"
+        : `${block.config.columns.length} column${block.config.columns.length === 1 ? "" : "s"}`} · up to ${block.config.maxRows} row${block.config.maxRows === 1 ? "" : "s"}`;
   }
   if (block.kind === "prompt") return block.config.template || "Empty template";
   if (block.kind === "research") return block.config.instructions || "No research instructions";

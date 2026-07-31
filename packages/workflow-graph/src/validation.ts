@@ -143,6 +143,34 @@ function validateConfig(kind: WorkflowBlockKind, value: unknown, path: string): 
     const maxItems = safeInteger(config, "maxItems", path, 1);
     if (maxItems > 50) fail("invalid_value", `${path}.maxItems`, "must be at most 50");
     if (items.length > maxItems) fail("invalid_value", `${path}.items`, "must not exceed maxItems");
+  } else if (kind === "table") {
+    closed(config, ["prompt", "columns", "rows", "maxRows", "webSearch"], path);
+    const prompt = string(config, "prompt", path, true);
+    if (prompt.length > 4_000) fail("invalid_value", `${path}.prompt`, "must be at most 4000 characters");
+    const columns = stringArray(config, "columns", path);
+    if (columns.length > 12 || columns.some((column) => column.length > 80 || column.trim() !== column)) {
+      fail("invalid_value", `${path}.columns`, "must contain at most 12 trimmed labels of at most 80 characters");
+    }
+    const maxRows = safeInteger(config, "maxRows", path, 1);
+    if (maxRows > 50) fail("invalid_value", `${path}.maxRows`, "must be at most 50");
+    const rows = array(config["rows"], `${path}.rows`);
+    if (rows.length > maxRows) fail("invalid_value", `${path}.rows`, "must not exceed maxRows");
+    if (columns.length === 0 && rows.length > 0) {
+      fail("invalid_value", `${path}.rows`, "requires at least one column");
+    }
+    rows.forEach((raw, rowIndex) => {
+      const row = array(raw, `${path}.rows[${rowIndex}]`);
+      if (row.length !== columns.length || row.some((cell) => typeof cell !== "string" || cell.length > 512)) {
+        fail(
+          "invalid_value",
+          `${path}.rows[${rowIndex}]`,
+          "must contain one string of at most 512 characters per column",
+        );
+      }
+    });
+    if (typeof config["webSearch"] !== "boolean") {
+      fail("invalid_type", `${path}.webSearch`, "must be a boolean");
+    }
   } else if (kind === "prompt") {
     closed(config, ["template"], path);
     string(config, "template", path, true);

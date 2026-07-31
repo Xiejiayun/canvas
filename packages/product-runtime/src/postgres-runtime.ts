@@ -76,6 +76,10 @@ import {
   AerialWorkflowListProvider,
   deterministicWorkflowListProvider,
 } from "./workflow-list-provider.js";
+import {
+  AerialWorkflowTableProvider,
+  deterministicWorkflowTableProvider,
+} from "./workflow-table-provider.js";
 import { createWorkflowRunHandler } from "./workflow-run-handler.js";
 import type {
   RuntimeComposition,
@@ -1020,12 +1024,15 @@ export function createPostgresRuntimeComposition(
       const listProvider = config.providerMode === "aerial"
         ? new AerialWorkflowListProvider(aerialOptions)
         : deterministicWorkflowListProvider;
+      const tableProvider = config.providerMode === "aerial"
+        ? new AerialWorkflowTableProvider(aerialOptions)
+        : deterministicWorkflowTableProvider;
       const workflowEngine = new WorkflowRunEngine({
         graphReader: workflowGraphStore,
         runStore: workflowRunStore,
         executor: new ProductWorkflowBlockExecutor(
           { projectId: config.projectId },
-          { workspaceHandler, researchProvider, listProvider },
+          { workspaceHandler, researchProvider, listProvider, tableProvider },
         ),
         clock: { now },
         mintEventId: randomUUID,

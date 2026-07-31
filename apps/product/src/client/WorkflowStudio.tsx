@@ -52,6 +52,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Table2,
   Trash2,
 } from "lucide-react";
 
@@ -62,11 +63,13 @@ import {
   createWorkflowBlock,
   expandWorkflowListItems,
   readWorkflowListItems,
+  readWorkflowTable,
   removeWorkflowBlocks,
   workflowBlockLabel,
   workflowConfigSummary,
   workflowRunIssue,
   workflowStarterBlocks,
+  workflowTableCsv,
   type WorkflowListExpansionTarget,
 } from "./workflow-editor";
 import {
@@ -86,6 +89,7 @@ const BLOCK_ICONS: Readonly<Record<WorkflowBlockKind, typeof Braces>> = {
   input: Braces,
   source: Database,
   list: ListChecks,
+  table: Table2,
   prompt: MessageSquareText,
   research: Search,
   prototype: PanelTop,
@@ -201,6 +205,31 @@ function withConfigValue(block: WorkflowBlock, value: string): WorkflowBlock {
   return block;
 }
 
+function tableColumns(value: string): string[] {
+  return [...new Set(value.split(/\r?\n/u).map((column) => column.trim()).filter(Boolean))].slice(0, 12);
+}
+
+function tableRows(value: string, columns: number, maximum: number): string[][] {
+  if (columns === 0) return [];
+  return value.split(/\r?\n/u)
+    .filter((row) => row.trim().length > 0)
+    .slice(0, maximum)
+    .map((row) => {
+      const cells = row.split("\t");
+      return Array.from({ length: columns }, (_unused, index) => (cells[index] ?? "").trim().slice(0, 512));
+    });
+}
+
+function downloadTable(block: WorkflowBlock, value: unknown): void {
+  const csv = workflowTableCsv(value);
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${block.label.trim().replace(/[^a-z0-9]+/giu, "-").replace(/^-|-$/gu, "").toLowerCase() || "workflow-table"}.csv`;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export function WorkflowBlockInspector({
   block,
   disabled,
@@ -223,6 +252,10 @@ export function WorkflowBlockInspector({
   const listItems = block.kind === "list"
     ? readWorkflowListItems(visibleOutputs?.find((output) => output.portId === "items")?.context.value)
     : undefined;
+  const tableOutput = block.kind === "table"
+    ? visibleOutputs?.find((output) => output.portId === "table")?.context.value
+    : undefined;
+  const table = readWorkflowTable(tableOutput);
   return <section className="workflow-inspector-section block-editor" aria-label="Selected workflow block">
     <header><div><small>Selected block</small><strong>{workflowBlockLabel(block.kind)}</strong></div><button type="button" disabled={disabled} onClick={onDelete} aria-label="Delete selected block"><Trash2 size={14} /></button></header>
     <label>Label<input disabled={disabled} value={block.label} onChange={(event) => onChange({ ...block, label: event.target.value })} /></label>
@@ -239,11 +272,37 @@ export function WorkflowBlockInspector({
         const maxItems = Math.max(1, Math.min(50, Number(event.target.value) || 1));
         onChange({ ...block, config: { ...block.config, maxItems, items: block.config.items.slice(0, maxItems) } });
       }} /></label>
+    </> : block.kind === "table" ? <>
+      <label>Table prompt<textarea disabled={disabled} rows={4} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value } })} /></label>
+      <label>Columns<textarea disabled={disabled} rows={4} placeholder="One column per line; leave empty to infer" value={block.config.columns.join("\n")} onChange={(event) => {
+        const columns = tableColumns(event.target.value);
+        onChange({
+          ...block,
+          config: {
+            ...block.config,
+            columns,
+            rows: block.config.rows.map((row) => columns.map((_column, index) => row[index] ?? "")),
+          },
+        });
+      }} /></label>
+      <label>Manual rows (tab-separated)<textarea disabled={disabled || block.config.columns.length === 0} rows={7} placeholder={block.config.columns.length === 0 ? "Define columns first" : "One row per line; separate cells with tabs"} value={block.config.rows.map((row) => row.join("\t")).join("\n")} onChange={(event) => onChange({
+        ...block,
+        config: {
+          ...block.config,
+          rows: tableRows(event.target.value, block.config.columns.length, block.config.maxRows),
+        },
+      })} /></label>
+      <label>Maximum rows<input disabled={disabled} type="number" min={1} max={50} value={block.config.maxRows} onChange={(event) => {
+        const maxRows = Math.max(1, Math.min(50, Number(event.target.value) || 1));
+        onChange({ ...block, config: { ...block.config, maxRows, rows: block.config.rows.slice(0, maxRows) } });
+      }} /></label>
+      <label className="workflow-table-toggle"><span>Web search enrichment</span><input disabled={disabled} type="checkbox" checked={block.config.webSearch} onChange={(event) => onChange({ ...block, config: { ...block.config, webSearch: event.target.checked } })} /></label>
     </> : field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "png"} onChange={(event) => {
       if (block.kind === "export") onChange({ ...block, config: { format: event.target.value as "json" | "svg" | "png" } });
     }}><option value="json">JSON</option><option value="svg">SVG</option><option value="png">PNG</option></select></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
     {blockRun === undefined ? null : <div className={`workflow-block-result status-${blockRun.status}`}><strong>{blockRun.status}</strong><span>{blockRun.reusedFrom === undefined ? attempt === undefined ? "Not attempted" : `Attempt ${attempt.attemptNumber}` : `Reused from #${blockRun.reusedFrom.sourceRunId.slice(-6)}`}</span>{attempt?.error === undefined ? null : <p>{attempt.error.message}</p>}{visibleOutputs?.map((output) => <details key={output.portId}><summary>{output.portId} · {output.context.kind}</summary><pre>{JSON.stringify(output.context.value, null, 2)}</pre></details>)}</div>}
     {listItems === undefined ? null : <div className="workflow-list-expand"><p>{listItems.length} durable item{listItems.length === 1 ? " is" : "s are"} ready to materialize as editable flows.</p><div><button type="button" disabled={disabled} onClick={() => onExpandList("prompt")}><MessageSquareText size={13} />Expand to prompts</button><button type="button" disabled={disabled} onClick={() => onExpandList("research")}><Search size={13} />Expand to research</button></div></div>}
+    {table === undefined ? null : <div className="workflow-table-output"><header><div><strong>{table.rows.length} row{table.rows.length === 1 ? "" : "s"}</strong><span>{table.columns.length} column{table.columns.length === 1 ? "" : "s"}{table.webSearchUsed ? " · Web enriched" : ""}</span></div><button type="button" onClick={() => downloadTable(block, tableOutput)}><Download size={13} />CSV</button></header><div className="workflow-table-scroll"><table><thead><tr>{table.columns.map((column) => <th key={column.columnId}>{column.label}</th>)}</tr></thead><tbody>{table.rows.map((row) => <tr key={row.rowId}>{row.values.map((value, index) => <td key={table.columns[index]!.columnId}>{value}</td>)}</tr>)}</tbody></table></div>{table.sources.length === 0 ? null : <ul>{table.sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul>}</div>}
   </section>;
 }
 

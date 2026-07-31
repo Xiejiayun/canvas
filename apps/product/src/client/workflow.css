@@ -71,6 +71,8 @@
 .workflow-block.selected { border-color: #3978dc; box-shadow: 0 0 0 3px rgb(37 99 235 / 11%), 0 16px 38px rgb(15 23 42 / 12%); }
 .workflow-block::before { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; border-radius: 14px 0 0 14px; background: #6b8fc8; content: ""; }
 .workflow-block.kind-research::before { background: #8b5cf6; }
+.workflow-block.kind-list::before { background: #2563eb; }
+.workflow-block.kind-table::before { background: #0284c7; }
 .workflow-block.kind-prototype::before, .workflow-block.kind-diagram::before { background: #0ea5a4; }
 .workflow-block.kind-review::before { background: #f59e0b; }
 .workflow-block.kind-export::before { background: #ec4899; }
@@ -134,6 +136,21 @@
 .workflow-list-expand button { display: inline-flex; min-height: 34px; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 1px solid #bfd3ef; border-radius: 8px; background: #fff; color: #315f9a; cursor: pointer; font-size: 8px; font-weight: 740; }
 .workflow-list-expand button:hover:not(:disabled) { border-color: #6ea1ef; color: #1d4ed8; transform: translateY(-1px); }
 .workflow-list-expand button:disabled { cursor: not-allowed; opacity: .45; transform: none; }
+.workflow-table-toggle { display: flex !important; min-height: 34px; align-items: center; justify-content: space-between; padding: 0 9px; border: 1px solid #d8e0eb; border-radius: 8px; background: #f8fafc; }
+.workflow-table-toggle input { width: 16px; min-height: 16px; margin: 0; accent-color: #2563eb; }
+.workflow-table-output { display: grid; gap: 8px; padding: 9px; border: 1px solid #cfe0f8; border-radius: 10px; background: #f8fbff; }
+.workflow-table-output > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.workflow-table-output > header > div { display: grid; gap: 2px; }
+.workflow-table-output > header strong { font-size: 9px; }
+.workflow-table-output > header span { color: #64748b; font-size: 8px; }
+.workflow-table-output button { display: inline-flex; min-height: 30px; align-items: center; gap: 5px; padding: 0 9px; border: 1px solid #bfd3ef; border-radius: 8px; background: #fff; color: #315f9a; cursor: pointer; font-size: 8px; font-weight: 740; }
+.workflow-table-scroll { max-height: 220px; overflow: auto; border: 1px solid #dbe5f2; border-radius: 8px; background: #fff; }
+.workflow-table-output table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 8px; }
+.workflow-table-output th, .workflow-table-output td { max-width: 220px; padding: 6px 8px; border-right: 1px solid #e5ebf3; border-bottom: 1px solid #e5ebf3; text-align: left; vertical-align: top; white-space: pre-wrap; }
+.workflow-table-output th { position: sticky; top: 0; background: #eef5ff; color: #315f9a; font-weight: 760; }
+.workflow-table-output td { color: #475569; }
+.workflow-table-output ul { display: grid; gap: 3px; margin: 0; padding: 7px 0 0 14px; border-top: 1px solid #dbe5f2; }
+.workflow-table-output a { color: #2563eb; font-size: 8px; overflow-wrap: anywhere; }
 .run-panel > p, .inspector-empty p, .run-warning p, .run-success p { margin: 0; color: #718096; font-size: 9px; line-height: 1.5; }
 .run-progress { height: 5px; overflow: hidden; border-radius: 99px; background: #e8eef6; }
 .run-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2563eb, #14b8a6); transition: width .25s; }

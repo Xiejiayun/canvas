@@ -559,4 +559,20 @@ depends on durable revision, graph, and Agent truth established earlier.
   Product tests 188/188, the complete 151-case real PostgreSQL suite and runtime
   PostgreSQL E2E pass, browser interaction and visual layout were verified on a
   live PostgreSQL-backed server, and repository-wide verification succeeds.
-  Table is the next structured-data Workflow batch.
+- Phase 5 batch 8 is complete: Table is a typed durable Workflow block with
+  bounded prompt, one-to-twelve-column schema, up to fifty rows, manual cells,
+  deterministic generation, and closed-schema Aerial generation. Table consumes
+  an entire List batch as one aggregate instead of inheriting item fan-out, while
+  Prompt, Prototype, and Diagram accept its structured `table-data` context.
+  Optional Web enrichment requires the provider to run `web_search`; persisted
+  row citations can reference only exact HTTP(S) URLs returned by that tool, and
+  enrichment preserves every non-empty manual cell plus the exact manual row
+  count. The inspector provides column and tab-separated row editing, a durable
+  scrollable preview, safe external source links, and UTF-8 RFC 4180 CSV download
+  with spreadsheet-formula neutralization. Workflow Graph tests pass 21/21,
+  Product Runtime tests 93/93, Product tests 189/189, the complete 151-case real
+  PostgreSQL suite and runtime PostgreSQL E2E pass, and repository-wide
+  verification succeeds. Production-build Playwright acceptance restored the
+  persisted Table after runtime restart, rendered correct singular row/column
+  labels, and downloaded byte-verified BOM/CRLF CSV. Deep Research is the next
+  Workflow capability batch.

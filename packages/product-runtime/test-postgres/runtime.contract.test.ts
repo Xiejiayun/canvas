@@ -327,6 +327,19 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
             position: { x: 680, y: 80 },
             config: { template: "Create implementation brief" },
           },
+          {
+            blockId: "table",
+            kind: "table",
+            label: "Priority table",
+            position: { x: 680, y: 300 },
+            config: {
+              prompt: "Create one row per priority",
+              columns: ["Priority"],
+              rows: [],
+              maxRows: 10,
+              webSearch: false,
+            },
+          },
         ],
         edges: [
           {
@@ -341,6 +354,13 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
             sourceBlockId: "priorities",
             sourcePortId: "items",
             targetBlockId: "prompt",
+            targetPortId: "context",
+          },
+          {
+            edgeId: "priorities-to-table",
+            sourceBlockId: "priorities",
+            sourcePortId: "items",
+            targetBlockId: "table",
             targetPortId: "context",
           },
         ],
@@ -374,10 +394,15 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const workflowRunPath = `/api/projects/project-demo/workflow-runs/${encodeURIComponent(workflowRunId)}`;
     const completedWorkflowRun = await waitForSucceededWorkflowRun(workflowRunHandler, workflowRunId);
     assert.equal(completedWorkflowRun.run.graphVersion, 2);
-    assert.equal(completedWorkflowRun.highWaterSequence, 8);
+    assert.equal(completedWorkflowRun.highWaterSequence, 10);
     assert.deepEqual(
       completedWorkflowRun.blocks.map((block) => [block.blockId, block.status]),
-      [["brief", "succeeded"], ["priorities", "succeeded"], ["prompt", "succeeded"]],
+      [
+        ["brief", "succeeded"],
+        ["priorities", "succeeded"],
+        ["prompt", "succeeded"],
+        ["table", "succeeded"],
+      ],
     );
     assert.deepEqual(completedWorkflowRun.blocks[0]?.attempts.map((attempt) => attempt.status), ["succeeded"]);
     assert.deepEqual(completedWorkflowRun.blocks[0]?.attempts[0]?.outputs, [{
@@ -410,6 +435,32 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         },
       },
     }]);
+    assert.deepEqual(completedWorkflowRun.blocks[3]?.attempts[0]?.outputs, [{
+      portId: "table",
+      context: {
+        kind: "table-data",
+        value: {
+          tableId: `${workflowRunId}:table:1`,
+          providerId: "deterministic-table-v1",
+          mode: "deterministic",
+          webSearchUsed: false,
+          columns: [{ columnId: "column-1", label: "Priority" }],
+          rows: [
+            {
+              rowId: "row-1",
+              cells: [{ columnId: "column-1", value: "Operations dashboard" }],
+              sourceUrls: [],
+            },
+            {
+              rowId: "row-2",
+              cells: [{ columnId: "column-1", value: "Alert triage" }],
+              sourceUrls: [],
+            },
+          ],
+          sources: [],
+        },
+      },
+    }]);
     const completedWorkflowEvents = await workflowRunHandler({
       method: "GET",
       path: `${workflowRunPath}/events`,
@@ -420,20 +471,17 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       type: string;
       blockId?: string;
     }>;
-    assert.deepEqual(workflowEvents.map((event) => event.sequence), [1, 2, 3, 4, 5, 6, 7, 8]);
-    assert.deepEqual(workflowEvents.map((event) => event.type), [
-      "run_started",
-      "block_started",
-      "block_succeeded",
-      "block_started",
-      "block_succeeded",
-      "block_started",
-      "block_succeeded",
-      "run_succeeded",
-    ]);
-    assert.deepEqual(workflowEvents.slice(1, 7).map((event) => event.blockId), [
-      "brief", "brief", "priorities", "priorities", "prompt", "prompt",
-    ]);
+    assert.deepEqual(workflowEvents.map((event) => event.sequence), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.equal(workflowEvents[0]?.type, "run_started");
+    assert.equal(workflowEvents.at(-1)?.type, "run_succeeded");
+    assert.deepEqual(
+      workflowEvents.filter((event) => event.type === "block_started").map((event) => event.blockId),
+      ["brief", "priorities", "prompt", "table"],
+    );
+    assert.deepEqual(
+      workflowEvents.filter((event) => event.type === "block_succeeded").map((event) => event.blockId).sort(),
+      ["brief", "priorities", "prompt", "table"].sort(),
+    );
 
     const workflowModels = await workflowRunHandler({
       method: "GET",

@@ -11,6 +11,7 @@ import {
 
 import type { WorkflowResearchProvider } from "./workflow-research-provider.js";
 import type { WorkflowListProvider } from "./workflow-list-provider.js";
+import type { WorkflowTableProvider, WorkflowTableResult } from "./workflow-table-provider.js";
 
 interface HandlerResponse {
   statusCode: number;
@@ -25,12 +26,22 @@ export interface ProductWorkflowBlockExecutorDeps {
   workspaceHandler(raw: unknown): Promise<HandlerResponse>;
   researchProvider: WorkflowResearchProvider;
   listProvider: WorkflowListProvider;
+  tableProvider: WorkflowTableProvider;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
+}
+
+function httpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 function inputValues(input: WorkflowBlockExecutionInput, portId: string): WorkflowContextValue[] {
@@ -163,6 +174,95 @@ function expandedBatchInputs(inputs: WorkflowPortInput[]): {
   }));
 }
 
+function flattenedTableContext(context: WorkflowContextValue): string[] {
+  const batch = batchEnvelope(context);
+  return batch === undefined
+    ? [contextText(context)]
+    : batch.items.flatMap((item) => flattenedTableContext(item.context));
+}
+
+function boundedTableContext(values: WorkflowContextValue[], maximum: number): string[] {
+  let remaining = maximum;
+  const result: string[] = [];
+  for (const value of values.flatMap(flattenedTableContext)) {
+    if (remaining === 0) break;
+    const text = value.slice(0, remaining);
+    if (text.length > 0) result.push(text);
+    remaining -= text.length;
+  }
+  return result;
+}
+
+function closedTableResult(
+  result: WorkflowTableResult,
+  requestedColumns: readonly string[],
+  maxRows: number,
+  webSearch: boolean,
+): WorkflowTableResult {
+  if (
+    Reflect.ownKeys(result).some(
+      (key) => !["providerId", "mode", "webSearchUsed", "columns", "rows", "sources"].includes(String(key)),
+    )
+    || typeof result.providerId !== "string"
+    || (result.mode !== "deterministic" && result.mode !== "live")
+    || result.webSearchUsed !== webSearch
+    || !Array.isArray(result.columns)
+    || result.columns.length < 1
+    || result.columns.length > 12
+    || result.columns.some(
+      (column) => typeof column !== "string" || column.length < 1 || column.length > 80 || column.trim() !== column,
+    )
+    || new Set(result.columns).size !== result.columns.length
+    || !Array.isArray(result.rows)
+    || result.rows.length < 1
+    || result.rows.length > maxRows
+    || !Array.isArray(result.sources)
+    || result.sources.length > 100
+  ) providerFailure("invalid_table_output", "Workflow Table provider output is invalid.", false);
+  if (
+    requestedColumns.length > 0
+    && (requestedColumns.length !== result.columns.length
+      || result.columns.some((column, index) => column !== requestedColumns[index]))
+  ) providerFailure("invalid_table_output", "Workflow Table provider changed the requested columns.", false);
+  const sourceUrls = new Set<string>();
+  for (const source of result.sources) {
+    if (
+      typeof source !== "object"
+      || source === null
+      || Array.isArray(source)
+      || Reflect.ownKeys(source).some((key) => key !== "url" && key !== "title")
+      || typeof source.url !== "string"
+      || !httpUrl(source.url)
+      || typeof source.title !== "string"
+      || source.url.length === 0
+      || source.url.length > 2_048
+      || source.title.length === 0
+      || source.title.length > 300
+      || sourceUrls.has(source.url)
+    ) providerFailure("invalid_table_output", "Workflow Table sources are invalid.", false);
+    sourceUrls.add(source.url);
+  }
+  for (const row of result.rows) {
+    if (
+      typeof row !== "object"
+      || row === null
+      || Array.isArray(row)
+      || Reflect.ownKeys(row).some((key) => key !== "values" && key !== "sourceUrls")
+      || !Array.isArray(row.values)
+      || row.values.length !== result.columns.length
+      || row.values.some((value) => typeof value !== "string" || value.length > 512)
+      || !Array.isArray(row.sourceUrls)
+      || row.sourceUrls.length > 8
+      || row.sourceUrls.some((url) => typeof url !== "string" || !sourceUrls.has(url))
+      || new Set(row.sourceUrls).size !== row.sourceUrls.length
+    ) providerFailure("invalid_table_output", "Workflow Table rows are invalid.", false);
+  }
+  if (!webSearch && (result.sources.length > 0 || result.rows.some((row) => row.sourceUrls.length > 0))) {
+    providerFailure("invalid_table_output", "Workflow Table returned Web sources when search was disabled.", false);
+  }
+  return result;
+}
+
 async function mapWithConcurrency<T, U>(
   values: T[],
   concurrency: number,
@@ -249,7 +349,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
   }
 
   async executeBlock(input: WorkflowBlockExecutionInput): Promise<WorkflowPortOutput[]> {
-    const expanded = expandedBatchInputs(input.inputs);
+    const expanded = input.block.kind === "table" ? undefined : expandedBatchInputs(input.inputs);
     if (expanded === undefined) {
       return this.#runWithinRunLimit(input, () => this.#executeSingleBlock(input));
     }
@@ -355,6 +455,71 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
           itemId: `item-${index + 1}`,
           context: { kind: "text", value: item.trim() },
         })),
+      });
+    }
+    if (block.kind === "table") {
+      const manualRows = block.config.rows.map((row) => [...row]);
+      let providerId = "manual";
+      let mode = "manual";
+      let webSearchUsed = false;
+      let columns = [...block.config.columns];
+      let rows = manualRows.map((values) => ({ values, sourceUrls: [] as string[] }));
+      let sources: WorkflowTableResult["sources"] = [];
+      if (manualRows.length === 0 || block.config.webSearch) {
+        if (block.config.webSearch && !this.#deps.tableProvider.supportsWebSearch) {
+          providerFailure(
+            "table_web_search_unavailable",
+            "Workflow Table Web search is unavailable for the configured provider.",
+            false,
+          );
+        }
+        try {
+          const generated = closedTableResult(await this.#deps.tableProvider.generate({
+            prompt: block.config.prompt,
+            context: boundedTableContext(inputValues(input, "context"), 120_000),
+            columns: block.config.columns,
+            manualRows,
+            maxRows: block.config.maxRows,
+            webSearch: block.config.webSearch,
+            signal: input.signal,
+            ...(input.modelRoute === undefined ? {} : { modelId: input.modelRoute.modelId }),
+          }), block.config.columns, block.config.maxRows, block.config.webSearch);
+          if (generated.providerId !== this.#deps.tableProvider.id) {
+            providerFailure("invalid_table_output", "Workflow Table provider provenance is invalid.", false);
+          }
+          providerId = generated.providerId;
+          mode = generated.mode;
+          webSearchUsed = generated.webSearchUsed;
+          columns = generated.columns;
+          rows = generated.rows;
+          sources = generated.sources;
+        } catch (error) {
+          if (error instanceof WorkflowBlockExecutionError) throw error;
+          providerFailure(
+            "table_provider_failed",
+            error instanceof Error ? error.message : "Workflow Table provider failed.",
+          );
+        }
+      }
+      if (columns.length < 1 || rows.length < 1) {
+        providerFailure("invalid_table_output", "Workflow Table requires at least one column and row.", false);
+      }
+      const columnDefinitions = columns.map((label, index) => ({ columnId: `column-${index + 1}`, label }));
+      return output("table", "table-data", {
+        tableId: `${input.runId}:${block.blockId}:${input.attemptNumber}`,
+        providerId,
+        mode,
+        webSearchUsed,
+        columns: columnDefinitions,
+        rows: rows.map((row, rowIndex) => ({
+          rowId: `row-${rowIndex + 1}`,
+          cells: row.values.map((value, columnIndex) => ({
+            columnId: columnDefinitions[columnIndex]!.columnId,
+            value,
+          })),
+          sourceUrls: [...row.sourceUrls],
+        })),
+        sources: sources.map((source) => ({ ...source })),
       });
     }
     if (block.kind === "prompt") {

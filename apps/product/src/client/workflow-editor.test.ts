@@ -9,7 +9,10 @@ import {
   createWorkflowBlock,
   expandWorkflowListItems,
   readWorkflowListItems,
+  readWorkflowTable,
   removeWorkflowBlocks,
+  workflowTableCsv,
+  workflowConfigSummary,
   workflowRunIssue,
   workflowStarterBlocks,
 } from "./workflow-editor";
@@ -37,7 +40,7 @@ describe("workflow editor semantics", () => {
     validateWorkflowGraphDocument(starter);
     expect(workflowRunIssue(starter)).toBeUndefined();
 
-    const kinds = ["input", "source", "list", "prompt", "research", "prototype", "diagram", "review", "export"] as const;
+    const kinds = ["input", "source", "list", "table", "prompt", "research", "prototype", "diagram", "review", "export"] as const;
     const expanded = {
       ...starter,
       blocks: kinds.map((kind, index) => createWorkflowBlock(kind, `${kind}-1`, index)),
@@ -118,5 +121,50 @@ describe("workflow editor semantics", () => {
         expect(edge?.targetPortId).toBe(target === "prompt" ? "context" : "query");
       }
     }
+  });
+
+  it("reads a durable Table and exports RFC 4180 CSV with source provenance", () => {
+    const value = {
+      tableId: "run-1:table-1:1",
+      providerId: "aerial-local",
+      mode: "live",
+      webSearchUsed: true,
+      columns: [
+        { columnId: "column-1", label: "Company" },
+        { columnId: "column-2", label: "Summary" },
+      ],
+      rows: [{
+        rowId: "row-1",
+        cells: [
+          { columnId: "column-1", value: "Alpha, Inc." },
+          { columnId: "column-2", value: "Says \"hello\"\nClearly" },
+        ],
+        sourceUrls: ["https://example.com/alpha"],
+      }],
+      sources: [{ url: "https://example.com/alpha", title: "Alpha evidence" }],
+    };
+    expect(readWorkflowTable(value)?.rows[0]?.values).toEqual(["Alpha, Inc.", "Says \"hello\"\nClearly"]);
+    expect(workflowTableCsv(value)).toBe(
+      "Company,Summary,Sources\r\n\"Alpha, Inc.\",\"Says \"\"hello\"\"\nClearly\",https://example.com/alpha",
+    );
+    expect(readWorkflowTable({ ...value, sources: [{ url: "javascript:alert(1)", title: "Unsafe" }] })).toBeUndefined();
+    expect(workflowTableCsv({
+      ...value,
+      rows: [{
+        ...value.rows[0],
+        cells: [
+          { columnId: "column-1", value: "=HYPERLINK(\"https://evil.test\")" },
+          { columnId: "column-2", value: "  +1+1" },
+        ],
+      }],
+    })).toBe(
+      "Company,Summary,Sources\r\n\"'=HYPERLINK(\"\"https://evil.test\"\")\",'  +1+1,https://example.com/alpha",
+    );
+    const tableBlock = createWorkflowBlock("table", "table-1", 0);
+    if (tableBlock.kind !== "table") throw new Error("Expected a Table block");
+    expect(workflowConfigSummary({
+      ...tableBlock,
+      config: { prompt: "", columns: ["Company"], rows: [], maxRows: 1, webSearch: false },
+    })).toBe("1 column · up to 1 row");
   });
 });

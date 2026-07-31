@@ -17,6 +17,11 @@ function block(blockId: string, kind: WorkflowBlock["kind"], x: number): Workflo
   if (kind === "input") return { ...base, kind, config: { text: "Build an operations dashboard" } };
   if (kind === "source") return { ...base, kind, config: { sourceRefs: ["source-1"] } };
   if (kind === "list") return { ...base, kind, config: { prompt: "List priorities", items: [], maxItems: 10 } };
+  if (kind === "table") return {
+    ...base,
+    kind,
+    config: { prompt: "Compare priorities", columns: ["Priority", "Owner"], rows: [], maxRows: 20, webSearch: false },
+  };
   if (kind === "prompt") return { ...base, kind, config: { template: "Use the supplied context" } };
   if (kind === "research") return { ...base, kind, config: { instructions: "Find supporting evidence" } };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Create a UI" } };
@@ -71,7 +76,7 @@ test("validates the initial block vocabulary and returns a deterministic topolog
     ["input", "research", "prototype", "review", "export"],
   );
   const allKinds: WorkflowBlock["kind"][] = [
-    "input", "source", "list", "prompt", "research", "prototype", "diagram", "review", "export",
+    "input", "source", "list", "table", "prompt", "research", "prototype", "diagram", "review", "export",
   ];
   assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({
     blocks: allKinds.map((kind, index) => block(kind, kind, index * 160)),
@@ -93,6 +98,30 @@ test("List connects typed item fan-out to downstream blocks and closes its bound
       blocks: [{ ...list, config: { ...list.config, maxItems: 51 } }, listGraph.blocks[1]!],
     }),
     (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".maxItems"),
+  );
+});
+
+test("Table closes structured columns, rows, and web enrichment intent", () => {
+  const tableGraph = graph({
+    blocks: [block("list", "list", 0), block("table", "table", 240), block("prompt", "prompt", 480)],
+    edges: [
+      edge("list-table", "list", "items", "table", "context"),
+      edge("table-prompt", "table", "table", "prompt", "context"),
+    ],
+  });
+  assert.doesNotThrow(() => validateWorkflowGraphDocument(tableGraph));
+  const table = tableGraph.blocks[1];
+  assert.ok(table?.kind === "table");
+  assert.throws(
+    () => validateWorkflowGraphDocument({
+      ...tableGraph,
+      blocks: [
+        tableGraph.blocks[0]!,
+        { ...table, config: { ...table.config, rows: [["missing owner"]] } },
+        tableGraph.blocks[2]!,
+      ],
+    }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".rows[0]"),
   );
 });
 
