@@ -45,6 +45,7 @@ import { registerWorkflowRunContracts } from "./workflow-run.contracts.js";
 import { registerAgentOrchestrationContracts } from "./agent-orchestration.contracts.js";
 import { registerProjectContextContracts } from "./project-context.contracts.js";
 import { registerResearchSourceContracts } from "./research-source.contracts.js";
+import { registerResearchFolderContracts } from "./research-folder.contracts.js";
 
 const harness = new PostgresContractHarness();
 const CONCURRENT_ITERATIONS = 10;
@@ -70,6 +71,7 @@ registerWorkflowRunContracts(harness);
 registerAgentOrchestrationContracts(harness);
 registerProjectContextContracts(harness);
 registerResearchSourceContracts(harness);
+registerResearchFolderContracts(harness);
 
 test("[OS01] v4 initializes from existing MAX and assigns the next sequence", async () => {
   await harness.withDatabase(async (database) => {
@@ -312,7 +314,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v19 with required relations", async () => {
+test("[01] fresh migration installs v1 through v20 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -337,6 +339,7 @@ test("[01] fresh migration installs v1 through v19 with required relations", asy
         { version: 17, name: "research_source_utf8_files" },
         { version: 18, name: "research_source_web_pages" },
         { version: 19, name: "research_source_youtube_transcripts" },
+        { version: 20, name: "research_folders" },
       ],
     );
     const requiredRelations = [
@@ -375,6 +378,10 @@ test("[01] fresh migration installs v1 through v19 with required relations", asy
       "research_source",
       "research_source_revision",
       "research_source_ingest_idempotency",
+      "research_folder",
+      "research_folder_revision",
+      "research_folder_member",
+      "research_folder_ingest_idempotency",
     ];
     const relations = await database.pool.query(
       `SELECT relname
@@ -476,7 +483,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
     }, { migrate: false });
   }
 });

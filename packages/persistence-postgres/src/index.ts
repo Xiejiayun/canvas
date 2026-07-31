@@ -78,6 +78,8 @@ export {
   researchNoteExcerpt,
   researchSearchProjection,
 } from "./research-source-store.js";
+export { PostgresResearchFolderStore, ResearchFolderStoreError } from "./research-folder-store.js";
+export type { CreateResearchFolderInput } from "./research-folder-store.js";
 export type {
   IngestResearchFileInput,
   IngestResearchNoteInput,

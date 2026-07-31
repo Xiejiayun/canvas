@@ -514,3 +514,16 @@ depends on durable revision, graph, and Agent truth established earlier.
   fail closed. ResearchSource tests pass 5/5, Persistence unit tests 95/95,
   Product Runtime tests 69/69, Product tests 179/179, the complete 142-case real
   PostgreSQL suite and runtime PostgreSQL E2E pass.
+- Phase 5 batch 5 is complete: Folder ingestion accepts up to 10 bounded UTF-8
+  files, runs every member through the independent File ingestion/idempotency
+  path first, and only then commits one immutable Folder revision with ordered
+  exact source IDs, revision IDs, file names, and content hashes. A later member
+  failure leaves earlier sources reusable and performs no Folder aggregation;
+  a Folder transaction failure likewise cannot erase independently committed
+  sources. PostgreSQL v20 adds deferred Folder heads, exact member foreign keys,
+  semantic idempotency, Project isolation, ordered list/read recovery, and
+  restart durability. ResearchSource/Folder tests pass 7/7, Persistence unit
+  tests 96/96, Product Runtime tests 71/71, Product tests 183/183, the complete
+  146-case real PostgreSQL suite and runtime PostgreSQL E2E pass. Folder
+  Synthesis remains the next batch and will consume these pinned member
+  revisions rather than re-reading mutable uploads.

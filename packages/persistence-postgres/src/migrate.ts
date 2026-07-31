@@ -1207,6 +1207,40 @@ const MIGRATIONS: readonly Migration[] = [
          )`,
     ],
   },
+  {
+    version: 20,
+    name: "research_folders",
+    statements: [
+      `ALTER TABLE research_source_revision ADD CONSTRAINT research_source_revision_folder_member_key UNIQUE (project_id, source_id, revision_id)`,
+      `CREATE TABLE research_folder (
+         project_id TEXT NOT NULL, folder_id TEXT NOT NULL, name TEXT NOT NULL, current_revision_id TEXT NOT NULL,
+         current_revision_number BIGINT NOT NULL CHECK (current_revision_number = 1), created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (project_id, folder_id),
+         UNIQUE (project_id, folder_id, current_revision_id, current_revision_number))`,
+      `CREATE TABLE research_folder_revision (
+         project_id TEXT NOT NULL, folder_id TEXT NOT NULL, revision_id TEXT NOT NULL, revision_number BIGINT NOT NULL CHECK (revision_number = 1),
+         created_by TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (project_id, revision_id),
+         UNIQUE (project_id, folder_id, revision_id),
+         UNIQUE (project_id, folder_id, revision_id, revision_number),
+         FOREIGN KEY (project_id, folder_id) REFERENCES research_folder (project_id, folder_id) DEFERRABLE INITIALLY DEFERRED)`,
+      `ALTER TABLE research_folder ADD CONSTRAINT research_folder_current_revision_fkey
+         FOREIGN KEY (project_id, folder_id, current_revision_id, current_revision_number)
+         REFERENCES research_folder_revision (project_id, folder_id, revision_id, revision_number) DEFERRABLE INITIALLY DEFERRED`,
+      `CREATE TABLE research_folder_member (
+         project_id TEXT NOT NULL, folder_revision_id TEXT NOT NULL, ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+         source_id TEXT NOT NULL, source_revision_id TEXT NOT NULL, file_name TEXT NOT NULL, content_hash TEXT NOT NULL,
+         PRIMARY KEY (project_id, folder_revision_id, ordinal), UNIQUE (project_id, folder_revision_id, source_revision_id),
+         FOREIGN KEY (project_id, folder_revision_id) REFERENCES research_folder_revision (project_id, revision_id),
+         FOREIGN KEY (project_id, source_id, source_revision_id) REFERENCES research_source_revision (project_id, source_id, revision_id))`,
+      `CREATE TABLE research_folder_ingest_idempotency (
+         project_id TEXT NOT NULL, actor_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, request_hash TEXT NOT NULL,
+         folder_id TEXT NOT NULL, revision_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, actor_id, idempotency_key),
+         FOREIGN KEY (project_id, folder_id) REFERENCES research_folder (project_id, folder_id),
+         FOREIGN KEY (project_id, folder_id, revision_id) REFERENCES research_folder_revision (project_id, folder_id, revision_id))`,
+      `CREATE INDEX research_folder_updated_idx ON research_folder (project_id, updated_at DESC, folder_id)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

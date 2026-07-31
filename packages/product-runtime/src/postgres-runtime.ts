@@ -38,6 +38,7 @@ import {
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
   PostgresResearchSourceStore,
+  PostgresResearchFolderStore,
   PostgresWorkflowGraphStore,
   PostgresWorkflowBranchDecisionStore,
   PostgresWorkflowRunStore,
@@ -83,6 +84,7 @@ import { ProductAgentNodeExecutor } from "./agent-node-executor.js";
 import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.js";
 import { createProjectContextHandler } from "./project-context-handler.js";
 import { createResearchSourceHandler } from "./research-source-handler.js";
+import { createResearchFolderHandler } from "./research-folder-handler.js";
 import type { ResearchUrlImporter } from "./research-url-importer.js";
 import type { YouTubeTranscriptImporter } from "./youtube-transcript-importer.js";
 
@@ -884,6 +886,7 @@ export function createPostgresRuntimeComposition(
       const agentOrchestrationStore = new PostgresAgentOrchestrationStore(resource.sql);
       const projectContextStore = new PostgresProjectContextStore(resource.sql);
       const researchSourceStore = new PostgresResearchSourceStore(resource.sql);
+      const researchFolderStore = new PostgresResearchFolderStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
@@ -963,12 +966,24 @@ export function createPostgresRuntimeComposition(
         now,
         newId: randomUUID,
       }, options.researchUrlImporter, options.youtubeTranscriptImporter);
+      const researchFolderHandler = createResearchFolderHandler(
+        researchFolderStore,
+        researchSourceHandler,
+        {
+          projectId: config.projectId,
+          actorId: config.callerActorId,
+          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
+          now,
+          newId: randomUUID,
+        },
+      );
       const workspaceHandler = (raw: unknown) => {
         const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? (raw as Record<string, unknown>)["path"]
           : undefined;
         if (typeof path === "string" && /^\/api\/projects\/[^/]+\/context(?:\?|$)/u.test(path)) return projectContextHandler(raw);
         if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-sources(?:\/|\?|$)/u.test(path)) return researchSourceHandler(raw);
+        if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
         return workspaceLifecycleHandler(raw);
       };
       const researchProvider = config.providerMode === "aerial"

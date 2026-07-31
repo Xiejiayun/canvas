@@ -183,6 +183,19 @@ const routeCases = [
     url: "/api/projects/project-1/research-sources/source-1",
   },
   {
+    name: "research folder collection",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/research-folders",
+    body: { name: "Evidence", files: [], idempotencyKey: "folder-1" },
+  },
+  {
+    name: "research folder read",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/research-folders/folder-1",
+  },
+  {
     name: "save draft",
     handler: "workspace",
     method: "POST",

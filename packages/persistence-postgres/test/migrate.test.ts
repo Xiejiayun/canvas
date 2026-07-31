@@ -415,3 +415,24 @@ test("v19 adds closed YouTube transcript provenance without rewriting v18", asyn
   assert.match(revision, /transcript_kind IN \('manual', 'automatic'\)/);
   assert.match(revision, /youtube_transcript/);
 });
+
+test("v20 binds immutable Folder members to exact ResearchSource revisions", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+  assert.ok(queries.some((query) => query.startsWith("CREATE TABLE research_folder (")));
+  const members = queries.find((query) => query.startsWith("CREATE TABLE research_folder_member ("));
+  assert.ok(members);
+  assert.match(members, /source_id, source_revision_id/);
+});

@@ -1730,6 +1730,31 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(youtubeCreated.statusCode, 201);
     const youtubeSourceId = (objectBody(youtubeCreated)["source"] as { id: string }).id;
     assert.equal((objectBody(youtubeCreated)["revision"] as { videoId: string }).videoId, "abcdefghijk");
+    const folderRequest = {
+      method: "POST",
+      path: "/api/projects/project-demo/research-folders",
+      body: {
+        name: "Runtime evidence",
+        idempotencyKey: "runtime-folder",
+        files: [
+          {
+            fileName: "a.md",
+            mediaType: "text/markdown",
+            contentBase64: Buffer.from("alpha durable").toString("base64"),
+          },
+          {
+            fileName: "b.txt",
+            mediaType: "text/plain",
+            contentBase64: Buffer.from("beta restart").toString("base64"),
+          },
+        ],
+      },
+    };
+    const folderCreated = await workspaceHandler(folderRequest);
+    assert.equal(folderCreated.statusCode, 201);
+    assert.deepEqual(await workspaceHandler(folderRequest), folderCreated);
+    const folderId = (objectBody(folderCreated)["folder"] as { id: string }).id;
+    assert.equal((objectBody(folderCreated)["revision"] as { members: unknown[] }).members.length, 2);
 
     shutdownStarted = Date.now();
     await runtime.stop();
@@ -1787,6 +1812,11 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal((recoveredWeb["revision"] as { requestedUrl: string }).requestedUrl, webRequest.body.url);
     const recoveredYoutube = objectBody(await workspaceHandler({ method: "GET", path: `/api/projects/project-demo/research-sources/${encodeURIComponent(youtubeSourceId)}` }));
     assert.equal((recoveredYoutube["revision"] as { transcriptLanguage: string }).transcriptLanguage, "en");
+    const recoveredFolder = objectBody(await workspaceHandler({
+      method: "GET",
+      path: `/api/projects/project-demo/research-folders/${encodeURIComponent(folderId)}`,
+    }));
+    assert.equal((recoveredFolder["revision"] as { members: unknown[] }).members.length, 2);
 
     shutdownStarted = Date.now();
     await runtime.stop();
