@@ -770,6 +770,93 @@ const MIGRATIONS: readonly Migration[] = [
          ON workflow_graph (project_id, board_id, updated_at, graph_id)`,
     ],
   },
+  {
+    version: 10,
+    name: "workflow_run_event_log",
+    statements: [
+      `CREATE TABLE workflow_run (
+         project_id TEXT NOT NULL,
+         run_id TEXT NOT NULL,
+         graph_id TEXT NOT NULL,
+         graph_version BIGINT NOT NULL CHECK (graph_version >= 1),
+         document JSONB NOT NULL,
+         snapshot JSONB NOT NULL,
+         status TEXT NOT NULL CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
+         high_water_sequence BIGINT NOT NULL CHECK (high_water_sequence >= 0),
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         started_at TIMESTAMPTZ,
+         cancel_requested_at TIMESTAMPTZ,
+         finished_at TIMESTAMPTZ,
+         PRIMARY KEY (project_id, run_id),
+         CONSTRAINT workflow_run_graph_revision_fkey
+           FOREIGN KEY (project_id, graph_id, graph_version)
+           REFERENCES workflow_graph_revision (project_id, graph_id, version),
+         CONSTRAINT workflow_run_identity_check
+           CHECK (project_id <> '' AND run_id <> '' AND graph_id <> '' AND created_by <> ''),
+         CONSTRAINT workflow_run_projection_check CHECK (
+           jsonb_typeof(document) = 'object'
+           AND jsonb_typeof(snapshot) = 'object'
+           AND document->>'projectId' IS NOT DISTINCT FROM project_id
+           AND document->>'runId' IS NOT DISTINCT FROM run_id
+           AND document->>'graphId' IS NOT DISTINCT FROM graph_id
+           AND document ? 'graphVersion'
+           AND (document->>'graphVersion')::bigint = graph_version
+           AND document->>'createdBy' IS NOT DISTINCT FROM created_by
+           AND (document->>'createdAt')::timestamptz = created_at
+           AND snapshot->'run' = document
+           AND snapshot->>'status' IS NOT DISTINCT FROM status
+           AND snapshot ? 'highWaterSequence'
+           AND (snapshot->>'highWaterSequence')::bigint = high_water_sequence
+         ),
+         CONSTRAINT workflow_run_time_order_check CHECK (
+           (started_at IS NULL OR created_at <= started_at)
+           AND (cancel_requested_at IS NULL OR created_at <= cancel_requested_at)
+           AND (finished_at IS NULL OR created_at <= finished_at)
+           AND (started_at IS NULL OR finished_at IS NULL OR started_at <= finished_at)
+         )
+       )`,
+      `CREATE TABLE workflow_run_event (
+         project_id TEXT NOT NULL,
+         run_id TEXT NOT NULL,
+         sequence BIGINT NOT NULL CHECK (sequence >= 1),
+         event_id TEXT NOT NULL,
+         event JSONB NOT NULL,
+         event_hash TEXT NOT NULL,
+         observed_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, run_id, sequence),
+         CONSTRAINT workflow_run_event_id_key UNIQUE (project_id, run_id, event_id),
+         CONSTRAINT workflow_run_event_run_fkey
+           FOREIGN KEY (project_id, run_id)
+           REFERENCES workflow_run (project_id, run_id),
+         CONSTRAINT workflow_run_event_projection_check CHECK (
+           jsonb_typeof(event) = 'object'
+           AND event->>'runId' IS NOT DISTINCT FROM run_id
+           AND event->>'eventId' IS NOT DISTINCT FROM event_id
+           AND event ? 'sequence'
+           AND (event->>'sequence')::bigint = sequence
+           AND event->>'eventHash' IS NOT DISTINCT FROM event_hash
+           AND (event->>'observedAt')::timestamptz = observed_at
+         )
+       )`,
+      `CREATE TABLE workflow_run_start_idempotency (
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         run_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, actor_id, idempotency_key),
+         CONSTRAINT workflow_run_start_identity_check
+           CHECK (project_id <> '' AND actor_id <> '' AND idempotency_key <> '' AND run_id <> ''),
+         CONSTRAINT workflow_run_start_run_fkey
+           FOREIGN KEY (project_id, run_id)
+           REFERENCES workflow_run (project_id, run_id)
+       )`,
+      `CREATE INDEX workflow_run_graph_idx
+         ON workflow_run (project_id, graph_id, graph_version, created_at, run_id)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

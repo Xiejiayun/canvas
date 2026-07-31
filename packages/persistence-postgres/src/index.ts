@@ -59,6 +59,11 @@ export type {
   WorkflowGraphStoreErrorCode,
 } from "./workflow-graph-store.js";
 export {
+  PostgresWorkflowRunStore,
+  WorkflowRunStoreError,
+} from "./workflow-run-store.js";
+export type { WorkflowRunStoreErrorCode } from "./workflow-run-store.js";
+export {
   PostgresUndoLineageStore,
   recoverUndoLineageProjection,
 } from "./undo-lineage-adapter.js";

@@ -271,6 +271,15 @@ depends on durable revision, graph, and Agent truth established earlier.
   replay, Project isolation, concurrent single-winner semantics, and atomic
   rollback; the complete 110-case PostgreSQL suite and repository verification
   pass.
-- Remaining Phase 2 work: durable run/event/block status, bounded topological
-  execution with retry and cancellation, followed by graph editing and execution
-  in the product API and infinite-canvas UI.
+- Phase 2 batch 2 is complete: each Workflow Run pins one immutable graph
+  revision and persists an idempotent, hash-verified event log plus a
+  reconstructable run/per-block/attempt snapshot. The executor preflights
+  required ports, passes typed context in dependency order, caps parallel work,
+  bounds retry attempts, durably requests cancellation, aborts in-flight work,
+  and fences late or malformed block output. PostgreSQL v10 serializes
+  concurrent events into a gap-free sequence and atomically rolls back event and
+  projection failures; 13 Workflow domain tests, 85 persistence unit tests, the
+  complete 115-case PostgreSQL suite, and repository verification pass.
+- Remaining Phase 2 work: authenticated graph/run product APIs and direct block
+  creation, connection, configuration, execution, status, retry, and cancel in
+  the infinite-canvas UI.

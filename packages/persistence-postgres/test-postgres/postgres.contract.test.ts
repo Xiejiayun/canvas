@@ -41,6 +41,7 @@ import { registerAgentLifecycleContracts } from "./agent-lifecycle.contracts.js"
 import { registerPrototypeArtifactContracts } from "./prototype-artifact.contracts.js";
 import { registerA26PersistenceContracts } from "./a26-persistence.contracts.js";
 import { registerWorkflowGraphContracts } from "./workflow-graph.contracts.js";
+import { registerWorkflowRunContracts } from "./workflow-run.contracts.js";
 
 const harness = new PostgresContractHarness();
 const CONCURRENT_ITERATIONS = 10;
@@ -62,6 +63,7 @@ registerAgentLifecycleContracts(harness);
 registerPrototypeArtifactContracts(harness);
 registerA26PersistenceContracts(harness);
 registerWorkflowGraphContracts(harness);
+registerWorkflowRunContracts(harness);
 
 test("[OS01] v4 initializes from existing MAX and assigns the next sequence", async () => {
   await harness.withDatabase(async (database) => {
@@ -304,7 +306,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v9 with required relations", async () => {
+test("[01] fresh migration installs v1 through v10 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -319,6 +321,7 @@ test("[01] fresh migration installs v1 through v9 with required relations", asyn
         { version: 7, name: "prototype_artifact_persistence" },
         { version: 8, name: "a26_changeset_uow_and_blob_store" },
         { version: 9, name: "workflow_graph_revisions" },
+        { version: 10, name: "workflow_run_event_log" },
       ],
     );
     const requiredRelations = [
@@ -343,6 +346,9 @@ test("[01] fresh migration installs v1 through v9 with required relations", asyn
       "workflow_graph",
       "workflow_graph_revision",
       "workflow_graph_save_idempotency",
+      "workflow_run",
+      "workflow_run_event",
+      "workflow_run_start_idempotency",
     ];
     const relations = await database.pool.query(
       `SELECT relname
@@ -444,7 +450,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     }, { migrate: false });
   }
 });

@@ -1,0 +1,302 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  WorkflowRunEngine,
+  type WorkflowBlockExecutionInput,
+  type WorkflowGraphDocument,
+  type WorkflowPortOutput,
+  type WorkflowRun,
+} from "@societas/workflow-graph";
+
+import {
+  createPgSqlClient,
+  PostgresCodecError,
+  PostgresWorkflowGraphStore,
+  PostgresWorkflowRunStore,
+  WorkflowRunStoreError,
+  type SqlClient,
+} from "../src/index.js";
+import type { PostgresContractHarness } from "./harness.js";
+
+const NOW = "2026-07-31T12:00:00.000Z";
+
+function graph(overrides: Partial<WorkflowGraphDocument> = {}): WorkflowGraphDocument {
+  return {
+    graphId: "graph-1",
+    projectId: "project-1",
+    boardId: "board-1",
+    version: 1,
+    blocks: [
+      {
+        blockId: "input",
+        kind: "input",
+        label: "Brief",
+        position: { x: 0, y: 0 },
+        config: { text: "Build a dashboard" },
+      },
+      {
+        blockId: "prototype",
+        kind: "prototype",
+        label: "Prototype",
+        position: { x: 240, y: 0 },
+        config: { intent: "Build the dashboard" },
+      },
+    ],
+    edges: [{
+      edgeId: "edge-1",
+      sourceBlockId: "input",
+      sourcePortId: "value",
+      targetBlockId: "prototype",
+      targetPortId: "instructions",
+    }],
+    createdBy: "human-1",
+    updatedBy: "human-1",
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+function run(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
+  return {
+    runId: "run-1",
+    projectId: "project-1",
+    graphId: "graph-1",
+    graphVersion: 1,
+    policy: { maxParallelism: 2, maxAttemptsPerBlock: 2 },
+    createdBy: "human-1",
+    createdAt: NOW,
+    ...overrides,
+  };
+}
+
+function output(input: WorkflowBlockExecutionInput): WorkflowPortOutput[] {
+  if (input.block.kind === "input") {
+    return [{ portId: "value", context: { kind: "text", value: input.block.config.text } }];
+  }
+  return [{
+    portId: "artifact",
+    context: { kind: "artifact-revision", value: { revisionId: "prototype-revision-1" } },
+  }];
+}
+
+async function saveGraph(store: PostgresWorkflowGraphStore, document: WorkflowGraphDocument): Promise<void> {
+  await store.saveGraph({
+    document,
+    expectedVersion: 0,
+    actorId: document.updatedBy,
+    idempotencyKey: "save-graph-1",
+  });
+}
+
+async function expectCode(action: Promise<unknown>, code: WorkflowRunStoreError["code"]): Promise<void> {
+  await assert.rejects(action, (error: unknown) => {
+    assert.ok(error instanceof WorkflowRunStoreError);
+    assert.equal(error.code, code);
+    return true;
+  });
+}
+
+export function registerWorkflowRunContracts(harness: PostgresContractHarness): void {
+  test("[WR01] creates, replays, and recovers a queued run pinned to one graph revision", async () => {
+    await harness.withDatabase(async (database) => {
+      await saveGraph(new PostgresWorkflowGraphStore(database.client), graph());
+      const store = new PostgresWorkflowRunStore(database.client);
+      const initial = await store.createRun({ run: run(), idempotencyKey: "start-1" });
+      const replay = await store.createRun({ run: run(), idempotencyKey: "start-1" });
+
+      assert.equal(initial.status, "queued");
+      assert.deepEqual(replay, initial);
+      assert.deepEqual(await new PostgresWorkflowRunStore(database.client).getRunSnapshot(
+        "project-1",
+        "run-1",
+      ), initial);
+      assert.deepEqual(await store.listRunEvents("project-1", "run-1"), []);
+      const counts = await database.pool.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM workflow_run) AS runs,
+           (SELECT COUNT(*)::int FROM workflow_run_event) AS events,
+           (SELECT COUNT(*)::int FROM workflow_run_start_idempotency) AS starts`,
+      );
+      assert.deepEqual(counts.rows[0], { runs: 1, events: 0, starts: 1 });
+    });
+  });
+
+  test("[WR02] executes through PostgreSQL and reconstructs dependency outputs after restart", async () => {
+    await harness.withDatabase(async (database) => {
+      const graphStore = new PostgresWorkflowGraphStore(database.client);
+      const document = graph();
+      await saveGraph(graphStore, document);
+      const runStore = new PostgresWorkflowRunStore(database.client);
+      await runStore.createRun({ run: run(), idempotencyKey: "start-1" });
+      let eventId = 0;
+      let time = Date.parse(NOW);
+      const runtime = new WorkflowRunEngine({
+        graphReader: graphStore,
+        runStore,
+        executor: { executeBlock: async (input) => output(input) },
+        clock: { now: () => new Date(time += 1_000).toISOString() },
+        mintEventId: () => `event-${++eventId}`,
+      });
+
+      const snapshot = await runtime.execute("project-1", "run-1");
+      assert.equal(snapshot.status, "succeeded");
+      assert.deepEqual(
+        snapshot.blocks.find((block) => block.blockId === "prototype")?.attempts[0]?.outputs,
+        [{
+          portId: "artifact",
+          context: { kind: "artifact-revision", value: { revisionId: "prototype-revision-1" } },
+        }],
+      );
+      assert.deepEqual(
+        await new PostgresWorkflowRunStore(database.client).getRunSnapshot("project-1", "run-1"),
+        snapshot,
+      );
+      assert.deepEqual(
+        (await runStore.listRunEvents("project-1", "run-1")).map((event) => event.sequence),
+        [1, 2, 3, 4, 5, 6],
+      );
+    });
+  });
+
+  test("[WR03] isolates Projects and rejects changed start or event idempotency reuse", async () => {
+    await harness.withDatabase(async (database) => {
+      const graphStore = new PostgresWorkflowGraphStore(database.client);
+      await saveGraph(graphStore, graph());
+      await saveGraph(graphStore, graph({
+        projectId: "project-2",
+        boardId: "board-2",
+        createdBy: "human-2",
+        updatedBy: "human-2",
+      }));
+      const store = new PostgresWorkflowRunStore(database.client);
+      await store.createRun({ run: run(), idempotencyKey: "start-1" });
+      await expectCode(
+        store.createRun({ run: run({ graphVersion: 2 }), idempotencyKey: "start-1" }),
+        "conflicting_record",
+      );
+      await store.createRun({
+        run: run({ projectId: "project-2", createdBy: "human-2" }),
+        idempotencyKey: "start-1",
+      });
+      assert.equal((await store.getRunSnapshot("project-1", "run-1"))?.run.createdBy, "human-1");
+      assert.equal((await store.getRunSnapshot("project-2", "run-1"))?.run.createdBy, "human-2");
+
+      const started = {
+        projectId: "project-1",
+        runId: "run-1",
+        event: { type: "run_started", eventId: "event-1", observedAt: "2026-07-31T12:00:01.000Z" } as const,
+      };
+      await store.appendEvent(started);
+      assert.equal((await store.appendEvent(started)).highWaterSequence, 1);
+      await expectCode(store.appendEvent({
+        ...started,
+        event: {
+          type: "run_cancel_requested",
+          eventId: "event-1",
+          observedAt: "2026-07-31T12:00:01.000Z",
+          requestedBy: "human-1",
+        },
+      }), "conflicting_record");
+    });
+  });
+
+  test("[WR04] concurrent independent block starts serialize into one gap-free event stream", async () => {
+    await harness.withDatabase(async (database) => {
+      const document = graph({
+        blocks: [
+          { blockId: "a", kind: "input", label: "A", position: { x: 0, y: 0 }, config: { text: "A" } },
+          { blockId: "b", kind: "input", label: "B", position: { x: 120, y: 0 }, config: { text: "B" } },
+        ],
+        edges: [],
+      });
+      await saveGraph(new PostgresWorkflowGraphStore(database.client), document);
+      const first = new PostgresWorkflowRunStore(database.client);
+      await first.createRun({ run: run(), idempotencyKey: "start-1" });
+      await first.appendEvent({
+        projectId: "project-1",
+        runId: "run-1",
+        event: { type: "run_started", eventId: "event-1", observedAt: "2026-07-31T12:00:01.000Z" },
+      });
+      const secondPool = database.createPool(2);
+      try {
+        const second = new PostgresWorkflowRunStore(createPgSqlClient(secondPool));
+        await Promise.all([
+          first.appendEvent({
+            projectId: "project-1",
+            runId: "run-1",
+            event: {
+              type: "block_started",
+              eventId: "event-a",
+              observedAt: "2026-07-31T12:00:02.000Z",
+              blockId: "a",
+              attemptNumber: 1,
+            },
+          }),
+          second.appendEvent({
+            projectId: "project-1",
+            runId: "run-1",
+            event: {
+              type: "block_started",
+              eventId: "event-b",
+              observedAt: "2026-07-31T12:00:02.000Z",
+              blockId: "b",
+              attemptNumber: 1,
+            },
+          }),
+        ]);
+        const events = await first.listRunEvents("project-1", "run-1");
+        assert.deepEqual(events.map((event) => event.sequence), [1, 2, 3]);
+        assert.deepEqual(
+          new Set(events.slice(1).map((event) => event.type === "block_started" && event.blockId)),
+          new Set(["a", "b"]),
+        );
+      } finally {
+        await secondPool.end();
+      }
+    });
+  });
+
+  test("[WR05] a late projection write failure rolls back the immutable event", async () => {
+    await harness.withDatabase(async (database) => {
+      await saveGraph(new PostgresWorkflowGraphStore(database.client), graph());
+      const store = new PostgresWorkflowRunStore(database.client);
+      await store.createRun({ run: run(), idempotencyKey: "start-1" });
+      const faultClient: SqlClient = {
+        query: database.client.query.bind(database.client),
+        transaction: (action) => database.client.transaction((tx) => action({
+          query(text, params) {
+            if (/^\s*UPDATE workflow_run/u.test(text)) throw new Error("injected run projection failure");
+            return tx.query(text, params);
+          },
+        })),
+      };
+      await assert.rejects(
+        new PostgresWorkflowRunStore(faultClient).appendEvent({
+          projectId: "project-1",
+          runId: "run-1",
+          event: {
+            type: "run_started",
+            eventId: "event-1",
+            observedAt: "2026-07-31T12:00:01.000Z",
+          },
+        }),
+        /injected run projection failure/u,
+      );
+      assert.equal((await store.getRunSnapshot("project-1", "run-1"))?.highWaterSequence, 0);
+      assert.deepEqual(await store.listRunEvents("project-1", "run-1"), []);
+
+      await database.pool.query(
+        `UPDATE workflow_run
+         SET snapshot = jsonb_set(snapshot, '{status}', '"succeeded"'::jsonb),
+             status = 'succeeded'`,
+      );
+      await assert.rejects(
+        store.getRunSnapshot("project-1", "run-1"),
+        (error: unknown) => error instanceof PostgresCodecError
+          && error.field === "workflow_run.snapshot",
+      );
+    });
+  });
+}

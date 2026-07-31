@@ -185,3 +185,31 @@ test("v9 creates immutable workflow revisions with a deferred CAS head", async (
   assert.match(headFk, /DEFERRABLE INITIALLY DEFERRED/);
   assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, graph_id, idempotency_key\)/);
 });
+
+test("v10 creates reconstructable workflow runs and an immutable event log", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+  const run = queries.find((query) => query.startsWith("CREATE TABLE workflow_run ("));
+  const event = queries.find((query) => query.startsWith("CREATE TABLE workflow_run_event ("));
+  const start = queries.find((query) => query.startsWith("CREATE TABLE workflow_run_start_idempotency ("));
+  assert.ok(run, JSON.stringify(queries));
+  assert.ok(event, JSON.stringify(queries));
+  assert.ok(start, JSON.stringify(queries));
+  assert.match(run, /workflow_run_graph_revision_fkey/);
+  assert.match(run, /snapshot->'run' = document/);
+  assert.match(event, /UNIQUE \(project_id, run_id, event_id\)/);
+  assert.match(start, /PRIMARY KEY \(project_id, actor_id, idempotency_key\)/);
+});
