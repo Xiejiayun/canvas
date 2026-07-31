@@ -16,6 +16,7 @@
     "paths": {
       "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
       "@societas/agent-lifecycle": ["../agent-lifecycle/src/index.ts"],
+      "@societas/agent-lifecycle-contracts": ["../agent-lifecycle-contracts/src/index.ts"],
       "@societas/board-read-model": ["../board-read-model/src/index.ts"],
       "@societas/board-schema": ["../board-schema/src/index.ts"],
       "@societas/blob-store-contracts": ["../blob-store-contracts/src/index.ts"],

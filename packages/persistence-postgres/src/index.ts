@@ -18,6 +18,16 @@ export type {
   RetryAgentTaskInput,
 } from "./agent-lifecycle-facade.js";
 export { decodeGeneratedCandidates } from "./agent-lifecycle-codec.js";
+export {
+  AgentOrchestrationStoreError,
+  PostgresAgentOrchestrationStore,
+} from "./agent-orchestration-store.js";
+export type {
+  AgentOrchestrationStoreErrorCode,
+  CreateAgentOrchestrationRunInput,
+  SaveAgentRunObservationInput,
+  StoredAgentOrchestrationRun,
+} from "./agent-orchestration-store.js";
 export { PostgresCandidateStore } from "./candidate-adapter.js";
 export { PostgresCandidateApplyFacade } from "./candidate-apply-facade.js";
 export type {

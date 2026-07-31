@@ -490,6 +490,9 @@ importers:
       '@societas/agent-lifecycle':
         specifier: workspace:*
         version: link:../agent-lifecycle
+      '@societas/agent-lifecycle-contracts':
+        specifier: workspace:*
+        version: link:../agent-lifecycle-contracts
       '@societas/blob-store-contracts':
         specifier: workspace:*
         version: link:../blob-store-contracts

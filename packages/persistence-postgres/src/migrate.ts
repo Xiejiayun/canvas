@@ -886,6 +886,76 @@ const MIGRATIONS: readonly Migration[] = [
          ON workflow_run_execution_lease (released_at, expires_at, project_id, run_id)`,
     ],
   },
+  {
+    version: 12,
+    name: "agent_orchestration_observations",
+    statements: [
+      `CREATE TABLE agent_orchestration_run (
+         project_id TEXT NOT NULL,
+         run_id TEXT NOT NULL,
+         board_id TEXT NOT NULL,
+         task_id TEXT NOT NULL REFERENCES agent_task (task_id),
+         authorized_phases JSONB NOT NULL,
+         document JSONB NOT NULL,
+         plan_hash TEXT NOT NULL,
+         current_observation_version BIGINT NOT NULL CHECK (current_observation_version >= 1),
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, run_id),
+         CONSTRAINT agent_orchestration_run_identity_check
+           CHECK (project_id <> '' AND run_id <> '' AND board_id <> '' AND task_id <> '' AND created_by <> ''),
+         CONSTRAINT agent_orchestration_run_document_check CHECK (
+           jsonb_typeof(authorized_phases) = 'array'
+           AND jsonb_array_length(authorized_phases) > 0
+           AND jsonb_typeof(document) = 'object'
+           AND document->>'runId' IS NOT DISTINCT FROM run_id
+           AND (document->>'createdAt')::timestamptz = created_at
+         ),
+         CONSTRAINT agent_orchestration_run_time_check CHECK (created_at <= updated_at),
+         CONSTRAINT agent_orchestration_run_current_observation_key
+           UNIQUE (project_id, run_id, current_observation_version)
+       )`,
+      `CREATE TABLE agent_orchestration_observation_revision (
+         project_id TEXT NOT NULL,
+         run_id TEXT NOT NULL,
+         version BIGINT NOT NULL CHECK (version >= 1),
+         document JSONB NOT NULL,
+         content_hash TEXT NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, run_id, version),
+         CONSTRAINT agent_orchestration_observation_run_fkey
+           FOREIGN KEY (project_id, run_id)
+           REFERENCES agent_orchestration_run (project_id, run_id),
+         CONSTRAINT agent_orchestration_observation_document_check CHECK (
+           jsonb_typeof(document) = 'object'
+           AND document->>'runId' IS NOT DISTINCT FROM run_id
+           AND (document->>'updatedAt')::timestamptz = created_at
+         )
+       )`,
+      `ALTER TABLE agent_orchestration_run
+         ADD CONSTRAINT agent_orchestration_run_current_observation_fkey
+         FOREIGN KEY (project_id, run_id, current_observation_version)
+         REFERENCES agent_orchestration_observation_revision (project_id, run_id, version)
+         DEFERRABLE INITIALLY DEFERRED`,
+      `CREATE TABLE agent_orchestration_save_idempotency (
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         run_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         observation_version BIGINT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, actor_id, run_id, idempotency_key),
+         CONSTRAINT agent_orchestration_save_observation_fkey
+           FOREIGN KEY (project_id, run_id, observation_version)
+           REFERENCES agent_orchestration_observation_revision (project_id, run_id, version)
+       )`,
+      `CREATE INDEX agent_orchestration_task_idx
+         ON agent_orchestration_run (project_id, board_id, task_id, created_at, run_id)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

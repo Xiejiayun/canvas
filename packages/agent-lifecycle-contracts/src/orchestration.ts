@@ -27,6 +27,7 @@ const DATA_CLASSES = new Set<AgentDataClass>(["public", "project_private", "rest
 const WORK_STATUSES = new Set<AgentWorkStatus>([
   "blocked", "queued", "running", "succeeded", "failed", "cancelled",
 ]);
+const RUN_STATUSES = new Set(["planned", "running", "partial", "succeeded", "failed", "cancelled"]);
 
 function fail(path: string, message: string): never {
   throw new AgentLifecycleValidationError("invalid_value", path, message);
@@ -225,8 +226,9 @@ export function validateAgentRunObservation(
   run: AgentRun,
 ): asserts value is AgentRunObservation {
   const observation = object(value, "$");
-  closed(observation, ["runId", "nodeObservations", "sources", "intermediateArtifacts", "handoffs", "findings", "updatedAt"], "$");
+  closed(observation, ["runId", "status", "nodeObservations", "sources", "intermediateArtifacts", "handoffs", "findings", "updatedAt"], "$");
   if (string(observation, "runId", "$") !== run.runId) fail("$.runId", "must match AgentRun.runId");
+  if (!RUN_STATUSES.has(string(observation, "status", "$"))) fail("$.status", "is unsupported");
   const nodes = new Map(run.phaseDag.map((node) => [node.nodeId, node]));
   const rawNodeObservations = observation["nodeObservations"];
   if (!Array.isArray(rawNodeObservations)) fail("$.nodeObservations", "must be an array");
@@ -235,6 +237,9 @@ export function validateAgentRunObservation(
     fail("$.nodeObservations", "must contain each run node exactly once");
   }
   observed.forEach((item, index) => { if (!nodes.has(item.nodeId)) fail(`$.nodeObservations[${index}].nodeId`, "is not declared by the run"); });
+  observed.forEach((item, index) => {
+    if (item.nodeId !== run.phaseDag[index]?.nodeId) fail(`$.nodeObservations[${index}].nodeId`, "must follow the AgentRun node order");
+  });
 
   const validateLinkedArray = (
     key: "sources" | "intermediateArtifacts" | "handoffs",
@@ -302,6 +307,108 @@ export function validateAgentRunObservation(
   iso(observation, "updatedAt", "$");
 }
 
+const RUN_TRANSITIONS = new Map([
+  ["planned", new Set(["planned", "running", "failed", "cancelled"])],
+  ["running", new Set(["running", "partial", "succeeded", "failed", "cancelled"])],
+  ["partial", new Set(["partial", "running", "succeeded", "failed", "cancelled"])],
+  ["succeeded", new Set(["succeeded"])],
+  ["failed", new Set(["failed"])],
+  ["cancelled", new Set(["cancelled"])],
+]);
+
+const NODE_TRANSITIONS = new Map<AgentWorkStatus, ReadonlySet<AgentWorkStatus>>([
+  ["blocked", new Set(["blocked", "queued", "running", "succeeded", "failed", "cancelled"])],
+  ["queued", new Set(["queued", "running", "succeeded", "failed", "cancelled"])],
+  ["running", new Set(["running", "succeeded", "failed", "cancelled"])],
+  ["succeeded", new Set(["succeeded"])],
+  ["failed", new Set(["failed", "queued", "running", "succeeded", "cancelled"])],
+  ["cancelled", new Set(["cancelled"])],
+]);
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  const record = value as Rec;
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
+}
+
+function assertPrefix(previous: readonly string[], next: readonly string[], path: string): void {
+  if (previous.length > next.length || previous.some((value, index) => next[index] !== value)) {
+    fail(path, "must preserve prior entries in order");
+  }
+}
+
+function assertAppendOnly<T extends Rec>(
+  previous: readonly T[],
+  next: readonly T[],
+  identity: keyof T,
+  path: string,
+): void {
+  if (previous.length > next.length) fail(path, "must be append-only");
+  previous.forEach((item, index) => {
+    if (next[index]?.[identity] !== item[identity] || canonical(next[index]) !== canonical(item)) {
+      fail(`${path}[${index}]`, "must preserve prior evidence in order");
+    }
+  });
+}
+
+/** Every observation revision preserves earlier Attempts and evidence; retry appends rather than overwrites. */
+export function validateAgentRunObservationTransition(
+  previous: AgentRunObservation,
+  next: AgentRunObservation,
+  run: AgentRun,
+): void {
+  validateAgentRunObservation(previous, run);
+  validateAgentRunObservation(next, run);
+  if (canonical(previous) === canonical(next)) fail("$", "must change the observation");
+  if (Date.parse(next.updatedAt) < Date.parse(previous.updatedAt)) fail("$.updatedAt", "must not move backwards");
+  if (!RUN_TRANSITIONS.get(previous.status)?.has(next.status)) fail("$.status", `cannot transition from ${previous.status} to ${next.status}`);
+  if (previous.status === "succeeded" || previous.status === "failed" || previous.status === "cancelled") {
+    fail("$.status", `terminal ${previous.status} observation is immutable`);
+  }
+
+  previous.nodeObservations.forEach((prior, index) => {
+    const current = next.nodeObservations[index]!;
+    const path = `$.nodeObservations[${index}]`;
+    if (!NODE_TRANSITIONS.get(prior.status)?.has(current.status)) fail(`${path}.status`, `cannot transition from ${prior.status} to ${current.status}`);
+    if (Date.parse(current.updatedAt) < Date.parse(prior.updatedAt)) fail(`${path}.updatedAt`, "must not move backwards");
+    if ((prior.status === "succeeded" || prior.status === "cancelled") && canonical(prior) !== canonical(current)) {
+      fail(path, `terminal ${prior.status} node observation is immutable`);
+    }
+    assertPrefix(prior.attemptIds, current.attemptIds, `${path}.attemptIds`);
+    assertPrefix(prior.outputRefs, current.outputRefs, `${path}.outputRefs`);
+    if (prior.selectedModelId !== undefined && current.selectedModelId !== prior.selectedModelId && prior.status !== "failed") {
+      fail(`${path}.selectedModelId`, "may change only for a retry after failure");
+    }
+    const retryStarted = prior.status === "failed" && current.attemptIds.length > prior.attemptIds.length;
+    if (!retryStarted && current.progress.completed < prior.progress.completed) {
+      fail(`${path}.progress.completed`, "must not regress within one Attempt");
+    }
+    if (
+      current.usage.inputTokens < prior.usage.inputTokens
+      || current.usage.outputTokens < prior.usage.outputTokens
+      || current.usage.costMicros < prior.usage.costMicros
+      || current.usage.wallClockMs < prior.usage.wallClockMs
+    ) fail(`${path}.usage`, "must be cumulative");
+  });
+
+  assertAppendOnly(previous.sources as unknown as Rec[], next.sources as unknown as Rec[], "sourceRef", "$.sources");
+  assertAppendOnly(previous.intermediateArtifacts as unknown as Rec[], next.intermediateArtifacts as unknown as Rec[], "artifactRef", "$.intermediateArtifacts");
+  assertAppendOnly(previous.handoffs as unknown as Rec[], next.handoffs as unknown as Rec[], "handoffId", "$.handoffs");
+  const nextFindings = new Map(next.findings.map((finding) => [finding.findingId, finding]));
+  previous.findings.forEach((finding, index) => {
+    if (next.findings[index]?.findingId !== finding.findingId) fail(`$.findings[${index}]`, "must preserve prior finding order");
+    const current = nextFindings.get(finding.findingId);
+    if (current === undefined) fail(`$.findings[${index}]`, "must preserve prior findings");
+    const { status: _previousStatus, ...previousIdentity } = finding;
+    const { status: _nextStatus, ...nextIdentity } = current;
+    if (canonical(previousIdentity) !== canonical(nextIdentity)) fail(`$.findings[${index}]`, "immutable finding evidence changed");
+    if (finding.status !== current.status && !(finding.status === "open" && (current.status === "resolved" || current.status === "waived"))) {
+      fail(`$.findings[${index}].status`, `cannot transition from ${finding.status} to ${current.status}`);
+    }
+  });
+}
+
 function budgetExceeded(node: AgentPhaseNode, observation: AgentNodeObservation): boolean {
   return observation.usage.inputTokens + observation.usage.outputTokens > node.budgets.maxTokens
     || observation.usage.costMicros > node.budgets.maxCostMicros
@@ -324,7 +431,7 @@ export function evaluateAgentCandidateReadiness(
   const blockingFindingIds = observation.findings
     .filter((finding) => finding.status !== "resolved" && (finding.severity === "blocker" || finding.severity === "major"))
     .map((finding) => finding.findingId);
-  return blockingNodeIds.length === 0 && blockingFindingIds.length === 0 && budgetExceededNodeIds.length === 0
+  return observation.status === "succeeded" && blockingNodeIds.length === 0 && blockingFindingIds.length === 0 && budgetExceededNodeIds.length === 0
     ? { ready: true }
-    : { ready: false, blockingNodeIds, blockingFindingIds, budgetExceededNodeIds };
+    : { ready: false, runStatus: observation.status, blockingNodeIds, blockingFindingIds, budgetExceededNodeIds };
 }

@@ -238,3 +238,33 @@ test("v11 fences workflow execution with a versioned renewable lease", async () 
   assert.match(lease, /workflow_run_execution_lease_run_fkey/);
   assert.match(lease, /released_at TIMESTAMPTZ/);
 });
+
+test("v12 persists immutable Agent plans behind versioned observable snapshots", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+  const run = queries.find((query) => query.startsWith("CREATE TABLE agent_orchestration_run ("));
+  const observation = queries.find((query) => query.startsWith("CREATE TABLE agent_orchestration_observation_revision ("));
+  const headFk = queries.find((query) => query.startsWith("ALTER TABLE agent_orchestration_run ADD CONSTRAINT agent_orchestration_run_current_observation_fkey"));
+  const idempotency = queries.find((query) => query.startsWith("CREATE TABLE agent_orchestration_save_idempotency ("));
+  assert.ok(run, JSON.stringify(queries));
+  assert.ok(observation, JSON.stringify(queries));
+  assert.ok(headFk, JSON.stringify(queries));
+  assert.ok(idempotency, JSON.stringify(queries));
+  assert.match(run, /task_id TEXT NOT NULL REFERENCES agent_task/);
+  assert.match(observation, /agent_orchestration_observation_document_check/);
+  assert.match(headFk, /DEFERRABLE INITIALLY DEFERRED/);
+  assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, run_id, idempotency_key\)/);
+});

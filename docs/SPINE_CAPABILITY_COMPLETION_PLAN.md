@@ -324,5 +324,16 @@ depends on durable revision, graph, and Agent truth established earlier.
   nodes. Candidate readiness fails closed on incomplete work, budget overflow,
   or unresolved blocker/major findings. A curated model registry and deterministic
   policy router select by capability, context window, data class, and explicit
-  fallback rules without placing provider identifiers in the task plan. All 33
-  Agent lifecycle contract tests and repository-wide verification pass.
+  fallback rules without placing provider identifiers in individual work
+  nodes. All 33 Agent lifecycle contract tests and repository-wide verification
+  pass.
+- Phase 3 batch 2 is complete: PostgreSQL v12 stores each immutable AgentRun
+  plan behind a versioned AgentRunObservation head tied to the durable Agent
+  task. Project/Board/Task identity, content hashes, exact idempotency replay,
+  optimistic CAS, concurrent single-winner updates, immutable history, and
+  transaction rollback are enforced. Observation transitions preserve Attempt
+  order, cumulative usage, sources, intermediate artifacts, handoffs, findings,
+  and terminal evidence; retries append new Attempts instead of rewriting prior
+  proof. All 34 Agent lifecycle contract tests, 87 PostgreSQL unit tests, the
+  complete 123-case real PostgreSQL contract suite, and repository-wide
+  verification pass.

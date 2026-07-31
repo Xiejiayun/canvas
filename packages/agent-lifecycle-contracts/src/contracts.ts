@@ -267,6 +267,7 @@ export interface ReviewerFinding {
 
 export interface AgentRunObservation {
   runId: ID;
+  status: AgentRunStatus;
   nodeObservations: AgentNodeObservation[];
   sources: AgentSourceReference[];
   intermediateArtifacts: AgentIntermediateArtifact[];
@@ -279,6 +280,7 @@ export type AgentCandidateReadiness =
   | { ready: true }
   | {
       ready: false;
+      runStatus: AgentRunStatus;
       blockingNodeIds: ID[];
       blockingFindingIds: ID[];
       budgetExceededNodeIds: ID[];

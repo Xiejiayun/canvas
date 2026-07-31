@@ -10,6 +10,7 @@ import {
   routeAgentModel,
   validateAgentRun,
   validateAgentRunObservation,
+  validateAgentRunObservationTransition,
   validateAgentModelPolicy,
   validateCuratedModel,
   validateAttempt,
@@ -275,6 +276,7 @@ function observation(overrides: Partial<AgentRunObservation> = {}): AgentRunObse
   }));
   return {
     runId: "run-1",
+    status: "succeeded",
     nodeObservations,
     sources: [{ sourceRef: "source-1", nodeId: "b", uri: "https://example.com", title: "Source", contentHash: DIGEST }],
     intermediateArtifacts: [{ artifactRef: "artifact-b", nodeId: "b", kind: "proposal", contentHash: DIGEST, createdAt: NOW }],
@@ -295,6 +297,7 @@ test("observable task tree accepts complete lineage and becomes candidate-ready"
 test("review findings, failed work, and budget overflow block candidate readiness", () => {
   const run = observableRun();
   const current = observation({
+    status: "failed",
     nodeObservations: observation().nodeObservations.map((node) => node.nodeId === "b"
       ? { ...node, status: "failed", usage: { ...node.usage, outputTokens: 1000 } }
       : node),
@@ -305,6 +308,7 @@ test("review findings, failed work, and budget overflow block candidate readines
   });
   assert.deepEqual(evaluateAgentCandidateReadiness(run, current), {
     ready: false,
+    runStatus: "failed",
     blockingNodeIds: ["b"],
     blockingFindingIds: ["finding-1"],
     budgetExceededNodeIds: ["b"],
@@ -323,6 +327,33 @@ test("review evidence is role-bound and repair attempts are bounded", () => {
     summary: "Repair exhausted", evidenceRefs: [], repairAttempt: 3, createdAt: NOW,
   }] });
   assert.throws(() => validateAgentRunObservation(overLimit, run), /exceeds the run repair limit/);
+});
+
+test("observation transitions append retry Attempts and preserve cumulative evidence", () => {
+  const run = observableRun();
+  const running = observation({
+    status: "running",
+    nodeObservations: observation().nodeObservations.map((node) => node.nodeId === "b"
+      ? { ...node, status: "running" as const }
+      : node.nodeId === "c" ? { ...node, status: "blocked" as const } : node),
+  });
+  const failed = structuredClone(running);
+  failed.status = "partial";
+  failed.nodeObservations[1]!.status = "failed";
+  assert.doesNotThrow(() => validateAgentRunObservationTransition(running, failed, run));
+
+  const retry = structuredClone(failed);
+  retry.status = "running";
+  retry.nodeObservations[1]!.status = "queued";
+  retry.nodeObservations[1]!.attemptIds.push("attempt-b-2");
+  assert.doesNotThrow(() => validateAgentRunObservationTransition(failed, retry, run));
+
+  const corrupt = structuredClone(retry);
+  corrupt.nodeObservations[1]!.attemptIds = ["attempt-b-2"];
+  assert.throws(() => validateAgentRunObservationTransition(retry, corrupt, run), /preserve prior entries/);
+  const regressed = structuredClone(retry);
+  regressed.nodeObservations[1]!.usage.inputTokens = 0;
+  assert.throws(() => validateAgentRunObservationTransition(retry, regressed, run), /must be cumulative/);
 });
 
 test("AgentRun rejects duplicate node ids and empty dag", () => {
