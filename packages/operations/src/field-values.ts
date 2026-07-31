@@ -22,17 +22,20 @@ const FIELD_VALUE_VALIDATORS: Record<string, Validator> = {
   opacity: isUnitInterval,
   visible: isBool,
   locked: isBool,
+  bookmarked: isBool,
   width: isNonNegNumber,
   height: isNonNegNumber,
   strokeWidth: isNonNegNumber,
   fontSize: isNonNegNumber,
   clipContent: isBool,
+  collapsed: isBool,
   shape: isEnum(["rectangle", "ellipse", "line"]),
   fill: isString,
   stroke: isString,
   color: isString,
   text: isString,
   fontFamily: isString,
+  name: isString,
 };
 
 // Validate a single field's value; reject with detail on failure. The key must

@@ -18,6 +18,7 @@ export interface ElementBase {
   opacity: number;
   visible: boolean;
   locked: boolean;
+  bookmarked?: boolean;
   createdBy: ID;
   updatedBy: ID;
 }
@@ -54,9 +55,11 @@ export interface ImageElement extends ElementBase {
 // Container types own children.
 export interface FrameElement extends ElementBase {
   type: "frame";
+  name?: string;
   width: number;
   height: number;
   clipContent: boolean;
+  collapsed?: boolean;
 }
 
 export interface GroupElement extends ElementBase {

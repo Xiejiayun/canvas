@@ -143,6 +143,7 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
   registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/promote", handlers.workflowRun);
   registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/discard", handlers.workflowRun);
   registerPostRoute(app, "/api/projects/:projectId/generations", handlers.workspace);
+  registerPostRoute(app, "/api/projects/:projectId/canvas-organization", handlers.workspace);
   registerGetRoute(
     app,
     "/api/projects/:projectId/generations/:generationId",

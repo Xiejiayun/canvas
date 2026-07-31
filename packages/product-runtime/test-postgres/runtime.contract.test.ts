@@ -1581,6 +1581,55 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     );
     assert.deepEqual(storedVariant.rows[0]?.["variant_lineage"], modelVariantRevision.variant);
 
+    const organizationWorkspace = await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" });
+    const organizationBoardRevision = (objectBody(organizationWorkspace)["board"] as { boardRevision: number }).boardRevision;
+    const frameCreated = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/canvas-organization",
+      body: {
+        action: "create_frame",
+        idempotencyKey: "runtime-frame-reference",
+        expectedBoardRevision: organizationBoardRevision,
+        clientTimestamp: "2026-07-31T12:20:00.000Z",
+        name: "Reference evidence",
+        frame: { x: 80, y: 60, width: 520, height: 980 },
+        children: [{ elementId: referencePrototype.elementId, x: 40, y: 72 }],
+      },
+    });
+    assert.equal(frameCreated.statusCode, 200);
+    const frameId = (objectBody(frameCreated)["organization"] as { frameId: string }).frameId;
+    const collapseFrameRequest = {
+      method: "POST",
+      path: "/api/projects/project-demo/canvas-organization",
+      body: {
+        action: "update_frame",
+        idempotencyKey: "runtime-frame-collapse",
+        expectedBoardRevision: organizationBoardRevision + 1,
+        clientTimestamp: "2026-07-31T12:20:01.000Z",
+        frameId,
+        fields: { collapsed: true, bookmarked: true },
+      },
+    };
+    const frameCollapsed = await workspaceHandler(collapseFrameRequest);
+    assert.equal(frameCollapsed.statusCode, 200);
+    assert.deepEqual(await workspaceHandler(collapseFrameRequest), frameCollapsed);
+    const collapsedWorkspace = objectBody(frameCollapsed) as {
+      frames: Array<{ elementId: string; collapsed: boolean; bookmarked: boolean }>;
+      prototypes: Array<{ elementId: string; parentId?: string }>;
+    };
+    assert.deepEqual(collapsedWorkspace.frames.find((frame) => frame.elementId === frameId), {
+      elementId: frameId,
+      name: "Reference evidence",
+      transform: { x: 80, y: 60, scaleX: 1, scaleY: 1, rotation: 0 },
+      width: 520,
+      height: 980,
+      locked: false,
+      collapsed: true,
+      bookmarked: true,
+      childElementIds: [referencePrototype.elementId],
+    });
+    assert.equal(collapsedWorkspace.prototypes.find((prototype) => prototype.elementId === referencePrototype.elementId)?.parentId, frameId);
+
     shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);
@@ -1604,6 +1653,19 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     }>).find((prototype) => prototype.revision.revisionId === modelVariantRevision.revisionId);
     assert.equal(recoveredVariant?.revision.variant?.branchId, modelVariantRevision.variant.branchId);
     assert.equal(recoveredVariant?.revision.variant?.modelRoute.modelId, "deterministic-fake-v2");
+    const recoveredFrames = objectBody(workspaceAfterContextRestart)["frames"] as Array<{ elementId: string; collapsed: boolean; bookmarked: boolean; childElementIds: string[] }>;
+    assert.deepEqual(recoveredFrames.find((frame) => frame.elementId === frameId), {
+      elementId: frameId,
+      name: "Reference evidence",
+      transform: { x: 80, y: 60, scaleX: 1, scaleY: 1, rotation: 0 },
+      width: 520,
+      height: 980,
+      locked: false,
+      collapsed: true,
+      bookmarked: true,
+      childElementIds: [referencePrototype.elementId],
+    });
+    assert.equal((objectBody(workspaceAfterContextRestart)["prototypes"] as Array<{ elementId: string; parentId?: string }>).find((prototype) => prototype.elementId === referencePrototype.elementId)?.parentId, frameId);
 
     shutdownStarted = Date.now();
     await runtime.stop();

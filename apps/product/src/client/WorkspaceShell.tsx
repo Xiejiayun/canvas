@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronDown, Circle, Command, Cpu, Download, GitBranch, Image, Layers3, LayoutDashboard, Link2, LoaderCircle, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Shapes, Sparkles, Trash2, Type, Undo2, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Command, Cpu, Download, FolderPlus, GitBranch, Image, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Shapes, Sparkles, Trash2, Type, Undo2, X } from "lucide-react";
 import {
   MAX_ARTIFACT_REFERENCE_PINS,
   buildPromptContextProjection,
@@ -12,10 +12,11 @@ import {
 import "@xyflow/react/dist/style.css";
 import "konsta/react/theme.css";
 import "./workspace.css";
+import { buildCanvasSearchIndex, searchCanvas, type CanvasSearchResult } from "./canvas-search";
 import { nextClientId } from "./client-id";
 import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
 import { InfiniteCanvas } from "./InfiniteCanvas";
-import { type PromptScope, type Prototype, type UiNode } from "./model";
+import { prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type PromptScope, type Prototype, type UiNode } from "./model";
 import type { CandidateSet } from "./lifecycle-api";
 import type { OperatorState } from "./operator-state";
 import { prototypePreviewHtml } from "./preview-html";
@@ -44,12 +45,15 @@ interface WorkspaceShellProps {
   projectMemoryStatus?: ProjectMemoryStatus;
   projectMemoryMessage?: string;
   workflowApi?: WorkflowApi;
+  canvasOrganizationPending?: boolean;
+  canvasOrganizationMessage?: string;
   dispatch: Dispatch<WorkspaceAction>;
   onViewChange(view: WorkspaceView): void;
   onHome(): void;
   onPrompt(submission: PromptSubmission): void;
   onSaveProjectContext?(draft: ProjectMemoryDraft): void;
   onReloadProjectContext?(): void;
+  onOrganizeCanvas(request: CanvasOrganizationRequest): void;
   onGenerateVariants(): void;
   onKeep(): void;
   onRevert(): void;
@@ -373,38 +377,139 @@ function ProjectMemoryDrawer({ context, status = "idle", message, onClose, onSav
   </aside>;
 }
 
+function CanvasOrganizerDrawer({ state, pending, message, dispatch, onClose, onOrganize, onNavigate }: {
+  state: WorkspaceState;
+  pending: boolean;
+  message?: string;
+  dispatch: Dispatch<WorkspaceAction>;
+  onClose(): void;
+  onOrganize(request: CanvasOrganizationRequest): void;
+  onNavigate(nodeId: string): void;
+}) {
+  const [query, setQuery] = useState("");
+  const index = useMemo(() => buildCanvasSearchIndex(state.prototypes, state.frames), [state.frames, state.prototypes]);
+  const matches = useMemo(() => searchCanvas(index, query), [index, query]);
+  const bookmarks = index.filter((entry) => entry.bookmarked && (entry.kind === "frame" || entry.kind === "surface"));
+  const selected = currentPrototype(state);
+  const base = (scope: string) => state.boardRevision === undefined ? undefined : {
+    idempotencyKey: nextClientId(`canvas-${scope}`),
+    expectedBoardRevision: state.boardRevision,
+    clientTimestamp: new Date().toISOString(),
+  };
+  const updateFrame = (frame: CanvasFrame, fields: { name?: string; collapsed?: boolean; bookmarked?: boolean }) => {
+    const common = base("frame");
+    if (common !== undefined && !pending) onOrganize({ ...common, action: "update_frame", frameId: frame.id, fields });
+  };
+  const jump = (entry: CanvasSearchResult) => {
+    const containingFrame = entry.frameId === undefined ? undefined : state.frames.find((frame) => frame.id === entry.frameId);
+    if (containingFrame?.collapsed === true) updateFrame(containingFrame, { collapsed: false });
+    if (entry.prototypeId !== undefined) {
+      if (entry.pageId !== undefined) dispatch({ type: "setActivePage", prototypeId: entry.prototypeId, pageId: entry.pageId });
+      if (entry.objectId !== undefined) dispatch({ type: "selectNode", prototypeId: entry.prototypeId, ...(entry.pageId === undefined ? {} : { pageId: entry.pageId }), nodeId: entry.objectId, additive: false });
+      else dispatch({ type: "selectPrototype", prototypeId: entry.prototypeId });
+      onNavigate(entry.prototypeId);
+    } else if (entry.frameId !== undefined) onNavigate(entry.frameId);
+  };
+  const createFrame = () => {
+    if (selected?.boardElementId === undefined || selected.frameId !== undefined) return;
+    const common = base("create-frame");
+    if (common === undefined) return;
+    const size = prototypeSize(selected);
+    onOrganize({ ...common, action: "create_frame", name: `${selected.title} frame`, frame: { x: selected.x - 40, y: selected.y - 72, width: size.width + 80, height: size.height + 112 }, children: [{ elementId: selected.boardElementId, x: 40, y: 72 }] });
+  };
+  const setBookmark = () => {
+    if (selected?.boardElementId === undefined) return;
+    const common = base("bookmark");
+    if (common !== undefined) onOrganize({ ...common, action: "set_bookmark", elementId: selected.boardElementId, bookmarked: selected.bookmarked !== true });
+  };
+  const moveSelected = (frameId: string | undefined) => {
+    if (selected?.boardElementId === undefined || frameId === selected.frameId) return;
+    const common = base("move-element");
+    if (common === undefined) return;
+    if (frameId === undefined) {
+      const currentFrame = selected.frameId === undefined ? undefined : state.frames.find((frame) => frame.id === selected.frameId);
+      onOrganize({ ...common, action: "move_element", elementId: selected.boardElementId, x: selected.x + (currentFrame?.x ?? 0), y: selected.y + (currentFrame?.y ?? 0) });
+      return;
+    }
+    const frame = state.frames.find((candidate) => candidate.id === frameId);
+    if (frame === undefined) return;
+    const nextY = state.prototypes.filter((prototype) => prototype.frameId === frameId).reduce((bottom, prototype) => Math.max(bottom, prototype.y + prototypeSize(prototype).height + 32), 72);
+    const size = prototypeSize(selected);
+    onOrganize({ ...common, action: "move_element", elementId: selected.boardElementId, frameId, x: 40, y: nextY, frameWidth: Math.max(frame.width, size.width + 80), frameHeight: Math.max(frame.height, nextY + size.height + 40) });
+  };
+  const deleteFrame = (frame: CanvasFrame) => {
+    const children = frame.childElementIds.map((elementId) => {
+      const prototype = state.prototypes.find((candidate) => candidate.boardElementId === elementId);
+      return prototype === undefined ? undefined : { elementId, x: frame.x + prototype.x, y: frame.y + prototype.y };
+    });
+    if (children.some((child) => child === undefined)) return;
+    const common = base("delete-frame");
+    if (common !== undefined) onOrganize({ ...common, action: "delete_frame", frameId: frame.id, children: children as Array<{ elementId: string; x: number; y: number }> });
+  };
+  const visibleResults = query.trim().length === 0 ? bookmarks : matches;
+  return <aside className="canvas-organizer" aria-label="Search and organize Canvas">
+    <header><div><small>Large Canvas navigation</small><strong>Search & organize</strong></div><button type="button" onClick={onClose} aria-label="Close Canvas organizer"><X size={16} /></button></header>
+    <label className="canvas-search"><Search size={15} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search labels and artifact content" /></label>
+    <section className="canvas-search-results"><header><strong>{query.trim().length === 0 ? "Bookmarks" : "Results"}</strong><span>{visibleResults.length}</span></header>{visibleResults.length === 0 ? <p>{query.trim().length === 0 ? "Bookmark a Frame or surface for quick return." : "No matching Canvas content."}</p> : visibleResults.map((entry) => <button type="button" key={entry.id} onClick={() => jump(entry)}><span className={`result-kind ${entry.kind}`}>{entry.kind}</span><div><strong>{entry.title}</strong><small>{entry.detail}</small></div><LocateFixed size={14} /></button>)}</section>
+    <section className="canvas-organizer-selection"><header><strong>Selected surface</strong></header>{selected === undefined ? <p>Select a surface to frame, bookmark, or move it.</p> : <>
+      <div><strong>{selected.title}</strong><small>{selected.frameId === undefined ? "Canvas root" : state.frames.find((frame) => frame.id === selected.frameId)?.name ?? "Frame"}</small></div>
+      <div className="organizer-actions"><button type="button" disabled={pending || selected.boardElementId === undefined || selected.frameId !== undefined} onClick={createFrame}><FolderPlus size={14} />Frame selected</button><button type="button" disabled={pending || selected.boardElementId === undefined} onClick={setBookmark}><Bookmark size={14} fill={selected.bookmarked ? "currentColor" : "none"} />{selected.bookmarked ? "Unbookmark" : "Bookmark"}</button></div>
+      <label>Move to<select disabled={pending || selected.boardElementId === undefined} value={selected.frameId ?? ""} onChange={(event) => moveSelected(event.target.value === "" ? undefined : event.target.value)}><option value="">Canvas root</option>{state.frames.map((frame) => <option key={frame.id} value={frame.id}>{frame.name}</option>)}</select></label>
+    </>}
+    </section>
+    <section className="canvas-frame-list"><header><strong>Frames</strong><span>{state.frames.length}</span></header>{state.frames.length === 0 ? <p>Create a Frame from the selected surface.</p> : state.frames.map((frame) => {
+      const canDelete = frame.childElementIds.every((elementId) => state.prototypes.some((prototype) => prototype.boardElementId === elementId));
+      return <article key={frame.id}><div><input defaultValue={frame.name} aria-label={`Name ${frame.name}`} onBlur={(event) => { const name = event.currentTarget.value.trim(); if (name !== "" && name !== frame.name) updateFrame(frame, { name }); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /><small>{frame.childElementIds.length} surfaces</small></div><div><button type="button" disabled={pending} onClick={() => onNavigate(frame.id)} aria-label={`Jump to ${frame.name}`}><LocateFixed size={13} /></button><button type="button" disabled={pending} onClick={() => updateFrame(frame, { collapsed: !frame.collapsed })}>{frame.collapsed ? "Expand" : "Collapse"}</button><button type="button" disabled={pending} className={frame.bookmarked ? "active" : ""} onClick={() => updateFrame(frame, { bookmarked: !frame.bookmarked })}><Bookmark size={13} fill={frame.bookmarked ? "currentColor" : "none"} /></button><button type="button" disabled={pending || !canDelete} onClick={() => deleteFrame(frame)} aria-label={`Delete ${frame.name}`}><Trash2 size={13} /></button></div></article>;
+    })}</section>
+    <footer><span>{pending ? <><LoaderCircle className="spin" size={13} />Saving organization…</> : "Frames and bookmarks persist with the Board."}</span>{message === undefined ? null : <p role="alert">{message}</p>}</footer>
+  </aside>;
+}
+
 function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose(): void }) {
   const srcDoc = useMemo(() => prototypePreviewHtml(prototype), [prototype]);
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
-export function WorkspaceShell({ state, operator, view, projectContext, projectMemoryStatus, projectMemoryMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, view, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [organizerOpen, setOrganizerOpen] = useState(false);
+  const [navigationTarget, setNavigationTarget] = useState<{ nodeId: string; requestId: number }>();
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
   const draftActionPending = state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0;
   const preview = state.prototypes.find((prototype) => prototype.id === state.previewPrototypeId);
   const addNode = (kind: "text" | "shape" | "image") => dispatch({ type: "addNode", node: nodeTemplate(kind) });
   const focusPrompt = useCallback(() => promptRef.current?.focus(), []);
+  const navigateCanvas = (nodeId: string) => setNavigationTarget((current) => ({ nodeId, requestId: (current?.requestId ?? 0) + 1 }));
+  const organizationBase = (scope: string) => state.boardRevision === undefined ? undefined : {
+    idempotencyKey: nextClientId(`canvas-${scope}`),
+    expectedBoardRevision: state.boardRevision,
+    clientTimestamp: new Date().toISOString(),
+  };
+  const updateFrame = (frame: CanvasFrame, fields: { name?: string; collapsed?: boolean; bookmarked?: boolean }) => {
+    const base = organizationBase("frame");
+    if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "update_frame", frameId: frame.id, fields });
+  };
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (view !== "canvas") return;
       const target = event.target as HTMLElement | null;
       if (target?.matches("input,textarea,select,[contenteditable='true']")) return;
-      if (event.key === "Escape") { if (preview !== undefined) dispatch({ type: "closePreview" }); else dispatch({ type: "focusPrototype" }); }
+      if (event.key === "Escape") { if (preview !== undefined) dispatch({ type: "closePreview" }); else if (organizerOpen) setOrganizerOpen(false); else dispatch({ type: "focusPrototype" }); }
       if (event.key === "Enter" && state.selection.prototypeId !== undefined) dispatch({ type: "focusPrototype", prototypeId: state.selection.prototypeId });
       if (event.key === "Delete" || event.key === "Backspace") dispatch({ type: "deleteSelection" });
       if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "v") dispatch({ type: "setTool", tool: "select" });
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); focusPrompt(); }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") { event.preventDefault(); setOrganizerOpen(true); setMemoryOpen(false); }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") { event.preventDefault(); dispatch({ type: event.shiftKey ? "redo" : "undo" }); }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") { event.preventDefault(); dispatch({ type: "redo" }); }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") { event.preventDefault(); dispatch({ type: "duplicateSelection", idSuffix: nextClientId("copy") }); }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [dispatch, focusPrompt, preview, state.selection.prototypeId, view]);
+  }, [dispatch, focusPrompt, organizerOpen, preview, state.selection.prototypeId, view]);
 
   return <div className="session-shell canvas-skill-shell antialiased">
     <Tooltip.Provider delayDuration={250}><nav className="session-rail" aria-label="Session tools">
@@ -414,7 +519,8 @@ export function WorkspaceShell({ state, operator, view, projectContext, projectM
       <span className="rail-section-label">View</span>
       <RailButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={19} /></RailButton>
       <RailButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={19} /></RailButton>
-      <RailButton label="Project Memory" active={memoryOpen} disabled={state.projectId === undefined} onClick={() => { if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.(); setMemoryOpen((open) => !open); }}><BookOpen size={19} /></RailButton>
+      <RailButton label="Project Memory" active={memoryOpen} disabled={state.projectId === undefined} onClick={() => { if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.(); setMemoryOpen((open) => !open); setOrganizerOpen(false); }}><BookOpen size={19} /></RailButton>
+      <RailButton label="Search & organize" shortcut={`${modifierLabel} F`} active={organizerOpen} disabled={state.projectId === undefined} onClick={() => { setOrganizerOpen((open) => !open); setMemoryOpen(false); }}><Search size={19} /></RailButton>
       {view === "canvas" ? <>
         <span className="rail-divider" />
         <span className="rail-section-label">Create</span>
@@ -441,13 +547,18 @@ export function WorkspaceShell({ state, operator, view, projectContext, projectM
           <div className="session-meta"><span className="workspace-symbol"><Command size={15} /></span><div><small>Canvas / editable workspace</small><strong>{state.projectName}</strong></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
           <div className="workspace-telemetry"><span><Cpu size={13} />Canvas runtime</span><span><Layers3 size={13} />{state.prototypes.length} surfaces</span><button type="button" onClick={focusPrompt}><Sparkles size={14} />Ask Canvas<kbd>{modifierLabel} K</kbd></button></div>
         </header>
-        <InfiniteCanvas state={state} dispatch={dispatch} />
+        <InfiniteCanvas state={state} dispatch={dispatch} navigationTarget={navigationTarget} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
+          const base = organizationBase("move-frame");
+          if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "move_frame", frameId: frame.id, x, y });
+        }} />
         <aside className={`selection-hud${selected === undefined ? " empty" : ""}`} aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>{selected === undefined ? "No active surface" : "Active surface"}</small><strong>{selected?.title ?? "Select an object to inspect"}</strong></div>{selected === undefined ? null : <kbd>↵ Focus</kbd>}</aside>
       </section>
       <CanvasAssistant state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} />
+      {canvasOrganizationMessage === undefined ? null : <div className="canvas-organization-error" role="alert">{canvasOrganizationMessage}</div>}
       </>}
     </main>
     {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
+    {organizerOpen ? <CanvasOrganizerDrawer state={state} pending={canvasOrganizationPending === true} message={canvasOrganizationMessage} dispatch={dispatch} onClose={() => setOrganizerOpen(false)} onOrganize={onOrganizeCanvas} onNavigate={navigateCanvas} /> : null}
     {view !== "canvas" || preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}
   </div>;
 }

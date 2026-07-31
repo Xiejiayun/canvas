@@ -41,6 +41,24 @@ test("create: rejects smuggled extra key not in schema (artifactId on shape)", (
   expectInvalidValue(() => validateNewElement(bad));
 });
 
+test("create: accepts durable bookmark and frame organization metadata", () => {
+  assert.doesNotThrow(() => validateNewElement({
+    id: "frame-1",
+    type: "frame",
+    schemaVersion: 1,
+    transform: { x: 10, y: 20, scaleX: 1, scaleY: 1, rotation: 0 },
+    opacity: 1,
+    visible: true,
+    locked: false,
+    bookmarked: true,
+    name: "Launch flow",
+    width: 640,
+    height: 480,
+    clipContent: false,
+    collapsed: true,
+  }));
+});
+
 test("create: rejects empty/invalid transform", () => {
   const bad = { ...shape("a"), transform: {} };
   expectInvalidValue(() => validateNewElement(bad));

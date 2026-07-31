@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type {
   BoardCommand,
+  BoardDocument,
   BoardElement,
   BoardOperation,
   CreateElementOperation,
@@ -97,6 +98,26 @@ interface DraftPlacementInput {
   locked: boolean;
 }
 
+interface CanvasOrganizationBase {
+  idempotencyKey: string;
+  expectedBoardRevision: number;
+  clientTimestamp: ISODateTime;
+}
+
+type CanvasOrganizationInput = CanvasOrganizationBase & (
+  | {
+      action: "create_frame";
+      name: string;
+      frame: { x: number; y: number; width: number; height: number };
+      children: Array<{ elementId: string; x: number; y: number }>;
+    }
+  | { action: "update_frame"; frameId: string; fields: { name?: string; collapsed?: boolean; bookmarked?: boolean } }
+  | { action: "set_bookmark"; elementId: string; bookmarked: boolean }
+  | { action: "move_element"; elementId: string; frameId?: string; x: number; y: number; frameWidth?: number; frameHeight?: number }
+  | { action: "move_frame"; frameId: string; x: number; y: number }
+  | { action: "delete_frame"; frameId: string; children: Array<{ elementId: string; x: number; y: number }> }
+);
+
 type KeepDocumentResult =
   | { valid: true; document?: PrototypeArtifactDocument; placement?: DraftPlacementInput }
   | { valid: false };
@@ -169,12 +190,28 @@ function prototypePlacement(element: BoardElement): Record<string, unknown> | un
     kind: element.type,
     artifactId: element.artifactId,
     artifactRevisionId: element.artifactRevisionId,
+    ...(element.parentId === undefined ? {} : { parentId: element.parentId }),
     width: element.width,
     height: element.height,
     transform: element.transform,
     opacity: element.opacity,
     visible: element.visible,
     locked: element.locked,
+    bookmarked: element.bookmarked === true,
+  };
+}
+
+function framePlacement(document: BoardDocument, element: Extract<BoardElement, { type: "frame" }>): Record<string, unknown> {
+  return {
+    elementId: element.id,
+    name: element.name ?? "Untitled frame",
+    transform: element.transform,
+    width: element.width,
+    height: element.height,
+    locked: element.locked,
+    collapsed: element.collapsed === true,
+    bookmarked: element.bookmarked === true,
+    childElementIds: structuredClone(document.orderByParent[element.id] ?? []),
   };
 }
 
@@ -190,6 +227,99 @@ function nonEmptyString(value: unknown): string | undefined {
 
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function safeInteger(value: unknown): number | undefined {
+  return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : undefined;
+}
+
+function canonicalTimestamp(value: unknown): ISODateTime | undefined {
+  if (typeof value !== "string") return undefined;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString() === value ? value as ISODateTime : undefined;
+}
+
+function elementPlacements(value: unknown, maximum = 64, allowEmpty = false): Array<{ elementId: string; x: number; y: number }> | undefined {
+  if (!Array.isArray(value) || (!allowEmpty && value.length === 0) || value.length > maximum) return undefined;
+  const placements: Array<{ elementId: string; x: number; y: number }> = [];
+  const ids = new Set<string>();
+  for (const candidate of value) {
+    const item = closedObject(candidate, ["elementId", "x", "y"]);
+    const elementId = nonEmptyString(item?.["elementId"]);
+    const x = finiteNumber(item?.["x"]);
+    const y = finiteNumber(item?.["y"]);
+    if (item === undefined || elementId === undefined || x === undefined || y === undefined || ids.has(elementId)) return undefined;
+    ids.add(elementId);
+    placements.push({ elementId, x, y });
+  }
+  return placements;
+}
+
+function canvasOrganizationInput(value: unknown): CanvasOrganizationInput | undefined {
+  const common = closedObject(value, [
+    "action", "idempotencyKey", "expectedBoardRevision", "clientTimestamp", "name", "frame", "children",
+    "frameId", "fields", "elementId", "bookmarked", "x", "y", "frameWidth", "frameHeight",
+  ]);
+  const action = common?.["action"];
+  const idempotencyKey = nonEmptyString(common?.["idempotencyKey"]);
+  const expectedBoardRevision = safeInteger(common?.["expectedBoardRevision"]);
+  const clientTimestamp = canonicalTimestamp(common?.["clientTimestamp"]);
+  if (common === undefined || idempotencyKey === undefined || expectedBoardRevision === undefined || clientTimestamp === undefined) return undefined;
+  const base = { idempotencyKey, expectedBoardRevision, clientTimestamp };
+  if (action === "create_frame") {
+    const name = nonEmptyString(common["name"]);
+    const frame = closedObject(common["frame"], ["x", "y", "width", "height"]);
+    const x = finiteNumber(frame?.["x"]);
+    const y = finiteNumber(frame?.["y"]);
+    const width = finiteNumber(frame?.["width"]);
+    const height = finiteNumber(frame?.["height"]);
+    const children = elementPlacements(common["children"], 32);
+    if (name === undefined || name.length > 120 || x === undefined || y === undefined || width === undefined || height === undefined || width < 240 || height < 120 || children === undefined) return undefined;
+    return { ...base, action, name, frame: { x, y, width, height }, children };
+  }
+  if (action === "update_frame") {
+    const frameId = nonEmptyString(common["frameId"]);
+    const fields = closedObject(common["fields"], ["name", "collapsed", "bookmarked"]);
+    const name = fields?.["name"] === undefined ? undefined : nonEmptyString(fields["name"]);
+    const collapsed = fields?.["collapsed"];
+    const bookmarked = fields?.["bookmarked"];
+    if (
+      frameId === undefined
+      || fields === undefined
+      || Object.keys(fields).length === 0
+      || (fields["name"] !== undefined && (name === undefined || name.length > 120))
+      || (collapsed !== undefined && typeof collapsed !== "boolean")
+      || (bookmarked !== undefined && typeof bookmarked !== "boolean")
+    ) return undefined;
+    return { ...base, action, frameId, fields: { ...(name === undefined ? {} : { name }), ...(collapsed === undefined ? {} : { collapsed }), ...(bookmarked === undefined ? {} : { bookmarked }) } };
+  }
+  if (action === "set_bookmark") {
+    const elementId = nonEmptyString(common["elementId"]);
+    if (elementId === undefined || typeof common["bookmarked"] !== "boolean") return undefined;
+    return { ...base, action, elementId, bookmarked: common["bookmarked"] };
+  }
+  if (action === "move_element") {
+    const elementId = nonEmptyString(common["elementId"]);
+    const frameId = common["frameId"] === undefined ? undefined : nonEmptyString(common["frameId"]);
+    const x = finiteNumber(common["x"]);
+    const y = finiteNumber(common["y"]);
+    const frameWidth = common["frameWidth"] === undefined ? undefined : finiteNumber(common["frameWidth"]);
+    const frameHeight = common["frameHeight"] === undefined ? undefined : finiteNumber(common["frameHeight"]);
+    if (elementId === undefined || (common["frameId"] !== undefined && frameId === undefined) || x === undefined || y === undefined || (frameWidth !== undefined && frameWidth < 240) || (frameHeight !== undefined && frameHeight < 120)) return undefined;
+    return { ...base, action, elementId, ...(frameId === undefined ? {} : { frameId }), x, y, ...(frameWidth === undefined ? {} : { frameWidth }), ...(frameHeight === undefined ? {} : { frameHeight }) };
+  }
+  if (action === "move_frame") {
+    const frameId = nonEmptyString(common["frameId"]);
+    const x = finiteNumber(common["x"]);
+    const y = finiteNumber(common["y"]);
+    return frameId === undefined || x === undefined || y === undefined ? undefined : { ...base, action, frameId, x, y };
+  }
+  if (action === "delete_frame") {
+    const frameId = nonEmptyString(common["frameId"]);
+    const children = elementPlacements(common["children"], 64, true);
+    return frameId === undefined || children === undefined ? undefined : { ...base, action, frameId, children };
+  }
+  return undefined;
 }
 
 function generationInput(body: unknown): GenerationInput | undefined {
@@ -368,6 +498,194 @@ async function placementWithRevision(
   if (products === undefined) return placement;
   const revision = await products.getRevision(element.artifactRevisionId);
   return revision === undefined ? placement : { ...placement, revision };
+}
+
+async function workspaceBody(
+  port: WorkspaceReadPort,
+  snapshot: BoardSnapshotRecord,
+  projectId: ID,
+  boardId: ID,
+): Promise<Record<string, unknown>> {
+  const prototypes = (await Promise.all(
+    Object.values(snapshot.document.elements).map((element) => placementWithRevision(port, element)),
+  )).filter((placement) => placement !== undefined);
+  const frames = Object.values(snapshot.document.elements)
+    .filter((element): element is Extract<BoardElement, { type: "frame" }> => element.type === "frame")
+    .map((element) => framePlacement(snapshot.document, element));
+  return {
+    schemaVersion: 1,
+    projectId,
+    boardId,
+    board: snapshot.document,
+    prototypes,
+    frames,
+    generations: [],
+    conversation: [],
+  };
+}
+
+function canvasOrganizationOperations(
+  projectId: ID,
+  input: CanvasOrganizationInput,
+): { operations: BoardOperation[]; frameId?: string } {
+  const key = digest(`${projectId}\0canvas-organization\0${input.idempotencyKey}`);
+  const operationId = (suffix: string) => `operation:${key}:${suffix}`;
+  const transform = (x: number, y: number) => ({ x, y, scaleX: 1, scaleY: 1, rotation: 0 });
+  if (input.action === "create_frame") {
+    const frameId = `canvas-frame:${key}`;
+    return {
+      frameId,
+      operations: [{
+        operationId: operationId("create-frame"),
+        schemaVersion: 1,
+        type: "createElement",
+        element: {
+          id: frameId,
+          type: "frame",
+          schemaVersion: 1,
+          transform: transform(input.frame.x, input.frame.y),
+          opacity: 1,
+          visible: true,
+          locked: false,
+          name: input.name,
+          width: input.frame.width,
+          height: input.frame.height,
+          clipContent: false,
+          collapsed: false,
+        },
+      }, {
+        operationId: operationId("place-children"),
+        schemaVersion: 1,
+        type: "transformElements",
+        transforms: input.children.map((child) => ({ elementId: child.elementId, transform: transform(child.x, child.y) })),
+      }, {
+        operationId: operationId("parent-children"),
+        schemaVersion: 1,
+        type: "reparentElements",
+        moves: input.children.map((child, index) => ({ elementId: child.elementId, newParentId: frameId, index })),
+      }],
+    };
+  }
+  if (input.action === "update_frame") {
+    return { operations: [{
+      operationId: operationId("update-frame"),
+      schemaVersion: 1,
+      type: "updateElementFields",
+      elementId: input.frameId,
+      fields: structuredClone(input.fields),
+    }], frameId: input.frameId };
+  }
+  if (input.action === "set_bookmark") {
+    return { operations: [{
+      operationId: operationId("set-bookmark"),
+      schemaVersion: 1,
+      type: "updateElementFields",
+      elementId: input.elementId,
+      fields: { bookmarked: input.bookmarked },
+    }] };
+  }
+  if (input.action === "move_element") {
+    const operations: BoardOperation[] = [{
+      operationId: operationId("move-element"),
+      schemaVersion: 1,
+      type: "transformElements",
+      transforms: [{ elementId: input.elementId, transform: transform(input.x, input.y) }],
+    }, {
+      operationId: operationId("reparent-element"),
+      schemaVersion: 1,
+      type: "reparentElements",
+      moves: [{ elementId: input.elementId, ...(input.frameId === undefined ? {} : { newParentId: input.frameId }) }],
+    }];
+    if (input.frameId !== undefined && (input.frameWidth !== undefined || input.frameHeight !== undefined)) {
+      operations.push({
+        operationId: operationId("resize-frame"),
+        schemaVersion: 1,
+        type: "updateElementFields",
+        elementId: input.frameId,
+        fields: { ...(input.frameWidth === undefined ? {} : { width: input.frameWidth }), ...(input.frameHeight === undefined ? {} : { height: input.frameHeight }) },
+      });
+    }
+    return { operations, ...(input.frameId === undefined ? {} : { frameId: input.frameId }) };
+  }
+  if (input.action === "move_frame") {
+    return { operations: [{
+      operationId: operationId("move-frame"),
+      schemaVersion: 1,
+      type: "transformElements",
+      transforms: [{ elementId: input.frameId, transform: transform(input.x, input.y) }],
+    }], frameId: input.frameId };
+  }
+  const operations: BoardOperation[] = [];
+  if (input.children.length > 0) {
+    operations.push({
+      operationId: operationId("unplace-children"),
+      schemaVersion: 1,
+      type: "transformElements",
+      transforms: input.children.map((child) => ({ elementId: child.elementId, transform: transform(child.x, child.y) })),
+    }, {
+      operationId: operationId("unparent-children"),
+      schemaVersion: 1,
+      type: "reparentElements",
+      moves: input.children.map((child, index) => ({ elementId: child.elementId, index })),
+    });
+  }
+  operations.push({
+    operationId: operationId("delete-frame"),
+    schemaVersion: 1,
+    type: "deleteElements",
+    elementIds: [input.frameId],
+  });
+  return { operations, frameId: input.frameId };
+}
+
+function canvasOrganizationStateRejection(
+  document: BoardDocument,
+  input: CanvasOrganizationInput,
+  derivedFrameId: string | undefined,
+): HandlerResponse | undefined {
+  if (document.boardRevision !== input.expectedBoardRevision) return undefined;
+  const element = (elementId: string) => document.elements[elementId];
+  const frame = (frameId: string) => {
+    const candidate = element(frameId);
+    return candidate?.type === "frame" ? candidate : undefined;
+  };
+  if (input.action === "create_frame") {
+    if (derivedFrameId !== undefined && element(derivedFrameId) !== undefined) {
+      return rejection(409, "canvas_frame_exists", "The derived Frame already exists.");
+    }
+    if (input.children.some((child) => {
+      const candidate = element(child.elementId);
+      return candidate === undefined || (candidate.type !== "ui" && candidate.type !== "diagram") || candidate.parentId !== undefined;
+    })) return rejection(409, "canvas_frame_members_invalid", "Only root Canvas artifacts can be placed into a new Frame.");
+    return undefined;
+  }
+  if (input.action === "update_frame" || input.action === "move_frame") {
+    return frame(input.frameId) === undefined ? rejection(404, "canvas_frame_not_found", "Frame was not found.") : undefined;
+  }
+  if (input.action === "set_bookmark") {
+    const candidate = element(input.elementId);
+    return candidate === undefined || (candidate.type !== "ui" && candidate.type !== "diagram" && candidate.type !== "frame")
+      ? rejection(404, "canvas_bookmark_target_not_found", "Bookmark target was not found.")
+      : undefined;
+  }
+  if (input.action === "move_element") {
+    const candidate = element(input.elementId);
+    if (candidate === undefined || (candidate.type !== "ui" && candidate.type !== "diagram")) {
+      return rejection(404, "canvas_element_not_found", "Canvas artifact was not found.");
+    }
+    if (input.frameId !== undefined && frame(input.frameId) === undefined) {
+      return rejection(404, "canvas_frame_not_found", "Destination Frame was not found.");
+    }
+    return undefined;
+  }
+  const existingFrame = frame(input.frameId);
+  if (existingFrame === undefined) return rejection(404, "canvas_frame_not_found", "Frame was not found.");
+  const expectedChildren = document.orderByParent[input.frameId] ?? [];
+  if (
+    expectedChildren.length !== input.children.length
+    || expectedChildren.some((elementId, index) => input.children[index]?.elementId !== elementId)
+  ) return rejection(409, "canvas_frame_members_changed", "Frame members changed before deletion.");
+  return undefined;
 }
 
 function draftBody(
@@ -560,26 +878,68 @@ export function createWorkspaceReadHandler(
       if (snapshot === undefined || snapshot.document.projectId !== projectId) {
         return rejection(404, "workspace_not_found", "Project workspace was not found.");
       }
-      const prototypes = (await Promise.all(
-        Object.values(snapshot.document.elements).map((element) => placementWithRevision(port, element)),
-      )).filter((placement) => placement !== undefined);
       return {
         statusCode: 200,
-        body: {
-          schemaVersion: 1,
-          projectId,
-          boardId: config.boardId,
-          board: snapshot.document,
-          prototypes,
-          generations: [],
-          conversation: [],
-        },
+        body: await workspaceBody(port, snapshot, projectId, config.boardId),
       };
     }
 
     const products = productPort(port);
     if (products === undefined) {
       return rejection(501, "workspace_route_not_available", "This product workspace route is not available yet.");
+    }
+
+    if (request.method === "POST" && suffix === "/canvas-organization") {
+      const input = canvasOrganizationInput(request.body);
+      if (input === undefined) {
+        return rejection(400, "invalid_canvas_organization", "Canvas organization input is malformed.");
+      }
+      const snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      if (snapshot === undefined || snapshot.document.projectId !== projectId) {
+        return rejection(404, "workspace_not_found", "Project workspace was not found.");
+      }
+      const planned = canvasOrganizationOperations(projectId, input);
+      const invalidState = canvasOrganizationStateRejection(snapshot.document, input, planned.frameId);
+      if (invalidState !== undefined) return invalidState;
+      const key = digest(`${projectId}\0canvas-organization\0${input.idempotencyKey}`);
+      const acceptedAt = identity.now();
+      const result = await products.applyCommand({
+        commandId: `command:${key}`,
+        boardId: config.boardId,
+        requestedIntent: `Canvas organization: ${input.action}`,
+        idempotencyKey: `canvas-organization:${input.idempotencyKey}`,
+        baseBoardRevision: input.expectedBoardRevision,
+        preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: input.expectedBoardRevision }],
+        operations: planned.operations,
+        clientTimestamp: input.clientTimestamp,
+      }, {
+        tenantId: config.tenantId ?? "tenant-demo",
+        actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
+        transactionId: `transaction:${key}`,
+        acceptedAt,
+        snapshotId: `snapshot:${key}`,
+        outboxEventId: `outbox:${key}`,
+        correlationId: `canvas-organization:${key}`,
+        source: "human",
+      });
+      if (result.status === "conflict") {
+        return rejection(409, "canvas_organization_conflict", "Canvas organization changed concurrently.", result.rejection);
+      }
+      const latest = await products.getLatestBoardSnapshot(config.boardId);
+      if (latest === undefined || latest.document.projectId !== projectId) {
+        return rejection(503, "workspace_reload_failed", "Canvas organization was saved but could not be reloaded.");
+      }
+      return {
+        statusCode: 200,
+        body: {
+          ...await workspaceBody(products, latest, projectId, config.boardId),
+          organization: {
+            action: input.action,
+            ...(planned.frameId === undefined ? {} : { frameId: planned.frameId }),
+            boardRevision: result.transaction.afterBoardRevision,
+          },
+        },
+      };
     }
 
     if (request.method === "POST" && suffix === "/generations") {

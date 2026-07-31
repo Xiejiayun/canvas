@@ -5,6 +5,7 @@ import {
   generationProgressForPhase,
   prototypeSize,
   type CanvasTool,
+  type CanvasFrame,
   type ConversationEntry,
   type CustomOutput,
   type DiagramType,
@@ -49,6 +50,7 @@ export interface WorkspaceState {
   contextRevisionId?: string;
   projectName: string;
   prototypes: Prototype[];
+  frames: CanvasFrame[];
   conversations: ConversationEntry[];
   selection: SelectionState;
   focusedPrototypeId?: string;
@@ -196,8 +198,13 @@ function placeWithoutOverlaps(prototypes: Prototype[]): Prototype[] {
   });
 }
 
+function placeWorkspacePrototypes(prototypes: Prototype[]): Prototype[] {
+  const root = new Map(placeWithoutOverlaps(prototypes.filter((prototype) => prototype.frameId === undefined)).map((prototype) => [prototype.id, prototype]));
+  return prototypes.map((prototype) => prototype.frameId === undefined ? root.get(prototype.id)! : structuredClone(prototype));
+}
+
 export function createInitialWorkspaceState(snapshot?: WorkspaceSnapshot): WorkspaceState {
-  const prototypes = placeWithoutOverlaps(snapshot?.prototypes ?? []);
+  const prototypes = placeWorkspacePrototypes(snapshot?.prototypes ?? []);
   const selected = prototypes[0];
   return withComputedSyncStatus({
     stage: snapshot === undefined ? "entry" : "workspace",
@@ -213,6 +220,7 @@ export function createInitialWorkspaceState(snapshot?: WorkspaceSnapshot): Works
     contextRevisionId: snapshot?.contextRevisionId,
     projectName: snapshot?.projectName ?? "Untitled project",
     prototypes,
+    frames: structuredClone(snapshot?.frames ?? []),
     conversations: snapshot?.conversations ?? [],
     selection: selected === undefined ? { nodeIds: [] } : { prototypeId: selected.id, nodeIds: [] },
     focusedPrototypeId: undefined,
@@ -360,7 +368,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "setCustomDiagramType": return { ...state, customDiagramType: action.diagramType };
     case "sessionLoaded": {
       if (state.stage !== "entry") return state;
-      const prototypes = placeWithoutOverlaps(action.snapshot.prototypes);
+      const prototypes = placeWorkspacePrototypes(action.snapshot.prototypes);
       const selected = prototypes.reduce<Prototype | undefined>((best, prototype) => best === undefined || countSelectableObjects([prototype]) > countSelectableObjects([best]) ? prototype : best, undefined);
       return withComputedSyncStatus({
         ...state,
@@ -370,6 +378,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         contextRevisionId: action.snapshot.contextRevisionId,
         projectName: action.snapshot.projectName,
         prototypes,
+        frames: structuredClone(action.snapshot.frames ?? []),
         conversations: action.snapshot.conversations,
         selection: selected === undefined ? { nodeIds: [] } : { prototypeId: selected.id, nodeIds: [] },
         pendingSavePrototypeIds: [],
@@ -394,6 +403,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         stage: "workspace",
         projectName: state.intent.trim().slice(0, 42) || "Untitled project",
         prototypes: [placeholder],
+        frames: [],
         selection: { prototypeId: placeholder.id, nodeIds: [] },
         pendingSavePrototypeIds: [],
         editSequenceByPrototype: {},
@@ -405,7 +415,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       };
     }
     case "workspaceLoaded": {
-      const prototypes = placeWithoutOverlaps([
+      const prototypes = placeWorkspacePrototypes([
         ...state.prototypes.filter((prototype) => prototype.id !== action.placeholderId),
         ...action.snapshot.prototypes,
       ]);
@@ -420,6 +430,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         contextRevisionId: action.snapshot.contextRevisionId,
         projectName: action.snapshot.projectName,
         prototypes,
+        frames: structuredClone(action.snapshot.frames ?? []),
         conversations: action.snapshot.conversations,
         selection: resolved === undefined ? { nodeIds: [] } : { prototypeId: resolved.id, nodeIds: [] },
         focusedPrototypeId: resolved?.id,
@@ -433,7 +444,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       });
     }
     case "workspaceReconciled": {
-      const prototypes = placeWithoutOverlaps(action.snapshot.prototypes);
+      const prototypes = placeWorkspacePrototypes(action.snapshot.prototypes);
       const selectedId = state.selection.prototypeId;
       return withComputedSyncStatus({
         ...state,
@@ -443,6 +454,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         contextRevisionId: action.snapshot.contextRevisionId,
         projectName: action.snapshot.projectName,
         prototypes,
+        frames: structuredClone(action.snapshot.frames ?? []),
         selection: selectedId !== undefined && prototypes.some((prototype) => prototype.id === selectedId)
           ? state.selection
           : prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: prototypes[0].id, nodeIds: [] },

@@ -168,6 +168,8 @@ interface PrototypeBase {
   y: number;
   version: number;
   locked: boolean;
+  frameId?: string;
+  bookmarked?: boolean;
   variantOf?: string;
   variantBranchId?: string;
   variantBaseRevisionId?: string;
@@ -206,6 +208,34 @@ export interface BlankPrototype extends PrototypeBase, Size {
 
 export type Prototype = UiPrototype | DiagramPrototype | BlankPrototype;
 
+export interface CanvasFrame {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  locked: boolean;
+  collapsed: boolean;
+  bookmarked: boolean;
+  childElementIds: string[];
+}
+
+interface CanvasOrganizationRequestBase {
+  idempotencyKey: string;
+  expectedBoardRevision: number;
+  clientTimestamp: string;
+}
+
+export type CanvasOrganizationRequest = CanvasOrganizationRequestBase & (
+  | { action: "create_frame"; name: string; frame: Point & Size; children: Array<{ elementId: string; x: number; y: number }> }
+  | { action: "update_frame"; frameId: string; fields: { name?: string; collapsed?: boolean; bookmarked?: boolean } }
+  | { action: "set_bookmark"; elementId: string; bookmarked: boolean }
+  | { action: "move_element"; elementId: string; frameId?: string; x: number; y: number; frameWidth?: number; frameHeight?: number }
+  | { action: "move_frame"; frameId: string; x: number; y: number }
+  | { action: "delete_frame"; frameId: string; children: Array<{ elementId: string; x: number; y: number }> }
+);
+
 export interface ConversationEntry {
   id: string;
   role: "user" | "assistant" | "system";
@@ -221,6 +251,7 @@ export interface WorkspaceSnapshot {
   projectName: string;
   intent: string;
   prototypes: Prototype[];
+  frames?: CanvasFrame[];
   conversations: ConversationEntry[];
 }
 

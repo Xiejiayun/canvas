@@ -37,6 +37,7 @@ const BASE_SPEC: Record<string, FieldSpec> = {
   opacity: { required: true, check: unit },
   visible: { required: true, check: bool },
   locked: { required: true, check: bool },
+  bookmarked: { required: false, check: bool },
 };
 
 // Type-specific field specs (in addition to BASE_SPEC).
@@ -64,9 +65,11 @@ const TYPE_SPEC: Record<string, Record<string, FieldSpec>> = {
     height: { required: true, check: nonNeg },
   },
   frame: {
+    name: { required: false, check: str },
     width: { required: true, check: nonNeg },
     height: { required: true, check: nonNeg },
     clipContent: { required: true, check: bool },
+    collapsed: { required: false, check: bool },
   },
   group: {},
   diagram: {

@@ -435,5 +435,22 @@ depends on durable revision, graph, and Agent truth established earlier.
   disabled. The kept Canvas lineage recovered after restart, the discarded
   lineage stayed removed, zero browser/HTTP errors appeared, and the page had no
   overflow at 1440x1000.
-- Phase 4 batch 4 is next: content search, jump-to-result, frames,
-  collapse/expand, bookmarks, and scalable Canvas organization.
+- Phase 4 batch 4 is complete: Board-native Frames persist names, positions,
+  members, collapse state, and bookmarks through a closed, CAS-protected,
+  idempotent organization API. The workspace projection preserves parent and
+  bookmark metadata, while React Flow renders parent-child Frames without
+  removing collapsed artifact content from durable context. Search indexes
+  Frame names, surfaces, UI pages and objects, and Diagram nodes and edges;
+  jump-to-result activates the exact page/object, sets semantic Selection scope,
+  and expands a collapsed containing Frame before navigation. The organizer
+  supports Frame creation, rename, move, collapse/expand, bookmark, member
+  movement, deletion, and bookmark navigation. Operations tests pass 64/64,
+  Product Runtime tests 55/55, Product tests 174/174, the complete 132-case real
+  PostgreSQL suite and runtime PostgreSQL E2E pass, and repository-wide
+  verification succeeds. Production-build browser acceptance proved exact
+  object search, collapsed-content search and auto-expand, both bookmark kinds,
+  Frame rename and drag, member move in/out, deletion, refresh and forced
+  runtime-restart recovery, zero browser/HTTP errors, and no page overflow at
+  1440x1000.
+- Phase 4 is complete. Phase 5 research ingestion and finished deliverables is
+  next.

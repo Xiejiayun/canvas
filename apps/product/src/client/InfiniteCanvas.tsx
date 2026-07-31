@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
+import { Bookmark, ChevronDown, ChevronRight } from "lucide-react";
 
-import { prototypeSize, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
+import { prototypeSize, type CanvasFrame, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
 import { canonicalNodeChanges, exceedsNodeDragThreshold, shouldFitFocusedPrototype } from "./react-flow-adapter";
 import type { WorkspaceAction, WorkspaceState } from "./workspace-state";
 
-interface CanvasProps { state: WorkspaceState; dispatch: Dispatch<WorkspaceAction> }
+export interface CanvasNavigationTarget { nodeId: string; requestId: number }
+interface CanvasProps {
+  state: WorkspaceState;
+  dispatch: Dispatch<WorkspaceAction>;
+  navigationTarget?: CanvasNavigationTarget;
+  onToggleFrame(frame: CanvasFrame): void;
+  onBookmarkFrame(frame: CanvasFrame): void;
+  onMoveFrame(frame: CanvasFrame, x: number, y: number): void;
+}
 interface PrototypeNodeData extends Record<string, unknown> {
   prototype: Prototype;
   focused: boolean;
@@ -16,6 +25,17 @@ interface PrototypeNodeData extends Record<string, unknown> {
   startNodeDrag(event: ReactPointerEvent, prototypeId: string, pageId: string | undefined, node: { id: string; x: number; y: number }): void;
 }
 type PrototypeFlowNode = Node<PrototypeNodeData, "prototype">;
+interface FrameNodeData extends Record<string, unknown> {
+  frame: CanvasFrame;
+  onToggle(frame: CanvasFrame): void;
+  onBookmark(frame: CanvasFrame): void;
+}
+type FrameFlowNode = Node<FrameNodeData, "frame">;
+type CanvasFlowNode = PrototypeFlowNode | FrameFlowNode;
+
+function isPrototypeFlowNode(node: CanvasFlowNode): node is PrototypeFlowNode {
+  return node.type === "prototype";
+}
 
 function nodeStyle(node: UiNode, preview?: Point): CSSProperties {
   const fontSize = node.fontSize ?? 14;
@@ -203,12 +223,23 @@ function PrototypeNode({ data, selected }: NodeProps<PrototypeFlowNode>) {
   </article>;
 }
 
-const nodeTypes = { prototype: PrototypeNode };
+function FrameNode({ data }: NodeProps<FrameFlowNode>) {
+  const { frame } = data;
+  return <section className={`canvas-frame-node${frame.collapsed ? " collapsed" : ""}`} style={{ width: frame.width, height: frame.collapsed ? 64 : frame.height }}>
+    <header className="canvas-frame-chrome" title="Drag Frame">
+      <button type="button" aria-label={frame.collapsed ? `Expand ${frame.name}` : `Collapse ${frame.name}`} onClick={(event) => { event.stopPropagation(); data.onToggle(frame); }}>{frame.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</button>
+      <div><strong>{frame.name}</strong><span>{frame.childElementIds.length} surfaces</span></div>
+      <button type="button" className={frame.bookmarked ? "active" : ""} aria-label={frame.bookmarked ? `Remove bookmark from ${frame.name}` : `Bookmark ${frame.name}`} onClick={(event) => { event.stopPropagation(); data.onBookmark(frame); }}><Bookmark size={14} fill={frame.bookmarked ? "currentColor" : "none"} /></button>
+    </header>
+  </section>;
+}
 
-export function InfiniteCanvas({ state, dispatch }: CanvasProps) {
+const nodeTypes = { prototype: PrototypeNode, frame: FrameNode };
+
+export function InfiniteCanvas({ state, dispatch, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame }: CanvasProps) {
   const [nodePreview, setNodePreview] = useState<Record<string, Point>>({});
   const zoom = useRef(state.viewport.zoom);
-  const flow = useRef<ReactFlowInstance<PrototypeFlowNode> | undefined>(undefined);
+  const flow = useRef<ReactFlowInstance<CanvasFlowNode> | undefined>(undefined);
   const lastFittedPrototypeId = useRef<string | undefined>(undefined);
   const lastFittedGenerationId = useRef<string | undefined>(undefined);
   const lastResolvedFitSignature = useRef<string | undefined>(undefined);
@@ -243,12 +274,43 @@ export function InfiniteCanvas({ state, dispatch }: CanvasProps) {
     window.addEventListener("pointerup", finish, { once: true });
     window.addEventListener("pointercancel", cancel, { once: true });
   }, [dispatch]);
-  const mappedNodes = useMemo<PrototypeFlowNode[]>(() => state.prototypes.map((prototype) => {
-    const size = prototypeSize(prototype); const focused = state.focusedPrototypeId === prototype.id;
-    return { id: prototype.id, type: "prototype", position: { x: prototype.x, y: prototype.y }, selected: state.selection.prototypeId === prototype.id, draggable: !prototype.locked, dragHandle: ".prototype-chrome", width: size.width, height: size.height + 42, data: { prototype, focused, selectedNodeIds: state.selection.nodeIds, nodePreview, dispatch, startNodeDrag } };
-  }), [dispatch, nodePreview, startNodeDrag, state.focusedPrototypeId, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
-  const [nodes, setNodes] = useNodesState<PrototypeFlowNode>(mappedNodes);
-  const onNodesChange = useCallback((changes: NodeChange<PrototypeFlowNode>[]) => {
+  const mappedNodes = useMemo<CanvasFlowNode[]>(() => {
+    const frameById = new Map(state.frames.map((frame) => [frame.id, frame]));
+    const frameNodes: FrameFlowNode[] = state.frames.map((frame) => ({
+      id: frame.id,
+      type: "frame",
+      position: { x: frame.x, y: frame.y },
+      draggable: !frame.locked,
+      dragHandle: ".canvas-frame-chrome",
+      width: frame.width,
+      height: frame.collapsed ? 64 : frame.height,
+      zIndex: 0,
+      data: { frame, onToggle: onToggleFrame, onBookmark: onBookmarkFrame },
+    }));
+    const prototypeNodes: PrototypeFlowNode[] = state.prototypes
+      .filter((prototype) => prototype.frameId === undefined || frameById.get(prototype.frameId)?.collapsed !== true)
+      .map((prototype) => {
+        const size = prototypeSize(prototype);
+        const focused = state.focusedPrototypeId === prototype.id;
+        const parentId = prototype.frameId !== undefined && frameById.has(prototype.frameId) ? prototype.frameId : undefined;
+        return {
+          id: prototype.id,
+          type: "prototype",
+          position: { x: prototype.x, y: prototype.y },
+          selected: state.selection.prototypeId === prototype.id,
+          draggable: !prototype.locked,
+          dragHandle: ".prototype-chrome",
+          width: size.width,
+          height: size.height + 42,
+          zIndex: 1,
+          ...(parentId === undefined ? {} : { parentId, extent: "parent" as const }),
+          data: { prototype, focused, selectedNodeIds: state.selection.nodeIds, nodePreview, dispatch, startNodeDrag },
+        };
+      });
+    return [...frameNodes, ...prototypeNodes];
+  }, [dispatch, nodePreview, onBookmarkFrame, onToggleFrame, startNodeDrag, state.focusedPrototypeId, state.frames, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
+  const [nodes, setNodes] = useNodesState<CanvasFlowNode>(mappedNodes);
+  const onNodesChange = useCallback((changes: NodeChange<CanvasFlowNode>[]) => {
     setNodes((current) => applyNodeChanges(canonicalNodeChanges(changes), current));
   }, [setNodes]);
 
@@ -277,14 +339,20 @@ export function InfiniteCanvas({ state, dispatch }: CanvasProps) {
   useEffect(() => {
     if (state.busyGenerationIds.length > 0 || flow.current === undefined || state.selection.prototypeId === undefined) return;
     const selected = mappedNodes.find((node) => node.id === state.selection.prototypeId);
-    if (selected === undefined || selected.data.prototype.status === "generating") return;
+    if (selected === undefined || !isPrototypeFlowNode(selected) || selected.data.prototype.status === "generating") return;
     const signature = `${selected.id}:${selected.data.prototype.version}:${selected.width}:${selected.height}`;
     if (lastResolvedFitSignature.current === signature) return;
     lastResolvedFitSignature.current = signature;
     void flow.current.fitView({ nodes: [selected], padding: 0.18, maxZoom: 0.9 });
   }, [mappedNodes, state.busyGenerationIds, state.selection.prototypeId]);
 
-  return <section className="infinite-canvas" aria-label="Infinite prototype canvas"><ReactFlow<PrototypeFlowNode>
+  useEffect(() => {
+    if (navigationTarget === undefined || flow.current === undefined) return;
+    const target = mappedNodes.find((node) => node.id === navigationTarget.nodeId);
+    if (target !== undefined) void flow.current.fitView({ nodes: [target], padding: target.type === "frame" ? 0.12 : 0.2, maxZoom: target.type === "frame" ? 0.85 : 1 });
+  }, [mappedNodes, navigationTarget]);
+
+  return <section className="infinite-canvas" aria-label="Infinite prototype canvas"><ReactFlow<CanvasFlowNode>
     nodes={nodes} nodeTypes={nodeTypes} onNodesChange={onNodesChange} minZoom={0.1} maxZoom={2.4} defaultViewport={state.viewport as FlowViewport}
     nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} elevateNodesOnSelect selectionOnDrag={false}
     onPaneClick={(event) => {
@@ -301,13 +369,21 @@ export function InfiniteCanvas({ state, dispatch }: CanvasProps) {
     }}
     onNodeClick={(event, node) => {
       if (event.target instanceof Element && event.target.closest("[data-render-object]") !== null) return;
-      dispatch({ type: "selectPrototype", prototypeId: node.id });
+      if (node.type === "prototype") dispatch({ type: "selectPrototype", prototypeId: node.id });
     }}
-    onNodeDragStop={(_, node) => dispatch({ type: "movePrototype", prototypeId: node.id, x: node.position.x, y: node.position.y })}
+    onNodeDragStop={(_, node) => {
+      if (node.type === "frame") {
+        const frame = state.frames.find((candidate) => candidate.id === node.id);
+        if (frame !== undefined) onMoveFrame(frame, node.position.x, node.position.y);
+      } else {
+        dispatch({ type: "movePrototype", prototypeId: node.id, x: node.position.x, y: node.position.y });
+      }
+    }}
     onMove={(_, viewport) => { zoom.current = viewport.zoom; }} onMoveEnd={(_, viewport) => dispatch({ type: "setViewport", viewport })}
   ><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
     <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={(node) => {
-      const prototype = (node.data as PrototypeNodeData).prototype;
+      if (node.type === "frame") return "#dbeafe";
+      const prototype = (node as PrototypeFlowNode).data.prototype;
       return prototype.kind === "diagram" ? "#93c5fd" : prototype.kind === "mobile" ? "#c4b5fd" : "#86efac";
     }} maskColor="rgb(241 245 249 / 72%)" />
     <Controls showInteractive={false} position="bottom-right" />

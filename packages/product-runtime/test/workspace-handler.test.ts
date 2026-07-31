@@ -288,10 +288,94 @@ test("workspace handler returns a closed workspace projection", async () => {
         opacity: 1,
         visible: true,
         locked: false,
+        bookmarked: false,
       },
     ],
+    frames: [],
     generations: [],
     conversation: [],
+  });
+});
+
+test("Canvas organization durably frames, bookmarks, and collapses without removing artifact context", async () => {
+  const setup = await durablePort();
+  const handler = createWorkspaceReadHandler(setup.product, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+  }, { now: () => SAVED_AT });
+  const created = await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/canvas-organization",
+    body: {
+      action: "create_frame",
+      idempotencyKey: "frame-launch",
+      expectedBoardRevision: 4,
+      clientTimestamp: "2026-07-31T08:29:00.000Z",
+      name: "Launch flow",
+      frame: { x: 80, y: 40, width: 470, height: 956 },
+      children: [{ elementId: "prototype-1", x: 40, y: 40 }],
+    },
+  });
+  assert.equal(created.statusCode, 200);
+  const frameId = (created.body as { organization: { frameId: string } }).organization.frameId;
+  let latest = await setup.persistence.getLatestBoardSnapshot("board-demo");
+  assert.equal(latest?.document.elements["prototype-1"]?.parentId, frameId);
+  assert.deepEqual(latest?.document.elements["prototype-1"]?.transform, {
+    x: 40, y: 40, scaleX: 1, scaleY: 1, rotation: 0,
+  });
+  assert.equal(latest?.document.elements[frameId]?.type, "frame");
+
+  const collapseRequest = {
+    method: "POST",
+    path: "/api/projects/project-demo/canvas-organization",
+    body: {
+      action: "update_frame",
+      idempotencyKey: "collapse-launch",
+      expectedBoardRevision: 5,
+      clientTimestamp: "2026-07-31T08:29:10.000Z",
+      frameId,
+      fields: { collapsed: true, bookmarked: true },
+    },
+  };
+  assert.equal((await handler(collapseRequest)).statusCode, 200);
+  assert.equal((await handler(collapseRequest)).statusCode, 200);
+  latest = await setup.persistence.getLatestBoardSnapshot("board-demo");
+  assert.equal(latest?.boardSequence, 6);
+
+  const workspace = await handler({ method: "GET", path: "/api/projects/project-demo/workspace" });
+  const body = workspace.body as { frames: Array<{ elementId: string; collapsed: boolean; bookmarked: boolean; childElementIds: string[] }>; prototypes: Array<{ elementId: string; parentId?: string }> };
+  assert.deepEqual(body.frames, [{
+    elementId: frameId,
+    name: "Launch flow",
+    transform: { x: 80, y: 40, scaleX: 1, scaleY: 1, rotation: 0 },
+    width: 470,
+    height: 956,
+    locked: false,
+    collapsed: true,
+    bookmarked: true,
+    childElementIds: ["prototype-1"],
+  }]);
+  assert.equal(body.prototypes[0]?.elementId, "prototype-1");
+  assert.equal(body.prototypes[0]?.parentId, frameId);
+
+  const deleted = await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/canvas-organization",
+    body: {
+      action: "delete_frame",
+      idempotencyKey: "delete-launch",
+      expectedBoardRevision: 6,
+      clientTimestamp: "2026-07-31T08:29:20.000Z",
+      frameId,
+      children: [{ elementId: "prototype-1", x: 120, y: 80 }],
+    },
+  });
+  assert.equal(deleted.statusCode, 200);
+  latest = await setup.persistence.getLatestBoardSnapshot("board-demo");
+  assert.equal(latest?.document.elements[frameId], undefined);
+  assert.equal(latest?.document.elements["prototype-1"]?.parentId, undefined);
+  assert.deepEqual(latest?.document.elements["prototype-1"]?.transform, {
+    x: 120, y: 80, scaleX: 1, scaleY: 1, rotation: 0,
   });
 });
 

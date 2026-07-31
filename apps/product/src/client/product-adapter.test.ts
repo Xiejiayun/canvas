@@ -168,6 +168,46 @@ describe("HTTP product adapter", () => {
     });
   });
 
+  it("round-trips durable Frame organization and parent/bookmark placement metadata", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const organizedBody = {
+      ...workspaceMeta,
+      prototypes: [{ elementId: "element-1", parentId: "frame-1", bookmarked: true, transform: { x: 40, y: 72 }, width: 390, height: 844, revision }],
+      frames: [{ elementId: "frame-1", name: "Launch flow", transform: { x: 80, y: 40 }, width: 470, height: 956, locked: false, collapsed: true, bookmarked: true, childElementIds: ["element-1"] }],
+    };
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      calls.push({ input, init });
+      return response(organizedBody);
+    } });
+    const current = {
+      projectId: "project-demo",
+      boardId: "board-demo",
+      boardRevision: 7,
+      contextRevisionId: "context-demo",
+      projectName: "Existing project",
+      intent: "Keep local context",
+      prototypes: [],
+      frames: [],
+      conversations: [],
+    };
+    const request = {
+      action: "update_frame" as const,
+      idempotencyKey: "collapse-1",
+      expectedBoardRevision: 7,
+      clientTimestamp: "2026-07-31T08:00:00.000Z",
+      frameId: "frame-1",
+      fields: { collapsed: true },
+    };
+
+    const organized = await adapter.organize(request, current);
+
+    expect(calls[0]?.input).toBe("/api/projects/project-demo/canvas-organization");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual(request);
+    expect(organized).toMatchObject({ projectName: "Existing project", intent: "Keep local context" });
+    expect(organized.frames).toEqual([{ id: "frame-1", name: "Launch flow", x: 80, y: 40, width: 470, height: 956, locked: false, collapsed: true, bookmarked: true, childElementIds: ["element-1"] }]);
+    expect(organized.prototypes[0]).toMatchObject({ boardElementId: "element-1", frameId: "frame-1", bookmarked: true, x: 40, y: 72 });
+  });
+
   it("uses the requested kind for canvas generation instead of inheriting the selected prototype", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({ fetch: async (input, init) => {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reduce, CommandRejected } from "../src/index.js";
 import type { UnknownElement, UpdateElementFieldsOperation } from "@societas/board-schema";
-import { emptyBoard, shapeInput, createOp, ctx } from "./fixtures.js";
+import { emptyBoard, frameInput, shapeInput, createOp, ctx } from "./fixtures.js";
 
 test("updateElementFields honors type allowlist", () => {
   const board = emptyBoard();
@@ -32,6 +32,32 @@ test("update writes server-derived updatedBy, not client value", () => {
   const { board: next } = reduce(created, [op], ctx(2, "editor"));
   assert.equal(next.elements["a"]!.createdBy, "creator");
   assert.equal(next.elements["a"]!.updatedBy, "editor");
+});
+
+test("frame organization fields and element bookmarks update through the closed allowlist", () => {
+  const created = reduce(emptyBoard(), [createOp(frameInput("frame-1")), createOp(shapeInput("shape-1"))], ctx(1)).board;
+  const operations: UpdateElementFieldsOperation[] = [{
+    operationId: "frame-update",
+    schemaVersion: 1,
+    type: "updateElementFields",
+    elementId: "frame-1",
+    fields: { name: "Launch flow", collapsed: true, bookmarked: true },
+  }, {
+    operationId: "shape-bookmark",
+    schemaVersion: 1,
+    type: "updateElementFields",
+    elementId: "shape-1",
+    fields: { bookmarked: true },
+  }];
+  const next = reduce(created, operations, ctx(2)).board;
+  assert.deepEqual(next.elements["frame-1"], {
+    ...created.elements["frame-1"],
+    name: "Launch flow",
+    collapsed: true,
+    bookmarked: true,
+    elementRevision: 2,
+  });
+  assert.equal(next.elements["shape-1"]?.bookmarked, true);
 });
 
 test("reject: field not in allowlist (no arbitrary JSON patch)", () => {

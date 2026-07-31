@@ -17,6 +17,8 @@ import {
   createWebPrototype,
   diagramNodeShape,
   type EntryRequest,
+  type CanvasFrame,
+  type CanvasOrganizationRequest,
   type DiagramEdge,
   type DiagramNode,
   type DiagramType,
@@ -37,6 +39,7 @@ export interface ProductAdapter {
   saveDraft(prototype: Prototype): Promise<DraftSaveResult>;
   keep(prototype: Prototype): Promise<Prototype>;
   discard(prototype: Prototype): Promise<void>;
+  organize(request: CanvasOrganizationRequest, current: WorkspaceSnapshot): Promise<WorkspaceSnapshot>;
 }
 
 export type ProjectContextSaveRequest = Pick<
@@ -165,6 +168,55 @@ function variantPrototype(source: Prototype, placeholderId: string, anchor: { x:
   return next;
 }
 
+function applyFixtureOrganization(request: CanvasOrganizationRequest, current: WorkspaceSnapshot): WorkspaceSnapshot {
+  const next = structuredClone(current);
+  const frames = next.frames ?? [];
+  const prototype = (elementId: string) => next.prototypes.find((item) => (item.boardElementId ?? item.id) === elementId);
+  if (request.action === "create_frame") {
+    const frameId = `fixture-frame:${request.idempotencyKey}`;
+    frames.push({ id: frameId, name: request.name, ...request.frame, locked: false, collapsed: false, bookmarked: false, childElementIds: request.children.map((child) => child.elementId) });
+    request.children.forEach((child) => {
+      const item = prototype(child.elementId);
+      if (item !== undefined) Object.assign(item, { frameId, x: child.x, y: child.y });
+    });
+  } else if (request.action === "update_frame") {
+    const frame = frames.find((item) => item.id === request.frameId);
+    if (frame !== undefined) Object.assign(frame, request.fields);
+  } else if (request.action === "set_bookmark") {
+    const frame = frames.find((item) => item.id === request.elementId);
+    if (frame !== undefined) frame.bookmarked = request.bookmarked;
+    const item = prototype(request.elementId);
+    if (item !== undefined) item.bookmarked = request.bookmarked;
+  } else if (request.action === "move_element") {
+    const item = prototype(request.elementId);
+    if (item !== undefined) {
+      item.x = request.x;
+      item.y = request.y;
+      if (request.frameId === undefined) delete item.frameId;
+      else item.frameId = request.frameId;
+    }
+    frames.forEach((frame) => { frame.childElementIds = frame.childElementIds.filter((id) => id !== request.elementId); });
+    const target = request.frameId === undefined ? undefined : frames.find((frame) => frame.id === request.frameId);
+    if (target !== undefined) {
+      target.childElementIds.push(request.elementId);
+      if (request.frameWidth !== undefined) target.width = request.frameWidth;
+      if (request.frameHeight !== undefined) target.height = request.frameHeight;
+    }
+  } else if (request.action === "move_frame") {
+    const frame = frames.find((item) => item.id === request.frameId);
+    if (frame !== undefined) Object.assign(frame, { x: request.x, y: request.y });
+  } else {
+    request.children.forEach((child) => {
+      const item = prototype(child.elementId);
+      if (item !== undefined) { item.x = child.x; item.y = child.y; delete item.frameId; }
+    });
+    next.frames = frames.filter((frame) => frame.id !== request.frameId);
+  }
+  if (request.action !== "delete_frame") next.frames = frames;
+  next.boardRevision = request.expectedBoardRevision + 1;
+  return next;
+}
+
 export function createFixtureProductAdapter(options: FixtureAdapterOptions = {}): ProductAdapter {
   const delayMs = options.delayMs ?? 260;
   const now = options.now ?? (() => new Date().toISOString());
@@ -243,6 +295,7 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
     async saveDraft(prototype) { return { prototype: structuredClone(prototype) }; },
     async keep(prototype) { return { ...structuredClone(prototype), status: "kept" }; },
     async discard() {},
+    async organize(request, current) { return applyFixtureOrganization(request, current); },
   };
 }
 
@@ -330,6 +383,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
     keep: fixture.keep,
     saveDraft: fixture.saveDraft,
     discard: fixture.discard,
+    organize: fixture.organize,
   };
 }
 
@@ -370,7 +424,7 @@ interface RevisionPayload {
     modelRoute: { providerId: string; modelId: string; displayName: string };
   };
 }
-interface PlacementPayload { elementId?: string; transform?: { x?: number; y?: number }; width?: number; height?: number; locked?: boolean; revision?: RevisionPayload }
+interface PlacementPayload { elementId?: string; parentId?: string; transform?: { x?: number; y?: number }; width?: number; height?: number; locked?: boolean; bookmarked?: boolean; revision?: RevisionPayload }
 interface DraftPayload { generationId: string; revision: RevisionPayload; placement?: PlacementPayload }
 
 function object(value: unknown): Record<string, unknown> {
@@ -424,11 +478,32 @@ function placement(value: unknown): PlacementPayload {
   const transform = typeof record["transform"] === "object" && record["transform"] !== null ? object(record["transform"]) : undefined;
   return {
     ...(typeof record["elementId"] === "string" ? { elementId: record["elementId"] } : {}),
+    ...(typeof record["parentId"] === "string" ? { parentId: record["parentId"] } : {}),
     ...(transform === undefined ? {} : { transform: { x: number(transform["x"]), y: number(transform["y"]) } }),
     width: number(record["width"]),
     height: number(record["height"]),
     locked: record["locked"] === true,
+    bookmarked: record["bookmarked"] === true,
     ...(record["revision"] === undefined ? {} : { revision: revision(record["revision"]) }),
+  };
+}
+
+function canvasFrame(value: unknown): CanvasFrame {
+  const record = object(value);
+  const transform = object(record["transform"]);
+  const childElementIds = record["childElementIds"];
+  if (!Array.isArray(childElementIds)) throw new Error("Product API returned malformed Frame children.");
+  return {
+    id: string(record["elementId"]),
+    name: string(record["name"]),
+    x: number(transform["x"]),
+    y: number(transform["y"]),
+    width: number(record["width"]),
+    height: number(record["height"]),
+    locked: record["locked"] === true,
+    collapsed: record["collapsed"] === true,
+    bookmarked: record["bookmarked"] === true,
+    childElementIds: childElementIds.map(string),
   };
 }
 
@@ -489,6 +564,8 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
     y,
     version: input.revisionNumber,
     locked: placed.locked === true,
+    ...(placed.parentId === undefined ? {} : { frameId: placed.parentId }),
+    ...(placed.bookmarked === true ? { bookmarked: true } : {}),
   } as const;
   if (document.kind === "ui") {
     const pages = document.pageOrder.map((pageId) => {
@@ -627,26 +704,29 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       contextRevisionId: string(body["contextRevisionId"]),
     };
   };
-  const load = async (): Promise<WorkspaceSnapshot> => {
-    const body = await request("/workspace");
+  const workspaceFromBody = (body: Record<string, unknown>, current?: WorkspaceSnapshot): WorkspaceSnapshot => {
     const values = body["prototypes"];
     const prototypes = Array.isArray(values) ? values.map((value) => {
       const placed = placement(value);
       if (placed.revision === undefined) throw new Error("Workspace placement is missing its artifact revision.");
       return prototypeFromRevision(placed.revision, placed);
     }) : [];
+    const frameValues = body["frames"];
+    const frames = Array.isArray(frameValues) ? frameValues.map(canvasFrame) : [];
     const board = object(body["board"]);
     return {
       projectId,
       boardId: string(body["boardId"]),
       boardRevision: safeInteger(board["boardRevision"]),
       contextRevisionId: string(board["contextRevisionId"]),
-      projectName: prototypes[0]?.title ?? "Untitled project",
-      intent: "",
+      projectName: current?.projectName ?? prototypes[0]?.title ?? "Untitled project",
+      intent: current?.intent ?? "",
       prototypes,
-      conversations: [],
+      frames,
+      conversations: current?.conversations ?? [],
     };
   };
+  const load = async (): Promise<WorkspaceSnapshot> => workspaceFromBody(await request("/workspace"));
   return {
     loadWorkspace: load,
     async loadProjectContext() {
@@ -692,6 +772,8 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
         prototype: {
           ...prototypeFromRevision(saved, { transform: placement, ...placement }, prototype.generationId),
           boardElementId: prototype.boardElementId,
+          ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
+          ...(prototype.bookmarked === undefined ? {} : { bookmarked: prototype.bookmarked }),
         },
         boardId: string(body["boardId"]),
         boardRevision: safeInteger(body["boardRevision"]),
@@ -703,11 +785,23 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       const placement = draftPlacement(prototype);
       const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/keep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement }) });
       const kept = revision(body["draft"]);
-      return prototypeFromRevision(kept, { transform: placement, ...placement }, prototype.generationId);
+      return {
+        ...prototypeFromRevision(kept, { transform: placement, ...placement }, prototype.generationId),
+        boardElementId: prototype.boardElementId,
+        ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
+        ...(prototype.bookmarked === undefined ? {} : { bookmarked: prototype.bookmarked }),
+      };
     },
     async discard(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
       await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/discard`, { method: "POST" });
+    },
+    async organize(organization, current) {
+      return workspaceFromBody(await request("/canvas-organization", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(organization),
+      }), current);
     },
   };
 }

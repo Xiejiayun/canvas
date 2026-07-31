@@ -255,6 +255,21 @@ describe("workspace reducer", () => {
     expect(state.prototypes[1]?.y).toBe(0);
   });
 
+  it("preserves Frame-relative placements while normalizing only Canvas-root surfaces", () => {
+    const first = createMobilePrototype("mobile-1", "First", { x: 40, y: 72 });
+    const second = createMobilePrototype("mobile-2", "Second", { x: 40, y: 72 });
+    first.frameId = "frame-1";
+    second.frameId = "frame-1";
+    const state = createInitialWorkspaceState({
+      ...snapshot(),
+      prototypes: [first, second],
+      frames: [{ id: "frame-1", name: "Launch", x: 100, y: 80, width: 900, height: 1_900, locked: false, collapsed: false, bookmarked: false, childElementIds: [first.id, second.id] }],
+    });
+
+    expect(state.frames[0]?.name).toBe("Launch");
+    expect(state.prototypes.map((prototype) => ({ x: prototype.x, y: prototype.y }))).toEqual([{ x: 40, y: 72 }, { x: 40, y: 72 }]);
+  });
+
   it("wraps automatic placement below the occupied row at the horizontal boundary", () => {
     const first = createBlankPrototype("blank-1", "First", { x: 0, y: 0 }, { width: 2_500, height: 600 });
     const second = createBlankPrototype("blank-2", "Second", { x: 2_596, y: 0 }, { width: 2_500, height: 600 });

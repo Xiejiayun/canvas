@@ -163,6 +163,13 @@ const routeCases = [
     url: "/api/projects/project-1/generations/generation-1/drafts",
   },
   {
+    name: "canvas organization",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/canvas-organization",
+    body: { action: "set_bookmark" },
+  },
+  {
     name: "save draft",
     handler: "workspace",
     method: "POST",
