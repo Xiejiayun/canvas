@@ -485,3 +485,20 @@ depends on durable revision, graph, and Agent truth established earlier.
   E2E pass, and repository-wide verification succeeds. PDF, DOCX, XLSX, PPTX,
   image OCR, and other binary extraction remain explicit later gaps rather than
   being accepted as searchable Files.
+- Phase 5 batch 3 is complete: Web Page ingestion now performs server-side,
+  redirect-aware HTTP(S) retrieval and persists the canonical requested URL,
+  final resolved URL, retrieval time, title, exact UTF-8 HTML bytes, content
+  hash, and extracted search projection as one immutable ResearchSource
+  revision. PostgreSQL v18 adds closed Web Page provenance without rewriting
+  v17. The production importer resolves DNS before every hop, requires every
+  answer to be public, pins the connection to the validated address, blocks
+  private/reserved IPv4 and IPv6 plus mapped/NAT64/6to4 bypasses, allows only
+  standard ports, forbids credentials and HTTPS downgrade, and enforces 15
+  seconds, 5 redirects, 5 MiB, UTF-8, and HTML-only bounds. Script/style/template
+  content is excluded from the searchable text projection, while exact raw HTML
+  remains hash-verifiable and restart-readable. ResearchSource tests pass 4/4,
+  Persistence unit tests 94/94, Product Runtime tests 66/66, Product tests
+  179/179, the complete 141-case real PostgreSQL suite and runtime PostgreSQL
+  E2E pass. JavaScript-rendered pages, authenticated pages, robots/policy
+  governance, controlled browser sessions, and UI blocks remain explicit later
+  gaps.

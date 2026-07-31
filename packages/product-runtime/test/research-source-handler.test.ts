@@ -2,20 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ResearchSourceRecord, ResearchSourceSearchResult } from "@societas/research-sources";
-import type { IngestResearchFileInput, IngestResearchNoteInput } from "@societas/persistence-postgres";
+import type { IngestResearchFileInput, IngestResearchNoteInput, IngestResearchWebPageInput } from "@societas/persistence-postgres";
 
 import { createResearchSourceHandler, type ResearchSourcePort } from "../src/research-source-handler.js";
+import type { ResearchUrlImporter } from "../src/research-url-importer.js";
 
 const NOW = "2026-08-01T01:00:00.000Z";
 
-function port(): ResearchSourcePort & { writes: IngestResearchNoteInput[]; fileWrites: IngestResearchFileInput[] } {
+function port(): ResearchSourcePort & { writes: IngestResearchNoteInput[]; fileWrites: IngestResearchFileInput[]; webWrites: IngestResearchWebPageInput[] } {
   const writes: IngestResearchNoteInput[] = [];
   const fileWrites: IngestResearchFileInput[] = [];
+  const webWrites: IngestResearchWebPageInput[] = [];
   let durable: ResearchSourceRecord | undefined;
   let durableBytes: Uint8Array | undefined;
   return {
     writes,
     fileWrites,
+    webWrites,
     async ingestNote(input) {
       writes.push(structuredClone(input));
       durable ??= { source: structuredClone(input.source), revision: structuredClone(input.revision) };
@@ -24,6 +27,12 @@ function port(): ResearchSourcePort & { writes: IngestResearchNoteInput[]; fileW
     },
     async ingestFile(input) {
       fileWrites.push(structuredClone(input));
+      durable ??= { source: structuredClone(input.source), revision: structuredClone(input.revision) };
+      durableBytes ??= new Uint8Array(input.bytes);
+      return structuredClone(durable);
+    },
+    async ingestWebPage(input) {
+      webWrites.push(structuredClone(input));
       durable ??= { source: structuredClone(input.source), revision: structuredClone(input.revision) };
       durableBytes ??= new Uint8Array(input.bytes);
       return structuredClone(durable);
@@ -38,7 +47,7 @@ function port(): ResearchSourcePort & { writes: IngestResearchNoteInput[]; fileW
   };
 }
 
-function handler(sourcePort: ResearchSourcePort) {
+function handler(sourcePort: ResearchSourcePort, urlImporter?: ResearchUrlImporter) {
   let sequence = 0;
   return createResearchSourceHandler(sourcePort, {
     projectId: "project-1",
@@ -46,7 +55,7 @@ function handler(sourcePort: ResearchSourcePort) {
     authorizeProject: (projectId) => projectId === "project-1",
     now: () => NOW,
     newId: () => `server-id-${++sequence}`,
-  });
+  }, urlImporter);
 }
 
 test("Note ingestion owns identity, hash metadata, and a bounded search projection", async () => {
@@ -112,4 +121,49 @@ test("File requests reject unsupported media, malformed base64, and non-UTF-8 by
   assert.equal((await read({ method: "POST", path: "/api/projects/project-1/research-sources", body: { ...base, mediaType: "application/pdf" } })).statusCode, 422);
   assert.equal((await read({ method: "POST", path: "/api/projects/project-1/research-sources", body: { ...base, contentBase64: "not base64" } })).statusCode, 400);
   assert.equal((await read({ method: "POST", path: "/api/projects/project-1/research-sources", body: { ...base, contentBase64: "/w==" } })).statusCode, 400);
+});
+
+test("Web Page ingestion persists trusted fetch provenance and exact HTML bytes", async () => {
+  const sourcePort = port();
+  const html = "<title>Guide</title><main>Durable recovery</main>";
+  const read = handler(sourcePort, {
+    async importWebPage(url) {
+      assert.equal(url, "https://docs.example.com/start");
+      return {
+        requestedUrl: url,
+        resolvedUrl: "https://www.example.com/guide",
+        title: "Guide",
+        bytes: new TextEncoder().encode(html),
+        searchText: "Guide\nDurable recovery",
+      };
+    },
+  });
+  const created = await read({
+    method: "POST",
+    path: "/api/projects/project-1/research-sources",
+    body: { kind: "web_page", url: "https://docs.example.com/start", idempotencyKey: "web-1" },
+  });
+  assert.equal(created.statusCode, 201);
+  assert.equal(sourcePort.webWrites[0]?.revision.resolvedUrl, "https://www.example.com/guide");
+  assert.equal(sourcePort.webWrites[0]?.revision.searchExcerpt, "Guide Durable recovery");
+  const sourceId = (created.body as ResearchSourceRecord).source.id;
+  const exact = await read({ method: "GET", path: `/api/projects/project-1/research-sources/${sourceId}` });
+  assert.equal((exact.body as { contentBase64: string }).contentBase64, Buffer.from(html).toString("base64"));
+});
+
+test("Web Page handler maps private-address SSRF rejection without persistence", async () => {
+  const sourcePort = port();
+  const response = await handler(sourcePort)({
+    method: "POST",
+    path: "/api/projects/project-1/research-sources",
+    body: { kind: "web_page", url: "http://127.0.0.1/", idempotencyKey: "private-web" },
+  });
+  assert.equal(response.statusCode, 422);
+  assert.deepEqual(response.body, {
+    rejection: {
+      code: "research_url_forbidden_address",
+      message: "Web Page host must resolve only to public Internet addresses",
+    },
+  });
+  assert.equal(sourcePort.webWrites.length, 0);
 });

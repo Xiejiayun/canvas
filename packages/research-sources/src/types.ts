@@ -6,7 +6,7 @@ export const RESEARCH_FILE_MEDIA_TYPES = [
 ] as const;
 
 export type ResearchFileMediaType = (typeof RESEARCH_FILE_MEDIA_TYPES)[number];
-export type ResearchSourceKind = "note" | "file";
+export type ResearchSourceKind = "note" | "file" | "web_page";
 
 export interface ResearchSource {
   id: string;
@@ -45,7 +45,15 @@ export interface ResearchFileRevision extends ResearchSourceRevisionBase {
   mediaType: ResearchFileMediaType;
 }
 
-export type ResearchSourceRevision = ResearchNoteRevision | ResearchFileRevision;
+export interface ResearchWebPageRevision extends ResearchSourceRevisionBase {
+  kind: "web_page";
+  requestedUrl: string;
+  resolvedUrl: string;
+  retrievedAt: string;
+  mediaType: "text/html;charset=utf-8";
+}
+
+export type ResearchSourceRevision = ResearchNoteRevision | ResearchFileRevision | ResearchWebPageRevision;
 
 export interface ResearchSourceRecord {
   source: ResearchSource;

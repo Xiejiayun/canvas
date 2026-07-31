@@ -83,10 +83,15 @@ import { ProductAgentNodeExecutor } from "./agent-node-executor.js";
 import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.js";
 import { createProjectContextHandler } from "./project-context-handler.js";
 import { createResearchSourceHandler } from "./research-source-handler.js";
+import type { ResearchUrlImporter } from "./research-url-importer.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
   sql: SqlClient;
+}
+
+export interface PostgresRuntimeCompositionOptions {
+  researchUrlImporter?: ResearchUrlImporter;
 }
 
 export interface PostgresRuntimeHttpFactory {
@@ -853,6 +858,7 @@ export function createPostgresCandidateHandler(
 export function createPostgresRuntimeComposition(
   config: ProductRuntimeConfig,
   httpFactory: PostgresRuntimeHttpFactory,
+  options: PostgresRuntimeCompositionOptions = {},
 ): RuntimeComposition<PostgresRuntimePool> {
   return {
     async openPool() {
@@ -954,7 +960,7 @@ export function createPostgresRuntimeComposition(
         authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
         now,
         newId: randomUUID,
-      });
+      }, options.researchUrlImporter);
       const workspaceHandler = (raw: unknown) => {
         const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? (raw as Record<string, unknown>)["path"]

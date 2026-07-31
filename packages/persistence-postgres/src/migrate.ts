@@ -1158,6 +1158,34 @@ const MIGRATIONS: readonly Migration[] = [
            OR
            (kind = 'file' AND file_name IS NOT NULL AND file_name <> ''
              AND media_type IN ('text/plain', 'text/markdown', 'text/csv', 'application/json'))
+      )`,
+    ],
+  },
+  {
+    version: 18,
+    name: "research_source_web_pages",
+    statements: [
+      `ALTER TABLE research_source
+         DROP CONSTRAINT research_source_kind_check,
+         ADD CONSTRAINT research_source_kind_check CHECK (kind IN ('note', 'file', 'web_page'))`,
+      `ALTER TABLE research_source_revision
+         ADD COLUMN requested_url TEXT,
+         ADD COLUMN resolved_url TEXT,
+         ADD COLUMN retrieved_at TIMESTAMPTZ,
+         DROP CONSTRAINT research_source_revision_kind_check,
+         DROP CONSTRAINT research_source_revision_content_check,
+         ADD CONSTRAINT research_source_revision_kind_check CHECK (kind IN ('note', 'file', 'web_page')),
+         ADD CONSTRAINT research_source_revision_content_check CHECK (
+           (kind = 'note' AND file_name IS NULL AND requested_url IS NULL AND resolved_url IS NULL
+             AND retrieved_at IS NULL AND media_type = 'text/plain;charset=utf-8')
+           OR
+           (kind = 'file' AND file_name IS NOT NULL AND file_name <> '' AND requested_url IS NULL
+             AND resolved_url IS NULL AND retrieved_at IS NULL
+             AND media_type IN ('text/plain', 'text/markdown', 'text/csv', 'application/json'))
+           OR
+           (kind = 'web_page' AND file_name IS NULL AND requested_url IS NOT NULL AND requested_url <> ''
+             AND resolved_url IS NOT NULL AND resolved_url <> '' AND retrieved_at IS NOT NULL
+             AND media_type = 'text/html;charset=utf-8')
          )`,
     ],
   },

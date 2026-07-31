@@ -57,7 +57,7 @@ function hash(value: unknown, path: string): string {
 }
 
 function sourceKind(value: unknown, path: string): ResearchSourceKind {
-  if (value !== "note" && value !== "file") fail(path, "is unsupported");
+  if (value !== "note" && value !== "file" && value !== "web_page") fail(path, "is unsupported");
   return value;
 }
 
@@ -74,6 +74,21 @@ function fileMediaType(value: unknown, path: string): ResearchFileMediaType {
     fail(path, "is unsupported");
   }
   return value as ResearchFileMediaType;
+}
+
+function webUrl(value: unknown, path: string): string {
+  const result = text(value, path, 2_048);
+  let parsed: URL;
+  try {
+    parsed = new URL(result);
+  } catch {
+    return fail(path, "must be an absolute HTTP(S) URL");
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username !== "" || parsed.password !== "") {
+    fail(path, "must be an absolute HTTP(S) URL without credentials");
+  }
+  if (parsed.toString() !== result) fail(path, "must be canonical");
+  return result;
 }
 
 export function validateResearchSource(value: unknown): ResearchSource {
@@ -98,7 +113,7 @@ export function validateResearchSource(value: unknown): ResearchSource {
 
 export function validateResearchSourceRevision(value: unknown): ResearchSourceRevision {
   const input = record(value, "revision");
-  closed(input, ["id", "sourceId", "projectId", "revisionNumber", "parentRevisionId", "kind", "title", "fileName", "contentHash", "mediaType", "sizeBytes", "searchExcerpt", "createdBy", "createdAt"], "revision");
+  closed(input, ["id", "sourceId", "projectId", "revisionNumber", "parentRevisionId", "kind", "title", "fileName", "requestedUrl", "resolvedUrl", "retrievedAt", "contentHash", "mediaType", "sizeBytes", "searchExcerpt", "createdBy", "createdAt"], "revision");
   const kind = sourceKind(input["kind"], "revision.kind");
   const id = text(input["id"], "revision.id", 240);
   const revisionNumber = positiveInteger(input["revisionNumber"], "revision.revisionNumber");
@@ -121,14 +136,28 @@ export function validateResearchSourceRevision(value: unknown): ResearchSourceRe
   const lineage = parentRevisionId === undefined ? result : { ...result, parentRevisionId };
   if (kind === "note") {
     if (input["fileName"] !== undefined) fail("revision.fileName", "is not allowed for a Note");
+    if (input["requestedUrl"] !== undefined || input["resolvedUrl"] !== undefined || input["retrievedAt"] !== undefined) fail("revision.requestedUrl", "is not allowed for a Note");
     if (input["mediaType"] !== "text/plain;charset=utf-8") fail("revision.mediaType", "is unsupported");
     return { ...lineage, kind, mediaType: "text/plain;charset=utf-8" };
   }
+  if (kind === "file") {
+    if (input["requestedUrl"] !== undefined || input["resolvedUrl"] !== undefined || input["retrievedAt"] !== undefined) fail("revision.requestedUrl", "is not allowed for a File");
+    return {
+      ...lineage,
+      kind,
+      fileName: fileName(input["fileName"], "revision.fileName"),
+      mediaType: fileMediaType(input["mediaType"], "revision.mediaType"),
+    };
+  }
+  if (input["fileName"] !== undefined) fail("revision.fileName", "is not allowed for a Web Page");
+  if (input["mediaType"] !== "text/html;charset=utf-8") fail("revision.mediaType", "is unsupported");
   return {
     ...lineage,
     kind,
-    fileName: fileName(input["fileName"], "revision.fileName"),
-    mediaType: fileMediaType(input["mediaType"], "revision.mediaType"),
+    requestedUrl: webUrl(input["requestedUrl"], "revision.requestedUrl"),
+    resolvedUrl: webUrl(input["resolvedUrl"], "revision.resolvedUrl"),
+    retrievedAt: timestamp(input["retrievedAt"], "revision.retrievedAt"),
+    mediaType: "text/html;charset=utf-8",
   };
 }
 

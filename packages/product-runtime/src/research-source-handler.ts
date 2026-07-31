@@ -11,12 +11,15 @@ import {
   researchNoteExcerpt,
   type IngestResearchFileInput,
   type IngestResearchNoteInput,
+  type IngestResearchWebPageInput,
   type ResearchSourceContent,
 } from "@societas/persistence-postgres";
+import { ResearchUrlImportError, SafeHttpResearchUrlImporter, type ResearchUrlImporter } from "./research-url-importer.js";
 
 export interface ResearchSourcePort {
   ingestNote(input: IngestResearchNoteInput): Promise<ResearchSourceRecord>;
   ingestFile(input: IngestResearchFileInput): Promise<ResearchSourceRecord>;
+  ingestWebPage(input: IngestResearchWebPageInput): Promise<ResearchSourceRecord>;
   list(projectId: string, limit?: number): Promise<ResearchSourceRecord[]>;
   search(projectId: string, query: string, limit?: number): Promise<ResearchSourceSearchResult[]>;
   readContent(projectId: string, sourceId: string, actorId: string): Promise<ResearchSourceContent | undefined>;
@@ -109,7 +112,11 @@ function fileMediaType(value: unknown): ResearchFileMediaType | undefined {
     : undefined;
 }
 
-export function createResearchSourceHandler(port: ResearchSourcePort, config: ResearchSourceHandlerConfig) {
+export function createResearchSourceHandler(
+  port: ResearchSourcePort,
+  config: ResearchSourceHandlerConfig,
+  urlImporter: ResearchUrlImporter = new SafeHttpResearchUrlImporter(),
+) {
   return async (raw: unknown): Promise<HandlerResponse> => {
     try {
       const request = record(raw, "request");
@@ -144,18 +151,18 @@ export function createResearchSourceHandler(port: ResearchSourcePort, config: Re
       }
       if (method !== "POST" || route.sourceId !== undefined) return rejection(405, "method_not_allowed", "Research sources support collection POST and GET reads");
       const body = record(request["body"], "request.body");
-      if (body["kind"] !== "note" && body["kind"] !== "file") {
-        return rejection(422, "research_source_kind_unsupported", "Only Note and UTF-8 File ingestion are available in this batch");
+      if (body["kind"] !== "note" && body["kind"] !== "file" && body["kind"] !== "web_page") {
+        return rejection(422, "research_source_kind_unsupported", "Only Note, UTF-8 File, and Web Page ingestion are available in this batch");
       }
-      const createdAt = config.now();
-      const sourceId = config.newId();
-      const revisionId = config.newId();
       if (body["kind"] === "note") {
         exact(body, ["kind", "title", "text", "idempotencyKey"], "request.body");
         const title = requiredString(body["title"], "request.body.title", 120).trim();
         const text = requiredString(body["text"], "request.body.text", 1_000_000);
         const idempotencyKey = requiredString(body["idempotencyKey"], "request.body.idempotencyKey", 240).trim();
         const bytes = new TextEncoder().encode(text);
+        const createdAt = config.now();
+        const sourceId = config.newId();
+        const revisionId = config.newId();
         const source = await port.ingestNote({
           source: {
             id: sourceId,
@@ -188,19 +195,63 @@ export function createResearchSourceHandler(port: ResearchSourcePort, config: Re
         });
         return { statusCode: 201, body: source };
       }
-      exact(body, ["kind", "fileName", "mediaType", "contentBase64", "idempotencyKey"], "request.body");
-      const fileName = requiredString(body["fileName"], "request.body.fileName", 120).trim();
-      const mediaType = fileMediaType(body["mediaType"]);
-      if (mediaType === undefined) return rejection(422, "research_file_media_type_unsupported", "File ingestion supports plain text, Markdown, CSV, and JSON");
-      const bytes = canonicalBase64(body["contentBase64"], "request.body.contentBase64");
-      const searchableText = utf8Text(bytes, "request.body.contentBase64");
+      if (body["kind"] === "file") {
+        exact(body, ["kind", "fileName", "mediaType", "contentBase64", "idempotencyKey"], "request.body");
+        const fileName = requiredString(body["fileName"], "request.body.fileName", 120).trim();
+        const mediaType = fileMediaType(body["mediaType"]);
+        if (mediaType === undefined) return rejection(422, "research_file_media_type_unsupported", "File ingestion supports plain text, Markdown, CSV, and JSON");
+        const bytes = canonicalBase64(body["contentBase64"], "request.body.contentBase64");
+        const searchableText = utf8Text(bytes, "request.body.contentBase64");
+        const idempotencyKey = requiredString(body["idempotencyKey"], "request.body.idempotencyKey", 240).trim();
+        const createdAt = config.now();
+        const sourceId = config.newId();
+        const revisionId = config.newId();
+        const source = await port.ingestFile({
+          source: {
+            id: sourceId,
+            projectId: route.projectId,
+            kind: "file",
+            title: fileName,
+            currentRevisionId: revisionId,
+            currentRevisionNumber: 1,
+            createdBy: config.actorId,
+            createdAt,
+            updatedAt: createdAt,
+          },
+          revision: {
+            id: revisionId,
+            sourceId,
+            projectId: route.projectId,
+            revisionNumber: 1,
+            kind: "file",
+            title: fileName,
+            fileName,
+            contentHash: bytesHash(bytes),
+            mediaType,
+            sizeBytes: bytes.byteLength,
+            searchExcerpt: researchNoteExcerpt(searchableText),
+            createdBy: config.actorId,
+            createdAt,
+          },
+          actorId: config.actorId,
+          idempotencyKey,
+          bytes,
+        });
+        return { statusCode: 201, body: source };
+      }
+      exact(body, ["kind", "url", "idempotencyKey"], "request.body");
+      const requestedUrl = requiredString(body["url"], "request.body.url", 2_048);
       const idempotencyKey = requiredString(body["idempotencyKey"], "request.body.idempotencyKey", 240).trim();
-      const source = await port.ingestFile({
+      const imported = await urlImporter.importWebPage(requestedUrl);
+      const createdAt = config.now();
+      const sourceId = config.newId();
+      const revisionId = config.newId();
+      const source = await port.ingestWebPage({
         source: {
           id: sourceId,
           projectId: route.projectId,
-          kind: "file",
-          title: fileName,
+          kind: "web_page",
+          title: imported.title,
           currentRevisionId: revisionId,
           currentRevisionNumber: 1,
           createdBy: config.actorId,
@@ -212,25 +263,35 @@ export function createResearchSourceHandler(port: ResearchSourcePort, config: Re
           sourceId,
           projectId: route.projectId,
           revisionNumber: 1,
-          kind: "file",
-          title: fileName,
-          fileName,
-          contentHash: bytesHash(bytes),
-          mediaType,
-          sizeBytes: bytes.byteLength,
-          searchExcerpt: researchNoteExcerpt(searchableText),
+          kind: "web_page",
+          title: imported.title,
+          requestedUrl: imported.requestedUrl,
+          resolvedUrl: imported.resolvedUrl,
+          retrievedAt: createdAt,
+          contentHash: bytesHash(imported.bytes),
+          mediaType: "text/html;charset=utf-8",
+          sizeBytes: imported.bytes.byteLength,
+          searchExcerpt: researchNoteExcerpt(imported.searchText),
           createdBy: config.actorId,
           createdAt,
         },
         actorId: config.actorId,
         idempotencyKey,
-        bytes,
+        bytes: imported.bytes,
+        searchText: imported.searchText,
       });
       return { statusCode: 201, body: source };
     } catch (error) {
       if (error instanceof ResearchSourceStoreError) {
         const status = error.code === "conflicting_record" ? 409 : error.code === "corrupt_record" ? 500 : 422;
         return rejection(status, `research_source_${error.code}`, error.message);
+      }
+      if (error instanceof ResearchUrlImportError) {
+        const status = error.code === "invalid_url" ? 400
+          : error.code === "response_too_large" ? 413
+            : error.code === "fetch_failed" ? 502
+              : 422;
+        return rejection(status, `research_url_${error.code}`, error.message);
       }
       if (error instanceof ResearchSourceRequestError) return rejection(400, "invalid_research_source_request", error.message);
       throw error;

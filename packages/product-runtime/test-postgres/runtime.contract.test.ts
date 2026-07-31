@@ -207,7 +207,22 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         };
       },
     };
-    const composition = createPostgresRuntimeComposition(config, httpFactory);
+    const webPageHtml = "<title>Runtime Web guide</title><main>Safe URL provenance survives restart.</main>";
+    const runtimeOptions = {
+      researchUrlImporter: {
+        async importWebPage(url: string) {
+          assert.equal(url, "https://docs.example.com/start");
+          return {
+            requestedUrl: url,
+            resolvedUrl: "https://www.example.com/guide",
+            title: "Runtime Web guide",
+            bytes: new TextEncoder().encode(webPageHtml),
+            searchText: "Runtime Web guide\nSafe URL provenance survives restart.",
+          };
+        },
+      },
+    };
+    const composition = createPostgresRuntimeComposition(config, httpFactory, runtimeOptions);
     runtime = new ProductRuntime(composition);
     await runtime.start();
     assert.equal(listening, true);
@@ -650,7 +665,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(listening, false);
     assert.equal(readiness?.(), false);
 
-    runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory));
+    runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory, runtimeOptions));
     await runtime.start();
     assert.equal(listening, true);
     assert.equal(readiness?.(), true);
@@ -1208,7 +1223,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);
-    runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory));
+    runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory, runtimeOptions));
     await runtime.start();
     assert.equal(readiness?.(), true);
     assert.ok(workspaceHandler);
@@ -1682,10 +1697,34 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       fileRequest.body.contentBase64,
     );
 
+    const webRequest = {
+      method: "POST",
+      path: "/api/projects/project-demo/research-sources",
+      body: {
+        kind: "web_page",
+        url: "https://docs.example.com/start",
+        idempotencyKey: "runtime-research-web",
+      },
+    };
+    const webCreated = await workspaceHandler(webRequest);
+    assert.equal(webCreated.statusCode, 201);
+    assert.deepEqual(await workspaceHandler(webRequest), webCreated);
+    const webSourceId = (objectBody(webCreated)["source"] as { id: string }).id;
+    const webSearch = objectBody(await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/research-sources?query=url+provenance",
+    }))["sources"] as Array<{ source: { id: string }; revision: { resolvedUrl?: string } }>;
+    assert.equal(webSearch[0]?.source.id, webSourceId);
+    assert.equal(webSearch[0]?.revision.resolvedUrl, "https://www.example.com/guide");
+    assert.equal(
+      objectBody(await workspaceHandler({ method: "GET", path: `/api/projects/project-demo/research-sources/${encodeURIComponent(webSourceId)}` }))["contentBase64"],
+      Buffer.from(webPageHtml).toString("base64"),
+    );
+
     shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);
-    runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory));
+    runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory, runtimeOptions));
     await runtime.start();
     assert.ok(workspaceHandler);
     assert.deepEqual(
@@ -1730,6 +1769,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     }));
     assert.equal(recoveredFile["contentBase64"], fileRequest.body.contentBase64);
     assert.equal((recoveredFile["revision"] as { fileName: string }).fileName, "runtime-evidence.md");
+    const recoveredWeb = objectBody(await workspaceHandler({
+      method: "GET",
+      path: `/api/projects/project-demo/research-sources/${encodeURIComponent(webSourceId)}`,
+    }));
+    assert.equal(recoveredWeb["contentBase64"], Buffer.from(webPageHtml).toString("base64"));
+    assert.equal((recoveredWeb["revision"] as { requestedUrl: string }).requestedUrl, webRequest.body.url);
 
     shutdownStarted = Date.now();
     await runtime.stop();

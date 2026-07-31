@@ -7,6 +7,7 @@ import {
   type ResearchSourceRecord,
   type ResearchSourceRevision,
   type ResearchSourceSearchResult,
+  type ResearchWebPageRevision,
 } from "@societas/research-sources";
 
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
@@ -36,6 +37,15 @@ export interface IngestResearchFileInput {
   actorId: string;
   idempotencyKey: string;
   bytes: Uint8Array;
+}
+
+export interface IngestResearchWebPageInput {
+  source: ResearchSource;
+  revision: ResearchWebPageRevision;
+  actorId: string;
+  idempotencyKey: string;
+  bytes: Uint8Array;
+  searchText: string;
 }
 
 export type ResearchSourceContent = ResearchSourceRecord & { bytes: Uint8Array };
@@ -162,6 +172,34 @@ function validateFileInput(raw: IngestResearchFileInput): ValidatedIngestInput {
   };
 }
 
+function validateWebPageInput(raw: IngestResearchWebPageInput): ValidatedIngestInput {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ResearchSourceStoreError("invalid_record", "Research source input must be an object");
+  const allowed = new Set(["source", "revision", "actorId", "idempotencyKey", "bytes", "searchText"]);
+  if (Reflect.ownKeys(raw).some((key) => typeof key !== "string" || !allowed.has(key))) throw new ResearchSourceStoreError("invalid_record", "Research source input is not closed");
+  const pair = validateInitialPair(raw.source, raw.revision, raw.actorId, raw.idempotencyKey);
+  if (pair.source.kind !== "web_page" || pair.revision.kind !== "web_page") throw new ResearchSourceStoreError("invalid_record", "Web Page ingestion requires a Web Page source and revision");
+  if (!(raw.bytes instanceof Uint8Array)) throw new ResearchSourceStoreError("invalid_record", "Web Page bytes must be a Uint8Array");
+  const bytes = new Uint8Array(raw.bytes);
+  if (bytes.byteLength === 0 || bytes.byteLength > 5 * 1_024 * 1_024) throw new ResearchSourceStoreError("invalid_record", "Web Page bytes must be between 1 byte and 5 MB");
+  decodeUtf8(bytes);
+  const searchText = requiredString(raw.searchText, "searchText");
+  if (pair.source.title !== pair.revision.title) throw new ResearchSourceStoreError("invalid_record", "Web Page source and revision titles must match");
+  if (pair.revision.retrievedAt !== pair.revision.createdAt) throw new ResearchSourceStoreError("invalid_record", "Web Page retrieval and revision timestamps must match");
+  if (pair.revision.sizeBytes !== bytes.byteLength || pair.revision.contentHash !== bytesHash(bytes)) throw new ResearchSourceStoreError("invalid_record", "Web Page bytes do not match revision metadata");
+  if (pair.revision.searchExcerpt !== researchNoteExcerpt(searchText)) throw new ResearchSourceStoreError("invalid_record", "Web Page search excerpt is not canonical");
+  return {
+    ...pair,
+    bytes,
+    searchText,
+    requestHash: digest({
+      projectId: pair.source.projectId,
+      actorId: pair.actorId,
+      kind: "web_page",
+      requestedUrl: pair.revision.requestedUrl,
+    }),
+  };
+}
+
 function timestamp(value: unknown, path: string): string {
   if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
   if (typeof value === "string" && Number.isFinite(Date.parse(value))) return new Date(value).toISOString();
@@ -189,6 +227,9 @@ function pairFromRow(row: SqlRow): ResearchSourceRecord {
     kind: String(row.revision_kind),
     title: String(row.revision_title),
     ...(row.file_name === null || row.file_name === undefined ? {} : { fileName: String(row.file_name) }),
+    ...(row.requested_url === null || row.requested_url === undefined ? {} : { requestedUrl: String(row.requested_url) }),
+    ...(row.resolved_url === null || row.resolved_url === undefined ? {} : { resolvedUrl: String(row.resolved_url) }),
+    ...(row.retrieved_at === null || row.retrieved_at === undefined ? {} : { retrievedAt: timestamp(row.retrieved_at, "research_source_revision.retrieved_at") }),
     contentHash: String(row.content_hash),
     mediaType: String(row.media_type),
     sizeBytes: int8ToSafeNumber(row.size_bytes, "research_source_revision.size_bytes"),
@@ -207,7 +248,8 @@ const CURRENT_COLUMNS = `s.project_id, s.source_id, s.kind AS source_kind, s.tit
   s.current_revision_id, s.current_revision_number, s.created_by AS source_created_by,
   s.created_at AS source_created_at, s.updated_at AS source_updated_at,
   r.revision_id, r.revision_number, r.parent_revision_id, r.kind AS revision_kind,
-  r.title AS revision_title, r.file_name, r.content_hash, r.media_type, r.size_bytes, r.search_excerpt,
+  r.title AS revision_title, r.file_name, r.requested_url, r.resolved_url, r.retrieved_at,
+  r.content_hash, r.media_type, r.size_bytes, r.search_excerpt,
   r.created_by AS revision_created_by, r.created_at AS revision_created_at`;
 const CURRENT_FROM = `FROM research_source s
  JOIN research_source_revision r
@@ -229,6 +271,10 @@ export class PostgresResearchSourceStore {
 
   async ingestFile(raw: IngestResearchFileInput): Promise<ResearchSourceRecord> {
     return this.ingest(validateFileInput(raw));
+  }
+
+  async ingestWebPage(raw: IngestResearchWebPageInput): Promise<ResearchSourceRecord> {
+    return this.ingest(validateWebPageInput(raw));
   }
 
   private async ingest(input: ValidatedIngestInput): Promise<ResearchSourceRecord> {
@@ -277,9 +323,10 @@ export class PostgresResearchSourceStore {
       await tx.query(
         `INSERT INTO research_source_revision
          (project_id, source_id, revision_id, revision_number, parent_revision_id, kind, title, file_name,
-          content_hash, media_type, size_bytes, search_excerpt, search_vector, created_by, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,to_tsvector('simple', $13),$14,$15)`,
-        [input.revision.projectId, input.revision.sourceId, input.revision.id, input.revision.revisionNumber, input.revision.parentRevisionId ?? null, input.revision.kind, input.revision.title, input.revision.kind === "file" ? input.revision.fileName : null, input.revision.contentHash, input.revision.mediaType, input.revision.sizeBytes, input.revision.searchExcerpt, `${input.revision.title}\n${researchSearchProjection(input.searchText)}`, input.revision.createdBy, input.revision.createdAt],
+          requested_url, resolved_url, retrieved_at, content_hash, media_type, size_bytes, search_excerpt,
+          search_vector, created_by, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,to_tsvector('simple', $16),$17,$18)`,
+        [input.revision.projectId, input.revision.sourceId, input.revision.id, input.revision.revisionNumber, input.revision.parentRevisionId ?? null, input.revision.kind, input.revision.title, input.revision.kind === "file" ? input.revision.fileName : null, input.revision.kind === "web_page" ? input.revision.requestedUrl : null, input.revision.kind === "web_page" ? input.revision.resolvedUrl : null, input.revision.kind === "web_page" ? input.revision.retrievedAt : null, input.revision.contentHash, input.revision.mediaType, input.revision.sizeBytes, input.revision.searchExcerpt, `${input.revision.title}\n${researchSearchProjection(input.searchText)}`, input.revision.createdBy, input.revision.createdAt],
       );
       await tx.query(
         `INSERT INTO research_source_ingest_idempotency

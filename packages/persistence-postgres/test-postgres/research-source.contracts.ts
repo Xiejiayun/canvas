@@ -9,6 +9,7 @@ import {
   researchNoteExcerpt,
   type IngestResearchFileInput,
   type IngestResearchNoteInput,
+  type IngestResearchWebPageInput,
   type SqlClient,
 } from "../src/index.js";
 import type { PostgresContractHarness } from "./harness.js";
@@ -60,6 +61,55 @@ function fileInput(
     actorId: "human-1",
     idempotencyKey,
     bytes,
+  };
+}
+
+function webPageInput(
+  projectId = "project-1",
+  sourceId = "web-source-1",
+  revisionId = "web-revision-1",
+  idempotencyKey = "web-ingest-1",
+  requestedUrl = "https://docs.example.com/start",
+  resolvedUrl = "https://www.example.com/guide",
+  title = "Launch guide",
+  html = "<title>Launch guide</title><main>Durable Web Page recovery survives restart.</main>",
+  searchText = "Launch guide\nDurable Web Page recovery survives restart.",
+  createdAt = CREATED_AT,
+): IngestResearchWebPageInput {
+  const bytes = new TextEncoder().encode(html);
+  return {
+    source: {
+      id: sourceId,
+      projectId,
+      kind: "web_page",
+      title,
+      currentRevisionId: revisionId,
+      currentRevisionNumber: 1,
+      createdBy: "human-1",
+      createdAt,
+      updatedAt: createdAt,
+    },
+    revision: {
+      id: revisionId,
+      sourceId,
+      projectId,
+      revisionNumber: 1,
+      kind: "web_page",
+      title,
+      requestedUrl,
+      resolvedUrl,
+      retrievedAt: createdAt,
+      contentHash: hash(bytes),
+      mediaType: "text/html;charset=utf-8",
+      sizeBytes: bytes.byteLength,
+      searchExcerpt: researchNoteExcerpt(searchText),
+      createdBy: "human-1",
+      createdAt,
+    },
+    actorId: "human-1",
+    idempotencyKey,
+    bytes,
+    searchText,
   };
 }
 
@@ -249,6 +299,41 @@ export function registerResearchSourceContracts(harness: PostgresContractHarness
            (SELECT COUNT(*)::int FROM content_blob_descriptor WHERE project_id = 'project-1' AND blob_class = 'source') AS scopes`,
       );
       assert.deepEqual(counts.rows[0], { blobs: 1, scopes: 2 });
+    });
+  });
+
+  test("[RS08] Web Page ingestion preserves URL provenance, search, replay, and restart recovery", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresResearchSourceStore(database.client);
+      const input = webPageInput();
+      const created = await store.ingestWebPage(input);
+      const replay = await store.ingestWebPage(webPageInput("project-1", "web-source-2", "web-revision-2", "web-ingest-1", input.revision.requestedUrl, "https://www.example.com/new", "Changed fetch", "<p>changed</p>", "changed", "2026-08-01T02:05:00.000Z"));
+      assert.deepEqual(replay, created);
+      const results = await store.search("project-1", "web page recovery");
+      assert.equal(results[0]?.revision.kind, "web_page");
+      assert.equal(results[0]?.revision.kind === "web_page" ? results[0].revision.resolvedUrl : undefined, input.revision.resolvedUrl);
+      assert.deepEqual((await store.readContent("project-1", created.source.id, "human-1"))?.bytes, input.bytes);
+
+      const secondPool = database.createPool(2);
+      try {
+        const recovered = await new PostgresResearchSourceStore(createPgSqlClient(secondPool)).readContent("project-1", created.source.id, "human-1");
+        assert.equal(recovered?.revision.kind === "web_page" ? recovered.revision.requestedUrl : undefined, input.revision.requestedUrl);
+        assert.deepEqual(recovered?.bytes, input.bytes);
+      } finally {
+        await secondPool.end();
+      }
+    });
+  });
+
+  test("[RS09] Web Page idempotency conflicts on a changed requested URL", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresResearchSourceStore(database.client);
+      await store.ingestWebPage(webPageInput());
+      await assert.rejects(
+        store.ingestWebPage(webPageInput("project-1", "web-source-x", "web-revision-x", "web-ingest-1", "https://other.example.com/")),
+        expectCode("conflicting_record"),
+      );
+      assert.equal((await store.list("project-1")).length, 1);
     });
   });
 }

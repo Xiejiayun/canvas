@@ -62,3 +62,19 @@ test("ResearchSource closes a supported UTF-8 File revision", () => {
     ResearchSourceContractError,
   );
 });
+
+test("ResearchSource closes canonical Web Page provenance", () => {
+  const webSource = { ...source, kind: "web_page" as const, title: "Spine docs" };
+  const webRevision = {
+    ...revision,
+    kind: "web_page" as const,
+    title: "Spine docs",
+    requestedUrl: "https://docs.example.com/start",
+    resolvedUrl: "https://docs.example.com/start/",
+    retrievedAt: revision.createdAt,
+    mediaType: "text/html;charset=utf-8" as const,
+  };
+  assert.deepEqual(validateResearchSourcePair(webSource, webRevision), { source: webSource, revision: webRevision });
+  assert.throws(() => validateResearchSourcePair(webSource, { ...webRevision, requestedUrl: "http://user@example.com/" }), ResearchSourceContractError);
+  assert.throws(() => validateResearchSourcePair(webSource, { ...webRevision, resolvedUrl: "https://docs.example.com" }), ResearchSourceContractError);
+});

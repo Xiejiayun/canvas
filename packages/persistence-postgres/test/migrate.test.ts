@@ -384,3 +384,23 @@ test("v17 adds closed UTF-8 File metadata without rewriting v16", async () => {
   assert.match(revision, /text\/markdown/);
   assert.match(revision, /application\/json/);
 });
+
+test("v18 adds closed Web Page provenance without rewriting v17", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) { queries.push(normalize(text)); return empty(); },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> { return action(executor); },
+  };
+
+  await migratePostgresPersistence(client);
+  const source = queries.find((query) => query.startsWith("ALTER TABLE research_source DROP CONSTRAINT research_source_kind_check") && query.includes("web_page"));
+  const revision = queries.find((query) => query.startsWith("ALTER TABLE research_source_revision ADD COLUMN requested_url TEXT"));
+  assert.ok(source, JSON.stringify(queries));
+  assert.ok(revision, JSON.stringify(queries));
+  assert.match(revision, /ADD COLUMN resolved_url TEXT/);
+  assert.match(revision, /ADD COLUMN retrieved_at TIMESTAMPTZ/);
+  assert.match(revision, /text\/html;charset=utf-8/);
+});
