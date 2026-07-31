@@ -76,9 +76,12 @@ export {
   PostgresResearchSourceStore,
   ResearchSourceStoreError,
   researchNoteExcerpt,
+  researchSearchProjection,
 } from "./research-source-store.js";
 export type {
+  IngestResearchFileInput,
   IngestResearchNoteInput,
+  ResearchSourceContent,
   ResearchSourceStoreErrorCode,
 } from "./research-source-store.js";
 export { PostgresProjectContextSaveFacade } from "./project-context-save-facade.js";

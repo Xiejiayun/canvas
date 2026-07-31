@@ -469,3 +469,19 @@ depends on durable revision, graph, and Agent truth established earlier.
   verification succeeds. File, URL/Web Page, YouTube, Folder, synthesis, and UI
   blocks remain later Phase 5 batches; this batch does not claim those
   capabilities.
+- Phase 5 batch 2 is complete: File ingestion now preserves exact raw bytes for
+  UTF-8 plain-text, Markdown, CSV, and JSON files up to 5 MiB, with canonical
+  base64 transport, server-owned hash/size/search metadata, immutable original
+  file name and logical media type, and exact base64 content reads. PostgreSQL
+  v17 extends the ResearchSource revision contract without rewriting v16;
+  canonical UTF-8 blob storage deduplicates equal bytes across logical file
+  types while retaining one permission scope per revision. A bounded 200,000
+  character full-text projection avoids PostgreSQL `tsvector` size failure
+  without truncating stored bytes. File replay drift, malformed base64,
+  non-UTF-8 content, path-like file names, unsupported media, cross-Project
+  reads, and late transaction failure fail closed. ResearchSource tests pass
+  3/3, Persistence unit tests 93/93, Product Runtime tests 60/60, Product tests
+  179/179, the complete 139-case real PostgreSQL suite and runtime PostgreSQL
+  E2E pass, and repository-wide verification succeeds. PDF, DOCX, XLSX, PPTX,
+  image OCR, and other binary extraction remain explicit later gaps rather than
+  being accepted as searchable Files.

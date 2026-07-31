@@ -1,4 +1,10 @@
-import type { ResearchSource, ResearchSourceRevision } from "./types.js";
+import {
+  RESEARCH_FILE_MEDIA_TYPES,
+  type ResearchFileMediaType,
+  type ResearchSource,
+  type ResearchSourceKind,
+  type ResearchSourceRevision,
+} from "./types.js";
 
 export class ResearchSourceContractError extends Error {
   constructor(readonly path: string, message: string) {
@@ -50,17 +56,37 @@ function hash(value: unknown, path: string): string {
   return value;
 }
 
+function sourceKind(value: unknown, path: string): ResearchSourceKind {
+  if (value !== "note" && value !== "file") fail(path, "is unsupported");
+  return value;
+}
+
+function fileName(value: unknown, path: string): string {
+  const result = text(value, path, 120);
+  if (result !== result.trim() || result === "." || result === ".." || /[\\/\u0000-\u001f]/u.test(result)) {
+    fail(path, "must be a plain file name without path separators or control characters");
+  }
+  return result;
+}
+
+function fileMediaType(value: unknown, path: string): ResearchFileMediaType {
+  if (typeof value !== "string" || !RESEARCH_FILE_MEDIA_TYPES.includes(value as ResearchFileMediaType)) {
+    fail(path, "is unsupported");
+  }
+  return value as ResearchFileMediaType;
+}
+
 export function validateResearchSource(value: unknown): ResearchSource {
   const input = record(value, "source");
   closed(input, ["id", "projectId", "kind", "title", "currentRevisionId", "currentRevisionNumber", "createdBy", "createdAt", "updatedAt"], "source");
-  if (input["kind"] !== "note") fail("source.kind", "is unsupported");
+  const kind = sourceKind(input["kind"], "source.kind");
   const createdAt = timestamp(input["createdAt"], "source.createdAt");
   const updatedAt = timestamp(input["updatedAt"], "source.updatedAt");
   if (Date.parse(updatedAt) < Date.parse(createdAt)) fail("source.updatedAt", "cannot precede createdAt");
   return {
     id: text(input["id"], "source.id", 240),
     projectId: text(input["projectId"], "source.projectId", 240),
-    kind: "note",
+    kind,
     title: text(input["title"], "source.title", 120),
     currentRevisionId: text(input["currentRevisionId"], "source.currentRevisionId", 240),
     currentRevisionNumber: positiveInteger(input["currentRevisionNumber"], "source.currentRevisionNumber"),
@@ -72,9 +98,8 @@ export function validateResearchSource(value: unknown): ResearchSource {
 
 export function validateResearchSourceRevision(value: unknown): ResearchSourceRevision {
   const input = record(value, "revision");
-  closed(input, ["id", "sourceId", "projectId", "revisionNumber", "parentRevisionId", "kind", "title", "contentHash", "mediaType", "sizeBytes", "searchExcerpt", "createdBy", "createdAt"], "revision");
-  if (input["kind"] !== "note") fail("revision.kind", "is unsupported");
-  if (input["mediaType"] !== "text/plain;charset=utf-8") fail("revision.mediaType", "is unsupported");
+  closed(input, ["id", "sourceId", "projectId", "revisionNumber", "parentRevisionId", "kind", "title", "fileName", "contentHash", "mediaType", "sizeBytes", "searchExcerpt", "createdBy", "createdAt"], "revision");
+  const kind = sourceKind(input["kind"], "revision.kind");
   const id = text(input["id"], "revision.id", 240);
   const revisionNumber = positiveInteger(input["revisionNumber"], "revision.revisionNumber");
   const parentRevisionId = input["parentRevisionId"] === undefined ? undefined : text(input["parentRevisionId"], "revision.parentRevisionId", 240);
@@ -85,7 +110,6 @@ export function validateResearchSourceRevision(value: unknown): ResearchSourceRe
     sourceId: text(input["sourceId"], "revision.sourceId", 240),
     projectId: text(input["projectId"], "revision.projectId", 240),
     revisionNumber,
-    kind: "note" as const,
     title: text(input["title"], "revision.title", 120),
     contentHash: hash(input["contentHash"], "revision.contentHash"),
     mediaType: "text/plain;charset=utf-8" as const,
@@ -94,7 +118,18 @@ export function validateResearchSourceRevision(value: unknown): ResearchSourceRe
     createdBy: text(input["createdBy"], "revision.createdBy", 240),
     createdAt: timestamp(input["createdAt"], "revision.createdAt"),
   };
-  return parentRevisionId === undefined ? result : { ...result, parentRevisionId };
+  const lineage = parentRevisionId === undefined ? result : { ...result, parentRevisionId };
+  if (kind === "note") {
+    if (input["fileName"] !== undefined) fail("revision.fileName", "is not allowed for a Note");
+    if (input["mediaType"] !== "text/plain;charset=utf-8") fail("revision.mediaType", "is unsupported");
+    return { ...lineage, kind, mediaType: "text/plain;charset=utf-8" };
+  }
+  return {
+    ...lineage,
+    kind,
+    fileName: fileName(input["fileName"], "revision.fileName"),
+    mediaType: fileMediaType(input["mediaType"], "revision.mediaType"),
+  };
 }
 
 export function validateResearchSourcePair(sourceValue: unknown, revisionValue: unknown): { source: ResearchSource; revision: ResearchSourceRevision } {

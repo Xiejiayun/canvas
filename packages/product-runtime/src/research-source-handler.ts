@@ -1,13 +1,25 @@
 import { createHash } from "node:crypto";
 
-import type { ResearchSourceRecord, ResearchSourceSearchResult } from "@societas/research-sources";
-import { ResearchSourceStoreError, researchNoteExcerpt, type IngestResearchNoteInput } from "@societas/persistence-postgres";
+import {
+  RESEARCH_FILE_MEDIA_TYPES,
+  type ResearchFileMediaType,
+  type ResearchSourceRecord,
+  type ResearchSourceSearchResult,
+} from "@societas/research-sources";
+import {
+  ResearchSourceStoreError,
+  researchNoteExcerpt,
+  type IngestResearchFileInput,
+  type IngestResearchNoteInput,
+  type ResearchSourceContent,
+} from "@societas/persistence-postgres";
 
 export interface ResearchSourcePort {
   ingestNote(input: IngestResearchNoteInput): Promise<ResearchSourceRecord>;
+  ingestFile(input: IngestResearchFileInput): Promise<ResearchSourceRecord>;
   list(projectId: string, limit?: number): Promise<ResearchSourceRecord[]>;
   search(projectId: string, query: string, limit?: number): Promise<ResearchSourceSearchResult[]>;
-  readText(projectId: string, sourceId: string, actorId: string): Promise<(ResearchSourceRecord & { text: string }) | undefined>;
+  readContent(projectId: string, sourceId: string, actorId: string): Promise<ResearchSourceContent | undefined>;
 }
 
 export interface ResearchSourceHandlerConfig {
@@ -69,6 +81,34 @@ function contentHash(text: string): string {
   return `sha256:${createHash("sha256").update(new TextEncoder().encode(text)).digest("hex")}`;
 }
 
+function bytesHash(bytes: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+function canonicalBase64(value: unknown, path: string): Uint8Array {
+  const encoded = requiredString(value, path, 7_000_000);
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(encoded)) {
+    throw new ResearchSourceRequestError(`${path} must be canonical base64`);
+  }
+  const bytes = Buffer.from(encoded, "base64");
+  if (bytes.toString("base64") !== encoded) throw new ResearchSourceRequestError(`${path} must be canonical base64`);
+  return new Uint8Array(bytes);
+}
+
+function utf8Text(bytes: Uint8Array, path: string): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new ResearchSourceRequestError(`${path} must encode valid UTF-8 text`);
+  }
+}
+
+function fileMediaType(value: unknown): ResearchFileMediaType | undefined {
+  return typeof value === "string" && RESEARCH_FILE_MEDIA_TYPES.includes(value as ResearchFileMediaType)
+    ? value as ResearchFileMediaType
+    : undefined;
+}
+
 export function createResearchSourceHandler(port: ResearchSourcePort, config: ResearchSourceHandlerConfig) {
   return async (raw: unknown): Promise<HandlerResponse> => {
     try {
@@ -83,8 +123,19 @@ export function createResearchSourceHandler(port: ResearchSourcePort, config: Re
       if (method === "GET") {
         if (request["body"] !== undefined) return rejection(400, "invalid_research_source_request", "GET requests cannot contain a body");
         if (route.sourceId !== undefined) {
-          const source = await port.readText(route.projectId, route.sourceId, config.actorId);
-          return source === undefined ? rejection(404, "research_source_not_found", "Research source was not found") : { statusCode: 200, body: source };
+          const content = await port.readContent(route.projectId, route.sourceId, config.actorId);
+          if (content === undefined) return rejection(404, "research_source_not_found", "Research source was not found");
+          if (content.revision.kind === "note") {
+            return { statusCode: 200, body: { source: content.source, revision: content.revision, text: utf8Text(content.bytes, "Research source bytes") } };
+          }
+          return {
+            statusCode: 200,
+            body: {
+              source: content.source,
+              revision: content.revision,
+              contentBase64: Buffer.from(content.bytes).toString("base64"),
+            },
+          };
         }
         const sources = route.query === undefined
           ? await port.list(route.projectId, route.limit)
@@ -93,21 +144,63 @@ export function createResearchSourceHandler(port: ResearchSourcePort, config: Re
       }
       if (method !== "POST" || route.sourceId !== undefined) return rejection(405, "method_not_allowed", "Research sources support collection POST and GET reads");
       const body = record(request["body"], "request.body");
-      exact(body, ["kind", "title", "text", "idempotencyKey"], "request.body");
-      if (body["kind"] !== "note") return rejection(422, "research_source_kind_unsupported", "Only Note ingestion is available in this batch");
-      const title = requiredString(body["title"], "request.body.title", 120).trim();
-      const text = requiredString(body["text"], "request.body.text", 1_000_000);
-      const idempotencyKey = requiredString(body["idempotencyKey"], "request.body.idempotencyKey", 240).trim();
+      if (body["kind"] !== "note" && body["kind"] !== "file") {
+        return rejection(422, "research_source_kind_unsupported", "Only Note and UTF-8 File ingestion are available in this batch");
+      }
       const createdAt = config.now();
       const sourceId = config.newId();
       const revisionId = config.newId();
-      const bytes = new TextEncoder().encode(text);
-      const source = await port.ingestNote({
+      if (body["kind"] === "note") {
+        exact(body, ["kind", "title", "text", "idempotencyKey"], "request.body");
+        const title = requiredString(body["title"], "request.body.title", 120).trim();
+        const text = requiredString(body["text"], "request.body.text", 1_000_000);
+        const idempotencyKey = requiredString(body["idempotencyKey"], "request.body.idempotencyKey", 240).trim();
+        const bytes = new TextEncoder().encode(text);
+        const source = await port.ingestNote({
+          source: {
+            id: sourceId,
+            projectId: route.projectId,
+            kind: "note",
+            title,
+            currentRevisionId: revisionId,
+            currentRevisionNumber: 1,
+            createdBy: config.actorId,
+            createdAt,
+            updatedAt: createdAt,
+          },
+          revision: {
+            id: revisionId,
+            sourceId,
+            projectId: route.projectId,
+            revisionNumber: 1,
+            kind: "note",
+            title,
+            contentHash: contentHash(text),
+            mediaType: "text/plain;charset=utf-8",
+            sizeBytes: bytes.byteLength,
+            searchExcerpt: researchNoteExcerpt(text),
+            createdBy: config.actorId,
+            createdAt,
+          },
+          actorId: config.actorId,
+          idempotencyKey,
+          text,
+        });
+        return { statusCode: 201, body: source };
+      }
+      exact(body, ["kind", "fileName", "mediaType", "contentBase64", "idempotencyKey"], "request.body");
+      const fileName = requiredString(body["fileName"], "request.body.fileName", 120).trim();
+      const mediaType = fileMediaType(body["mediaType"]);
+      if (mediaType === undefined) return rejection(422, "research_file_media_type_unsupported", "File ingestion supports plain text, Markdown, CSV, and JSON");
+      const bytes = canonicalBase64(body["contentBase64"], "request.body.contentBase64");
+      const searchableText = utf8Text(bytes, "request.body.contentBase64");
+      const idempotencyKey = requiredString(body["idempotencyKey"], "request.body.idempotencyKey", 240).trim();
+      const source = await port.ingestFile({
         source: {
           id: sourceId,
           projectId: route.projectId,
-          kind: "note",
-          title,
+          kind: "file",
+          title: fileName,
           currentRevisionId: revisionId,
           currentRevisionNumber: 1,
           createdBy: config.actorId,
@@ -119,18 +212,19 @@ export function createResearchSourceHandler(port: ResearchSourcePort, config: Re
           sourceId,
           projectId: route.projectId,
           revisionNumber: 1,
-          kind: "note",
-          title,
-          contentHash: contentHash(text),
-          mediaType: "text/plain;charset=utf-8",
+          kind: "file",
+          title: fileName,
+          fileName,
+          contentHash: bytesHash(bytes),
+          mediaType,
           sizeBytes: bytes.byteLength,
-          searchExcerpt: researchNoteExcerpt(text),
+          searchExcerpt: researchNoteExcerpt(searchableText),
           createdBy: config.actorId,
           createdAt,
         },
         actorId: config.actorId,
         idempotencyKey,
-        text,
+        bytes,
       });
       return { statusCode: 201, body: source };
     } catch (error) {

@@ -1141,6 +1141,26 @@ const MIGRATIONS: readonly Migration[] = [
          ON research_source_revision USING GIN (search_vector)`,
     ],
   },
+  {
+    version: 17,
+    name: "research_source_utf8_files",
+    statements: [
+      `ALTER TABLE research_source
+         DROP CONSTRAINT research_source_kind_check,
+         ADD CONSTRAINT research_source_kind_check CHECK (kind IN ('note', 'file'))`,
+      `ALTER TABLE research_source_revision
+         ADD COLUMN file_name TEXT,
+         DROP CONSTRAINT research_source_revision_kind_check,
+         DROP CONSTRAINT research_source_revision_media_type_check,
+         ADD CONSTRAINT research_source_revision_kind_check CHECK (kind IN ('note', 'file')),
+         ADD CONSTRAINT research_source_revision_content_check CHECK (
+           (kind = 'note' AND file_name IS NULL AND media_type = 'text/plain;charset=utf-8')
+           OR
+           (kind = 'file' AND file_name IS NOT NULL AND file_name <> ''
+             AND media_type IN ('text/plain', 'text/markdown', 'text/csv', 'application/json'))
+         )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

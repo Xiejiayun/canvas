@@ -363,3 +363,24 @@ test("v16 binds searchable ResearchSource heads to exact source blobs", async ()
   assert.match(head, /DEFERRABLE INITIALLY DEFERRED/);
   assert.match(search, /USING GIN \(search_vector\)/);
 });
+
+test("v17 adds closed UTF-8 File metadata without rewriting v16", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) { queries.push(normalize(text)); return empty(); },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> { return action(executor); },
+  };
+
+  await migratePostgresPersistence(client);
+  const source = queries.find((query) => query.startsWith("ALTER TABLE research_source DROP CONSTRAINT research_source_kind_check"));
+  const revision = queries.find((query) => query.startsWith("ALTER TABLE research_source_revision ADD COLUMN file_name TEXT"));
+  assert.ok(source, JSON.stringify(queries));
+  assert.ok(revision, JSON.stringify(queries));
+  assert.match(source, /kind IN \('note', 'file'\)/);
+  assert.match(revision, /research_source_revision_content_check/);
+  assert.match(revision, /text\/markdown/);
+  assert.match(revision, /application\/json/);
+});

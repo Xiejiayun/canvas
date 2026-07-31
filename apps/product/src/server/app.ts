@@ -1,5 +1,5 @@
 import fastifyStatic from "@fastify/static";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,8 +68,8 @@ function validateApiHandlers(apiHandlers: unknown): ProductApiHandlers {
   return apiHandlers as ProductApiHandlers;
 }
 
-function registerPostRoute(app: FastifyInstance, path: string, handler: ApiHandler): void {
-  app.post(path, async (request, reply) => {
+function registerPostRoute(app: FastifyInstance, path: string, handler: ApiHandler, bodyLimit?: number): void {
+  const routeHandler = async (request: FastifyRequest, reply: FastifyReply) => {
     const response = await handler({
       method: request.method,
       path: request.raw.url,
@@ -77,7 +77,9 @@ function registerPostRoute(app: FastifyInstance, path: string, handler: ApiHandl
     });
 
     return reply.code(response.statusCode).send(response.body);
-  });
+  };
+  if (bodyLimit === undefined) app.post(path, routeHandler);
+  else app.post(path, { bodyLimit }, routeHandler);
 }
 
 function registerGetRoute(app: FastifyInstance, path: string, handler: ApiHandler): void {
@@ -96,7 +98,7 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
   registerGetRoute(app, "/api/projects/:projectId/context", handlers.workspace);
   registerPostRoute(app, "/api/projects/:projectId/context", handlers.workspace);
   registerGetRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace);
-  registerPostRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace);
+  registerPostRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace, 8 * 1_024 * 1_024);
   registerGetRoute(app, "/api/projects/:projectId/research-sources/:sourceId", handlers.workspace);
   registerGetRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph);
   registerPostRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph);

@@ -7,6 +7,7 @@ import {
   PostgresResearchSourceStore,
   ResearchSourceStoreError,
   researchNoteExcerpt,
+  type IngestResearchFileInput,
   type IngestResearchNoteInput,
   type SqlClient,
 } from "../src/index.js";
@@ -14,8 +15,52 @@ import type { PostgresContractHarness } from "./harness.js";
 
 const CREATED_AT = "2026-08-01T02:00:00.000Z";
 
-function hash(text: string): string {
-  return `sha256:${createHash("sha256").update(new TextEncoder().encode(text)).digest("hex")}`;
+function hash(value: string | Uint8Array): string {
+  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+function fileInput(
+  projectId = "project-1",
+  sourceId = "file-source-1",
+  revisionId = "file-revision-1",
+  idempotencyKey = "file-ingest-1",
+  fileName = "launch.md",
+  text = "# Launch evidence\n\nUTF-8 file recovery survives restart.",
+  createdAt = CREATED_AT,
+): IngestResearchFileInput {
+  const bytes = new TextEncoder().encode(text);
+  return {
+    source: {
+      id: sourceId,
+      projectId,
+      kind: "file",
+      title: fileName,
+      currentRevisionId: revisionId,
+      currentRevisionNumber: 1,
+      createdBy: "human-1",
+      createdAt,
+      updatedAt: createdAt,
+    },
+    revision: {
+      id: revisionId,
+      sourceId,
+      projectId,
+      revisionNumber: 1,
+      kind: "file",
+      title: fileName,
+      fileName,
+      contentHash: hash(bytes),
+      mediaType: "text/markdown",
+      sizeBytes: bytes.byteLength,
+      searchExcerpt: researchNoteExcerpt(text),
+      createdBy: "human-1",
+      createdAt,
+    },
+    actorId: "human-1",
+    idempotencyKey,
+    bytes,
+  };
 }
 
 function noteInput(
@@ -145,6 +190,65 @@ export function registerResearchSourceContracts(harness: PostgresContractHarness
            (SELECT COUNT(*)::int FROM content_blob WHERE project_id = 'project-1' AND blob_class = 'source') AS blobs`,
       );
       assert.deepEqual(counts.rows[0], { sources: 0, revisions: 0, replays: 0, blobs: 0 });
+    });
+  });
+
+  test("[RS05] UTF-8 File ingestion preserves bytes, search, replay, and restart recovery", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresResearchSourceStore(database.client);
+      const input = fileInput();
+      const created = await store.ingestFile(input);
+      const replay = await store.ingestFile(fileInput("project-1", "file-source-2", "file-revision-2", "file-ingest-1", input.revision.fileName, new TextDecoder().decode(input.bytes), "2026-08-01T02:03:00.000Z"));
+      assert.deepEqual(replay, created);
+      const results = await store.search("project-1", "file recovery");
+      assert.equal(results[0]?.revision.kind, "file");
+      assert.equal(results[0]?.revision.kind === "file" ? results[0].revision.fileName : undefined, "launch.md");
+      assert.deepEqual((await store.readContent("project-1", created.source.id, "human-1"))?.bytes, input.bytes);
+
+      const secondPool = database.createPool(2);
+      try {
+        const recovered = await new PostgresResearchSourceStore(createPgSqlClient(secondPool)).readContent("project-1", created.source.id, "human-1");
+        assert.equal(recovered?.revision.kind, "file");
+        assert.deepEqual(recovered?.bytes, input.bytes);
+      } finally {
+        await secondPool.end();
+      }
+    });
+  });
+
+  test("[RS06] File ingestion rejects semantic replay drift and invalid UTF-8 before writes", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresResearchSourceStore(database.client);
+      await store.ingestFile(fileInput());
+      const changedMediaType = fileInput("project-1", "file-source-x", "file-revision-x", "file-ingest-1");
+      changedMediaType.revision.mediaType = "text/plain";
+      await assert.rejects(store.ingestFile(changedMediaType), expectCode("conflicting_record"));
+
+      const invalidUtf8 = fileInput("project-1", "bad-source", "bad-revision", "bad-file");
+      invalidUtf8.bytes = new Uint8Array([0xff]);
+      invalidUtf8.revision.contentHash = hash(invalidUtf8.bytes);
+      invalidUtf8.revision.sizeBytes = 1;
+      await assert.rejects(store.ingestFile(invalidUtf8), expectCode("invalid_record"));
+      assert.equal((await store.list("project-1")).length, 1);
+    });
+  });
+
+  test("[RS07] equal UTF-8 bytes deduplicate across logical File media types without scope loss", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresResearchSourceStore(database.client);
+      const markdown = fileInput();
+      const plain = fileInput("project-1", "plain-source", "plain-revision", "plain-ingest", "launch.txt");
+      plain.revision.mediaType = "text/plain";
+      await store.ingestFile(markdown);
+      await store.ingestFile(plain);
+      assert.equal((await store.list("project-1")).length, 2);
+      assert.deepEqual((await store.readContent("project-1", plain.source.id, "human-1"))?.bytes, plain.bytes);
+      const counts = await database.pool.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM content_blob WHERE project_id = 'project-1' AND blob_class = 'source') AS blobs,
+           (SELECT COUNT(*)::int FROM content_blob_descriptor WHERE project_id = 'project-1' AND blob_class = 'source') AS scopes`,
+      );
+      assert.deepEqual(counts.rows[0], { blobs: 1, scopes: 2 });
     });
   });
 }

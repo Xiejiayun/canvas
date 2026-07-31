@@ -1655,6 +1655,33 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       noteRequest.body.text,
     );
 
+    const fileText = "# Runtime file evidence\n\nExact UTF-8 bytes survive restart and remain searchable.";
+    const fileRequest = {
+      method: "POST",
+      path: "/api/projects/project-demo/research-sources",
+      body: {
+        kind: "file",
+        fileName: "runtime-evidence.md",
+        mediaType: "text/markdown",
+        contentBase64: Buffer.from(fileText, "utf8").toString("base64"),
+        idempotencyKey: "runtime-research-file",
+      },
+    };
+    const fileCreated = await workspaceHandler(fileRequest);
+    assert.equal(fileCreated.statusCode, 201);
+    assert.deepEqual(await workspaceHandler(fileRequest), fileCreated);
+    const fileSourceId = (objectBody(fileCreated)["source"] as { id: string }).id;
+    const fileSearch = objectBody(await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/research-sources?query=exact+bytes",
+    }))["sources"] as Array<{ source: { id: string }; revision: { fileName?: string } }>;
+    assert.equal(fileSearch[0]?.source.id, fileSourceId);
+    assert.equal(fileSearch[0]?.revision.fileName, "runtime-evidence.md");
+    assert.equal(
+      objectBody(await workspaceHandler({ method: "GET", path: `/api/projects/project-demo/research-sources/${encodeURIComponent(fileSourceId)}` }))["contentBase64"],
+      fileRequest.body.contentBase64,
+    );
+
     shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);
@@ -1697,6 +1724,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     }));
     assert.equal(recoveredNote["text"], noteRequest.body.text);
     assert.match((recoveredNote["revision"] as { contentHash: string }).contentHash, /^sha256:[a-f0-9]{64}$/u);
+    const recoveredFile = objectBody(await workspaceHandler({
+      method: "GET",
+      path: `/api/projects/project-demo/research-sources/${encodeURIComponent(fileSourceId)}`,
+    }));
+    assert.equal(recoveredFile["contentBase64"], fileRequest.body.contentBase64);
+    assert.equal((recoveredFile["revision"] as { fileName: string }).fileName, "runtime-evidence.md");
 
     shutdownStarted = Date.now();
     await runtime.stop();

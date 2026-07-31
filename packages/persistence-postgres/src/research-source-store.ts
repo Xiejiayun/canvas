@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   validateResearchSourcePair,
+  type ResearchFileRevision,
   type ResearchSource,
   type ResearchSourceRecord,
   type ResearchSourceRevision,
@@ -29,6 +30,29 @@ export interface IngestResearchNoteInput {
   text: string;
 }
 
+export interface IngestResearchFileInput {
+  source: ResearchSource;
+  revision: ResearchFileRevision;
+  actorId: string;
+  idempotencyKey: string;
+  bytes: Uint8Array;
+}
+
+export type ResearchSourceContent = ResearchSourceRecord & { bytes: Uint8Array };
+
+const RESEARCH_SOURCE_BLOB_MEDIA_TYPE = "text/plain;charset=utf-8";
+const MAX_SEARCH_PROJECTION_CHARACTERS = 200_000;
+
+interface ValidatedIngestInput {
+  source: ResearchSource;
+  revision: ResearchSourceRevision;
+  actorId: string;
+  idempotencyKey: string;
+  bytes: Uint8Array;
+  searchText: string;
+  requestHash: string;
+}
+
 function canonical(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -48,36 +72,94 @@ export function researchNoteExcerpt(text: string): string {
   return text.replace(/\s+/gu, " ").trim().slice(0, 280);
 }
 
+export function researchSearchProjection(text: string): string {
+  const projection = text.slice(0, MAX_SEARCH_PROJECTION_CHARACTERS);
+  const finalCodeUnit = projection.charCodeAt(projection.length - 1);
+  return finalCodeUnit >= 0xd800 && finalCodeUnit <= 0xdbff ? projection.slice(0, -1) : projection;
+}
+
 function requiredString(value: unknown, path: string): string {
   if (typeof value !== "string" || value.trim().length === 0) throw new ResearchSourceStoreError("invalid_record", `${path} must be a non-empty string`);
   return value;
 }
 
-function validateInput(raw: IngestResearchNoteInput): IngestResearchNoteInput {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ResearchSourceStoreError("invalid_record", "Research source input must be an object");
-  const allowed = new Set(["source", "revision", "actorId", "idempotencyKey", "text"]);
-  if (Reflect.ownKeys(raw).some((key) => typeof key !== "string" || !allowed.has(key))) throw new ResearchSourceStoreError("invalid_record", "Research source input is not closed");
+function validateInitialPair(
+  sourceValue: unknown,
+  revisionValue: unknown,
+  actorValue: unknown,
+  idempotencyValue: unknown,
+): ResearchSourceRecord & { actorId: string; idempotencyKey: string } {
   let pair: ResearchSourceRecord;
   try {
-    pair = validateResearchSourcePair(raw.source, raw.revision);
+    pair = validateResearchSourcePair(sourceValue, revisionValue);
   } catch (error) {
     throw new ResearchSourceStoreError("invalid_record", error instanceof Error ? error.message : String(error));
   }
-  const actorId = requiredString(raw.actorId, "actorId");
-  const idempotencyKey = requiredString(raw.idempotencyKey, "idempotencyKey");
+  const actorId = requiredString(actorValue, "actorId");
+  const idempotencyKey = requiredString(idempotencyValue, "idempotencyKey");
   if (pair.source.createdBy !== actorId || pair.revision.createdBy !== actorId) throw new ResearchSourceStoreError("invalid_record", "Research source ownership must match the trusted actor");
-  if (pair.source.currentRevisionNumber !== 1 || pair.revision.revisionNumber !== 1) throw new ResearchSourceStoreError("invalid_record", "Note ingestion must create revision 1");
+  if (pair.source.currentRevisionNumber !== 1 || pair.revision.revisionNumber !== 1) throw new ResearchSourceStoreError("invalid_record", "Research source ingestion must create revision 1");
   if (pair.source.createdAt !== pair.source.updatedAt || pair.source.createdAt !== pair.revision.createdAt) throw new ResearchSourceStoreError("invalid_record", "Initial source timestamps must match");
+  return { ...pair, actorId, idempotencyKey };
+}
+
+function decodeUtf8(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new ResearchSourceStoreError("invalid_record", "Research source bytes must be valid UTF-8");
+  }
+}
+
+function validateNoteInput(raw: IngestResearchNoteInput): ValidatedIngestInput {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ResearchSourceStoreError("invalid_record", "Research source input must be an object");
+  const allowed = new Set(["source", "revision", "actorId", "idempotencyKey", "text"]);
+  if (Reflect.ownKeys(raw).some((key) => typeof key !== "string" || !allowed.has(key))) throw new ResearchSourceStoreError("invalid_record", "Research source input is not closed");
+  const pair = validateInitialPair(raw.source, raw.revision, raw.actorId, raw.idempotencyKey);
+  if (pair.source.kind !== "note" || pair.revision.kind !== "note") throw new ResearchSourceStoreError("invalid_record", "Note ingestion requires a Note source and revision");
   if (typeof raw.text !== "string" || raw.text.trim().length === 0) throw new ResearchSourceStoreError("invalid_record", "Note text must be non-empty");
   const bytes = new TextEncoder().encode(raw.text);
   if (bytes.byteLength > 1_000_000) throw new ResearchSourceStoreError("invalid_record", "Note text exceeds the 1 MB ingestion bound");
   if (pair.revision.sizeBytes !== bytes.byteLength || pair.revision.contentHash !== bytesHash(bytes)) throw new ResearchSourceStoreError("invalid_record", "Note bytes do not match revision metadata");
   if (pair.revision.searchExcerpt !== researchNoteExcerpt(raw.text)) throw new ResearchSourceStoreError("invalid_record", "Note search excerpt is not canonical");
-  return structuredClone({ ...raw, ...pair, actorId, idempotencyKey });
+  return {
+    ...pair,
+    bytes,
+    searchText: raw.text,
+    requestHash: noteRequestHash({ ...raw, ...pair }),
+  };
 }
 
-function requestHash(input: IngestResearchNoteInput): string {
+function noteRequestHash(input: IngestResearchNoteInput): string {
   return digest({ projectId: input.source.projectId, actorId: input.actorId, kind: "note", title: input.source.title, text: input.text });
+}
+
+function validateFileInput(raw: IngestResearchFileInput): ValidatedIngestInput {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ResearchSourceStoreError("invalid_record", "Research source input must be an object");
+  const allowed = new Set(["source", "revision", "actorId", "idempotencyKey", "bytes"]);
+  if (Reflect.ownKeys(raw).some((key) => typeof key !== "string" || !allowed.has(key))) throw new ResearchSourceStoreError("invalid_record", "Research source input is not closed");
+  const pair = validateInitialPair(raw.source, raw.revision, raw.actorId, raw.idempotencyKey);
+  if (pair.source.kind !== "file" || pair.revision.kind !== "file") throw new ResearchSourceStoreError("invalid_record", "File ingestion requires a File source and revision");
+  if (!(raw.bytes instanceof Uint8Array)) throw new ResearchSourceStoreError("invalid_record", "File bytes must be a Uint8Array");
+  const bytes = new Uint8Array(raw.bytes);
+  if (bytes.byteLength === 0 || bytes.byteLength > 5 * 1_024 * 1_024) throw new ResearchSourceStoreError("invalid_record", "File bytes must be between 1 byte and 5 MB");
+  const searchText = decodeUtf8(bytes);
+  if (pair.source.title !== pair.revision.fileName || pair.revision.title !== pair.revision.fileName) throw new ResearchSourceStoreError("invalid_record", "File title must match its original file name");
+  if (pair.revision.sizeBytes !== bytes.byteLength || pair.revision.contentHash !== bytesHash(bytes)) throw new ResearchSourceStoreError("invalid_record", "File bytes do not match revision metadata");
+  if (pair.revision.searchExcerpt !== researchNoteExcerpt(searchText)) throw new ResearchSourceStoreError("invalid_record", "File search excerpt is not canonical");
+  return {
+    ...pair,
+    bytes,
+    searchText,
+    requestHash: digest({
+      projectId: pair.source.projectId,
+      actorId: pair.actorId,
+      kind: "file",
+      fileName: pair.revision.fileName,
+      mediaType: pair.revision.mediaType,
+      contentHash: pair.revision.contentHash,
+    }),
+  };
 }
 
 function timestamp(value: unknown, path: string): string {
@@ -90,7 +172,7 @@ function pairFromRow(row: SqlRow): ResearchSourceRecord {
   const source: ResearchSource = {
     id: String(row.source_id),
     projectId: String(row.project_id),
-    kind: String(row.source_kind) as "note",
+    kind: String(row.source_kind) as ResearchSource["kind"],
     title: String(row.source_title),
     currentRevisionId: String(row.current_revision_id),
     currentRevisionNumber: int8ToSafeNumber(row.current_revision_number, "research_source.current_revision_number"),
@@ -98,16 +180,17 @@ function pairFromRow(row: SqlRow): ResearchSourceRecord {
     createdAt: timestamp(row.source_created_at, "research_source.created_at"),
     updatedAt: timestamp(row.source_updated_at, "research_source.updated_at"),
   };
-  const revision: ResearchSourceRevision = {
+  const revision = {
     id: String(row.revision_id),
     sourceId: String(row.source_id),
     projectId: String(row.project_id),
     revisionNumber: int8ToSafeNumber(row.revision_number, "research_source_revision.revision_number"),
     ...(row.parent_revision_id === null || row.parent_revision_id === undefined ? {} : { parentRevisionId: String(row.parent_revision_id) }),
-    kind: String(row.revision_kind) as "note",
+    kind: String(row.revision_kind),
     title: String(row.revision_title),
+    ...(row.file_name === null || row.file_name === undefined ? {} : { fileName: String(row.file_name) }),
     contentHash: String(row.content_hash),
-    mediaType: String(row.media_type) as "text/plain;charset=utf-8",
+    mediaType: String(row.media_type),
     sizeBytes: int8ToSafeNumber(row.size_bytes, "research_source_revision.size_bytes"),
     searchExcerpt: String(row.search_excerpt),
     createdBy: String(row.revision_created_by),
@@ -124,7 +207,7 @@ const CURRENT_COLUMNS = `s.project_id, s.source_id, s.kind AS source_kind, s.tit
   s.current_revision_id, s.current_revision_number, s.created_by AS source_created_by,
   s.created_at AS source_created_at, s.updated_at AS source_updated_at,
   r.revision_id, r.revision_number, r.parent_revision_id, r.kind AS revision_kind,
-  r.title AS revision_title, r.content_hash, r.media_type, r.size_bytes, r.search_excerpt,
+  r.title AS revision_title, r.file_name, r.content_hash, r.media_type, r.size_bytes, r.search_excerpt,
   r.created_by AS revision_created_by, r.created_at AS revision_created_at`;
 const CURRENT_FROM = `FROM research_source s
  JOIN research_source_revision r
@@ -141,8 +224,15 @@ export class PostgresResearchSourceStore {
   constructor(private readonly client: SqlClient) {}
 
   async ingestNote(raw: IngestResearchNoteInput): Promise<ResearchSourceRecord> {
-    const input = validateInput(raw);
-    const semanticHash = requestHash(input);
+    return this.ingest(validateNoteInput(raw));
+  }
+
+  async ingestFile(raw: IngestResearchFileInput): Promise<ResearchSourceRecord> {
+    return this.ingest(validateFileInput(raw));
+  }
+
+  private async ingest(input: ValidatedIngestInput): Promise<ResearchSourceRecord> {
+    const semanticHash = input.requestHash;
     return this.client.transaction(async (tx) => {
       await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         digest({
@@ -169,15 +259,14 @@ export class PostgresResearchSourceStore {
         [input.source.projectId, input.source.id, input.revision.id],
       );
       if (collision.rows[0]?.source_exists === true || collision.rows[0]?.revision_exists === true) throw new ResearchSourceStoreError("conflicting_record", "Research source identity already exists");
-      const bytes = new TextEncoder().encode(input.text);
       await new PostgresA26BlobStore(bindSqlClientToTransaction(tx)).put({
         access: { actorId: input.actorId, projectId: input.source.projectId, capabilities: ["write"] },
         expectedHash: input.revision.contentHash,
         class: "source",
         scope: { class: "source", ownerKind: "research_source_revision", ownerRevisionId: input.revision.id },
-        mediaType: input.revision.mediaType,
+        mediaType: RESEARCH_SOURCE_BLOB_MEDIA_TYPE,
         retention: { kind: "referenced" },
-        bytes,
+        bytes: input.bytes,
       });
       await tx.query(
         `INSERT INTO research_source
@@ -187,10 +276,10 @@ export class PostgresResearchSourceStore {
       );
       await tx.query(
         `INSERT INTO research_source_revision
-         (project_id, source_id, revision_id, revision_number, parent_revision_id, kind, title, content_hash,
-          media_type, size_bytes, search_excerpt, search_vector, created_by, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,to_tsvector('simple', $12),$13,$14)`,
-        [input.revision.projectId, input.revision.sourceId, input.revision.id, input.revision.revisionNumber, input.revision.parentRevisionId ?? null, input.revision.kind, input.revision.title, input.revision.contentHash, input.revision.mediaType, input.revision.sizeBytes, input.revision.searchExcerpt, `${input.revision.title}\n${input.text}`, input.revision.createdBy, input.revision.createdAt],
+         (project_id, source_id, revision_id, revision_number, parent_revision_id, kind, title, file_name,
+          content_hash, media_type, size_bytes, search_excerpt, search_vector, created_by, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,to_tsvector('simple', $13),$14,$15)`,
+        [input.revision.projectId, input.revision.sourceId, input.revision.id, input.revision.revisionNumber, input.revision.parentRevisionId ?? null, input.revision.kind, input.revision.title, input.revision.kind === "file" ? input.revision.fileName : null, input.revision.contentHash, input.revision.mediaType, input.revision.sizeBytes, input.revision.searchExcerpt, `${input.revision.title}\n${researchSearchProjection(input.searchText)}`, input.revision.createdBy, input.revision.createdAt],
       );
       await tx.query(
         `INSERT INTO research_source_ingest_idempotency
@@ -229,7 +318,7 @@ export class PostgresResearchSourceStore {
     return result.rows.map((row) => ({ ...pairFromRow(row), rank: Number(row.search_rank) }));
   }
 
-  async readText(projectId: string, sourceId: string, actorId: string): Promise<(ResearchSourceRecord & { text: string }) | undefined> {
+  async readContent(projectId: string, sourceId: string, actorId: string): Promise<ResearchSourceContent | undefined> {
     requiredString(actorId, "actorId");
     const record = await this.getCurrent(projectId, sourceId);
     if (record === undefined) return undefined;
@@ -238,17 +327,27 @@ export class PostgresResearchSourceStore {
       hash: record.revision.contentHash,
       expectedClass: "source",
       expectedScope: { class: "source", ownerKind: "research_source_revision", ownerRevisionId: record.revision.id },
-      expectedMediaType: record.revision.mediaType,
+      expectedMediaType: RESEARCH_SOURCE_BLOB_MEDIA_TYPE,
       maxSizeBytes: 1_000_000,
       readAt: new Date().toISOString(),
     });
     if (blob === undefined) throw new ResearchSourceStoreError("corrupt_record", "Research source blob is missing");
-    let text: string;
     try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(blob.bytes);
+      new TextDecoder("utf-8", { fatal: true }).decode(blob.bytes);
     } catch {
       throw new ResearchSourceStoreError("corrupt_record", "Research source blob is not valid UTF-8");
     }
-    return { ...record, text };
+    return { ...record, bytes: new Uint8Array(blob.bytes) };
+  }
+
+  async readText(projectId: string, sourceId: string, actorId: string): Promise<(ResearchSourceRecord & { text: string }) | undefined> {
+    const content = await this.readContent(projectId, sourceId, actorId);
+    if (content === undefined) return undefined;
+    if (content.revision.kind !== "note") throw new ResearchSourceStoreError("invalid_record", "Research source is not a Note");
+    return {
+      source: content.source,
+      revision: content.revision,
+      text: new TextDecoder().decode(content.bytes),
+    };
   }
 }

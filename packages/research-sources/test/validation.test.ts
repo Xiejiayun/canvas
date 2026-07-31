@@ -39,3 +39,26 @@ test("ResearchSource rejects head drift, smuggled fields, and malformed hashes",
   assert.throws(() => validateResearchSourcePair({ ...source, hidden: true }, revision), ResearchSourceContractError);
   assert.throws(() => validateResearchSourcePair(source, { ...revision, contentHash: "bad" }), ResearchSourceContractError);
 });
+
+test("ResearchSource closes a supported UTF-8 File revision", () => {
+  const fileSource = { ...source, kind: "file" as const, title: "evidence.md" };
+  const fileRevision = {
+    ...revision,
+    kind: "file" as const,
+    title: "evidence.md",
+    fileName: "evidence.md",
+    mediaType: "text/markdown" as const,
+  };
+  assert.deepEqual(validateResearchSourcePair(fileSource, fileRevision), {
+    source: fileSource,
+    revision: fileRevision,
+  });
+  assert.throws(
+    () => validateResearchSourcePair(fileSource, { ...fileRevision, fileName: "../evidence.md" }),
+    ResearchSourceContractError,
+  );
+  assert.throws(
+    () => validateResearchSourcePair(fileSource, { ...fileRevision, mediaType: "application/pdf" }),
+    ResearchSourceContractError,
+  );
+});

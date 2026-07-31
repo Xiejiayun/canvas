@@ -411,6 +411,35 @@ describe("product server", () => {
     });
   }
 
+  it("accepts bounded ResearchSource payloads above Fastify's default body limit", async () => {
+    const workspace = vi.fn(async () => ({ statusCode: 200, body: { accepted: true } }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace }),
+      serveStatic: false,
+    });
+    servers.push(server);
+    const body = {
+      kind: "file",
+      fileName: "large.txt",
+      mediaType: "text/plain",
+      contentBase64: "YQ==".repeat(300_000),
+      idempotencyKey: "large-file-1",
+    };
+
+    const response = await server.inject({
+      method: "POST",
+      url: "/api/projects/project-1/research-sources",
+      payload: body,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(workspace).toHaveBeenCalledWith({
+      method: "POST",
+      path: "/api/projects/project-1/research-sources",
+      body,
+    });
+  });
+
   it("preserves the encoded raw URL without rebuilding it", async () => {
     const boardCommand = vi.fn(async () => ({ statusCode: 200, body: { accepted: true } }));
     const server = await createProductServer({
