@@ -363,7 +363,19 @@ depends on durable revision, graph, and Agent truth established earlier.
   Run, one reviewer blocker resolved by repair, 19 immutable observation
   revisions, nine stored node-output blobs, and byte-identical Run/artifact reads
   after runtime restart. Repository-wide verification passes.
-- Phase 3 batch 5 is next: expose the orchestration client contract and render
-  the live Agent task tree, dependencies, Attempts, routes, budgets, handoffs,
-  artifacts, and reviewer/repair state in the product UI, then close it with
-  real-browser acceptance.
+- Phase 3 batch 5 is complete: the browser client now closed-decodes Run plans,
+  observations, node Attempts/routes, budgets, sources, handoffs, findings, and
+  exact Attempt-scoped artifact payloads, and refreshes them beside lifecycle
+  status and incremental events. Canvas Chat renders the live hierarchy,
+  dependency/progress state, aggregate and per-node usage, selected model,
+  reviewer blocker, bounded repair closure, lineage, and inspectable outputs.
+  Fastify accepts bounded 512-character route parameters so real hash-addressed
+  artifact refs do not fail at its former 100-character default. Product tests
+  pass 151/151 and repository-wide verification passes. Clean-browser acceptance
+  reopened a persisted workspace, created a reviewed Prototype task, observed
+  three incremental lifecycle/Run polls, rendered all nine successful nodes and
+  19 observation revisions, showed one blocker resolved by repair, fetched the
+  repair artifact with HTTP 200, displayed its dependency/model/resolution
+  lineage, and reported zero browser errors or warnings.
+- Phase 3 is complete. Phase 4 context, branch/rerun, variants, and large-canvas
+  navigation is next.

@@ -239,7 +239,7 @@ export async function createProductServer(
 ): Promise<FastifyInstance> {
   const apiHandlers =
     options.apiHandlers === undefined ? undefined : validateApiHandlers(options.apiHandlers);
-  const app = Fastify({ logger: options.logger ?? false });
+  const app = Fastify({ logger: options.logger ?? false, routerOptions: { maxParamLength: 512 } });
 
   app.get("/health", async () => ({ status: "ok" as const }));
   app.get("/ready", async (_request, reply) => {

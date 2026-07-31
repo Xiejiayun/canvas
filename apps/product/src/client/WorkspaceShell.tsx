@@ -34,6 +34,7 @@ interface WorkspaceShellProps {
   onApplyCandidate(candidate: CandidateSet): void;
   onRetryAgentTask(): void;
   onCancelAgentTask(): void;
+  onInspectAgentArtifact(runId: string, artifactRef: string): void;
 }
 
 function primaryModifierLabel(): string {
@@ -94,7 +95,83 @@ function CodexProgress({ prototype }: { prototype: Prototype }) {
   </section>;
 }
 
-function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask }: Pick<WorkspaceShellProps, "operator" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask">) {
+const compactNumberFormat = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+function compactNumber(value: number): string {
+  return value < 1_000 ? String(value) : compactNumberFormat.format(value);
+}
+
+function AgentNodeStatusIcon({ status }: { status: string }) {
+  if (status === "succeeded" || status === "skipped") return <Check size={11} />;
+  if (status === "running") return <LoaderCircle size={11} />;
+  if (status === "failed" || status === "cancelled") return <X size={11} />;
+  return <Circle size={8} />;
+}
+
+function AgentOrchestration({ operator, onInspectAgentArtifact }: Pick<WorkspaceShellProps, "operator" | "onInspectAgentArtifact">) {
+  const orchestration = operator.orchestrationRuns.at(-1);
+  if (orchestration === undefined) return null;
+  const { run, observation } = orchestration;
+  const completed = observation.nodeObservations.filter((node) => node.status === "succeeded" || node.status === "skipped").length;
+  const attempts = observation.nodeObservations.reduce((total, node) => total + node.attemptIds.length, 0);
+  const usage = observation.nodeObservations.reduce((total, node) => ({
+    tokens: total.tokens + node.usage.inputTokens + node.usage.outputTokens,
+    costMicros: total.costMicros + node.usage.costMicros,
+    wallClockMs: total.wallClockMs + node.usage.wallClockMs,
+  }), { tokens: 0, costMicros: 0, wallClockMs: 0 });
+  return <section className="agent-orchestration" aria-label="Agent orchestration" aria-live="polite">
+    <header><div><strong>Swarm plan</strong><small>revision {orchestration.observationVersion} · {completed}/{run.phaseDag.length} nodes</small></div><span className={observation.status}>{observation.status}</span></header>
+    <div className="agent-run-metrics">
+      <span><strong>{attempts}</strong> Attempts</span>
+      <span><strong>{compactNumber(usage.tokens)}</strong> tokens</span>
+      <span><strong>{compactNumber(usage.wallClockMs)} ms</strong> work</span>
+      <span><strong>${(usage.costMicros / 1_000_000).toFixed(2)}</strong> cost</span>
+    </div>
+    <ol className="agent-task-tree">{run.phaseDag.map((node) => {
+      const observed = observation.nodeObservations.find((candidate) => candidate.nodeId === node.nodeId);
+      const persona = run.personas.find((candidate) => candidate.personaId === node.personaId);
+      const route = observed?.attemptRoutes.at(-1);
+      const artifact = observation.intermediateArtifacts.find((candidate) => candidate.nodeId === node.nodeId);
+      const artifactState = artifact === undefined ? undefined : operator.orchestrationArtifacts[artifact.artifactRef];
+      const reviewedFindings = observation.findings.filter((finding) => finding.reviewerNodeId === node.nodeId);
+      const repairedFindings = node.phase === "repair"
+        ? observation.findings.filter((finding) => finding.status === "resolved")
+        : [];
+      const depth = node.nodeId === run.rootNodeId ? "root" : node.parentNodeId === run.rootNodeId ? "child" : "grandchild";
+      return <li key={node.nodeId} className={observed?.status ?? "blocked"} data-depth={depth}>
+        <div className="agent-node-line">
+          <span className="agent-node-status"><AgentNodeStatusIcon status={observed?.status ?? "blocked"} /></span>
+          <div><strong>{persona?.name ?? node.nodeId}</strong><small>{node.role} · {node.phase}</small></div>
+          <span className="agent-node-state">{observed?.status ?? "blocked"}</span>
+        </div>
+        <p>{node.objective}</p>
+        <small className="agent-node-dependencies">{node.dependsOn.length === 0 ? "Root task" : `After ${node.dependsOn.join(", ")}`} · {observed?.progress.message ?? "Waiting"}</small>
+        <div className="agent-node-metrics">
+          <span>{observed?.attemptIds.length ?? 0} attempt{observed?.attemptIds.length === 1 ? "" : "s"}</span>
+          <span title={route?.selectedProviderId}>{route?.selectedModelId ?? "Routing pending"}</span>
+          <span>{compactNumber((observed?.usage.inputTokens ?? 0) + (observed?.usage.outputTokens ?? 0))}/{compactNumber(node.budgets.maxTokens)} tokens</span>
+          <span>{compactNumber(observed?.usage.wallClockMs ?? 0)}/{compactNumber(node.budgets.maxWallClockMs)} ms</span>
+        </div>
+        {reviewedFindings.map((finding) => <p key={finding.findingId} className={`agent-finding ${finding.severity} ${finding.status}`}><strong>{finding.severity}</strong><span>{finding.summary}</span><small>{finding.status} · {finding.subjectNodeId}</small></p>)}
+        {repairedFindings.length === 0 ? null : <p className="agent-repair-result"><Check size={11} />Closed {repairedFindings.length} blocking finding{repairedFindings.length === 1 ? "" : "s"}</p>}
+        {artifact === undefined ? null : <div className="agent-artifact">
+          <button type="button" disabled={artifactState?.busy} onClick={() => onInspectAgentArtifact(run.runId, artifact.artifactRef)}>{artifactState?.busy ? "Loading output…" : artifactState?.result === undefined ? "Inspect output" : "Refresh output"}</button>
+          <small title={artifact.contentHash}>{artifact.kind} · {artifact.attemptId}</small>
+          {artifactState?.error === undefined ? null : <p className="candidate-warning">{artifactState.error.message}</p>}
+          {artifactState?.result === undefined ? null : <div className="agent-artifact-output">
+            <p>{artifactState.result.payload.summary}</p>
+            <small>{artifactState.result.payload.dependencyOutputRefs.length} dependencies · {artifactState.result.payload.route.selectedModelId}</small>
+            {artifactState.result.payload.resolvedFindingIds.length === 0 ? null : <small>Resolved {artifactState.result.payload.resolvedFindingIds.length} finding{artifactState.result.payload.resolvedFindingIds.length === 1 ? "" : "s"}</small>}
+          </div>}
+        </div>}
+      </li>;
+    })}</ol>
+    {observation.handoffs.length === 0 ? null : <details className="agent-lineage"><summary><Link2 size={11} />{observation.handoffs.length} handoff{observation.handoffs.length === 1 ? "" : "s"}</summary><ul>{observation.handoffs.map((handoff) => <li key={handoff.handoffId}><strong>{handoff.fromNodeId} → {handoff.toNodeId}</strong><span>{handoff.summary}</span><small>{handoff.artifactRefs.length} artifacts · {handoff.sourceRefs.length} sources</small></li>)}</ul></details>}
+    {observation.sources.length === 0 ? null : <details className="agent-lineage"><summary>{observation.sources.length} sources</summary><ul>{observation.sources.map((source) => <li key={source.sourceRef}><strong>{source.title}</strong><span>{source.uri}</span><small>{source.nodeId}</small></li>)}</ul></details>}
+  </section>;
+}
+
+function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: Pick<WorkspaceShellProps, "operator" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact">) {
   const task = operator.selected?.task.task;
   const attempt = operator.selected?.attempt.attempt;
   if (task === undefined || attempt === undefined) return null;
@@ -104,6 +181,7 @@ function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetry
     <header><span className={`agent-status ${task.status}`}><Cpu size={14} /></span><div><strong>Agent task</strong><small>{task.status} · attempt {attempt.attemptNumber}</small></div></header>
     <p>{typeof task.structuredIntent["goal"] === "string" ? task.structuredIntent["goal"] : task.capability}</p>
     {operator.events.length === 0 ? null : <ol className="agent-events">{operator.events.slice(-3).map((event) => <li key={event.eventId}><i />{event.eventType.replace("agent.", "").replace(".v1", "")}</li>)}</ol>}
+    <AgentOrchestration operator={operator} onInspectAgentArtifact={onInspectAgentArtifact} />
     {operator.candidateSets.map((candidate) => {
       const action = operator.candidateActions[candidate.id];
       const preview = action?.preview;
@@ -135,7 +213,7 @@ function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetry
   </section>;
 }
 
-export function CanvasAssistant({ state, operator, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
+export function CanvasAssistant({ state, operator, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
   const activeId = state.busyGenerationIds.at(-1);
   const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId);
   const messages = state.conversations.slice(-8);
@@ -144,7 +222,7 @@ export function CanvasAssistant({ state, operator, dispatch, onPrompt, onGenerat
     <div className="assistant-thread">
       {messages.length === 0 && activeGeneration === undefined && operator.selected === undefined ? <div className="assistant-empty"><Sparkles size={18} /><strong>Build with Canvas</strong><p>Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects.</p></div> : messages.map((message) => <article key={message.id} className={`assistant-message ${message.role}`}><small>{message.role === "user" ? "You" : "Canvas"}</small><p>{message.text}</p></article>)}
       {activeGeneration === undefined ? null : <CodexProgress prototype={activeGeneration} />}
-      <AgentActivity operator={operator} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} />
+      <AgentActivity operator={operator} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} />
     </div>
     <CanvasChatbox state={state} operator={operator} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} />
   </aside>;
@@ -155,7 +233,7 @@ function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose():
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
-export function WorkspaceShell({ state, operator, view, workflowApi, dispatch, onViewChange, onHome, onPrompt, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, view, workflowApi, dispatch, onViewChange, onHome, onPrompt, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
@@ -219,7 +297,7 @@ export function WorkspaceShell({ state, operator, view, workflowApi, dispatch, o
         <InfiniteCanvas state={state} dispatch={dispatch} />
         <aside className={`selection-hud${selected === undefined ? " empty" : ""}`} aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>{selected === undefined ? "No active surface" : "Active surface"}</small><strong>{selected?.title ?? "Select an object to inspect"}</strong></div>{selected === undefined ? null : <kbd>↵ Focus</kbd>}</aside>
       </section>
-      <CanvasAssistant state={state} operator={operator} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} inputRef={promptRef} />
+      <CanvasAssistant state={state} operator={operator} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} />
       </>}
     </main>
     {view !== "canvas" || preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}

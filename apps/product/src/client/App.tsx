@@ -167,12 +167,14 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const monitorTask = async (boardId: string, taskId: string) => {
     let afterSequence = 0;
     for (let poll = 0; poll < 240; poll += 1) {
-      const [taskAttempt, events] = await Promise.all([
+      const [taskAttempt, events, orchestrationRuns] = await Promise.all([
         lifecycleApi.getTask(boardId, taskId),
         lifecycleApi.listEvents(boardId, taskId, afterSequence),
+        lifecycleApi.listOrchestrationRuns(boardId, taskId),
       ]);
       dispatchOperator({ type: "taskLoaded", taskAttempt });
       dispatchOperator({ type: "eventsLoaded", events: events.events, nextAfterSequence: events.nextAfterSequence, append: true });
+      dispatchOperator({ type: "orchestrationRunsLoaded", runs: orchestrationRuns });
       afterSequence = events.nextAfterSequence ?? afterSequence;
       const status = taskAttempt.task.task.status;
       if (status === "ready" || status === "ready_with_partial_candidates") {
@@ -372,6 +374,20 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     );
   };
 
+  const inspectAgentArtifact = (runId: string, artifactRef: string) => {
+    if (operator.taskId === "" || operator.orchestrationArtifacts[artifactRef]?.busy) return;
+    dispatchOperator({ type: "orchestrationArtifactBusy", artifactRef });
+    void lifecycleApi.readOrchestrationArtifact(operator.boardId, operator.taskId, runId, artifactRef).then(
+      (result) => dispatchOperator({ type: "orchestrationArtifactLoaded", artifactRef, result }),
+      (error: unknown) => dispatchOperator({
+        type: "orchestrationArtifactRejected",
+        artifactRef,
+        code: error instanceof LifecycleApiError ? error.code : "agent_artifact_failed",
+        message: error instanceof Error ? error.message : "Agent artifact could not be loaded.",
+      }),
+    );
+  };
+
   if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} onCreate={createWorkspace} onOpenSession={() => { setWorkspaceView("canvas"); dispatch({ type: "openSession" }); }} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />;
-  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} workflowApi={workflowApi} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} /></Suspense>;
+  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} workflowApi={workflowApi} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
 }

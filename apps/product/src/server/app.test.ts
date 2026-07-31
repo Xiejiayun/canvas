@@ -415,6 +415,23 @@ describe("product server", () => {
     });
   });
 
+  it("routes bounded hash-addressed Agent artifact references longer than Fastify's default", async () => {
+    const agentLifecycle = vi.fn(async () => ({ statusCode: 200, body: { artifact: true } }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ agentLifecycle }),
+      serveStatic: false,
+    });
+    servers.push(server);
+    const runId = `agent-run:${"a".repeat(36)}:1`;
+    const artifactRef = `agent-node-output:${runId}:${"b".repeat(36)}`;
+    const url = `/api/boards/board-1/agent-tasks/task-1/orchestration-runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactRef)}`;
+
+    const response = await server.inject({ method: "GET", url });
+
+    expect(response.statusCode).toBe(200);
+    expect(agentLifecycle).toHaveBeenCalledWith({ method: "GET", path: url });
+  });
+
   it("lets unknown handler errors follow Fastify's 500 flow", async () => {
     const boardCommand = vi.fn(async () => {
       throw new Error("handler failed");

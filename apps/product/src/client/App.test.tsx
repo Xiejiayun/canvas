@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
 import { CanvasAssistant } from "./WorkspaceShell";
-import type { CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
+import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
 import { initialOperatorState } from "./operator-state";
 import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
@@ -125,6 +125,111 @@ function agentUiFixture(): {
   return { state, taskAttempt, candidate, preview, event };
 }
 
+function orchestrationUiFixture(): { run: AgentOrchestrationRun; output: AgentArtifactResult } {
+  const route = {
+    policyId: "product-default",
+    selectedModelId: "model-1",
+    selectedProviderId: "provider-1",
+    fallbackModelIds: [],
+  };
+  const artifact = {
+    artifactRef: "artifact-review",
+    nodeId: "review",
+    attemptId: "attempt-review",
+    kind: "agent-node-output",
+    contentHash: `sha256:${"a".repeat(64)}`,
+    createdAt: NOW,
+  };
+  const finding = {
+    findingId: "finding-1",
+    reviewerNodeId: "review",
+    subjectNodeId: "operate",
+    severity: "blocker" as const,
+    status: "resolved" as const,
+    summary: "Repair the assembled output before readiness",
+    evidenceRefs: [artifact.artifactRef],
+    repairAttempt: 0,
+    createdAt: NOW,
+  };
+  const run: AgentOrchestrationRun = {
+    projectId: "project-1",
+    boardId: "board-1",
+    taskId: "task-1",
+    authorizedPhases: ["critique"],
+    run: {
+      runId: "run-1",
+      generationId: "task-1",
+      recipeId: "recipe-1",
+      providerId: "router-1",
+      rootNodeId: "review",
+      personas: [{ personaId: "reviewer", role: "reviewer", name: "Reviewer", description: "Reviews evidence", capabilityTags: ["review"] }],
+      modelPolicyRefs: ["product-default"],
+      maxRepairAttempts: 1,
+      phaseDag: [{
+        nodeId: "review",
+        phase: "critique",
+        role: "reviewer",
+        personaId: "reviewer",
+        objective: "Review the assembled candidate",
+        dependsOn: ["operate"],
+        inputs: ["operate:output"],
+        outputs: ["review-findings"],
+        sourceRefs: [],
+        capabilities: ["read_context"],
+        budgets: { maxTokens: 1_000, maxWallClockMs: 60_000, maxCostMicros: 0 },
+        modelPolicyRef: "product-default",
+        modelRequirements: { capabilities: ["reasoning"], minimumContextTokens: 32_000, dataClass: "project_private" },
+        reviewSubjectNodeIds: ["operate"],
+        idempotencyKey: "run-1:review",
+      }],
+      status: "planned",
+      createdAt: NOW,
+    },
+    observationVersion: 7,
+    observation: {
+      runId: "run-1",
+      status: "succeeded",
+      nodeObservations: [{
+        nodeId: "review",
+        status: "succeeded",
+        attemptIds: [artifact.attemptId],
+        attemptRoutes: [route],
+        progress: { completed: 1, total: 1, unit: "task", message: "Review complete" },
+        usage: { inputTokens: 64, outputTokens: 32, costMicros: 0, wallClockMs: 2 },
+        outputRefs: [artifact.artifactRef],
+        updatedAt: NOW,
+      }],
+      sources: [],
+      intermediateArtifacts: [artifact],
+      handoffs: [{ handoffId: "handoff-1", fromNodeId: "operate", toNodeId: "review", summary: "Review assembled output", sourceRefs: [], artifactRefs: [artifact.artifactRef], createdAt: NOW }],
+      findings: [finding],
+      updatedAt: NOW,
+    },
+    createdBy: "agent-1",
+    createdAt: NOW,
+    updatedBy: "agent-1",
+    updatedAt: NOW,
+  };
+  return {
+    run,
+    output: {
+      artifact,
+      payload: {
+        schemaVersion: 1,
+        runId: run.run.runId,
+        nodeId: "review",
+        attemptId: artifact.attemptId,
+        personaId: "reviewer",
+        route,
+        dependencyOutputRefs: ["artifact-operate"],
+        summary: "The reviewer blocker was resolved by bounded repair",
+        findings: [finding],
+        resolvedFindingIds: [finding.findingId],
+      },
+    },
+  };
+}
+
 describe("A25 product client", () => {
   it("renders session history beside the search-style prompt", () => {
     const markup = renderToStaticMarkup(<App />);
@@ -157,7 +262,7 @@ describe("A25 product client", () => {
 
   it("keeps Canvas Chat visible with Codex-style generation progress", () => {
     const state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating Diagram" });
-    const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+    const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
 
     expect(markup).toContain("Canvas Chat");
     expect(markup).toContain("Working");
@@ -169,6 +274,7 @@ describe("A25 product client", () => {
 
   it("renders Agent progress and the reviewable Candidate write set", () => {
     const fixture = agentUiFixture();
+    const orchestration = orchestrationUiFixture();
     const operator = {
       ...initialOperatorState,
       boardId: "board-1",
@@ -177,12 +283,25 @@ describe("A25 product client", () => {
       events: [fixture.event],
       candidateSets: [fixture.candidate],
       candidateActions: { [fixture.candidate.id]: { preview: fixture.preview } },
+      orchestrationRuns: [orchestration.run],
+      orchestrationArtifacts: {
+        [orchestration.output.artifact.artifactRef]: { result: orchestration.output },
+      },
     };
-    const markup = renderToStaticMarkup(<CanvasAssistant state={fixture.state} operator={operator} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+    const markup = renderToStaticMarkup(<CanvasAssistant state={fixture.state} operator={operator} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
 
     expect(markup).toContain("Agent task");
     expect(markup).toContain("ready · attempt 1");
     expect(markup).toContain("attempt.completed");
+    expect(markup).toContain("Swarm plan");
+    expect(markup).toContain("revision 7 · 1/1 nodes");
+    expect(markup).toContain("Reviewer");
+    expect(markup).toContain("model-1");
+    expect(markup).toContain("Repair the assembled output before readiness");
+    expect(markup).toContain("blocker");
+    expect(markup).toContain("resolved · operate");
+    expect(markup).toContain("The reviewer blocker was resolved by bounded repair");
+    expect(markup).toContain("1 handoff");
     expect(markup).toContain("transformElements · 1 target");
     expect(markup).toContain("1 semantic target · semantic-node-1");
     expect(markup).toContain("1 artifact change · artifact-revision-1 → artifact-revision-2");
@@ -199,7 +318,7 @@ describe("A25 product client", () => {
           conflict: { conflicts: [{ kind: "base_sequence_drift", operationId: "operation-1", detail: {} }] },
         },
       },
-    }} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+    }} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
     expect(conflicted).toContain(">conflict<");
     expect(conflicted).toContain("Apply blocked by 1 conflict.");
     expect(conflicted).toContain('<button type="button" disabled="">Apply</button>');

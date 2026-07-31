@@ -213,11 +213,152 @@ export interface EventsResult {
   nextAfterSequence: number | null;
 }
 
+export type AgentRunStatus = "planned" | "running" | "partial" | "succeeded" | "failed" | "cancelled";
+export type AgentNodeStatus = "blocked" | "queued" | "running" | "succeeded" | "failed" | "cancelled" | "skipped";
+export type AgentPhase = "interpret" | "spec" | "code" | "build" | "test" | "render" | "critique" | "repair" | "package";
+export type AgentToolCapability = "read_context" | "propose_spec" | "propose_code" | "propose_design_system" | "run_executor_policy" | "request_secret_binding";
+export type AgentModelCapability = "reasoning" | "coding" | "vision" | "research" | "tool_use" | "structured_output" | "long_context";
+
+export interface AgentModelRoute {
+  policyId: string;
+  selectedModelId: string;
+  selectedProviderId: string;
+  fallbackModelIds: string[];
+}
+
+export interface AgentBudgetUsage {
+  inputTokens: number;
+  outputTokens: number;
+  costMicros: number;
+  wallClockMs: number;
+}
+
+export interface AgentIntermediateArtifact {
+  artifactRef: string;
+  nodeId: string;
+  attemptId: string;
+  kind: string;
+  contentHash: string;
+  createdAt: string;
+}
+
+export interface AgentReviewerFinding {
+  findingId: string;
+  reviewerNodeId: string;
+  subjectNodeId: string;
+  severity: "blocker" | "major" | "minor" | "info";
+  status: "open" | "resolved" | "waived";
+  summary: string;
+  evidenceRefs: string[];
+  repairAttempt: number;
+  createdAt: string;
+}
+
+export interface AgentPhaseNode {
+  nodeId: string;
+  parentNodeId?: string;
+  phase: AgentPhase;
+  role: "planner" | "strategist" | "specialist" | "reviewer" | "operator";
+  personaId: string;
+  objective: string;
+  dependsOn: string[];
+  inputs: string[];
+  outputs: string[];
+  sourceRefs: string[];
+  capabilities: AgentToolCapability[];
+  budgets: { maxTokens: number; maxWallClockMs: number; maxCostMicros: number };
+  modelPolicyRef: string;
+  modelRequirements: {
+    capabilities: AgentModelCapability[];
+    minimumContextTokens: number;
+    dataClass: "public" | "project_private" | "restricted";
+  };
+  reviewSubjectNodeIds: string[];
+  idempotencyKey: string;
+}
+
+export interface AgentOrchestrationRun {
+  projectId: string;
+  boardId: string;
+  taskId: string;
+  authorizedPhases: AgentPhase[];
+  run: {
+    runId: string;
+    generationId: string;
+    recipeId: string;
+    providerId: string;
+    rootNodeId: string;
+    personas: Array<{
+      personaId: string;
+      role: AgentPhaseNode["role"];
+      name: string;
+      description: string;
+      capabilityTags: string[];
+    }>;
+    modelPolicyRefs: string[];
+    maxRepairAttempts: number;
+    phaseDag: AgentPhaseNode[];
+    status: AgentRunStatus;
+    createdAt: string;
+  };
+  observationVersion: number;
+  observation: {
+    runId: string;
+    status: AgentRunStatus;
+    nodeObservations: Array<{
+      nodeId: string;
+      status: AgentNodeStatus;
+      attemptIds: string[];
+      attemptRoutes: AgentModelRoute[];
+      progress: { completed: number; total: number; unit: string; message: string };
+      usage: AgentBudgetUsage;
+      outputRefs: string[];
+      updatedAt: string;
+    }>;
+    sources: Array<{ sourceRef: string; nodeId: string; uri: string; title: string; contentHash: string }>;
+    intermediateArtifacts: AgentIntermediateArtifact[];
+    handoffs: Array<{
+      handoffId: string;
+      fromNodeId: string;
+      toNodeId: string;
+      summary: string;
+      sourceRefs: string[];
+      artifactRefs: string[];
+      createdAt: string;
+    }>;
+    findings: AgentReviewerFinding[];
+    updatedAt: string;
+  };
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface AgentArtifactResult {
+  artifact: AgentIntermediateArtifact;
+  payload: {
+    schemaVersion: number;
+    runId: string;
+    nodeId: string;
+    attemptId: string;
+    personaId: string;
+    route: AgentModelRoute;
+    dependencyOutputRefs: string[];
+    summary: string;
+    findings: AgentReviewerFinding[];
+    resolvedFindingIds: string[];
+  };
+}
+
 export interface LifecycleApi {
   createTask(boardId: string, input: CreateTaskInput): Promise<DurableTaskAttempt>;
   getTask(boardId: string, taskId: string): Promise<DurableTaskAttempt>;
   listEvents(boardId: string, taskId: string, afterSequence?: number): Promise<EventsResult>;
   listCandidateSets(boardId: string, taskId: string): Promise<CandidateSet[]>;
+  listOrchestrationRuns(boardId: string, taskId: string): Promise<AgentOrchestrationRun[]>;
+  getOrchestrationRun(boardId: string, taskId: string, runId: string): Promise<AgentOrchestrationRun>;
+  readOrchestrationArtifact(boardId: string, taskId: string, runId: string, artifactRef: string): Promise<AgentArtifactResult>;
   previewCandidate(boardId: string, candidateSetId: string): Promise<CandidatePreviewResult>;
   applyCandidate(boardId: string, candidateSetId: string, input: {
     idempotencyKey: string;
@@ -285,6 +426,11 @@ function enumValue<const T extends readonly string[]>(
 function stringArray(value: unknown, path: string): string[] {
   if (!Array.isArray(value)) throw new Error(`${path} must be an array`);
   return value.map((item, index) => string(item, `${path}[${index}]`));
+}
+
+function enumArray<const T extends readonly string[]>(value: unknown, values: T, path: string): T[number][] {
+  if (!Array.isArray(value)) throw new Error(`${path} must be an array`);
+  return value.map((item, index) => enumValue(item, values, `${path}[${index}]`));
 }
 
 function jsonObject(value: unknown, path: string): Record<string, unknown> {
@@ -477,6 +623,245 @@ function lifecycleEvent(value: unknown): LifecycleEvent {
     payload: structuredClone(parsed["payload"]),
     createdAt: string(parsed["createdAt"], "event.createdAt"),
     ...(publishedAt === undefined ? {} : { publishedAt }),
+  };
+}
+
+function agentModelRoute(value: unknown, path: string): AgentModelRoute {
+  const parsed = record(value, path);
+  exact(parsed, ["policyId", "selectedModelId", "selectedProviderId", "fallbackModelIds"], path);
+  return {
+    policyId: string(parsed["policyId"], `${path}.policyId`),
+    selectedModelId: string(parsed["selectedModelId"], `${path}.selectedModelId`),
+    selectedProviderId: string(parsed["selectedProviderId"], `${path}.selectedProviderId`),
+    fallbackModelIds: stringArray(parsed["fallbackModelIds"], `${path}.fallbackModelIds`),
+  };
+}
+
+function agentUsage(value: unknown, path: string): AgentBudgetUsage {
+  const parsed = record(value, path);
+  exact(parsed, ["inputTokens", "outputTokens", "costMicros", "wallClockMs"], path);
+  return {
+    inputTokens: safeInteger(parsed["inputTokens"], `${path}.inputTokens`),
+    outputTokens: safeInteger(parsed["outputTokens"], `${path}.outputTokens`),
+    costMicros: safeInteger(parsed["costMicros"], `${path}.costMicros`),
+    wallClockMs: safeInteger(parsed["wallClockMs"], `${path}.wallClockMs`),
+  };
+}
+
+function agentArtifact(value: unknown, path: string): AgentIntermediateArtifact {
+  const parsed = record(value, path);
+  exact(parsed, ["artifactRef", "nodeId", "attemptId", "kind", "contentHash", "createdAt"], path);
+  return {
+    artifactRef: string(parsed["artifactRef"], `${path}.artifactRef`),
+    nodeId: string(parsed["nodeId"], `${path}.nodeId`),
+    attemptId: string(parsed["attemptId"], `${path}.attemptId`),
+    kind: string(parsed["kind"], `${path}.kind`),
+    contentHash: string(parsed["contentHash"], `${path}.contentHash`),
+    createdAt: string(parsed["createdAt"], `${path}.createdAt`),
+  };
+}
+
+function agentFinding(value: unknown, path: string): AgentReviewerFinding {
+  const parsed = record(value, path);
+  exact(parsed, [
+    "findingId", "reviewerNodeId", "subjectNodeId", "severity", "status", "summary",
+    "evidenceRefs", "repairAttempt", "createdAt",
+  ], path);
+  return {
+    findingId: string(parsed["findingId"], `${path}.findingId`),
+    reviewerNodeId: string(parsed["reviewerNodeId"], `${path}.reviewerNodeId`),
+    subjectNodeId: string(parsed["subjectNodeId"], `${path}.subjectNodeId`),
+    severity: enumValue(parsed["severity"], ["blocker", "major", "minor", "info"] as const, `${path}.severity`),
+    status: enumValue(parsed["status"], ["open", "resolved", "waived"] as const, `${path}.status`),
+    summary: string(parsed["summary"], `${path}.summary`),
+    evidenceRefs: stringArray(parsed["evidenceRefs"], `${path}.evidenceRefs`),
+    repairAttempt: safeInteger(parsed["repairAttempt"], `${path}.repairAttempt`),
+    createdAt: string(parsed["createdAt"], `${path}.createdAt`),
+  };
+}
+
+function agentPhaseNode(value: unknown, path: string): AgentPhaseNode {
+  const parsed = record(value, path);
+  exact(parsed, [
+    "nodeId", "parentNodeId", "phase", "role", "personaId", "objective", "dependsOn", "inputs",
+    "outputs", "sourceRefs", "capabilities", "budgets", "modelPolicyRef", "modelRequirements",
+    "reviewSubjectNodeIds", "idempotencyKey",
+  ], path);
+  const parentNodeId = optionalString(parsed["parentNodeId"], `${path}.parentNodeId`);
+  const budgets = record(parsed["budgets"], `${path}.budgets`);
+  exact(budgets, ["maxTokens", "maxWallClockMs", "maxCostMicros"], `${path}.budgets`);
+  const requirements = record(parsed["modelRequirements"], `${path}.modelRequirements`);
+  exact(requirements, ["capabilities", "minimumContextTokens", "dataClass"], `${path}.modelRequirements`);
+  return {
+    nodeId: string(parsed["nodeId"], `${path}.nodeId`),
+    ...(parentNodeId === undefined ? {} : { parentNodeId }),
+    phase: enumValue(parsed["phase"], ["interpret", "spec", "code", "build", "test", "render", "critique", "repair", "package"] as const, `${path}.phase`),
+    role: enumValue(parsed["role"], ["planner", "strategist", "specialist", "reviewer", "operator"] as const, `${path}.role`),
+    personaId: string(parsed["personaId"], `${path}.personaId`),
+    objective: string(parsed["objective"], `${path}.objective`),
+    dependsOn: stringArray(parsed["dependsOn"], `${path}.dependsOn`),
+    inputs: stringArray(parsed["inputs"], `${path}.inputs`),
+    outputs: stringArray(parsed["outputs"], `${path}.outputs`),
+    sourceRefs: stringArray(parsed["sourceRefs"], `${path}.sourceRefs`),
+    capabilities: enumArray(parsed["capabilities"], ["read_context", "propose_spec", "propose_code", "propose_design_system", "run_executor_policy", "request_secret_binding"] as const, `${path}.capabilities`),
+    budgets: {
+      maxTokens: safeInteger(budgets["maxTokens"], `${path}.budgets.maxTokens`, 1),
+      maxWallClockMs: safeInteger(budgets["maxWallClockMs"], `${path}.budgets.maxWallClockMs`, 1),
+      maxCostMicros: safeInteger(budgets["maxCostMicros"], `${path}.budgets.maxCostMicros`),
+    },
+    modelPolicyRef: string(parsed["modelPolicyRef"], `${path}.modelPolicyRef`),
+    modelRequirements: {
+      capabilities: enumArray(requirements["capabilities"], ["reasoning", "coding", "vision", "research", "tool_use", "structured_output", "long_context"] as const, `${path}.modelRequirements.capabilities`),
+      minimumContextTokens: safeInteger(requirements["minimumContextTokens"], `${path}.modelRequirements.minimumContextTokens`, 1),
+      dataClass: enumValue(requirements["dataClass"], ["public", "project_private", "restricted"] as const, `${path}.modelRequirements.dataClass`),
+    },
+    reviewSubjectNodeIds: stringArray(parsed["reviewSubjectNodeIds"], `${path}.reviewSubjectNodeIds`),
+    idempotencyKey: string(parsed["idempotencyKey"], `${path}.idempotencyKey`),
+  };
+}
+
+function agentOrchestrationRun(value: unknown, path: string): AgentOrchestrationRun {
+  const parsed = record(value, path);
+  exact(parsed, [
+    "projectId", "boardId", "taskId", "authorizedPhases", "run", "observationVersion",
+    "observation", "createdBy", "createdAt", "updatedBy", "updatedAt",
+  ], path);
+  const run = record(parsed["run"], `${path}.run`);
+  exact(run, [
+    "runId", "generationId", "recipeId", "providerId", "rootNodeId", "personas", "modelPolicyRefs",
+    "maxRepairAttempts", "phaseDag", "status", "createdAt",
+  ], `${path}.run`);
+  if (!Array.isArray(run["personas"])) throw new Error(`${path}.run.personas must be an array`);
+  if (!Array.isArray(run["phaseDag"])) throw new Error(`${path}.run.phaseDag must be an array`);
+  const personas = run["personas"].map((value, index) => {
+    const personaPath = `${path}.run.personas[${index}]`;
+    const persona = record(value, personaPath);
+    exact(persona, ["personaId", "role", "name", "description", "capabilityTags"], personaPath);
+    return {
+      personaId: string(persona["personaId"], `${personaPath}.personaId`),
+      role: enumValue(persona["role"], ["planner", "strategist", "specialist", "reviewer", "operator"] as const, `${personaPath}.role`),
+      name: string(persona["name"], `${personaPath}.name`),
+      description: string(persona["description"], `${personaPath}.description`),
+      capabilityTags: stringArray(persona["capabilityTags"], `${personaPath}.capabilityTags`),
+    };
+  });
+  const observation = record(parsed["observation"], `${path}.observation`);
+  exact(observation, [
+    "runId", "status", "nodeObservations", "sources", "intermediateArtifacts", "handoffs", "findings", "updatedAt",
+  ], `${path}.observation`);
+  if (!Array.isArray(observation["nodeObservations"])) throw new Error(`${path}.observation.nodeObservations must be an array`);
+  if (!Array.isArray(observation["sources"])) throw new Error(`${path}.observation.sources must be an array`);
+  if (!Array.isArray(observation["intermediateArtifacts"])) throw new Error(`${path}.observation.intermediateArtifacts must be an array`);
+  if (!Array.isArray(observation["handoffs"])) throw new Error(`${path}.observation.handoffs must be an array`);
+  if (!Array.isArray(observation["findings"])) throw new Error(`${path}.observation.findings must be an array`);
+  const nodeObservations = observation["nodeObservations"].map((value, index) => {
+    const nodePath = `${path}.observation.nodeObservations[${index}]`;
+    const node = record(value, nodePath);
+    exact(node, ["nodeId", "status", "attemptIds", "attemptRoutes", "progress", "usage", "outputRefs", "updatedAt"], nodePath);
+    if (!Array.isArray(node["attemptRoutes"])) throw new Error(`${nodePath}.attemptRoutes must be an array`);
+    const progress = record(node["progress"], `${nodePath}.progress`);
+    exact(progress, ["completed", "total", "unit", "message"], `${nodePath}.progress`);
+    return {
+      nodeId: string(node["nodeId"], `${nodePath}.nodeId`),
+      status: enumValue(node["status"], ["blocked", "queued", "running", "succeeded", "failed", "cancelled", "skipped"] as const, `${nodePath}.status`),
+      attemptIds: stringArray(node["attemptIds"], `${nodePath}.attemptIds`),
+      attemptRoutes: node["attemptRoutes"].map((route, routeIndex) => agentModelRoute(route, `${nodePath}.attemptRoutes[${routeIndex}]`)),
+      progress: {
+        completed: safeInteger(progress["completed"], `${nodePath}.progress.completed`),
+        total: safeInteger(progress["total"], `${nodePath}.progress.total`, 1),
+        unit: string(progress["unit"], `${nodePath}.progress.unit`),
+        message: string(progress["message"], `${nodePath}.progress.message`),
+      },
+      usage: agentUsage(node["usage"], `${nodePath}.usage`),
+      outputRefs: stringArray(node["outputRefs"], `${nodePath}.outputRefs`),
+      updatedAt: string(node["updatedAt"], `${nodePath}.updatedAt`),
+    };
+  });
+  const sources = observation["sources"].map((value, index) => {
+    const sourcePath = `${path}.observation.sources[${index}]`;
+    const source = record(value, sourcePath);
+    exact(source, ["sourceRef", "nodeId", "uri", "title", "contentHash"], sourcePath);
+    return {
+      sourceRef: string(source["sourceRef"], `${sourcePath}.sourceRef`),
+      nodeId: string(source["nodeId"], `${sourcePath}.nodeId`),
+      uri: string(source["uri"], `${sourcePath}.uri`),
+      title: string(source["title"], `${sourcePath}.title`),
+      contentHash: string(source["contentHash"], `${sourcePath}.contentHash`),
+    };
+  });
+  const handoffs = observation["handoffs"].map((value, index) => {
+    const handoffPath = `${path}.observation.handoffs[${index}]`;
+    const handoff = record(value, handoffPath);
+    exact(handoff, ["handoffId", "fromNodeId", "toNodeId", "summary", "sourceRefs", "artifactRefs", "createdAt"], handoffPath);
+    return {
+      handoffId: string(handoff["handoffId"], `${handoffPath}.handoffId`),
+      fromNodeId: string(handoff["fromNodeId"], `${handoffPath}.fromNodeId`),
+      toNodeId: string(handoff["toNodeId"], `${handoffPath}.toNodeId`),
+      summary: string(handoff["summary"], `${handoffPath}.summary`),
+      sourceRefs: stringArray(handoff["sourceRefs"], `${handoffPath}.sourceRefs`),
+      artifactRefs: stringArray(handoff["artifactRefs"], `${handoffPath}.artifactRefs`),
+      createdAt: string(handoff["createdAt"], `${handoffPath}.createdAt`),
+    };
+  });
+  return {
+    projectId: string(parsed["projectId"], `${path}.projectId`),
+    boardId: string(parsed["boardId"], `${path}.boardId`),
+    taskId: string(parsed["taskId"], `${path}.taskId`),
+    authorizedPhases: enumArray(parsed["authorizedPhases"], ["interpret", "spec", "code", "build", "test", "render", "critique", "repair", "package"] as const, `${path}.authorizedPhases`),
+    run: {
+      runId: string(run["runId"], `${path}.run.runId`),
+      generationId: string(run["generationId"], `${path}.run.generationId`),
+      recipeId: string(run["recipeId"], `${path}.run.recipeId`),
+      providerId: string(run["providerId"], `${path}.run.providerId`),
+      rootNodeId: string(run["rootNodeId"], `${path}.run.rootNodeId`),
+      personas,
+      modelPolicyRefs: stringArray(run["modelPolicyRefs"], `${path}.run.modelPolicyRefs`),
+      maxRepairAttempts: safeInteger(run["maxRepairAttempts"], `${path}.run.maxRepairAttempts`),
+      phaseDag: run["phaseDag"].map((node, index) => agentPhaseNode(node, `${path}.run.phaseDag[${index}]`)),
+      status: enumValue(run["status"], ["planned", "running", "partial", "succeeded", "failed", "cancelled"] as const, `${path}.run.status`),
+      createdAt: string(run["createdAt"], `${path}.run.createdAt`),
+    },
+    observationVersion: safeInteger(parsed["observationVersion"], `${path}.observationVersion`, 1),
+    observation: {
+      runId: string(observation["runId"], `${path}.observation.runId`),
+      status: enumValue(observation["status"], ["planned", "running", "partial", "succeeded", "failed", "cancelled"] as const, `${path}.observation.status`),
+      nodeObservations,
+      sources,
+      intermediateArtifacts: observation["intermediateArtifacts"].map((artifact, index) => agentArtifact(artifact, `${path}.observation.intermediateArtifacts[${index}]`)),
+      handoffs,
+      findings: observation["findings"].map((finding, index) => agentFinding(finding, `${path}.observation.findings[${index}]`)),
+      updatedAt: string(observation["updatedAt"], `${path}.observation.updatedAt`),
+    },
+    createdBy: string(parsed["createdBy"], `${path}.createdBy`),
+    createdAt: string(parsed["createdAt"], `${path}.createdAt`),
+    updatedBy: string(parsed["updatedBy"], `${path}.updatedBy`),
+    updatedAt: string(parsed["updatedAt"], `${path}.updatedAt`),
+  };
+}
+
+function agentArtifactResult(value: unknown): AgentArtifactResult {
+  const body = record(value, "response");
+  exact(body, ["artifact", "payload"], "response");
+  const payload = record(body["payload"], "response.payload");
+  exact(payload, [
+    "schemaVersion", "runId", "nodeId", "attemptId", "personaId", "route", "dependencyOutputRefs",
+    "summary", "findings", "resolvedFindingIds",
+  ], "response.payload");
+  if (!Array.isArray(payload["findings"])) throw new Error("response.payload.findings must be an array");
+  return {
+    artifact: agentArtifact(body["artifact"], "response.artifact"),
+    payload: {
+      schemaVersion: safeInteger(payload["schemaVersion"], "response.payload.schemaVersion", 1),
+      runId: string(payload["runId"], "response.payload.runId"),
+      nodeId: string(payload["nodeId"], "response.payload.nodeId"),
+      attemptId: string(payload["attemptId"], "response.payload.attemptId"),
+      personaId: string(payload["personaId"], "response.payload.personaId"),
+      route: agentModelRoute(payload["route"], "response.payload.route"),
+      dependencyOutputRefs: stringArray(payload["dependencyOutputRefs"], "response.payload.dependencyOutputRefs"),
+      summary: string(payload["summary"], "response.payload.summary"),
+      findings: payload["findings"].map((finding, index) => agentFinding(finding, `response.payload.findings[${index}]`)),
+      resolvedFindingIds: stringArray(payload["resolvedFindingIds"], "response.payload.resolvedFindingIds"),
+    },
   };
 }
 
@@ -719,6 +1104,20 @@ export function createLifecycleApi(fetcher: FetchLike = fetch): LifecycleApi {
       exact(body, ["candidateSets"], "response");
       if (!Array.isArray(body["candidateSets"])) throw new Error("response.candidateSets must be an array");
       return body["candidateSets"].map(candidateSet);
+    },
+    async listOrchestrationRuns(boardId, taskId) {
+      const body = record(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/orchestration-runs`), "response");
+      exact(body, ["runs"], "response");
+      if (!Array.isArray(body["runs"])) throw new Error("response.runs must be an array");
+      return body["runs"].map((run, index) => agentOrchestrationRun(run, `response.runs[${index}]`));
+    },
+    async getOrchestrationRun(boardId, taskId, runId) {
+      const body = record(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/orchestration-runs/${pathSegment(runId)}`), "response");
+      exact(body, ["run"], "response");
+      return agentOrchestrationRun(body["run"], "response.run");
+    },
+    async readOrchestrationArtifact(boardId, taskId, runId, artifactRef) {
+      return agentArtifactResult(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/orchestration-runs/${pathSegment(runId)}/artifacts/${pathSegment(artifactRef)}`));
     },
     async previewCandidate(boardId, candidateSetId) {
       const body = record(await request(`/api/boards/${pathSegment(boardId)}/candidate-sets/${pathSegment(candidateSetId)}/preview`), "response");

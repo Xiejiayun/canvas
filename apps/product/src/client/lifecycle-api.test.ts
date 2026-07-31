@@ -79,6 +79,92 @@ function response(body: unknown, status = 200) {
   };
 }
 
+function orchestrationRun() {
+  const artifact = {
+    artifactRef: "artifact:1",
+    nodeId: "planner",
+    attemptId: "node-attempt-1",
+    kind: "agent-node-output",
+    contentHash: `sha256:${"a".repeat(64)}`,
+    createdAt: NOW,
+  };
+  const route = {
+    policyId: "policy-1",
+    selectedModelId: "model-1",
+    selectedProviderId: "provider-1",
+    fallbackModelIds: ["model-2"],
+  };
+  return {
+    projectId: "project-1",
+    boardId: "board-1",
+    taskId: "task-1",
+    authorizedPhases: ["interpret"],
+    run: {
+      runId: "run:1",
+      generationId: "task-1",
+      recipeId: "recipe-1",
+      providerId: "router-1",
+      rootNodeId: "planner",
+      personas: [{
+        personaId: "planner",
+        role: "planner",
+        name: "Planner",
+        description: "Plans bounded work",
+        capabilityTags: ["planning"],
+      }],
+      modelPolicyRefs: ["policy-1"],
+      maxRepairAttempts: 1,
+      phaseDag: [{
+        nodeId: "planner",
+        phase: "interpret",
+        role: "planner",
+        personaId: "planner",
+        objective: "Interpret the request",
+        dependsOn: [],
+        inputs: [],
+        outputs: ["plan"],
+        sourceRefs: [],
+        capabilities: ["read_context"],
+        budgets: { maxTokens: 1_000, maxWallClockMs: 60_000, maxCostMicros: 1_000_000 },
+        modelPolicyRef: "policy-1",
+        modelRequirements: {
+          capabilities: ["reasoning"],
+          minimumContextTokens: 32_000,
+          dataClass: "project_private",
+        },
+        reviewSubjectNodeIds: [],
+        idempotencyKey: "run:1:planner",
+      }],
+      status: "planned",
+      createdAt: NOW,
+    },
+    observationVersion: 4,
+    observation: {
+      runId: "run:1",
+      status: "succeeded",
+      nodeObservations: [{
+        nodeId: "planner",
+        status: "succeeded",
+        attemptIds: ["node-attempt-1"],
+        attemptRoutes: [route],
+        progress: { completed: 1, total: 1, unit: "task", message: "Complete" },
+        usage: { inputTokens: 64, outputTokens: 32, costMicros: 0, wallClockMs: 2 },
+        outputRefs: ["artifact:1"],
+        updatedAt: NOW,
+      }],
+      sources: [],
+      intermediateArtifacts: [artifact],
+      handoffs: [],
+      findings: [],
+      updatedAt: NOW,
+    },
+    createdBy: "agent-1",
+    createdAt: NOW,
+    updatedBy: "agent-1",
+    updatedAt: NOW,
+  };
+}
+
 describe("Agent lifecycle API and reducer", () => {
   it("decodes create and selects the returned durable task", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
@@ -220,6 +306,8 @@ describe("Agent lifecycle API and reducer", () => {
       events: [],
       candidateSets: [],
       candidateActions: {},
+      orchestrationRuns: [],
+      orchestrationArtifacts: {},
       afterSequence: null,
     });
   });
@@ -289,6 +377,70 @@ describe("Agent lifecycle API and reducer", () => {
     expect(calls[0]).toBe("/api/boards/board-1/agent-tasks/task-1/events?afterSequence=7");
     expect(result.nextAfterSequence).toBe(8);
     expect(result.events[0]?.sequence).toBe(8);
+  });
+
+  it("decodes orchestration Runs and exact Attempt-scoped artifact payloads", async () => {
+    const calls: string[] = [];
+    const stored = orchestrationRun();
+    const artifact = stored.observation.intermediateArtifacts[0]!;
+    const api = createLifecycleApi(async (input) => {
+      calls.push(input);
+      if (input.includes("/artifacts/")) {
+        return response({
+          artifact,
+          payload: {
+            schemaVersion: 1,
+            runId: stored.run.runId,
+            nodeId: "planner",
+            attemptId: artifact.attemptId,
+            personaId: "planner",
+            route: stored.observation.nodeObservations[0]!.attemptRoutes[0],
+            dependencyOutputRefs: [],
+            summary: "The bounded plan is complete",
+            findings: [],
+            resolvedFindingIds: [],
+          },
+        });
+      }
+      return input.endsWith("/orchestration-runs")
+        ? response({ runs: [stored] })
+        : response({ run: stored });
+    });
+
+    const runs = await api.listOrchestrationRuns("board-1", "task-1");
+    const run = await api.getOrchestrationRun("board-1", "task-1", "run:1");
+    const output = await api.readOrchestrationArtifact("board-1", "task-1", "run:1", "artifact:1");
+
+    expect(runs[0]?.observation.status).toBe("succeeded");
+    expect(run.observation.nodeObservations[0]?.attemptRoutes[0]?.selectedModelId).toBe("model-1");
+    expect(output.artifact.attemptId).toBe("node-attempt-1");
+    expect(output.payload.summary).toBe("The bounded plan is complete");
+    let state = operatorReducer(initialOperatorState, { type: "orchestrationRunsLoaded", runs });
+    state = operatorReducer(state, { type: "orchestrationArtifactBusy", artifactRef: output.artifact.artifactRef });
+    expect(state.orchestrationArtifacts[output.artifact.artifactRef]?.busy).toBe(true);
+    state = operatorReducer(state, {
+      type: "orchestrationArtifactLoaded",
+      artifactRef: output.artifact.artifactRef,
+      result: output,
+    });
+    expect(state.orchestrationRuns[0]?.run.runId).toBe("run:1");
+    expect(state.orchestrationArtifacts[output.artifact.artifactRef]?.result?.payload.nodeId).toBe("planner");
+    expect(calls).toEqual([
+      "/api/boards/board-1/agent-tasks/task-1/orchestration-runs",
+      "/api/boards/board-1/agent-tasks/task-1/orchestration-runs/run%3A1",
+      "/api/boards/board-1/agent-tasks/task-1/orchestration-runs/run%3A1/artifacts/artifact%3A1",
+    ]);
+  });
+
+  it("fails closed on an open orchestration route shape", async () => {
+    const stored = orchestrationRun();
+    const invalid = structuredClone(stored) as ReturnType<typeof orchestrationRun> & { extra?: boolean };
+    invalid.extra = true;
+    const api = createLifecycleApi(async () => response({ runs: [invalid] }));
+
+    await expect(api.listOrchestrationRuns("board-1", "task-1")).rejects.toThrow(
+      "response.runs[0] has unexpected field 'extra'",
+    );
   });
 
   it("fails closed and surfaces structured API rejections", async () => {

@@ -1,4 +1,6 @@
 import type {
+  AgentArtifactResult,
+  AgentOrchestrationRun,
   CandidateConflictReport,
   CandidatePreviewResult,
   CandidateSet,
@@ -16,6 +18,12 @@ export interface CandidateActionState {
   error?: { code: string; message: string };
 }
 
+export interface AgentArtifactState {
+  busy?: boolean;
+  result?: AgentArtifactResult;
+  error?: { code: string; message: string };
+}
+
 export interface OperatorState {
   boardId: string;
   taskId: string;
@@ -23,6 +31,8 @@ export interface OperatorState {
   events: LifecycleEvent[];
   candidateSets: CandidateSet[];
   candidateActions: Record<string, CandidateActionState>;
+  orchestrationRuns: AgentOrchestrationRun[];
+  orchestrationArtifacts: Record<string, AgentArtifactState>;
   afterSequence: number | null;
   busy?: BusyAction;
   rejection?: { code: string; message: string };
@@ -34,6 +44,10 @@ export type OperatorAction =
   | { type: "taskLoaded"; taskAttempt: DurableTaskAttempt }
   | { type: "eventsLoaded"; events: LifecycleEvent[]; nextAfterSequence: number | null; append: boolean }
   | { type: "candidateSetsLoaded"; candidateSets: CandidateSet[] }
+  | { type: "orchestrationRunsLoaded"; runs: AgentOrchestrationRun[] }
+  | { type: "orchestrationArtifactBusy"; artifactRef: string }
+  | { type: "orchestrationArtifactLoaded"; artifactRef: string; result: AgentArtifactResult }
+  | { type: "orchestrationArtifactRejected"; artifactRef: string; code: string; message: string }
   | { type: "candidateActionBusy"; candidateSetId: string; action: "preview" | "apply" }
   | { type: "candidatePreviewLoaded"; candidateSetId: string; preview: CandidatePreviewResult }
   | { type: "candidateApplied"; candidateSetId: string; transactionId: string; appliedRevisionIds: string[] }
@@ -48,6 +62,8 @@ export const initialOperatorState: OperatorState = {
   events: [],
   candidateSets: [],
   candidateActions: {},
+  orchestrationRuns: [],
+  orchestrationArtifacts: {},
   afterSequence: null,
 };
 
@@ -69,6 +85,8 @@ export function operatorReducer(state: OperatorState, action: OperatorAction): O
           events: [],
           candidateSets: [],
           candidateActions: {},
+          orchestrationRuns: [],
+          orchestrationArtifacts: {},
           afterSequence: null,
         };
       }
@@ -76,20 +94,37 @@ export function operatorReducer(state: OperatorState, action: OperatorAction): O
         ...state,
         ...(action.boardId === undefined ? {} : { boardId: action.boardId }),
         ...(action.taskId === undefined ? {} : { taskId: action.taskId }),
-        ...(action.taskId !== undefined && action.taskId !== state.taskId ? { candidateActions: {} } : {}),
+        ...(action.taskId !== undefined && action.taskId !== state.taskId ? {
+          events: [],
+          candidateSets: [],
+          candidateActions: {},
+          orchestrationRuns: [],
+          orchestrationArtifacts: {},
+          afterSequence: null,
+        } : {}),
         rejection: undefined,
       };
     }
     case "busy":
       return { ...state, busy: action.action, rejection: undefined };
-    case "taskLoaded":
+    case "taskLoaded": {
+      const changedTask = action.taskAttempt.task.task.id !== state.taskId;
       return {
         ...state,
         taskId: action.taskAttempt.task.task.id,
         selected: structuredClone(action.taskAttempt),
+        ...(changedTask ? {
+          events: [],
+          candidateSets: [],
+          candidateActions: {},
+          orchestrationRuns: [],
+          orchestrationArtifacts: {},
+          afterSequence: null,
+        } : {}),
         busy: undefined,
         rejection: undefined,
       };
+    }
     case "eventsLoaded":
       return {
         ...state,
@@ -112,6 +147,36 @@ export function operatorReducer(state: OperatorState, action: OperatorAction): O
         })),
         busy: undefined,
         rejection: undefined,
+      };
+    case "orchestrationRunsLoaded":
+      return {
+        ...state,
+        orchestrationRuns: structuredClone(action.runs),
+        rejection: undefined,
+      };
+    case "orchestrationArtifactBusy":
+      return {
+        ...state,
+        orchestrationArtifacts: {
+          ...state.orchestrationArtifacts,
+          [action.artifactRef]: { busy: true },
+        },
+      };
+    case "orchestrationArtifactLoaded":
+      return {
+        ...state,
+        orchestrationArtifacts: {
+          ...state.orchestrationArtifacts,
+          [action.artifactRef]: { result: structuredClone(action.result) },
+        },
+      };
+    case "orchestrationArtifactRejected":
+      return {
+        ...state,
+        orchestrationArtifacts: {
+          ...state.orchestrationArtifacts,
+          [action.artifactRef]: { error: { code: action.code, message: action.message } },
+        },
       };
     case "candidateActionBusy":
       return {
