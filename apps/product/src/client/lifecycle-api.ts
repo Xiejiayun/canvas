@@ -114,6 +114,7 @@ export interface CandidateOperationSummary {
   operationId: string;
   schemaVersion: number;
   type: string;
+  targetElementIds: string[];
 }
 
 export interface CandidatePrecondition {
@@ -479,10 +480,25 @@ function candidatePrecondition(value: unknown, path: string): CandidatePrecondit
 function candidateOperation(value: unknown, path: string): CandidateOperationSummary {
   const parsed = record(value, path);
   jsonValue(parsed, path);
+  const directElementId = typeof parsed["elementId"] === "string" ? [parsed["elementId"]] : [];
+  const createdElementId = typeof parsed["element"] === "object" && parsed["element"] !== null
+    && typeof record(parsed["element"], `${path}.element`)["id"] === "string"
+    ? [record(parsed["element"], `${path}.element`)["id"] as string]
+    : [];
+  const transformElementIds = Array.isArray(parsed["transforms"])
+    ? parsed["transforms"].flatMap((transform, index) => {
+        const item = record(transform, `${path}.transforms[${index}]`);
+        return typeof item["elementId"] === "string" ? [item["elementId"]] : [];
+      })
+    : [];
+  const deletedElementIds = Array.isArray(parsed["elementIds"])
+    ? parsed["elementIds"].flatMap((elementId) => typeof elementId === "string" ? [elementId] : [])
+    : [];
   return {
     operationId: string(parsed["operationId"], `${path}.operationId`),
     schemaVersion: safeInteger(parsed["schemaVersion"], `${path}.schemaVersion`, 1),
     type: string(parsed["type"], `${path}.type`),
+    targetElementIds: [...new Set([...directElementId, ...createdElementId, ...transformElementIds, ...deletedElementIds])],
   };
 }
 

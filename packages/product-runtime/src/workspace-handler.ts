@@ -633,6 +633,9 @@ export function createWorkspaceReadHandler(
         statusCode: 201,
         body: {
           schemaVersion: 1,
+          boardId: config.boardId,
+          boardRevision: snapshot?.boardSequence,
+          contextRevisionId: snapshot?.document.contextRevisionId,
           generation: {
             generationId: ids.generationId,
             status: "completed",
@@ -708,7 +711,21 @@ export function createWorkspaceReadHandler(
       }
       const written = await writeEditedDraft(products, config, identity, projectId, artifact, revisionToWrite, requested.document, requested.placement);
       if (written.status === "rejected") return written.response;
-      return { statusCode: 200, body: { schemaVersion: 1, artifact: written.artifact, draft: written.revision } };
+      const snapshot = await port.getLatestBoardSnapshot(config.boardId);
+      if (snapshot === undefined) {
+        return rejection(500, "workspace_state_unavailable", "Saved Draft metadata could not be recovered.");
+      }
+      return {
+        statusCode: 200,
+        body: {
+          schemaVersion: 1,
+          boardId: config.boardId,
+          boardRevision: snapshot.boardSequence,
+          contextRevisionId: snapshot.document.contextRevisionId,
+          artifact: written.artifact,
+          draft: written.revision,
+        },
+      };
     }
 
     const keepMatch = /^\/drafts\/([^/]+)\/keep$/.exec(suffix);

@@ -9,17 +9,24 @@ import { nextClientId } from "./client-id";
 import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
 import { InfiniteCanvas } from "./InfiniteCanvas";
 import { type PromptScope, type Prototype, type UiNode } from "./model";
+import type { CandidateSet } from "./lifecycle-api";
+import type { OperatorState } from "./operator-state";
 import { prototypePreviewHtml } from "./preview-html";
 import { currentPrototype, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
 
 interface WorkspaceShellProps {
   state: WorkspaceState;
+  operator: OperatorState;
   dispatch: Dispatch<WorkspaceAction>;
   onHome(): void;
   onPrompt(prompt: string): void;
   onGenerateVariants(): void;
   onKeep(): void;
   onRevert(): void;
+  onPreviewCandidate(candidate: CandidateSet): void;
+  onApplyCandidate(candidate: CandidateSet): void;
+  onRetryAgentTask(): void;
+  onCancelAgentTask(): void;
 }
 
 function primaryModifierLabel(): string {
@@ -42,8 +49,9 @@ function RailButton({ label, shortcut, active, disabled, onClick, children }: { 
   return <Tooltip.Root><Tooltip.Trigger asChild><button type="button" className={active ? "active" : ""} disabled={disabled} onClick={onClick} aria-label={label}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="rail-tooltip" side="right" sideOffset={12}><span>{label}</span>{shortcut === undefined ? null : <kbd>{shortcut}</kbd>}<Tooltip.Arrow className="rail-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
 }
 
-function CanvasChatbox({ state, dispatch, onPrompt, onGenerateVariants, inputRef }: Pick<WorkspaceShellProps, "state" | "dispatch" | "onPrompt" | "onGenerateVariants"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
+function CanvasChatbox({ state, operator, dispatch, onPrompt, onGenerateVariants, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "dispatch" | "onPrompt" | "onGenerateVariants"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
   const [prompt, setPrompt] = useState("");
+  const agentActive = operator.busy !== undefined || ["created", "planning", "queued", "running"].includes(operator.selected?.task.task.status ?? "");
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (prompt.trim() === "") return;
@@ -53,7 +61,7 @@ function CanvasChatbox({ state, dispatch, onPrompt, onGenerateVariants, inputRef
   return <form className="canvas-chatbox" onSubmit={submit}>
     <div className="chatbox-input">
       <textarea ref={inputRef} rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Ask Canvas to create or change something…" aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
-      <button type="submit" className="prompt-submit" disabled={prompt.trim() === "" || state.busyGenerationIds.length > 0} aria-label="Send prompt"><ArrowUpRight size={16} /></button>
+      <button type="submit" className="prompt-submit" disabled={prompt.trim() === "" || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || agentActive} aria-label="Send prompt"><ArrowUpRight size={16} /></button>
     </div>
     <footer>
       <label className="prompt-scope"><select value={state.promptScope} onChange={(event) => dispatch({ type: "setPromptScope", scope: event.target.value as PromptScope })} aria-label="Prompt scope">
@@ -79,17 +87,48 @@ function CodexProgress({ prototype }: { prototype: Prototype }) {
   </section>;
 }
 
-export function CanvasAssistant({ state, dispatch, onPrompt, onGenerateVariants, inputRef }: Pick<WorkspaceShellProps, "state" | "dispatch" | "onPrompt" | "onGenerateVariants"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
+function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask }: Pick<WorkspaceShellProps, "operator" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask">) {
+  const task = operator.selected?.task.task;
+  const attempt = operator.selected?.attempt.attempt;
+  if (task === undefined || attempt === undefined) return null;
+  const active = task.status === "created" || task.status === "planning" || task.status === "queued" || task.status === "running";
+  const failed = task.status === "failed" || task.status === "timed_out" || task.status === "cancelled";
+  return <section className="agent-activity" aria-label="Canvas Agent activity">
+    <header><span className={`agent-status ${task.status}`}><Cpu size={14} /></span><div><strong>Agent task</strong><small>{task.status} · attempt {attempt.attemptNumber}</small></div></header>
+    <p>{typeof task.structuredIntent["goal"] === "string" ? task.structuredIntent["goal"] : task.capability}</p>
+    {operator.events.length === 0 ? null : <ol className="agent-events">{operator.events.slice(-3).map((event) => <li key={event.eventId}><i />{event.eventType.replace("agent.", "").replace(".v1", "")}</li>)}</ol>}
+    {operator.candidateSets.map((candidate) => {
+      const action = operator.candidateActions[candidate.id];
+      const preview = action?.preview;
+      const operations = preview?.revisions.flatMap((revision) => revision.proposedOperations) ?? [];
+      const candidateStatus = action?.conflict === undefined ? preview?.preview.verdict ?? candidate.state : "conflict";
+      return <article className="candidate-card" key={candidate.id}>
+        <div><strong>Candidate</strong><span className={candidateStatus}>{candidateStatus}</span></div>
+        <small>{operations.length === 0 ? "Preview to inspect the declared write set" : operations.map((operation) => `${operation.type} · ${operation.targetElementIds.length} target`).join(", ")}</small>
+        {preview?.preview.drifts.length ? <p className="candidate-warning">{preview.preview.drifts.length} conflict signal{preview.preview.drifts.length === 1 ? "" : "s"}</p> : null}
+        {action?.conflict === undefined ? null : <p className="candidate-warning">Apply blocked by {action.conflict.conflicts.length} conflict{action.conflict.conflicts.length === 1 ? "" : "s"}.</p>}
+        {action?.error === undefined ? null : <p className="candidate-warning">{action.error.message}</p>}
+        {action?.applied === undefined ? <footer><button type="button" disabled={action?.busy !== undefined} onClick={() => onPreviewCandidate(candidate)}>Preview</button><button type="button" disabled={preview?.preview.verdict !== "clean" || action?.conflict !== undefined || action?.busy !== undefined} onClick={() => onApplyCandidate(candidate)}>Apply</button></footer> : <p className="candidate-applied"><Check size={13} />Applied</p>}
+      </article>;
+    })}
+    {operator.rejection === undefined ? null : <p className="candidate-warning">{operator.rejection.message}</p>}
+    {active ? <button className="agent-secondary" type="button" disabled={operator.busy !== undefined} onClick={onCancelAgentTask}>Cancel task</button> : null}
+    {failed ? <button className="agent-secondary" type="button" disabled={operator.busy !== undefined} onClick={onRetryAgentTask}>Retry task</button> : null}
+  </section>;
+}
+
+export function CanvasAssistant({ state, operator, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
   const activeId = state.busyGenerationIds.at(-1);
   const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId);
   const messages = state.conversations.slice(-8);
   return <aside className="canvas-assistant" aria-label="Canvas chat">
     <header className="assistant-header"><span><MessageSquareText size={16} /></span><div><strong>Canvas Chat</strong><small>Structured creation with Canvas Agent</small></div><i title="Canvas runtime available" /></header>
     <div className="assistant-thread">
-      {messages.length === 0 && activeGeneration === undefined ? <div className="assistant-empty"><Sparkles size={18} /><strong>Build with Canvas</strong><p>Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects.</p></div> : messages.map((message) => <article key={message.id} className={`assistant-message ${message.role}`}><small>{message.role === "user" ? "You" : "Canvas"}</small><p>{message.text}</p></article>)}
+      {messages.length === 0 && activeGeneration === undefined && operator.selected === undefined ? <div className="assistant-empty"><Sparkles size={18} /><strong>Build with Canvas</strong><p>Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects.</p></div> : messages.map((message) => <article key={message.id} className={`assistant-message ${message.role}`}><small>{message.role === "user" ? "You" : "Canvas"}</small><p>{message.text}</p></article>)}
       {activeGeneration === undefined ? null : <CodexProgress prototype={activeGeneration} />}
+      <AgentActivity operator={operator} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} />
     </div>
-    <CanvasChatbox state={state} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} />
+    <CanvasChatbox state={state} operator={operator} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} />
   </aside>;
 }
 
@@ -98,7 +137,7 @@ function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose():
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
-export function WorkspaceShell({ state, dispatch, onHome, onPrompt, onGenerateVariants, onKeep, onRevert }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, dispatch, onHome, onPrompt, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
@@ -153,7 +192,7 @@ export function WorkspaceShell({ state, dispatch, onHome, onPrompt, onGenerateVa
         <InfiniteCanvas state={state} dispatch={dispatch} />
         <aside className={`selection-hud${selected === undefined ? " empty" : ""}`} aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>{selected === undefined ? "No active surface" : "Active surface"}</small><strong>{selected?.title ?? "Select an object to inspect"}</strong></div>{selected === undefined ? null : <kbd>↵ Focus</kbd>}</aside>
       </section>
-      <CanvasAssistant state={state} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={promptRef} />
+      <CanvasAssistant state={state} operator={operator} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} inputRef={promptRef} />
     </main>
     {preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}
   </div>;

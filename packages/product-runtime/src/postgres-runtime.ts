@@ -169,39 +169,62 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
     const candidateSetId = `candidate-set:${task.id}:${attempt.attemptNumber}`;
     const revisionId = `candidate-revision:${task.id}:${attempt.attemptNumber}:1`;
     const operationId = `candidate-operation:${task.id}:${attempt.attemptNumber}:1`;
-    const elementId = `candidate-element:${task.id}:${attempt.attemptNumber}:1`;
+    const selectedElements = task.selectionProjection.selectedElementIds.map((elementId) => {
+      const element = baseSnapshot.document.elements[elementId];
+      if (element === undefined) throw new Error(`selected element ${elementId} is missing from the task base snapshot`);
+      return element;
+    });
+    const selected = selectedElements.length > 0;
+    if (selected && !task.selectionProjection.allowedOperationTypes.includes("transformElements")) {
+      throw new Error("selection-aware task does not allow transformElements");
+    }
+    const proposedOperations: CandidateRevision["proposedOperations"] = selected
+      ? [{
+          operationId,
+          schemaVersion: 1,
+          type: "transformElements",
+          transforms: selectedElements.map((element) => ({
+            elementId: element.id,
+            transform: { ...element.transform, x: element.transform.x + 32, y: element.transform.y + 24 },
+          })),
+        }]
+      : [{
+          operationId,
+          schemaVersion: 1,
+          type: "createElement",
+          element: {
+            id: `candidate-element:${task.id}:${attempt.attemptNumber}:1`,
+            type: "shape",
+            schemaVersion: 1,
+            transform: { x: 120, y: 120, scaleX: 1, scaleY: 1, rotation: 0 },
+            opacity: 1,
+            visible: true,
+            locked: false,
+            shape: "rectangle",
+            fill: "#4f8cff",
+            stroke: "#9fc0ff",
+            strokeWidth: 2,
+            width: 240,
+            height: 140,
+          },
+        }];
     const revision: CandidateRevision = {
       id: revisionId,
       candidateSetId,
       revisionNumber: 1,
-      proposedOperations: [{
-        operationId,
-        schemaVersion: 1,
-        type: "createElement",
-        element: {
-          id: elementId,
-          type: "shape",
-          schemaVersion: 1,
-          transform: { x: 120, y: 120, scaleX: 1, scaleY: 1, rotation: 0 },
-          opacity: 1,
-          visible: true,
-          locked: false,
-          shape: "rectangle",
-          fill: "#4f8cff",
-          stroke: "#9fc0ff",
-          strokeWidth: 2,
-          width: 240,
-          height: 140,
-        },
-      }],
+      proposedOperations,
       proposedArtifactRevisions: [],
       preconditions: [{
         entityType: "board",
         entityId: task.boardId,
         expectedRevision: task.baseBoardRevision,
-      }],
+      }, ...selectedElements.map((element) => ({
+        entityType: "element" as const,
+        entityId: element.id,
+        expectedRevision: element.elementRevision,
+      }))],
       previewRefs: [],
-      validation: { status: "valid", messages: ["deterministic local Demo provider"] },
+      validation: { status: "valid", messages: [selected ? "selection-aware deterministic proposal" : "deterministic local Demo provider"] },
       provenance: {
         source: "agent-apply",
         taskId: task.id,

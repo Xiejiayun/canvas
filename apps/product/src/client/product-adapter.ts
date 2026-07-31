@@ -27,9 +27,16 @@ export interface ProductAdapter {
   loadWorkspace(): Promise<WorkspaceSnapshot>;
   createWorkspace(request: EntryRequest): Promise<WorkspaceSnapshot>;
   generate(request: GenerationRequest): Promise<Prototype>;
-  saveDraft(prototype: Prototype): Promise<Prototype>;
+  saveDraft(prototype: Prototype): Promise<DraftSaveResult>;
   keep(prototype: Prototype): Promise<Prototype>;
   discard(prototype: Prototype): Promise<void>;
+}
+
+export interface DraftSaveResult {
+  prototype: Prototype;
+  boardId?: string;
+  boardRevision?: number;
+  contextRevisionId?: string;
 }
 
 export interface FixtureAdapterOptions {
@@ -168,7 +175,7 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
       }
       return finishFixtureGeneration(request, createBlankPrototype(request.placeholderId, request.prompt, request.anchor));
     },
-    async saveDraft(prototype) { return structuredClone(prototype); },
+    async saveDraft(prototype) { return { prototype: structuredClone(prototype) }; },
     async keep(prototype) { return { ...structuredClone(prototype), status: "kept" }; },
     async discard() {},
   };
@@ -273,7 +280,7 @@ type ArtifactDocument =
   | { kind: "blank"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string };
 
 interface RevisionPayload { revisionId: string; revisionNumber: number; status: "draft" | "kept"; document: ArtifactDocument }
-interface PlacementPayload { transform?: { x?: number; y?: number }; width?: number; height?: number; locked?: boolean; revision?: RevisionPayload }
+interface PlacementPayload { elementId?: string; transform?: { x?: number; y?: number }; width?: number; height?: number; locked?: boolean; revision?: RevisionPayload }
 interface DraftPayload { generationId: string; revision: RevisionPayload; placement?: PlacementPayload }
 
 function object(value: unknown): Record<string, unknown> {
@@ -290,6 +297,13 @@ function number(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+function safeInteger(value: unknown): number {
+  if (!Number.isSafeInteger(value) || (value as number) < 0) {
+    throw new Error("Product API returned a malformed revision number.");
+  }
+  return value as number;
+}
+
 function revision(value: unknown): RevisionPayload {
   const record = object(value);
   const document = object(record["document"]) as unknown as ArtifactDocument;
@@ -303,6 +317,7 @@ function placement(value: unknown): PlacementPayload {
   const record = object(value);
   const transform = typeof record["transform"] === "object" && record["transform"] !== null ? object(record["transform"]) : undefined;
   return {
+    ...(typeof record["elementId"] === "string" ? { elementId: record["elementId"] } : {}),
     ...(transform === undefined ? {} : { transform: { x: number(transform["x"]), y: number(transform["y"]) } }),
     width: number(record["width"]),
     height: number(record["height"]),
@@ -351,6 +366,7 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
   const y = placed.transform?.y ?? 0;
   const base = {
     id: document.prototypeId,
+    ...(placed.elementId === undefined ? {} : { boardElementId: placed.elementId }),
     artifactRevisionId: input.revisionId,
     ...(document.createdAt === undefined ? {} : { artifactCreatedAt: document.createdAt }),
     ...(document.updatedAt === undefined ? {} : { artifactUpdatedAt: document.updatedAt }),
@@ -456,34 +472,62 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     const generated = draft(drafts[0]);
     const prototype = prototypeFromRevision(generated.revision, generated.placement, generated.generationId);
     onProgress?.("rendering");
-    return prototype;
+    return {
+      prototype,
+      boardId: string(body["boardId"]),
+      boardRevision: safeInteger(body["boardRevision"]),
+      contextRevisionId: string(body["contextRevisionId"]),
+    };
+  };
+  const load = async (): Promise<WorkspaceSnapshot> => {
+    const body = await request("/workspace");
+    const values = body["prototypes"];
+    const prototypes = Array.isArray(values) ? values.map((value) => {
+      const placed = placement(value);
+      if (placed.revision === undefined) throw new Error("Workspace placement is missing its artifact revision.");
+      return prototypeFromRevision(placed.revision, placed);
+    }) : [];
+    const board = object(body["board"]);
+    return {
+      projectId,
+      boardId: string(body["boardId"]),
+      boardRevision: safeInteger(board["boardRevision"]),
+      contextRevisionId: string(board["contextRevisionId"]),
+      projectName: prototypes[0]?.title ?? "Untitled project",
+      intent: "",
+      prototypes,
+      conversations: [],
+    };
   };
   return {
-    async loadWorkspace() {
-      const body = await request("/workspace");
-      const values = body["prototypes"];
-      const prototypes = Array.isArray(values) ? values.map((value) => { const placed = placement(value); if (placed.revision === undefined) throw new Error("Workspace placement is missing its artifact revision."); return prototypeFromRevision(placed.revision, placed); }) : [];
-      return { projectId, projectName: prototypes[0]?.title ?? "Untitled project", intent: "", prototypes, conversations: [] };
-    },
+    loadWorkspace: load,
     async createWorkspace(entry) {
-      const prototype = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, entry.onProgress);
-      return { projectId, projectName: entry.intent.trim().slice(0, 42) || "Untitled project", intent: entry.intent, prototypes: [prototype], conversations: [
+      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, entry.onProgress);
+      return { projectId, boardId: created.boardId, boardRevision: created.boardRevision, contextRevisionId: created.contextRevisionId, projectName: entry.intent.trim().slice(0, 42) || "Untitled project", intent: entry.intent, prototypes: [created.prototype], conversations: [
         { id: `${entry.placeholderId}:prompt`, role: "user", text: entry.intent, createdAt: now() },
-        { id: `${entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${prototype.kind} Draft.`, createdAt: now() },
+        { id: `${entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${created.prototype.kind} Draft.`, createdAt: now() },
       ] };
     },
     async generate(generation) {
       const modifiesExisting = generation.scope === "prototype" || generation.scope === "page" || generation.scope === "selection";
       const kind = modifiesExisting && generation.currentPrototype?.kind === "mobile" ? "mobile" : modifiesExisting && generation.currentPrototype?.kind === "web" ? "web" : modifiesExisting && generation.currentPrototype?.kind === "diagram" ? generation.currentPrototype.diagramType : generationKind(generation.prompt);
       const scope = generation.scope === "canvas" || generation.scope === "generate-here" ? "project" : generation.scope;
-      return create(generation.prompt, kind, scope, generation.anchor, generation.placeholderId, generation.onProgress);
+      return (await create(generation.prompt, kind, scope, generation.anchor, generation.placeholderId, generation.onProgress)).prototype;
     },
     async saveDraft(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
       const placement = draftPlacement(prototype);
       const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/save`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement }) });
       const saved = revision(body["draft"]);
-      return prototypeFromRevision(saved, { transform: placement, ...placement }, prototype.generationId);
+      return {
+        prototype: {
+          ...prototypeFromRevision(saved, { transform: placement, ...placement }, prototype.generationId),
+          boardElementId: prototype.boardElementId,
+        },
+        boardId: string(body["boardId"]),
+        boardRevision: safeInteger(body["boardRevision"]),
+        contextRevisionId: string(body["contextRevisionId"]),
+      };
     },
     async keep(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");

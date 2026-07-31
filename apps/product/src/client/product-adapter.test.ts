@@ -61,13 +61,16 @@ function response(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => structuredClone(body) };
 }
 
+const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" };
+const workspaceMeta = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" } };
+
 describe("HTTP product adapter", () => {
   it("maps the entry preset to a durable generation and decodes its Draft", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({
       fetch: async (input, init) => {
         calls.push({ input, init });
-        return response({ drafts: [{ generationId: "generation-1", revision, placement: { transform: { x: 12, y: 34 }, width: 390, height: 844 } }] }, 201);
+        return response({ ...generationMeta, drafts: [{ generationId: "generation-1", revision, placement: { elementId: "element-1", transform: { x: 12, y: 34 }, width: 390, height: 844 } }] }, 201);
       },
       now: () => "2026-07-17T08:00:00.000Z",
     });
@@ -76,7 +79,8 @@ describe("HTTP product adapter", () => {
     const sent = JSON.parse(String(calls[0]?.init?.body));
 
     expect(sent).toEqual({ idempotencyKey: "create-1", intent: "Mobile wellness", kind: "mobile", scope: "project", anchor: { x: 12, y: 34 } });
-    expect(snapshot.prototypes[0]).toMatchObject({ id: "artifact-1", artifactRevisionId: "revision-1", generationId: "generation-1", kind: "mobile", status: "draft", x: 12, y: 34 });
+    expect(snapshot).toMatchObject({ boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" });
+    expect(snapshot.prototypes[0]).toMatchObject({ id: "artifact-1", boardElementId: "element-1", artifactRevisionId: "revision-1", generationId: "generation-1", kind: "mobile", status: "draft", x: 12, y: 34 });
     expect(snapshot.prototypes[0]?.kind === "mobile" ? snapshot.prototypes[0].pages[0]?.nodes[0]?.kind : undefined).toBe("container");
   });
 
@@ -84,14 +88,14 @@ describe("HTTP product adapter", () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
       calls.push({ input, init });
-      if (input.endsWith("/workspace")) return response({ prototypes: [{ transform: { x: 5, y: 6 }, width: 390, height: 844, revision }] });
-      return response({ draft: { ...revision, status: "kept" } });
+      if (input.endsWith("/workspace")) return response({ ...workspaceMeta, prototypes: [{ elementId: "element-1", transform: { x: 5, y: 6 }, width: 390, height: 844, revision }] });
+      return response({ ...generationMeta, draft: { ...revision, status: "kept" } });
     } });
 
     const snapshot = await adapter.loadWorkspace();
     const prototype = snapshot.prototypes[0];
     if (prototype === undefined) throw new Error("Expected recovered prototype");
-    await adapter.saveDraft(prototype);
+    const saved = await adapter.saveDraft(prototype);
     await adapter.keep(prototype);
     await adapter.discard(prototype);
 
@@ -108,13 +112,19 @@ describe("HTTP product adapter", () => {
     expect(JSON.parse(String(calls[2]?.init?.body))).toMatchObject({
       placement: { x: 5, y: 6, locked: false },
     });
+    expect(saved).toMatchObject({
+      prototype: { boardElementId: "element-1", artifactRevisionId: "revision-1" },
+      boardId: "board-demo",
+      boardRevision: 7,
+      contextRevisionId: "context-demo",
+    });
   });
 
   it("uses the requested kind for canvas generation instead of inheriting the selected prototype", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
       calls.push({ input, init });
-      return response({ drafts: [{ generationId: "generation-2", revision, placement: { transform: { x: 20, y: 30 }, width: 390, height: 844 } }] }, 201);
+      return response({ ...generationMeta, drafts: [{ generationId: "generation-2", revision, placement: { elementId: "element-2", transform: { x: 20, y: 30 }, width: 390, height: 844 } }] }, 201);
     } });
     const selected = (await adapter.createWorkspace({ intent: "Mobile wellness", preset: "mobile", placeholderId: "create-2", anchor: { x: 0, y: 0 } })).prototypes[0];
     if (selected === undefined) throw new Error("Expected selected prototype");
@@ -136,7 +146,7 @@ describe("HTTP product adapter", () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
       calls.push({ input, init });
-      return response({ drafts: [{ generationId: "generation-uml", revision, placement: { transform: { x: 0, y: 0 }, width: 390, height: 844 } }] }, 201);
+      return response({ ...generationMeta, drafts: [{ generationId: "generation-uml", revision, placement: { elementId: "element-uml", transform: { x: 0, y: 0 }, width: 390, height: 844 } }] }, 201);
     } });
 
     await adapter.createWorkspace({ intent: "Create a UML composite structure diagram", preset: "custom", customOutput: "software-diagram", placeholderId: "uml-1", anchor: { x: 0, y: 0 } });
@@ -149,7 +159,7 @@ describe("HTTP product adapter", () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
       calls.push({ input, init });
-      if (input.endsWith("/workspace")) return response({ prototypes: [{ transform: { x: 5, y: 6 }, width: 390, height: 844, revision }] });
+      if (input.endsWith("/workspace")) return response({ ...workspaceMeta, prototypes: [{ elementId: "element-1", transform: { x: 5, y: 6 }, width: 390, height: 844, revision }] });
       return response({ draft: { ...revision, status: "kept" } });
     } });
 
@@ -184,8 +194,8 @@ describe("HTTP product adapter", () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
       calls.push({ input, init });
-      if (input.endsWith("/workspace")) return response({ prototypes: [{ transform: { x: 5, y: 6 }, width: 390, height: 844, revision: inputRevision }] });
-      return response({ draft: inputRevision });
+      if (input.endsWith("/workspace")) return response({ ...workspaceMeta, prototypes: [{ elementId: "element-1", transform: { x: 5, y: 6 }, width: 390, height: 844, revision: inputRevision }] });
+      return response({ ...generationMeta, draft: inputRevision });
     } });
 
     const prototype = (await adapter.loadWorkspace()).prototypes[0];
@@ -209,7 +219,7 @@ describe("HTTP product adapter", () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
       calls.push({ input, init });
-      if (input.endsWith("/workspace")) return response({ prototypes: [{ transform: { x: 5, y: 6 }, width: 960, height: 620, revision: diagramRevision }] });
+      if (input.endsWith("/workspace")) return response({ ...workspaceMeta, prototypes: [{ elementId: "element-diagram", transform: { x: 5, y: 6 }, width: 960, height: 620, revision: diagramRevision }] });
       return response({ draft: { ...diagramRevision, status: "kept" } });
     } });
 

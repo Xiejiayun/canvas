@@ -349,9 +349,16 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const generated = await workspaceHandler(generationRequest);
     assert.equal(generated.statusCode, 201);
     const generatedBody = objectBody(generated) as {
+      boardId: string;
+      boardRevision: number;
+      contextRevisionId: string;
       drafts: Array<{
         draftId: string;
         artifact: { artifactId: string };
+        placement: {
+          elementId: string;
+          transform: { x: number; y: number; scaleX: number; scaleY: number; rotation: number };
+        };
         revision: {
           status: string;
           document: {
@@ -365,7 +372,113 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const generatedDraft = generatedBody.drafts[0];
     assert.ok(generatedDraft);
     assert.equal(generatedDraft.revision.status, "draft");
+    assert.equal(generatedBody.boardId, "board-demo");
     assert.deepEqual(await workspaceHandler(generationRequest), generated);
+
+    const selectedElementId = generatedDraft.placement.elementId;
+    const boardBeforeSelectionTask = await verificationPool.query(
+      `SELECT document FROM board_snapshot
+       WHERE board_id = 'board-demo'
+       ORDER BY board_sequence DESC
+       LIMIT 1`,
+    );
+    const documentBeforeSelectionTask = structuredClone(boardBeforeSelectionTask.rows[0]?.document) as {
+      elements: Record<string, { transform: { x: number; y: number; scaleX: number; scaleY: number; rotation: number } }>;
+    };
+    const selectedBefore = documentBeforeSelectionTask.elements[selectedElementId];
+    assert.ok(selectedBefore);
+    const selectionTaskRequest = {
+      method: "POST",
+      path: "/api/boards/board-demo/agent-tasks",
+      body: {
+        capability: "layout",
+        structuredIntent: {
+          goal: "Move only the selected Prototype",
+          scope: "prototype",
+          artifactRevisionId: generatedDraft.draftId,
+        },
+        selectionProjection: {
+          selectedElementIds: [selectedElementId],
+          pinnedContextRevisionId: generatedBody.contextRevisionId,
+          allowedOperationTypes: ["transformElements"],
+        },
+        contextRevisionId: generatedBody.contextRevisionId,
+        baseBoardRevision: generatedBody.boardRevision,
+        visibility: "private",
+        idempotencyKey: "runtime-selection-task",
+      },
+    };
+    const selectionTask = taskAttemptBody(await handler(selectionTaskRequest));
+    await waitForReadyTask(handler, selectionTask.task.task.id);
+    const selectionCandidates = await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${selectionTask.task.task.id}/candidate-sets`,
+    });
+    const selectionCandidate = (
+      objectBody(selectionCandidates)["candidateSets"] as Array<{ id: string; baseBoardSequence: number }>
+    )[0];
+    assert.ok(selectionCandidate);
+    assert.equal(selectionCandidate.baseBoardSequence, generatedBody.boardRevision);
+    const selectionPreview = await candidateHandler({
+      method: "GET",
+      path: `/api/boards/board-demo/candidate-sets/${selectionCandidate.id}/preview`,
+    });
+    assert.equal(selectionPreview.statusCode, 200);
+    const selectionPreviewBody = objectBody(selectionPreview) as {
+      preview: { verdict: string };
+      revisions: Array<{
+        proposedOperations: Array<{
+          type: string;
+          transforms: Array<{ elementId: string; transform: typeof selectedBefore.transform }>;
+        }>;
+      }>;
+    };
+    assert.equal(selectionPreviewBody.preview.verdict, "clean");
+    assert.deepEqual(selectionPreviewBody.revisions[0]?.proposedOperations.map((operation) => operation.type), [
+      "transformElements",
+    ]);
+    assert.deepEqual(
+      selectionPreviewBody.revisions[0]?.proposedOperations[0]?.transforms.map((transform) => transform.elementId),
+      [selectedElementId],
+    );
+    const selectedTransform = selectionPreviewBody.revisions[0]?.proposedOperations[0]?.transforms[0]?.transform;
+    assert.deepEqual(selectedTransform, {
+      ...selectedBefore.transform,
+      x: selectedBefore.transform.x + 32,
+      y: selectedBefore.transform.y + 24,
+    });
+    const selectionApply = await candidateHandler({
+      method: "POST",
+      path: `/api/boards/board-demo/candidate-sets/${selectionCandidate.id}/apply`,
+      body: {
+        idempotencyKey: "runtime-selection-apply",
+        expectedBaseBoardSequence: generatedBody.boardRevision,
+      },
+    });
+    assert.equal(selectionApply.statusCode, 200);
+
+    const boardAfterSelectionApply = await verificationPool.query(
+      `SELECT board_sequence::int, document FROM board_snapshot
+       WHERE board_id = 'board-demo'
+       ORDER BY board_sequence DESC
+       LIMIT 1`,
+    );
+    const documentAfterSelectionApply = boardAfterSelectionApply.rows[0]?.document as typeof documentBeforeSelectionTask;
+    assert.equal(boardAfterSelectionApply.rows[0]?.board_sequence, generatedBody.boardRevision + 1);
+    assert.deepEqual(documentAfterSelectionApply.elements[selectedElementId]?.transform, selectedTransform);
+    for (const [elementId, element] of Object.entries(documentBeforeSelectionTask.elements)) {
+      if (elementId !== selectedElementId) assert.deepEqual(documentAfterSelectionApply.elements[elementId], element);
+    }
+    const workspaceAfterSelectionApply = await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/workspace",
+    });
+    assert.equal(workspaceAfterSelectionApply.statusCode, 200);
+    const selectedPlacement = (objectBody(workspaceAfterSelectionApply)["prototypes"] as Array<{
+      elementId: string;
+      transform: typeof selectedBefore.transform;
+    }>).find((prototype) => prototype.elementId === selectedElementId);
+    assert.deepEqual(selectedPlacement?.transform, selectedTransform);
 
     const editedDocument = structuredClone(generatedDraft.revision.document);
     const firstPageId = editedDocument.pageOrder[0];
@@ -393,7 +506,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       migration_v7: 1,
       artifacts: 1,
       kept_revisions: 1,
-      board_sequence: 4,
+      board_sequence: 5,
     });
 
     shutdownStarted = Date.now();

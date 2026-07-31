@@ -326,7 +326,15 @@ describe("Agent lifecycle API and reducer", () => {
       id: "revision-1",
       candidateSetId: "set-1",
       revisionNumber: 1,
-      proposedOperations: [{ operationId: "operation-1", schemaVersion: 1, type: "createElement", element: { id: "element-2" } }],
+      proposedOperations: [{
+        operationId: "operation-1",
+        schemaVersion: 1,
+        type: "transformElements",
+        transforms: [
+          { elementId: "element-1", transform: { x: 32, y: 24 } },
+          { elementId: "element-2", transform: { x: 64, y: 48 } },
+        ],
+      }],
       proposedArtifactRevisions: [],
       preconditions: [],
       previewRefs: [],
@@ -358,7 +366,10 @@ describe("Agent lifecycle API and reducer", () => {
       preview,
     });
     expect(preview.preview.verdict).toBe("stale");
-    expect(preview.revisions[0]?.proposedOperations[0]?.type).toBe("createElement");
+    expect(preview.revisions[0]?.proposedOperations[0]).toMatchObject({
+      type: "transformElements",
+      targetElementIds: ["element-1", "element-2"],
+    });
     expect(state.candidateActions["set-1"]?.preview?.preview.drifts[0]?.kind).toBe("base_sequence_drift");
   });
 

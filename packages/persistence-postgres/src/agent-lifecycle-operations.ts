@@ -200,7 +200,12 @@ export async function getCurrentAgentTaskAttempt(
   tx: SqlExecutor,
   taskId: string,
 ): Promise<DurableTaskAttempt | undefined> {
-  const taskRecord = await getAgentTask(tx, taskId);
+  const taskResult = await tx.query(
+    `SELECT ${TASK_COLUMNS} FROM agent_task WHERE task_id = $1 FOR SHARE`,
+    [taskId],
+  );
+  const taskRow = taskResult.rows[0];
+  const taskRecord = taskRow === undefined ? undefined : rowToAgentTask(taskRow);
   if (taskRecord === undefined) return undefined;
   const result = await tx.query(
     `SELECT ${ATTEMPT_COLUMNS} FROM agent_attempt

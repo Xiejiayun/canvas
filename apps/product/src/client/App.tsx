@@ -3,7 +3,9 @@ import { ArrowUpRight, Command, History, Plus, Sparkles } from "lucide-react";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
 
 import { nextClientId } from "./client-id";
+import { createLifecycleApi, LifecycleApiError, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
 import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type GenerationPhase, type WorkspaceSnapshot } from "./model";
+import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createHttpProductAdapter, createLlmProductAdapter, type ProductAdapter } from "./product-adapter";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
 
@@ -12,6 +14,7 @@ const DRAFT_AUTOSAVE_DELAY_MS = 600;
 
 interface AppProps {
   adapter?: ProductAdapter;
+  lifecycleApi?: LifecycleApi;
   initialSnapshot?: WorkspaceSnapshot;
 }
 
@@ -80,14 +83,20 @@ export function IntentEntry({
   );
 }
 
-export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
+export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, initialSnapshot }: AppProps) {
   const adapter = useMemo(
     () => injectedAdapter ?? (import.meta.env.DEV ? createLlmProductAdapter() : createHttpProductAdapter()),
     [injectedAdapter],
   );
+  const lifecycleApi = useMemo(() => injectedLifecycleApi ?? createLifecycleApi(), [injectedLifecycleApi]);
   const rendererSnapshot = useMemo(() => rendererSpikeSnapshot(), []);
   const initial = initialSnapshot ?? rendererSnapshot;
   const [state, dispatch] = useReducer(workspaceReducer, initial, createInitialWorkspaceState);
+  const [operator, dispatchOperator] = useReducer(operatorReducer, initialOperatorState);
+
+  useEffect(() => {
+    if (state.boardId !== undefined) dispatchOperator({ type: "context", boardId: state.boardId });
+  }, [state.boardId]);
 
   useEffect(() => {
     if (initialSnapshot !== undefined || rendererSnapshot !== undefined) return;
@@ -106,7 +115,7 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
     const timer = window.setTimeout(() => {
       dispatch({ type: "saveDraftStarted", prototypeId, editSequence });
       void adapter.saveDraft(structuredClone(prototype)).then(
-        (saved) => dispatch({ type: "saveDraftResolved", prototypeId, editSequence, prototype: saved }),
+        (saved) => dispatch({ type: "saveDraftResolved", prototypeId, editSequence, ...saved }),
         () => dispatch({ type: "saveDraftFailed", prototypeId, editSequence }),
       );
     }, DRAFT_AUTOSAVE_DELAY_MS);
@@ -139,8 +148,80 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
     );
   };
 
+  const rejectLifecycle = (error: unknown) => {
+    dispatchOperator({
+      type: "rejected",
+      code: error instanceof LifecycleApiError ? error.code : "agent_request_failed",
+      message: error instanceof Error ? error.message : "Canvas Agent request failed.",
+    });
+  };
+
+  const monitorTask = async (boardId: string, taskId: string) => {
+    let afterSequence = 0;
+    for (let poll = 0; poll < 240; poll += 1) {
+      const [taskAttempt, events] = await Promise.all([
+        lifecycleApi.getTask(boardId, taskId),
+        lifecycleApi.listEvents(boardId, taskId, afterSequence),
+      ]);
+      dispatchOperator({ type: "taskLoaded", taskAttempt });
+      dispatchOperator({ type: "eventsLoaded", events: events.events, nextAfterSequence: events.nextAfterSequence, append: true });
+      afterSequence = events.nextAfterSequence ?? afterSequence;
+      const status = taskAttempt.task.task.status;
+      if (status === "ready" || status === "ready_with_partial_candidates") {
+        const candidateSets = await lifecycleApi.listCandidateSets(boardId, taskId);
+        dispatchOperator({ type: "candidateSetsLoaded", candidateSets });
+        dispatch({
+          type: "conversationAdded",
+          entry: { id: nextClientId("conversation"), role: "assistant", text: `Canvas Agent prepared ${candidateSets.length} reviewable Candidate${candidateSets.length === 1 ? "" : "s"}.`, createdAt: new Date().toISOString() },
+        });
+        return;
+      }
+      if (status === "failed" || status === "timed_out" || status === "cancelled") return;
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
+    }
+    throw new Error("Canvas Agent did not finish within the monitoring window.");
+  };
+
+  const submitAgentTask = (prompt: string, selected: NonNullable<ReturnType<typeof currentPrototype>>) => {
+    const boardId = state.boardId;
+    const boardRevision = state.boardRevision;
+    const contextRevisionId = state.contextRevisionId;
+    if (boardId === undefined || boardRevision === undefined || contextRevisionId === undefined || selected.boardElementId === undefined) return false;
+    dispatch({ type: "conversationAdded", entry: { id: nextClientId("conversation"), role: "user", text: prompt, createdAt: new Date().toISOString() } });
+    dispatchOperator({ type: "context", boardId });
+    dispatchOperator({ type: "busy", action: "create" });
+    void lifecycleApi.createTask(boardId, {
+      capability: "layout",
+      structuredIntent: {
+        goal: prompt,
+        scope: state.promptScope,
+        artifactRevisionId: selected.artifactRevisionId,
+        pageId: state.selection.pageId,
+        semanticObjectIds: state.selection.nodeIds,
+      },
+      selectionProjection: {
+        selectedElementIds: [selected.boardElementId],
+        pinnedContextRevisionId: contextRevisionId,
+        allowedOperationTypes: ["transformElements"],
+      },
+      contextRevisionId,
+      baseBoardRevision: boardRevision,
+      visibility: "private",
+      idempotencyKey: nextClientId("agent-task"),
+    }).then(async (created) => {
+      dispatchOperator({ type: "taskLoaded", taskAttempt: created });
+      await monitorTask(boardId, created.task.task.id);
+    }).catch(rejectLifecycle);
+    return true;
+  };
+
   const submitPrompt = (prompt: string) => {
     const selected = currentPrototype(state);
+    if (
+      selected !== undefined
+      && state.promptScope === "prototype"
+      && submitAgentTask(prompt, selected)
+    ) return;
     const selectedSize = selected === undefined ? { width: 520, height: 360 } : prototypeSize(selected);
     const placeholderId = nextClientId("prototype");
     const preferredAnchor = selected === undefined
@@ -224,6 +305,52 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
     );
   };
 
+  const previewCandidate = (candidate: CandidateSet) => {
+    const boardId = state.boardId;
+    if (boardId === undefined) return;
+    dispatchOperator({ type: "candidateActionBusy", candidateSetId: candidate.id, action: "preview" });
+    void lifecycleApi.previewCandidate(boardId, candidate.id).then(
+      (preview) => dispatchOperator({ type: "candidatePreviewLoaded", candidateSetId: candidate.id, preview }),
+      (error) => dispatchOperator({ type: "candidateActionRejected", candidateSetId: candidate.id, code: error instanceof LifecycleApiError ? error.code : "candidate_preview_failed", message: error instanceof Error ? error.message : "Candidate preview failed." }),
+    );
+  };
+
+  const applyCandidate = (candidate: CandidateSet) => {
+    const boardId = state.boardId;
+    if (boardId === undefined) return;
+    dispatchOperator({ type: "candidateActionBusy", candidateSetId: candidate.id, action: "apply" });
+    void lifecycleApi.applyCandidate(boardId, candidate.id, {
+      idempotencyKey: nextClientId("candidate-apply"),
+      expectedBaseBoardSequence: candidate.baseBoardSequence,
+    }).then(async (result) => {
+      if (result.status === "conflict") {
+        dispatchOperator({ type: "candidateConflict", candidateSetId: candidate.id, report: result.report });
+        return;
+      }
+      dispatchOperator({ type: "candidateApplied", candidateSetId: candidate.id, transactionId: result.transactionId, appliedRevisionIds: result.appliedRevisionIds });
+      dispatch({ type: "workspaceReconciled", snapshot: await adapter.loadWorkspace() });
+      dispatch({ type: "conversationAdded", entry: { id: nextClientId("conversation"), role: "assistant", text: "Applied the reviewed Candidate to the Canvas.", createdAt: new Date().toISOString() } });
+    }).catch((error) => dispatchOperator({ type: "candidateActionRejected", candidateSetId: candidate.id, code: error instanceof LifecycleApiError ? error.code : "candidate_apply_failed", message: error instanceof Error ? error.message : "Candidate apply failed." }));
+  };
+
+  const retryAgentTask = () => {
+    if (operator.selected === undefined || state.boardId === undefined) return;
+    dispatchOperator({ type: "busy", action: "retry" });
+    void lifecycleApi.retryTask(state.boardId, operator.selected.task.task.id, operator.selected.task.version).then(async (retried) => {
+      dispatchOperator({ type: "taskLoaded", taskAttempt: retried });
+      await monitorTask(state.boardId!, retried.task.task.id);
+    }).catch(rejectLifecycle);
+  };
+
+  const cancelAgentTask = () => {
+    if (operator.selected === undefined || state.boardId === undefined) return;
+    dispatchOperator({ type: "busy", action: "cancel" });
+    void lifecycleApi.cancelTask(state.boardId, operator.selected.task.task.id, operator.selected.task.version).then(
+      (cancelled) => dispatchOperator({ type: "taskLoaded", taskAttempt: cancelled }),
+      rejectLifecycle,
+    );
+  };
+
   if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} onCreate={createWorkspace} onOpenSession={() => dispatch({ type: "openSession" })} />;
-  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} dispatch={dispatch} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} /></Suspense>;
+  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} dispatch={dispatch} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} /></Suspense>;
 }

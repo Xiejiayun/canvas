@@ -44,6 +44,9 @@ export interface WorkspaceState {
   customHeight: number;
   customDiagramType: DiagramType;
   projectId?: string;
+  boardId?: string;
+  boardRevision?: number;
+  contextRevisionId?: string;
   projectName: string;
   prototypes: Prototype[];
   conversations: ConversationEntry[];
@@ -76,6 +79,7 @@ export type WorkspaceAction =
   | { type: "returnHome" }
   | { type: "enterWorkspace"; placeholderId: string; anchor: Point }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
+  | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot }
   | { type: "workspaceFailed"; placeholderId: string; message: string }
   | { type: "setTool"; tool: CanvasTool }
   | { type: "setPromptScope"; scope: PromptScope }
@@ -91,10 +95,11 @@ export type WorkspaceAction =
   | { type: "generationProgressed"; placeholderId: string; phase: GenerationPhase }
   | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
   | { type: "generationFailed"; placeholderId: string; message: string }
+  | { type: "conversationAdded"; entry: ConversationEntry }
   | { type: "keepSelected"; artifactRevisionId?: string; version?: number }
   | { type: "revertSelected" }
   | { type: "saveDraftStarted"; prototypeId: string; editSequence: number }
-  | { type: "saveDraftResolved"; prototypeId: string; editSequence: number; prototype: Prototype }
+  | { type: "saveDraftResolved"; prototypeId: string; editSequence: number; prototype: Prototype; boardId?: string; boardRevision?: number; contextRevisionId?: string }
   | { type: "saveDraftFailed"; prototypeId: string; editSequence: number }
   | { type: "updateSelectedNode"; fields: Partial<Pick<UiNode, "text" | "fill" | "color" | "x" | "y" | "width" | "height">> }
   | { type: "updateNode"; prototypeId: string; pageId?: string; nodeId: string; fields: Partial<Pick<UiNode, "text" | "fill" | "color" | "x" | "y" | "width" | "height">> }
@@ -203,6 +208,9 @@ export function createInitialWorkspaceState(snapshot?: WorkspaceSnapshot): Works
     customHeight: 800,
     customDiagramType: "architecture",
     projectId: snapshot?.projectId,
+    boardId: snapshot?.boardId,
+    boardRevision: snapshot?.boardRevision,
+    contextRevisionId: snapshot?.contextRevisionId,
     projectName: snapshot?.projectName ?? "Untitled project",
     prototypes,
     conversations: snapshot?.conversations ?? [],
@@ -353,6 +361,9 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return withComputedSyncStatus({
         ...state,
         projectId: action.snapshot.projectId,
+        boardId: action.snapshot.boardId,
+        boardRevision: action.snapshot.boardRevision,
+        contextRevisionId: action.snapshot.contextRevisionId,
         projectName: action.snapshot.projectName,
         prototypes,
         conversations: action.snapshot.conversations,
@@ -400,6 +411,9 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         stage: "workspace",
         intent: action.snapshot.intent,
         projectId: action.snapshot.projectId,
+        boardId: action.snapshot.boardId,
+        boardRevision: action.snapshot.boardRevision,
+        contextRevisionId: action.snapshot.contextRevisionId,
         projectName: action.snapshot.projectName,
         prototypes,
         conversations: action.snapshot.conversations,
@@ -412,6 +426,27 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         saveErrorPrototypeIds: [],
         hasLocalOnlyChanges: false,
         history: [{ id: `${Date.now()}:create`, label: "Created first structured draft", createdAt: new Date().toISOString() }],
+      });
+    }
+    case "workspaceReconciled": {
+      const prototypes = placeWithoutOverlaps(action.snapshot.prototypes);
+      const selectedId = state.selection.prototypeId;
+      return withComputedSyncStatus({
+        ...state,
+        projectId: action.snapshot.projectId,
+        boardId: action.snapshot.boardId,
+        boardRevision: action.snapshot.boardRevision,
+        contextRevisionId: action.snapshot.contextRevisionId,
+        projectName: action.snapshot.projectName,
+        prototypes,
+        selection: selectedId !== undefined && prototypes.some((prototype) => prototype.id === selectedId)
+          ? state.selection
+          : prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: prototypes[0].id, nodeIds: [] },
+        pendingSavePrototypeIds: [],
+        editSequenceByPrototype: {},
+        saveInFlight: undefined,
+        saveErrorPrototypeIds: [],
+        hasLocalOnlyChanges: false,
       });
     }
     case "workspaceFailed": return {
@@ -518,6 +553,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
       syncStatus: "error",
     };
+    case "conversationAdded": return { ...state, conversations: [...state.conversations, action.entry] };
     case "keepSelected": {
       const prototypeId = state.selection.prototypeId;
       if (prototypeId === undefined) return state;
@@ -576,6 +612,9 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const hasNewerEdit = state.editSequenceByPrototype[action.prototypeId] !== action.editSequence;
       return withComputedSyncStatus({
         ...state,
+        boardId: action.boardId ?? state.boardId,
+        boardRevision: action.boardRevision ?? state.boardRevision,
+        contextRevisionId: action.contextRevisionId ?? state.contextRevisionId,
         prototypes,
         pendingSavePrototypeIds: hasNewerEdit
           ? state.pendingSavePrototypeIds

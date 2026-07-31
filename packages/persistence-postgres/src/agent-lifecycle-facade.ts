@@ -216,7 +216,8 @@ export class PostgresAgentLifecycleFacade implements AgentLifecyclePort {
   }
 
   async getCurrentTaskAttempt(taskId: string): Promise<DurableTaskAttempt | undefined> {
-    const value = await lifecycleOps.getCurrentAgentTaskAttempt(this.#client, taskId);
+    const value = await this.#client.transaction((tx) =>
+      lifecycleOps.getCurrentAgentTaskAttempt(tx, taskId));
     return value === undefined ? undefined : structuredClone(value);
   }
 

@@ -156,6 +156,7 @@ export interface DiagramEdge {
 
 interface PrototypeBase {
   id: string;
+  boardElementId?: string;
   artifactRevisionId?: string;
   artifactCreatedAt?: string;
   artifactUpdatedAt?: string;
@@ -210,6 +211,9 @@ export interface ConversationEntry {
 
 export interface WorkspaceSnapshot {
   projectId: string;
+  boardId?: string;
+  boardRevision?: number;
+  contextRevisionId?: string;
   projectName: string;
   intent: string;
   prototypes: Prototype[];

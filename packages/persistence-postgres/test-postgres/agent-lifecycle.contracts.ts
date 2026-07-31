@@ -239,6 +239,63 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
     });
   });
 
+  test("[AL02B] current task reads cannot tear across a concurrent worker claim", async () => {
+    await harness.withDatabase(async ({ createPool, pool }) => {
+      const readerPool = createPool(1);
+      const workerPool = createPool(1);
+      let releaseRead: (() => void) | undefined;
+      try {
+        const seed = new PostgresAgentLifecycleFacade(createPgSqlClient(pool));
+        await seed.createQueuedTask(createQueuedTaskInput("task-al02b"));
+        const baseReader = createPgSqlClient(readerPool);
+        let taskRowRead!: () => void;
+        const release = new Promise<void>((resolve) => { releaseRead = resolve; });
+        const observed = new Promise<void>((resolve) => { taskRowRead = resolve; });
+        let paused = false;
+        const intercept = async (
+          query: (text: string, params?: readonly unknown[]) => Promise<{ rows: Record<string, unknown>[]; rowCount: number }>,
+          text: string,
+          params?: readonly unknown[],
+        ) => {
+          const result = await query(text, params);
+          if (!paused && /FROM agent_task WHERE task_id = \$1/u.test(text)) {
+            paused = true;
+            taskRowRead();
+            await release;
+          }
+          return result;
+        };
+        const readerClient: SqlClient = {
+          query: (text, params) => intercept(baseReader.query.bind(baseReader), text, params),
+          transaction: (fn) => baseReader.transaction((tx) => fn({
+            query: (text, params) => intercept(tx.query.bind(tx), text, params),
+          })),
+        };
+        const reader = new PostgresAgentLifecycleFacade(readerClient);
+        const worker = new PostgresAgentLifecycleFacade(createPgSqlClient(workerPool));
+        const currentPromise = reader.getCurrentTaskAttempt("task-al02b");
+        await observed;
+
+        assert.deepEqual(await worker.claimOrReclaim(claimInput("al02b-skipped")), { claimed: false });
+        releaseRead!();
+        const current = await currentPromise;
+        assert.equal(current?.task.task.status, "queued");
+        assert.equal(current?.attempt.attempt.status, "queued");
+
+        const claimed = await worker.claimOrReclaim(claimInput("al02b-claimed"));
+        assert.equal(claimed.claimed, true);
+        if (claimed.claimed) {
+          assert.equal(claimed.taskAttempt.task.task.status, "running");
+          assert.equal(claimed.taskAttempt.attempt.attempt.status, "running");
+        }
+      } finally {
+        releaseRead?.();
+        await readerPool.end();
+        await workerPool.end();
+      }
+    });
+  });
+
   test("[AL03] failure after every create write rolls back rows and the outbox counter", async () => {
     const failures = [
       /^\s*INSERT INTO agent_task/u,

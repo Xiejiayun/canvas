@@ -99,7 +99,7 @@ describe("workspace reducer", () => {
     if (sequence === undefined) throw new Error("Expected edit sequence");
     const saving = workspaceReducer(edited, { type: "saveDraftStarted", prototypeId: prototype.id, editSequence: sequence });
     const savedPrototype = { ...saving.prototypes[0]!, artifactRevisionId: "revision-2", artifactUpdatedAt: "2026-07-31T08:01:00.000Z", version: 2 };
-    const saved = workspaceReducer(saving, { type: "saveDraftResolved", prototypeId: prototype.id, editSequence: sequence, prototype: savedPrototype });
+    const saved = workspaceReducer(saving, { type: "saveDraftResolved", prototypeId: prototype.id, editSequence: sequence, prototype: savedPrototype, boardId: "board-1", boardRevision: 4, contextRevisionId: "context-4" });
 
     expect(edited.syncStatus).toBe("local");
     expect(edited.pendingSavePrototypeIds).toEqual([prototype.id]);
@@ -107,6 +107,7 @@ describe("workspace reducer", () => {
     expect(saved.syncStatus).toBe("saved");
     expect(saved.pendingSavePrototypeIds).toEqual([]);
     expect(saved.prototypes[0]).toMatchObject({ artifactRevisionId: "revision-2", version: 2 });
+    expect(saved).toMatchObject({ boardId: "board-1", boardRevision: 4, contextRevisionId: "context-4" });
   });
 
   it("keeps a newer edit pending when an older save resolves", () => {
@@ -124,6 +125,44 @@ describe("workspace reducer", () => {
     expect(resolved.pendingSavePrototypeIds).toEqual([prototype.id]);
     expect(resolved.editSequenceByPrototype[prototype.id]).toBe(firstSequence + 1);
     expect(resolved.syncStatus).toBe("local");
+  });
+
+  it("reconciles Agent-applied placement and durable board metadata", () => {
+    const durable = durableSnapshot();
+    durable.boardId = "board-1";
+    durable.boardRevision = 3;
+    durable.contextRevisionId = "context-3";
+    durable.prototypes[0]!.boardElementId = "element-1";
+    const initial = createInitialWorkspaceState(durable);
+    const locallyMoved = workspaceReducer(initial, {
+      type: "movePrototype",
+      prototypeId: durable.prototypes[0]!.id,
+      x: 100,
+      y: 120,
+    });
+    const reconciledSnapshot = structuredClone(durable);
+    reconciledSnapshot.boardRevision = 4;
+    reconciledSnapshot.contextRevisionId = "context-4";
+    reconciledSnapshot.prototypes[0]!.x = 32;
+    reconciledSnapshot.prototypes[0]!.y = 24;
+
+    const reconciled = workspaceReducer(locallyMoved, {
+      type: "workspaceReconciled",
+      snapshot: reconciledSnapshot,
+    });
+
+    expect(reconciled).toMatchObject({
+      boardId: "board-1",
+      boardRevision: 4,
+      contextRevisionId: "context-4",
+      syncStatus: "saved",
+      pendingSavePrototypeIds: [],
+    });
+    expect(reconciled.prototypes[0]).toMatchObject({
+      boardElementId: "element-1",
+      x: 32,
+      y: 24,
+    });
   });
 
   it("surfaces failed durable saves and retries only after another edit", () => {
