@@ -102,6 +102,11 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
   );
   registerPostRoute(
     app,
+    "/api/projects/:projectId/drafts/:draftId/save",
+    handlers.workspace,
+  );
+  registerPostRoute(
+    app,
     "/api/projects/:projectId/drafts/:draftId/keep",
     handlers.workspace,
   );

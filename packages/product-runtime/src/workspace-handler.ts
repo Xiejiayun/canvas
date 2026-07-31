@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type {
   BoardCommand,
   BoardElement,
+  BoardOperation,
   CreateElementOperation,
   ID,
   ISODateTime,
@@ -71,8 +72,16 @@ interface GenerationInput {
   anchor: { x: number; y: number };
 }
 
+interface DraftPlacementInput {
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  locked: boolean;
+}
+
 type KeepDocumentResult =
-  | { valid: true; document?: PrototypeArtifactDocument }
+  | { valid: true; document?: PrototypeArtifactDocument; placement?: DraftPlacementInput }
   | { valid: false };
 
 const DEFAULT_IDENTITY: WorkspaceIdentitySource = {
@@ -195,16 +204,44 @@ function generationInput(body: unknown): GenerationInput | undefined {
 
 function keepDocument(body: unknown): KeepDocumentResult {
   if (body === undefined) return { valid: true };
-  const record = closedObject(body, ["document"]);
+  const record = closedObject(body, ["document", "placement"]);
   if (record === undefined) return { valid: false };
-  if (record["document"] === undefined) return { valid: true };
+  let document: PrototypeArtifactDocument | undefined;
   try {
-    const document = record["document"] as PrototypeArtifactDocument;
-    validatePrototypeArtifactDocument(document);
-    return { valid: true, document };
+    if (record["document"] !== undefined) {
+      document = record["document"] as PrototypeArtifactDocument;
+      validatePrototypeArtifactDocument(document);
+    }
   } catch {
     return { valid: false };
   }
+  const rawPlacement = record["placement"];
+  if (rawPlacement === undefined) return { valid: true, ...(document === undefined ? {} : { document }) };
+  const placement = closedObject(rawPlacement, ["x", "y", "width", "height", "locked"]);
+  const x = finiteNumber(placement?.["x"]);
+  const y = finiteNumber(placement?.["y"]);
+  const hasWidth = placement !== undefined && Object.hasOwn(placement, "width");
+  const hasHeight = placement !== undefined && Object.hasOwn(placement, "height");
+  const width = hasWidth ? finiteNumber(placement["width"]) : undefined;
+  const height = hasHeight ? finiteNumber(placement["height"]) : undefined;
+  const locked = placement?.["locked"];
+  if (
+    placement === undefined
+    || x === undefined
+    || y === undefined
+    || typeof locked !== "boolean"
+    || (hasWidth && width === undefined)
+    || (hasHeight && height === undefined)
+    || (width !== undefined && width < 0)
+    || (height !== undefined && height < 0)
+  ) {
+    return { valid: false };
+  }
+  return {
+    valid: true,
+    ...(document === undefined ? {} : { document }),
+    placement: { x, y, locked, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) },
+  };
 }
 
 function digest(value: string): string {
@@ -219,6 +256,17 @@ function contentHash(value: unknown): string {
     return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
   };
   return createHash("sha256").update(canonical(value)).digest("hex");
+}
+
+function documentMatchesRevision(
+  document: PrototypeArtifactDocument,
+  revision: PrototypeArtifactRevisionRecord,
+): boolean {
+  return contentHash({
+    ...document,
+    createdAt: revision.document.createdAt,
+    updatedAt: revision.document.updatedAt,
+  }) === revision.contentHash;
 }
 
 function generatedIds(projectId: ID, idempotencyKey: string) {
@@ -296,6 +344,135 @@ function draftBody(
     revision,
     ...(placement === undefined ? {} : { placement }),
   };
+}
+
+type DraftWriteResult =
+  | { status: "saved"; artifact: PrototypeArtifactRecord; revision: PrototypeArtifactRevisionRecord }
+  | { status: "rejected"; response: HandlerResponse };
+
+async function writeEditedDraft(
+  products: WorkspaceProductPort,
+  config: WorkspaceReadConfig,
+  identity: WorkspaceIdentitySource,
+  projectId: ID,
+  artifact: PrototypeArtifactRecord,
+  revision: PrototypeArtifactRevisionRecord,
+  document: PrototypeArtifactDocument | undefined,
+  placement: DraftPlacementInput | undefined,
+): Promise<DraftWriteResult> {
+  const documentChanged = document !== undefined && !documentMatchesRevision(document, revision);
+  if (!documentChanged && placement === undefined) {
+    return { status: "saved", artifact, revision };
+  }
+
+  const artifactId = artifact.artifactId;
+  const createdAt = identity.now();
+  const nextDocument = documentChanged
+    ? { ...document!, createdAt: revision.document.createdAt, updatedAt: createdAt }
+    : revision.document;
+  const nextHash = documentChanged ? contentHash(nextDocument) : revision.contentHash;
+  const revisionKey = digest(`${revision.revisionId}\0${nextHash}`);
+  const nextRevisionId = documentChanged
+    ? `revision:${revisionKey}:${revision.revisionNumber + 1}`
+    : revision.revisionId;
+  const nextRevision: PrototypeArtifactRevisionRecord = documentChanged
+    ? {
+        revisionId: nextRevisionId,
+        artifactId,
+        projectId,
+        revisionNumber: revision.revisionNumber + 1,
+        parentRevisionId: revision.revisionId,
+        status: "draft",
+        document: nextDocument,
+        contentHash: nextHash,
+        createdBy: config.actorId ?? "human-demo",
+        createdAt,
+      }
+    : revision;
+  const nextArtifact: PrototypeArtifactRecord = documentChanged
+    ? { ...artifact, currentRevisionId: nextRevisionId }
+    : artifact;
+
+  const snapshot = await products.getLatestBoardSnapshot(config.boardId);
+  if (snapshot === undefined) {
+    return { status: "rejected", response: rejection(404, "workspace_not_found", "Project workspace was not found.") };
+  }
+  const placedElements = Object.values(snapshot.document.elements)
+    .filter((element): element is Extract<BoardElement, { type: "ui" | "diagram" }> =>
+      (element.type === "ui" || element.type === "diagram") && element.artifactId === artifactId);
+  if (placement !== undefined && placedElements.length === 0) {
+    return { status: "rejected", response: rejection(409, "draft_placement_not_found", "Draft is not placed on this Canvas.") };
+  }
+  const placementHash = placement === undefined ? "unchanged" : contentHash(placement);
+  const key = digest(`${revision.revisionId}\0${nextRevisionId}\0${placementHash}`);
+  const operations: BoardOperation[] = [];
+  placedElements.forEach((element, index) => {
+    const operationPrefix = `operation:${key}:${index + 1}`;
+    if (documentChanged && element.artifactRevisionId !== nextRevisionId) {
+      operations.push({
+        operationId: `${operationPrefix}:pin`,
+        schemaVersion: 1,
+        type: "replaceArtifactRevision",
+        elementId: element.id,
+        artifactId,
+        artifactRevisionId: nextRevisionId,
+      });
+    }
+    if (placement !== undefined && (element.transform.x !== placement.x || element.transform.y !== placement.y)) {
+      operations.push({
+        operationId: `${operationPrefix}:place`,
+        schemaVersion: 1,
+        type: "transformElements",
+        transforms: [{
+          elementId: element.id,
+          transform: { ...element.transform, x: placement.x, y: placement.y },
+        }],
+      });
+    }
+    if (placement !== undefined) {
+      const fields: Record<string, unknown> = {};
+      if (element.locked !== placement.locked) fields["locked"] = placement.locked;
+      if (placement.width !== undefined && element.width !== placement.width) fields["width"] = placement.width;
+      if (placement.height !== undefined && element.height !== placement.height) fields["height"] = placement.height;
+      if (Object.keys(fields).length > 0) {
+        operations.push({
+          operationId: `${operationPrefix}:fields`,
+          schemaVersion: 1,
+          type: "updateElementFields",
+          elementId: element.id,
+          fields,
+        });
+      }
+    }
+  });
+  if (documentChanged) await products.saveArtifactRevision(nextArtifact, nextRevision);
+  if (operations.length > 0) {
+    const result = await products.applyCommand({
+      commandId: `command:${key}:save`,
+      boardId: config.boardId,
+      idempotencyKey: `draft:${key}:save:${snapshot.boardSequence}`,
+      baseBoardRevision: snapshot.boardSequence,
+      preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: snapshot.boardSequence }],
+      operations,
+      clientTimestamp: createdAt,
+    }, {
+      tenantId: config.tenantId ?? "tenant-demo",
+      actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
+      transactionId: `transaction:${key}:save:${snapshot.boardSequence}`,
+      acceptedAt: createdAt,
+      snapshotId: `snapshot:${key}:save:${snapshot.boardSequence + 1}`,
+      outboxEventId: `outbox:${key}:save:${snapshot.boardSequence + 1}`,
+      correlationId: revision.revisionId,
+      source: "human",
+    });
+    if (result.status === "conflict") {
+      return {
+        status: "rejected",
+        response: rejection(409, "draft_save_conflict", "Edited Draft could not be pinned on the Canvas.", result.rejection),
+      };
+    }
+  }
+  return { status: "saved", artifact: nextArtifact, revision: nextRevision };
 }
 
 export function createWorkspaceReadHandler(
@@ -496,11 +673,49 @@ export function createWorkspaceReadHandler(
           };
     }
 
+    const saveMatch = /^\/drafts\/([^/]+)\/save$/.exec(suffix);
+    if (request.method === "POST" && saveMatch !== null) {
+      const revisionId = decodePathSegment(saveMatch[1]);
+      const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
+      const artifact = revision === undefined ? undefined : await products.getArtifact(revision.artifactId);
+      if (
+        revision === undefined
+        || artifact === undefined
+        || revision.projectId !== projectId
+        || artifact.projectId !== projectId
+        || artifact.deletedAt !== undefined
+      ) {
+        return rejection(404, "draft_not_found", "Draft was not found.");
+      }
+      const requested = keepDocument(request.body);
+      if (!requested.valid || (requested.document === undefined && requested.placement === undefined)) {
+        return rejection(400, "invalid_save_document", "Save document or placement is required, malformed, or contains unsupported fields.");
+      }
+      if (requested.document !== undefined && (requested.document.prototypeId !== artifact.artifactId || requested.document.kind !== artifact.kind)) {
+        return rejection(409, "save_document_identity_conflict", "Save document does not belong to this Prototype.");
+      }
+      let revisionToWrite = revision;
+      if (artifact.currentRevisionId !== revision.revisionId) {
+        const currentRevision = await products.getRevision(artifact.currentRevisionId);
+        if (
+          currentRevision === undefined
+          || currentRevision.artifactId !== artifact.artifactId
+          || (requested.document !== undefined && !documentMatchesRevision(requested.document, currentRevision))
+        ) {
+          return rejection(409, "draft_save_conflict", "Draft has a newer revision and must be reloaded before saving.");
+        }
+        revisionToWrite = currentRevision;
+      }
+      const written = await writeEditedDraft(products, config, identity, projectId, artifact, revisionToWrite, requested.document, requested.placement);
+      if (written.status === "rejected") return written.response;
+      return { statusCode: 200, body: { schemaVersion: 1, artifact: written.artifact, draft: written.revision } };
+    }
+
     const keepMatch = /^\/drafts\/([^/]+)\/keep$/.exec(suffix);
     if (request.method === "POST" && keepMatch !== null) {
       const revisionId = decodePathSegment(keepMatch[1]);
-      let revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
-      let artifact = revision === undefined ? undefined : await products.getArtifact(revision.artifactId);
+      const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
+      const artifact = revision === undefined ? undefined : await products.getArtifact(revision.artifactId);
       if (
         revision === undefined
         || artifact === undefined
@@ -514,78 +729,25 @@ export function createWorkspaceReadHandler(
       if (!requested.valid) {
         return rejection(400, "invalid_keep_document", "Keep document is malformed or contains unsupported fields.");
       }
-      if (requested.document !== undefined) {
-        if (
-          requested.document.prototypeId !== artifact.artifactId
-          || requested.document.kind !== artifact.kind
-        ) {
-          return rejection(409, "keep_document_identity_conflict", "Keep document does not belong to this Prototype.");
-        }
-        const nextHash = contentHash(requested.document);
-        if (nextHash !== revision.contentHash) {
-          const artifactId = artifact.artifactId;
-          const key = digest(`${revision.revisionId}\0${nextHash}`);
-          const createdAt = identity.now();
-          const nextRevisionId = `revision:${key}:${revision.revisionNumber + 1}`;
-          const nextRevision: PrototypeArtifactRevisionRecord = {
-            revisionId: nextRevisionId,
-            artifactId,
-            projectId,
-            revisionNumber: revision.revisionNumber + 1,
-            parentRevisionId: revision.revisionId,
-            status: "draft",
-            document: requested.document,
-            contentHash: nextHash,
-            createdBy: config.actorId ?? "human-demo",
-            createdAt,
-          };
-          const nextArtifact: PrototypeArtifactRecord = {
-            ...artifact,
-            currentRevisionId: nextRevisionId,
-          };
-          await products.saveArtifactRevision(nextArtifact, nextRevision);
-
-          const snapshot = await products.getLatestBoardSnapshot(config.boardId);
-          if (snapshot === undefined) return rejection(404, "workspace_not_found", "Project workspace was not found.");
-          const operations = Object.values(snapshot.document.elements)
-            .filter((element) => (element.type === "ui" || element.type === "diagram") && element.artifactId === artifactId && element.artifactRevisionId !== nextRevisionId)
-            .map((element, index) => ({
-              operationId: `operation:${key}:pin:${index + 1}`,
-              schemaVersion: 1,
-              type: "replaceArtifactRevision" as const,
-              elementId: element.id,
-              artifactId,
-              artifactRevisionId: nextRevisionId,
-            }));
-          if (operations.length > 0) {
-            const result = await products.applyCommand({
-              commandId: `command:${key}:keep`,
-              boardId: config.boardId,
-              idempotencyKey: `draft:${key}:keep:${snapshot.boardSequence}`,
-              baseBoardRevision: snapshot.boardSequence,
-              preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: snapshot.boardSequence }],
-              operations,
-              clientTimestamp: createdAt,
-            }, {
-              tenantId: config.tenantId ?? "tenant-demo",
-              actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
-              transactionId: `transaction:${key}:keep:${snapshot.boardSequence}`,
-              acceptedAt: createdAt,
-              snapshotId: `snapshot:${key}:keep:${snapshot.boardSequence + 1}`,
-              outboxEventId: `outbox:${key}:keep:${snapshot.boardSequence + 1}`,
-              correlationId: revision.revisionId,
-              source: "human",
-            });
-            if (result.status === "conflict") {
-              return rejection(409, "draft_keep_conflict", "Edited Draft could not be pinned on the Canvas.", result.rejection);
-            }
-          }
-          revision = nextRevision;
-          artifact = nextArtifact;
-        }
+      if (requested.document !== undefined && (requested.document.prototypeId !== artifact.artifactId || requested.document.kind !== artifact.kind)) {
+        return rejection(409, "keep_document_identity_conflict", "Keep document does not belong to this Prototype.");
       }
-      const kept = await products.markRevisionKept(revision.artifactId, revision.revisionId);
-      return { statusCode: 200, body: { schemaVersion: 1, artifact, draft: kept } };
+      let revisionToWrite = revision;
+      if (artifact.currentRevisionId !== revision.revisionId) {
+        const currentRevision = await products.getRevision(artifact.currentRevisionId);
+        if (
+          currentRevision === undefined
+          || currentRevision.artifactId !== artifact.artifactId
+          || (requested.document !== undefined && !documentMatchesRevision(requested.document, currentRevision))
+        ) {
+          return rejection(409, "draft_keep_conflict", "Draft has a newer revision and must be reloaded before keeping.");
+        }
+        revisionToWrite = currentRevision;
+      }
+      const written = await writeEditedDraft(products, config, identity, projectId, artifact, revisionToWrite, requested.document, requested.placement);
+      if (written.status === "rejected") return written.response;
+      const kept = await products.markRevisionKept(written.revision.artifactId, written.revision.revisionId);
+      return { statusCode: 200, body: { schemaVersion: 1, artifact: written.artifact, draft: kept } };
     }
 
     const discardMatch = /^\/drafts\/([^/]+)\/discard$/.exec(suffix);

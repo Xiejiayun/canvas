@@ -56,6 +56,13 @@ const routeCases = [
     url: "/api/projects/project-1/generations/generation-1/drafts",
   },
   {
+    name: "save draft",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/drafts/draft-1/save",
+    body: { document: { kind: "ui" } },
+  },
+  {
     name: "keep draft",
     handler: "workspace",
     method: "POST",

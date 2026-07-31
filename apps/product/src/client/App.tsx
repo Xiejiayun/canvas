@@ -8,6 +8,7 @@ import { createHttpProductAdapter, createLlmProductAdapter, type ProductAdapter 
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
+const DRAFT_AUTOSAVE_DELAY_MS = 600;
 
 interface AppProps {
   adapter?: ProductAdapter;
@@ -94,6 +95,23 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
       if (snapshot.prototypes.length > 0) dispatch({ type: "sessionLoaded", snapshot });
     }, () => undefined);
   }, [adapter, initialSnapshot, rendererSnapshot]);
+
+  useEffect(() => {
+    if (state.saveInFlight !== undefined) return;
+    const prototypeId = state.pendingSavePrototypeIds.find((id) => !state.saveErrorPrototypeIds.includes(id));
+    if (prototypeId === undefined) return;
+    const prototype = state.prototypes.find((item) => item.id === prototypeId);
+    const editSequence = state.editSequenceByPrototype[prototypeId];
+    if (prototype?.artifactRevisionId === undefined || editSequence === undefined) return;
+    const timer = window.setTimeout(() => {
+      dispatch({ type: "saveDraftStarted", prototypeId, editSequence });
+      void adapter.saveDraft(structuredClone(prototype)).then(
+        (saved) => dispatch({ type: "saveDraftResolved", prototypeId, editSequence, prototype: saved }),
+        () => dispatch({ type: "saveDraftFailed", prototypeId, editSequence }),
+      );
+    }, DRAFT_AUTOSAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [adapter, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
 
   const createWorkspace = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -188,7 +206,7 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
 
   const keepSelected = () => {
     const selected = currentPrototype(state);
-    if (selected === undefined) return;
+    if (selected === undefined || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) return;
     dispatch({ type: "setSyncStatus", status: "saving" });
     void adapter.keep(selected).then(
       (kept) => dispatch({ type: "keepSelected", artifactRevisionId: kept.artifactRevisionId, version: kept.version }),
@@ -198,7 +216,7 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
 
   const revertSelected = () => {
     const selected = currentPrototype(state);
-    if (selected === undefined) return;
+    if (selected === undefined || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) return;
     dispatch({ type: "setSyncStatus", status: "saving" });
     void adapter.discard(selected).then(
       () => dispatch({ type: "revertSelected" }),

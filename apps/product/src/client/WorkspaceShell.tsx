@@ -102,6 +102,7 @@ export function WorkspaceShell({ state, dispatch, onHome, onPrompt, onGenerateVa
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
+  const draftActionPending = state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0;
   const preview = state.prototypes.find((prototype) => prototype.id === state.previewPrototypeId);
   const addNode = (kind: "text" | "shape" | "image") => dispatch({ type: "addNode", node: nodeTemplate(kind) });
   const focusPrompt = useCallback(() => promptRef.current?.focus(), []);
@@ -141,7 +142,7 @@ export function WorkspaceShell({ state, dispatch, onHome, onPrompt, onGenerateVa
       <RailButton label="Redo" shortcut={`Shift ${modifierLabel} Z`} disabled={state.future.length === 0} onClick={() => dispatch({ type: "redo" })}><Redo2 size={18} /></RailButton>
       <RailButton label="Preview" disabled={selected === undefined} onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })}><Play size={18} /></RailButton>
       {selected?.kind === "diagram" ? <><RailButton label="Export SVG" onClick={() => downloadDiagramSvg(selected)}><Download size={18} /></RailButton><RailButton label="Export PNG" onClick={() => void downloadDiagramPng(selected)}><Image size={18} /></RailButton></> : null}
-      {selected?.status === "draft" ? <><RailButton label="Keep draft" onClick={onKeep}><Save size={18} /></RailButton><RailButton label="Discard draft" onClick={onRevert}><RotateCcw size={18} /></RailButton></> : null}
+      {selected?.status === "draft" ? <><RailButton label="Keep draft" disabled={draftActionPending} onClick={onKeep}><Save size={18} /></RailButton><RailButton label="Discard draft" disabled={draftActionPending} onClick={onRevert}><RotateCcw size={18} /></RailButton></> : null}
     </nav></Tooltip.Provider>
     <main className="session-canvas">
       <section className="canvas-workspace">

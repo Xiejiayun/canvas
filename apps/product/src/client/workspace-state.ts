@@ -30,6 +30,11 @@ interface PrototypeHistorySnapshot {
   label: string;
 }
 
+interface DraftSaveInFlight {
+  prototypeId: string;
+  editSequence: number;
+}
+
 export interface WorkspaceState {
   stage: "entry" | "workspace";
   intent: string;
@@ -49,6 +54,11 @@ export interface WorkspaceState {
   viewport: Viewport;
   previewPrototypeId?: string;
   syncStatus: "saved" | "saving" | "local" | "offline" | "error";
+  pendingSavePrototypeIds: string[];
+  editSequenceByPrototype: Record<string, number>;
+  saveInFlight?: DraftSaveInFlight;
+  saveErrorPrototypeIds: string[];
+  hasLocalOnlyChanges: boolean;
   busyGenerationIds: string[];
   past: PrototypeHistorySnapshot[];
   future: PrototypeHistorySnapshot[];
@@ -83,6 +93,9 @@ export type WorkspaceAction =
   | { type: "generationFailed"; placeholderId: string; message: string }
   | { type: "keepSelected"; artifactRevisionId?: string; version?: number }
   | { type: "revertSelected" }
+  | { type: "saveDraftStarted"; prototypeId: string; editSequence: number }
+  | { type: "saveDraftResolved"; prototypeId: string; editSequence: number; prototype: Prototype }
+  | { type: "saveDraftFailed"; prototypeId: string; editSequence: number }
   | { type: "updateSelectedNode"; fields: Partial<Pick<UiNode, "text" | "fill" | "color" | "x" | "y" | "width" | "height">> }
   | { type: "updateNode"; prototypeId: string; pageId?: string; nodeId: string; fields: Partial<Pick<UiNode, "text" | "fill" | "color" | "x" | "y" | "width" | "height">> }
   | { type: "addNode"; node: UiNode }
@@ -181,7 +194,7 @@ function placeWithoutOverlaps(prototypes: Prototype[]): Prototype[] {
 export function createInitialWorkspaceState(snapshot?: WorkspaceSnapshot): WorkspaceState {
   const prototypes = placeWithoutOverlaps(snapshot?.prototypes ?? []);
   const selected = prototypes[0];
-  return {
+  return withComputedSyncStatus({
     stage: snapshot === undefined ? "entry" : "workspace",
     intent: snapshot?.intent ?? "",
     preset: undefined,
@@ -200,26 +213,71 @@ export function createInitialWorkspaceState(snapshot?: WorkspaceSnapshot): Works
     viewport: DEFAULT_VIEWPORT,
     previewPrototypeId: undefined,
     syncStatus: "saved",
+    pendingSavePrototypeIds: [],
+    editSequenceByPrototype: {},
+    saveInFlight: undefined,
+    saveErrorPrototypeIds: [],
+    hasLocalOnlyChanges: false,
     busyGenerationIds: [],
     past: [],
     future: [],
     history: [],
-  };
+  });
 }
 
 function clonePrototypes(prototypes: Prototype[]): Prototype[] {
   return structuredClone(prototypes);
 }
 
-function record(state: WorkspaceState, prototypes: Prototype[], label: string): WorkspaceState {
-  return {
+function computedSyncStatus(state: WorkspaceState): WorkspaceState["syncStatus"] {
+  if (state.saveErrorPrototypeIds.length > 0) return "error";
+  if (state.saveInFlight !== undefined || state.busyGenerationIds.length > 0) return "saving";
+  if (
+    state.pendingSavePrototypeIds.length > 0
+    || state.hasLocalOnlyChanges
+    || state.prototypes.some((prototype) => prototype.artifactRevisionId === undefined && prototype.status !== "generating")
+  ) return "local";
+  return "saved";
+}
+
+function withComputedSyncStatus(state: WorkspaceState): WorkspaceState {
+  return { ...state, syncStatus: computedSyncStatus(state) };
+}
+
+function queueDraftSaves(state: WorkspaceState, prototypeIds: string[]): WorkspaceState {
+  const durableIds = prototypeIds.filter((prototypeId) =>
+    state.prototypes.some((prototype) => prototype.id === prototypeId && prototype.artifactRevisionId !== undefined));
+  if (durableIds.length === 0) return withComputedSyncStatus(state);
+  const editSequenceByPrototype = { ...state.editSequenceByPrototype };
+  for (const prototypeId of durableIds) {
+    editSequenceByPrototype[prototypeId] = (editSequenceByPrototype[prototypeId] ?? 0) + 1;
+  }
+  return withComputedSyncStatus({
+    ...state,
+    pendingSavePrototypeIds: [...new Set([...state.pendingSavePrototypeIds, ...durableIds])],
+    editSequenceByPrototype,
+    saveErrorPrototypeIds: state.saveErrorPrototypeIds.filter((prototypeId) => !durableIds.includes(prototypeId)),
+  });
+}
+
+function record(
+  state: WorkspaceState,
+  prototypes: Prototype[],
+  label: string,
+  prototypeIdsToSave: string[] = [],
+  localOnlyChange = false,
+): WorkspaceState {
+  const presentIds = new Set(prototypes.map((prototype) => prototype.id));
+  const next = {
     ...state,
     prototypes,
-    syncStatus: "local",
+    pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((prototypeId) => presentIds.has(prototypeId)),
+    hasLocalOnlyChanges: state.hasLocalOnlyChanges || localOnlyChange,
     past: [...state.past.slice(-39), { prototypes: clonePrototypes(state.prototypes), label }],
     future: [],
     history: [{ id: `${Date.now()}:${state.history.length}`, label, createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
   };
+  return queueDraftSaves(next, prototypeIdsToSave);
 }
 
 function updatePrototype(state: WorkspaceState, prototypeId: string, mutate: (prototype: Prototype) => void, label: string): WorkspaceState {
@@ -227,7 +285,7 @@ function updatePrototype(state: WorkspaceState, prototypeId: string, mutate: (pr
   const prototype = prototypes.find((item) => item.id === prototypeId);
   if (prototype === undefined) return state;
   mutate(prototype);
-  return record(state, prototypes, label);
+  return record(state, prototypes, label, [prototypeId]);
 }
 
 function selectedPrototype(state: WorkspaceState): Prototype | undefined {
@@ -292,14 +350,19 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "sessionLoaded": {
       const prototypes = placeWithoutOverlaps(action.snapshot.prototypes);
       const selected = prototypes.reduce<Prototype | undefined>((best, prototype) => best === undefined || countSelectableObjects([prototype]) > countSelectableObjects([best]) ? prototype : best, undefined);
-      return {
+      return withComputedSyncStatus({
         ...state,
         projectId: action.snapshot.projectId,
         projectName: action.snapshot.projectName,
         prototypes,
         conversations: action.snapshot.conversations,
         selection: selected === undefined ? { nodeIds: [] } : { prototypeId: selected.id, nodeIds: [] },
-      };
+        pendingSavePrototypeIds: [],
+        editSequenceByPrototype: {},
+        saveInFlight: undefined,
+        saveErrorPrototypeIds: [],
+        hasLocalOnlyChanges: false,
+      });
     }
     case "openSession": return { ...state, stage: "workspace", focusedPrototypeId: state.selection.prototypeId };
     case "returnHome": return {
@@ -317,6 +380,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         projectName: state.intent.trim().slice(0, 42) || "Untitled project",
         prototypes: [placeholder],
         selection: { prototypeId: placeholder.id, nodeIds: [] },
+        pendingSavePrototypeIds: [],
+        editSequenceByPrototype: {},
+        saveInFlight: undefined,
+        saveErrorPrototypeIds: [],
+        hasLocalOnlyChanges: false,
         busyGenerationIds: [placeholder.id],
         syncStatus: "saving",
       };
@@ -327,7 +395,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...action.snapshot.prototypes,
       ]);
       const resolved = prototypes[0];
-      return {
+      return withComputedSyncStatus({
         ...state,
         stage: "workspace",
         intent: action.snapshot.intent,
@@ -338,9 +406,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         selection: resolved === undefined ? { nodeIds: [] } : { prototypeId: resolved.id, nodeIds: [] },
         focusedPrototypeId: resolved?.id,
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
-        syncStatus: "saved",
+        pendingSavePrototypeIds: [],
+        editSequenceByPrototype: {},
+        saveInFlight: undefined,
+        saveErrorPrototypeIds: [],
+        hasLocalOnlyChanges: false,
         history: [{ id: `${Date.now()}:create`, label: "Created first structured draft", createdAt: new Date().toISOString() }],
-      };
+      });
     }
     case "workspaceFailed": return {
       ...state,
@@ -368,9 +440,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       focusedPrototypeId: action.prototypeId,
       selection: action.prototypeId === undefined ? state.selection : { prototypeId: action.prototypeId, nodeIds: [] },
     };
-    case "setActivePage": return updatePrototype(state, action.prototypeId, (prototype) => {
-      if (prototype.kind === "mobile" || prototype.kind === "web") prototype.activePageId = action.pageId;
-    }, "Changed active page");
+    case "setActivePage": return {
+      ...state,
+      prototypes: state.prototypes.map((prototype) =>
+        prototype.id === action.prototypeId && (prototype.kind === "mobile" || prototype.kind === "web")
+          ? { ...prototype, activePageId: action.pageId }
+          : prototype),
+    };
     case "selectNode": {
       const current = state.selection.prototypeId === action.prototypeId && action.additive ? state.selection.nodeIds : [];
       const selected = current.includes(action.nodeId)
@@ -422,13 +498,12 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     };
     case "generationResolved": {
       const prototypes = placeWithoutOverlaps(state.prototypes.map((prototype) => prototype.id === action.placeholderId ? action.prototype : prototype));
-      return { ...record({
+      return record({
         ...state,
         conversations: [...state.conversations, action.prompt, action.response],
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
         selection: { prototypeId: action.prototype.id, nodeIds: [] },
-        syncStatus: "saved",
-      }, prototypes, "Generated structured draft"), syncStatus: "saved" };
+      }, prototypes, "Generated structured draft");
     }
     case "generationFailed": return {
       ...state,
@@ -446,14 +521,79 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "keepSelected": {
       const prototypeId = state.selection.prototypeId;
       if (prototypeId === undefined) return state;
-      const updated = updatePrototype(state, prototypeId, (prototype) => { prototype.status = "kept"; if (action.artifactRevisionId !== undefined) prototype.artifactRevisionId = action.artifactRevisionId; if (action.version !== undefined) prototype.version = action.version; }, "Kept draft");
-      return { ...updated, syncStatus: "saved" };
+      const prototypes = clonePrototypes(state.prototypes);
+      const prototype = prototypes.find((item) => item.id === prototypeId);
+      if (prototype === undefined) return state;
+      prototype.status = "kept";
+      if (action.artifactRevisionId !== undefined) prototype.artifactRevisionId = action.artifactRevisionId;
+      if (action.version !== undefined) prototype.version = action.version;
+      return withComputedSyncStatus({
+        ...state,
+        prototypes,
+        pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => id !== prototypeId),
+        saveErrorPrototypeIds: state.saveErrorPrototypeIds.filter((id) => id !== prototypeId),
+        history: [{ id: `${Date.now()}:${state.history.length}`, label: "Kept draft", createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
+      });
     }
     case "revertSelected": {
       const prototype = selectedPrototype(state);
       if (prototype === undefined || prototype.status !== "draft") return state;
       const prototypes = state.prototypes.filter((item) => item.id !== prototype.id);
-      return { ...record({ ...state, selection: { nodeIds: [] } }, prototypes, "Reverted draft"), syncStatus: "saved" };
+      return withComputedSyncStatus({
+        ...state,
+        prototypes,
+        selection: { nodeIds: [] },
+        pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => id !== prototype.id),
+        saveErrorPrototypeIds: state.saveErrorPrototypeIds.filter((id) => id !== prototype.id),
+        history: [{ id: `${Date.now()}:${state.history.length}`, label: "Reverted draft", createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
+      });
+    }
+    case "saveDraftStarted": {
+      if (
+        state.saveInFlight !== undefined
+        || !state.pendingSavePrototypeIds.includes(action.prototypeId)
+        || state.editSequenceByPrototype[action.prototypeId] !== action.editSequence
+      ) return state;
+      return withComputedSyncStatus({
+        ...state,
+        saveInFlight: { prototypeId: action.prototypeId, editSequence: action.editSequence },
+      });
+    }
+    case "saveDraftResolved": {
+      if (
+        state.saveInFlight?.prototypeId !== action.prototypeId
+        || state.saveInFlight.editSequence !== action.editSequence
+      ) return state;
+      const prototypes = clonePrototypes(state.prototypes);
+      const current = prototypes.find((prototype) => prototype.id === action.prototypeId);
+      if (current !== undefined) {
+        current.artifactRevisionId = action.prototype.artifactRevisionId;
+        current.artifactCreatedAt = action.prototype.artifactCreatedAt;
+        current.artifactUpdatedAt = action.prototype.artifactUpdatedAt;
+        current.version = action.prototype.version;
+        current.status = action.prototype.status;
+      }
+      const hasNewerEdit = state.editSequenceByPrototype[action.prototypeId] !== action.editSequence;
+      return withComputedSyncStatus({
+        ...state,
+        prototypes,
+        pendingSavePrototypeIds: hasNewerEdit
+          ? state.pendingSavePrototypeIds
+          : state.pendingSavePrototypeIds.filter((prototypeId) => prototypeId !== action.prototypeId),
+        saveInFlight: undefined,
+        saveErrorPrototypeIds: state.saveErrorPrototypeIds.filter((prototypeId) => prototypeId !== action.prototypeId),
+      });
+    }
+    case "saveDraftFailed": {
+      if (
+        state.saveInFlight?.prototypeId !== action.prototypeId
+        || state.saveInFlight.editSequence !== action.editSequence
+      ) return state;
+      return withComputedSyncStatus({
+        ...state,
+        saveInFlight: undefined,
+        saveErrorPrototypeIds: [...new Set([...state.saveErrorPrototypeIds, action.prototypeId])],
+      });
     }
     case "updateSelectedNode": return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
       nodes.forEach((node) => { if (selectedIds.has(node.id)) Object.assign(node, action.fields); });
@@ -510,7 +650,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         duplicate.x += prototypeSize(prototype).width + 96;
         duplicate.status = "draft";
         duplicate.variantOf = prototype.id;
-        return record({ ...state, selection: { prototypeId: duplicate.id, nodeIds: [] } }, [...state.prototypes, duplicate], "Duplicated prototype");
+        delete duplicate.artifactRevisionId;
+        delete duplicate.artifactCreatedAt;
+        delete duplicate.artifactUpdatedAt;
+        delete duplicate.generationId;
+        return record({ ...state, selection: { prototypeId: duplicate.id, nodeIds: [] } }, [...state.prototypes, duplicate], "Duplicated prototype", [], true);
       }
       return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
         const cloneIds = subtreeIds(nodes, selectedIds);
@@ -537,7 +681,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       if (state.selection.nodeIds.length === 0) {
         const prototypeId = state.selection.prototypeId;
         if (prototypeId === undefined) return state;
-        return record({ ...state, selection: { nodeIds: [] }, focusedPrototypeId: undefined }, state.prototypes.filter((item) => item.id !== prototypeId), "Deleted prototype");
+        return record({ ...state, selection: { nodeIds: [] }, focusedPrototypeId: undefined }, state.prototypes.filter((item) => item.id !== prototypeId), "Deleted prototype", [], true);
       }
       const selectedIds = new Set(state.selection.nodeIds);
       const prototypeId = state.selection.prototypeId;
@@ -619,26 +763,26 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "undo": {
       const previous = state.past.at(-1);
       if (previous === undefined) return state;
-      return {
+      const next = {
         ...state,
         prototypes: clonePrototypes(previous.prototypes),
         past: state.past.slice(0, -1),
         future: [{ prototypes: clonePrototypes(state.prototypes), label: previous.label }, ...state.future],
-        syncStatus: "local",
       };
+      return queueDraftSaves(next, state.selection.prototypeId === undefined ? [] : [state.selection.prototypeId]);
     }
     case "redo": {
       const next = state.future[0];
       if (next === undefined) return state;
-      return {
+      const updated = {
         ...state,
         prototypes: clonePrototypes(next.prototypes),
         past: [...state.past, { prototypes: clonePrototypes(state.prototypes), label: next.label }],
         future: state.future.slice(1),
-        syncStatus: "local",
       };
+      return queueDraftSaves(updated, state.selection.prototypeId === undefined ? [] : [state.selection.prototypeId]);
     }
-    case "setProjectName": return { ...state, projectName: action.value, syncStatus: "local" };
+    case "setProjectName": return withComputedSyncStatus({ ...state, projectName: action.value, hasLocalOnlyChanges: true });
     case "setSyncStatus": return { ...state, syncStatus: action.status };
   }
 }

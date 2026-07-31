@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
-import type { BoardDocument } from "@societas/board-schema";
-import type { BoardSnapshotRecord } from "@societas/persistence-ports";
+import { BoardService } from "@societas/board-service";
+import type { BoardCommand, BoardDocument } from "@societas/board-schema";
+import { InMemoryPersistenceAdapter, type BoardSnapshotRecord } from "@societas/persistence-ports";
+import type {
+  PrototypeArtifactDocument,
+  PrototypeArtifactRecord,
+  PrototypeArtifactRevisionRecord,
+} from "@societas/prototype-artifacts";
 
-import { createWorkspaceReadHandler, type WorkspaceReadPort } from "../src/index.js";
+import {
+  createWorkspaceReadHandler,
+  type WorkspaceProductPort,
+  type WorkspaceReadPort,
+} from "../src/index.js";
+
+const SAVED_AT = "2026-07-31T08:30:00.000Z";
 
 const board: BoardDocument = {
   id: "board-demo",
@@ -69,6 +82,113 @@ function port(value: BoardSnapshotRecord | undefined): WorkspaceReadPort & { cal
       return value;
     },
   };
+}
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
+}
+
+function hash(value: unknown): string {
+  return createHash("sha256").update(canonical(value)).digest("hex");
+}
+
+function uiDocument(): PrototypeArtifactDocument {
+  return {
+    schemaVersion: 1,
+    kind: "ui",
+    prototypeId: "artifact-1",
+    name: "Durable workspace",
+    preset: "mobile",
+    defaultViewport: { width: 390, height: 844 },
+    pageOrder: ["page-1"],
+    pages: {
+      "page-1": {
+        id: "page-1",
+        name: "Home",
+        width: 390,
+        height: 844,
+        rootNodeIds: ["root"],
+        nodes: {
+          root: {
+            id: "root",
+            type: "container",
+            x: 0,
+            y: 0,
+            width: 390,
+            height: 844,
+            layout: "free",
+            childIds: [],
+          },
+        },
+      },
+    },
+    createdAt: board.createdAt,
+    updatedAt: board.updatedAt,
+  };
+}
+
+async function durablePort(options: { conflict?: boolean; currentRevisionId?: string } = {}) {
+  const persistence = new InMemoryPersistenceAdapter();
+  await persistence.saveBoardSnapshot(structuredClone(snapshot));
+  const boardService = new BoardService(persistence);
+  const document = uiDocument();
+  let artifact: PrototypeArtifactRecord = {
+    artifactId: "artifact-1",
+    projectId: "project-demo",
+    kind: "ui",
+    currentRevisionId: options.currentRevisionId ?? "artifact-revision-2",
+    createdBy: "human-demo",
+    createdAt: board.createdAt,
+  };
+  const revision: PrototypeArtifactRevisionRecord = {
+    revisionId: "artifact-revision-2",
+    artifactId: artifact.artifactId,
+    projectId: artifact.projectId,
+    revisionNumber: 2,
+    status: "draft",
+    document,
+    contentHash: hash(document),
+    createdBy: "human-demo",
+    createdAt: board.updatedAt,
+  };
+  const revisions = new Map([[revision.revisionId, revision]]);
+  const savedRevisions: PrototypeArtifactRevisionRecord[] = [];
+  const commands: BoardCommand[] = [];
+  const product: WorkspaceProductPort = {
+    getLatestBoardSnapshot: (boardId) => persistence.getLatestBoardSnapshot(boardId),
+    async getArtifact(artifactId) { return artifactId === artifact.artifactId ? structuredClone(artifact) : undefined; },
+    async getRevision(revisionId) { return structuredClone(revisions.get(revisionId)); },
+    async listArtifactRevisions(artifactId) {
+      return artifactId === artifact.artifactId ? [...revisions.values()].map((value) => structuredClone(value)) : [];
+    },
+    async saveArtifactRevision(nextArtifact, nextRevision) {
+      artifact = structuredClone(nextArtifact);
+      revisions.set(nextRevision.revisionId, structuredClone(nextRevision));
+      savedRevisions.push(structuredClone(nextRevision));
+    },
+    async markRevisionKept(artifactId, revisionId) {
+      const value = revisions.get(revisionId);
+      if (value === undefined || value.artifactId !== artifactId) throw new Error("missing revision");
+      const kept = { ...value, status: "kept" as const };
+      revisions.set(revisionId, kept);
+      return structuredClone(kept);
+    },
+    async discardDraft(_artifactId, _revisionId, deletedAt) {
+      artifact = { ...artifact, deletedAt };
+      return structuredClone(artifact);
+    },
+    async applyCommand(command, context) {
+      commands.push(structuredClone(command));
+      if (options.conflict === true) {
+        return { status: "conflict", rejection: { code: "precondition_failed", message: "board changed" } };
+      }
+      return boardService.applyCommand(command, context);
+    },
+  };
+  return { product, document, savedRevisions, commands, persistence };
 }
 
 test("workspace handler rejects malformed and unavailable routes", async () => {
@@ -154,4 +274,123 @@ test("workspace handler rejects missing or cross-project snapshots", async () =>
     boardId: "board-demo",
   });
   assert.equal((await crossProjectHandler({ method: "GET", path: "/api/projects/project-demo/workspace" })).statusCode, 404);
+});
+
+test("saving an unchanged document persists placement without creating an artifact revision", async () => {
+  const setup = await durablePort();
+  const handler = createWorkspaceReadHandler(setup.product, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+  }, { now: () => SAVED_AT });
+
+  const response = await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/drafts/artifact-revision-2/save",
+    body: {
+      document: { ...setup.document, createdAt: "ignored", updatedAt: "ignored" },
+      placement: { x: 310, y: 220, width: 480, height: 900, locked: true },
+    },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(setup.savedRevisions.length, 0);
+  assert.deepEqual(setup.commands[0]?.operations.map((operation) => operation.type), [
+    "transformElements",
+    "updateElementFields",
+  ]);
+  const latest = await setup.persistence.getLatestBoardSnapshot("board-demo");
+  assert.deepEqual(latest?.document.elements["prototype-1"]?.transform, {
+    x: 310,
+    y: 220,
+    scaleX: 1,
+    scaleY: 1,
+    rotation: 0,
+  });
+  assert.deepEqual(latest?.document.elements["prototype-1"], {
+    ...latest?.document.elements["prototype-1"],
+    width: 480,
+    height: 900,
+    locked: true,
+  });
+  assert.equal((response.body as { draft: { revisionId: string } }).draft.revisionId, "artifact-revision-2");
+});
+
+test("saving edited content creates a child revision and pins the board to it", async () => {
+  const setup = await durablePort();
+  const handler = createWorkspaceReadHandler(setup.product, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+  }, { now: () => SAVED_AT });
+
+  const response = await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/drafts/artifact-revision-2/save",
+    body: { document: { ...setup.document, name: "Edited durable workspace" } },
+  });
+
+  assert.equal(response.statusCode, 200);
+  const saved = setup.savedRevisions[0];
+  assert.equal(saved?.revisionNumber, 3);
+  assert.equal(saved?.parentRevisionId, "artifact-revision-2");
+  assert.equal(saved?.document.updatedAt, SAVED_AT);
+  assert.deepEqual(setup.commands[0]?.operations.map((operation) => operation.type), ["replaceArtifactRevision"]);
+  const latest = await setup.persistence.getLatestBoardSnapshot("board-demo");
+  assert.equal(latest?.document.elements["prototype-1"]?.type === "ui"
+    ? latest.document.elements["prototype-1"].artifactRevisionId
+    : undefined, saved?.revisionId);
+  assert.equal((response.body as { draft: { revisionId: string } }).draft.revisionId, saved?.revisionId);
+});
+
+test("replaying an acknowledged content save returns the current revision without another write", async () => {
+  const setup = await durablePort();
+  const handler = createWorkspaceReadHandler(setup.product, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+  }, { now: () => SAVED_AT });
+  const request = {
+    method: "POST",
+    path: "/api/projects/project-demo/drafts/artifact-revision-2/save",
+    body: { document: { ...setup.document, name: "Idempotent durable edit" } },
+  };
+
+  const saved = await handler(request);
+  const replayed = await handler(request);
+
+  assert.equal(saved.statusCode, 200);
+  assert.equal(replayed.statusCode, 200);
+  assert.equal(setup.savedRevisions.length, 1);
+  assert.equal(setup.commands.length, 1);
+  assert.equal(
+    (replayed.body as { draft: { revisionId: string } }).draft.revisionId,
+    (saved.body as { draft: { revisionId: string } }).draft.revisionId,
+  );
+});
+
+test("saving rejects invalid placement dimensions, stale revisions, and board conflicts", async () => {
+  const invalid = await durablePort();
+  const invalidHandler = createWorkspaceReadHandler(invalid.product, { projectId: "project-demo", boardId: "board-demo" });
+  assert.equal((await invalidHandler({
+    method: "POST",
+    path: "/api/projects/project-demo/drafts/artifact-revision-2/save",
+    body: { placement: { x: 1, y: 2, width: "wide", locked: false } },
+  })).statusCode, 400);
+
+  const stale = await durablePort({ currentRevisionId: "artifact-revision-3" });
+  const staleHandler = createWorkspaceReadHandler(stale.product, { projectId: "project-demo", boardId: "board-demo" });
+  assert.equal((await staleHandler({
+    method: "POST",
+    path: "/api/projects/project-demo/drafts/artifact-revision-2/save",
+    body: { placement: { x: 1, y: 2, locked: false } },
+  })).statusCode, 409);
+  assert.equal(stale.commands.length, 0);
+
+  const conflicted = await durablePort({ conflict: true });
+  const conflictHandler = createWorkspaceReadHandler(conflicted.product, { projectId: "project-demo", boardId: "board-demo" });
+  const conflict = await conflictHandler({
+    method: "POST",
+    path: "/api/projects/project-demo/drafts/artifact-revision-2/save",
+    body: { placement: { x: 400, y: 250, locked: false } },
+  });
+  assert.equal(conflict.statusCode, 409);
+  assert.equal((conflict.body as { rejection: { code: string } }).rejection.code, "draft_save_conflict");
 });

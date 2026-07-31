@@ -13,6 +13,16 @@ function snapshot(): WorkspaceSnapshot {
   };
 }
 
+function durableSnapshot(): WorkspaceSnapshot {
+  const value = snapshot();
+  const prototype = value.prototypes[0];
+  if (prototype === undefined) throw new Error("Expected prototype fixture");
+  prototype.artifactRevisionId = "revision-1";
+  prototype.artifactCreatedAt = "2026-07-31T08:00:00.000Z";
+  prototype.artifactUpdatedAt = "2026-07-31T08:00:00.000Z";
+  return value;
+}
+
 describe("workspace reducer", () => {
   it("loads session history without auto-opening and supports home navigation", () => {
     const initial = createInitialWorkspaceState();
@@ -70,10 +80,77 @@ describe("workspace reducer", () => {
     const reverted = workspaceReducer(initial, { type: "revertSelected" });
 
     expect(kept.prototypes[0]?.status).toBe("kept");
-    expect(kept.syncStatus).toBe("saved");
+    expect(kept.syncStatus).toBe("local");
     expect(reverted.prototypes).toEqual([]);
     expect(reverted.syncStatus).toBe("saved");
     expect(reverted.selection).toEqual({ nodeIds: [] });
+  });
+
+  it("queues durable edits and transitions local to saving to saved", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const prototype = initial.prototypes[0];
+    if (prototype?.kind !== "mobile") throw new Error("Expected mobile fixture");
+    const page = prototype.pages[0];
+    const node = page?.nodes[0];
+    if (page === undefined || node === undefined) throw new Error("Expected page fixture");
+    const selected = workspaceReducer(initial, { type: "selectNode", prototypeId: prototype.id, pageId: page.id, nodeId: node.id, additive: false });
+    const edited = workspaceReducer(selected, { type: "updateSelectedNode", fields: { text: "Durable edit" } });
+    const sequence = edited.editSequenceByPrototype[prototype.id];
+    if (sequence === undefined) throw new Error("Expected edit sequence");
+    const saving = workspaceReducer(edited, { type: "saveDraftStarted", prototypeId: prototype.id, editSequence: sequence });
+    const savedPrototype = { ...saving.prototypes[0]!, artifactRevisionId: "revision-2", artifactUpdatedAt: "2026-07-31T08:01:00.000Z", version: 2 };
+    const saved = workspaceReducer(saving, { type: "saveDraftResolved", prototypeId: prototype.id, editSequence: sequence, prototype: savedPrototype });
+
+    expect(edited.syncStatus).toBe("local");
+    expect(edited.pendingSavePrototypeIds).toEqual([prototype.id]);
+    expect(saving.syncStatus).toBe("saving");
+    expect(saved.syncStatus).toBe("saved");
+    expect(saved.pendingSavePrototypeIds).toEqual([]);
+    expect(saved.prototypes[0]).toMatchObject({ artifactRevisionId: "revision-2", version: 2 });
+  });
+
+  it("keeps a newer edit pending when an older save resolves", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const prototype = initial.prototypes[0];
+    if (prototype === undefined) throw new Error("Expected prototype fixture");
+    const moved = workspaceReducer(initial, { type: "movePrototype", prototypeId: prototype.id, x: 100, y: 120 });
+    const firstSequence = moved.editSequenceByPrototype[prototype.id]!;
+    const saving = workspaceReducer(moved, { type: "saveDraftStarted", prototypeId: prototype.id, editSequence: firstSequence });
+    const movedAgain = workspaceReducer(saving, { type: "movePrototype", prototypeId: prototype.id, x: 200, y: 240 });
+    const savedPrototype = { ...moved.prototypes[0]!, artifactRevisionId: "revision-2", version: 2 };
+    const resolved = workspaceReducer(movedAgain, { type: "saveDraftResolved", prototypeId: prototype.id, editSequence: firstSequence, prototype: savedPrototype });
+
+    expect(resolved.prototypes[0]).toMatchObject({ x: 200, y: 240, artifactRevisionId: "revision-2", version: 2 });
+    expect(resolved.pendingSavePrototypeIds).toEqual([prototype.id]);
+    expect(resolved.editSequenceByPrototype[prototype.id]).toBe(firstSequence + 1);
+    expect(resolved.syncStatus).toBe("local");
+  });
+
+  it("surfaces failed durable saves and retries only after another edit", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const prototype = initial.prototypes[0];
+    if (prototype === undefined) throw new Error("Expected prototype fixture");
+    const moved = workspaceReducer(initial, { type: "movePrototype", prototypeId: prototype.id, x: 100, y: 120 });
+    const sequence = moved.editSequenceByPrototype[prototype.id]!;
+    const saving = workspaceReducer(moved, { type: "saveDraftStarted", prototypeId: prototype.id, editSequence: sequence });
+    const failed = workspaceReducer(saving, { type: "saveDraftFailed", prototypeId: prototype.id, editSequence: sequence });
+    const retried = workspaceReducer(failed, { type: "movePrototype", prototypeId: prototype.id, x: 140, y: 160 });
+
+    expect(failed.syncStatus).toBe("error");
+    expect(failed.pendingSavePrototypeIds).toEqual([prototype.id]);
+    expect(retried.syncStatus).toBe("local");
+    expect(retried.pendingSavePrototypeIds).toEqual([prototype.id]);
+    expect(retried.saveErrorPrototypeIds).toEqual([]);
+  });
+
+  it("keeps unsupported whole-prototype duplication explicitly local", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const duplicated = workspaceReducer(initial, { type: "duplicateSelection", idSuffix: "copy-1" });
+    const copy = duplicated.prototypes[1];
+
+    expect(copy?.artifactRevisionId).toBeUndefined();
+    expect(duplicated.hasLocalOnlyChanges).toBe(true);
+    expect(duplicated.syncStatus).toBe("local");
   });
 
   it("offsets recovered prototypes whose persisted placements overlap", () => {

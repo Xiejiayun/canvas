@@ -65,6 +65,7 @@ export interface UiNode {
   fill: string;
   color: string;
   text?: string;
+  controlType?: "button" | "input";
   fontSize?: number;
   parentId?: string;
   childIds?: string[];
@@ -156,6 +157,8 @@ export interface DiagramEdge {
 interface PrototypeBase {
   id: string;
   artifactRevisionId?: string;
+  artifactCreatedAt?: string;
+  artifactUpdatedAt?: string;
   generationId?: string;
   title: string;
   status: PrototypeStatus;

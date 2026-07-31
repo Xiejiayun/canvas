@@ -80,10 +80,10 @@ describe("HTTP product adapter", () => {
     expect(snapshot.prototypes[0]?.kind === "mobile" ? snapshot.prototypes[0].pages[0]?.nodes[0]?.kind : undefined).toBe("container");
   });
 
-  it("loads durable workspace placements and uses revision ids for Keep and discard", async () => {
-    const calls: string[] = [];
-    const adapter = createHttpProductAdapter({ fetch: async (input) => {
-      calls.push(input);
+  it("loads durable workspace placements and uses revision ids for Save, Keep, and discard", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      calls.push({ input, init });
       if (input.endsWith("/workspace")) return response({ prototypes: [{ transform: { x: 5, y: 6 }, width: 390, height: 844, revision }] });
       return response({ draft: { ...revision, status: "kept" } });
     } });
@@ -91,14 +91,23 @@ describe("HTTP product adapter", () => {
     const snapshot = await adapter.loadWorkspace();
     const prototype = snapshot.prototypes[0];
     if (prototype === undefined) throw new Error("Expected recovered prototype");
+    await adapter.saveDraft(prototype);
     await adapter.keep(prototype);
     await adapter.discard(prototype);
 
-    expect(calls).toEqual([
+    expect(calls.map((call) => call.input)).toEqual([
       "/api/projects/project-demo/workspace",
+      "/api/projects/project-demo/drafts/revision-1/save",
       "/api/projects/project-demo/drafts/revision-1/keep",
       "/api/projects/project-demo/drafts/revision-1/discard",
     ]);
+    expect(JSON.parse(String(calls[1]?.init?.body))).toMatchObject({
+      document: { prototypeId: "artifact-1" },
+      placement: { x: 5, y: 6, locked: false },
+    });
+    expect(JSON.parse(String(calls[2]?.init?.body))).toMatchObject({
+      placement: { x: 5, y: 6, locked: false },
+    });
   });
 
   it("uses the requested kind for canvas generation instead of inheriting the selected prototype", async () => {
@@ -157,6 +166,43 @@ describe("HTTP product adapter", () => {
     expect(page.nodes["card-title"]).toMatchObject({ parentId: "card", text: "Daily momentum", fontSize: 20 });
     expect(page.nodes.hero).toMatchObject({ parentId: "root", alt: "Wellness activity summary", assetId: "asset-hero" });
     expect(page.nodes.next).toMatchObject({ parentId: "root", navigateToPageId: "page-1" });
+  });
+
+  it("round-trips input controls without converting them to buttons", async () => {
+    const inputRevision = structuredClone(revision);
+    const inputNodes = inputRevision.document.pages["page-1"]!.nodes as Record<string, Record<string, unknown>>;
+    inputNodes["search"] = {
+      id: "search",
+      type: "input",
+      parentId: "root",
+      x: 24,
+      y: 680,
+      width: 342,
+      height: 48,
+      placeholder: "Search projects",
+    };
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      calls.push({ input, init });
+      if (input.endsWith("/workspace")) return response({ prototypes: [{ transform: { x: 5, y: 6 }, width: 390, height: 844, revision: inputRevision }] });
+      return response({ draft: inputRevision });
+    } });
+
+    const prototype = (await adapter.loadWorkspace()).prototypes[0];
+    if (prototype === undefined) throw new Error("Expected recovered prototype");
+    await adapter.saveDraft(prototype);
+    const sent = JSON.parse(String(calls[1]?.init?.body));
+
+    expect(sent.document.pages["page-1"].nodes.search).toEqual({
+      id: "search",
+      type: "input",
+      parentId: "root",
+      x: 24,
+      y: 680,
+      width: 342,
+      height: 48,
+      placeholder: "Search projects",
+    });
   });
 
   it("round-trips UML diagram type, database shape, and relationship kind through Keep", async () => {

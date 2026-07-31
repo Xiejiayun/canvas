@@ -27,6 +27,7 @@ export interface ProductAdapter {
   loadWorkspace(): Promise<WorkspaceSnapshot>;
   createWorkspace(request: EntryRequest): Promise<WorkspaceSnapshot>;
   generate(request: GenerationRequest): Promise<Prototype>;
+  saveDraft(prototype: Prototype): Promise<Prototype>;
   keep(prototype: Prototype): Promise<Prototype>;
   discard(prototype: Prototype): Promise<void>;
 }
@@ -167,6 +168,7 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
       }
       return finishFixtureGeneration(request, createBlankPrototype(request.placeholderId, request.prompt, request.anchor));
     },
+    async saveDraft(prototype) { return structuredClone(prototype); },
     async keep(prototype) { return { ...structuredClone(prototype), status: "kept" }; },
     async discard() {},
   };
@@ -252,6 +254,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
       return generateLlmDiagram(fetcher, intent, request.placeholderId, request.anchor, requestedType, request.onProgress);
     },
     keep: fixture.keep,
+    saveDraft: fixture.saveDraft,
     discard: fixture.discard,
   };
 }
@@ -265,9 +268,9 @@ interface HttpAdapterOptions {
 }
 
 type ArtifactDocument =
-  | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }> }
-  | { kind: "diagram"; prototypeId: string; name: string; diagramType: DiagramType; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>> }
-  | { kind: "blank"; prototypeId: string; name: string };
+  | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }>; createdAt?: string; updatedAt?: string }
+  | { kind: "diagram"; prototypeId: string; name: string; diagramType: DiagramType; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>>; createdAt?: string; updatedAt?: string }
+  | { kind: "blank"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string };
 
 interface RevisionPayload { revisionId: string; revisionNumber: number; status: "draft" | "kept"; document: ArtifactDocument }
 interface PlacementPayload { transform?: { x?: number; y?: number }; width?: number; height?: number; locked?: boolean; revision?: RevisionPayload }
@@ -323,12 +326,14 @@ function uiNodeFromArtifact(value: Record<string, unknown>): UiNode {
   const kind = type === "text" ? "text" : type === "image" ? "image" : type === "container" ? "container" : "component";
   const alt = type === "image" ? string(value["alt"]) : undefined;
   const text = type === "text" ? string(value["text"]) : type === "button" ? string(value["label"]) : type === "input" ? String(value["placeholder"] ?? "Input") : undefined;
+  const controlType = type === "button" || type === "input" ? type : undefined;
   const fill = typeof value["fill"] === "string" ? value["fill"] : type === "text" ? "transparent" : type === "button" ? "#6b5ce7" : type === "input" ? "#f8fafc" : type === "image" ? "#e9edf6" : "#ffffff";
   const color = typeof value["color"] === "string" ? value["color"] : type === "button" ? "#ffffff" : "#1f2933";
   return {
     id: string(value["id"]), kind, label: text ?? alt ?? type, x: number(value["x"]), y: number(value["y"]),
     width: number(value["width"], 120), height: number(value["height"], 48), fill, color, ...(text === undefined ? {} : { text }),
     ...(type === "text" ? { fontSize: number(value["fontSize"], 16) } : {}),
+    ...(controlType === undefined ? {} : { controlType }),
     ...(typeof value["parentId"] === "string" ? { parentId: value["parentId"] } : {}),
     ...(Array.isArray(value["childIds"]) ? { childIds: value["childIds"].map(string) } : {}),
     ...(layout === "free" || layout === "horizontal" || layout === "vertical" ? { layout } : {}),
@@ -344,7 +349,19 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
   const document = input.document;
   const x = placed.transform?.x ?? 0;
   const y = placed.transform?.y ?? 0;
-  const base = { id: document.prototypeId, artifactRevisionId: input.revisionId, ...(generationId === undefined ? {} : { generationId }), title: document.name, status: input.status, x, y, version: input.revisionNumber, locked: placed.locked === true } as const;
+  const base = {
+    id: document.prototypeId,
+    artifactRevisionId: input.revisionId,
+    ...(document.createdAt === undefined ? {} : { artifactCreatedAt: document.createdAt }),
+    ...(document.updatedAt === undefined ? {} : { artifactUpdatedAt: document.updatedAt }),
+    ...(generationId === undefined ? {} : { generationId }),
+    title: document.name,
+    status: input.status,
+    x,
+    y,
+    version: input.revisionNumber,
+    locked: placed.locked === true,
+  } as const;
   if (document.kind === "ui") {
     const pages = document.pageOrder.map((pageId) => {
       const page = document.pages[pageId];
@@ -371,8 +388,9 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
   return { ...base, kind: "blank", width: placed.width || 720, height: placed.height || 480, nodes: [] };
 }
 
-function artifactDocument(prototype: Prototype): ArtifactDocument & { schemaVersion: 1; createdAt: string; updatedAt: string } {
-  const timestamp = new Date().toISOString();
+function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocument & { schemaVersion: 1; createdAt: string; updatedAt: string } {
+  const createdAt = prototype.artifactCreatedAt ?? timestamp;
+  const updatedAt = prototype.artifactUpdatedAt ?? createdAt;
   if (prototype.kind === "mobile" || prototype.kind === "web") {
     const pages = Object.fromEntries(prototype.pages.map((page) => {
       const rootIds = page.rootNodeIds?.filter((rootId) => page.nodes.some((node) => node.id === rootId)) ?? page.nodes.filter((node) => node.parentId === undefined).map((node) => node.id);
@@ -383,18 +401,28 @@ function artifactDocument(prototype: Prototype): ArtifactDocument & { schemaVers
         if (node.kind === "container") return [node.id, { ...base, type: "container", layout: node.layout ?? "free", childIds: node.childIds ?? page.nodes.filter((item) => item.parentId === node.id).map((item) => item.id), fill: node.fill, ...(node.gap === undefined ? {} : { gap: node.gap }), ...(node.padding === undefined ? {} : { padding: node.padding }) }];
         if (node.kind === "text") return [node.id, { ...base, type: "text", text: node.text ?? node.label, fontSize: node.fontSize ?? 17, color: node.color }];
         if (node.kind === "image") return [node.id, { ...base, type: "image", alt: node.alt ?? node.label, ...(node.assetId === undefined ? {} : { assetId: node.assetId }) }];
+        if (node.controlType === "input") return [node.id, { ...base, type: "input", placeholder: node.text ?? node.label }];
         return [node.id, { ...base, type: "button", label: node.text ?? node.label, ...(node.targetPageId === undefined ? {} : { navigateToPageId: node.targetPageId }) }];
       }));
       return [page.id, { id: page.id, name: page.name, width: page.width, height: page.height, rootNodeIds: rootIds.length > 0 ? rootIds : root === undefined ? [] : [root.id], nodes }];
     }));
-    return { schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, defaultViewport: { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt: timestamp, updatedAt: timestamp };
+    return { schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, defaultViewport: { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt, updatedAt };
   }
   if (prototype.kind === "diagram") {
     const nodes = Object.fromEntries(prototype.nodes.map((node) => [node.id, { id: node.id, type: node.semanticType, label: node.label, x: node.x, y: node.y, width: node.width, height: node.height }]));
     const edges = Object.fromEntries(prototype.edges.map((edge) => [edge.id, { id: edge.id, sourceNodeId: edge.sourceId, targetNodeId: edge.targetId, kind: edge.kind, ...(edge.label === undefined ? {} : { label: edge.label }) }]));
-    return { schemaVersion: 1, kind: "diagram", prototypeId: prototype.id, name: prototype.title, diagramType: prototype.diagramType, nodeOrder: prototype.nodes.map((node) => node.id), nodes, edgeOrder: prototype.edges.map((edge) => edge.id), edges, createdAt: timestamp, updatedAt: timestamp };
+    return { schemaVersion: 1, kind: "diagram", prototypeId: prototype.id, name: prototype.title, diagramType: prototype.diagramType, nodeOrder: prototype.nodes.map((node) => node.id), nodes, edgeOrder: prototype.edges.map((edge) => edge.id), edges, createdAt, updatedAt };
   }
-  return { schemaVersion: 1, kind: "blank", prototypeId: prototype.id, name: prototype.title, createdAt: timestamp, updatedAt: timestamp };
+  return { schemaVersion: 1, kind: "blank", prototypeId: prototype.id, name: prototype.title, createdAt, updatedAt };
+}
+
+function draftPlacement(prototype: Prototype) {
+  return {
+    x: prototype.x,
+    y: prototype.y,
+    ...(prototype.kind === "diagram" || prototype.kind === "blank" ? { width: prototype.width, height: prototype.height } : {}),
+    locked: prototype.locked,
+  };
 }
 
 function generationKind(intent: string, preset?: EntryRequest["preset"], output?: EntryRequest["customOutput"], diagramType?: EntryRequest["diagramType"]): "mobile" | "web" | "diagram" | DiagramType {
@@ -450,11 +478,19 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       const scope = generation.scope === "canvas" || generation.scope === "generate-here" ? "project" : generation.scope;
       return create(generation.prompt, kind, scope, generation.anchor, generation.placeholderId, generation.onProgress);
     },
+    async saveDraft(prototype) {
+      if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
+      const placement = draftPlacement(prototype);
+      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/save`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement }) });
+      const saved = revision(body["draft"]);
+      return prototypeFromRevision(saved, { transform: placement, ...placement }, prototype.generationId);
+    },
     async keep(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
-      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/keep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype) }) });
+      const placement = draftPlacement(prototype);
+      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/keep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement }) });
       const kept = revision(body["draft"]);
-      return prototypeFromRevision(kept, { transform: { x: prototype.x, y: prototype.y }, width: "width" in prototype ? prototype.width : undefined, height: "height" in prototype ? prototype.height : undefined, locked: prototype.locked }, prototype.generationId);
+      return prototypeFromRevision(kept, { transform: placement, ...placement }, prototype.generationId);
     },
     async discard(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
