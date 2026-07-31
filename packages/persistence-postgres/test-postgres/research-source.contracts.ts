@@ -357,4 +357,25 @@ export function registerResearchSourceContracts(harness: PostgresContractHarness
       finally { await secondPool.end(); }
     });
   });
+
+  test("[RS11] File reads preserve exact content above the former 1 MB read ceiling", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresResearchSourceStore(database.client);
+      const input = fileInput(
+        "project-1",
+        "large-source",
+        "large-revision",
+        "large-file",
+        "large.txt",
+        "evidence ".repeat(137_500),
+      );
+      const created = await store.ingestFile(input);
+      assert.ok(input.bytes.byteLength > 1_000_000);
+      assert.deepEqual((await store.readContent("project-1", created.source.id, "human-1"))?.bytes, input.bytes);
+      assert.deepEqual(
+        (await store.readRevisionContent("project-1", created.source.id, created.revision.id, "human-1"))?.bytes,
+        input.bytes,
+      );
+    });
+  });
 }

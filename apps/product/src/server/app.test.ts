@@ -196,6 +196,19 @@ const routeCases = [
     url: "/api/projects/project-1/research-folders/folder-1",
   },
   {
+    name: "research folder synthesis collection",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/research-folders/folder-1/syntheses",
+    body: { expectedFolderRevisionId: "folder-revision-1", title: "Synthesis", instructions: "Summarize", idempotencyKey: "synthesis-1" },
+  },
+  {
+    name: "research folder synthesis read",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/research-folders/folder-1/syntheses/synthesis-1",
+  },
+  {
     name: "save draft",
     handler: "workspace",
     method: "POST",

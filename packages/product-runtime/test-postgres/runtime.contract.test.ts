@@ -1754,7 +1754,24 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(folderCreated.statusCode, 201);
     assert.deepEqual(await workspaceHandler(folderRequest), folderCreated);
     const folderId = (objectBody(folderCreated)["folder"] as { id: string }).id;
+    const folderRevisionId = (objectBody(folderCreated)["revision"] as { id: string; members: unknown[] }).id;
     assert.equal((objectBody(folderCreated)["revision"] as { members: unknown[] }).members.length, 2);
+    const synthesisRequest = {
+      method: "POST",
+      path: `/api/projects/project-demo/research-folders/${encodeURIComponent(folderId)}/syntheses`,
+      body: {
+        expectedFolderRevisionId: folderRevisionId,
+        title: "Runtime evidence synthesis",
+        instructions: "Retain restart evidence",
+        idempotencyKey: "runtime-folder-synthesis",
+      },
+    };
+    const synthesisCreated = await workspaceHandler(synthesisRequest);
+    assert.equal(synthesisCreated.statusCode, 201);
+    assert.deepEqual(await workspaceHandler(synthesisRequest), synthesisCreated);
+    assert.equal((objectBody(synthesisCreated)["analyses"] as unknown[]).length, 2);
+    assert.match(String(objectBody(synthesisCreated)["text"]), /alpha durable/u);
+    const synthesisId = (objectBody(synthesisCreated)["source"] as { id: string }).id;
 
     shutdownStarted = Date.now();
     await runtime.stop();
@@ -1817,6 +1834,17 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       path: `/api/projects/project-demo/research-folders/${encodeURIComponent(folderId)}`,
     }));
     assert.equal((recoveredFolder["revision"] as { members: unknown[] }).members.length, 2);
+    const recoveredSynthesis = objectBody(await workspaceHandler({
+      method: "GET",
+      path: `/api/projects/project-demo/research-folders/${encodeURIComponent(folderId)}/syntheses/${encodeURIComponent(synthesisId)}`,
+    }));
+    assert.equal((recoveredSynthesis["analyses"] as unknown[]).length, 2);
+    assert.match(String(recoveredSynthesis["text"]), /beta restart/u);
+    const synthesisSearch = objectBody(await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/research-sources?query=alpha%20durable",
+    }));
+    assert.ok((synthesisSearch["sources"] as Array<{ source: { id: string } }>).some((result) => result.source.id === synthesisId));
 
     shutdownStarted = Date.now();
     await runtime.stop();

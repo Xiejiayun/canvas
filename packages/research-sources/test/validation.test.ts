@@ -84,3 +84,26 @@ test("ResearchSource closes canonical YouTube transcript provenance", () => {
   const youtubeRevision = { ...revision, kind: "youtube_transcript" as const, title: "Launch", videoId: "abcdefghijk", videoUrl: "https://www.youtube.com/watch?v=abcdefghijk", transcriptLanguage: "en", transcriptKind: "manual" as const, retrievedAt: revision.createdAt, mediaType: "text/plain;charset=utf-8" as const };
   assert.deepEqual(validateResearchSourcePair(youtubeSource, youtubeRevision), { source: youtubeSource, revision: youtubeRevision });
 });
+
+test("ResearchSource closes pinned Folder Synthesis provenance", () => {
+  const synthesisSource = { ...source, kind: "folder_synthesis" as const, title: "Evidence synthesis" };
+  const synthesisRevision = {
+    ...revision,
+    kind: "folder_synthesis" as const,
+    title: "Evidence synthesis",
+    folderId: "folder-1",
+    folderRevisionId: "folder-revision-1",
+    instructions: "Synthesize the evidence and retain contradictions.",
+    providerId: "deterministic-folder-synthesis-v1",
+    modelId: "deterministic-fake-v1",
+    mediaType: "text/markdown;charset=utf-8" as const,
+  };
+  assert.deepEqual(validateResearchSourcePair(synthesisSource, synthesisRevision), {
+    source: synthesisSource,
+    revision: synthesisRevision,
+  });
+  assert.throws(
+    () => validateResearchSourcePair(synthesisSource, { ...synthesisRevision, folderRevisionId: "" }),
+    ResearchSourceContractError,
+  );
+});

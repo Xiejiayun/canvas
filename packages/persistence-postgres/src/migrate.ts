@@ -1241,6 +1241,50 @@ const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX research_folder_updated_idx ON research_folder (project_id, updated_at DESC, folder_id)`,
     ],
   },
+  {
+    version: 21,
+    name: "research_folder_syntheses",
+    statements: [
+      `ALTER TABLE research_source DROP CONSTRAINT research_source_kind_check,
+         ADD CONSTRAINT research_source_kind_check CHECK (kind IN ('note', 'file', 'web_page', 'youtube_transcript', 'folder_synthesis'))`,
+      `ALTER TABLE research_source_revision
+         ADD COLUMN folder_id TEXT, ADD COLUMN folder_revision_id TEXT, ADD COLUMN synthesis_instructions TEXT,
+         ADD COLUMN synthesis_provider_id TEXT, ADD COLUMN synthesis_model_id TEXT,
+         DROP CONSTRAINT research_source_revision_kind_check, DROP CONSTRAINT research_source_revision_content_check,
+         ADD CONSTRAINT research_source_revision_kind_check CHECK (kind IN ('note', 'file', 'web_page', 'youtube_transcript', 'folder_synthesis')),
+         ADD CONSTRAINT research_source_revision_content_check CHECK (
+           (kind = 'note' AND file_name IS NULL AND requested_url IS NULL AND resolved_url IS NULL AND retrieved_at IS NULL AND video_id IS NULL AND video_url IS NULL AND transcript_language IS NULL AND transcript_kind IS NULL AND folder_id IS NULL AND folder_revision_id IS NULL AND synthesis_instructions IS NULL AND synthesis_provider_id IS NULL AND synthesis_model_id IS NULL AND media_type = 'text/plain;charset=utf-8') OR
+           (kind = 'file' AND file_name IS NOT NULL AND requested_url IS NULL AND resolved_url IS NULL AND retrieved_at IS NULL AND video_id IS NULL AND video_url IS NULL AND transcript_language IS NULL AND transcript_kind IS NULL AND folder_id IS NULL AND folder_revision_id IS NULL AND synthesis_instructions IS NULL AND synthesis_provider_id IS NULL AND synthesis_model_id IS NULL AND media_type IN ('text/plain', 'text/markdown', 'text/csv', 'application/json')) OR
+           (kind = 'web_page' AND file_name IS NULL AND requested_url IS NOT NULL AND resolved_url IS NOT NULL AND retrieved_at IS NOT NULL AND video_id IS NULL AND video_url IS NULL AND transcript_language IS NULL AND transcript_kind IS NULL AND folder_id IS NULL AND folder_revision_id IS NULL AND synthesis_instructions IS NULL AND synthesis_provider_id IS NULL AND synthesis_model_id IS NULL AND media_type = 'text/html;charset=utf-8') OR
+           (kind = 'youtube_transcript' AND file_name IS NULL AND requested_url IS NULL AND resolved_url IS NULL AND retrieved_at IS NOT NULL AND video_id IS NOT NULL AND video_url IS NOT NULL AND transcript_language IS NOT NULL AND transcript_kind IN ('manual', 'automatic') AND folder_id IS NULL AND folder_revision_id IS NULL AND synthesis_instructions IS NULL AND synthesis_provider_id IS NULL AND synthesis_model_id IS NULL AND media_type = 'text/plain;charset=utf-8') OR
+           (kind = 'folder_synthesis' AND file_name IS NULL AND requested_url IS NULL AND resolved_url IS NULL AND retrieved_at IS NULL AND video_id IS NULL AND video_url IS NULL AND transcript_language IS NULL AND transcript_kind IS NULL AND folder_id IS NOT NULL AND folder_revision_id IS NOT NULL AND synthesis_instructions IS NOT NULL AND synthesis_instructions <> '' AND synthesis_provider_id IS NOT NULL AND synthesis_provider_id <> '' AND (synthesis_model_id IS NULL OR synthesis_model_id <> '') AND media_type = 'text/markdown;charset=utf-8')
+         ),
+         ADD CONSTRAINT research_source_revision_folder_synthesis_fkey
+           FOREIGN KEY (project_id, folder_id, folder_revision_id)
+           REFERENCES research_folder_revision (project_id, folder_id, revision_id),
+         ADD CONSTRAINT research_source_revision_synthesis_member_key
+           UNIQUE (project_id, revision_id, folder_revision_id)`,
+      `ALTER TABLE research_folder_member ADD CONSTRAINT research_folder_member_synthesis_key
+         UNIQUE (project_id, folder_revision_id, ordinal, source_id, source_revision_id, file_name, content_hash)`,
+      `CREATE TABLE research_folder_synthesis_member (
+         project_id TEXT NOT NULL, synthesis_revision_id TEXT NOT NULL, folder_revision_id TEXT NOT NULL,
+         ordinal INTEGER NOT NULL CHECK (ordinal >= 0), source_id TEXT NOT NULL, source_revision_id TEXT NOT NULL,
+         file_name TEXT NOT NULL, content_hash TEXT NOT NULL, input_characters BIGINT NOT NULL CHECK (input_characters >= 1),
+         processed_characters BIGINT NOT NULL CHECK (processed_characters >= 1 AND processed_characters <= input_characters),
+         truncated BOOLEAN NOT NULL, summary TEXT NOT NULL CHECK (summary <> ''),
+         PRIMARY KEY (project_id, synthesis_revision_id, ordinal),
+         UNIQUE (project_id, synthesis_revision_id, source_revision_id),
+         FOREIGN KEY (project_id, synthesis_revision_id, folder_revision_id)
+           REFERENCES research_source_revision (project_id, revision_id, folder_revision_id),
+         FOREIGN KEY (project_id, folder_revision_id, ordinal, source_id, source_revision_id, file_name, content_hash)
+           REFERENCES research_folder_member (project_id, folder_revision_id, ordinal, source_id, source_revision_id, file_name, content_hash),
+         CONSTRAINT research_folder_synthesis_member_truncation_check
+           CHECK (truncated = (processed_characters < input_characters)))`,
+      `CREATE INDEX research_folder_synthesis_idx
+         ON research_source_revision (project_id, folder_id, created_at DESC, revision_id)
+         WHERE kind = 'folder_synthesis'`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

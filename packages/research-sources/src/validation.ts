@@ -57,7 +57,13 @@ function hash(value: unknown, path: string): string {
 }
 
 function sourceKind(value: unknown, path: string): ResearchSourceKind {
-  if (value !== "note" && value !== "file" && value !== "web_page" && value !== "youtube_transcript") fail(path, "is unsupported");
+  if (
+    value !== "note"
+    && value !== "file"
+    && value !== "web_page"
+    && value !== "youtube_transcript"
+    && value !== "folder_synthesis"
+  ) fail(path, "is unsupported");
   return value;
 }
 
@@ -113,7 +119,7 @@ export function validateResearchSource(value: unknown): ResearchSource {
 
 export function validateResearchSourceRevision(value: unknown): ResearchSourceRevision {
   const input = record(value, "revision");
-  closed(input, ["id", "sourceId", "projectId", "revisionNumber", "parentRevisionId", "kind", "title", "fileName", "requestedUrl", "resolvedUrl", "videoId", "videoUrl", "transcriptLanguage", "transcriptKind", "retrievedAt", "contentHash", "mediaType", "sizeBytes", "searchExcerpt", "createdBy", "createdAt"], "revision");
+  closed(input, ["id", "sourceId", "projectId", "revisionNumber", "parentRevisionId", "kind", "title", "fileName", "requestedUrl", "resolvedUrl", "videoId", "videoUrl", "transcriptLanguage", "transcriptKind", "retrievedAt", "folderId", "folderRevisionId", "instructions", "providerId", "modelId", "contentHash", "mediaType", "sizeBytes", "searchExcerpt", "createdBy", "createdAt"], "revision");
   const kind = sourceKind(input["kind"], "revision.kind");
   const id = text(input["id"], "revision.id", 240);
   const revisionNumber = positiveInteger(input["revisionNumber"], "revision.revisionNumber");
@@ -135,6 +141,7 @@ export function validateResearchSourceRevision(value: unknown): ResearchSourceRe
   };
   const lineage = parentRevisionId === undefined ? result : { ...result, parentRevisionId };
   if (kind !== "youtube_transcript" && ["videoId", "videoUrl", "transcriptLanguage", "transcriptKind"].some((field) => input[field] !== undefined)) fail("revision.videoId", "is only allowed for a YouTube transcript");
+  if (kind !== "folder_synthesis" && ["folderId", "folderRevisionId", "instructions", "providerId", "modelId"].some((field) => input[field] !== undefined)) fail("revision.folderId", "is only allowed for a Folder Synthesis");
   if (kind === "note") {
     if (input["fileName"] !== undefined) fail("revision.fileName", "is not allowed for a Note");
     if (input["requestedUrl"] !== undefined || input["resolvedUrl"] !== undefined || input["retrievedAt"] !== undefined) fail("revision.requestedUrl", "is not allowed for a Note");
@@ -161,6 +168,25 @@ export function validateResearchSourceRevision(value: unknown): ResearchSourceRe
     if (input["transcriptKind"] !== "manual" && input["transcriptKind"] !== "automatic") fail("revision.transcriptKind", "is unsupported");
     if (input["mediaType"] !== "text/plain;charset=utf-8") fail("revision.mediaType", "is unsupported");
     return { ...lineage, kind, videoId, videoUrl, transcriptLanguage, transcriptKind: input["transcriptKind"], retrievedAt: timestamp(input["retrievedAt"], "revision.retrievedAt"), mediaType: "text/plain;charset=utf-8" };
+  }
+  if (kind === "folder_synthesis") {
+    if (
+      input["fileName"] !== undefined
+      || input["requestedUrl"] !== undefined
+      || input["resolvedUrl"] !== undefined
+      || input["retrievedAt"] !== undefined
+    ) fail("revision.folderId", "Folder Synthesis provenance is mixed with another source kind");
+    if (input["mediaType"] !== "text/markdown;charset=utf-8") fail("revision.mediaType", "is unsupported");
+    return {
+      ...lineage,
+      kind,
+      folderId: text(input["folderId"], "revision.folderId", 240),
+      folderRevisionId: text(input["folderRevisionId"], "revision.folderRevisionId", 240),
+      instructions: text(input["instructions"], "revision.instructions", 4_000),
+      providerId: text(input["providerId"], "revision.providerId", 240),
+      ...(input["modelId"] === undefined ? {} : { modelId: text(input["modelId"], "revision.modelId", 240) }),
+      mediaType: "text/markdown;charset=utf-8",
+    };
   }
   if (input["fileName"] !== undefined) fail("revision.fileName", "is not allowed for a Web Page");
   if (input["mediaType"] !== "text/html;charset=utf-8") fail("revision.mediaType", "is unsupported");

@@ -436,3 +436,27 @@ test("v20 binds immutable Folder members to exact ResearchSource revisions", asy
   assert.ok(members);
   assert.match(members, /source_id, source_revision_id/);
 });
+
+test("v21 persists Folder Synthesis provenance and per-member processing evidence", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+  const revision = queries.find((query) => query.startsWith("ALTER TABLE research_source_revision ADD COLUMN folder_id"));
+  assert.ok(revision);
+  assert.match(revision, /folder_synthesis/);
+  const members = queries.find((query) => query.startsWith("CREATE TABLE research_folder_synthesis_member ("));
+  assert.ok(members);
+  assert.match(members, /processed_characters/);
+  assert.match(members, /truncated = \(processed_characters < input_characters\)/);
+});

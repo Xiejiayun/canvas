@@ -527,3 +527,20 @@ depends on durable revision, graph, and Agent truth established earlier.
   146-case real PostgreSQL suite and runtime PostgreSQL E2E pass. Folder
   Synthesis remains the next batch and will consume these pinned member
   revisions rather than re-reading mutable uploads.
+- Phase 5 batch 6 is complete: Folder Synthesis requires an explicit Folder
+  revision precondition, reads every member through its exact pinned File
+  revision and content hash, processes member files independently with bounded
+  concurrency, and only aggregates after all member summaries close. Provider-
+  declared input limits make truncation evidence truthful: the deterministic
+  provider reads 3,600 characters per File while Aerial reads up to 120,000;
+  every persisted member records input size, processed size, truncation,
+  summary, source revision, and hash. Exact semantic replay returns the durable
+  result before provider work, even if the Folder head later advances.
+  PostgreSQL v21 stores searchable hash-addressed Markdown output plus exact
+  per-member processing evidence in one transaction, rejects omitted or false
+  member pins, and preserves independently committed Folder/File state when
+  synthesis fails. ResearchSource/Folder tests pass 10/10, Persistence unit
+  tests 97/97, Product Runtime tests 79/79, Product tests 187/187, the complete
+  151-case real PostgreSQL suite and runtime PostgreSQL E2E pass. The durable
+  synthesis API is complete; its dedicated visual Workflow/UI block remains in
+  the later Phase 5 research-block surface batch.

@@ -85,6 +85,11 @@ import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.j
 import { createProjectContextHandler } from "./project-context-handler.js";
 import { createResearchSourceHandler } from "./research-source-handler.js";
 import { createResearchFolderHandler } from "./research-folder-handler.js";
+import { createResearchFolderSynthesisHandler } from "./research-folder-synthesis-handler.js";
+import {
+  AerialResearchFolderSynthesisProvider,
+  deterministicResearchFolderSynthesisProvider,
+} from "./research-folder-synthesis-provider.js";
 import type { ResearchUrlImporter } from "./research-url-importer.js";
 import type { YouTubeTranscriptImporter } from "./youtube-transcript-importer.js";
 
@@ -977,12 +982,31 @@ export function createPostgresRuntimeComposition(
           newId: randomUUID,
         },
       );
+      const folderSynthesisProvider = config.providerMode === "aerial"
+        ? new AerialResearchFolderSynthesisProvider(aerialOptions)
+        : deterministicResearchFolderSynthesisProvider;
+      const researchFolderSynthesisHandler = createResearchFolderSynthesisHandler(
+        researchFolderStore,
+        researchSourceStore,
+        folderSynthesisProvider,
+        {
+          projectId: config.projectId,
+          actorId: config.callerActorId,
+          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
+          allowedModelIds: config.enabledModelIds,
+          defaultModelId: config.modelOrAgentId,
+          timeoutMs: config.aerialTimeoutMs,
+          now,
+          newId: randomUUID,
+        },
+      );
       const workspaceHandler = (raw: unknown) => {
         const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? (raw as Record<string, unknown>)["path"]
           : undefined;
         if (typeof path === "string" && /^\/api\/projects\/[^/]+\/context(?:\?|$)/u.test(path)) return projectContextHandler(raw);
         if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-sources(?:\/|\?|$)/u.test(path)) return researchSourceHandler(raw);
+        if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders\/[^/]+\/syntheses(?:\/|\?|$)/u.test(path)) return researchFolderSynthesisHandler(raw);
         if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
         return workspaceLifecycleHandler(raw);
       };

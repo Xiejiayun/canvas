@@ -81,7 +81,9 @@ export {
 export { PostgresResearchFolderStore, ResearchFolderStoreError } from "./research-folder-store.js";
 export type { CreateResearchFolderInput } from "./research-folder-store.js";
 export type {
+  FindResearchFolderSynthesisReplayInput,
   IngestResearchFileInput,
+  IngestResearchFolderSynthesisInput,
   IngestResearchNoteInput,
   IngestResearchWebPageInput,
   IngestResearchYouTubeTranscriptInput,
