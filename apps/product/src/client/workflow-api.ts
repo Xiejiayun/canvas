@@ -1,0 +1,308 @@
+import {
+  WORKFLOW_CONTEXT_KINDS,
+  validateWorkflowGraphDocument,
+  type WorkflowBlockAttemptSnapshot,
+  type WorkflowBlockRunSnapshot,
+  type WorkflowGraphDocument,
+  type WorkflowRunEvent,
+  type WorkflowRunSnapshot,
+} from "@societas/workflow-graph/client";
+
+export class WorkflowApiError extends Error {
+  constructor(readonly code: string, message: string, readonly status: number) {
+    super(message);
+    this.name = "WorkflowApiError";
+  }
+}
+
+export interface WorkflowApi {
+  listGraphs(projectId: string): Promise<WorkflowGraphDocument[]>;
+  createGraph(
+    projectId: string,
+    input: Pick<WorkflowGraphDocument, "blocks" | "edges"> & { idempotencyKey: string },
+  ): Promise<WorkflowGraphDocument>;
+  saveGraph(
+    projectId: string,
+    graph: WorkflowGraphDocument,
+    idempotencyKey: string,
+  ): Promise<WorkflowGraphDocument>;
+  startRun(projectId: string, graphId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
+  getRun(projectId: string, runId: string): Promise<WorkflowRunSnapshot>;
+  listRunEvents(projectId: string, runId: string, afterSequence?: number): Promise<WorkflowRunEvent[]>;
+  cancelRun(projectId: string, runId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
+  retryRun(projectId: string, runId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
+}
+
+type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type JsonRecord = Record<string, unknown>;
+
+function record(value: unknown, path: string): JsonRecord {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${path} must be an object`);
+  }
+  return value as JsonRecord;
+}
+
+function exact(value: JsonRecord, fields: readonly string[], path: string): void {
+  const allowed = new Set(fields);
+  const unexpected = Reflect.ownKeys(value).find(
+    (field) => typeof field !== "string" || !allowed.has(field),
+  );
+  if (unexpected !== undefined) throw new Error(`${path} contains an unsupported field`);
+}
+
+function string(value: unknown, path: string): string {
+  if (typeof value !== "string" || value.length === 0) throw new Error(`${path} must be a non-empty string`);
+  return value;
+}
+
+function safeInteger(value: unknown, path: string, minimum = 0): number {
+  if (!Number.isSafeInteger(value) || (value as number) < minimum) {
+    throw new Error(`${path} must be a safe integer >= ${minimum}`);
+  }
+  return value as number;
+}
+
+function enumValue<const T extends readonly string[]>(value: unknown, values: T, path: string): T[number] {
+  const item = string(value, path);
+  if (!values.includes(item)) throw new Error(`${path} is unsupported`);
+  return item as T[number];
+}
+
+function timestamp(value: unknown, path: string): string {
+  const item = string(value, path);
+  if (Number.isNaN(Date.parse(item))) throw new Error(`${path} must be an ISO timestamp`);
+  return item;
+}
+
+function optionalTimestamp(value: unknown, path: string): string | undefined {
+  return value === undefined ? undefined : timestamp(value, path);
+}
+
+function jsonValue(value: unknown, path: string): void {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return;
+  if (typeof value === "number" && Number.isFinite(value)) return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => jsonValue(item, `${path}[${index}]`));
+    return;
+  }
+  const item = record(value, path);
+  for (const [key, nested] of Object.entries(item)) jsonValue(nested, `${path}.${key}`);
+}
+
+function outputs(value: unknown, path: string): void {
+  if (!Array.isArray(value)) throw new Error(`${path} must be an array`);
+  value.forEach((candidate, index) => {
+    const output = record(candidate, `${path}[${index}]`);
+    exact(output, ["portId", "context"], `${path}[${index}]`);
+    string(output["portId"], `${path}[${index}].portId`);
+    const context = record(output["context"], `${path}[${index}].context`);
+    exact(context, ["kind", "value"], `${path}[${index}].context`);
+    enumValue(context["kind"], WORKFLOW_CONTEXT_KINDS, `${path}[${index}].context.kind`);
+    jsonValue(context["value"], `${path}[${index}].context.value`);
+  });
+}
+
+function runError(value: unknown, path: string): void {
+  const error = record(value, path);
+  exact(error, ["code", "message", "retryable"], path);
+  string(error["code"], `${path}.code`);
+  string(error["message"], `${path}.message`);
+  if (typeof error["retryable"] !== "boolean") throw new Error(`${path}.retryable must be boolean`);
+}
+
+function attempt(value: unknown, path: string): WorkflowBlockAttemptSnapshot {
+  const item = record(value, path);
+  exact(item, ["attemptNumber", "status", "startedAt", "finishedAt", "outputs", "error"], path);
+  safeInteger(item["attemptNumber"], `${path}.attemptNumber`, 1);
+  enumValue(item["status"], ["running", "succeeded", "failed", "cancelled"] as const, `${path}.status`);
+  timestamp(item["startedAt"], `${path}.startedAt`);
+  optionalTimestamp(item["finishedAt"], `${path}.finishedAt`);
+  if (item["outputs"] !== undefined) outputs(item["outputs"], `${path}.outputs`);
+  if (item["error"] !== undefined) runError(item["error"], `${path}.error`);
+  return structuredClone(item) as unknown as WorkflowBlockAttemptSnapshot;
+}
+
+function blockRun(value: unknown, path: string): WorkflowBlockRunSnapshot {
+  const item = record(value, path);
+  exact(item, ["blockId", "status", "attempts"], path);
+  string(item["blockId"], `${path}.blockId`);
+  enumValue(item["status"], ["pending", "running", "succeeded", "failed", "cancelled"] as const, `${path}.status`);
+  if (!Array.isArray(item["attempts"])) throw new Error(`${path}.attempts must be an array`);
+  item["attempts"].forEach((candidate, index) => attempt(candidate, `${path}.attempts[${index}]`));
+  return structuredClone(item) as unknown as WorkflowBlockRunSnapshot;
+}
+
+function runRecord(value: unknown, path: string): void {
+  const item = record(value, path);
+  exact(item, [
+    "runId", "projectId", "graphId", "graphVersion", "policy", "createdBy", "createdAt",
+  ], path);
+  string(item["runId"], `${path}.runId`);
+  string(item["projectId"], `${path}.projectId`);
+  string(item["graphId"], `${path}.graphId`);
+  safeInteger(item["graphVersion"], `${path}.graphVersion`, 1);
+  const policy = record(item["policy"], `${path}.policy`);
+  exact(policy, ["maxParallelism", "maxAttemptsPerBlock"], `${path}.policy`);
+  safeInteger(policy["maxParallelism"], `${path}.policy.maxParallelism`, 1);
+  safeInteger(policy["maxAttemptsPerBlock"], `${path}.policy.maxAttemptsPerBlock`, 1);
+  string(item["createdBy"], `${path}.createdBy`);
+  timestamp(item["createdAt"], `${path}.createdAt`);
+}
+
+function snapshot(value: unknown): WorkflowRunSnapshot {
+  const item = record(value, "response.snapshot");
+  exact(item, [
+    "run", "status", "highWaterSequence", "blocks", "startedAt", "cancelRequestedAt",
+    "finishedAt", "failureReason",
+  ], "response.snapshot");
+  runRecord(item["run"], "response.snapshot.run");
+  enumValue(item["status"], ["queued", "running", "succeeded", "failed", "cancelled"] as const, "response.snapshot.status");
+  safeInteger(item["highWaterSequence"], "response.snapshot.highWaterSequence");
+  if (!Array.isArray(item["blocks"])) throw new Error("response.snapshot.blocks must be an array");
+  item["blocks"].forEach((candidate, index) => blockRun(candidate, `response.snapshot.blocks[${index}]`));
+  optionalTimestamp(item["startedAt"], "response.snapshot.startedAt");
+  optionalTimestamp(item["cancelRequestedAt"], "response.snapshot.cancelRequestedAt");
+  optionalTimestamp(item["finishedAt"], "response.snapshot.finishedAt");
+  if (item["failureReason"] !== undefined) string(item["failureReason"], "response.snapshot.failureReason");
+  return structuredClone(item) as unknown as WorkflowRunSnapshot;
+}
+
+const EVENT_TYPES = [
+  "run_started", "block_started", "block_succeeded", "block_failed",
+  "run_cancel_requested", "run_cancelled", "run_succeeded", "run_failed",
+] as const;
+
+function workflowEvent(value: unknown, path: string): WorkflowRunEvent {
+  const item = record(value, path);
+  const type = enumValue(item["type"], EVENT_TYPES, `${path}.type`);
+  const specific = type === "block_started" || type === "block_succeeded" || type === "block_failed"
+    ? ["blockId", "attemptNumber"]
+    : type === "run_cancel_requested"
+      ? ["requestedBy"]
+      : type === "run_failed"
+        ? ["reason"]
+        : [];
+  exact(item, [
+    "eventId", "runId", "sequence", "type", "observedAt", "eventHash", ...specific,
+    ...(type === "block_succeeded" ? ["outputs"] : []),
+    ...(type === "block_failed" ? ["error"] : []),
+  ], path);
+  string(item["eventId"], `${path}.eventId`);
+  string(item["runId"], `${path}.runId`);
+  safeInteger(item["sequence"], `${path}.sequence`, 1);
+  timestamp(item["observedAt"], `${path}.observedAt`);
+  if (!/^sha256:[a-f0-9]{64}$/u.test(string(item["eventHash"], `${path}.eventHash`))) {
+    throw new Error(`${path}.eventHash must be a sha256 digest`);
+  }
+  if (specific.includes("blockId")) {
+    string(item["blockId"], `${path}.blockId`);
+    safeInteger(item["attemptNumber"], `${path}.attemptNumber`, 1);
+  }
+  if (type === "block_succeeded") outputs(item["outputs"], `${path}.outputs`);
+  if (type === "block_failed") runError(item["error"], `${path}.error`);
+  if (type === "run_cancel_requested") string(item["requestedBy"], `${path}.requestedBy`);
+  if (type === "run_failed") string(item["reason"], `${path}.reason`);
+  return structuredClone(item) as unknown as WorkflowRunEvent;
+}
+
+function graphBody(value: unknown): WorkflowGraphDocument {
+  const body = record(value, "response");
+  exact(body, ["schemaVersion", "graph"], "response");
+  if (body["schemaVersion"] !== 1) throw new Error("response.schemaVersion is unsupported");
+  validateWorkflowGraphDocument(body["graph"]);
+  return structuredClone(body["graph"]);
+}
+
+async function rejection(response: Response): Promise<WorkflowApiError> {
+  const body = await response.json().catch(() => undefined) as unknown;
+  try {
+    const root = record(body, "response");
+    const error = record(root["rejection"], "response.rejection");
+    return new WorkflowApiError(
+      string(error["code"], "response.rejection.code"),
+      string(error["message"], "response.rejection.message"),
+      response.status,
+    );
+  } catch {
+    return new WorkflowApiError("workflow_request_failed", `Workflow request failed with HTTP ${response.status}.`, response.status);
+  }
+}
+
+export function createWorkflowApi(fetcher: Fetcher = fetch): WorkflowApi {
+  const request = async (path: string, init?: RequestInit): Promise<unknown> => {
+    const response = await fetcher(path, init);
+    if (!response.ok) throw await rejection(response);
+    return response.json() as Promise<unknown>;
+  };
+  const projectPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}`;
+  const post = (body: unknown): RequestInit => ({
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const runBody = (value: unknown): WorkflowRunSnapshot => {
+    const body = record(value, "response");
+    exact(body, ["schemaVersion", "snapshot"], "response");
+    if (body["schemaVersion"] !== 1) throw new Error("response.schemaVersion is unsupported");
+    return snapshot(body["snapshot"]);
+  };
+  return {
+    async listGraphs(projectId) {
+      const body = record(await request(`${projectPath(projectId)}/workflows`), "response");
+      exact(body, ["schemaVersion", "projectId", "boardId", "graphs"], "response");
+      if (body["schemaVersion"] !== 1 || !Array.isArray(body["graphs"])) {
+        throw new Error("response.graphs is invalid");
+      }
+      return body["graphs"].map((value) => {
+        validateWorkflowGraphDocument(value);
+        return structuredClone(value);
+      });
+    },
+    async createGraph(projectId, input) {
+      return graphBody(await request(`${projectPath(projectId)}/workflows`, post(input)));
+    },
+    async saveGraph(projectId, graph, idempotencyKey) {
+      return graphBody(await request(
+        `${projectPath(projectId)}/workflows/${encodeURIComponent(graph.graphId)}/save`,
+        post({ expectedVersion: graph.version, blocks: graph.blocks, edges: graph.edges, idempotencyKey }),
+      ));
+    },
+    async startRun(projectId, graphId, idempotencyKey) {
+      return runBody(await request(
+        `${projectPath(projectId)}/workflows/${encodeURIComponent(graphId)}/runs`,
+        post({ idempotencyKey, maxParallelism: 4, maxAttemptsPerBlock: 2 }),
+      ));
+    },
+    async getRun(projectId, runId) {
+      return runBody(await request(`${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}`));
+    },
+    async listRunEvents(projectId, runId, afterSequence) {
+      if (afterSequence !== undefined && (!Number.isSafeInteger(afterSequence) || afterSequence < 0)) {
+        throw new Error("afterSequence must be a non-negative safe integer");
+      }
+      const query = afterSequence === undefined ? "" : `?afterSequence=${afterSequence}`;
+      const body = record(
+        await request(`${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}/events${query}`),
+        "response",
+      );
+      exact(body, ["schemaVersion", "projectId", "runId", "events"], "response");
+      if (body["schemaVersion"] !== 1 || !Array.isArray(body["events"])) {
+        throw new Error("response.events is invalid");
+      }
+      return body["events"].map((value, index) => workflowEvent(value, `response.events[${index}]`));
+    },
+    async cancelRun(projectId, runId, idempotencyKey) {
+      return runBody(await request(
+        `${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}/cancel`,
+        post({ idempotencyKey }),
+      ));
+    },
+    async retryRun(projectId, runId, idempotencyKey) {
+      return runBody(await request(
+        `${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}/retry`,
+        post({ idempotencyKey }),
+      ));
+    },
+  };
+}

@@ -137,6 +137,14 @@ function actionBody(value: unknown): { idempotencyKey: string } | undefined {
   return body === undefined || idempotencyKey === undefined ? undefined : { idempotencyKey };
 }
 
+function afterSequence(query: string | undefined): number | undefined | "invalid" {
+  if (query === undefined) return undefined;
+  const match = /^afterSequence=(\d+)$/u.exec(query);
+  if (match === null) return "invalid";
+  const value = Number(match[1]);
+  return Number.isSafeInteger(value) ? value : "invalid";
+}
+
 function stableId(prefix: string, projectId: string, actorId: string, idempotencyKey: string): string {
   const digest = createHash("sha256")
     .update(`${prefix}\u0000${projectId}\u0000${actorId}\u0000${idempotencyKey}`)
@@ -212,11 +220,12 @@ export function createWorkflowRunHandler(
 ) {
   return async (raw: unknown): Promise<HandlerResponse> => {
     const envelope = request(raw);
-    if (envelope === undefined || envelope.path.includes("?")) {
+    if (envelope === undefined || envelope.path.split("?").length > 2) {
       return rejection(400, "invalid_workflow_run_request", "Workflow Run request is malformed.");
     }
-    const startRoute = /^\/api\/projects\/([^/]+)\/workflows\/([^/]+)\/runs$/.exec(envelope.path);
-    const runRoute = /^\/api\/projects\/([^/]+)\/workflow-runs\/([^/]+)(\/events|\/cancel|\/retry)?$/.exec(envelope.path);
+    const [pathname, query] = envelope.path.split("?");
+    const startRoute = /^\/api\/projects\/([^/]+)\/workflows\/([^/]+)\/runs$/.exec(pathname!);
+    const runRoute = /^\/api\/projects\/([^/]+)\/workflow-runs\/([^/]+)(\/events|\/cancel|\/retry)?$/.exec(pathname!);
     const rawProjectId = startRoute?.[1] ?? runRoute?.[1];
     const rawIdentity = startRoute?.[2] ?? runRoute?.[2];
     const projectId = decodeSegment(rawProjectId);
@@ -256,6 +265,9 @@ export function createWorkflowRunHandler(
     }
     const runId = identityValue;
     const action = runRoute[3];
+    if (query !== undefined && !(envelope.method === "GET" && action === "/events")) {
+      return rejection(400, "invalid_workflow_run_request", "Only the events route accepts a query.");
+    }
     const snapshot = await port.runStore.getRunSnapshot(projectId, runId);
     if (snapshot === undefined) return rejection(404, "workflow_run_not_found", "Workflow Run was not found.");
 
@@ -263,7 +275,11 @@ export function createWorkflowRunHandler(
       return { statusCode: 200, body: runBody(snapshot) };
     }
     if (envelope.method === "GET" && action === "/events") {
-      const events: WorkflowRunEvent[] = await port.runStore.listRunEvents(projectId, runId);
+      const cursor = afterSequence(query);
+      if (cursor === "invalid") {
+        return rejection(400, "invalid_workflow_event_cursor", "afterSequence must be a non-negative safe integer.");
+      }
+      const events: WorkflowRunEvent[] = await port.runStore.listRunEvents(projectId, runId, cursor);
       return { statusCode: 200, body: { schemaVersion: 1, projectId, runId, events } };
     }
     if (envelope.method === "POST" && action === "/cancel") {

@@ -298,6 +298,20 @@ depends on durable revision, graph, and Agent truth established earlier.
   tests, 86 persistence unit tests, 39 product-runtime tests, complete 116-case
   PostgreSQL suite, real runtime create/execute/restart E2E, 136 product tests,
   and repository-wide verification all pass.
-- Remaining Phase 2 work: direct block creation, connection, configuration,
-  execution, status, retry, and cancel in the infinite-canvas UI, followed by
-  browser acceptance of the full persisted Graph-to-Run journey.
+- Phase 2 batch 5 is complete: Workflow is a first-class workspace view beside
+  the Artifact Canvas, including an empty-Project entry, eight-block palette,
+  infinite React Flow canvas, typed input/output handles, compatible connection
+  gating, block configuration, deletion, positioning, explicit save/version
+  state, runnable preflight, Run/cancel/retry controls, per-block Attempt status
+  and output inspection, durable event timeline, and latest-Run refresh recovery.
+  A browser-safe Workflow domain entry keeps Node-only event hashing out of the
+  client bundle. Active monitoring uses strict `afterSequence` cursors backed by
+  an indexed PostgreSQL range query instead of repeatedly transferring the full
+  event history. Product tests pass 142/142, Workflow tests 17/17, Product
+  Runtime tests 39/39, the complete 116-case PostgreSQL suite and real runtime
+  E2E pass, and repository-wide verification succeeds. Playwright acceptance
+  created and edited a two-block graph, connected Input to Prompt, saved v2,
+  completed a six-event Run, restored it after runtime/browser refresh, observed
+  cursor progress from `afterSequence=0` to `afterSequence=5`, and reported zero
+  browser errors or warnings.
+- Phase 2 is complete. Phase 3 Agent orchestration and observability is next.

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useReducer, type Dispatch, type FormEvent } from "react";
-import { ArrowUpRight, Command, History, Plus, Sparkles } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useReducer, useState, type Dispatch, type FormEvent } from "react";
+import { ArrowUpRight, Command, GitBranch, History, Plus, Sparkles } from "lucide-react";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
 
 import { nextClientId } from "./client-id";
@@ -7,6 +7,8 @@ import { createLifecycleApi, LifecycleApiError, type CandidateSet, type Lifecycl
 import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type GenerationPhase, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createHttpProductAdapter, createLlmProductAdapter, type ProductAdapter } from "./product-adapter";
+import type { WorkspaceView } from "./WorkspaceShell";
+import type { WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
@@ -15,6 +17,7 @@ const DRAFT_AUTOSAVE_DELAY_MS = 600;
 interface AppProps {
   adapter?: ProductAdapter;
   lifecycleApi?: LifecycleApi;
+  workflowApi?: WorkflowApi;
   initialSnapshot?: WorkspaceSnapshot;
 }
 
@@ -41,11 +44,13 @@ export function IntentEntry({
   dispatch,
   onCreate,
   onOpenSession,
+  onOpenWorkflow,
 }: {
   state: ReturnType<typeof createInitialWorkspaceState>;
   dispatch: Dispatch<Parameters<typeof workspaceReducer>[1]>;
   onCreate(event: FormEvent<HTMLFormElement>): void;
   onOpenSession(): void;
+  onOpenWorkflow(): void;
 }) {
   const hasSession = state.prototypes.length > 0;
   return (
@@ -78,12 +83,13 @@ export function IntentEntry({
             {["Mobile finance app", "Analytics workspace", "Payment architecture", "Order flowchart"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}>{example}<ArrowUpRight size={12} /></button>)}
           </div>
         </div>
+        <button className="home-workflow-entry" type="button" disabled={state.projectId === undefined} onClick={onOpenWorkflow}><span><GitBranch size={16} /></span><div><strong>Open Workflow Builder</strong><small>Compose typed blocks and run a durable graph</small></div><ArrowUpRight size={15} /></button>
       </section>
     </main>
   );
 }
 
-export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, initialSnapshot }: AppProps) {
+export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot }: AppProps) {
   const adapter = useMemo(
     () => injectedAdapter ?? (import.meta.env.DEV ? createLlmProductAdapter() : createHttpProductAdapter()),
     [injectedAdapter],
@@ -93,6 +99,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const initial = initialSnapshot ?? rendererSnapshot;
   const [state, dispatch] = useReducer(workspaceReducer, initial, createInitialWorkspaceState);
   const [operator, dispatchOperator] = useReducer(operatorReducer, initialOperatorState);
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("canvas");
 
   useEffect(() => {
     if (state.boardId !== undefined) dispatchOperator({ type: "context", boardId: state.boardId });
@@ -101,7 +108,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   useEffect(() => {
     if (initialSnapshot !== undefined || rendererSnapshot !== undefined) return;
     void adapter.loadWorkspace().then((snapshot) => {
-      if (snapshot.prototypes.length > 0) dispatch({ type: "sessionLoaded", snapshot });
+      dispatch({ type: "sessionLoaded", snapshot });
     }, () => undefined);
   }, [adapter, initialSnapshot, rendererSnapshot]);
 
@@ -141,6 +148,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       anchor,
       onProgress: (phase: GenerationPhase) => dispatch({ type: "generationProgressed", placeholderId, phase }),
     };
+    setWorkspaceView("canvas");
     dispatch({ type: "enterWorkspace", placeholderId, anchor });
     void adapter.createWorkspace(request).then(
       (snapshot) => afterNextPaint(() => dispatch({ type: "workspaceLoaded", placeholderId, snapshot })),
@@ -364,6 +372,6 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     );
   };
 
-  if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} onCreate={createWorkspace} onOpenSession={() => dispatch({ type: "openSession" })} />;
-  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} dispatch={dispatch} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} /></Suspense>;
+  if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} onCreate={createWorkspace} onOpenSession={() => { setWorkspaceView("canvas"); dispatch({ type: "openSession" }); }} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />;
+  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} workflowApi={workflowApi} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} /></Suspense>;
 }

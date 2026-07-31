@@ -135,6 +135,7 @@ describe("A25 product client", () => {
     expect(markup).toContain("Enter");
     expect(markup).toContain("Examples");
     expect(markup).toContain("Payment architecture");
+    expect(markup).toContain("Open Workflow Builder");
     expect(markup).not.toContain("Creative intelligence online");
     expect(markup).not.toContain("Start with a signal");
   });

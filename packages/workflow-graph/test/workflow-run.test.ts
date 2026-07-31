@@ -170,6 +170,11 @@ test("executes dependency order, passes typed context, and reconstructs the dura
   }]);
   const events = await store.listRunEvents("project-1", "run-1");
   assert.deepEqual(reconstructWorkflowRunSnapshot(run(), document, events), snapshot);
+  assert.deepEqual(
+    (await store.listRunEvents("project-1", "run-1", 4)).map((event) => event.sequence),
+    [5, 6],
+  );
+  await assert.rejects(store.listRunEvents("project-1", "run-1", -1), /afterSequence/u);
 });
 
 test("bounds independent work by maxParallelism", async () => {

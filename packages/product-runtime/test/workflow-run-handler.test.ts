@@ -135,6 +135,16 @@ test("reads events, cancels a queued Run idempotently, and creates a retry Run",
     }).events.map((event) => event.type),
     ["run_cancel_requested", "run_cancelled"],
   );
+  assert.deepEqual(
+    ((await handle({ method: "GET", path: `${runPath}/events?afterSequence=1` })).body as {
+      events: Array<{ sequence: number }>;
+    }).events.map((event) => event.sequence),
+    [2],
+  );
+  assert.equal((await handle({
+    method: "GET",
+    path: `${runPath}/events?afterSequence=-1`,
+  })).statusCode, 400);
 
   const retried = await handle({
     method: "POST",

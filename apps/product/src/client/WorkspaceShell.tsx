@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Circle, Command, Cpu, Download, Image, Layers3, Link2, LoaderCircle, MessageSquareText, MousePointer2, Play, Radio, Redo2, RotateCcw, Save, Shapes, Sparkles, Trash2, Type, Undo2, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Circle, Command, Cpu, Download, GitBranch, Image, Layers3, LayoutDashboard, Link2, LoaderCircle, MessageSquareText, MousePointer2, Play, Radio, Redo2, RotateCcw, Save, Shapes, Sparkles, Trash2, Type, Undo2, X } from "lucide-react";
 
 import "@xyflow/react/dist/style.css";
 import "konsta/react/theme.css";
@@ -12,12 +12,19 @@ import { type PromptScope, type Prototype, type UiNode } from "./model";
 import type { CandidateSet } from "./lifecycle-api";
 import type { OperatorState } from "./operator-state";
 import { prototypePreviewHtml } from "./preview-html";
+import { WorkflowStudio } from "./WorkflowStudio";
+import type { WorkflowApi } from "./workflow-api";
 import { currentPrototype, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
+
+export type WorkspaceView = "canvas" | "workflow";
 
 interface WorkspaceShellProps {
   state: WorkspaceState;
   operator: OperatorState;
+  view: WorkspaceView;
+  workflowApi?: WorkflowApi;
   dispatch: Dispatch<WorkspaceAction>;
+  onViewChange(view: WorkspaceView): void;
   onHome(): void;
   onPrompt(prompt: string): void;
   onGenerateVariants(): void;
@@ -148,7 +155,7 @@ function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose():
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
-export function WorkspaceShell({ state, operator, dispatch, onHome, onPrompt, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, view, workflowApi, dispatch, onViewChange, onHome, onPrompt, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
@@ -159,6 +166,7 @@ export function WorkspaceShell({ state, operator, dispatch, onHome, onPrompt, on
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (view !== "canvas") return;
       const target = event.target as HTMLElement | null;
       if (target?.matches("input,textarea,select,[contenteditable='true']")) return;
       if (event.key === "Escape") { if (preview !== undefined) dispatch({ type: "closePreview" }); else dispatch({ type: "focusPrototype" }); }
@@ -172,30 +180,38 @@ export function WorkspaceShell({ state, operator, dispatch, onHome, onPrompt, on
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [dispatch, focusPrompt, preview, state.selection.prototypeId]);
+  }, [dispatch, focusPrompt, preview, state.selection.prototypeId, view]);
 
   return <div className="session-shell canvas-skill-shell antialiased">
     <Tooltip.Provider delayDuration={250}><nav className="session-rail" aria-label="Session tools">
       <span className="rail-brand"><Sparkles size={17} /></span>
       <RailButton label="Back to sessions" onClick={onHome}><ArrowLeft size={18} /></RailButton>
       <span className="rail-divider" />
-      <span className="rail-section-label">Create</span>
-      <RailButton label="Select" shortcut="V" active={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={19} /></RailButton>
-      <RailButton label="Ask Canvas" shortcut={`${modifierLabel} K`} active onClick={focusPrompt}><Sparkles size={19} /></RailButton>
-      <RailButton label="Add text" onClick={() => addNode("text")}><Type size={19} /></RailButton>
-      <RailButton label="Add shape" onClick={() => addNode("shape")}><Shapes size={19} /></RailButton>
-      <RailButton label="Add image" onClick={() => addNode("image")}><Image size={19} /></RailButton>
-      <RailButton label="Connect selected" disabled={state.selection.nodeIds.length < 2} onClick={() => dispatch({ type: "connectSelection", edgeId: nextClientId("edge") })}><Link2 size={19} /></RailButton>
-      <RailButton label="Delete selection" disabled={state.selection.prototypeId === undefined} onClick={() => dispatch({ type: "deleteSelection" })}><Trash2 size={19} /></RailButton>
+      <span className="rail-section-label">View</span>
+      <RailButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={19} /></RailButton>
+      <RailButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={19} /></RailButton>
+      {view === "canvas" ? <>
+        <span className="rail-divider" />
+        <span className="rail-section-label">Create</span>
+        <RailButton label="Select" shortcut="V" active={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={19} /></RailButton>
+        <RailButton label="Ask Canvas" shortcut={`${modifierLabel} K`} onClick={focusPrompt}><Sparkles size={19} /></RailButton>
+        <RailButton label="Add text" onClick={() => addNode("text")}><Type size={19} /></RailButton>
+        <RailButton label="Add shape" onClick={() => addNode("shape")}><Shapes size={19} /></RailButton>
+        <RailButton label="Add image" onClick={() => addNode("image")}><Image size={19} /></RailButton>
+        <RailButton label="Connect selected" disabled={state.selection.nodeIds.length < 2} onClick={() => dispatch({ type: "connectSelection", edgeId: nextClientId("edge") })}><Link2 size={19} /></RailButton>
+        <RailButton label="Delete selection" disabled={state.selection.prototypeId === undefined} onClick={() => dispatch({ type: "deleteSelection" })}><Trash2 size={19} /></RailButton>
+      </> : null}
       <span className="rail-spacer" />
-      <RailButton label="Undo" shortcut={`${modifierLabel} Z`} disabled={state.past.length === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 size={18} /></RailButton>
-      <RailButton label="Redo" shortcut={`Shift ${modifierLabel} Z`} disabled={state.future.length === 0} onClick={() => dispatch({ type: "redo" })}><Redo2 size={18} /></RailButton>
-      <RailButton label="Preview" disabled={selected === undefined} onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })}><Play size={18} /></RailButton>
-      {selected?.kind === "diagram" ? <><RailButton label="Export SVG" onClick={() => downloadDiagramSvg(selected)}><Download size={18} /></RailButton><RailButton label="Export PNG" onClick={() => void downloadDiagramPng(selected)}><Image size={18} /></RailButton></> : null}
-      {selected?.status === "draft" ? <><RailButton label="Keep draft" disabled={draftActionPending} onClick={onKeep}><Save size={18} /></RailButton><RailButton label="Discard draft" disabled={draftActionPending} onClick={onRevert}><RotateCcw size={18} /></RailButton></> : null}
+      {view === "canvas" ? <>
+        <RailButton label="Undo" shortcut={`${modifierLabel} Z`} disabled={state.past.length === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 size={18} /></RailButton>
+        <RailButton label="Redo" shortcut={`Shift ${modifierLabel} Z`} disabled={state.future.length === 0} onClick={() => dispatch({ type: "redo" })}><Redo2 size={18} /></RailButton>
+        <RailButton label="Preview" disabled={selected === undefined} onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })}><Play size={18} /></RailButton>
+        {selected?.kind === "diagram" ? <><RailButton label="Export SVG" onClick={() => downloadDiagramSvg(selected)}><Download size={18} /></RailButton><RailButton label="Export PNG" onClick={() => void downloadDiagramPng(selected)}><Image size={18} /></RailButton></> : null}
+        {selected?.status === "draft" ? <><RailButton label="Keep draft" disabled={draftActionPending} onClick={onKeep}><Save size={18} /></RailButton><RailButton label="Discard draft" disabled={draftActionPending} onClick={onRevert}><RotateCcw size={18} /></RailButton></> : null}
+      </> : null}
     </nav></Tooltip.Provider>
     <main className="session-canvas">
-      <section className="canvas-workspace">
+      {view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} /> : <><section className="canvas-workspace">
         <header className="workspace-topbar">
           <div className="session-meta"><span className="workspace-symbol"><Command size={15} /></span><div><small>Canvas / editable workspace</small><strong>{state.projectName}</strong></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
           <div className="workspace-telemetry"><span><Cpu size={13} />Canvas runtime</span><span><Layers3 size={13} />{state.prototypes.length} surfaces</span><button type="button" onClick={focusPrompt}><Sparkles size={14} />Ask Canvas<kbd>{modifierLabel} K</kbd></button></div>
@@ -204,7 +220,8 @@ export function WorkspaceShell({ state, operator, dispatch, onHome, onPrompt, on
         <aside className={`selection-hud${selected === undefined ? " empty" : ""}`} aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>{selected === undefined ? "No active surface" : "Active surface"}</small><strong>{selected?.title ?? "Select an object to inspect"}</strong></div>{selected === undefined ? null : <kbd>↵ Focus</kbd>}</aside>
       </section>
       <CanvasAssistant state={state} operator={operator} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} inputRef={promptRef} />
+      </>}
     </main>
-    {preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}
+    {view !== "canvas" || preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}
   </div>;
 }

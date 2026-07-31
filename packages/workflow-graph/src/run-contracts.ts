@@ -178,7 +178,7 @@ export interface WorkflowGraphReader {
 export interface WorkflowRunStore {
   createRun(input: CreateWorkflowRunInput): Promise<WorkflowRunSnapshot>;
   getRunSnapshot(projectId: ID, runId: ID): Promise<WorkflowRunSnapshot | undefined>;
-  listRunEvents(projectId: ID, runId: ID): Promise<WorkflowRunEvent[]>;
+  listRunEvents(projectId: ID, runId: ID, afterSequence?: number): Promise<WorkflowRunEvent[]>;
   appendEvent(input: AppendWorkflowRunEventInput): Promise<WorkflowRunSnapshot>;
 }
 

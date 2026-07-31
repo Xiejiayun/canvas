@@ -359,6 +359,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     };
     case "setCustomDiagramType": return { ...state, customDiagramType: action.diagramType };
     case "sessionLoaded": {
+      if (state.stage !== "entry") return state;
       const prototypes = placeWithoutOverlaps(action.snapshot.prototypes);
       const selected = prototypes.reduce<Prototype | undefined>((best, prototype) => best === undefined || countSelectableObjects([prototype]) > countSelectableObjects([best]) ? prototype : best, undefined);
       return withComputedSyncStatus({

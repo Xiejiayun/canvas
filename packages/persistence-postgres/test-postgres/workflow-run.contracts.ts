@@ -157,6 +157,10 @@ export function registerWorkflowRunContracts(harness: PostgresContractHarness): 
         (await runStore.listRunEvents("project-1", "run-1")).map((event) => event.sequence),
         [1, 2, 3, 4, 5, 6],
       );
+      assert.deepEqual(
+        (await runStore.listRunEvents("project-1", "run-1", 4)).map((event) => event.sequence),
+        [5, 6],
+      );
     });
   });
 

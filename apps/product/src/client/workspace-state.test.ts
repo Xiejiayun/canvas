@@ -39,6 +39,16 @@ describe("workspace reducer", () => {
     expect(home.prototypes).toHaveLength(1);
   });
 
+  it("ignores a late workspace load after creation has entered the active workspace", () => {
+    const active = workspaceReducer(createInitialWorkspaceState(), {
+      type: "enterWorkspace",
+      placeholderId: "pending-1",
+      anchor: { x: 0, y: 0 },
+    });
+
+    expect(workspaceReducer(active, { type: "sessionLoaded", snapshot: snapshot() })).toBe(active);
+  });
+
   it("tracks real generation phases as Todo progress and marks the active failure", () => {
     const initial = createInitialWorkspaceState(snapshot());
     const started = workspaceReducer(initial, { type: "generationStarted", placeholderId: "pending", anchor: { x: 900, y: 0 }, label: "Generating Diagram" });

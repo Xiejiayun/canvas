@@ -476,10 +476,25 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
     return structuredClone((await loadStoredRun(this.client, projectId, runId, false))?.snapshot);
   }
 
-  async listRunEvents(projectId: string, runId: string): Promise<WorkflowRunEvent[]> {
+  async listRunEvents(projectId: string, runId: string, afterSequence = 0): Promise<WorkflowRunEvent[]> {
     requiredString(projectId, "projectId");
     requiredString(runId, "runId");
-    return structuredClone((await loadStoredRun(this.client, projectId, runId, false))?.events ?? []);
+    if (!Number.isSafeInteger(afterSequence) || afterSequence < 0) {
+      throw new WorkflowRunStoreError(
+        "invalid_record",
+        "afterSequence must be a non-negative safe integer",
+      );
+    }
+    const result = await this.client.query(
+      `SELECT sequence AS event_sequence, event_id AS run_event_id,
+              event AS run_event, event_hash AS run_event_hash,
+              observed_at AS run_event_observed_at
+       FROM workflow_run_event
+       WHERE project_id = $1 AND run_id = $2 AND sequence > $3
+       ORDER BY sequence ASC`,
+      [projectId, runId, afterSequence],
+    );
+    return result.rows.map((row) => decodeEvent(row, runId));
   }
 
   async claimRun(rawInput: ClaimWorkflowRunInput): Promise<ClaimedWorkflowRun | undefined> {
