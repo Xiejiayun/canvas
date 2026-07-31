@@ -133,10 +133,13 @@ function validateBlobScopeAt(input: unknown, path: string, expectedClass: BlobCl
   if (scopeClass === "derived") {
     closed(value, ["class", "revisionId", "attemptId", "outputKind"], path);
     requiredString(value, "revisionId", path);
-    optionalString(value, "attemptId", path);
+    const attemptId = optionalString(value, "attemptId", path);
     const outputKind = requiredString(value, "outputKind", path);
-    if (!(["bundle", "source_index", "selection_handle", "diagnostic", "capture", "zip", "prototype_document"] as const).includes(outputKind as never)) {
+    if (!(["bundle", "source_index", "selection_handle", "diagnostic", "capture", "zip", "prototype_document", "agent_node_output"] as const).includes(outputKind as never)) {
       fail("invalid_value", `${path}.outputKind`, "is unsupported");
+    }
+    if (outputKind === "agent_node_output" && attemptId === undefined) {
+      fail("missing_field", `${path}.attemptId`, "is required for Agent node output");
     }
   }
   if (scopeClass === "evidence") {

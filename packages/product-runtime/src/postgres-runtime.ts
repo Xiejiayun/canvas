@@ -2,6 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 
 import type { AgentAttempt, CandidateRevision, CandidateSet } from "@societas/agent-contracts";
 import { AgentLifecycleService, type AgentProviderPort, type DurableTaskAttempt } from "@societas/agent-lifecycle";
+import type { AgentModelPolicy, CuratedModel, RecipeBudgets } from "@societas/agent-lifecycle-contracts";
+import {
+  AgentOrchestrator,
+  createDefaultAgentRunPlan,
+  createInitialAgentRunObservation,
+  DEFAULT_AGENT_RUN_PHASES,
+} from "@societas/agent-runtime";
 import {
   decodeAgentLifecycleRequest,
   handleAgentLifecycleRequest,
@@ -21,6 +28,7 @@ import {
   listOutboxEventsAfter,
   migratePostgresPersistence,
   PostgresAgentLifecycleFacade,
+  PostgresAgentOrchestrationStore,
   PostgresA26BlobStore,
   PostgresCandidateApplyFacade,
   PostgresCandidatePreviewFacade,
@@ -61,6 +69,8 @@ import type {
   RuntimeRelay,
   RuntimeWorker,
 } from "./runtime.js";
+import { ProductAgentNodeExecutor } from "./agent-node-executor.js";
+import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -198,17 +208,107 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
   readonly #artifactStore: PostgresPrototypeArtifactStore;
   readonly #blobStore: PostgresA26BlobStore;
   readonly #semanticEditProvider: PrototypeSemanticEditProvider;
+  readonly #orchestrationStore: PostgresAgentOrchestrationStore;
+  readonly #config: ProductRuntimeConfig;
+  readonly #identity: ProductRuntimeIdentitySource;
+  readonly #models: CuratedModel[];
+  readonly #modelPolicy: AgentModelPolicy;
 
   constructor(
     persistence: PostgresPersistenceAdapter,
     artifactStore: PostgresPrototypeArtifactStore,
     blobStore: PostgresA26BlobStore,
     semanticEditProvider: PrototypeSemanticEditProvider,
+    orchestrationStore: PostgresAgentOrchestrationStore,
+    config: ProductRuntimeConfig,
+    identity: ProductRuntimeIdentitySource = DEFAULT_IDENTITY_SOURCE,
   ) {
     this.#persistence = persistence;
     this.#artifactStore = artifactStore;
     this.#blobStore = blobStore;
     this.#semanticEditProvider = semanticEditProvider;
+    this.#orchestrationStore = orchestrationStore;
+    this.#config = config;
+    this.#identity = identity;
+    this.#models = [{
+      modelId: config.modelOrAgentId,
+      providerId: config.providerId,
+      displayName: config.modelOrAgentId,
+      capabilities: ["reasoning", "coding", "vision", "research", "tool_use", "structured_output", "long_context"],
+      contextTokens: 128_000,
+      allowedDataClasses: ["public", "project_private"],
+      enabled: true,
+    }];
+    this.#modelPolicy = {
+      policyId: "product-default",
+      allowedModelIds: [config.modelOrAgentId],
+      preferredModelIds: [config.modelOrAgentId],
+      fallbackModelIds: [],
+      allowCrossProviderFallback: false,
+    };
+  }
+
+  async #orchestrate(context: Parameters<AgentProviderPort["generate"]>[0]): Promise<string> {
+    const task = context.task.task;
+    const attempt = context.attempt.attempt;
+    const runId = `agent-run:${task.id}:${attempt.attemptNumber}`;
+    const createdAt = attempt.startedAt ?? task.createdAt;
+    const budgets: RecipeBudgets = {
+      maxTokens: 16_000,
+      maxWallClockMs: Math.max(60_000, this.#config.aerialTimeoutMs),
+      maxCostMicros: this.#config.providerMode === "fake" ? 0 : 5_000_000,
+    };
+    let record = await this.#orchestrationStore.getRun(task.projectId, runId);
+    if (record === undefined) {
+      const run = createDefaultAgentRunPlan({
+        runId,
+        generationId: task.id,
+        recipeId: `agent-recipe:${task.id}:${attempt.attemptNumber}`,
+        routerId: "product-capability-router-v1",
+        modelPolicyRef: this.#modelPolicy.policyId,
+        createdAt,
+        budgets,
+        dataClass: "project_private",
+      });
+      record = await this.#orchestrationStore.createRun({
+        projectId: task.projectId,
+        boardId: task.boardId,
+        taskId: task.id,
+        authorizedPhases: [...DEFAULT_AGENT_RUN_PHASES],
+        run,
+        observation: createInitialAgentRunObservation(run),
+        actorId: task.actorId,
+        idempotencyKey: `agent-orchestration-create:${task.id}:${attempt.attemptNumber}`,
+      });
+    }
+    const executor = new ProductAgentNodeExecutor({
+      task,
+      blobStore: this.#blobStore,
+      mode: this.#config.providerMode,
+      now: () => this.#identity.now(),
+      ...(this.#config.providerMode === "aerial" ? {
+        aerial: {
+          baseUrl: this.#config.aerialBaseUrl,
+          apiKeyFile: this.#config.aerialApiKeyFile!,
+          timeoutMs: this.#config.aerialTimeoutMs,
+        },
+      } : {}),
+    });
+    const orchestrator = new AgentOrchestrator(this.#orchestrationStore, executor, {
+      actorId: task.actorId,
+      maxParallelism: 2,
+      maxAttemptsPerNode: 2,
+      models: this.#models,
+      policies: [this.#modelPolicy],
+      identity: { now: () => this.#identity.now(), newId: () => this.#identity.newId() },
+    });
+    const executed = await orchestrator.run(task.projectId, runId, {
+      recoverInterrupted: context.attempt.leaseVersion > 1,
+    });
+    if (executed.observation.status !== "succeeded") {
+      throw new Error(`Agent orchestration ${runId} ended ${executed.observation.status}`);
+    }
+    return runId;
   }
 
   async generate(context: Parameters<AgentProviderPort["generate"]>[0]) {
@@ -218,6 +318,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     if (baseSnapshot === undefined || baseSnapshot.boardSequence !== task.baseBoardRevision) {
       throw new Error("Prototype Candidate provider could not resolve the task base snapshot");
     }
+    const orchestrationRunId = await this.#orchestrate(context);
     const candidateSetId = `candidate-set:${task.id}:${attempt.attemptNumber}`;
     const revisionId = `candidate-revision:${task.id}:${attempt.attemptNumber}:1`;
     const operationId = `candidate-operation:${task.id}:${attempt.attemptNumber}:1`;
@@ -371,7 +472,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
         expectedRevision: element.elementRevision,
       })), ...artifactPreconditions],
       previewRefs,
-      validation: { status: "valid", messages: [semanticScope === undefined ? (selected ? "selection-aware deterministic Board proposal" : "deterministic local Demo provider") : semanticSummary ?? "semantic Prototype proposal"] },
+      validation: { status: "valid", messages: [semanticScope === undefined ? (selected ? "selection-aware deterministic Board proposal" : "deterministic local Demo provider") : semanticSummary ?? "semantic Prototype proposal", `reviewed by ${orchestrationRunId}`] },
       provenance: {
         source: "agent-apply",
         taskId: task.id,
@@ -692,6 +793,7 @@ export function createPostgresRuntimeComposition(
       const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
       const workflowGraphStore = new PostgresWorkflowGraphStore(resource.sql);
       const workflowRunStore = new PostgresWorkflowRunStore(resource.sql);
+      const agentOrchestrationStore = new PostgresAgentOrchestrationStore(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
       const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
@@ -716,6 +818,8 @@ export function createPostgresRuntimeComposition(
         artifactStore,
         blobStore,
         semanticEditProvider,
+        agentOrchestrationStore,
+        config,
       );
       const service = new AgentLifecycleService(facade, provider, {
         now,
@@ -767,6 +871,20 @@ export function createPostgresRuntimeComposition(
         clock: new RealWorkerClock(),
         mintLeaseToken: randomUUID,
       });
+      const lifecycleHandler = createPostgresLifecycleHandler(facade, config);
+      const orchestrationHandler = createAgentOrchestrationHandler(
+        agentOrchestrationStore,
+        facade,
+        blobStore,
+        {
+          projectId: config.projectId,
+          boardId: config.boardId,
+          callerActorId: config.callerActorId,
+          agentActorId: config.agentActorId,
+          authorizeBoard: (boardId) => config.devAuthEnabled && boardId === config.boardId,
+          now,
+        },
+      );
       return {
         workspaceHandler,
         workflowGraphHandler: createWorkflowGraphHandler(workflowGraphStore, {
@@ -784,7 +902,15 @@ export function createPostgresRuntimeComposition(
           actorId: config.callerActorId,
           authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
         }),
-        handler: createPostgresLifecycleHandler(facade, config),
+        handler: (raw) => {
+          const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
+            ? (raw as Record<string, unknown>)["path"]
+            : undefined;
+          const pathname = typeof path === "string" ? path.split("?", 1)[0] ?? "" : "";
+          return /^\/api\/boards\/[^/]+\/agent-tasks\/[^/]+\/orchestration-runs(?:\/|$)/u.test(pathname)
+            ? orchestrationHandler(raw)
+            : lifecycleHandler(raw);
+        },
         candidateHandler: createPostgresCandidateHandler(resource.sql, config),
         worker: new CompositeRuntimeWorker([agentWorker, workflowWorker]),
         relay: new RelayLoop(pump, config.relayPollMs),

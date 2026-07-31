@@ -350,3 +350,20 @@ depends on durable revision, graph, and Agent truth established earlier.
   unresolved. All 13 Agent runtime tests, 34 Agent lifecycle contract tests, the
   7 real PostgreSQL orchestration contracts, and repository-wide verification
   pass.
+- Phase 3 batch 4 is complete: every product Candidate attempt now executes one
+  durable Agent orchestration Run before Candidate creation, and Candidate
+  readiness fails closed unless the Run succeeds. Deterministic and Aerial node
+  executors persist each of the nine node outputs as a hash-addressed referenced
+  blob with its exact Attempt, model route, dependency outputs, findings, and
+  repair lineage. Board/Task-authorized read APIs list Runs, return the complete
+  Run snapshot, and resolve intermediate artifact payloads through their exact
+  blob scope. Product Runtime tests pass 46/46, Product tests 148/148, Blob
+  contracts 6/6, Agent Runtime tests 13/13, the 7 real PostgreSQL orchestration
+  contracts pass, and the runtime PostgreSQL E2E proves one successful nine-node
+  Run, one reviewer blocker resolved by repair, 19 immutable observation
+  revisions, nine stored node-output blobs, and byte-identical Run/artifact reads
+  after runtime restart. Repository-wide verification passes.
+- Phase 3 batch 5 is next: expose the orchestration client contract and render
+  the live Agent task tree, dependencies, Attempts, routes, budgets, handoffs,
+  artifacts, and reviewer/repair state in the product UI, then close it with
+  real-browser acceptance.

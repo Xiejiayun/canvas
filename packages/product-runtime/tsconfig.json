@@ -16,8 +16,11 @@
     "paths": {
       "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
       "@societas/agent-lifecycle": ["../agent-lifecycle/src/index.ts"],
+      "@societas/agent-lifecycle-contracts": ["../agent-lifecycle-contracts/src/index.ts"],
       "@societas/agent-lifecycle-transport": ["../agent-lifecycle-transport/src/index.ts"],
       "@societas/agent-lifecycle-worker": ["../agent-lifecycle-worker/src/index.ts"],
+      "@societas/agent-runtime": ["../agent-runtime/src/index.ts"],
+      "@societas/blob-store-contracts": ["../blob-store-contracts/src/index.ts"],
       "@societas/board-service": ["../board-service/src/index.ts"],
       "@societas/board-schema": ["../board-schema/src/index.ts"],
       "@societas/outbox-relay-pump": ["../outbox-relay-pump/src/index.ts"],

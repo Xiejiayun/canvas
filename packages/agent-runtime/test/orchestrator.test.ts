@@ -131,7 +131,7 @@ function resultFor(context: AgentNodeExecutionContext, options: { finding?: bool
     message: `${context.node.nodeId} complete`,
     outputRefs: [artifactRef],
     sources: source,
-    intermediateArtifacts: [{ artifactRef, nodeId: context.node.nodeId, kind: "agent-output", contentHash: HASH, createdAt: NOW }],
+    intermediateArtifacts: [{ artifactRef, nodeId: context.node.nodeId, attemptId: context.attemptId, kind: "agent-output", contentHash: HASH, createdAt: NOW }],
     handoffs: downstream === undefined ? [] : [{
       handoffId: `handoff-${context.node.nodeId}-${downstream.nodeId}`,
       fromNodeId: context.node.nodeId,

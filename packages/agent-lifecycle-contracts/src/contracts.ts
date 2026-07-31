@@ -236,6 +236,7 @@ export interface AgentSourceReference {
 export interface AgentIntermediateArtifact {
   artifactRef: ID;
   nodeId: ID;
+  attemptId: ID;
   kind: string;
   contentHash: string;
   createdAt: ISODateTime;

@@ -1,4 +1,6 @@
 export * from "./config.js";
+export * from "./agent-node-executor.js";
+export * from "./agent-orchestration-handler.js";
 export * from "./diagram-export.js";
 export * from "./postgres-runtime.js";
 export * from "./prototype-generation-provider.js";

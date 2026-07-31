@@ -254,6 +254,24 @@ const routeCases = [
     url: "/api/boards/board-1/agent-tasks/task-1/candidate-sets",
   },
   {
+    name: "agent task orchestration runs",
+    handler: "agentLifecycle",
+    method: "GET",
+    url: "/api/boards/board-1/agent-tasks/task-1/orchestration-runs",
+  },
+  {
+    name: "agent task orchestration run",
+    handler: "agentLifecycle",
+    method: "GET",
+    url: "/api/boards/board-1/agent-tasks/task-1/orchestration-runs/run-1",
+  },
+  {
+    name: "agent task orchestration artifact",
+    handler: "agentLifecycle",
+    method: "GET",
+    url: "/api/boards/board-1/agent-tasks/task-1/orchestration-runs/run-1/artifacts/artifact-1",
+  },
+  {
     name: "retry agent task",
     handler: "agentLifecycle",
     method: "POST",

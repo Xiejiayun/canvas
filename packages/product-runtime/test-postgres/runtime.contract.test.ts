@@ -34,6 +34,46 @@ interface WorkflowRunSnapshotView {
   }>;
 }
 
+interface AgentOrchestrationRunView {
+  projectId: string;
+  boardId: string;
+  taskId: string;
+  observationVersion: number;
+  run: {
+    runId: string;
+    phaseDag: Array<{ nodeId: string; role: string }>;
+  };
+  observation: {
+    status: string;
+    nodeObservations: Array<{
+      nodeId: string;
+      status: string;
+      attemptIds: string[];
+      attemptRoutes: Array<{
+        policyId: string;
+        selectedModelId: string;
+        selectedProviderId: string;
+        fallbackModelIds: string[];
+      }>;
+      outputRefs: string[];
+    }>;
+    intermediateArtifacts: Array<{
+      artifactRef: string;
+      nodeId: string;
+      attemptId: string;
+      contentHash: string;
+    }>;
+    findings: Array<{
+      findingId: string;
+      reviewerNodeId: string;
+      subjectNodeId: string;
+      severity: string;
+      status: string;
+      repairAttempt: number;
+    }>;
+  };
+}
+
 function objectBody(response: ApiHandlerResponse): Record<string, unknown> {
   if (typeof response.body !== "object" || response.body === null || Array.isArray(response.body)) {
     throw new Error("expected object response body");
@@ -284,6 +324,80 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
 
     const ready = await waitForReadyTask(handler, created.task.task.id);
     await waitForReadyTask(handler, secondCreated.task.task.id);
+    const orchestrationListPath = `/api/boards/board-demo/agent-tasks/${created.task.task.id}/orchestration-runs`;
+    const orchestrationList = await handler({ method: "GET", path: orchestrationListPath });
+    assert.equal(orchestrationList.statusCode, 200);
+    const orchestrationRuns = objectBody(orchestrationList)["runs"] as AgentOrchestrationRunView[];
+    assert.equal(orchestrationRuns.length, 1);
+    const agentRun = orchestrationRuns[0]!;
+    const orchestrationRunPath = `${orchestrationListPath}/${encodeURIComponent(agentRun.run.runId)}`;
+    assert.deepEqual(
+      agentRun.run.phaseDag.map((node) => [node.nodeId, node.role]),
+      [
+        ["planner", "planner"],
+        ["strategist", "strategist"],
+        ["research", "specialist"],
+        ["build", "specialist"],
+        ["operate", "operator"],
+        ["review", "reviewer"],
+        ["repair", "specialist"],
+        ["verify-repair", "reviewer"],
+        ["package", "operator"],
+      ],
+    );
+    assert.equal(agentRun.observation.status, "succeeded");
+    assert.equal(agentRun.observation.intermediateArtifacts.length, 9);
+    for (const node of agentRun.observation.nodeObservations) {
+      assert.equal(node.status, "succeeded", node.nodeId);
+      assert.equal(node.attemptIds.length, 1, node.nodeId);
+      assert.deepEqual(node.attemptRoutes, [{
+        policyId: "product-default",
+        selectedModelId: config.modelOrAgentId,
+        selectedProviderId: config.providerId,
+        fallbackModelIds: [],
+      }], node.nodeId);
+      const artifact = agentRun.observation.intermediateArtifacts.find(
+        (candidate) => candidate.nodeId === node.nodeId,
+      );
+      assert.ok(artifact, node.nodeId);
+      assert.equal(artifact.attemptId, node.attemptIds[0], node.nodeId);
+      assert.deepEqual(node.outputRefs, [artifact.artifactRef], node.nodeId);
+    }
+    assert.deepEqual(
+      agentRun.observation.findings.map((finding) => ({
+        reviewerNodeId: finding.reviewerNodeId,
+        subjectNodeId: finding.subjectNodeId,
+        severity: finding.severity,
+        status: finding.status,
+        repairAttempt: finding.repairAttempt,
+      })),
+      [{
+        reviewerNodeId: "review",
+        subjectNodeId: "operate",
+        severity: "blocker",
+        status: "resolved",
+        repairAttempt: 0,
+      }],
+    );
+    const repairObservation = agentRun.observation.nodeObservations.find((node) => node.nodeId === "repair")!;
+    const repairArtifact = agentRun.observation.intermediateArtifacts.find((artifact) => artifact.nodeId === "repair")!;
+    assert.equal(repairArtifact.attemptId, repairObservation.attemptIds[0]);
+    const repairArtifactPath = `${orchestrationRunPath}/artifacts/${encodeURIComponent(repairArtifact.artifactRef)}`;
+    const repairArtifactResponse = await handler({ method: "GET", path: repairArtifactPath });
+    assert.equal(repairArtifactResponse.statusCode, 200);
+    const repairArtifactBody = objectBody(repairArtifactResponse);
+    assert.deepEqual(repairArtifactBody["artifact"], repairArtifact);
+    const repairPayload = repairArtifactBody["payload"] as {
+      nodeId: string;
+      attemptId: string;
+      resolvedFindingIds: string[];
+    };
+    assert.equal(repairPayload.nodeId, "repair");
+    assert.equal(repairPayload.attemptId, repairObservation.attemptIds[0]);
+    assert.deepEqual(repairPayload.resolvedFindingIds, [agentRun.observation.findings[0]!.findingId]);
+    const orchestrationSnapshot = await handler({ method: "GET", path: orchestrationRunPath });
+    assert.equal(orchestrationSnapshot.statusCode, 200);
+    assert.deepEqual(objectBody(orchestrationSnapshot)["run"], agentRun);
     const events = await handler({
       method: "GET",
       path: `/api/boards/board-demo/agent-tasks/${created.task.task.id}/events?afterSequence=0`,
@@ -412,6 +526,35 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       board_transactions: 1,
       apply_records: 1,
     });
+    const orchestrationPersistence = await verificationPool.query(
+      `SELECT
+        (SELECT COUNT(*)::int FROM agent_orchestration_run
+         WHERE project_id = 'project-demo' AND task_id = $1 AND run_id = $2) AS runs,
+        (SELECT COUNT(*)::int FROM agent_orchestration_observation_revision
+         WHERE project_id = 'project-demo' AND run_id = $2) AS observation_revisions,
+        (SELECT COUNT(*)::int FROM content_blob_descriptor d
+         WHERE d.project_id = 'project-demo'
+           AND d.blob_class = 'derived'
+           AND d.scope->>'outputKind' = 'agent_node_output'
+           AND d.scope->>'revisionId' LIKE $3) AS node_output_descriptors,
+        (SELECT COUNT(DISTINCT b.content_hash)::int
+         FROM content_blob b
+         JOIN content_blob_descriptor d
+           ON d.project_id = b.project_id
+          AND d.content_hash = b.content_hash
+          AND d.blob_class = b.blob_class
+         WHERE b.project_id = 'project-demo'
+           AND b.blob_class = 'derived'
+           AND d.scope->>'outputKind' = 'agent_node_output'
+           AND d.scope->>'revisionId' LIKE $3) AS node_output_blobs`,
+      [created.task.task.id, agentRun.run.runId, `agent-node-output:${agentRun.run.runId}:%`],
+    );
+    assert.deepEqual(orchestrationPersistence.rows[0], {
+      runs: 1,
+      observation_revisions: 19,
+      node_output_descriptors: 9,
+      node_output_blobs: 9,
+    });
 
     let shutdownStarted = Date.now();
     await runtime.stop();
@@ -441,6 +584,9 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       await workflowRunHandler({ method: "GET", path: `${workflowRunPath}/events` }),
       completedWorkflowEvents,
     );
+    assert.deepEqual(await handler({ method: "GET", path: orchestrationListPath }), orchestrationList);
+    assert.deepEqual(await handler({ method: "GET", path: orchestrationRunPath }), orchestrationSnapshot);
+    assert.deepEqual(await handler({ method: "GET", path: repairArtifactPath }), repairArtifactResponse);
 
     const restartCreateRequest = structuredClone(createRequest);
     restartCreateRequest.body.baseBoardRevision = 1;

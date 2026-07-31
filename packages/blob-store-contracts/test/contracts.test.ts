@@ -51,11 +51,16 @@ test("descriptor closes source, derived, and evidence class-specific scope and r
     validateBlobDescriptor(
       descriptor({
         class: "derived",
-        scope: { class: "derived", revisionId: "code-1", attemptId: "attempt-1", outputKind: "prototype_document" },
+        scope: { class: "derived", revisionId: "code-1", attemptId: "attempt-1", outputKind: "agent_node_output" },
         retention: { kind: "preview_cache", expiresAt: "2026-07-19T00:00:00Z" },
       }),
     ),
   );
+  invalid(() => validateBlobDescriptor(descriptor({
+    class: "derived",
+    scope: { class: "derived", revisionId: "code-1", outputKind: "agent_node_output" },
+    retention: { kind: "referenced" },
+  })), "missing_field");
   assert.doesNotThrow(() =>
     validateBlobDescriptor(
       descriptor({

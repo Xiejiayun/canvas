@@ -279,7 +279,7 @@ function observation(overrides: Partial<AgentRunObservation> = {}): AgentRunObse
     status: "succeeded",
     nodeObservations,
     sources: [{ sourceRef: "source-1", nodeId: "b", uri: "https://example.com", title: "Source", contentHash: DIGEST }],
-    intermediateArtifacts: [{ artifactRef: "artifact-b", nodeId: "b", kind: "proposal", contentHash: DIGEST, createdAt: NOW }],
+    intermediateArtifacts: [{ artifactRef: "artifact-b", nodeId: "b", attemptId: "attempt-b-1", kind: "proposal", contentHash: DIGEST, createdAt: NOW }],
     handoffs: [{ handoffId: "handoff-b-c", fromNodeId: "b", toNodeId: "c", summary: "Review proposal", sourceRefs: ["source-1"], artifactRefs: ["artifact-b"], createdAt: NOW }],
     findings: [],
     updatedAt: NOW,
@@ -350,8 +350,8 @@ test("observation transitions append retry Attempts and preserve cumulative evid
   assert.doesNotThrow(() => validateAgentRunObservationTransition(failed, retry, run));
 
   const corrupt = structuredClone(retry);
-  corrupt.nodeObservations[1]!.attemptIds = ["attempt-b-2"];
-  corrupt.nodeObservations[1]!.attemptRoutes = [corrupt.nodeObservations[1]!.attemptRoutes[1]!];
+  corrupt.nodeObservations[1]!.attemptIds = ["attempt-b-1"];
+  corrupt.nodeObservations[1]!.attemptRoutes = [corrupt.nodeObservations[1]!.attemptRoutes[0]!];
   assert.throws(() => validateAgentRunObservationTransition(retry, corrupt, run), /preserve prior entries/);
   const regressed = structuredClone(retry);
   regressed.nodeObservations[1]!.usage.inputTokens = 0;

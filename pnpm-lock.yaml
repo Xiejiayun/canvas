@@ -578,12 +578,21 @@ importers:
       '@societas/agent-lifecycle':
         specifier: workspace:*
         version: link:../agent-lifecycle
+      '@societas/agent-lifecycle-contracts':
+        specifier: workspace:*
+        version: link:../agent-lifecycle-contracts
       '@societas/agent-lifecycle-transport':
         specifier: workspace:*
         version: link:../agent-lifecycle-transport
       '@societas/agent-lifecycle-worker':
         specifier: workspace:*
         version: link:../agent-lifecycle-worker
+      '@societas/agent-runtime':
+        specifier: workspace:*
+        version: link:../agent-runtime
+      '@societas/blob-store-contracts':
+        specifier: workspace:*
+        version: link:../blob-store-contracts
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema

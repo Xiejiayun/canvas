@@ -271,7 +271,7 @@ export function validateAgentRunObservation(
     });
   };
   const sources = validateLinkedArray("sources", ["sourceRef", "nodeId", "uri", "title", "contentHash"], ["nodeId"]);
-  const artifacts = validateLinkedArray("intermediateArtifacts", ["artifactRef", "nodeId", "kind", "contentHash", "createdAt"], ["nodeId"]);
+  const artifacts = validateLinkedArray("intermediateArtifacts", ["artifactRef", "nodeId", "attemptId", "kind", "contentHash", "createdAt"], ["nodeId"]);
   const handoffs = validateLinkedArray("handoffs", ["handoffId", "fromNodeId", "toNodeId", "summary", "sourceRefs", "artifactRefs", "createdAt"], ["fromNodeId", "toNodeId"]);
   const uniqueBy = (items: readonly Rec[], key: string, path: string): Set<string> => {
     const ids = items.map((item) => item[key] as string);
@@ -286,6 +286,10 @@ export function validateAgentRunObservation(
     if (artifact === undefined) fail(`$.nodeObservations[${index}].outputRefs[${outputIndex}]`, "does not reference an intermediate artifact");
     if (artifact["nodeId"] !== nodeObservation.nodeId) fail(`$.nodeObservations[${index}].outputRefs[${outputIndex}]`, "belongs to another node");
   }));
+  artifacts.forEach((artifact, index) => {
+    const nodeObservation = observed.find((item) => item.nodeId === artifact["nodeId"]);
+    if (!nodeObservation?.attemptIds.includes(artifact["attemptId"] as string)) fail(`$.intermediateArtifacts[${index}].attemptId`, "is not an Attempt of the artifact node");
+  });
   handoffs.forEach((handoff, index) => {
     const target = nodes.get(handoff["toNodeId"] as string)!;
     if (!target.dependsOn.includes(handoff["fromNodeId"] as string)) fail(`$.handoffs[${index}].fromNodeId`, "must be a dependency of the handoff target");

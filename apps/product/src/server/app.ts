@@ -217,6 +217,21 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
     "/api/boards/:boardId/agent-tasks/:taskId/cancel",
     handlers.agentLifecycle,
   );
+  registerGetRoute(
+    app,
+    "/api/boards/:boardId/agent-tasks/:taskId/orchestration-runs",
+    handlers.agentLifecycle,
+  );
+  registerGetRoute(
+    app,
+    "/api/boards/:boardId/agent-tasks/:taskId/orchestration-runs/:runId",
+    handlers.agentLifecycle,
+  );
+  registerGetRoute(
+    app,
+    "/api/boards/:boardId/agent-tasks/:taskId/orchestration-runs/:runId/artifacts/:artifactRef",
+    handlers.agentLifecycle,
+  );
 }
 
 export async function createProductServer(
