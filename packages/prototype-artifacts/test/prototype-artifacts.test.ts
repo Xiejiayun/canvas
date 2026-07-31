@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  DIAGRAM_TYPES,
+  diagramTypeForIntent,
   generateDemoPrototype,
   PrototypeArtifactValidationError,
   validatePrototypeArtifactDocument,
@@ -30,18 +32,50 @@ test("deterministic generator produces editable multi-page mobile and web protot
   }
 });
 
-test("deterministic generator produces native architecture, flowchart, and sequence diagrams", () => {
-  for (const kind of ["architecture", "flowchart", "sequence"] as const) {
+test("deterministic generator produces every Canvas diagram type with native editable content", () => {
+  const nativeNodeType = {
+    architecture: "boundary",
+    class: "class",
+    activity: "initial-node",
+    "state-machine": "initial-state",
+    "use-case": "use-case",
+    component: "component",
+    deployment: "device",
+    object: "object-instance",
+    package: "package",
+    "composite-structure": "part",
+    communication: "communication-lifeline",
+    sequence: "lifeline",
+    brainstorm: "root-topic",
+    mindmap: "root-topic",
+    flowchart: "start",
+  } as const;
+  for (const kind of DIAGRAM_TYPES) {
     const document = generateDemoPrototype({ kind, prototypeId: `prototype-${kind}`, intent: "Order processing", now: NOW });
     assert.equal(document.kind, "diagram");
     assert.equal(document.diagramType, kind);
-    assert.equal(document.nodeOrder.length, 4);
-    assert.equal(document.edgeOrder.length, 3);
+    assert.ok(document.nodeOrder.length >= 4);
+    assert.ok(document.edgeOrder.length >= 3);
+    assert.ok(Object.values(document.nodes).some((node) => node.type === nativeNodeType[kind]));
     if (kind === "sequence") {
       assert.ok(Object.values(document.nodes).every((node) => node.type === "lifeline"));
       assert.ok(Object.values(document.edges).every((edge) => edge.kind === "message"));
     }
   }
+});
+
+test("generic Diagram generation has a deterministic architecture fallback", () => {
+  const document = generateDemoPrototype({ kind: "diagram", prototypeId: "prototype-auto", intent: "Map the system", now: NOW });
+  assert.equal(document.kind, "diagram");
+  assert.equal(document.diagramType, "architecture");
+});
+
+test("diagram intent classification covers the latest English and Chinese Canvas vocabulary", () => {
+  assert.equal(diagramTypeForIntent("Create a UML composite structure diagram"), "composite-structure");
+  assert.equal(diagramTypeForIntent("画一个订单状态机图"), "state-machine");
+  assert.equal(diagramTypeForIntent("在线购物用例图"), "use-case");
+  assert.equal(diagramTypeForIntent("checkout communication diagram"), "communication");
+  assert.equal(diagramTypeForIntent("release mind map"), "mindmap");
 });
 
 test("different intents produce visibly different deterministic UI copy", () => {

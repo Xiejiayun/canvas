@@ -1,7 +1,7 @@
 import type { ID, ISODateTime } from "@societas/board-schema";
+import type { DiagramNodeType, DiagramType } from "./diagram-types.js";
 
 export type UiPrototypePreset = "mobile" | "web";
-export type DiagramType = "architecture" | "flowchart" | "sequence";
 export type PrototypeArtifactKind = "ui" | "diagram" | "blank";
 export type PrototypeRevisionStatus = "draft" | "kept";
 
@@ -83,7 +83,7 @@ export interface UiPrototypeDocument {
 
 export interface DiagramNode extends Point, Size {
   id: ID;
-  type: "box" | "actor" | "database" | "service" | "decision" | "lifeline";
+  type: DiagramNodeType;
   label: string;
 }
 
@@ -147,3 +147,4 @@ export interface PrototypeArtifactRecord {
 }
 
 export type { ID, ISODateTime } from "@societas/board-schema";
+export type { DiagramNodeType, DiagramType } from "./diagram-types.js";

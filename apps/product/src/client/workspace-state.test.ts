@@ -29,6 +29,21 @@ describe("workspace reducer", () => {
     expect(home.prototypes).toHaveLength(1);
   });
 
+  it("tracks real generation phases as Todo progress and marks the active failure", () => {
+    const initial = createInitialWorkspaceState(snapshot());
+    const started = workspaceReducer(initial, { type: "generationStarted", placeholderId: "pending", anchor: { x: 900, y: 0 }, label: "Generating Diagram" });
+    const validating = workspaceReducer(started, { type: "generationProgressed", placeholderId: "pending", phase: "validating" });
+    const pending = validating.prototypes.find((prototype) => prototype.id === "pending");
+
+    expect(pending).toMatchObject({ generationProgress: 75, generationLabel: "Validating generated content" });
+    expect(pending?.generationSteps?.map((step) => step.status)).toEqual(["complete", "complete", "active", "pending"]);
+
+    const failed = workspaceReducer(validating, { type: "generationFailed", placeholderId: "pending", message: "Schema mismatch" });
+    const failedPrototype = failed.prototypes.find((prototype) => prototype.id === "pending");
+    expect(failedPrototype).toMatchObject({ status: "failed", generationLabel: "Schema mismatch", generationProgress: 75 });
+    expect(failedPrototype?.generationSteps?.[2]?.status).toBe("failed");
+  });
+
   it("selects and edits a node with undo and redo", () => {
     const initial = createInitialWorkspaceState(snapshot());
     const prototype = initial.prototypes[0];
@@ -43,6 +58,7 @@ describe("workspace reducer", () => {
     const redone = workspaceReducer(undone, { type: "redo" });
 
     expect(selected.selection.nodeIds).toEqual([node.id]);
+    expect(edited.syncStatus).toBe("local");
     expect((edited.prototypes[0]?.kind === "mobile" ? edited.prototypes[0].pages[0]?.nodes[0]?.text : undefined)).toBe("Edited headline");
     expect((undone.prototypes[0]?.kind === "mobile" ? undone.prototypes[0].pages[0]?.nodes[0]?.text : undefined)).toBe(node.text);
     expect((redone.prototypes[0]?.kind === "mobile" ? redone.prototypes[0].pages[0]?.nodes[0]?.text : undefined)).toBe("Edited headline");
@@ -54,7 +70,9 @@ describe("workspace reducer", () => {
     const reverted = workspaceReducer(initial, { type: "revertSelected" });
 
     expect(kept.prototypes[0]?.status).toBe("kept");
+    expect(kept.syncStatus).toBe("saved");
     expect(reverted.prototypes).toEqual([]);
+    expect(reverted.syncStatus).toBe("saved");
     expect(reverted.selection).toEqual({ nodeIds: [] });
   });
 

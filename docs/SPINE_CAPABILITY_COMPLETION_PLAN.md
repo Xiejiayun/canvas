@@ -1,0 +1,212 @@
+# Canvas Capability Completion Plan
+
+Status: Active
+Owner: Canvas product and engineering
+Started: 2026-07-31
+
+## 1. Outcome
+
+Deliver a production-quality, AI-native spatial workspace that combines:
+
+- responsive direct manipulation and native editable artifacts;
+- explicit workflow blocks, persisted context edges, and dependency-aware runs;
+- strong, observable Agent orchestration with reviewable candidate changes;
+- reusable context, branch/rerun, variants, research ingestion, and polished
+  deliverables;
+- team sharing, public automation surfaces, and Azure deployment readiness.
+
+Every implementation batch must be reviewed, pass its narrow tests and the
+repository-wide verification gate, receive real UI or API acceptance where
+applicable, then land as one coherent commit on `main` and be pushed before the
+next batch starts.
+
+## 2. Non-negotiable product rules
+
+1. A UI label is truthful only when the durable server path implements it.
+2. Agent output is proposed state until an explicit candidate review/apply step.
+3. Artifact semantics remain owned by their artifact package; workflow metadata
+   must not turn the board schema into a universal document format.
+4. Humans and Agents operate on the same persisted graph and revision identities.
+5. Long-running work is asynchronous, observable, retryable, and idempotent.
+6. Generated executable content never shares the editor origin or ambient secrets.
+7. Performance, accessibility, recovery, and visual quality are release gates.
+
+## 3. Delivery phases
+
+### Phase 0 — Publish the current UI and native Diagram baseline
+
+Scope:
+
+- finish and review the current infinite-canvas UI changes;
+- preserve native editable UI/Diagram documents and Diagram SVG/PNG export;
+- verify the expanded Diagram vocabulary, generation validation, workspace
+  persistence, object manipulation, preview, Keep, and Discard paths;
+- exclude local browser logs and generated output from source control.
+
+Acceptance:
+
+- repository-wide lint, typecheck, tests, and build pass;
+- entry, generation, editing, export, and recovery evidence is reviewable;
+- the diff is one coherent baseline feature and has no unrelated generated files.
+
+### Phase 1 — Make selection-aware generation true end to end
+
+Scope:
+
+- send the selected artifact revision, page, semantic object IDs, and bounded
+  context projection to the server;
+- create a durable Agent task whose output is a CandidateRevision, never a direct
+  replacement of canonical state;
+- expose progress, candidate preview, conflict state, Apply/Keep, retry, cancel,
+  and failure recovery in the current workspace;
+- persist direct edits as draft revisions instead of showing client-timer Saved.
+
+Acceptance:
+
+- a prompt scoped to one selected object changes only its declared write set;
+- refresh/restart recovers the draft and task state;
+- stale base revisions produce a visible conflict and cannot overwrite newer work;
+- one Apply produces one undoable durable transaction.
+
+### Phase 2 — Add the workflow graph
+
+Scope:
+
+- introduce persisted WorkflowBlock and WorkflowEdge contracts without changing
+  UI/Diagram artifact ownership;
+- ship initial Input/Source, Prompt/Research, Prototype/Diagram, Review, and Export
+  blocks;
+- implement acyclic graph validation, topological execution, bounded parallelism,
+  cancellation, retries, run snapshots, and per-block status;
+- support direct block creation, connection, configuration, and execution on the
+  infinite canvas.
+
+Acceptance:
+
+- connected blocks pass typed context and run in dependency order;
+- independent branches execute concurrently within a configured limit;
+- cycles and incompatible context fail before execution with actionable UI errors;
+- a completed run can be reconstructed from persisted graph and event history.
+
+### Phase 3 — Complete Agent orchestration and observability
+
+Scope:
+
+- connect the existing Agent lifecycle, worker, candidate, and presence services to
+  the product UI;
+- add planning, strategist, specialist Persona, reviewer, and atomic operator roles;
+- render the live task tree, dependencies, handoffs, sources, budgets, progress,
+  intermediate artifacts, and reviewer findings;
+- add model capability routing, a curated model registry, fallbacks, and policy
+  controls without coupling documents to provider identifiers.
+
+Acceptance:
+
+- a complex request visibly decomposes into parallel and dependent tasks;
+- reviewer failure blocks candidate readiness and can trigger a bounded repair;
+- retries create new Attempts without corrupting earlier evidence;
+- every final claim links to its task, source, and artifact lineage.
+
+### Phase 4 — Context, branching, variants, and large-canvas navigation
+
+Scope:
+
+- implement explicit edges, `@` references, project memory, context previews, and
+  token/cost estimates;
+- add local rerun versus downstream branch rerun, immutable branch lineage,
+  compare/promote/discard, and true multi-model variants;
+- add content search, jump-to-result, frames, collapse/expand, bookmarks, and
+  scalable canvas organization.
+
+Acceptance:
+
+- rerunning an upstream block invalidates and recomputes only the selected branch;
+- variants share a verified base revision and preserve independent lineage;
+- search covers labels and artifact content and navigates to the exact object;
+- collapsed groups still execute and propagate context correctly.
+
+### Phase 5 — Research ingestion and finished deliverables
+
+Scope:
+
+- add Note, File, URL/Web Page, YouTube transcript, Folder, Folder Synthesis, List,
+  Table, Deep Research, and controlled Browser blocks;
+- add image generation/editing through capability-gated providers;
+- deliver reproducible React/HTML/ZIP first, followed by PDF/PNG, PPTX, DOCX, and
+  XLSX artifact builders with rendered verification;
+- expose hosted preview, download, provenance, citations, and artifact history.
+
+Acceptance:
+
+- imported sources are hash-addressed, permission-scoped, reusable, and searchable;
+- Folder Synthesis processes files independently before aggregation;
+- browser actions run in an isolated, allowlisted environment with an audit trail;
+- every exported file passes format validation and visual/rendered QA.
+
+### Phase 6 — Sharing, collaboration, and automation surfaces
+
+Scope:
+
+- add authenticated team workspaces, owner/editor/commenter/viewer permissions,
+  canvas and deliverable links, comments, presence, and access requests;
+- expose versioned asynchronous Run, status, graph, task, artifact, and webhook APIs;
+- ship TypeScript and Python clients plus an authenticated MCP server;
+- add reusable templates, variables, scheduled runs, delivery integrations, quotas,
+  usage visibility, and signed webhook verification/retry.
+
+Acceptance:
+
+- permissions are enforced server-side on HTTP, WebSocket, artifact, and Agent paths;
+- collaborators converge without losing accepted durable operations;
+- API runs are idempotent, inspectable, webhook-driven, and SDK compatible;
+- scheduled runs produce immutable run history and never silently replace results.
+
+### Phase 7 — Production quality gate
+
+Scope:
+
+- benchmark large workflows, artifact rendering, graph execution, and collaboration;
+- complete keyboard, screen-reader, contrast, responsive, and reduced-motion support;
+- exercise threat modeling, sandboxing, secret isolation, rate limits, audit retention,
+  backup/restore, migrations, observability, chaos/restart, and rollback;
+- complete visual review of entry, empty, loading, success, partial, conflict, error,
+  share, and mobile layouts.
+
+Acceptance:
+
+- defined interaction and run latency budgets pass on representative workloads;
+- no critical accessibility, security, data-loss, or visual blockers remain;
+- PostgreSQL/runtime/realtime/worker restarts preserve or recover all durable truth;
+- the complete journey passes from empty project to shared, exported deliverable.
+
+### Phase 8 — Azure release readiness
+
+Scope:
+
+- define production topology, environments, identities, networking, storage,
+  databases, queues, secrets, observability, domains, backups, and cost controls;
+- provide IaC, OIDC CI/CD, migrations, smoke tests, staged rollout, rollback, and
+  disaster-recovery procedures;
+- generate the final operator checklist containing the exact tenant/subscription,
+  DNS, identity, provider credential, policy, and approval actions still requiring
+  the deployment owner.
+
+Acceptance:
+
+- staging deployment and end-to-end smoke tests pass from a clean environment;
+- production deployment is reproducible and requires no local developer state;
+- rollback and restore are exercised, not documented only;
+- the final Azure action list clearly separates automated steps from owner actions.
+
+## 4. Per-batch review gate
+
+Before every commit and push:
+
+1. inspect the complete diff and remove generated or unrelated changes;
+2. run `git diff --check`;
+3. run the narrow tests for the affected contracts and behavior;
+4. run `pnpm verify`;
+5. exercise the affected user-visible path or API end to end;
+6. record evidence and known limits in the relevant contract or acceptance artifact;
+7. commit one coherent capability and push `main`;
+8. confirm local `main` and `origin/main` point to the same commit.

@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useReducer, type Dispatch, type FormEvent } from "react";
-import { CornerDownLeft, History, Plus, Sparkles } from "lucide-react";
+import { ArrowUpRight, Command, History, Plus, Sparkles } from "lucide-react";
+import { diagramTypeForIntent } from "@societas/prototype-artifacts";
 
 import { nextClientId } from "./client-id";
-import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type WorkspaceSnapshot } from "./model";
-import { createHttpProductAdapter, type ProductAdapter } from "./product-adapter";
+import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type GenerationPhase, type WorkspaceSnapshot } from "./model";
+import { createHttpProductAdapter, createLlmProductAdapter, type ProductAdapter } from "./product-adapter";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
@@ -22,8 +23,13 @@ function recommendedPreset(intent: string): EntryPreset | undefined {
   const normalized = intent.toLowerCase();
   if (normalized.includes("mobile") || normalized.includes("ios") || normalized.includes("android")) return "mobile";
   if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("website")) return "web";
-  if (normalized.includes("diagram") || normalized.includes("architecture") || normalized.includes("flow")) return "custom";
+  if (diagramTypeForIntent(intent) !== undefined || normalized.includes("diagram") || intent.includes("图")) return "custom";
   return undefined;
+}
+
+function afterNextPaint(callback: () => void): void {
+  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") callback();
+  else window.requestAnimationFrame(() => callback());
 }
 
 export function IntentEntry({
@@ -41,28 +47,43 @@ export function IntentEntry({
   return (
     <main className="home-shell antialiased">
       <aside className="session-sidebar">
-        <header><span className="brand-symbol">S</span><strong>Canvas</strong></header>
-        <button className="new-session" type="button" onClick={() => dispatch({ type: "setIntent", value: "" })}><Plus size={16} />New session</button>
+        <header className="brand-lockup">
+          <span className="brand-symbol"><Sparkles size={16} /></span>
+          <span><strong>Canvas</strong></span>
+        </header>
+        <button className="new-session" type="button" onClick={() => dispatch({ type: "setIntent", value: "" })}><Plus size={16} /><span>New session</span><ArrowUpRight size={14} /></button>
         <div className="session-heading"><History size={14} /><span>History</span></div>
         <div className="session-list">
           {hasSession ? <button className="session-card" type="button" onClick={onOpenSession}><strong>{state.projectName}</strong><span>{state.prototypes.length} prototypes</span></button> : <p>No sessions yet. Start with a prompt.</p>}
         </div>
-        <small>Local workspace</small>
       </aside>
       <section className="home-main">
-        <div className="home-intro"><span><Sparkles size={14} />Intent to canvas</span><h1>What do you want to make?</h1><p>Create an editable app, web experience, or software diagram.</p></div>
+        <div className="home-intro">
+          <h1>What do you want to make?</h1>
+          <p>Turn a raw idea into an editable interface, experience, or system map.</p>
+        </div>
         <form className="home-composer" onSubmit={onCreate}>
+          <span className="composer-command" aria-hidden="true"><Command size={17} /></span>
           <textarea autoFocus required rows={1} value={state.intent} onChange={(event) => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Describe a product, experience, or system…" aria-label="Creation prompt" />
-          <button type="submit" disabled={state.intent.trim() === ""} aria-label="Create session"><span>Enter</span><CornerDownLeft size={17} /></button>
+          <span className="composer-hint">Shift ↵ for line break</span>
+          <button type="submit" disabled={state.intent.trim() === ""} aria-label="Create session"><span>Enter</span><ArrowUpRight size={17} /></button>
         </form>
-        <div className="prompt-examples">{["Mobile finance app", "Web analytics workspace", "Platform architecture diagram"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}>{example}</button>)}</div>
+        <div className="prompt-starters">
+          <span>Examples</span>
+          <div className="prompt-examples">
+            {["Mobile finance app", "Analytics workspace", "Payment architecture", "Order flowchart"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}>{example}<ArrowUpRight size={12} /></button>)}
+          </div>
+        </div>
       </section>
     </main>
   );
 }
 
 export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
-  const adapter = useMemo(() => injectedAdapter ?? createHttpProductAdapter(), [injectedAdapter]);
+  const adapter = useMemo(
+    () => injectedAdapter ?? (import.meta.env.DEV ? createLlmProductAdapter() : createHttpProductAdapter()),
+    [injectedAdapter],
+  );
   const rendererSnapshot = useMemo(() => rendererSpikeSnapshot(), []);
   const initial = initialSnapshot ?? rendererSnapshot;
   const [state, dispatch] = useReducer(workspaceReducer, initial, createInitialWorkspaceState);
@@ -74,29 +95,28 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
     }, () => undefined);
   }, [adapter, initialSnapshot, rendererSnapshot]);
 
-  useEffect(() => {
-    if (state.syncStatus !== "saving") return;
-    const timer = setTimeout(() => dispatch({ type: "setSyncStatus", status: "saved" }), 220);
-    return () => clearTimeout(timer);
-  }, [state.syncStatus]);
-
   const createWorkspace = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const intent = state.intent.trim();
     if (intent === "") return;
     const preset = recommendedPreset(intent) ?? "web";
+    const inferredDiagramType = diagramTypeForIntent(intent);
     const placeholderId = nextClientId("prototype");
     const anchor = { x: 0, y: 0 };
     const request = {
       intent,
       preset,
-      ...(preset !== "custom" ? {} : { customOutput: "software-diagram" as const, diagramType: state.customDiagramType }),
+      ...(preset !== "custom" ? {} : {
+        customOutput: "software-diagram" as const,
+        ...(inferredDiagramType === undefined ? {} : { diagramType: inferredDiagramType }),
+      }),
       placeholderId,
       anchor,
+      onProgress: (phase: GenerationPhase) => dispatch({ type: "generationProgressed", placeholderId, phase }),
     };
     dispatch({ type: "enterWorkspace", placeholderId, anchor });
     void adapter.createWorkspace(request).then(
-      (snapshot) => dispatch({ type: "workspaceLoaded", placeholderId, snapshot }),
+      (snapshot) => afterNextPaint(() => dispatch({ type: "workspaceLoaded", placeholderId, snapshot })),
       (error: unknown) => dispatch({ type: "workspaceFailed", placeholderId, message: error instanceof Error ? error.message : "Generation failed." }),
     );
   };
@@ -111,7 +131,7 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
     const anchor = state.promptScope === "generate-here"
       ? preferredAnchor
       : nextAutomaticPrototypeAnchor(state.prototypes, preferredAnchor, selectedSize);
-    dispatch({ type: "generationStarted", placeholderId, anchor, label: "Generating structured draft" });
+    dispatch({ type: "generationStarted", placeholderId, anchor, label: "Generating draft" });
     void adapter.generate({
       prompt,
       scope: state.promptScope,
@@ -119,14 +139,15 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
       anchor,
       ...(selected === undefined ? {} : { currentPrototype: selected }),
       selectedNodeIds: state.selection.nodeIds,
+      onProgress: (phase) => dispatch({ type: "generationProgressed", placeholderId, phase }),
     }).then(
-      (prototype) => dispatch({
+      (prototype) => afterNextPaint(() => dispatch({
         type: "generationResolved",
         placeholderId,
         prototype,
         prompt: { id: nextClientId("conversation"), role: "user", text: prompt, createdAt: new Date().toISOString() },
         response: { id: nextClientId("conversation"), role: "assistant", text: `Created ${prototype.title} as an editable Draft.`, createdAt: new Date().toISOString() },
-      }),
+      })),
       (error: unknown) => dispatch({ type: "generationFailed", placeholderId, message: error instanceof Error ? error.message : "Generation failed." }),
     );
   };
@@ -151,14 +172,15 @@ export function App({ adapter: injectedAdapter, initialSnapshot }: AppProps) {
         currentPrototype: selected,
         selectedNodeIds: [],
         createVariant: true,
+        onProgress: (phase) => dispatch({ type: "generationProgressed", placeholderId, phase }),
       }).then(
-        (prototype) => dispatch({
+        (prototype) => afterNextPaint(() => dispatch({
           type: "generationResolved",
           placeholderId,
           prototype,
           prompt: { id: nextClientId("conversation"), role: "user", text: `Generate variant ${index + 1}`, createdAt: new Date().toISOString() },
           response: { id: nextClientId("conversation"), role: "assistant", text: `${prototype.title} is ready beside the original.`, createdAt: new Date().toISOString() },
-        }),
+        })),
         (error: unknown) => dispatch({ type: "generationFailed", placeholderId, message: error instanceof Error ? error.message : "Variant generation failed." }),
       );
     }

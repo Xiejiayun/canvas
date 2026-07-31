@@ -1,7 +1,9 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { clampZoom, fitViewport } from "./canvas-viewport";
-import { createBlankPrototype } from "./model";
+import { BlankView } from "./InfiniteCanvas";
+import { createBlankPrototype, createPlaceholder, generationProgressForPhase } from "./model";
 import { canonicalNodeChanges, shouldFitFocusedPrototype } from "./react-flow-adapter";
 
 describe("infinite canvas viewport", () => {
@@ -38,5 +40,17 @@ describe("infinite canvas viewport", () => {
     expect(shouldFitFocusedPrototype("prototype-1", "prototype-2", true)).toBe(true);
     expect(shouldFitFocusedPrototype("prototype-1", "prototype-2", false)).toBe(false);
     expect(shouldFitFocusedPrototype("prototype-1", undefined, false)).toBe(false);
+  });
+
+  it("keeps the canvas placeholder lightweight while progress lives in Canvas Chat", () => {
+    const prototype = {
+      ...createPlaceholder("pending", { x: 0, y: 0 }, "Generating Diagram"),
+      ...generationProgressForPhase("validating"),
+    };
+    const markup = renderToStaticMarkup(<BlankView prototype={prototype} />);
+
+    expect(markup).toContain("Canvas is working");
+    expect(markup).toContain("Validating generated content");
+    expect(markup).not.toContain("Overall progress");
   });
 });

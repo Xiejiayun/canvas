@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 
 import {
+  DIAGRAM_NODE_TYPES,
+  DIAGRAM_TYPES,
   generateDemoPrototype,
+  isDiagramNodeType,
+  isDiagramType,
   validatePrototypeArtifactDocument,
   type DemoGenerationInput,
   type DiagramEdge,
@@ -163,18 +167,18 @@ const DIAGRAM_SCHEMA = {
   additionalProperties: false,
   properties: {
     name: textProperty,
-    diagramType: { type: "string", enum: ["architecture", "flowchart", "sequence"] },
-    nodeOrderKeys: { type: "array", minItems: 3, maxItems: 12, items: textProperty },
+    diagramType: { type: "string", enum: DIAGRAM_TYPES },
+    nodeOrderKeys: { type: "array", minItems: 3, maxItems: 24, items: textProperty },
     nodes: {
       type: "array",
       minItems: 3,
-      maxItems: 12,
+      maxItems: 24,
       items: {
         type: "object",
         additionalProperties: false,
         properties: {
           key: textProperty,
-          type: { type: "string", enum: ["box", "actor", "database", "service", "decision", "lifeline"] },
+          type: { type: "string", enum: DIAGRAM_NODE_TYPES },
           label: textProperty,
           x: numberProperty,
           y: numberProperty,
@@ -184,10 +188,10 @@ const DIAGRAM_SCHEMA = {
         required: ["key", "type", "label", "x", "y", "width", "height"],
       },
     },
-    edgeOrderKeys: { type: "array", maxItems: 24, items: textProperty },
+    edgeOrderKeys: { type: "array", maxItems: 48, items: textProperty },
     edges: {
       type: "array",
-      maxItems: 24,
+      maxItems: 48,
       items: {
         type: "object",
         additionalProperties: false,
@@ -208,7 +212,9 @@ const DIAGRAM_SCHEMA = {
 const AESTHETIC_SYSTEM_PROMPT = `You construct complete editable Prototype graphs for an infinite-canvas product builder.
 Return the full page and node topology, dimensions, coordinates, hierarchy, navigation, or diagram edges.
 Every key must be unique within its scope and every reference must resolve.
-For UI artifacts, return 1-3 pages with 4-18 nodes per page. For diagrams, return 3-12 nodes and at most 24 edges.
+For UI artifacts, return 1-3 pages with 4-18 nodes per page. For diagrams, preserve the requested diagram type and return 3-24 nodes and at most 48 edges.
+Use Canvas-compatible semantic Diagram node types instead of substituting generic boxes. Architecture flows left to right through boundary, client/web-app, api-gateway, service, and data nodes. Class diagrams use class/interface/enumeration. Activity diagrams use initial-node, action, decision-node and activity-final. State machines use initial-state, state and final-state. Use-case diagrams keep actor nodes outside a boundary and use use-case nodes inside it. Component, deployment, object, package, composite-structure, communication, sequence, brainstorm/mindmap, and flowchart diagrams use their corresponding component/device/object-instance/package/part/communication-lifeline/lifeline/topic/process/start node types.
+Keep labels concise, make related nodes share dimensions, leave at least 30px between foreground cards, and reserve boundaries as large background containers. Use a plain light visual language with neutral connectors; do not invent dark neon or cyberpunk styling.
 Before returning, mechanically verify that pageOrderKeys, rootNodeKeys, childKeys, parentKey, navigateToPageKey, nodeOrderKeys, edgeOrderKeys, sourceNodeKey, and targetNodeKey reference keys present in the same result.
 Use a coherent production-grade visual system, accessible contrast, generous whitespace, and domain-specific copy.
 Do not reuse a fixed dashboard template. Choose structure and layout from the user's intent.
@@ -390,10 +396,10 @@ function buildUiDocument(value: unknown, input: DemoGenerationInput): UiPrototyp
 
 function buildDiagramDocument(value: unknown, input: DemoGenerationInput): DiagramPrototypeDocument {
   const root = record(value, "diagram");
-  const nodeValues = array(root["nodes"], "diagram.nodes", 3, 12);
+  const nodeValues = array(root["nodes"], "diagram.nodes", 3, 24);
   const nodeKeys = uniqueKeys(nodeValues.map((value, index) => record(value, `diagram.nodes[${index}]`)["key"]), "diagram.nodeKeys");
   const nodeIds = new Map(nodeKeys.map((key, index) => [key, `${input.prototypeId}:node:${index + 1}`]));
-  const orderKeys = uniqueKeys(array(root["nodeOrderKeys"], "diagram.nodeOrderKeys", 3, 12), "diagram.nodeOrderKeys");
+  const orderKeys = uniqueKeys(array(root["nodeOrderKeys"], "diagram.nodeOrderKeys", 3, 24), "diagram.nodeOrderKeys");
   if (orderKeys.length !== nodeKeys.length || orderKeys.some((key) => !nodeIds.has(key))) {
     throw new Error("Aerial artifact: diagram.nodeOrderKeys must exactly cover nodes");
   }
@@ -402,8 +408,8 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
     const node = record(nodeValue, `diagram.nodes[${index}]`);
     const key = text(node["key"], `diagram.nodes[${index}].key`, 80);
     const id = requireReference(nodeIds, key, `diagram.nodes[${index}].key`);
-    const type = text(node["type"], `diagram.nodes[${index}].type`, 16);
-    if (type !== "box" && type !== "actor" && type !== "database" && type !== "service" && type !== "decision" && type !== "lifeline") {
+    const type = text(node["type"], `diagram.nodes[${index}].type`, 32);
+    if (!isDiagramNodeType(type)) {
       throw new Error(`Aerial artifact: diagram.nodes[${index}].type is unsupported`);
     }
     nodes[id] = {
@@ -416,10 +422,10 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
       height: finite(node["height"], `diagram.nodes[${index}].height`, { positive: true, max: 8_000 }),
     };
   });
-  const edgeValues = array(root["edges"], "diagram.edges", 0, 24);
+  const edgeValues = array(root["edges"], "diagram.edges", 0, 48);
   const edgeKeys = uniqueKeys(edgeValues.map((value, index) => record(value, `diagram.edges[${index}]`)["key"]), "diagram.edgeKeys");
   const edgeIds = new Map(edgeKeys.map((key, index) => [key, `${input.prototypeId}:edge:${index + 1}`]));
-  const edgeOrderKeys = uniqueKeys(array(root["edgeOrderKeys"], "diagram.edgeOrderKeys", 0, 24), "diagram.edgeOrderKeys");
+  const edgeOrderKeys = uniqueKeys(array(root["edgeOrderKeys"], "diagram.edgeOrderKeys", 0, 48), "diagram.edgeOrderKeys");
   if (edgeOrderKeys.length !== edgeKeys.length || edgeOrderKeys.some((key) => !edgeIds.has(key))) {
     throw new Error("Aerial artifact: diagram.edgeOrderKeys must exactly cover edges");
   }
@@ -440,9 +446,12 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
       ...(edge["label"] === null ? {} : { label: text(edge["label"], `diagram.edges[${index}].label`, 160) }),
     };
   });
-  const diagramType = text(root["diagramType"], "diagram.diagramType", 16);
-  if (diagramType !== "architecture" && diagramType !== "flowchart" && diagramType !== "sequence") {
+  const diagramType = text(root["diagramType"], "diagram.diagramType", 32);
+  if (!isDiagramType(diagramType)) {
     throw new Error("Aerial artifact: diagram.diagramType is unsupported");
+  }
+  if (isDiagramType(input.kind) && diagramType !== input.kind) {
+    throw new Error(`Aerial artifact: diagram.diagramType must match requested kind ${input.kind}`);
   }
   return {
     schemaVersion: 1,

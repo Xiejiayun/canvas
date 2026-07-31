@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
-import { applyNodeChanges, Background, BackgroundVariant, Controls, ReactFlow, useNodesState, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
+import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
 
 import { prototypeSize, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
@@ -55,7 +55,7 @@ function UiPageView({ page, prototype, focused, selectedNodeIds, nodePreview, st
   }}>
     <div className="page-label">{page.name}</div>
     {page.nodes.map((node) => <UiNodeView key={node.id} node={node} prototypeId={prototype.id} pageId={page.id} mobile={prototype.kind === "mobile"} root={page.rootNodeIds?.includes(node.id) ?? (node.parentId === undefined && node.kind === "container")} selected={selectedNodeIds.includes(node.id)} preview={nodePreview[node.id]} dispatch={dispatch} onPointerDown={(event, selectedNode) => {
-      if (!focused || selectedNode.locked === true) return;
+      if (selectedNode.locked === true) return;
       event.stopPropagation();
       dispatch({ type: "selectNode", prototypeId: prototype.id, pageId: page.id, nodeId: selectedNode.id, additive: event.metaKey || event.ctrlKey || event.shiftKey });
       startNodeDrag(event, prototype.id, page.id, selectedNode);
@@ -64,10 +64,77 @@ function UiPageView({ page, prototype, focused, selectedNodeIds, nodePreview, st
 }
 
 function DiagramNodeShape({ node }: { node: DiagramNode }) {
+  const centerX = node.x + node.width / 2;
+  const centerY = node.y + node.height / 2;
+  if (node.shape === "boundary") return <rect className="diagram-boundary-shape" x={node.x} y={node.y} width={node.width} height={node.height} rx={16} />;
   if (node.shape === "ellipse") return <ellipse cx={node.x + node.width / 2} cy={node.y + node.height / 2} rx={node.width / 2} ry={node.height / 2} />;
-  if (node.shape === "diamond") { const x = node.x + node.width / 2; const y = node.y + node.height / 2; return <polygon points={`${x},${node.y} ${node.x + node.width},${y} ${x},${node.y + node.height} ${node.x},${y}`} />; }
+  if (node.shape === "diamond") return <polygon points={`${centerX},${node.y} ${node.x + node.width},${centerY} ${centerX},${node.y + node.height} ${node.x},${centerY}`} />;
+  if (node.shape === "database") return <><rect x={node.x} y={node.y + 8} width={node.width} height={node.height - 16} /><ellipse cx={node.x + node.width / 2} cy={node.y + 8} rx={node.width / 2} ry={8} /><ellipse cx={node.x + node.width / 2} cy={node.y + node.height - 8} rx={node.width / 2} ry={8} /></>;
   if (node.shape === "lifeline") { const x = node.x + node.width / 2; return <><rect x={node.x} y={node.y} width={node.width} height={42} rx={12} /><line className="lifeline" x1={x} y1={node.y + 42} x2={x} y2={node.y + node.height} /></>; }
-  return <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.shape === "rounded" ? 16 : 3} />;
+  if (node.shape === "actor") return <g className="actor-symbol"><circle cx={centerX} cy={node.y + 27} r={13} /><line x1={centerX} y1={node.y + 40} x2={centerX} y2={node.y + 92} /><line x1={centerX - 30} y1={node.y + 59} x2={centerX + 30} y2={node.y + 59} /><line x1={centerX} y1={node.y + 92} x2={centerX - 27} y2={node.y + 124} /><line x1={centerX} y1={node.y + 92} x2={centerX + 27} y2={node.y + 124} /></g>;
+  if (node.shape === "initial") return <circle className="uml-initial" cx={centerX} cy={centerY} r={Math.min(node.width, node.height) * .22} />;
+  if (node.shape === "final") return <g className="uml-final"><circle cx={centerX} cy={centerY} r={Math.min(node.width, node.height) * .25} /><circle cx={centerX} cy={centerY} r={Math.min(node.width, node.height) * .13} /></g>;
+  if (node.shape === "class" || node.shape === "object") return <><rect x={node.x} y={node.y} width={node.width} height={node.height} rx={7} /><line className="classifier-divider" x1={node.x} y1={node.y + 42} x2={node.x + node.width} y2={node.y + 42} /></>;
+  if (node.shape === "component") return <><rect x={node.x} y={node.y} width={node.width} height={node.height} rx={8} /><g className="component-glyph"><rect x={node.x + node.width - 34} y={node.y + 15} width={18} height={12} rx={2} /><rect x={node.x + node.width - 39} y={node.y + 18} width={9} height={5} rx={1} /><rect x={node.x + node.width - 39} y={node.y + 26} width={9} height={5} rx={1} /></g></>;
+  if (node.shape === "artifact" || node.shape === "document") { const fold = 18; return <><path d={`M ${node.x} ${node.y} H ${node.x + node.width - fold} L ${node.x + node.width} ${node.y + fold} V ${node.y + node.height} H ${node.x} Z`} /><path className="artifact-fold" d={`M ${node.x + node.width - fold} ${node.y} V ${node.y + fold} H ${node.x + node.width}`} /></>; }
+  if (node.shape === "device") return <><path d={`M ${node.x + 12} ${node.y} H ${node.x + node.width} V ${node.y + node.height - 12} L ${node.x + node.width - 12} ${node.y + node.height} H ${node.x} V ${node.y + 12} Z`} /><path className="device-depth" d={`M ${node.x} ${node.y + 12} L ${node.x + 12} ${node.y} M ${node.x + node.width - 12} ${node.y + node.height} L ${node.x + node.width} ${node.y + node.height - 12}`} /></>;
+  if (node.shape === "package") return <path d={`M ${node.x} ${node.y + 18} H ${node.x + 70} L ${node.x + 84} ${node.y + 34} H ${node.x + node.width} V ${node.y + node.height} H ${node.x} Z M ${node.x} ${node.y + 18} V ${node.y}`} />;
+  if (node.shape === "port") return <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={3} />;
+  if (node.shape === "topic") return <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={Math.min(28, node.height / 2)} />;
+  if (node.shape === "start") return <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.height / 2} />;
+  return <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.shape === "rounded" ? 8 : 3} />;
+}
+
+function DiagramNodeLabel({ node, editing, onBlur }: { node: DiagramNode; editing: boolean; onBlur(label: string): void }) {
+  if (node.shape === "initial" || node.shape === "final" || node.shape === "port") return null;
+  const boundary = node.shape === "boundary";
+  const actor = node.shape === "actor";
+  const lifeline = node.shape === "lifeline";
+  const x = boundary ? node.x + 16 : node.x;
+  const y = boundary ? node.y + 10 : actor ? node.y + node.height - 28 : lifeline ? node.y + 6 : node.y;
+  const width = boundary ? node.width - 32 : node.width;
+  const height = boundary ? 24 : actor ? 28 : lifeline ? 32 : node.height;
+  return <foreignObject className="diagram-label-object nodrag" x={x} y={y} width={width} height={height}><div contentEditable={editing} suppressContentEditableWarning onPointerDown={(event) => { if (editing) event.stopPropagation(); }} onBlur={(event) => onBlur(event.currentTarget.textContent ?? "")}>{node.label}</div></foreignObject>;
+}
+
+function positionedDiagramNode(node: DiagramNode, preview?: Point): DiagramNode {
+  return preview === undefined ? node : { ...node, x: preview.x, y: preview.y };
+}
+
+function diagramAnchors(source: DiagramNode, target: DiagramNode): { start: Point; end: Point } {
+  const sourceCenter = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
+  const targetCenter = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
+  const dx = targetCenter.x - sourceCenter.x;
+  const dy = targetCenter.y - sourceCenter.y;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return {
+      start: { x: dx >= 0 ? source.x + source.width : source.x, y: sourceCenter.y },
+      end: { x: dx >= 0 ? target.x : target.x + target.width, y: targetCenter.y },
+    };
+  }
+  return {
+    start: { x: sourceCenter.x, y: dy >= 0 ? source.y + source.height : source.y },
+    end: { x: targetCenter.x, y: dy >= 0 ? target.y : target.y + target.height },
+  };
+}
+
+function diagramEdgeRoute(diagramType: DiagramPrototype["diagramType"], source: DiagramNode, target: DiagramNode, index: number): { path: string; label: Point } {
+  if (diagramType === "sequence") {
+    const y = Math.max(source.y, target.y) + 116 + index * 68;
+    const start = { x: source.x + source.width / 2, y };
+    const end = { x: target.x + target.width / 2, y };
+    return { path: `M ${start.x} ${start.y} L ${end.x} ${end.y}`, label: { x: (start.x + end.x) / 2, y: y - 10 } };
+  }
+  const { start, end } = diagramAnchors(source, target);
+  if (diagramType === "brainstorm" || diagramType === "mindmap") {
+    const offset = Math.max(70, Math.abs(end.x - start.x) * .45);
+    const direction = end.x >= start.x ? 1 : -1;
+    return { path: `M ${start.x} ${start.y} C ${start.x + offset * direction} ${start.y}, ${end.x - offset * direction} ${end.y}, ${end.x} ${end.y}`, label: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 10 } };
+  }
+  if (diagramType === "communication") return { path: `M ${start.x} ${start.y} L ${end.x} ${end.y}`, label: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 10 } };
+  if (Math.abs(start.x - end.x) < 2 || Math.abs(start.y - end.y) < 2) return { path: `M ${start.x} ${start.y} L ${end.x} ${end.y}`, label: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 10 } };
+  const middleX = (start.x + end.x) / 2;
+  return { path: `M ${start.x} ${start.y} H ${middleX} V ${end.y} H ${end.x}`, label: { x: middleX, y: (start.y + end.y) / 2 - 10 } };
 }
 
 function DiagramView({ prototype, focused, selectedNodeIds, nodePreview, startNodeDrag, dispatch }: {
@@ -75,41 +142,53 @@ function DiagramView({ prototype, focused, selectedNodeIds, nodePreview, startNo
   startNodeDrag(event: ReactPointerEvent, prototypeId: string, pageId: string | undefined, node: { id: string; x: number; y: number }): void; dispatch: Dispatch<WorkspaceAction>;
 }) {
   const nodes = useMemo(() => new Map(prototype.nodes.map((node) => [node.id, node])), [prototype.nodes]);
+  const markerId = `arrow-${prototype.id.replaceAll(/[^a-z0-9_-]/gi, "-")}`;
+  const boundaries = prototype.nodes.filter((node) => node.shape === "boundary");
+  const foreground = prototype.nodes.filter((node) => node.shape !== "boundary");
+  const renderNode = (node: DiagramNode) => {
+    const preview = nodePreview[node.id];
+    const positioned = positionedDiagramNode(node, preview);
+    const editing = focused && selectedNodeIds.includes(node.id);
+    return <g key={node.id} className={`diagram-node ${node.semanticType} nodrag${selectedNodeIds.includes(node.id) ? " selected" : ""}`} style={{ "--diagram-node-fill": node.fill, "--diagram-node-stroke": node.stroke } as CSSProperties} data-render-object={node.id} onPointerDown={(event) => {
+      if (node.locked === true) return;
+      event.stopPropagation();
+      dispatch({ type: "selectNode", prototypeId: prototype.id, nodeId: node.id, additive: event.metaKey || event.ctrlKey || event.shiftKey });
+      startNodeDrag(event, prototype.id, undefined, node);
+    }}><title>{node.label}</title><DiagramNodeShape node={positioned} /><DiagramNodeLabel node={positioned} editing={editing} onBlur={(label) => dispatch({ type: "updateDiagramNode", nodeId: node.id, label })} /></g>;
+  };
   return <svg className="diagram-surface nodrag" width={prototype.width} height={prototype.height} viewBox={`0 0 ${prototype.width} ${prototype.height}`}>
-    <defs><marker id={`arrow-${prototype.id}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" /></marker></defs>
-    {prototype.edges.map((edge) => {
+    <defs><marker id={markerId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" /></marker></defs>
+    {boundaries.map(renderNode)}
+    {prototype.edges.map((edge, index) => {
       const source = nodes.get(edge.sourceId); const target = nodes.get(edge.targetId);
       if (source === undefined || target === undefined) return null;
-      const sourcePreview = nodePreview[source.id]; const targetPreview = nodePreview[target.id];
-      const x1 = (sourcePreview?.x ?? source.x) + source.width / 2; const y1 = (sourcePreview?.y ?? source.y) + source.height / 2;
-      const x2 = (targetPreview?.x ?? target.x) + target.width / 2; const y2 = (targetPreview?.y ?? target.y) + target.height / 2;
+      const route = diagramEdgeRoute(prototype.diagramType, positionedDiagramNode(source, nodePreview[source.id]), positionedDiagramNode(target, nodePreview[target.id]), index);
       const selected = selectedNodeIds.includes(edge.id);
       return <g key={edge.id} className={selected ? "selected" : ""} data-render-object={edge.id} onPointerDown={(event) => {
-        if (!focused) return;
         event.stopPropagation();
         dispatch({ type: "selectNode", prototypeId: prototype.id, nodeId: edge.id, additive: event.metaKey || event.ctrlKey || event.shiftKey });
-      }}><line className="diagram-edge-hit" x1={x1} y1={y1} x2={x2} y2={y2} /><line className={`diagram-edge${edge.dashed === true ? " dashed" : ""}`} x1={x1} y1={y1} x2={x2} y2={y2} markerEnd={`url(#arrow-${prototype.id})`} />{edge.label === undefined ? null : <text className="edge-label" x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 8}>{edge.label}</text>}</g>;
+      }}><path className="diagram-edge-hit" d={route.path} /><path className={`diagram-edge${edge.dashed === true ? " dashed" : ""}`} d={route.path} markerEnd={edge.kind === "association" ? undefined : `url(#${markerId})`} />{edge.label === undefined ? null : <text className="edge-label" x={route.label.x} y={route.label.y}>{edge.label}</text>}</g>;
     })}
-    {prototype.nodes.map((node) => {
-      const preview = nodePreview[node.id]; const transform = preview === undefined ? undefined : `translate(${preview.x - node.x} ${preview.y - node.y})`;
-      return <g key={node.id} className={`diagram-node${selectedNodeIds.includes(node.id) ? " selected" : ""}`} style={{ color: node.fill }} transform={transform} data-render-object={node.id} onPointerDown={(event) => {
-        if (!focused || node.locked === true) return;
-        event.stopPropagation();
-        dispatch({ type: "selectNode", prototypeId: prototype.id, nodeId: node.id, additive: event.metaKey || event.ctrlKey || event.shiftKey });
-        startNodeDrag(event, prototype.id, undefined, node);
-      }}><DiagramNodeShape node={node} /><foreignObject className="diagram-label-object nodrag" x={node.x} y={node.shape === "lifeline" ? node.y + 8 : node.y + node.height / 2 - 16} width={node.width} height={32}><div contentEditable={focused && selectedNodeIds.includes(node.id)} suppressContentEditableWarning onPointerDown={(event) => event.stopPropagation()} onBlur={(event) => dispatch({ type: "updateDiagramNode", nodeId: node.id, label: event.currentTarget.textContent ?? "" })}>{node.label}</div></foreignObject></g>;
-    })}
+    {foreground.map(renderNode)}
   </svg>;
 }
 
-function BlankView({ prototype, focused = false, selectedNodeIds = [], nodePreview = {}, startNodeDrag, dispatch }: {
+export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, startNodeDrag, dispatch }: {
   prototype: Prototype; focused?: boolean; selectedNodeIds?: string[]; nodePreview?: Record<string, Point>;
   startNodeDrag?: PrototypeNodeData["startNodeDrag"]; dispatch?: Dispatch<WorkspaceAction>;
 }) {
   const size = prototypeSize(prototype);
-  if (prototype.kind !== "blank" || prototype.status === "generating" || prototype.status === "failed") return <div className="blank-surface nodrag" style={{ width: size.width, height: size.height }}><span>{prototype.generationLabel ?? "Blank canvas"}</span></div>;
+  if (prototype.status === "generating" || prototype.status === "failed") {
+    return <div className={`blank-surface generation-surface nodrag ${prototype.status}`} style={{ width: size.width, height: size.height }}>
+      <section className="canvas-generation-placeholder" aria-live="polite">
+        <span className="canvas-generation-spinner" aria-hidden="true" />
+        <div><strong>{prototype.status === "failed" ? "Generation stopped" : "Canvas is working"}</strong><p>{prototype.generationLabel ?? "Preparing the canvas"}</p></div>
+      </section>
+    </div>;
+  }
+  if (prototype.kind !== "blank") return <div className="blank-surface nodrag" style={{ width: size.width, height: size.height }}><span>{prototype.generationLabel ?? "Blank canvas"}</span></div>;
   return <div className="blank-surface editable nodrag" style={{ width: size.width, height: size.height }}><span>Blank canvas</span>{prototype.nodes.map((node) => <UiNodeView key={node.id} node={node} prototypeId={prototype.id} selected={selectedNodeIds.includes(node.id)} preview={nodePreview[node.id]} dispatch={dispatch as Dispatch<WorkspaceAction>} onPointerDown={(event, selectedNode) => {
-    if (!focused || selectedNode.locked === true || dispatch === undefined || startNodeDrag === undefined) return;
+    if (selectedNode.locked === true || dispatch === undefined || startNodeDrag === undefined) return;
     event.stopPropagation();
     dispatch({ type: "selectNode", prototypeId: prototype.id, nodeId: selectedNode.id, additive: event.metaKey || event.ctrlKey || event.shiftKey });
     startNodeDrag(event, prototype.id, undefined, selectedNode);
@@ -119,7 +198,7 @@ function BlankView({ prototype, focused = false, selectedNodeIds = [], nodePrevi
 function PrototypeNode({ data, selected }: NodeProps<PrototypeFlowNode>) {
   const { prototype, focused, selectedNodeIds, nodePreview, dispatch, startNodeDrag } = data;
   return <article className={`prototype-frame ${prototype.kind} ${prototype.status}${selected ? " selected" : ""}${focused ? " focused" : ""}`} data-prototype={prototype.id} onDoubleClick={(event) => { event.stopPropagation(); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }}>
-    <header className="prototype-chrome"><div><strong>{prototype.title}</strong><span>{prototype.kind} · v{prototype.version}</span></div><div className="prototype-status"><span>{prototype.status}</span>{prototype.locked ? <span>Locked</span> : null}</div></header>
+    <header className="prototype-chrome" title="Drag boundary"><div><strong>{prototype.title}</strong><span>{prototype.kind} · v{prototype.version}</span></div><div className="prototype-status"><span>{prototype.status}</span>{prototype.locked ? <span>Locked</span> : null}</div></header>
     {prototype.status === "generating" || prototype.status === "failed" ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.kind === "mobile" ? <KonstaProvider theme="ios"><div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></KonstaProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
   </article>;
 }
@@ -131,6 +210,8 @@ export function InfiniteCanvas({ state, dispatch }: CanvasProps) {
   const zoom = useRef(state.viewport.zoom);
   const flow = useRef<ReactFlowInstance<PrototypeFlowNode> | undefined>(undefined);
   const lastFittedPrototypeId = useRef<string | undefined>(undefined);
+  const lastFittedGenerationId = useRef<string | undefined>(undefined);
+  const lastResolvedFitSignature = useRef<string | undefined>(undefined);
   const startNodeDrag = useCallback((event: ReactPointerEvent, prototypeId: string, pageId: string | undefined, node: { id: string; x: number; y: number }) => {
     if (event.button !== 0) return;
     const start = { x: event.clientX, y: event.clientY };
@@ -150,7 +231,7 @@ export function InfiniteCanvas({ state, dispatch }: CanvasProps) {
   }, [dispatch]);
   const mappedNodes = useMemo<PrototypeFlowNode[]>(() => state.prototypes.map((prototype) => {
     const size = prototypeSize(prototype); const focused = state.focusedPrototypeId === prototype.id;
-    return { id: prototype.id, type: "prototype", position: { x: prototype.x, y: prototype.y }, selected: state.selection.prototypeId === prototype.id, draggable: !prototype.locked && !focused, dragHandle: ".prototype-chrome", width: size.width, height: size.height + 42, data: { prototype, focused, selectedNodeIds: state.selection.nodeIds, nodePreview, dispatch, startNodeDrag } };
+    return { id: prototype.id, type: "prototype", position: { x: prototype.x, y: prototype.y }, selected: state.selection.prototypeId === prototype.id, draggable: !prototype.locked, dragHandle: ".prototype-chrome", width: size.width, height: size.height + 42, data: { prototype, focused, selectedNodeIds: state.selection.nodeIds, nodePreview, dispatch, startNodeDrag } };
   }), [dispatch, nodePreview, startNodeDrag, state.focusedPrototypeId, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
   const [nodes, setNodes] = useNodesState<PrototypeFlowNode>(mappedNodes);
   const onNodesChange = useCallback((changes: NodeChange<PrototypeFlowNode>[]) => {
@@ -168,6 +249,26 @@ export function InfiniteCanvas({ state, dispatch }: CanvasProps) {
     lastFittedPrototypeId.current = focused.id;
     void flow.current.fitView({ nodes: [focused], padding: 0.18, maxZoom: 0.9 });
   }, [mappedNodes, state.focusedPrototypeId]);
+  useEffect(() => {
+    const generationId = state.busyGenerationIds.at(-1);
+    if (generationId === undefined) {
+      lastFittedGenerationId.current = undefined;
+      return;
+    }
+    const generating = mappedNodes.find((node) => node.id === generationId);
+    if (generating === undefined || flow.current === undefined || lastFittedGenerationId.current === generationId) return;
+    lastFittedGenerationId.current = generationId;
+    void flow.current.fitView({ nodes: [generating], padding: 0.22, maxZoom: 1 });
+  }, [mappedNodes, state.busyGenerationIds]);
+  useEffect(() => {
+    if (state.busyGenerationIds.length > 0 || flow.current === undefined || state.selection.prototypeId === undefined) return;
+    const selected = mappedNodes.find((node) => node.id === state.selection.prototypeId);
+    if (selected === undefined || selected.data.prototype.status === "generating") return;
+    const signature = `${selected.id}:${selected.data.prototype.version}:${selected.width}:${selected.height}`;
+    if (lastResolvedFitSignature.current === signature) return;
+    lastResolvedFitSignature.current = signature;
+    void flow.current.fitView({ nodes: [selected], padding: 0.18, maxZoom: 0.9 });
+  }, [mappedNodes, state.busyGenerationIds, state.selection.prototypeId]);
 
   return <section className="infinite-canvas" aria-label="Infinite prototype canvas"><ReactFlow<PrototypeFlowNode>
     nodes={nodes} nodeTypes={nodeTypes} onNodesChange={onNodesChange} minZoom={0.1} maxZoom={2.4} defaultViewport={state.viewport as FlowViewport}
@@ -190,5 +291,11 @@ export function InfiniteCanvas({ state, dispatch }: CanvasProps) {
     }}
     onNodeDragStop={(_, node) => dispatch({ type: "movePrototype", prototypeId: node.id, x: node.position.x, y: node.position.y })}
     onMove={(_, viewport) => { zoom.current = viewport.zoom; }} onMoveEnd={(_, viewport) => dispatch({ type: "setViewport", viewport })}
-  ><Background variant={BackgroundVariant.Dots} gap={22} size={1} color="#c5cad6" /><Controls showInteractive={false} position="bottom-right" /></ReactFlow></section>;
+  ><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
+    <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={(node) => {
+      const prototype = (node.data as PrototypeNodeData).prototype;
+      return prototype.kind === "diagram" ? "#93c5fd" : prototype.kind === "mobile" ? "#c4b5fd" : "#86efac";
+    }} maskColor="rgb(241 245 249 / 72%)" />
+    <Controls showInteractive={false} position="bottom-right" />
+  </ReactFlow></section>;
 }

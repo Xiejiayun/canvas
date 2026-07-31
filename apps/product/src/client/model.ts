@@ -1,9 +1,42 @@
+import { generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType } from "@societas/prototype-artifacts";
+
+export type { DiagramType } from "@societas/prototype-artifacts";
+
 export type EntryPreset = "mobile" | "web" | "custom";
 export type CustomOutput = "software-diagram" | "blank-canvas" | "custom-size";
 export type PrototypeKind = "mobile" | "web" | "diagram" | "blank";
 export type PrototypeStatus = "generating" | "draft" | "kept" | "failed" | "interrupted";
 export type CanvasTool = "select" | "text" | "shape" | "connector" | "asset";
 export type PromptScope = "canvas" | "prototype" | "page" | "selection" | "generate-here";
+export type GenerationPhase = "understanding" | "structuring" | "validating" | "rendering";
+export type GenerationStepStatus = "pending" | "active" | "complete" | "failed";
+
+export interface GenerationStep {
+  id: GenerationPhase;
+  label: string;
+  status: GenerationStepStatus;
+}
+
+const GENERATION_PHASES: Array<{ id: GenerationPhase; label: string; progress: number }> = [
+  { id: "understanding", label: "Understanding the request", progress: 10 },
+  { id: "structuring", label: "Structuring editable content", progress: 45 },
+  { id: "validating", label: "Validating generated content", progress: 75 },
+  { id: "rendering", label: "Rendering the editable canvas", progress: 92 },
+];
+
+export function generationProgressForPhase(phase: GenerationPhase): { generationLabel: string; generationProgress: number; generationSteps: GenerationStep[] } {
+  const activeIndex = GENERATION_PHASES.findIndex((item) => item.id === phase);
+  const active = GENERATION_PHASES[activeIndex] ?? GENERATION_PHASES[0]!;
+  return {
+    generationLabel: active.label,
+    generationProgress: active.progress,
+    generationSteps: GENERATION_PHASES.map((item, index) => ({
+      id: item.id,
+      label: item.label,
+      status: index < activeIndex ? "complete" : index === activeIndex ? "active" : "pending",
+    })),
+  };
+}
 
 export interface Point {
   x: number;
@@ -56,22 +89,66 @@ export interface UiPage extends Size {
 
 export interface DiagramNode {
   id: string;
+  semanticType: ArtifactDiagramNode["type"];
   label: string;
   x: number;
   y: number;
   width: number;
   height: number;
-  shape: "rectangle" | "rounded" | "ellipse" | "diamond" | "lifeline";
+  shape: "rectangle" | "rounded" | "ellipse" | "diamond" | "database" | "lifeline" | "boundary" | "class" | "actor" | "initial" | "final" | "component" | "artifact" | "device" | "package" | "object" | "port" | "topic" | "document" | "start";
   fill: string;
+  stroke: string;
   color: string;
   locked?: boolean;
   groupId?: string;
+}
+
+export function canvasLightDiagramNodeStyle(type: ArtifactDiagramNode["type"]): { fill: string; stroke: string; color: string } {
+  if (type === "boundary") return { fill: "#f8fafc", stroke: "#cbd5e1", color: "#64748b" };
+  if (type === "client" || type === "actor" || type === "use-case") return { fill: "#eff6ff", stroke: "#93c5fd", color: "#172033" };
+  if (type === "web-app" || type === "lifeline" || type === "communication-lifeline") return { fill: "#f0fdfa", stroke: "#5eead4", color: "#172033" };
+  if (type === "api-gateway" || type === "component" || type === "provided-interface" || type === "required-interface") return { fill: "#faf5ff", stroke: "#d8b4fe", color: "#172033" };
+  if (type === "service" || type === "action" || type === "state" || type === "deployed-component" || type === "process") return { fill: "#f0fdf4", stroke: "#86efac", color: "#172033" };
+  if (type === "database" || type === "object-node") return { fill: "#fff1f2", stroke: "#f9a8d4", color: "#172033" };
+  if (type === "cache" || type === "package" || type === "model-package") return { fill: "#fffbeb", stroke: "#fcd34d", color: "#172033" };
+  if (type === "queue" || type === "decision" || type === "decision-node" || type === "choice-pseudostate") return { fill: "#fff7ed", stroke: "#fdba74", color: "#172033" };
+  if (type === "root-topic") return { fill: "#fff7ed", stroke: "#fb923c", color: "#7c2d12" };
+  if (type === "topic" || type === "insight") return { fill: "#eff6ff", stroke: "#93c5fd", color: "#1e3a8a" };
+  if (type === "subtopic" || type === "tag") return { fill: "#ffffff", stroke: "#cbd5e1", color: "#334155" };
+  if (type === "initial-node" || type === "activity-final" || type === "initial-state" || type === "final-state") return { fill: "#334155", stroke: "#334155", color: "#334155" };
+  if (type === "device" || type === "execution-environment" || type === "deployment-artifact" || type === "artifact") return { fill: "#f8fafc", stroke: "#94a3b8", color: "#172033" };
+  if (type === "component-port" || type === "composite-port") return { fill: "#ffffff", stroke: "#64748b", color: "#334155" };
+  return { fill: "#ffffff", stroke: "#cbd5e1", color: "#172033" };
+}
+
+export function diagramNodeShape(type: ArtifactDiagramNode["type"]): DiagramNode["shape"] {
+  if (type === "lifeline") return "lifeline";
+  if (type === "boundary") return "boundary";
+  if (type === "class" || type === "interface" || type === "enumeration" || type === "communication-lifeline") return "class";
+  if (type === "actor") return "actor";
+  if (type === "initial-node" || type === "initial-state") return "initial";
+  if (type === "activity-final" || type === "final-state") return "final";
+  if (type === "decision" || type === "decision-node" || type === "merge-node" || type === "choice-pseudostate") return "diamond";
+  if (type === "use-case" || type === "provided-interface" || type === "required-interface") return "ellipse";
+  if (type === "component") return "component";
+  if (type === "artifact" || type === "deployment-artifact") return "artifact";
+  if (type === "device") return "device";
+  if (type === "package" || type === "model-package") return "package";
+  if (type === "object-instance" || type === "anonymous-object") return "object";
+  if (type === "component-port" || type === "composite-port") return "port";
+  if (type === "root-topic" || type === "topic" || type === "subtopic" || type === "insight" || type === "tag") return "topic";
+  if (type === "document") return "document";
+  if (type === "start") return "start";
+  if (type === "database") return "database";
+  if (type === "box") return "rectangle";
+  return "rounded";
 }
 
 export interface DiagramEdge {
   id: string;
   sourceId: string;
   targetId: string;
+  kind: "association" | "flow" | "message" | "dependency";
   label?: string;
   dashed?: boolean;
 }
@@ -88,6 +165,8 @@ interface PrototypeBase {
   locked: boolean;
   variantOf?: string;
   generationLabel?: string;
+  generationProgress?: number;
+  generationSteps?: GenerationStep[];
 }
 
 interface UiPrototypeBase extends PrototypeBase {
@@ -107,7 +186,7 @@ export type UiPrototype = MobilePrototype | WebPrototype;
 
 export interface DiagramPrototype extends PrototypeBase, Size {
   kind: "diagram";
-  diagramType: "architecture" | "flowchart" | "sequence";
+  diagramType: DiagramType;
   nodes: DiagramNode[];
   edges: DiagramEdge[];
 }
@@ -139,9 +218,10 @@ export interface EntryRequest {
   preset: EntryPreset;
   customOutput?: CustomOutput;
   customSize?: Size;
-  diagramType?: "architecture" | "flowchart" | "sequence";
+  diagramType?: DiagramType;
   placeholderId: string;
   anchor: Point;
+  onProgress?(phase: GenerationPhase): void;
 }
 
 export interface GenerationRequest {
@@ -152,6 +232,7 @@ export interface GenerationRequest {
   currentPrototype?: Prototype;
   selectedNodeIds: string[];
   createVariant?: boolean;
+  onProgress?(phase: GenerationPhase): void;
 }
 
 const MOBILE_SIZE: Size = { width: 390, height: 844 };
@@ -252,8 +333,8 @@ export function createWebPrototype(id: string, intent: string, anchor: Point, va
   };
 }
 
-function edge(id: string, sourceId: string, targetId: string, index: number): DiagramEdge {
-  return { id, sourceId, targetId, ...(index % 4 === 0 ? { label: "event" } : {}), ...(index % 5 === 0 ? { dashed: true } : {}) };
+function edge(id: string, sourceId: string, targetId: string, index: number, kind: DiagramEdge["kind"]): DiagramEdge {
+  return { id, sourceId, targetId, kind, ...(index % 4 === 0 ? { label: "event" } : {}) };
 }
 
 export function createDiagramPrototype(
@@ -261,29 +342,61 @@ export function createDiagramPrototype(
   intent: string,
   anchor: Point,
   diagramType: DiagramPrototype["diagramType"] = "architecture",
-  nodeCount = 8,
-  edgeCount = 9,
+  nodeCount?: number,
+  edgeCount?: number,
 ): DiagramPrototype {
-  const nodes: DiagramNode[] = Array.from({ length: nodeCount }, (_, index) => {
+  const template = generateDemoPrototype({
+    kind: diagramType,
+    prototypeId: id,
+    intent,
+    now: "1970-01-01T00:00:00.000Z",
+  });
+  if (template.kind !== "diagram") throw new TypeError(`Expected ${diagramType} diagram content`);
+  const templateNodes = template.nodeOrder.map((nodeId) => template.nodes[nodeId]!);
+  const resolvedNodeCount = nodeCount ?? templateNodes.length;
+  const resolvedEdgeCount = edgeCount ?? template.edgeOrder.length;
+  const useTemplateLayout = resolvedNodeCount === templateNodes.length;
+  const nodes: DiagramNode[] = Array.from({ length: resolvedNodeCount }, (_, index) => {
+    const source = templateNodes[index % templateNodes.length]!;
+    const style = canvasLightDiagramNodeStyle(source.type);
     const column = index % 4;
     const row = Math.floor(index / 4);
     return {
       id: `${id}:node:${index + 1}`,
-      label: diagramType === "sequence" ? `Service ${index + 1}` : `${intent.slice(0, 16)} ${index + 1}`,
-      x: 48 + column * 170,
-      y: 76 + row * 150,
-      width: diagramType === "sequence" ? 120 : 138,
-      height: diagramType === "sequence" ? 260 : 76,
-      shape: diagramType === "sequence" ? "lifeline" : index % 5 === 0 ? "diamond" : "rounded",
-      fill: index % 3 === 0 ? "#dce7df" : index % 3 === 1 ? "#eee5d8" : "#e5e1f4",
-      color: "#1f2933",
+      semanticType: source.type,
+      label: index < templateNodes.length ? source.label : `${source.label} ${index + 1}`,
+      x: useTemplateLayout ? source.x : 48 + column * 170,
+      y: useTemplateLayout ? source.y : 76 + row * 150,
+      width: useTemplateLayout ? source.width : diagramType === "sequence" ? 120 : 138,
+      height: useTemplateLayout ? source.height : diagramType === "sequence" ? 260 : 76,
+      shape: diagramNodeShape(source.type),
+      ...style,
     };
   });
-  const edges = Array.from({ length: edgeCount }, (_, index) => {
+  const edges = Array.from({ length: resolvedEdgeCount }, (_, index) => {
+    const templateEdgeId = template.edgeOrder[index];
+    const templateEdge = templateEdgeId === undefined ? undefined : template.edges[templateEdgeId];
+    if (templateEdge !== undefined) {
+      return {
+        id: `${id}:edge:${index + 1}`,
+        sourceId: templateEdge.sourceNodeId,
+        targetId: templateEdge.targetNodeId,
+        kind: templateEdge.kind,
+        ...(templateEdge.label === undefined ? {} : { label: templateEdge.label }),
+      };
+    }
     const source = nodes[index % nodes.length];
     const target = nodes[(index + 1 + Math.floor(index / nodes.length)) % nodes.length];
-    return edge(`${id}:edge:${index + 1}`, source?.id ?? "", target?.id ?? "", index);
+    const kind = diagramType === "sequence" || diagramType === "communication" ? "message"
+      : diagramType === "flowchart" || diagramType === "activity" || diagramType === "state-machine" ? "flow"
+        : diagramType === "architecture" || diagramType === "component" || diagramType === "deployment" || diagramType === "package" ? "dependency"
+          : "association";
+    return edge(`${id}:edge:${index + 1}`, source?.id ?? "", target?.id ?? "", index, kind);
   });
+  const contentBounds = nodes.reduce(
+    (bounds, node) => ({ width: Math.max(bounds.width, node.x + node.width + 40), height: Math.max(bounds.height, node.y + node.height + 40) }),
+    { width: 960, height: 620 },
+  );
   return {
     id,
     title: `${diagramType[0]?.toUpperCase()}${diagramType.slice(1)} · ${intent.slice(0, 26)}`,
@@ -292,8 +405,8 @@ export function createDiagramPrototype(
     status: "draft",
     x: anchor.x,
     y: anchor.y,
-    width: 760,
-    height: diagramType === "sequence" ? 470 : 520,
+    width: useTemplateLayout ? contentBounds.width : 760,
+    height: useTemplateLayout ? contentBounds.height : diagramType === "sequence" ? 470 : 520,
     version: 1,
     locked: false,
     nodes,
@@ -321,7 +434,7 @@ export function createPlaceholder(id: string, anchor: Point, label: string): Bla
     ...createBlankPrototype(id, label, anchor, { width: 480, height: 320 }),
     title: label,
     status: "generating",
-    generationLabel: "Building structured draft…",
+    ...generationProgressForPhase("understanding"),
   };
 }
 

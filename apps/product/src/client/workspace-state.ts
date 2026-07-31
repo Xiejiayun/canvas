@@ -1,11 +1,15 @@
 import {
+  canvasLightDiagramNodeStyle,
   countSelectableObjects,
   createPlaceholder,
+  generationProgressForPhase,
   prototypeSize,
   type CanvasTool,
   type ConversationEntry,
   type CustomOutput,
+  type DiagramType,
   type EntryPreset,
+  type GenerationPhase,
   type Point,
   type PromptScope,
   type Prototype,
@@ -33,7 +37,7 @@ export interface WorkspaceState {
   customOutput?: CustomOutput;
   customWidth: number;
   customHeight: number;
-  customDiagramType: "architecture" | "flowchart" | "sequence";
+  customDiagramType: DiagramType;
   projectId?: string;
   projectName: string;
   prototypes: Prototype[];
@@ -44,7 +48,7 @@ export interface WorkspaceState {
   promptScope: PromptScope;
   viewport: Viewport;
   previewPrototypeId?: string;
-  syncStatus: "saved" | "saving" | "offline" | "error";
+  syncStatus: "saved" | "saving" | "local" | "offline" | "error";
   busyGenerationIds: string[];
   past: PrototypeHistorySnapshot[];
   future: PrototypeHistorySnapshot[];
@@ -74,6 +78,7 @@ export type WorkspaceAction =
   | { type: "movePrototype"; prototypeId: string; x: number; y: number }
   | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
   | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string }
+  | { type: "generationProgressed"; placeholderId: string; phase: GenerationPhase }
   | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
   | { type: "generationFailed"; placeholderId: string; message: string }
   | { type: "keepSelected"; artifactRevisionId?: string; version?: number }
@@ -210,7 +215,7 @@ function record(state: WorkspaceState, prototypes: Prototype[], label: string): 
   return {
     ...state,
     prototypes,
-    syncStatus: "saving",
+    syncStatus: "local",
     past: [...state.past.slice(-39), { prototypes: clonePrototypes(state.prototypes), label }],
     future: [],
     history: [{ id: `${Date.now()}:${state.history.length}`, label, createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
@@ -305,7 +310,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       selection: state.prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: state.prototypes[0].id, nodeIds: [] },
     };
     case "enterWorkspace": {
-      const placeholder = createPlaceholder(action.placeholderId, action.anchor, "Creating first prototype");
+      const placeholder = createPlaceholder(action.placeholderId, action.anchor, "Generating draft");
       return {
         ...state,
         stage: "workspace",
@@ -340,7 +345,12 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "workspaceFailed": return {
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId
-        ? { ...prototype, status: "failed", generationLabel: action.message }
+        ? {
+          ...prototype,
+          status: "failed",
+          generationLabel: action.message,
+          generationSteps: prototype.generationSteps?.map((step) => step.status === "active" ? { ...step, status: "failed" as const } : step),
+        }
         : prototype),
       busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
       syncStatus: "error",
@@ -404,20 +414,31 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         syncStatus: "saving",
       };
     }
+    case "generationProgressed": return {
+      ...state,
+      prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId && prototype.status === "generating"
+        ? { ...prototype, ...generationProgressForPhase(action.phase) }
+        : prototype),
+    };
     case "generationResolved": {
       const prototypes = placeWithoutOverlaps(state.prototypes.map((prototype) => prototype.id === action.placeholderId ? action.prototype : prototype));
-      return record({
+      return { ...record({
         ...state,
         conversations: [...state.conversations, action.prompt, action.response],
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
         selection: { prototypeId: action.prototype.id, nodeIds: [] },
         syncStatus: "saved",
-      }, prototypes, "Generated structured draft");
+      }, prototypes, "Generated structured draft"), syncStatus: "saved" };
     }
     case "generationFailed": return {
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId
-        ? { ...prototype, status: "failed", generationLabel: action.message }
+        ? {
+          ...prototype,
+          status: "failed",
+          generationLabel: action.message,
+          generationSteps: prototype.generationSteps?.map((step) => step.status === "active" ? { ...step, status: "failed" as const } : step),
+        }
         : prototype),
       busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
       syncStatus: "error",
@@ -425,13 +446,14 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "keepSelected": {
       const prototypeId = state.selection.prototypeId;
       if (prototypeId === undefined) return state;
-      return updatePrototype(state, prototypeId, (prototype) => { prototype.status = "kept"; if (action.artifactRevisionId !== undefined) prototype.artifactRevisionId = action.artifactRevisionId; if (action.version !== undefined) prototype.version = action.version; }, "Kept draft");
+      const updated = updatePrototype(state, prototypeId, (prototype) => { prototype.status = "kept"; if (action.artifactRevisionId !== undefined) prototype.artifactRevisionId = action.artifactRevisionId; if (action.version !== undefined) prototype.version = action.version; }, "Kept draft");
+      return { ...updated, syncStatus: "saved" };
     }
     case "revertSelected": {
       const prototype = selectedPrototype(state);
       if (prototype === undefined || prototype.status !== "draft") return state;
       const prototypes = state.prototypes.filter((item) => item.id !== prototype.id);
-      return record({ ...state, selection: { nodeIds: [] } }, prototypes, "Reverted draft");
+      return { ...record({ ...state, selection: { nodeIds: [] } }, prototypes, "Reverted draft"), syncStatus: "saved" };
     }
     case "updateSelectedNode": return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
       nodes.forEach((node) => { if (selectedIds.has(node.id)) Object.assign(node, action.fields); });
@@ -457,17 +479,20 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           const page = draft.pages.find((item) => item.id === pageId);
           if (page !== undefined) page.nodes.push(attachToRoot(page, action.node));
         } else if (draft.kind === "blank") draft.nodes.push(action.node);
-        else draft.nodes.push({
-          id: action.node.id,
-          label: action.node.text ?? action.node.label,
-          x: action.node.x,
-          y: action.node.y,
-          width: action.node.width,
-          height: action.node.height,
-          shape: action.node.kind === "shape" ? "rounded" : "rectangle",
-          fill: action.node.fill,
-          color: action.node.color,
-        });
+        else {
+          const style = canvasLightDiagramNodeStyle("box");
+          draft.nodes.push({
+            id: action.node.id,
+            semanticType: "box",
+            label: action.node.text ?? action.node.label,
+            x: action.node.x,
+            y: action.node.y,
+            width: action.node.width,
+            height: action.node.height,
+            shape: action.node.kind === "shape" ? "rounded" : "rectangle",
+            ...style,
+          });
+        }
       }, `Added ${action.node.kind}`);
       return updated === state ? state : {
         ...updated,
@@ -558,7 +583,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return updatePrototype(state, prototypeId, (prototype) => {
         const [sourceId, targetId] = state.selection.nodeIds;
         if (sourceId === undefined || targetId === undefined) return;
-        if (prototype.kind === "diagram") prototype.edges.push({ id: action.edgeId, sourceId, targetId });
+        if (prototype.kind === "diagram") prototype.edges.push({ id: action.edgeId, sourceId, targetId, kind: "association" });
         if (prototype.kind === "mobile" || prototype.kind === "web") {
           for (const page of prototype.pages) {
             const source = page.nodes.find((node) => node.id === sourceId);
@@ -599,7 +624,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         prototypes: clonePrototypes(previous.prototypes),
         past: state.past.slice(0, -1),
         future: [{ prototypes: clonePrototypes(state.prototypes), label: previous.label }, ...state.future],
-        syncStatus: "saving",
+        syncStatus: "local",
       };
     }
     case "redo": {
@@ -610,10 +635,10 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         prototypes: clonePrototypes(next.prototypes),
         past: [...state.past, { prototypes: clonePrototypes(state.prototypes), label: next.label }],
         future: state.future.slice(1),
-        syncStatus: "saving",
+        syncStatus: "local",
       };
     }
-    case "setProjectName": return { ...state, projectName: action.value, syncStatus: "saving" };
+    case "setProjectName": return { ...state, projectName: action.value, syncStatus: "local" };
     case "setSyncStatus": return { ...state, syncStatus: action.status };
   }
 }

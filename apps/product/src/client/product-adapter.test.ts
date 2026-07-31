@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createHttpProductAdapter } from "./product-adapter";
+import { createHttpProductAdapter, createLlmProductAdapter } from "./product-adapter";
 
 const revision = {
   revisionId: "revision-1",
@@ -30,6 +30,30 @@ const revision = {
         },
       },
     },
+  },
+};
+
+const diagramRevision = {
+  revisionId: "revision-diagram",
+  revisionNumber: 1,
+  status: "draft",
+  document: {
+    schemaVersion: 1,
+    kind: "diagram",
+    prototypeId: "artifact-diagram",
+    name: "Online ordering deployment",
+    diagramType: "deployment",
+    nodeOrder: ["runtime", "database"],
+    nodes: {
+      runtime: { id: "runtime", type: "service", label: "App Runtime", x: 80, y: 80, width: 180, height: 86 },
+      database: { id: "database", type: "database", label: "Managed Database", x: 360, y: 80, width: 180, height: 86 },
+    },
+    edgeOrder: ["sql"],
+    edges: {
+      sql: { id: "sql", sourceNodeId: "runtime", targetNodeId: "database", kind: "dependency", label: "SQL" },
+    },
+    createdAt: "2026-07-22T08:00:00.000Z",
+    updatedAt: "2026-07-22T08:00:00.000Z",
   },
 };
 
@@ -99,6 +123,19 @@ describe("HTTP product adapter", () => {
     expect(sent).toMatchObject({ kind: "architecture", scope: "project" });
   });
 
+  it("routes the latest UML diagram intents to their durable generation kinds", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      calls.push({ input, init });
+      return response({ drafts: [{ generationId: "generation-uml", revision, placement: { transform: { x: 0, y: 0 }, width: 390, height: 844 } }] }, 201);
+    } });
+
+    await adapter.createWorkspace({ intent: "Create a UML composite structure diagram", preset: "custom", customOutput: "software-diagram", placeholderId: "uml-1", anchor: { x: 0, y: 0 } });
+    const sent = JSON.parse(String(calls[0]?.init?.body));
+
+    expect(sent).toMatchObject({ kind: "composite-structure", scope: "project" });
+  });
+
   it("round-trips UI hierarchy, typography, image metadata, and navigation through Keep", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
@@ -120,5 +157,58 @@ describe("HTTP product adapter", () => {
     expect(page.nodes["card-title"]).toMatchObject({ parentId: "card", text: "Daily momentum", fontSize: 20 });
     expect(page.nodes.hero).toMatchObject({ parentId: "root", alt: "Wellness activity summary", assetId: "asset-hero" });
     expect(page.nodes.next).toMatchObject({ parentId: "root", navigateToPageId: "page-1" });
+  });
+
+  it("round-trips UML diagram type, database shape, and relationship kind through Keep", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      calls.push({ input, init });
+      if (input.endsWith("/workspace")) return response({ prototypes: [{ transform: { x: 5, y: 6 }, width: 960, height: 620, revision: diagramRevision }] });
+      return response({ draft: { ...diagramRevision, status: "kept" } });
+    } });
+
+    const snapshot = await adapter.loadWorkspace();
+    const prototype = snapshot.prototypes[0];
+    if (prototype?.kind !== "diagram") throw new Error("Expected recovered Diagram");
+    expect(prototype.diagramType).toBe("deployment");
+    expect(prototype.nodes[1]?.shape).toBe("database");
+    expect(prototype.edges[0]?.kind).toBe("dependency");
+
+    await adapter.keep(prototype);
+    const sent = JSON.parse(String(calls[1]?.init?.body));
+    expect(sent.document).toMatchObject({ diagramType: "deployment" });
+    expect(sent.document.nodes.database.type).toBe("database");
+    expect(sent.document.edges.sql.kind).toBe("dependency");
+  });
+});
+
+describe("development LLM product adapter", () => {
+  it("turns validated LLM Diagram data into the editable client model", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const phases: string[] = [];
+    const adapter = createLlmProductAdapter({
+      fetch: async (input, init) => {
+        calls.push({ input, init });
+        return response({ document: diagramRevision.document, providerId: "aerial-local" });
+      },
+      now: () => "2026-07-22T08:00:00.000Z",
+    });
+
+    const snapshot = await adapter.createWorkspace({
+      intent: "Show how the online ordering system is deployed",
+      preset: "custom",
+      customOutput: "software-diagram",
+      placeholderId: "llm-diagram",
+      anchor: { x: 12, y: 24 },
+      onProgress: (phase) => phases.push(phase),
+    });
+
+    expect(calls[0]?.input).toBe("/api/dev/diagram-generation");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ intent: "Show how the online ordering system is deployed", prototypeId: "llm-diagram" });
+    const prototype = snapshot.prototypes[0];
+    expect(prototype).toMatchObject({ kind: "diagram", diagramType: "deployment", x: 12, y: 24, width: 960, height: 620 });
+    expect(prototype?.kind === "diagram" ? prototype.nodes[1]?.shape : undefined).toBe("database");
+    expect(snapshot.conversations[1]?.text).toContain("deployment");
+    expect(phases).toEqual(["structuring", "validating", "rendering"]);
   });
 });

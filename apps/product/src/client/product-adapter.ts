@@ -1,9 +1,21 @@
 import {
+  diagramTypeForIntent,
+  validatePrototypeArtifactDocument,
+  type DiagramPrototypeDocument,
+} from "@societas/prototype-artifacts";
+
+import {
+  canvasLightDiagramNodeStyle,
   createBlankPrototype,
   createDiagramPrototype,
   createMobilePrototype,
   createWebPrototype,
+  diagramNodeShape,
   type EntryRequest,
+  type DiagramEdge,
+  type DiagramNode,
+  type DiagramType,
+  type GenerationPhase,
   type GenerationRequest,
   type Prototype,
   type UiNode,
@@ -24,8 +36,23 @@ export interface FixtureAdapterOptions {
   now?: () => string;
 }
 
+export interface LlmProductAdapterOptions {
+  fetch?: FetchLike;
+  now?: () => string;
+}
+
 function wait(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
+}
+
+function reportProgress(request: { onProgress?(phase: GenerationPhase): void }, phase: GenerationPhase): void {
+  request.onProgress?.(phase);
+}
+
+function finishFixtureGeneration(request: { onProgress?(phase: GenerationPhase): void }, prototype: Prototype): Prototype {
+  reportProgress(request, "validating");
+  reportProgress(request, "rendering");
+  return prototype;
 }
 
 function generatedPrototype(request: EntryRequest): Prototype {
@@ -89,9 +116,6 @@ function variantPrototype(source: Prototype, placeholderId: string, anchor: { x:
   next.status = "draft";
   next.variantOf = source.id;
   next.version = 1;
-  if (next.kind === "diagram") {
-    next.nodes.forEach((node, index) => { node.fill = index % 2 === 0 ? "#dfe9f7" : "#f2e5da"; });
-  }
   return next;
 }
 
@@ -104,8 +128,9 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
       return { projectId: "project-demo", projectName: "Untitled project", intent: "", prototypes: [], conversations: [] };
     },
     async createWorkspace(request) {
+      reportProgress(request, "structuring");
       await wait(delayMs);
-      const prototype = generatedPrototype(request);
+      const prototype = finishFixtureGeneration(request, generatedPrototype(request));
       return {
         projectId: `project:${request.placeholderId}`,
         projectName: request.intent.trim().slice(0, 42) || "Untitled project",
@@ -118,11 +143,12 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
       };
     },
     async generate(request) {
+      reportProgress(request, "structuring");
       await wait(delayMs);
       if (request.currentPrototype !== undefined && request.createVariant === true) {
         const result = variantPrototype(request.currentPrototype, request.placeholderId, request.anchor, variantNumber);
         variantNumber += 1;
-        return result;
+        return finishFixtureGeneration(request, result);
       }
       if (request.currentPrototype !== undefined && request.scope !== "canvas" && request.scope !== "generate-here") {
         const revised = revisedPrototype(request.currentPrototype, request.prompt, request.selectedNodeIds);
@@ -130,19 +156,103 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
         revised.x = request.anchor.x;
         revised.y = request.anchor.y;
         revised.variantOf = request.currentPrototype.id;
-        return revised;
+        return finishFixtureGeneration(request, revised);
       }
       const normalized = request.prompt.toLowerCase();
-      if (normalized.includes("mobile") || normalized.includes("app")) return createMobilePrototype(request.placeholderId, request.prompt, request.anchor);
-      if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("site")) return createWebPrototype(request.placeholderId, request.prompt, request.anchor);
-      if (normalized.includes("diagram") || normalized.includes("architecture") || normalized.includes("flow") || normalized.includes("sequence")) {
-        const type = normalized.includes("sequence") ? "sequence" : normalized.includes("flow") ? "flowchart" : "architecture";
-        return createDiagramPrototype(request.placeholderId, request.prompt, request.anchor, type);
+      if (normalized.includes("mobile") || normalized.includes("app")) return finishFixtureGeneration(request, createMobilePrototype(request.placeholderId, request.prompt, request.anchor));
+      if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("site")) return finishFixtureGeneration(request, createWebPrototype(request.placeholderId, request.prompt, request.anchor));
+      const diagramType = diagramTypeForIntent(request.prompt);
+      if (diagramType !== undefined || normalized.includes("diagram") || request.prompt.includes("图")) {
+        return finishFixtureGeneration(request, createDiagramPrototype(request.placeholderId, request.prompt, request.anchor, diagramType ?? "architecture"));
       }
-      return createBlankPrototype(request.placeholderId, request.prompt, request.anchor);
+      return finishFixtureGeneration(request, createBlankPrototype(request.placeholderId, request.prompt, request.anchor));
     },
     async keep(prototype) { return { ...structuredClone(prototype), status: "kept" }; },
     async discard() {},
+  };
+}
+
+async function generateLlmDiagram(
+  fetcher: FetchLike,
+  intent: string,
+  placeholderId: string,
+  anchor: { x: number; y: number },
+  diagramType?: DiagramType,
+  onProgress?: (phase: GenerationPhase) => void,
+): Promise<Prototype> {
+  onProgress?.("structuring");
+  const response = await fetcher("/api/dev/diagram-generation", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ intent, prototypeId: placeholderId, ...(diagramType === undefined ? {} : { diagramType }) }),
+  });
+  const body = object(await response.json());
+  if (!response.ok) {
+    const error = body["error"];
+    const message = typeof error === "object" && error !== null && typeof object(error)["message"] === "string"
+      ? object(error)["message"] as string
+      : `LLM Diagram generation failed (${response.status}).`;
+    throw new Error(message);
+  }
+  const document = body["document"];
+  onProgress?.("validating");
+  validatePrototypeArtifactDocument(document);
+  if (document.kind !== "diagram") throw new Error("LLM returned a non-Diagram artifact.");
+  const bounds = Object.values(document.nodes).reduce(
+    (size, node) => ({ width: Math.max(size.width, node.x + node.width + 80), height: Math.max(size.height, node.y + node.height + 80) }),
+    { width: 960, height: 620 },
+  );
+  const prototype = prototypeFromRevision({
+    revisionId: `development:${placeholderId}`,
+    revisionNumber: 1,
+    status: "draft",
+    document: document as DiagramPrototypeDocument as unknown as ArtifactDocument,
+  }, { transform: anchor, ...bounds });
+  onProgress?.("rendering");
+  return prototype;
+}
+
+export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}): ProductAdapter {
+  const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
+  const now = options.now ?? (() => new Date().toISOString());
+  const fixture = createFixtureProductAdapter({ delayMs: 0, now });
+  return {
+    loadWorkspace: fixture.loadWorkspace,
+    async createWorkspace(request) {
+      if (request.preset !== "custom" || request.customOutput !== "software-diagram") {
+        return fixture.createWorkspace(request);
+      }
+      const prototype = await generateLlmDiagram(fetcher, request.intent, request.placeholderId, request.anchor, request.diagramType, request.onProgress);
+      return {
+        projectId: `project:${request.placeholderId}`,
+        projectName: request.intent.trim().slice(0, 42) || "Untitled project",
+        intent: request.intent,
+        prototypes: [prototype],
+        conversations: [
+          { id: `${request.placeholderId}:prompt`, role: "user", text: request.intent, createdAt: now() },
+          { id: `${request.placeholderId}:result`, role: "assistant", text: `Interpreted the request as a ${prototype.kind === "diagram" ? prototype.diagramType : prototype.kind} and generated validated editable data.`, createdAt: now() },
+        ],
+      };
+    },
+    async generate(request) {
+      const modifyingDiagram = request.currentPrototype?.kind === "diagram"
+        && request.scope !== "canvas"
+        && request.scope !== "generate-here";
+      const requestedType = modifyingDiagram && request.currentPrototype?.kind === "diagram"
+        ? request.currentPrototype.diagramType
+        : diagramTypeForIntent(request.prompt);
+      const requestsDiagram = modifyingDiagram
+        || requestedType !== undefined
+        || request.prompt.toLowerCase().includes("diagram")
+        || request.prompt.includes("图");
+      if (!requestsDiagram) return fixture.generate(request);
+      const intent = modifyingDiagram && request.currentPrototype?.kind === "diagram"
+        ? `${request.prompt}\n\nCurrent Diagram data:\n${JSON.stringify({ diagramType: request.currentPrototype.diagramType, nodes: request.currentPrototype.nodes, edges: request.currentPrototype.edges })}`
+        : request.prompt;
+      return generateLlmDiagram(fetcher, intent, request.placeholderId, request.anchor, requestedType, request.onProgress);
+    },
+    keep: fixture.keep,
+    discard: fixture.discard,
   };
 }
 
@@ -156,7 +266,7 @@ interface HttpAdapterOptions {
 
 type ArtifactDocument =
   | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }> }
-  | { kind: "diagram"; prototypeId: string; name: string; diagramType: "architecture" | "flowchart" | "sequence"; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>> }
+  | { kind: "diagram"; prototypeId: string; name: string; diagramType: DiagramType; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>> }
   | { kind: "blank"; prototypeId: string; name: string };
 
 interface RevisionPayload { revisionId: string; revisionNumber: number; status: "draft" | "kept"; document: ArtifactDocument }
@@ -247,12 +357,14 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
   if (document.kind === "diagram") {
     const nodes = document.nodeOrder.map((nodeId) => {
       const node = object(document.nodes[nodeId]);
-      const type = string(node["type"]);
-      return { id: string(node["id"]), label: string(node["label"]), x: number(node["x"]), y: number(node["y"]), width: number(node["width"], 160), height: number(node["height"], 80), shape: type === "lifeline" ? "lifeline" : type === "decision" ? "diamond" : type === "actor" ? "ellipse" : "rounded", fill: "#e7e0f5", color: "#1f2933" } as const;
+      const type = string(node["type"]) as DiagramNode["semanticType"];
+      return { id: string(node["id"]), semanticType: type, label: string(node["label"]), x: number(node["x"]), y: number(node["y"]), width: number(node["width"], 160), height: number(node["height"], 80), shape: diagramNodeShape(type), ...canvasLightDiagramNodeStyle(type) } as const;
     });
     const edges = document.edgeOrder.map((edgeId) => {
       const edge = object(document.edges[edgeId]);
-      return { id: string(edge["id"]), sourceId: string(edge["sourceNodeId"]), targetId: string(edge["targetNodeId"]), ...(typeof edge["label"] === "string" ? { label: edge["label"] } : {}), dashed: edge["kind"] === "dependency" };
+      const value = edge["kind"];
+      const kind: DiagramEdge["kind"] = value === "association" || value === "flow" || value === "message" || value === "dependency" ? value : "dependency";
+      return { id: string(edge["id"]), sourceId: string(edge["sourceNodeId"]), targetId: string(edge["targetNodeId"]), kind, ...(typeof edge["label"] === "string" ? { label: edge["label"] } : {}) };
     });
     return { ...base, kind: "diagram", diagramType: document.diagramType, width: placed.width || 960, height: placed.height || 620, nodes, edges };
   }
@@ -278,20 +390,19 @@ function artifactDocument(prototype: Prototype): ArtifactDocument & { schemaVers
     return { schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, defaultViewport: { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt: timestamp, updatedAt: timestamp };
   }
   if (prototype.kind === "diagram") {
-    const nodes = Object.fromEntries(prototype.nodes.map((node) => [node.id, { id: node.id, type: node.shape === "lifeline" ? "lifeline" : node.shape === "diamond" ? "decision" : node.shape === "ellipse" ? "actor" : "service", label: node.label, x: node.x, y: node.y, width: node.width, height: node.height }]));
-    const edges = Object.fromEntries(prototype.edges.map((edge) => [edge.id, { id: edge.id, sourceNodeId: edge.sourceId, targetNodeId: edge.targetId, kind: prototype.diagramType === "sequence" ? "message" : prototype.diagramType === "flowchart" ? "flow" : "dependency", ...(edge.label === undefined ? {} : { label: edge.label }) }]));
+    const nodes = Object.fromEntries(prototype.nodes.map((node) => [node.id, { id: node.id, type: node.semanticType, label: node.label, x: node.x, y: node.y, width: node.width, height: node.height }]));
+    const edges = Object.fromEntries(prototype.edges.map((edge) => [edge.id, { id: edge.id, sourceNodeId: edge.sourceId, targetNodeId: edge.targetId, kind: edge.kind, ...(edge.label === undefined ? {} : { label: edge.label }) }]));
     return { schemaVersion: 1, kind: "diagram", prototypeId: prototype.id, name: prototype.title, diagramType: prototype.diagramType, nodeOrder: prototype.nodes.map((node) => node.id), nodes, edgeOrder: prototype.edges.map((edge) => edge.id), edges, createdAt: timestamp, updatedAt: timestamp };
   }
   return { schemaVersion: 1, kind: "blank", prototypeId: prototype.id, name: prototype.title, createdAt: timestamp, updatedAt: timestamp };
 }
 
-function generationKind(intent: string, preset?: EntryRequest["preset"], output?: EntryRequest["customOutput"], diagramType?: EntryRequest["diagramType"]): "mobile" | "web" | "architecture" | "flowchart" | "sequence" {
+function generationKind(intent: string, preset?: EntryRequest["preset"], output?: EntryRequest["customOutput"], diagramType?: EntryRequest["diagramType"]): "mobile" | "web" | "diagram" | DiagramType {
   if (preset === "mobile") return "mobile";
   if (preset === "web") return "web";
   if (output !== undefined && output !== "software-diagram") throw new Error("The durable backend does not support Blank or custom-size generation yet.");
   if (diagramType !== undefined) return diagramType;
-  const normalized = intent.toLowerCase();
-  return normalized.includes("sequence") ? "sequence" : normalized.includes("flow") ? "flowchart" : "architecture";
+  return diagramTypeForIntent(intent) ?? "diagram";
 }
 
 export function createHttpProductAdapter(options: HttpAdapterOptions = {}): ProductAdapter {
@@ -308,12 +419,16 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     }
     return object(body);
   };
-  const create = async (intent: string, kind: ReturnType<typeof generationKind>, scope: string, anchor: { x: number; y: number }, idempotencyKey: string) => {
+  const create = async (intent: string, kind: ReturnType<typeof generationKind>, scope: string, anchor: { x: number; y: number }, idempotencyKey: string, onProgress?: (phase: GenerationPhase) => void) => {
+    onProgress?.("structuring");
     const body = await request("/generations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idempotencyKey, intent, kind, scope, anchor }) });
     const drafts = body["drafts"];
     if (!Array.isArray(drafts) || drafts[0] === undefined) throw new Error("Product API returned no generated Draft.");
+    onProgress?.("validating");
     const generated = draft(drafts[0]);
-    return prototypeFromRevision(generated.revision, generated.placement, generated.generationId);
+    const prototype = prototypeFromRevision(generated.revision, generated.placement, generated.generationId);
+    onProgress?.("rendering");
+    return prototype;
   };
   return {
     async loadWorkspace() {
@@ -323,7 +438,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       return { projectId, projectName: prototypes[0]?.title ?? "Untitled project", intent: "", prototypes, conversations: [] };
     },
     async createWorkspace(entry) {
-      const prototype = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId);
+      const prototype = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, entry.onProgress);
       return { projectId, projectName: entry.intent.trim().slice(0, 42) || "Untitled project", intent: entry.intent, prototypes: [prototype], conversations: [
         { id: `${entry.placeholderId}:prompt`, role: "user", text: entry.intent, createdAt: now() },
         { id: `${entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${prototype.kind} Draft.`, createdAt: now() },
@@ -333,7 +448,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       const modifiesExisting = generation.scope === "prototype" || generation.scope === "page" || generation.scope === "selection";
       const kind = modifiesExisting && generation.currentPrototype?.kind === "mobile" ? "mobile" : modifiesExisting && generation.currentPrototype?.kind === "web" ? "web" : modifiesExisting && generation.currentPrototype?.kind === "diagram" ? generation.currentPrototype.diagramType : generationKind(generation.prompt);
       const scope = generation.scope === "canvas" || generation.scope === "generate-here" ? "project" : generation.scope;
-      return create(generation.prompt, kind, scope, generation.anchor, generation.placeholderId);
+      return create(generation.prompt, kind, scope, generation.anchor, generation.placeholderId, generation.onProgress);
     },
     async keep(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");

@@ -10,6 +10,7 @@ import type {
   UiPage,
   UiPrototypeDocument,
 } from "./contracts.js";
+import { isDiagramNodeType, isDiagramType } from "./diagram-types.js";
 
 export class PrototypeArtifactValidationError extends Error {
   readonly path: string;
@@ -194,7 +195,7 @@ function validateDiagramNode(input: unknown, path: string): asserts input is Dia
   closed(value, ["id", "type", "label", "x", "y", "width", "height"], path);
   string(value, "id", path);
   const type = string(value, "type", path);
-  if (!["box", "actor", "database", "service", "decision", "lifeline"].includes(type)) fail(`${path}.type`, "is unsupported");
+  if (!isDiagramNodeType(type)) fail(`${path}.type`, "is unsupported");
   string(value, "label", path);
   number(value, "x", path);
   number(value, "y", path);
@@ -219,7 +220,7 @@ function validateDiagram(input: Record<string, unknown>, path: string): void {
   string(input, "prototypeId", path);
   string(input, "name", path);
   const diagramType = string(input, "diagramType", path);
-  if (diagramType !== "architecture" && diagramType !== "flowchart" && diagramType !== "sequence") fail(`${path}.diagramType`, "is unsupported");
+  if (!isDiagramType(diagramType)) fail(`${path}.diagramType`, "is unsupported");
   const nodeOrder = stringArray(input, "nodeOrder", path);
   const nodes = object(input["nodes"], `${path}.nodes`);
   for (const [nodeId, node] of Object.entries(nodes)) {

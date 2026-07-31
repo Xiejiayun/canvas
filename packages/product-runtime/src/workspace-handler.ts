@@ -10,6 +10,7 @@ import type {
 import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-service";
 import type { BoardSnapshotRecord } from "@societas/persistence-ports";
 import {
+  DIAGRAM_TYPES,
   validatePrototypeArtifactDocument,
   type DemoGenerationKind,
   type PrototypeArtifactDocument,
@@ -81,9 +82,8 @@ const DEFAULT_IDENTITY: WorkspaceIdentitySource = {
 const GENERATION_KINDS = new Set<GenerationInput["kind"]>([
   "mobile",
   "web",
-  "architecture",
-  "flowchart",
-  "sequence",
+  "diagram",
+  ...DIAGRAM_TYPES,
 ]);
 const GENERATION_SCOPES = new Set<GenerationInput["scope"]>([
   "project",
@@ -241,7 +241,10 @@ function revisionIdForGeneration(generationId: string): string | undefined {
 
 function artifactSize(document: PrototypeArtifactDocument): { width: number; height: number } {
   if (document.kind === "ui") return document.defaultViewport;
-  if (document.kind === "diagram") return { width: 960, height: 620 };
+  if (document.kind === "diagram") return Object.values(document.nodes).reduce(
+    (size, node) => ({ width: Math.max(size.width, node.x + node.width + 40), height: Math.max(size.height, node.y + node.height + 40) }),
+    { width: 960, height: 620 },
+  );
   return { width: 720, height: 480 };
 }
 

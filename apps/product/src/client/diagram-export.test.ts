@@ -20,4 +20,20 @@ describe("diagram SVG export", () => {
     expect(svg).not.toContain('API <Gateway> & "Auth"');
     expect(svg.endsWith("</svg>")).toBe(true);
   });
+
+  it("preserves semantic shapes, multiline labels, and routed edges", () => {
+    const useCase = createDiagramPrototype("use-case", "Checkout", { x: 0, y: 0 }, "use-case");
+    const classDiagram = createDiagramPrototype("class", "Commerce", { x: 0, y: 0 }, "class");
+
+    const useCaseSvg = diagramToSvg(useCase);
+    const classSvg = diagramToSvg(classDiagram);
+
+    expect(useCaseSvg).toContain('<g fill="none" stroke=');
+    expect(useCaseSvg).toContain('stroke-dasharray="6 4"');
+    expect(useCaseSvg).toContain('<ellipse');
+    expect(useCaseSvg).toContain('<path d="M ');
+    expect(classSvg).toContain('<line x1=');
+    expect(classSvg).toContain('<tspan');
+    expect(classSvg).toContain('placeOrder(): Order');
+  });
 });

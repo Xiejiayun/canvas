@@ -150,3 +150,43 @@ test("Aerial provider asks the model to repair an invalid graph before closing i
   assert.match(repairInput, /references unknown key missing-node/);
   assert.equal(result.document.kind, "ui");
 });
+
+test("Aerial provider lets the LLM choose a supported Diagram type in generic Diagram mode", async () => {
+  const diagram = {
+    name: "Checkout Controller Internal Structure",
+    diagramType: "composite-structure",
+    nodeOrderKeys: ["controller", "order", "payment"],
+    nodes: [
+      { key: "controller", type: "service", label: "CheckoutController", x: 80, y: 80, width: 200, height: 90 },
+      { key: "order", type: "box", label: "order: OrderPart", x: 360, y: 80, width: 180, height: 90 },
+      { key: "payment", type: "box", label: "payment: PaymentPart", x: 360, y: 260, width: 180, height: 90 },
+    ],
+    edgeOrderKeys: ["order-port", "payment-port"],
+    edges: [
+      { key: "order-port", sourceNodeKey: "controller", targetNodeKey: "order", kind: "association", label: "delegates" },
+      { key: "payment-port", sourceNodeKey: "controller", targetNodeKey: "payment", kind: "association", label: "pay port" },
+    ],
+  };
+  let requestedSchema: Record<string, unknown> | undefined;
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { text?: { format?: { schema?: Record<string, unknown> } } };
+      requestedSchema = body.text?.format?.schema;
+      return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text: JSON.stringify(diagram) }] }] }), { status: 200 });
+    }) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  const result = await provider.generate({ kind: "diagram", prototypeId: "prototype-composite", intent: "Model checkout internals", now: "2026-07-22T00:00:00.000Z" });
+
+  assert.equal(result.document.kind, "diagram");
+  if (result.document.kind !== "diagram") throw new Error("expected Diagram document");
+  assert.equal(result.document.diagramType, "composite-structure");
+  const properties = requestedSchema?.["properties"] as Record<string, { enum?: string[] }>;
+  assert.ok(properties["diagramType"]?.enum?.includes("communication"));
+  assert.ok(properties["diagramType"]?.enum?.includes("composite-structure"));
+});
