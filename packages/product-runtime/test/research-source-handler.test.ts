@@ -2,23 +2,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ResearchSourceRecord, ResearchSourceSearchResult } from "@societas/research-sources";
-import type { IngestResearchFileInput, IngestResearchNoteInput, IngestResearchWebPageInput } from "@societas/persistence-postgres";
+import type { IngestResearchFileInput, IngestResearchNoteInput, IngestResearchWebPageInput, IngestResearchYouTubeTranscriptInput } from "@societas/persistence-postgres";
 
 import { createResearchSourceHandler, type ResearchSourcePort } from "../src/research-source-handler.js";
 import type { ResearchUrlImporter } from "../src/research-url-importer.js";
+import type { YouTubeTranscriptImporter } from "../src/youtube-transcript-importer.js";
 
 const NOW = "2026-08-01T01:00:00.000Z";
 
-function port(): ResearchSourcePort & { writes: IngestResearchNoteInput[]; fileWrites: IngestResearchFileInput[]; webWrites: IngestResearchWebPageInput[] } {
+function port(): ResearchSourcePort & { writes: IngestResearchNoteInput[]; fileWrites: IngestResearchFileInput[]; webWrites: IngestResearchWebPageInput[]; youtubeWrites: IngestResearchYouTubeTranscriptInput[] } {
   const writes: IngestResearchNoteInput[] = [];
   const fileWrites: IngestResearchFileInput[] = [];
   const webWrites: IngestResearchWebPageInput[] = [];
+  const youtubeWrites: IngestResearchYouTubeTranscriptInput[] = [];
   let durable: ResearchSourceRecord | undefined;
   let durableBytes: Uint8Array | undefined;
   return {
     writes,
     fileWrites,
     webWrites,
+    youtubeWrites,
     async ingestNote(input) {
       writes.push(structuredClone(input));
       durable ??= { source: structuredClone(input.source), revision: structuredClone(input.revision) };
@@ -37,6 +40,12 @@ function port(): ResearchSourcePort & { writes: IngestResearchNoteInput[]; fileW
       durableBytes ??= new Uint8Array(input.bytes);
       return structuredClone(durable);
     },
+    async ingestYouTubeTranscript(input) {
+      youtubeWrites.push(structuredClone(input));
+      durable ??= { source: structuredClone(input.source), revision: structuredClone(input.revision) };
+      durableBytes ??= new Uint8Array(input.bytes);
+      return structuredClone(durable);
+    },
     async list() { return durable === undefined ? [] : [structuredClone(durable)]; },
     async search(_projectId, _query) { return durable === undefined ? [] : [{ ...structuredClone(durable), rank: 0.5 }] satisfies ResearchSourceSearchResult[]; },
     async readContent(_projectId, sourceId) {
@@ -47,7 +56,7 @@ function port(): ResearchSourcePort & { writes: IngestResearchNoteInput[]; fileW
   };
 }
 
-function handler(sourcePort: ResearchSourcePort, urlImporter?: ResearchUrlImporter) {
+function handler(sourcePort: ResearchSourcePort, urlImporter?: ResearchUrlImporter, youtubeImporter?: YouTubeTranscriptImporter) {
   let sequence = 0;
   return createResearchSourceHandler(sourcePort, {
     projectId: "project-1",
@@ -55,7 +64,7 @@ function handler(sourcePort: ResearchSourcePort, urlImporter?: ResearchUrlImport
     authorizeProject: (projectId) => projectId === "project-1",
     now: () => NOW,
     newId: () => `server-id-${++sequence}`,
-  }, urlImporter);
+  }, urlImporter, youtubeImporter);
 }
 
 test("Note ingestion owns identity, hash metadata, and a bounded search projection", async () => {
@@ -166,4 +175,14 @@ test("Web Page handler maps private-address SSRF rejection without persistence",
     },
   });
   assert.equal(sourcePort.webWrites.length, 0);
+});
+
+test("YouTube transcript ingestion persists canonical video and caption provenance", async () => {
+  const sourcePort = port();
+  const transcript = "[00:00:01] Durable transcript";
+  const read = handler(sourcePort, undefined, { async importTranscript() { return { videoId: "abcdefghijk", videoUrl: "https://www.youtube.com/watch?v=abcdefghijk", title: "Launch", language: "en", transcriptKind: "manual", bytes: new TextEncoder().encode(transcript), searchText: "Durable transcript" }; } });
+  const created = await read({ method: "POST", path: "/api/projects/project-1/research-sources", body: { kind: "youtube_transcript", url: "https://youtu.be/abcdefghijk", language: "en", idempotencyKey: "youtube-1" } });
+  assert.equal(created.statusCode, 201);
+  assert.equal(sourcePort.youtubeWrites[0]?.revision.videoId, "abcdefghijk");
+  assert.equal(sourcePort.youtubeWrites[0]?.revision.transcriptLanguage, "en");
 });

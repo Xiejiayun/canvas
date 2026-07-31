@@ -12,14 +12,17 @@ import {
   type IngestResearchFileInput,
   type IngestResearchNoteInput,
   type IngestResearchWebPageInput,
+  type IngestResearchYouTubeTranscriptInput,
   type ResearchSourceContent,
 } from "@societas/persistence-postgres";
 import { ResearchUrlImportError, SafeHttpResearchUrlImporter, type ResearchUrlImporter } from "./research-url-importer.js";
+import { DirectYouTubeTranscriptImporter, YouTubeTranscriptImportError, type YouTubeTranscriptImporter } from "./youtube-transcript-importer.js";
 
 export interface ResearchSourcePort {
   ingestNote(input: IngestResearchNoteInput): Promise<ResearchSourceRecord>;
   ingestFile(input: IngestResearchFileInput): Promise<ResearchSourceRecord>;
   ingestWebPage(input: IngestResearchWebPageInput): Promise<ResearchSourceRecord>;
+  ingestYouTubeTranscript(input: IngestResearchYouTubeTranscriptInput): Promise<ResearchSourceRecord>;
   list(projectId: string, limit?: number): Promise<ResearchSourceRecord[]>;
   search(projectId: string, query: string, limit?: number): Promise<ResearchSourceSearchResult[]>;
   readContent(projectId: string, sourceId: string, actorId: string): Promise<ResearchSourceContent | undefined>;
@@ -116,6 +119,7 @@ export function createResearchSourceHandler(
   port: ResearchSourcePort,
   config: ResearchSourceHandlerConfig,
   urlImporter: ResearchUrlImporter = new SafeHttpResearchUrlImporter(),
+  youtubeImporter: YouTubeTranscriptImporter = new DirectYouTubeTranscriptImporter(),
 ) {
   return async (raw: unknown): Promise<HandlerResponse> => {
     try {
@@ -151,8 +155,8 @@ export function createResearchSourceHandler(
       }
       if (method !== "POST" || route.sourceId !== undefined) return rejection(405, "method_not_allowed", "Research sources support collection POST and GET reads");
       const body = record(request["body"], "request.body");
-      if (body["kind"] !== "note" && body["kind"] !== "file" && body["kind"] !== "web_page") {
-        return rejection(422, "research_source_kind_unsupported", "Only Note, UTF-8 File, and Web Page ingestion are available in this batch");
+      if (body["kind"] !== "note" && body["kind"] !== "file" && body["kind"] !== "web_page" && body["kind"] !== "youtube_transcript") {
+        return rejection(422, "research_source_kind_unsupported", "Research source kind is unsupported");
       }
       if (body["kind"] === "note") {
         exact(body, ["kind", "title", "text", "idempotencyKey"], "request.body");
@@ -239,6 +243,7 @@ export function createResearchSourceHandler(
         });
         return { statusCode: 201, body: source };
       }
+      if (body["kind"] === "web_page") {
       exact(body, ["kind", "url", "idempotencyKey"], "request.body");
       const requestedUrl = requiredString(body["url"], "request.body.url", 2_048);
       const idempotencyKey = requiredString(body["idempotencyKey"], "request.body.idempotencyKey", 240).trim();
@@ -281,6 +286,21 @@ export function createResearchSourceHandler(
         searchText: imported.searchText,
       });
       return { statusCode: 201, body: source };
+      }
+      exact(body, ["kind", "url", "language", "idempotencyKey"], "request.body");
+      const requestedUrl = requiredString(body["url"], "request.body.url", 2_048);
+      const language = body["language"] === undefined ? undefined : requiredString(body["language"], "request.body.language", 35);
+      const idempotencyKey = requiredString(body["idempotencyKey"], "request.body.idempotencyKey", 240).trim();
+      const imported = await youtubeImporter.importTranscript(requestedUrl, language);
+      const createdAt = config.now();
+      const sourceId = config.newId();
+      const revisionId = config.newId();
+      const source = await port.ingestYouTubeTranscript({
+        source: { id: sourceId, projectId: route.projectId, kind: "youtube_transcript", title: imported.title, currentRevisionId: revisionId, currentRevisionNumber: 1, createdBy: config.actorId, createdAt, updatedAt: createdAt },
+        revision: { id: revisionId, sourceId, projectId: route.projectId, revisionNumber: 1, kind: "youtube_transcript", title: imported.title, videoId: imported.videoId, videoUrl: imported.videoUrl, transcriptLanguage: imported.language, transcriptKind: imported.transcriptKind, retrievedAt: createdAt, contentHash: bytesHash(imported.bytes), mediaType: "text/plain;charset=utf-8", sizeBytes: imported.bytes.byteLength, searchExcerpt: researchNoteExcerpt(imported.searchText), createdBy: config.actorId, createdAt },
+        actorId: config.actorId, idempotencyKey, ...(language === undefined ? {} : { preferredLanguage: language }), bytes: imported.bytes, searchText: imported.searchText,
+      });
+      return { statusCode: 201, body: source };
     } catch (error) {
       if (error instanceof ResearchSourceStoreError) {
         const status = error.code === "conflicting_record" ? 409 : error.code === "corrupt_record" ? 500 : 422;
@@ -293,6 +313,7 @@ export function createResearchSourceHandler(
               : 422;
         return rejection(status, `research_url_${error.code}`, error.message);
       }
+      if (error instanceof YouTubeTranscriptImportError) return rejection(error.code === "invalid_url" ? 400 : 422, `research_youtube_${error.code}`, error.message);
       if (error instanceof ResearchSourceRequestError) return rejection(400, "invalid_research_source_request", error.message);
       throw error;
     }

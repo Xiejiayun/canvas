@@ -8,6 +8,7 @@ import {
   type ResearchSourceRevision,
   type ResearchSourceSearchResult,
   type ResearchWebPageRevision,
+  type ResearchYouTubeTranscriptRevision,
 } from "@societas/research-sources";
 
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
@@ -44,6 +45,16 @@ export interface IngestResearchWebPageInput {
   revision: ResearchWebPageRevision;
   actorId: string;
   idempotencyKey: string;
+  bytes: Uint8Array;
+  searchText: string;
+}
+
+export interface IngestResearchYouTubeTranscriptInput {
+  source: ResearchSource;
+  revision: ResearchYouTubeTranscriptRevision;
+  actorId: string;
+  idempotencyKey: string;
+  preferredLanguage?: string;
   bytes: Uint8Array;
   searchText: string;
 }
@@ -200,6 +211,21 @@ function validateWebPageInput(raw: IngestResearchWebPageInput): ValidatedIngestI
   };
 }
 
+function validateYouTubeInput(raw: IngestResearchYouTubeTranscriptInput): ValidatedIngestInput {
+  const allowed = new Set(["source", "revision", "actorId", "idempotencyKey", "preferredLanguage", "bytes", "searchText"]);
+  if (Reflect.ownKeys(raw).some((key) => typeof key !== "string" || !allowed.has(key))) throw new ResearchSourceStoreError("invalid_record", "Research source input is not closed");
+  const pair = validateInitialPair(raw.source, raw.revision, raw.actorId, raw.idempotencyKey);
+  if (pair.source.kind !== "youtube_transcript" || pair.revision.kind !== "youtube_transcript") throw new ResearchSourceStoreError("invalid_record", "YouTube ingestion requires a YouTube transcript source and revision");
+  if (!(raw.bytes instanceof Uint8Array)) throw new ResearchSourceStoreError("invalid_record", "YouTube transcript bytes must be a Uint8Array");
+  const bytes = new Uint8Array(raw.bytes);
+  const text = decodeUtf8(bytes);
+  if (bytes.byteLength === 0 || bytes.byteLength > 5 * 1_024 * 1_024 || text.trim().length === 0) throw new ResearchSourceStoreError("invalid_record", "YouTube transcript must contain at most 5 MiB of UTF-8 text");
+  const searchText = requiredString(raw.searchText, "searchText");
+  if (pair.source.title !== pair.revision.title || pair.revision.retrievedAt !== pair.revision.createdAt) throw new ResearchSourceStoreError("invalid_record", "YouTube transcript metadata is inconsistent");
+  if (pair.revision.sizeBytes !== bytes.byteLength || pair.revision.contentHash !== bytesHash(bytes) || pair.revision.searchExcerpt !== researchNoteExcerpt(searchText)) throw new ResearchSourceStoreError("invalid_record", "YouTube transcript bytes or search metadata do not match");
+  return { ...pair, bytes, searchText, requestHash: digest({ projectId: pair.source.projectId, actorId: pair.actorId, kind: "youtube_transcript", videoId: pair.revision.videoId, preferredLanguage: raw.preferredLanguage ?? null }) };
+}
+
 function timestamp(value: unknown, path: string): string {
   if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
   if (typeof value === "string" && Number.isFinite(Date.parse(value))) return new Date(value).toISOString();
@@ -230,6 +256,7 @@ function pairFromRow(row: SqlRow): ResearchSourceRecord {
     ...(row.requested_url === null || row.requested_url === undefined ? {} : { requestedUrl: String(row.requested_url) }),
     ...(row.resolved_url === null || row.resolved_url === undefined ? {} : { resolvedUrl: String(row.resolved_url) }),
     ...(row.retrieved_at === null || row.retrieved_at === undefined ? {} : { retrievedAt: timestamp(row.retrieved_at, "research_source_revision.retrieved_at") }),
+    ...(row.video_id === null || row.video_id === undefined ? {} : { videoId: String(row.video_id), videoUrl: String(row.video_url), transcriptLanguage: String(row.transcript_language), transcriptKind: String(row.transcript_kind) }),
     contentHash: String(row.content_hash),
     mediaType: String(row.media_type),
     sizeBytes: int8ToSafeNumber(row.size_bytes, "research_source_revision.size_bytes"),
@@ -249,6 +276,7 @@ const CURRENT_COLUMNS = `s.project_id, s.source_id, s.kind AS source_kind, s.tit
   s.created_at AS source_created_at, s.updated_at AS source_updated_at,
   r.revision_id, r.revision_number, r.parent_revision_id, r.kind AS revision_kind,
   r.title AS revision_title, r.file_name, r.requested_url, r.resolved_url, r.retrieved_at,
+  r.video_id, r.video_url, r.transcript_language, r.transcript_kind,
   r.content_hash, r.media_type, r.size_bytes, r.search_excerpt,
   r.created_by AS revision_created_by, r.created_at AS revision_created_at`;
 const CURRENT_FROM = `FROM research_source s
@@ -275,6 +303,10 @@ export class PostgresResearchSourceStore {
 
   async ingestWebPage(raw: IngestResearchWebPageInput): Promise<ResearchSourceRecord> {
     return this.ingest(validateWebPageInput(raw));
+  }
+
+  async ingestYouTubeTranscript(raw: IngestResearchYouTubeTranscriptInput): Promise<ResearchSourceRecord> {
+    return this.ingest(validateYouTubeInput(raw));
   }
 
   private async ingest(input: ValidatedIngestInput): Promise<ResearchSourceRecord> {
@@ -323,10 +355,10 @@ export class PostgresResearchSourceStore {
       await tx.query(
         `INSERT INTO research_source_revision
          (project_id, source_id, revision_id, revision_number, parent_revision_id, kind, title, file_name,
-          requested_url, resolved_url, retrieved_at, content_hash, media_type, size_bytes, search_excerpt,
-          search_vector, created_by, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,to_tsvector('simple', $16),$17,$18)`,
-        [input.revision.projectId, input.revision.sourceId, input.revision.id, input.revision.revisionNumber, input.revision.parentRevisionId ?? null, input.revision.kind, input.revision.title, input.revision.kind === "file" ? input.revision.fileName : null, input.revision.kind === "web_page" ? input.revision.requestedUrl : null, input.revision.kind === "web_page" ? input.revision.resolvedUrl : null, input.revision.kind === "web_page" ? input.revision.retrievedAt : null, input.revision.contentHash, input.revision.mediaType, input.revision.sizeBytes, input.revision.searchExcerpt, `${input.revision.title}\n${researchSearchProjection(input.searchText)}`, input.revision.createdBy, input.revision.createdAt],
+          requested_url, resolved_url, retrieved_at, video_id, video_url, transcript_language, transcript_kind,
+          content_hash, media_type, size_bytes, search_excerpt, search_vector, created_by, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,to_tsvector('simple', $20),$21,$22)`,
+        [input.revision.projectId, input.revision.sourceId, input.revision.id, input.revision.revisionNumber, input.revision.parentRevisionId ?? null, input.revision.kind, input.revision.title, input.revision.kind === "file" ? input.revision.fileName : null, input.revision.kind === "web_page" ? input.revision.requestedUrl : null, input.revision.kind === "web_page" ? input.revision.resolvedUrl : null, input.revision.kind === "web_page" || input.revision.kind === "youtube_transcript" ? input.revision.retrievedAt : null, input.revision.kind === "youtube_transcript" ? input.revision.videoId : null, input.revision.kind === "youtube_transcript" ? input.revision.videoUrl : null, input.revision.kind === "youtube_transcript" ? input.revision.transcriptLanguage : null, input.revision.kind === "youtube_transcript" ? input.revision.transcriptKind : null, input.revision.contentHash, input.revision.mediaType, input.revision.sizeBytes, input.revision.searchExcerpt, `${input.revision.title}\n${researchSearchProjection(input.searchText)}`, input.revision.createdBy, input.revision.createdAt],
       );
       await tx.query(
         `INSERT INTO research_source_ingest_idempotency

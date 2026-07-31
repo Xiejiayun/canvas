@@ -29,6 +29,18 @@ export interface ResearchUrlImporter {
   importWebPage(url: string): Promise<ResearchWebPageImport>;
 }
 
+export interface PublicTextFetchResult {
+  requestedUrl: string;
+  resolvedUrl: string;
+  mediaType: string;
+  bytes: Uint8Array;
+  text: string;
+}
+
+export interface PublicTextFetcher {
+  fetchText(url: string, allowedMediaTypes: readonly string[]): Promise<PublicTextFetchResult>;
+}
+
 export interface ResolvedPublicAddress {
   address: string;
   family: 4 | 6;
@@ -117,7 +129,7 @@ async function defaultRequest(url: URL, address: ResolvedPublicAddress, signal: 
       signal,
       headers: {
         host: url.host,
-        accept: "text/html,application/xhtml+xml",
+        accept: "text/html,application/xhtml+xml,application/json,text/xml,application/xml,text/plain",
         "accept-encoding": "identity",
         "user-agent": "SocietasResearchImporter/1.0",
       },
@@ -190,7 +202,7 @@ export function extractWebPageText(html: string, fallbackTitle: string): { title
   return { title: (normalizedTitle || fallbackTitle).slice(0, 120), text };
 }
 
-export class SafeHttpResearchUrlImporter implements ResearchUrlImporter {
+export class SafeHttpResearchUrlImporter implements ResearchUrlImporter, PublicTextFetcher {
   readonly #resolve: NonNullable<ResearchUrlImporterOptions["resolve"]>;
   readonly #request: NonNullable<ResearchUrlImporterOptions["request"]>;
   readonly #timeoutMs: number;
@@ -206,6 +218,19 @@ export class SafeHttpResearchUrlImporter implements ResearchUrlImporter {
   }
 
   async importWebPage(value: string): Promise<ResearchWebPageImport> {
+    const fetched = await this.fetchText(value, ["text/html", "application/xhtml+xml"]);
+    const resolved = new URL(fetched.resolvedUrl);
+    const extracted = extractWebPageText(fetched.text, lookupHostname(resolved));
+    return {
+      requestedUrl: fetched.requestedUrl,
+      resolvedUrl: fetched.resolvedUrl,
+      title: extracted.title,
+      bytes: fetched.bytes,
+      searchText: extracted.text,
+    };
+  }
+
+  async fetchText(value: string, allowedMediaTypes: readonly string[]): Promise<PublicTextFetchResult> {
     const requested = canonicalUrl(value);
     let current = requested;
     for (let redirects = 0; redirects <= this.#maxRedirects; redirects += 1) {
@@ -238,22 +263,21 @@ export class SafeHttpResearchUrlImporter implements ResearchUrlImporter {
       if (response.statusCode < 200 || response.statusCode >= 300) fail("fetch_failed", `Web Page returned HTTP ${response.statusCode}`);
       const contentType = (header(response.headers, "content-type") ?? "").toLowerCase();
       const mediaType = contentType.split(";", 1)[0]?.trim();
-      if (mediaType !== "text/html" && mediaType !== "application/xhtml+xml") fail("unsupported_content", "Web Page must return HTML");
+      if (mediaType === undefined || !allowedMediaTypes.includes(mediaType)) fail("unsupported_content", "Web Page returned an unsupported media type");
       const charset = /charset\s*=\s*([^;\s]+)/iu.exec(contentType)?.[1]?.replace(/["']/gu, "").toLowerCase();
       if (charset !== undefined && charset !== "utf-8" && charset !== "utf8") fail("unsupported_content", "Web Page must use UTF-8");
-      let html: string;
+      let text: string;
       try {
-        html = new TextDecoder("utf-8", { fatal: true }).decode(response.bytes);
+        text = new TextDecoder("utf-8", { fatal: true }).decode(response.bytes);
       } catch {
         return fail("unsupported_content", "Web Page bytes are not valid UTF-8");
       }
-      const extracted = extractWebPageText(html, lookupHostname(current));
       return {
         requestedUrl: requested.toString(),
         resolvedUrl: current.toString(),
-        title: extracted.title,
+        mediaType,
         bytes: new Uint8Array(response.bytes),
-        searchText: extracted.text,
+        text,
       };
     }
     return fail("fetch_failed", "Web Page exceeded the redirect limit");

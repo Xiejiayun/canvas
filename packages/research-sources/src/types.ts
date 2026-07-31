@@ -6,7 +6,7 @@ export const RESEARCH_FILE_MEDIA_TYPES = [
 ] as const;
 
 export type ResearchFileMediaType = (typeof RESEARCH_FILE_MEDIA_TYPES)[number];
-export type ResearchSourceKind = "note" | "file" | "web_page";
+export type ResearchSourceKind = "note" | "file" | "web_page" | "youtube_transcript";
 
 export interface ResearchSource {
   id: string;
@@ -53,7 +53,17 @@ export interface ResearchWebPageRevision extends ResearchSourceRevisionBase {
   mediaType: "text/html;charset=utf-8";
 }
 
-export type ResearchSourceRevision = ResearchNoteRevision | ResearchFileRevision | ResearchWebPageRevision;
+export interface ResearchYouTubeTranscriptRevision extends ResearchSourceRevisionBase {
+  kind: "youtube_transcript";
+  videoId: string;
+  videoUrl: string;
+  transcriptLanguage: string;
+  transcriptKind: "manual" | "automatic";
+  retrievedAt: string;
+  mediaType: "text/plain;charset=utf-8";
+}
+
+export type ResearchSourceRevision = ResearchNoteRevision | ResearchFileRevision | ResearchWebPageRevision | ResearchYouTubeTranscriptRevision;
 
 export interface ResearchSourceRecord {
   source: ResearchSource;

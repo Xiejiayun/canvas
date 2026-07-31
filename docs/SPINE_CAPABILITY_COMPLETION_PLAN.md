@@ -502,3 +502,15 @@ depends on durable revision, graph, and Agent truth established earlier.
   E2E pass. JavaScript-rendered pages, authenticated pages, robots/policy
   governance, controlled browser sessions, and UI blocks remain explicit later
   gaps.
+- Phase 5 batch 4 is complete: YouTube transcript ingestion normalizes watch,
+  short, embed, and live URLs to one video identity, discovers caption tracks
+  from the server-fetched watch page, requires a trusted YouTube timedtext URL,
+  selects an explicitly requested language or a deterministic manual/English
+  fallback, parses JSON3 captions, and stores a timestamped UTF-8 transcript as
+  the immutable hash-addressed source. PostgreSQL v19 persists video ID, canonical
+  URL, selected language, manual/automatic provenance, retrieval time, exact
+  bytes, and searchable transcript text. Missing captions, malformed metadata,
+  untrusted track URLs, invalid video IDs/languages, and oversized transcripts
+  fail closed. ResearchSource tests pass 5/5, Persistence unit tests 95/95,
+  Product Runtime tests 69/69, Product tests 179/179, the complete 142-case real
+  PostgreSQL suite and runtime PostgreSQL E2E pass.

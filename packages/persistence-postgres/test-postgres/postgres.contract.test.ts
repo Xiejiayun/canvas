@@ -312,7 +312,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v18 with required relations", async () => {
+test("[01] fresh migration installs v1 through v19 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -336,6 +336,7 @@ test("[01] fresh migration installs v1 through v18 with required relations", asy
         { version: 16, name: "research_source_revisions" },
         { version: 17, name: "research_source_utf8_files" },
         { version: 18, name: "research_source_web_pages" },
+        { version: 19, name: "research_source_youtube_transcripts" },
       ],
     );
     const requiredRelations = [
@@ -475,7 +476,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
     }, { migrate: false });
   }
 });

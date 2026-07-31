@@ -404,3 +404,14 @@ test("v18 adds closed Web Page provenance without rewriting v17", async () => {
   assert.match(revision, /ADD COLUMN retrieved_at TIMESTAMPTZ/);
   assert.match(revision, /text\/html;charset=utf-8/);
 });
+
+test("v19 adds closed YouTube transcript provenance without rewriting v18", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = { async query(text) { queries.push(normalize(text)); return empty(); } };
+  const client: SqlClient = { ...executor, async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> { return action(executor); } };
+  await migratePostgresPersistence(client);
+  const revision = queries.find((query) => query.startsWith("ALTER TABLE research_source_revision ADD COLUMN video_id TEXT"));
+  assert.ok(revision, JSON.stringify(queries));
+  assert.match(revision, /transcript_kind IN \('manual', 'automatic'\)/);
+  assert.match(revision, /youtube_transcript/);
+});

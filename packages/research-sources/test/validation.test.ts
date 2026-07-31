@@ -78,3 +78,9 @@ test("ResearchSource closes canonical Web Page provenance", () => {
   assert.throws(() => validateResearchSourcePair(webSource, { ...webRevision, requestedUrl: "http://user@example.com/" }), ResearchSourceContractError);
   assert.throws(() => validateResearchSourcePair(webSource, { ...webRevision, resolvedUrl: "https://docs.example.com" }), ResearchSourceContractError);
 });
+
+test("ResearchSource closes canonical YouTube transcript provenance", () => {
+  const youtubeSource = { ...source, kind: "youtube_transcript" as const, title: "Launch" };
+  const youtubeRevision = { ...revision, kind: "youtube_transcript" as const, title: "Launch", videoId: "abcdefghijk", videoUrl: "https://www.youtube.com/watch?v=abcdefghijk", transcriptLanguage: "en", transcriptKind: "manual" as const, retrievedAt: revision.createdAt, mediaType: "text/plain;charset=utf-8" as const };
+  assert.deepEqual(validateResearchSourcePair(youtubeSource, youtubeRevision), { source: youtubeSource, revision: youtubeRevision });
+});

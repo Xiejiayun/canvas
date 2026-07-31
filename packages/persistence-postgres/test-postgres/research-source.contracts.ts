@@ -10,6 +10,7 @@ import {
   type IngestResearchFileInput,
   type IngestResearchNoteInput,
   type IngestResearchWebPageInput,
+  type IngestResearchYouTubeTranscriptInput,
   type SqlClient,
 } from "../src/index.js";
 import type { PostgresContractHarness } from "./harness.js";
@@ -111,6 +112,12 @@ function webPageInput(
     bytes,
     searchText,
   };
+}
+
+function youtubeInput(idempotencyKey = "youtube-1", videoId = "abcdefghijk"): IngestResearchYouTubeTranscriptInput {
+  const text = "[00:00:01] Durable transcript\n[00:00:05] Restart recovery";
+  const bytes = new TextEncoder().encode(text);
+  return { source: { id: `source-${videoId}`, projectId: "project-1", kind: "youtube_transcript", title: "Launch", currentRevisionId: `revision-${videoId}`, currentRevisionNumber: 1, createdBy: "human-1", createdAt: CREATED_AT, updatedAt: CREATED_AT }, revision: { id: `revision-${videoId}`, sourceId: `source-${videoId}`, projectId: "project-1", revisionNumber: 1, kind: "youtube_transcript", title: "Launch", videoId, videoUrl: `https://www.youtube.com/watch?v=${videoId}`, transcriptLanguage: "en", transcriptKind: "manual", retrievedAt: CREATED_AT, contentHash: hash(bytes), mediaType: "text/plain;charset=utf-8", sizeBytes: bytes.byteLength, searchExcerpt: researchNoteExcerpt("Durable transcript\nRestart recovery"), createdBy: "human-1", createdAt: CREATED_AT }, actorId: "human-1", idempotencyKey, preferredLanguage: "en", bytes, searchText: "Durable transcript\nRestart recovery" };
 }
 
 function noteInput(
@@ -334,6 +341,20 @@ export function registerResearchSourceContracts(harness: PostgresContractHarness
         expectCode("conflicting_record"),
       );
       assert.equal((await store.list("project-1")).length, 1);
+    });
+  });
+
+  test("[RS10] YouTube transcript is searchable, replayable, and restart-readable", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresResearchSourceStore(database.client);
+      const input = youtubeInput();
+      const created = await store.ingestYouTubeTranscript(input);
+      assert.deepEqual(await store.ingestYouTubeTranscript(input), created);
+      assert.equal((await store.search("project-1", "restart recovery"))[0]?.source.id, created.source.id);
+      assert.deepEqual((await store.readContent("project-1", created.source.id, "human-1"))?.bytes, input.bytes);
+      const secondPool = database.createPool(2);
+      try { assert.deepEqual((await new PostgresResearchSourceStore(createPgSqlClient(secondPool)).readContent("project-1", created.source.id, "human-1"))?.bytes, input.bytes); }
+      finally { await secondPool.end(); }
     });
   });
 }

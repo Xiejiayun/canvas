@@ -221,6 +221,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
           };
         },
       },
+      youtubeTranscriptImporter: {
+        async importTranscript() {
+          const text = "[00:00:01] Runtime transcript\n[00:00:04] Restart evidence";
+          return { videoId: "abcdefghijk", videoUrl: "https://www.youtube.com/watch?v=abcdefghijk", title: "Runtime video", language: "en", transcriptKind: "manual" as const, bytes: new TextEncoder().encode(text), searchText: "Runtime transcript\nRestart evidence" };
+        },
+      },
     };
     const composition = createPostgresRuntimeComposition(config, httpFactory, runtimeOptions);
     runtime = new ProductRuntime(composition);
@@ -1720,6 +1726,10 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       objectBody(await workspaceHandler({ method: "GET", path: `/api/projects/project-demo/research-sources/${encodeURIComponent(webSourceId)}` }))["contentBase64"],
       Buffer.from(webPageHtml).toString("base64"),
     );
+    const youtubeCreated = await workspaceHandler({ method: "POST", path: "/api/projects/project-demo/research-sources", body: { kind: "youtube_transcript", url: "https://youtu.be/abcdefghijk", language: "en", idempotencyKey: "runtime-youtube" } });
+    assert.equal(youtubeCreated.statusCode, 201);
+    const youtubeSourceId = (objectBody(youtubeCreated)["source"] as { id: string }).id;
+    assert.equal((objectBody(youtubeCreated)["revision"] as { videoId: string }).videoId, "abcdefghijk");
 
     shutdownStarted = Date.now();
     await runtime.stop();
@@ -1775,6 +1785,8 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     }));
     assert.equal(recoveredWeb["contentBase64"], Buffer.from(webPageHtml).toString("base64"));
     assert.equal((recoveredWeb["revision"] as { requestedUrl: string }).requestedUrl, webRequest.body.url);
+    const recoveredYoutube = objectBody(await workspaceHandler({ method: "GET", path: `/api/projects/project-demo/research-sources/${encodeURIComponent(youtubeSourceId)}` }));
+    assert.equal((recoveredYoutube["revision"] as { transcriptLanguage: string }).transcriptLanguage, "en");
 
     shutdownStarted = Date.now();
     await runtime.stop();

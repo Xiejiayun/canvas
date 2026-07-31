@@ -1189,6 +1189,24 @@ const MIGRATIONS: readonly Migration[] = [
          )`,
     ],
   },
+  {
+    version: 19,
+    name: "research_source_youtube_transcripts",
+    statements: [
+      `ALTER TABLE research_source DROP CONSTRAINT research_source_kind_check,
+         ADD CONSTRAINT research_source_kind_check CHECK (kind IN ('note', 'file', 'web_page', 'youtube_transcript'))`,
+      `ALTER TABLE research_source_revision
+         ADD COLUMN video_id TEXT, ADD COLUMN video_url TEXT, ADD COLUMN transcript_language TEXT, ADD COLUMN transcript_kind TEXT,
+         DROP CONSTRAINT research_source_revision_kind_check, DROP CONSTRAINT research_source_revision_content_check,
+         ADD CONSTRAINT research_source_revision_kind_check CHECK (kind IN ('note', 'file', 'web_page', 'youtube_transcript')),
+         ADD CONSTRAINT research_source_revision_content_check CHECK (
+           (kind = 'note' AND file_name IS NULL AND requested_url IS NULL AND resolved_url IS NULL AND retrieved_at IS NULL AND video_id IS NULL AND video_url IS NULL AND transcript_language IS NULL AND transcript_kind IS NULL AND media_type = 'text/plain;charset=utf-8') OR
+           (kind = 'file' AND file_name IS NOT NULL AND requested_url IS NULL AND resolved_url IS NULL AND retrieved_at IS NULL AND video_id IS NULL AND video_url IS NULL AND transcript_language IS NULL AND transcript_kind IS NULL AND media_type IN ('text/plain', 'text/markdown', 'text/csv', 'application/json')) OR
+           (kind = 'web_page' AND file_name IS NULL AND requested_url IS NOT NULL AND resolved_url IS NOT NULL AND retrieved_at IS NOT NULL AND video_id IS NULL AND video_url IS NULL AND transcript_language IS NULL AND transcript_kind IS NULL AND media_type = 'text/html;charset=utf-8') OR
+           (kind = 'youtube_transcript' AND file_name IS NULL AND requested_url IS NULL AND resolved_url IS NULL AND retrieved_at IS NOT NULL AND video_id IS NOT NULL AND video_url IS NOT NULL AND transcript_language IS NOT NULL AND transcript_kind IN ('manual', 'automatic') AND media_type = 'text/plain;charset=utf-8')
+         )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

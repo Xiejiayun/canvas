@@ -82,6 +82,7 @@ export type {
   IngestResearchFileInput,
   IngestResearchNoteInput,
   IngestResearchWebPageInput,
+  IngestResearchYouTubeTranscriptInput,
   ResearchSourceContent,
   ResearchSourceStoreErrorCode,
 } from "./research-source-store.js";

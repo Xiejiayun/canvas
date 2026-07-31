@@ -57,7 +57,7 @@ function hash(value: unknown, path: string): string {
 }
 
 function sourceKind(value: unknown, path: string): ResearchSourceKind {
-  if (value !== "note" && value !== "file" && value !== "web_page") fail(path, "is unsupported");
+  if (value !== "note" && value !== "file" && value !== "web_page" && value !== "youtube_transcript") fail(path, "is unsupported");
   return value;
 }
 
@@ -113,7 +113,7 @@ export function validateResearchSource(value: unknown): ResearchSource {
 
 export function validateResearchSourceRevision(value: unknown): ResearchSourceRevision {
   const input = record(value, "revision");
-  closed(input, ["id", "sourceId", "projectId", "revisionNumber", "parentRevisionId", "kind", "title", "fileName", "requestedUrl", "resolvedUrl", "retrievedAt", "contentHash", "mediaType", "sizeBytes", "searchExcerpt", "createdBy", "createdAt"], "revision");
+  closed(input, ["id", "sourceId", "projectId", "revisionNumber", "parentRevisionId", "kind", "title", "fileName", "requestedUrl", "resolvedUrl", "videoId", "videoUrl", "transcriptLanguage", "transcriptKind", "retrievedAt", "contentHash", "mediaType", "sizeBytes", "searchExcerpt", "createdBy", "createdAt"], "revision");
   const kind = sourceKind(input["kind"], "revision.kind");
   const id = text(input["id"], "revision.id", 240);
   const revisionNumber = positiveInteger(input["revisionNumber"], "revision.revisionNumber");
@@ -134,6 +134,7 @@ export function validateResearchSourceRevision(value: unknown): ResearchSourceRe
     createdAt: timestamp(input["createdAt"], "revision.createdAt"),
   };
   const lineage = parentRevisionId === undefined ? result : { ...result, parentRevisionId };
+  if (kind !== "youtube_transcript" && ["videoId", "videoUrl", "transcriptLanguage", "transcriptKind"].some((field) => input[field] !== undefined)) fail("revision.videoId", "is only allowed for a YouTube transcript");
   if (kind === "note") {
     if (input["fileName"] !== undefined) fail("revision.fileName", "is not allowed for a Note");
     if (input["requestedUrl"] !== undefined || input["resolvedUrl"] !== undefined || input["retrievedAt"] !== undefined) fail("revision.requestedUrl", "is not allowed for a Note");
@@ -148,6 +149,18 @@ export function validateResearchSourceRevision(value: unknown): ResearchSourceRe
       fileName: fileName(input["fileName"], "revision.fileName"),
       mediaType: fileMediaType(input["mediaType"], "revision.mediaType"),
     };
+  }
+  if (kind === "youtube_transcript") {
+    if (input["fileName"] !== undefined || input["requestedUrl"] !== undefined || input["resolvedUrl"] !== undefined) fail("revision.videoId", "YouTube provenance is mixed with another source kind");
+    const videoId = text(input["videoId"], "revision.videoId", 11);
+    if (!/^[A-Za-z0-9_-]{11}$/u.test(videoId)) fail("revision.videoId", "is invalid");
+    const videoUrl = webUrl(input["videoUrl"], "revision.videoUrl");
+    if (videoUrl !== `https://www.youtube.com/watch?v=${videoId}`) fail("revision.videoUrl", "must be canonical for videoId");
+    const transcriptLanguage = text(input["transcriptLanguage"], "revision.transcriptLanguage", 35);
+    if (!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(transcriptLanguage)) fail("revision.transcriptLanguage", "is invalid");
+    if (input["transcriptKind"] !== "manual" && input["transcriptKind"] !== "automatic") fail("revision.transcriptKind", "is unsupported");
+    if (input["mediaType"] !== "text/plain;charset=utf-8") fail("revision.mediaType", "is unsupported");
+    return { ...lineage, kind, videoId, videoUrl, transcriptLanguage, transcriptKind: input["transcriptKind"], retrievedAt: timestamp(input["retrievedAt"], "revision.retrievedAt"), mediaType: "text/plain;charset=utf-8" };
   }
   if (input["fileName"] !== undefined) fail("revision.fileName", "is not allowed for a Web Page");
   if (input["mediaType"] !== "text/html;charset=utf-8") fail("revision.mediaType", "is unsupported");

@@ -84,6 +84,7 @@ import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.j
 import { createProjectContextHandler } from "./project-context-handler.js";
 import { createResearchSourceHandler } from "./research-source-handler.js";
 import type { ResearchUrlImporter } from "./research-url-importer.js";
+import type { YouTubeTranscriptImporter } from "./youtube-transcript-importer.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -92,6 +93,7 @@ export interface PostgresRuntimePool extends RuntimePool {
 
 export interface PostgresRuntimeCompositionOptions {
   researchUrlImporter?: ResearchUrlImporter;
+  youtubeTranscriptImporter?: YouTubeTranscriptImporter;
 }
 
 export interface PostgresRuntimeHttpFactory {
@@ -960,7 +962,7 @@ export function createPostgresRuntimeComposition(
         authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
         now,
         newId: randomUUID,
-      }, options.researchUrlImporter);
+      }, options.researchUrlImporter, options.youtubeTranscriptImporter);
       const workspaceHandler = (raw: unknown) => {
         const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? (raw as Record<string, unknown>)["path"]
