@@ -32,6 +32,9 @@ const GENERATION_STATUSES = new Set(["planned", "running", "partial", "succeeded
 const RUN_STATUSES = new Set(["planned", "running", "partial", "succeeded", "failed", "cancelled"]);
 const ARTIFACT_KINDS = new Set(["prototype", "code_project", "design_system", "requirement_set"]);
 const PHASES = new Set<AgentPhase>(["interpret", "spec", "code", "build", "test", "render", "critique", "repair", "package"]);
+const ROLES = new Set(["planner", "strategist", "specialist", "reviewer", "operator"]);
+const MODEL_CAPABILITIES = new Set(["reasoning", "coding", "vision", "research", "tool_use", "structured_output", "long_context"]);
+const DATA_CLASSES = new Set(["public", "project_private", "restricted"]);
 const TOOL_CAPABILITIES = new Set<ToolCapability>([
   "read_context",
   "propose_spec",
@@ -234,15 +237,28 @@ export function validateGenerationRecipe(value: unknown): asserts value is Gener
 
 function validatePhaseNode(value: unknown, path: string, authorized: ReadonlySet<AgentPhase>): AgentPhaseNode {
   const node = object(value, path);
-  closed(node, ["nodeId", "phase", "dependsOn", "inputs", "outputs", "capabilities", "budgets", "idempotencyKey"], path);
+  closed(node, ["nodeId", "parentNodeId", "phase", "role", "personaId", "objective", "dependsOn", "inputs", "outputs", "sourceRefs", "capabilities", "budgets", "modelPolicyRef", "modelRequirements", "reviewSubjectNodeIds", "idempotencyKey"], path);
   const nodeId = requiredString(node, "nodeId", path);
+  if (node.parentNodeId !== undefined) requiredString(node, "parentNodeId", path);
   const phase = enumValue(node, "phase", PHASES, path) as AgentPhase;
   if (!authorized.has(phase)) fail("unauthorized_phase", `${path}.phase`, "is not authorized for this Generation");
+  const role = enumValue(node, "role", ROLES, path);
+  requiredString(node, "personaId", path);
+  requiredString(node, "objective", path);
   uniqueStrings(node, "dependsOn", path);
   stringArray(node, "inputs", path);
   stringArray(node, "outputs", path);
+  uniqueStrings(node, "sourceRefs", path);
   enumArray(node, "capabilities", TOOL_CAPABILITIES, path);
   validateBudgets(node.budgets, `${path}.budgets`);
+  requiredString(node, "modelPolicyRef", path);
+  const requirement = object(node.modelRequirements, `${path}.modelRequirements`);
+  closed(requirement, ["capabilities", "minimumContextTokens", "dataClass"], `${path}.modelRequirements`);
+  enumArray(requirement, "capabilities", MODEL_CAPABILITIES, `${path}.modelRequirements`);
+  positiveInteger(requirement, "minimumContextTokens", `${path}.modelRequirements`);
+  enumValue(requirement, "dataClass", DATA_CLASSES, `${path}.modelRequirements`);
+  const reviewSubjects = uniqueStrings(node, "reviewSubjectNodeIds", path);
+  if (role !== "reviewer" && reviewSubjects.length > 0) fail("invalid_value", `${path}.reviewSubjectNodeIds`, "must be empty for non-reviewer roles");
   requiredString(node, "idempotencyKey", path);
   void nodeId;
   return node as unknown as AgentPhaseNode;
@@ -257,11 +273,31 @@ function validatePhaseNode(value: unknown, path: string, authorized: ReadonlySet
 export function validateAgentRun(value: unknown, authorizedPhases: readonly AgentPhase[]): asserts value is AgentRun {
   const authorized = new Set(authorizedPhases);
   const run = object(value, "$");
-  closed(run, ["runId", "generationId", "recipeId", "providerId", "phaseDag", "status", "createdAt"], "$");
+  closed(run, ["runId", "generationId", "recipeId", "providerId", "rootNodeId", "personas", "modelPolicyRefs", "maxRepairAttempts", "phaseDag", "status", "createdAt"], "$");
   requiredString(run, "runId", "$");
   requiredString(run, "generationId", "$");
   requiredString(run, "recipeId", "$");
   requiredString(run, "providerId", "$");
+  const rootNodeId = requiredString(run, "rootNodeId", "$");
+  const personaValues = run.personas;
+  if (!Array.isArray(personaValues) || personaValues.length === 0) fail("invalid_value", "$.personas", "must be a non-empty array");
+  const personaIds = new Set<string>();
+  const personaRoles = new Map<string, string>();
+  personaValues.forEach((value, index) => {
+    const path = `$.personas[${index}]`;
+    const persona = object(value, path);
+    closed(persona, ["personaId", "role", "name", "description", "capabilityTags"], path);
+    const personaId = requiredString(persona, "personaId", path);
+    if (personaIds.has(personaId)) fail("invalid_value", `${path}.personaId`, "must be unique");
+    personaIds.add(personaId);
+    personaRoles.set(personaId, enumValue(persona, "role", ROLES, path));
+    requiredString(persona, "name", path);
+    requiredString(persona, "description", path);
+    uniqueStrings(persona, "capabilityTags", path);
+  });
+  const modelPolicyRefs = uniqueStrings(run, "modelPolicyRefs", "$");
+  if (modelPolicyRefs.length === 0) fail("invalid_value", "$.modelPolicyRefs", "must not be empty");
+  positiveInteger(run, "maxRepairAttempts", "$");
   const dag = run.phaseDag;
   if (!Array.isArray(dag) || dag.length === 0) fail("invalid_value", "$.phaseDag", "must be a non-empty array");
   const ids = new Set<string>();
@@ -272,14 +308,47 @@ export function validateAgentRun(value: unknown, authorizedPhases: readonly Agen
     return node;
   });
   nodes.forEach((node, index) => {
+    if (!personaIds.has(node.personaId)) fail("invalid_value", `$.phaseDag[${index}].personaId`, "references an unknown persona");
+    if (personaRoles.get(node.personaId) !== node.role) fail("invalid_value", `$.phaseDag[${index}].personaId`, "role does not match the referenced persona");
+    if (!modelPolicyRefs.includes(node.modelPolicyRef)) fail("invalid_value", `$.phaseDag[${index}].modelPolicyRef`, "references an unknown model policy");
+    if (node.parentNodeId !== undefined) {
+      if (node.parentNodeId === node.nodeId) fail("invalid_value", `$.phaseDag[${index}].parentNodeId`, "must not reference itself");
+      if (!ids.has(node.parentNodeId)) fail("invalid_value", `$.phaseDag[${index}].parentNodeId`, "references an unknown node");
+    }
     for (const dep of node.dependsOn) {
       if (dep === node.nodeId) fail("invalid_value", `$.phaseDag[${index}].dependsOn`, "must not depend on itself");
       if (!ids.has(dep)) fail("invalid_value", `$.phaseDag[${index}].dependsOn`, "references an unknown node");
     }
+    for (const subject of node.reviewSubjectNodeIds) {
+      if (subject === node.nodeId) fail("invalid_value", `$.phaseDag[${index}].reviewSubjectNodeIds`, "must not review itself");
+      if (!ids.has(subject)) fail("invalid_value", `$.phaseDag[${index}].reviewSubjectNodeIds`, "references an unknown node");
+      if (!node.dependsOn.includes(subject)) fail("invalid_value", `$.phaseDag[${index}].reviewSubjectNodeIds`, "must be a direct dependency of the reviewer");
+    }
   });
+  const root = nodes.find((node) => node.nodeId === rootNodeId);
+  if (root === undefined) fail("invalid_value", "$.rootNodeId", "references an unknown node");
+  if (root.parentNodeId !== undefined) fail("invalid_value", "$.rootNodeId", "must reference the parentless root node");
+  if (root.role !== "planner") fail("invalid_value", "$.rootNodeId", "must reference the planner node");
   assertAcyclic(nodes);
+  assertParentTree(nodes, rootNodeId);
   enumValue(run, "status", RUN_STATUSES, "$");
   isoDateTime(run, "createdAt", "$");
+}
+
+function assertParentTree(nodes: AgentPhaseNode[], rootNodeId: string): void {
+  const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+  for (const node of nodes) {
+    const visited = new Set<string>([node.nodeId]);
+    let parentId = node.parentNodeId;
+    while (parentId !== undefined) {
+      if (visited.has(parentId)) fail("invalid_value", "$.phaseDag", "parent hierarchy must be acyclic");
+      visited.add(parentId);
+      parentId = byId.get(parentId)?.parentNodeId;
+    }
+    if (node.nodeId !== rootNodeId && !visited.has(rootNodeId)) {
+      fail("invalid_value", "$.phaseDag", "every node must descend from rootNodeId");
+    }
+  }
 }
 
 function assertAcyclic(nodes: AgentPhaseNode[]): void {

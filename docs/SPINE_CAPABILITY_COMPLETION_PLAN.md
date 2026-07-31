@@ -315,3 +315,14 @@ depends on durable revision, graph, and Agent truth established earlier.
   cursor progress from `afterSequence=0` to `afterSequence=5`, and reported zero
   browser errors or warnings.
 - Phase 2 is complete. Phase 3 Agent orchestration and observability is next.
+- Phase 3 batch 1 is complete: the provider-neutral AgentRun plan now owns one
+  planner-rooted task hierarchy with strategist, specialist Persona, reviewer,
+  and atomic operator roles; explicit dependencies, sources, model capability
+  requirements, per-node budgets, and bounded repair policy are closed runtime
+  contracts. The observable Run snapshot links Attempts, progress, usage,
+  intermediate artifacts, handoffs, and reviewer findings back to declared
+  nodes. Candidate readiness fails closed on incomplete work, budget overflow,
+  or unresolved blocker/major findings. A curated model registry and deterministic
+  policy router select by capability, context window, data class, and explicit
+  fallback rules without placing provider identifiers in the task plan. All 33
+  Agent lifecycle contract tests and repository-wide verification pass.

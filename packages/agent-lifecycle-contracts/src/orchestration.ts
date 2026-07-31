@@ -1,0 +1,330 @@
+import { AgentLifecycleValidationError } from "./errors.js";
+import type {
+  AgentBudgetUsage,
+  AgentCandidateReadiness,
+  AgentDataClass,
+  AgentModelCapability,
+  AgentModelPolicy,
+  AgentModelRequirement,
+  AgentModelRoute,
+  AgentNodeObservation,
+  AgentPhaseNode,
+  AgentRun,
+  AgentRunObservation,
+  AgentWorkStatus,
+  CuratedModel,
+  ReviewerFinding,
+} from "./contracts.js";
+
+type Rec = Record<string, unknown>;
+
+const HASH = /^sha256:[a-f0-9]{64}$/u;
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u;
+const MODEL_CAPABILITIES = new Set<AgentModelCapability>([
+  "reasoning", "coding", "vision", "research", "tool_use", "structured_output", "long_context",
+]);
+const DATA_CLASSES = new Set<AgentDataClass>(["public", "project_private", "restricted"]);
+const WORK_STATUSES = new Set<AgentWorkStatus>([
+  "blocked", "queued", "running", "succeeded", "failed", "cancelled",
+]);
+
+function fail(path: string, message: string): never {
+  throw new AgentLifecycleValidationError("invalid_value", path, message);
+}
+
+function object(value: unknown, path: string): Rec {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) fail(path, "must be an object");
+  return value as Rec;
+}
+
+function closed(value: Rec, keys: readonly string[], path: string): void {
+  const allowed = new Set(keys);
+  for (const key of Object.keys(value)) if (!allowed.has(key)) fail(`${path}.${key}`, "is not allowed");
+}
+
+function string(value: Rec, key: string, path: string): string {
+  const field = value[key];
+  if (typeof field !== "string" || field.length === 0) fail(`${path}.${key}`, "must be a non-empty string");
+  return field;
+}
+
+function optionalString(value: Rec, key: string, path: string): string | undefined {
+  const field = value[key];
+  if (field === undefined) return undefined;
+  if (typeof field !== "string" || field.length === 0) fail(`${path}.${key}`, "must be a non-empty string when present");
+  return field;
+}
+
+function integer(value: Rec, key: string, path: string, minimum = 0): number {
+  const field = value[key];
+  if (!Number.isSafeInteger(field) || Number(field) < minimum) fail(`${path}.${key}`, `must be a safe integer >= ${minimum}`);
+  return field as number;
+}
+
+function boolean(value: Rec, key: string, path: string): boolean {
+  const field = value[key];
+  if (typeof field !== "boolean") fail(`${path}.${key}`, "must be a boolean");
+  return field;
+}
+
+function strings(value: Rec, key: string, path: string, unique = true): string[] {
+  const field = value[key];
+  if (!Array.isArray(field) || field.some((item) => typeof item !== "string" || item.length === 0)) {
+    fail(`${path}.${key}`, "must contain non-empty strings");
+  }
+  if (unique && new Set(field).size !== field.length) fail(`${path}.${key}`, "must not contain duplicates");
+  return field as string[];
+}
+
+function enumStrings<T extends string>(value: Rec, key: string, allowed: ReadonlySet<T>, path: string): T[] {
+  const items = strings(value, key, path);
+  items.forEach((item, index) => { if (!allowed.has(item as T)) fail(`${path}.${key}[${index}]`, "is unsupported"); });
+  return items as T[];
+}
+
+function iso(value: Rec, key: string, path: string): string {
+  const field = string(value, key, path);
+  if (!ISO_DATE_TIME.test(field) || !Number.isFinite(Date.parse(field))) fail(`${path}.${key}`, "must be an ISO-8601 UTC date-time");
+  return field;
+}
+
+function digest(value: Rec, key: string, path: string): string {
+  const field = string(value, key, path);
+  if (!HASH.test(field)) fail(`${path}.${key}`, "must be a canonical sha256 digest");
+  return field;
+}
+
+export function validateAgentModelRequirement(value: unknown, path = "$"): asserts value is AgentModelRequirement {
+  const requirement = object(value, path);
+  closed(requirement, ["capabilities", "minimumContextTokens", "dataClass"], path);
+  enumStrings(requirement, "capabilities", MODEL_CAPABILITIES, path);
+  integer(requirement, "minimumContextTokens", path, 1);
+  const dataClass = string(requirement, "dataClass", path);
+  if (!DATA_CLASSES.has(dataClass as AgentDataClass)) fail(`${path}.dataClass`, "is unsupported");
+}
+
+export function validateCuratedModel(value: unknown, path = "$"): asserts value is CuratedModel {
+  const model = object(value, path);
+  closed(model, ["modelId", "providerId", "displayName", "capabilities", "contextTokens", "allowedDataClasses", "enabled"], path);
+  string(model, "modelId", path);
+  string(model, "providerId", path);
+  string(model, "displayName", path);
+  enumStrings(model, "capabilities", MODEL_CAPABILITIES, path);
+  integer(model, "contextTokens", path, 1);
+  const dataClasses = enumStrings(model, "allowedDataClasses", DATA_CLASSES, path);
+  if (dataClasses.length === 0) fail(`${path}.allowedDataClasses`, "must not be empty");
+  boolean(model, "enabled", path);
+}
+
+export function validateAgentModelPolicy(value: unknown, path = "$"): asserts value is AgentModelPolicy {
+  const policy = object(value, path);
+  closed(policy, ["policyId", "allowedModelIds", "preferredModelIds", "fallbackModelIds", "allowCrossProviderFallback"], path);
+  string(policy, "policyId", path);
+  const allowed = strings(policy, "allowedModelIds", path);
+  if (allowed.length === 0) fail(`${path}.allowedModelIds`, "must not be empty");
+  const allowedSet = new Set(allowed);
+  for (const key of ["preferredModelIds", "fallbackModelIds"] as const) {
+    strings(policy, key, path).forEach((modelId, index) => {
+      if (!allowedSet.has(modelId)) fail(`${path}.${key}[${index}]`, "must be allowed by the policy");
+    });
+  }
+  boolean(policy, "allowCrossProviderFallback", path);
+}
+
+function modelCanRun(model: CuratedModel, requirement: AgentModelRequirement): boolean {
+  const capabilities = new Set(model.capabilities);
+  return model.enabled
+    && model.contextTokens >= requirement.minimumContextTokens
+    && model.allowedDataClasses.includes(requirement.dataClass)
+    && requirement.capabilities.every((capability) => capabilities.has(capability));
+}
+
+/** Deterministic policy-first routing. Plans reference a policy and capabilities, never a provider. */
+export function routeAgentModel(
+  registry: readonly CuratedModel[],
+  policy: AgentModelPolicy,
+  requirement: AgentModelRequirement,
+  excludedModelIds: readonly string[] = [],
+): AgentModelRoute {
+  validateAgentModelPolicy(policy);
+  validateAgentModelRequirement(requirement);
+  const byId = new Map<string, CuratedModel>();
+  registry.forEach((model, index) => {
+    validateCuratedModel(model, `$.registry[${index}]`);
+    if (byId.has(model.modelId)) fail(`$.registry[${index}].modelId`, "must be unique");
+    byId.set(model.modelId, model);
+  });
+  policy.allowedModelIds.forEach((modelId, index) => {
+    if (!byId.has(modelId)) fail(`$.policy.allowedModelIds[${index}]`, "is absent from the registry");
+  });
+  const excluded = new Set(excludedModelIds);
+  const preference = [...policy.preferredModelIds, ...policy.allowedModelIds.filter((id) => !policy.preferredModelIds.includes(id))];
+  const selected = preference.map((id) => byId.get(id)!).find((model) => !excluded.has(model.modelId) && modelCanRun(model, requirement));
+  if (selected === undefined) fail("$.requirement", "has no eligible model under the policy");
+  const fallbacks = policy.fallbackModelIds
+    .map((id) => byId.get(id)!)
+    .filter((model) => model.modelId !== selected.modelId && !excluded.has(model.modelId) && modelCanRun(model, requirement))
+    .filter((model) => policy.allowCrossProviderFallback || model.providerId === selected.providerId)
+    .map((model) => model.modelId);
+  return {
+    policyId: policy.policyId,
+    selectedModelId: selected.modelId,
+    selectedProviderId: selected.providerId,
+    fallbackModelIds: fallbacks,
+  };
+}
+
+function validateUsage(value: unknown, path: string): AgentBudgetUsage {
+  const usage = object(value, path);
+  closed(usage, ["inputTokens", "outputTokens", "costMicros", "wallClockMs"], path);
+  integer(usage, "inputTokens", path);
+  integer(usage, "outputTokens", path);
+  integer(usage, "costMicros", path);
+  integer(usage, "wallClockMs", path);
+  return usage as unknown as AgentBudgetUsage;
+}
+
+function validateNodeObservation(value: unknown, path: string): AgentNodeObservation {
+  const observation = object(value, path);
+  closed(observation, ["nodeId", "status", "attemptIds", "selectedModelId", "progress", "usage", "outputRefs", "updatedAt"], path);
+  string(observation, "nodeId", path);
+  const status = string(observation, "status", path);
+  if (!WORK_STATUSES.has(status as AgentWorkStatus)) fail(`${path}.status`, "is unsupported");
+  strings(observation, "attemptIds", path);
+  optionalString(observation, "selectedModelId", path);
+  const progress = object(observation["progress"], `${path}.progress`);
+  closed(progress, ["completed", "total", "unit", "message"], `${path}.progress`);
+  const completed = integer(progress, "completed", `${path}.progress`);
+  const total = integer(progress, "total", `${path}.progress`);
+  if (completed > total) fail(`${path}.progress.completed`, "must not exceed total");
+  string(progress, "unit", `${path}.progress`);
+  string(progress, "message", `${path}.progress`);
+  validateUsage(observation["usage"], `${path}.usage`);
+  strings(observation, "outputRefs", path);
+  iso(observation, "updatedAt", path);
+  return observation as unknown as AgentNodeObservation;
+}
+
+function validateFinding(value: unknown, path: string): ReviewerFinding {
+  const finding = object(value, path);
+  closed(finding, ["findingId", "reviewerNodeId", "subjectNodeId", "severity", "status", "summary", "evidenceRefs", "repairAttempt", "createdAt"], path);
+  string(finding, "findingId", path);
+  string(finding, "reviewerNodeId", path);
+  string(finding, "subjectNodeId", path);
+  if (!["blocker", "major", "minor", "info"].includes(string(finding, "severity", path))) fail(`${path}.severity`, "is unsupported");
+  if (!["open", "resolved", "waived"].includes(string(finding, "status", path))) fail(`${path}.status`, "is unsupported");
+  string(finding, "summary", path);
+  strings(finding, "evidenceRefs", path);
+  integer(finding, "repairAttempt", path);
+  iso(finding, "createdAt", path);
+  return finding as unknown as ReviewerFinding;
+}
+
+export function validateAgentRunObservation(
+  value: unknown,
+  run: AgentRun,
+): asserts value is AgentRunObservation {
+  const observation = object(value, "$");
+  closed(observation, ["runId", "nodeObservations", "sources", "intermediateArtifacts", "handoffs", "findings", "updatedAt"], "$");
+  if (string(observation, "runId", "$") !== run.runId) fail("$.runId", "must match AgentRun.runId");
+  const nodes = new Map(run.phaseDag.map((node) => [node.nodeId, node]));
+  const rawNodeObservations = observation["nodeObservations"];
+  if (!Array.isArray(rawNodeObservations)) fail("$.nodeObservations", "must be an array");
+  const observed = rawNodeObservations.map((item, index) => validateNodeObservation(item, `$.nodeObservations[${index}]`));
+  if (observed.length !== nodes.size || new Set(observed.map((item) => item.nodeId)).size !== observed.length) {
+    fail("$.nodeObservations", "must contain each run node exactly once");
+  }
+  observed.forEach((item, index) => { if (!nodes.has(item.nodeId)) fail(`$.nodeObservations[${index}].nodeId`, "is not declared by the run"); });
+
+  const validateLinkedArray = (
+    key: "sources" | "intermediateArtifacts" | "handoffs",
+    keys: readonly string[],
+    nodeFields: readonly string[],
+  ): Rec[] => {
+    const raw = observation[key];
+    if (!Array.isArray(raw)) fail(`$.${key}`, "must be an array");
+    return raw.map((item, index) => {
+      const path = `$.${key}[${index}]`;
+      const record = object(item, path);
+      closed(record, keys, path);
+      keys.forEach((field) => {
+        if (field === "sourceRefs" || field === "artifactRefs") strings(record, field, path);
+        else if (field === "createdAt") iso(record, field, path);
+        else if (field === "contentHash") digest(record, field, path);
+        else string(record, field, path);
+      });
+      nodeFields.forEach((field) => { if (!nodes.has(record[field] as string)) fail(`${path}.${field}`, "is not declared by the run"); });
+      return record;
+    });
+  };
+  const sources = validateLinkedArray("sources", ["sourceRef", "nodeId", "uri", "title", "contentHash"], ["nodeId"]);
+  const artifacts = validateLinkedArray("intermediateArtifacts", ["artifactRef", "nodeId", "kind", "contentHash", "createdAt"], ["nodeId"]);
+  const handoffs = validateLinkedArray("handoffs", ["handoffId", "fromNodeId", "toNodeId", "summary", "sourceRefs", "artifactRefs", "createdAt"], ["fromNodeId", "toNodeId"]);
+  const uniqueBy = (items: readonly Rec[], key: string, path: string): Set<string> => {
+    const ids = items.map((item) => item[key] as string);
+    if (new Set(ids).size !== ids.length) fail(path, `${key} must be unique`);
+    return new Set(ids);
+  };
+  const sourceRefs = uniqueBy(sources, "sourceRef", "$.sources");
+  const artifactRefs = uniqueBy(artifacts, "artifactRef", "$.intermediateArtifacts");
+  uniqueBy(handoffs, "handoffId", "$.handoffs");
+  sources.forEach((source, index) => {
+    const node = nodes.get(source["nodeId"] as string)!;
+    if (!node.sourceRefs.includes(source["sourceRef"] as string)) fail(`$.sources[${index}].sourceRef`, "is not declared by its node");
+  });
+  observed.forEach((nodeObservation, index) => nodeObservation.outputRefs.forEach((artifactRef, outputIndex) => {
+    const artifact = artifacts.find((item) => item["artifactRef"] === artifactRef);
+    if (artifact === undefined) fail(`$.nodeObservations[${index}].outputRefs[${outputIndex}]`, "does not reference an intermediate artifact");
+    if (artifact["nodeId"] !== nodeObservation.nodeId) fail(`$.nodeObservations[${index}].outputRefs[${outputIndex}]`, "belongs to another node");
+  }));
+  handoffs.forEach((handoff, index) => {
+    const target = nodes.get(handoff["toNodeId"] as string)!;
+    if (!target.dependsOn.includes(handoff["fromNodeId"] as string)) fail(`$.handoffs[${index}].fromNodeId`, "must be a dependency of the handoff target");
+    (handoff["sourceRefs"] as string[]).forEach((sourceRef, refIndex) => {
+      if (!sourceRefs.has(sourceRef)) fail(`$.handoffs[${index}].sourceRefs[${refIndex}]`, "is unknown");
+    });
+    (handoff["artifactRefs"] as string[]).forEach((artifactRef, refIndex) => {
+      if (!artifactRefs.has(artifactRef)) fail(`$.handoffs[${index}].artifactRefs[${refIndex}]`, "is unknown");
+    });
+  });
+
+  const rawFindings = observation["findings"];
+  if (!Array.isArray(rawFindings)) fail("$.findings", "must be an array");
+  const findings = rawFindings.map((item, index) => validateFinding(item, `$.findings[${index}]`));
+  if (new Set(findings.map((finding) => finding.findingId)).size !== findings.length) fail("$.findings", "findingId must be unique");
+  findings.forEach((finding, index) => {
+    const reviewer = nodes.get(finding.reviewerNodeId);
+    if (reviewer?.role !== "reviewer") fail(`$.findings[${index}].reviewerNodeId`, "must reference a reviewer node");
+    if (!nodes.has(finding.subjectNodeId)) fail(`$.findings[${index}].subjectNodeId`, "is not declared by the run");
+    if (!reviewer.reviewSubjectNodeIds.includes(finding.subjectNodeId)) fail(`$.findings[${index}].subjectNodeId`, "is not assigned to this reviewer");
+    if (finding.repairAttempt > run.maxRepairAttempts) fail(`$.findings[${index}].repairAttempt`, "exceeds the run repair limit");
+  });
+  iso(observation, "updatedAt", "$");
+}
+
+function budgetExceeded(node: AgentPhaseNode, observation: AgentNodeObservation): boolean {
+  return observation.usage.inputTokens + observation.usage.outputTokens > node.budgets.maxTokens
+    || observation.usage.costMicros > node.budgets.maxCostMicros
+    || observation.usage.wallClockMs > node.budgets.maxWallClockMs;
+}
+
+/** Candidate output is reviewable only when all planned work succeeded, budgets held, and no open hard review finding remains. */
+export function evaluateAgentCandidateReadiness(
+  run: AgentRun,
+  observation: AgentRunObservation,
+): AgentCandidateReadiness {
+  validateAgentRunObservation(observation, run);
+  const observationByNode = new Map(observation.nodeObservations.map((item) => [item.nodeId, item]));
+  const blockingNodeIds = run.phaseDag
+    .filter((node) => observationByNode.get(node.nodeId)?.status !== "succeeded")
+    .map((node) => node.nodeId);
+  const budgetExceededNodeIds = run.phaseDag
+    .filter((node) => budgetExceeded(node, observationByNode.get(node.nodeId)!))
+    .map((node) => node.nodeId);
+  const blockingFindingIds = observation.findings
+    .filter((finding) => finding.status !== "resolved" && (finding.severity === "blocker" || finding.severity === "major"))
+    .map((finding) => finding.findingId);
+  return blockingNodeIds.length === 0 && blockingFindingIds.length === 0 && budgetExceededNodeIds.length === 0
+    ? { ready: true }
+    : { ready: false, blockingNodeIds, blockingFindingIds, budgetExceededNodeIds };
+}

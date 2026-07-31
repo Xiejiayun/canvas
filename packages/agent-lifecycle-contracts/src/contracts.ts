@@ -91,6 +91,24 @@ export type AgentPhase =
   | "repair"
   | "package";
 
+export type AgentRole =
+  | "planner"
+  | "strategist"
+  | "specialist"
+  | "reviewer"
+  | "operator";
+
+export type AgentModelCapability =
+  | "reasoning"
+  | "coding"
+  | "vision"
+  | "research"
+  | "tool_use"
+  | "structured_output"
+  | "long_context";
+
+export type AgentDataClass = "public" | "project_private" | "restricted";
+
 export type AgentRunStatus = "planned" | "running" | "partial" | "succeeded" | "failed" | "cancelled";
 
 /**
@@ -102,6 +120,10 @@ export interface AgentRun {
   generationId: ID;
   recipeId: ID;
   providerId: ID;
+  rootNodeId: ID;
+  personas: AgentPersona[];
+  modelPolicyRefs: ID[];
+  maxRepairAttempts: number;
   phaseDag: AgentPhaseNode[];
   status: AgentRunStatus;
   createdAt: ISODateTime;
@@ -113,14 +135,154 @@ export interface AgentRun {
  */
 export interface AgentPhaseNode {
   nodeId: ID;
+  parentNodeId?: ID;
   phase: AgentPhase;
+  role: AgentRole;
+  personaId: ID;
+  objective: string;
   dependsOn: ID[];
   inputs: string[];
   outputs: string[];
+  sourceRefs: ID[];
   capabilities: ToolCapability[];
   budgets: RecipeBudgets;
+  modelPolicyRef: ID;
+  modelRequirements: AgentModelRequirement;
+  reviewSubjectNodeIds: ID[];
   idempotencyKey: ID;
 }
+
+export interface AgentModelRequirement {
+  capabilities: AgentModelCapability[];
+  minimumContextTokens: number;
+  dataClass: AgentDataClass;
+}
+
+export interface AgentPersona {
+  personaId: ID;
+  role: AgentRole;
+  name: string;
+  description: string;
+  capabilityTags: string[];
+}
+
+export interface CuratedModel {
+  modelId: ID;
+  providerId: ID;
+  displayName: string;
+  capabilities: AgentModelCapability[];
+  contextTokens: number;
+  allowedDataClasses: AgentDataClass[];
+  enabled: boolean;
+}
+
+export interface AgentModelPolicy {
+  policyId: ID;
+  allowedModelIds: ID[];
+  preferredModelIds: ID[];
+  fallbackModelIds: ID[];
+  allowCrossProviderFallback: boolean;
+}
+
+export interface AgentModelRoute {
+  policyId: ID;
+  selectedModelId: ID;
+  selectedProviderId: ID;
+  fallbackModelIds: ID[];
+}
+
+export type AgentWorkStatus =
+  | "blocked"
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+export interface AgentBudgetUsage {
+  inputTokens: number;
+  outputTokens: number;
+  costMicros: number;
+  wallClockMs: number;
+}
+
+export interface AgentWorkProgress {
+  completed: number;
+  total: number;
+  unit: string;
+  message: string;
+}
+
+export interface AgentNodeObservation {
+  nodeId: ID;
+  status: AgentWorkStatus;
+  attemptIds: ID[];
+  selectedModelId?: ID;
+  progress: AgentWorkProgress;
+  usage: AgentBudgetUsage;
+  outputRefs: ID[];
+  updatedAt: ISODateTime;
+}
+
+export interface AgentSourceReference {
+  sourceRef: ID;
+  nodeId: ID;
+  uri: string;
+  title: string;
+  contentHash: string;
+}
+
+export interface AgentIntermediateArtifact {
+  artifactRef: ID;
+  nodeId: ID;
+  kind: string;
+  contentHash: string;
+  createdAt: ISODateTime;
+}
+
+export interface AgentHandoff {
+  handoffId: ID;
+  fromNodeId: ID;
+  toNodeId: ID;
+  summary: string;
+  sourceRefs: ID[];
+  artifactRefs: ID[];
+  createdAt: ISODateTime;
+}
+
+export type ReviewerFindingSeverity = "blocker" | "major" | "minor" | "info";
+export type ReviewerFindingStatus = "open" | "resolved" | "waived";
+
+export interface ReviewerFinding {
+  findingId: ID;
+  reviewerNodeId: ID;
+  subjectNodeId: ID;
+  severity: ReviewerFindingSeverity;
+  status: ReviewerFindingStatus;
+  summary: string;
+  evidenceRefs: ID[];
+  repairAttempt: number;
+  createdAt: ISODateTime;
+}
+
+export interface AgentRunObservation {
+  runId: ID;
+  nodeObservations: AgentNodeObservation[];
+  sources: AgentSourceReference[];
+  intermediateArtifacts: AgentIntermediateArtifact[];
+  handoffs: AgentHandoff[];
+  findings: ReviewerFinding[];
+  updatedAt: ISODateTime;
+}
+
+export type AgentCandidateReadiness =
+  | { ready: true }
+  | {
+      ready: false;
+      blockingNodeIds: ID[];
+      blockingFindingIds: ID[];
+      budgetExceededNodeIds: ID[];
+    };
 
 // ---------------------------------------------------------------------------
 // Attempt + RuntimeAttempt truth — Product Contract §6.1

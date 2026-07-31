@@ -5,14 +5,24 @@ import {
   AgentLifecycleValidationError,
   computeRuntimeEventHash,
   evaluateHardGate,
+  evaluateAgentCandidateReadiness,
   projectRuntimeEvent,
+  routeAgentModel,
   validateAgentRun,
+  validateAgentRunObservation,
+  validateAgentModelPolicy,
+  validateCuratedModel,
   validateAttempt,
   validateEvidenceReceipt,
   validateGeneration,
   validateGenerationRecipe,
   validateRuntimeEvent,
   type AgentPhase,
+  type AgentPhaseNode,
+  type AgentRun,
+  type AgentRunObservation,
+  type AgentRole,
+  type CuratedModel,
   type AttemptProjectionState,
   type EvidenceReceipt,
   type Generation,
@@ -62,21 +72,51 @@ function recipe(overrides: Partial<GenerationRecipe> = {}): unknown {
   };
 }
 
-function phaseNode(id: string, phase: AgentPhase, dependsOn: string[] = []) {
+function phaseNode(
+  id: string,
+  phase: AgentPhase,
+  dependsOn: string[] = [],
+  options: { parentNodeId?: string; role?: AgentRole; personaId?: string; reviewSubjectNodeIds?: string[]; sourceRefs?: string[] } = {},
+): AgentPhaseNode {
+  const role = options.role ?? (id === "a" ? "planner" : "specialist");
   return {
     nodeId: id,
+    ...(options.parentNodeId === undefined ? {} : { parentNodeId: options.parentNodeId }),
     phase,
+    role,
+    personaId: options.personaId ?? `persona-${role}`,
+    objective: `Complete ${phase}`,
     dependsOn,
     inputs: ["in"],
     outputs: ["out"],
+    sourceRefs: options.sourceRefs ?? [],
     capabilities: ["read_context"],
     budgets: budgets(),
+    modelPolicyRef: "policy-default",
+    modelRequirements: { capabilities: ["reasoning"], minimumContextTokens: 8000, dataClass: "project_private" },
+    reviewSubjectNodeIds: options.reviewSubjectNodeIds ?? [],
     idempotencyKey: `idem-${id}`,
   };
 }
 
-function agentRun(phaseDag: unknown[]) {
-  return { runId: "run-1", generationId: "gen-1", recipeId: "recipe-1", providerId: "prov-1", phaseDag, status: "running", createdAt: NOW };
+function agentRun(phaseDag: AgentPhaseNode[]): AgentRun {
+  return {
+    runId: "run-1",
+    generationId: "gen-1",
+    recipeId: "recipe-1",
+    providerId: "router-1",
+    rootNodeId: "a",
+    personas: [
+      { personaId: "persona-planner", role: "planner", name: "Planner", description: "Decomposes work", capabilityTags: ["planning"] },
+      { personaId: "persona-specialist", role: "specialist", name: "Specialist", description: "Executes domain work", capabilityTags: ["execution"] },
+      { personaId: "persona-reviewer", role: "reviewer", name: "Reviewer", description: "Reviews evidence", capabilityTags: ["review"] },
+    ],
+    modelPolicyRefs: ["policy-default"],
+    maxRepairAttempts: 2,
+    phaseDag,
+    status: "running",
+    createdAt: NOW,
+  };
 }
 
 function runtimeEvent(overrides: Partial<Omit<RuntimeEvent, "eventHash">> = {}): RuntimeEvent {
@@ -122,12 +162,16 @@ test("GenerationRecipe rejects non-positive budget", () => {
 // --- AgentRun + phase DAG -------------------------------------------------
 
 test("valid AgentRun DAG passes with authorized phases", () => {
-  const dag = [phaseNode("a", "interpret"), phaseNode("b", "code", ["a"]), phaseNode("c", "build", ["b"])];
+  const dag = [
+    phaseNode("a", "interpret"),
+    phaseNode("b", "code", ["a"], { parentNodeId: "a", sourceRefs: ["source-1"] }),
+    phaseNode("c", "build", ["b"], { parentNodeId: "a" }),
+  ];
   assert.doesNotThrow(() => validateAgentRun(agentRun(dag), ["interpret", "code", "build"]));
 });
 
 test("AgentRun rejects an unauthorized phase such as Deploy", () => {
-  const dag = [phaseNode("a", "interpret"), phaseNode("b", "package", ["a"])];
+  const dag = [phaseNode("a", "interpret"), phaseNode("b", "package", ["a"], { parentNodeId: "a" })];
   const err = (() => { try { validateAgentRun(agentRun(dag), ["interpret", "code"]); } catch (e) { return e; } })();
   assert.ok(err instanceof AgentLifecycleValidationError);
   assert.equal((err as AgentLifecycleValidationError).code, "unauthorized_phase");
@@ -136,8 +180,149 @@ test("AgentRun rejects an unauthorized phase such as Deploy", () => {
 test("AgentRun rejects unknown dependency, self-dependency, and cycles", () => {
   assert.throws(() => validateAgentRun(agentRun([phaseNode("a", "code", ["missing"])]), ["code"]), /unknown node/);
   assert.throws(() => validateAgentRun(agentRun([phaseNode("a", "code", ["a"])]), ["code"]), /must not depend on itself/);
-  const cyclic = [phaseNode("a", "code", ["b"]), phaseNode("b", "build", ["a"])];
+  const cyclic = [phaseNode("a", "code", ["b"]), phaseNode("b", "build", ["a"], { parentNodeId: "a" })];
   assert.throws(() => validateAgentRun(agentRun(cyclic), ["code", "build"]), /must be acyclic/);
+});
+
+test("AgentRun rejects disconnected hierarchy, unknown persona, and reviewer self-assignment", () => {
+  const disconnected = [phaseNode("a", "interpret"), phaseNode("b", "code", ["a"])];
+  assert.throws(() => validateAgentRun(agentRun(disconnected), ["interpret", "code"]), /descend from rootNodeId/);
+  const unknownPersona = phaseNode("b", "code", ["a"], { parentNodeId: "a", personaId: "missing" });
+  assert.throws(() => validateAgentRun(agentRun([phaseNode("a", "interpret"), unknownPersona]), ["interpret", "code"]), /unknown persona/);
+  const reviewer = phaseNode("b", "critique", ["a"], {
+    parentNodeId: "a", role: "reviewer", personaId: "persona-reviewer", reviewSubjectNodeIds: ["b"],
+  });
+  assert.throws(() => validateAgentRun(agentRun([phaseNode("a", "interpret"), reviewer]), ["interpret", "critique"]), /must not review itself/);
+});
+
+// --- Orchestration, model routing, and observable readiness ---------------
+
+const MODEL_PRIMARY: CuratedModel = {
+  modelId: "model-primary",
+  providerId: "provider-a",
+  displayName: "Primary",
+  capabilities: ["reasoning", "coding", "structured_output"],
+  contextTokens: 128000,
+  allowedDataClasses: ["public", "project_private"],
+  enabled: true,
+};
+
+const MODEL_SAME_PROVIDER: CuratedModel = {
+  ...MODEL_PRIMARY,
+  modelId: "model-fallback-a",
+  displayName: "Fallback A",
+};
+
+const MODEL_CROSS_PROVIDER: CuratedModel = {
+  ...MODEL_PRIMARY,
+  modelId: "model-fallback-b",
+  providerId: "provider-b",
+  displayName: "Fallback B",
+};
+
+const MODEL_POLICY = {
+  policyId: "policy-default",
+  allowedModelIds: ["model-primary", "model-fallback-a", "model-fallback-b"],
+  preferredModelIds: ["model-primary"],
+  fallbackModelIds: ["model-fallback-a", "model-fallback-b"],
+  allowCrossProviderFallback: false,
+};
+
+test("curated routing selects by capability and keeps fallback policy provider-neutral", () => {
+  assert.doesNotThrow(() => validateCuratedModel(MODEL_PRIMARY));
+  assert.doesNotThrow(() => validateAgentModelPolicy(MODEL_POLICY));
+  assert.deepEqual(routeAgentModel(
+    [MODEL_PRIMARY, MODEL_SAME_PROVIDER, MODEL_CROSS_PROVIDER],
+    MODEL_POLICY,
+    { capabilities: ["coding", "structured_output"], minimumContextTokens: 32000, dataClass: "project_private" },
+  ), {
+    policyId: "policy-default",
+    selectedModelId: "model-primary",
+    selectedProviderId: "provider-a",
+    fallbackModelIds: ["model-fallback-a"],
+  });
+});
+
+test("routing rejects unknown policy models and requirements without an eligible model", () => {
+  assert.throws(() => routeAgentModel([MODEL_PRIMARY], { ...MODEL_POLICY, allowedModelIds: ["missing"], preferredModelIds: [], fallbackModelIds: [] }, {
+    capabilities: ["reasoning"], minimumContextTokens: 1, dataClass: "public",
+  }), /absent from the registry/);
+  assert.throws(() => routeAgentModel([MODEL_PRIMARY, MODEL_SAME_PROVIDER, MODEL_CROSS_PROVIDER], MODEL_POLICY, {
+    capabilities: ["vision"], minimumContextTokens: 1, dataClass: "project_private",
+  }), /no eligible model/);
+});
+
+function observableRun(): AgentRun {
+  return agentRun([
+    phaseNode("a", "interpret"),
+    phaseNode("b", "code", ["a"], { parentNodeId: "a", sourceRefs: ["source-1"] }),
+    phaseNode("c", "critique", ["b"], {
+      parentNodeId: "a", role: "reviewer", personaId: "persona-reviewer", reviewSubjectNodeIds: ["b"],
+    }),
+  ]);
+}
+
+function observation(overrides: Partial<AgentRunObservation> = {}): AgentRunObservation {
+  const nodeObservations = ["a", "b", "c"].map((nodeId) => ({
+    nodeId,
+    status: "succeeded" as const,
+    attemptIds: [`attempt-${nodeId}-1`],
+    selectedModelId: "model-primary",
+    progress: { completed: 1, total: 1, unit: "step", message: "Complete" },
+    usage: { inputTokens: 100, outputTokens: 100, costMicros: 0, wallClockMs: 1000 },
+    outputRefs: nodeId === "b" ? ["artifact-b"] : [],
+    updatedAt: NOW,
+  }));
+  return {
+    runId: "run-1",
+    nodeObservations,
+    sources: [{ sourceRef: "source-1", nodeId: "b", uri: "https://example.com", title: "Source", contentHash: DIGEST }],
+    intermediateArtifacts: [{ artifactRef: "artifact-b", nodeId: "b", kind: "proposal", contentHash: DIGEST, createdAt: NOW }],
+    handoffs: [{ handoffId: "handoff-b-c", fromNodeId: "b", toNodeId: "c", summary: "Review proposal", sourceRefs: ["source-1"], artifactRefs: ["artifact-b"], createdAt: NOW }],
+    findings: [],
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+test("observable task tree accepts complete lineage and becomes candidate-ready", () => {
+  const run = observableRun();
+  const current = observation();
+  assert.doesNotThrow(() => validateAgentRunObservation(current, run));
+  assert.deepEqual(evaluateAgentCandidateReadiness(run, current), { ready: true });
+});
+
+test("review findings, failed work, and budget overflow block candidate readiness", () => {
+  const run = observableRun();
+  const current = observation({
+    nodeObservations: observation().nodeObservations.map((node) => node.nodeId === "b"
+      ? { ...node, status: "failed", usage: { ...node.usage, outputTokens: 1000 } }
+      : node),
+    findings: [{
+      findingId: "finding-1", reviewerNodeId: "c", subjectNodeId: "b", severity: "blocker", status: "open",
+      summary: "Output is incomplete", evidenceRefs: ["artifact-b"], repairAttempt: 1, createdAt: NOW,
+    }],
+  });
+  assert.deepEqual(evaluateAgentCandidateReadiness(run, current), {
+    ready: false,
+    blockingNodeIds: ["b"],
+    blockingFindingIds: ["finding-1"],
+    budgetExceededNodeIds: ["b"],
+  });
+});
+
+test("review evidence is role-bound and repair attempts are bounded", () => {
+  const run = observableRun();
+  const invalid = observation({ findings: [{
+    findingId: "finding-1", reviewerNodeId: "b", subjectNodeId: "a", severity: "major", status: "open",
+    summary: "Invalid reviewer", evidenceRefs: [], repairAttempt: 3, createdAt: NOW,
+  }] });
+  assert.throws(() => validateAgentRunObservation(invalid, run), /must reference a reviewer node/);
+  const overLimit = observation({ findings: [{
+    findingId: "finding-2", reviewerNodeId: "c", subjectNodeId: "b", severity: "major", status: "open",
+    summary: "Repair exhausted", evidenceRefs: [], repairAttempt: 3, createdAt: NOW,
+  }] });
+  assert.throws(() => validateAgentRunObservation(overLimit, run), /exceeds the run repair limit/);
 });
 
 test("AgentRun rejects duplicate node ids and empty dag", () => {
