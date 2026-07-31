@@ -181,3 +181,51 @@ export interface WorkflowRunStore {
   listRunEvents(projectId: ID, runId: ID): Promise<WorkflowRunEvent[]>;
   appendEvent(input: AppendWorkflowRunEventInput): Promise<WorkflowRunSnapshot>;
 }
+
+export interface WorkflowRunExecutionLease {
+  leaseToken: ID;
+  leaseVersion: number;
+  owner: string;
+  heartbeatAt: ISODateTime;
+  expiresAt: ISODateTime;
+}
+
+export interface ClaimedWorkflowRun {
+  snapshot: WorkflowRunSnapshot;
+  lease: WorkflowRunExecutionLease;
+}
+
+export interface ClaimWorkflowRunInput {
+  projectId: ID;
+  owner: string;
+  leaseToken: ID;
+  now: ISODateTime;
+  leaseUntil: ISODateTime;
+}
+
+export interface WorkflowRunExecutionFence {
+  leaseToken: ID;
+  leaseVersion: number;
+}
+
+export interface HeartbeatWorkflowRunInput extends WorkflowRunExecutionFence {
+  projectId: ID;
+  runId: ID;
+  now: ISODateTime;
+  leaseUntil: ISODateTime;
+}
+
+export interface AppendClaimedWorkflowRunEventInput
+  extends AppendWorkflowRunEventInput, WorkflowRunExecutionFence {}
+
+export interface ReleaseWorkflowRunInput extends WorkflowRunExecutionFence {
+  projectId: ID;
+  runId: ID;
+}
+
+export interface WorkflowRunExecutionStore extends WorkflowRunStore {
+  claimRun(input: ClaimWorkflowRunInput): Promise<ClaimedWorkflowRun | undefined>;
+  heartbeatRun(input: HeartbeatWorkflowRunInput): Promise<WorkflowRunExecutionLease>;
+  appendClaimedEvent(input: AppendClaimedWorkflowRunEventInput): Promise<WorkflowRunSnapshot>;
+  releaseRun(input: ReleaseWorkflowRunInput): Promise<void>;
+}

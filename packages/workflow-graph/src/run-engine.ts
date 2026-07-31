@@ -10,6 +10,8 @@ import type {
   WorkflowGraphReader,
   WorkflowPortOutput,
   WorkflowRunEventInput,
+  WorkflowRunExecutionFence,
+  WorkflowRunExecutionStore,
   WorkflowRunSnapshot,
   WorkflowRunStore,
 } from "./run-contracts.js";
@@ -49,6 +51,13 @@ export class WorkflowBlockExecutionError extends Error {
   }
 }
 
+export class WorkflowRunExecutionInterruptedError extends Error {
+  constructor(message = "Workflow run execution was interrupted") {
+    super(message);
+    this.name = "WorkflowRunExecutionInterruptedError";
+  }
+}
+
 export interface WorkflowRunEngineClock {
   now(): string;
 }
@@ -75,6 +84,13 @@ type SettledBlock =
 
 interface ActiveRun {
   controller: AbortController;
+}
+
+function executionStore(store: WorkflowRunStore): WorkflowRunExecutionStore | undefined {
+  const candidate = store as Partial<WorkflowRunExecutionStore>;
+  return typeof candidate.appendClaimedEvent === "function"
+    ? candidate as WorkflowRunExecutionStore
+    : undefined;
 }
 
 type EngineEventInput<T> = T extends WorkflowRunEventInput
@@ -171,12 +187,18 @@ export class WorkflowRunEngine {
     projectId: string,
     runId: string,
     event: WorkflowRunEventInput,
+    fence?: WorkflowRunExecutionFence,
   ): Promise<WorkflowRunSnapshot> {
     const key = activeKey(projectId, runId);
     const previous = this.#writes.get(key) ?? Promise.resolve();
-    const write = previous
-      .catch(() => undefined)
-      .then(() => this.#deps.runStore.appendEvent({ projectId, runId, event }));
+    const write = previous.catch(() => undefined).then(() => {
+      if (fence === undefined) return this.#deps.runStore.appendEvent({ projectId, runId, event });
+      const store = executionStore(this.#deps.runStore);
+      if (store === undefined) {
+        throw new Error("WorkflowRunEngine: execution store does not support fenced appends");
+      }
+      return store.appendClaimedEvent({ projectId, runId, event, ...fence });
+    });
     const tail = write.then(() => undefined, () => undefined);
     this.#writes.set(key, tail);
     try {
@@ -222,7 +244,15 @@ export class WorkflowRunEngine {
     return snapshot;
   }
 
-  async execute(projectId: string, runId: string): Promise<WorkflowRunSnapshot> {
+  interrupt(projectId: string, runId: string): void {
+    this.#active.get(activeKey(projectId, runId))?.controller.abort();
+  }
+
+  async execute(
+    projectId: string,
+    runId: string,
+    fence?: WorkflowRunExecutionFence,
+  ): Promise<WorkflowRunSnapshot> {
     const key = activeKey(projectId, runId);
     if (this.#active.has(key)) throw new Error("WorkflowRunEngine: workflow run is already executing");
     const initial = await this.#deps.runStore.getRunSnapshot(projectId, runId);
@@ -244,15 +274,37 @@ export class WorkflowRunEngine {
     const cancellation = aborted(controller.signal);
     try {
       if (snapshot.cancelRequestedAt !== undefined) {
-        return await this.#append(projectId, runId, this.#event({ type: "run_cancelled" }));
+        return await this.#append(projectId, runId, this.#event({ type: "run_cancelled" }), fence);
       }
       if (snapshot.status === "queued") {
-        snapshot = await this.#append(projectId, runId, this.#event({ type: "run_started" }));
+        snapshot = await this.#append(projectId, runId, this.#event({ type: "run_started" }), fence);
+      } else {
+        for (const block of snapshot.blocks.filter((candidate) => candidate.status === "running")) {
+          const attempt = block.attempts.at(-1);
+          if (attempt === undefined) throw new Error("WorkflowRunEngine: running block has no attempt");
+          snapshot = await this.#append(projectId, runId, this.#event({
+            type: "block_failed",
+            blockId: block.blockId,
+            attemptNumber: attempt.attemptNumber,
+            error: {
+              code: "execution_interrupted",
+              message: "The previous worker stopped before this block completed.",
+              retryable: true,
+            },
+          }), fence);
+        }
       }
 
       while (snapshot.status === "running") {
-        if (controller.signal.aborted || snapshot.cancelRequestedAt !== undefined) {
-          return await this.#append(projectId, runId, this.#event({ type: "run_cancelled" }));
+        if (controller.signal.aborted) {
+          const current = await this.#deps.runStore.getRunSnapshot(projectId, runId);
+          if (current?.cancelRequestedAt === undefined) {
+            throw new WorkflowRunExecutionInterruptedError();
+          }
+          snapshot = current;
+        }
+        if (snapshot.cancelRequestedAt !== undefined) {
+          return await this.#append(projectId, runId, this.#event({ type: "run_cancelled" }), fence);
         }
 
         const terminalFailure = hasUnrecoverableFailure(snapshot);
@@ -266,6 +318,7 @@ export class WorkflowRunEngine {
               projectId,
               runId,
               this.#event({ type: "block_started", blockId, attemptNumber }),
+              fence,
             );
             const block = graph.blocks.find((candidate) => candidate.blockId === blockId)!;
             const execution: Promise<SettledBlock> = this.#deps.executor.executeBlock({
@@ -303,7 +356,7 @@ export class WorkflowRunEngine {
 
         if (activeBlocks.size === 0) {
           if (snapshot.blocks.every((block) => block.status === "succeeded")) {
-            return await this.#append(projectId, runId, this.#event({ type: "run_succeeded" }));
+            return await this.#append(projectId, runId, this.#event({ type: "run_succeeded" }), fence);
           }
           if (hasUnrecoverableFailure(snapshot)) {
             const failed = snapshot.blocks.find(
@@ -312,7 +365,7 @@ export class WorkflowRunEngine {
             return await this.#append(projectId, runId, this.#event({
               type: "run_failed",
               reason: failed.attempts.at(-1)?.error?.message ?? `Block ${failed.blockId} failed`,
-            }));
+            }), fence);
           }
           throw new Error("WorkflowRunEngine: no runnable block can advance the workflow");
         }
@@ -331,13 +384,13 @@ export class WorkflowRunEngine {
                 blockId: settled.blockId,
                 attemptNumber: settled.attemptNumber,
                 outputs: settled.outputs,
-              }))
+              }), fence)
             : await this.#append(projectId, runId, this.#event({
                 type: "block_failed",
                 blockId: settled.blockId,
                 attemptNumber: settled.attemptNumber,
                 error: settled.error,
-              }));
+              }), fence);
         } catch (error) {
           const current = await this.#deps.runStore.getRunSnapshot(projectId, runId);
           if (current?.cancelRequestedAt !== undefined) {

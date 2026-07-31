@@ -21,6 +21,7 @@ function createHandlers(overrides: Partial<ProductApiHandlers> = {}): ProductApi
   return {
     workspace: defaultHandler,
     workflowGraph: defaultHandler,
+    workflowRun: defaultHandler,
     boardCommand: defaultHandler,
     candidateApply: defaultHandler,
     undoRedo: defaultHandler,
@@ -56,6 +57,39 @@ const routeCases = [
     method: "POST",
     url: "/api/projects/project-1/workflows/workflow-1/save",
     body: { expectedVersion: 1, blocks: [], edges: [], idempotencyKey: "save-1" },
+  },
+  {
+    name: "workflow run create",
+    handler: "workflowRun",
+    method: "POST",
+    url: "/api/projects/project-1/workflows/workflow-1/runs",
+    body: { idempotencyKey: "run-1" },
+  },
+  {
+    name: "workflow run read",
+    handler: "workflowRun",
+    method: "GET",
+    url: "/api/projects/project-1/workflow-runs/run-1",
+  },
+  {
+    name: "workflow run events",
+    handler: "workflowRun",
+    method: "GET",
+    url: "/api/projects/project-1/workflow-runs/run-1/events",
+  },
+  {
+    name: "workflow run cancel",
+    handler: "workflowRun",
+    method: "POST",
+    url: "/api/projects/project-1/workflow-runs/run-1/cancel",
+    body: { idempotencyKey: "cancel-1" },
+  },
+  {
+    name: "workflow run retry",
+    handler: "workflowRun",
+    method: "POST",
+    url: "/api/projects/project-1/workflow-runs/run-1/retry",
+    body: { idempotencyKey: "retry-1" },
   },
   {
     name: "workspace read",
@@ -408,6 +442,7 @@ describe("product server", () => {
       {
         workspace: vi.fn(),
         workflowGraph: vi.fn(),
+        workflowRun: vi.fn(),
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),
@@ -419,6 +454,7 @@ describe("product server", () => {
       {
         workspace: vi.fn(),
         workflowGraph: vi.fn(),
+        workflowRun: vi.fn(),
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),
@@ -432,6 +468,7 @@ describe("product server", () => {
       {
         workspace: vi.fn(),
         workflowGraph: vi.fn(),
+        workflowRun: vi.fn(),
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),

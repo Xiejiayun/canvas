@@ -286,6 +286,18 @@ depends on durable revision, graph, and Agent truth established earlier.
   are server-owned; exact create/save retries are write-free, stale saves return
   actionable conflicts, invalid typed graphs never reach persistence, and a
   real runtime restart recovers the latest graph revision.
-- Remaining Phase 2 work: supervised asynchronous Run APIs plus direct block
-  creation, connection, configuration, execution, status, retry, and cancel in
-  the infinite-canvas UI.
+- Phase 2 batch 4 is complete: Project-authorized Run create/read/events/cancel/
+  retry APIs pin immutable graph revisions and feed a renewable, version-fenced
+  PostgreSQL v11 execution lease. The product runtime supervises Agent and
+  Workflow workers together; shutdown interrupts provider work, releases the
+  lease, and lets the next worker record a retryable interrupted Attempt before
+  continuing. Input, Source, Prompt, Research, Prototype/Diagram, Review, and
+  Export execute through product ports; deterministic Research is explicitly
+  marked simulated, Aerial Research is closed-schema live output, and artifact
+  blocks reuse durable workspace generation/read/export routes. The 17 Workflow
+  tests, 86 persistence unit tests, 39 product-runtime tests, complete 116-case
+  PostgreSQL suite, real runtime create/execute/restart E2E, 136 product tests,
+  and repository-wide verification all pass.
+- Remaining Phase 2 work: direct block creation, connection, configuration,
+  execution, status, retry, and cancel in the infinite-canvas UI, followed by
+  browser acceptance of the full persisted Graph-to-Run journey.

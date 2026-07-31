@@ -857,6 +857,35 @@ const MIGRATIONS: readonly Migration[] = [
          ON workflow_run (project_id, graph_id, graph_version, created_at, run_id)`,
     ],
   },
+  {
+    version: 11,
+    name: "workflow_run_execution_lease",
+    statements: [
+      `CREATE TABLE workflow_run_execution_lease (
+         project_id TEXT NOT NULL,
+         run_id TEXT NOT NULL,
+         lease_version BIGINT NOT NULL CHECK (lease_version >= 1),
+         lease_token TEXT NOT NULL,
+         owner TEXT NOT NULL,
+         heartbeat_at TIMESTAMPTZ NOT NULL,
+         expires_at TIMESTAMPTZ NOT NULL,
+         released_at TIMESTAMPTZ,
+         PRIMARY KEY (project_id, run_id),
+         CONSTRAINT workflow_run_execution_lease_run_fkey
+           FOREIGN KEY (project_id, run_id)
+           REFERENCES workflow_run (project_id, run_id),
+         CONSTRAINT workflow_run_execution_lease_identity_check
+           CHECK (project_id <> '' AND run_id <> '' AND lease_token <> '' AND owner <> ''),
+         CONSTRAINT workflow_run_execution_lease_time_check
+           CHECK (
+             heartbeat_at < expires_at
+             AND (released_at IS NULL OR heartbeat_at <= released_at)
+           )
+       )`,
+      `CREATE INDEX workflow_run_execution_lease_expiry_idx
+         ON workflow_run_execution_lease (released_at, expires_at, project_id, run_id)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

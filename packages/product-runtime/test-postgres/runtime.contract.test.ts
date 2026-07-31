@@ -20,6 +20,20 @@ interface ApiHandlerResponse {
   body: unknown;
 }
 
+interface WorkflowRunSnapshotView {
+  run: { runId: string; graphVersion: number };
+  status: string;
+  highWaterSequence: number;
+  blocks: Array<{
+    blockId: string;
+    status: string;
+    attempts: Array<{
+      status: string;
+      outputs?: Array<{ portId: string; context: { kind: string; value: unknown } }>;
+    }>;
+  }>;
+}
+
 function objectBody(response: ApiHandlerResponse): Record<string, unknown> {
   if (typeof response.body !== "object" || response.body === null || Array.isArray(response.body)) {
     throw new Error("expected object response body");
@@ -49,6 +63,28 @@ async function waitForReadyTask(handler: LifecycleHandler, taskId: string) {
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`task ${taskId} did not become ready`);
+}
+
+function workflowRunSnapshot(response: ApiHandlerResponse): WorkflowRunSnapshotView {
+  const snapshot = objectBody(response)["snapshot"];
+  assert.ok(typeof snapshot === "object" && snapshot !== null && !Array.isArray(snapshot));
+  return snapshot as WorkflowRunSnapshotView;
+}
+
+async function waitForSucceededWorkflowRun(handler: LifecycleHandler, runId: string) {
+  const path = `/api/projects/project-demo/workflow-runs/${encodeURIComponent(runId)}`;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const response = await handler({ method: "GET", path });
+    assert.equal(response.statusCode, 200);
+    const snapshot = workflowRunSnapshot(response);
+    if (snapshot.status === "succeeded") return snapshot;
+    if (snapshot.status === "failed" || snapshot.status === "cancelled") {
+      throw new Error(`workflow run ${runId} finished as ${snapshot.status}`);
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`workflow run ${runId} did not succeed`);
 }
 
 test("real PostgreSQL runtime completes the deterministic local lifecycle", { timeout: 120_000 }, async () => {
@@ -84,12 +120,14 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     let candidateHandler: LifecycleHandler | undefined;
     let workspaceHandler: LifecycleHandler | undefined;
     let workflowGraphHandler: LifecycleHandler | undefined;
+    let workflowRunHandler: LifecycleHandler | undefined;
     let readiness: (() => boolean) | undefined;
     let listening = false;
     const httpFactory: PostgresRuntimeHttpFactory = {
       async build(input) {
         workspaceHandler = input.workspaceHandler;
         workflowGraphHandler = input.workflowGraphHandler;
+        workflowRunHandler = input.workflowRunHandler;
         handler = input.handler;
         candidateHandler = input.candidateHandler;
         readiness = input.isReady;
@@ -113,6 +151,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(candidateHandler);
     assert.ok(workspaceHandler);
     assert.ok(workflowGraphHandler);
+    assert.ok(workflowRunHandler);
 
     const workspace = await workspaceHandler({
       method: "GET",
@@ -174,6 +213,49 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       ),
       [[workflowGraph.graphId, 2]],
     );
+
+    const workflowRunCreated = await workflowRunHandler({
+      method: "POST",
+      path: `${workflowPath}/runs`,
+      body: {
+        idempotencyKey: "runtime-workflow-run",
+        maxParallelism: 2,
+        maxAttemptsPerBlock: 2,
+      },
+    });
+    assert.equal(workflowRunCreated.statusCode, 202);
+    const workflowRunId = workflowRunSnapshot(workflowRunCreated).run.runId;
+    const workflowRunPath = `/api/projects/project-demo/workflow-runs/${encodeURIComponent(workflowRunId)}`;
+    const completedWorkflowRun = await waitForSucceededWorkflowRun(workflowRunHandler, workflowRunId);
+    assert.equal(completedWorkflowRun.run.graphVersion, 2);
+    assert.equal(completedWorkflowRun.highWaterSequence, 4);
+    assert.deepEqual(
+      completedWorkflowRun.blocks.map((block) => [block.blockId, block.status]),
+      [["brief", "succeeded"]],
+    );
+    assert.deepEqual(completedWorkflowRun.blocks[0]?.attempts.map((attempt) => attempt.status), ["succeeded"]);
+    assert.deepEqual(completedWorkflowRun.blocks[0]?.attempts[0]?.outputs, [{
+      portId: "value",
+      context: { kind: "text", value: "Build an operations dashboard" },
+    }]);
+    const completedWorkflowEvents = await workflowRunHandler({
+      method: "GET",
+      path: `${workflowRunPath}/events`,
+    });
+    assert.equal(completedWorkflowEvents.statusCode, 200);
+    const workflowEvents = objectBody(completedWorkflowEvents)["events"] as Array<{
+      sequence: number;
+      type: string;
+      blockId?: string;
+    }>;
+    assert.deepEqual(workflowEvents.map((event) => event.sequence), [1, 2, 3, 4]);
+    assert.deepEqual(workflowEvents.map((event) => event.type), [
+      "run_started",
+      "block_started",
+      "block_succeeded",
+      "run_succeeded",
+    ]);
+    assert.deepEqual(workflowEvents.slice(1, 3).map((event) => event.blockId), ["brief", "brief"]);
 
     const createRequest = {
       method: "POST",
@@ -344,12 +426,20 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(handler);
     assert.ok(candidateHandler);
     assert.ok(workflowGraphHandler);
+    assert.ok(workflowRunHandler);
 
     const recoveredWorkflow = await workflowGraphHandler({ method: "GET", path: workflowPath });
     assert.equal(recoveredWorkflow.statusCode, 200);
     assert.deepEqual(
       objectBody(recoveredWorkflow)["graph"],
       objectBody(workflowSaved)["graph"],
+    );
+    const recoveredWorkflowRun = await workflowRunHandler({ method: "GET", path: workflowRunPath });
+    assert.equal(recoveredWorkflowRun.statusCode, 200);
+    assert.deepEqual(workflowRunSnapshot(recoveredWorkflowRun), completedWorkflowRun);
+    assert.deepEqual(
+      await workflowRunHandler({ method: "GET", path: `${workflowRunPath}/events` }),
+      completedWorkflowEvents,
     );
 
     const restartCreateRequest = structuredClone(createRequest);

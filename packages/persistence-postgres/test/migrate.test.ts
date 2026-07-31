@@ -213,3 +213,28 @@ test("v10 creates reconstructable workflow runs and an immutable event log", asy
   assert.match(event, /UNIQUE \(project_id, run_id, event_id\)/);
   assert.match(start, /PRIMARY KEY \(project_id, actor_id, idempotency_key\)/);
 });
+
+test("v11 fences workflow execution with a versioned renewable lease", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+  const lease = queries.find(
+    (query) => query.startsWith("CREATE TABLE workflow_run_execution_lease ("),
+  );
+  assert.ok(lease, JSON.stringify(queries));
+  assert.match(lease, /lease_version BIGINT NOT NULL CHECK \(lease_version >= 1\)/);
+  assert.match(lease, /workflow_run_execution_lease_run_fkey/);
+  assert.match(lease, /released_at TIMESTAMPTZ/);
+});

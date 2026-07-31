@@ -9,10 +9,17 @@ import {
   validateWorkflowRun,
   validateWorkflowRunEvent,
   type AppendWorkflowRunEventInput,
+  type AppendClaimedWorkflowRunEventInput,
+  type ClaimedWorkflowRun,
+  type ClaimWorkflowRunInput,
   type CreateWorkflowRunInput,
+  type HeartbeatWorkflowRunInput,
+  type ReleaseWorkflowRunInput,
   type WorkflowGraphDocument,
   type WorkflowRun,
   type WorkflowRunEvent,
+  type WorkflowRunExecutionLease,
+  type WorkflowRunExecutionStore,
   type WorkflowRunSnapshot,
   type WorkflowRunStore,
 } from "@societas/workflow-graph";
@@ -23,7 +30,8 @@ import type { SqlClient, SqlExecutor, SqlRow } from "./sql-client.js";
 export type WorkflowRunStoreErrorCode =
   | "invalid_record"
   | "conflicting_record"
-  | "missing_record";
+  | "missing_record"
+  | "lease_fenced";
 
 export class WorkflowRunStoreError extends Error {
   constructor(
@@ -63,6 +71,43 @@ function optionalIso(value: unknown, path: string): string | undefined {
   return value === null || value === undefined ? undefined : iso(value, path);
 }
 
+function canonicalTimestamp(value: unknown, path: string): string {
+  const timestamp = iso(value, path);
+  if (timestamp !== value) {
+    throw new WorkflowRunStoreError("invalid_record", `${path} must be a canonical UTC timestamp`);
+  }
+  return timestamp;
+}
+
+function positiveInteger(value: unknown, path: string): number {
+  if (!Number.isSafeInteger(value) || (value as number) < 1) {
+    throw new WorkflowRunStoreError("invalid_record", `${path} must be a positive safe integer`);
+  }
+  return value as number;
+}
+
+function validateLeaseWindow(now: unknown, leaseUntil: unknown): { now: string; leaseUntil: string } {
+  const canonicalNow = canonicalTimestamp(now, "now");
+  const canonicalUntil = canonicalTimestamp(leaseUntil, "leaseUntil");
+  if (Date.parse(canonicalUntil) <= Date.parse(canonicalNow)) {
+    throw new WorkflowRunStoreError("invalid_record", "leaseUntil must be after now");
+  }
+  return { now: canonicalNow, leaseUntil: canonicalUntil };
+}
+
+function leaseFromRow(row: SqlRow): WorkflowRunExecutionLease {
+  return {
+    leaseToken: requiredString(row["lease_token"], "workflow_run_execution_lease.lease_token"),
+    leaseVersion: int8ToSafeNumber(
+      row["lease_version"],
+      "workflow_run_execution_lease.lease_version",
+    ),
+    owner: requiredString(row["owner"], "workflow_run_execution_lease.owner"),
+    heartbeatAt: iso(row["heartbeat_at"], "workflow_run_execution_lease.heartbeat_at"),
+    expiresAt: iso(row["expires_at"], "workflow_run_execution_lease.expires_at"),
+  };
+}
+
 function validateCreateInput(raw: CreateWorkflowRunInput): CreateWorkflowRunInput {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new WorkflowRunStoreError("invalid_record", "workflow run create input must be an object");
@@ -95,6 +140,96 @@ function validateAppendInput(raw: AppendWorkflowRunEventInput): AppendWorkflowRu
   requiredString(raw.runId, "runId");
   requiredString(raw.event?.eventId, "event.eventId");
   return structuredClone(raw);
+}
+
+function validateClaimInput(raw: ClaimWorkflowRunInput): ClaimWorkflowRunInput {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new WorkflowRunStoreError("invalid_record", "workflow run claim input must be an object");
+  }
+  const allowed = new Set(["projectId", "owner", "leaseToken", "now", "leaseUntil"]);
+  if (Reflect.ownKeys(raw).some((field) => typeof field !== "string" || !allowed.has(field))) {
+    throw new WorkflowRunStoreError("invalid_record", "workflow run claim input is not closed");
+  }
+  requiredString(raw.projectId, "projectId");
+  requiredString(raw.owner, "owner");
+  requiredString(raw.leaseToken, "leaseToken");
+  validateLeaseWindow(raw.now, raw.leaseUntil);
+  return structuredClone(raw);
+}
+
+function validateHeartbeatInput(raw: HeartbeatWorkflowRunInput): HeartbeatWorkflowRunInput {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new WorkflowRunStoreError("invalid_record", "workflow run heartbeat input must be an object");
+  }
+  const allowed = new Set([
+    "projectId", "runId", "leaseToken", "leaseVersion", "now", "leaseUntil",
+  ]);
+  if (Reflect.ownKeys(raw).some((field) => typeof field !== "string" || !allowed.has(field))) {
+    throw new WorkflowRunStoreError("invalid_record", "workflow run heartbeat input is not closed");
+  }
+  requiredString(raw.projectId, "projectId");
+  requiredString(raw.runId, "runId");
+  requiredString(raw.leaseToken, "leaseToken");
+  positiveInteger(raw.leaseVersion, "leaseVersion");
+  validateLeaseWindow(raw.now, raw.leaseUntil);
+  return structuredClone(raw);
+}
+
+function validateClaimedAppendInput(
+  raw: AppendClaimedWorkflowRunEventInput,
+): AppendClaimedWorkflowRunEventInput {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new WorkflowRunStoreError("invalid_record", "claimed workflow event input must be an object");
+  }
+  const allowed = new Set(["projectId", "runId", "event", "leaseToken", "leaseVersion"]);
+  if (Reflect.ownKeys(raw).some((field) => typeof field !== "string" || !allowed.has(field))) {
+    throw new WorkflowRunStoreError("invalid_record", "claimed workflow event input is not closed");
+  }
+  validateAppendInput({ projectId: raw.projectId, runId: raw.runId, event: raw.event });
+  requiredString(raw.leaseToken, "leaseToken");
+  positiveInteger(raw.leaseVersion, "leaseVersion");
+  return structuredClone(raw);
+}
+
+function validateReleaseInput(raw: ReleaseWorkflowRunInput): ReleaseWorkflowRunInput {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new WorkflowRunStoreError("invalid_record", "workflow run release input must be an object");
+  }
+  const allowed = new Set(["projectId", "runId", "leaseToken", "leaseVersion"]);
+  if (Reflect.ownKeys(raw).some((field) => typeof field !== "string" || !allowed.has(field))) {
+    throw new WorkflowRunStoreError("invalid_record", "workflow run release input is not closed");
+  }
+  requiredString(raw.projectId, "projectId");
+  requiredString(raw.runId, "runId");
+  requiredString(raw.leaseToken, "leaseToken");
+  positiveInteger(raw.leaseVersion, "leaseVersion");
+  return structuredClone(raw);
+}
+
+async function assertActiveLease(
+  tx: SqlExecutor,
+  input: ReleaseWorkflowRunInput,
+): Promise<WorkflowRunExecutionLease> {
+  const result = await tx.query(
+    `SELECT lease_token, lease_version, owner, heartbeat_at, expires_at,
+            released_at, expires_at > CURRENT_TIMESTAMP AS active
+     FROM workflow_run_execution_lease
+     WHERE project_id = $1 AND run_id = $2
+     FOR UPDATE`,
+    [input.projectId, input.runId],
+  );
+  const row = result.rows[0];
+  if (
+    row === undefined
+    || row["lease_token"] !== input.leaseToken
+    || int8ToSafeNumber(row["lease_version"], "workflow_run_execution_lease.lease_version")
+      !== input.leaseVersion
+    || row["released_at"] !== null
+    || row["active"] !== true
+  ) {
+    throw new WorkflowRunStoreError("lease_fenced", "workflow run execution lease is stale");
+  }
+  return leaseFromRow(row);
 }
 
 function decodeGraph(row: SqlRow): WorkflowGraphDocument {
@@ -244,7 +379,7 @@ async function loadStoredRun(
   return { run, graph, events, snapshot };
 }
 
-export class PostgresWorkflowRunStore implements WorkflowRunStore {
+export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
   constructor(private readonly client: SqlClient) {}
 
   async createRun(rawInput: CreateWorkflowRunInput): Promise<WorkflowRunSnapshot> {
@@ -347,13 +482,109 @@ export class PostgresWorkflowRunStore implements WorkflowRunStore {
     return structuredClone((await loadStoredRun(this.client, projectId, runId, false))?.events ?? []);
   }
 
+  async claimRun(rawInput: ClaimWorkflowRunInput): Promise<ClaimedWorkflowRun | undefined> {
+    const input = validateClaimInput(rawInput);
+    const window = validateLeaseWindow(input.now, input.leaseUntil);
+    return this.client.transaction(async (tx) => {
+      const eligible = await tx.query(
+        `SELECT wr.run_id
+         FROM workflow_run wr
+         LEFT JOIN workflow_run_execution_lease lease
+           ON lease.project_id = wr.project_id AND lease.run_id = wr.run_id
+         WHERE wr.project_id = $1
+           AND wr.status IN ('queued','running')
+           AND (
+             lease.run_id IS NULL
+             OR lease.released_at IS NOT NULL
+             OR lease.expires_at <= CURRENT_TIMESTAMP
+           )
+         ORDER BY wr.created_at ASC, wr.run_id ASC
+         FOR UPDATE OF wr SKIP LOCKED
+         LIMIT 1`,
+        [input.projectId],
+      );
+      const runId = eligible.rows[0]?.["run_id"];
+      if (typeof runId !== "string") return undefined;
+      const leaseResult = await tx.query(
+        `INSERT INTO workflow_run_execution_lease
+         (project_id, run_id, lease_version, lease_token, owner, heartbeat_at, expires_at, released_at)
+         VALUES ($1,$2,1,$3,$4,$5,$6,NULL)
+         ON CONFLICT (project_id, run_id) DO UPDATE SET
+           lease_version = workflow_run_execution_lease.lease_version + 1,
+           lease_token = EXCLUDED.lease_token,
+           owner = EXCLUDED.owner,
+           heartbeat_at = EXCLUDED.heartbeat_at,
+           expires_at = EXCLUDED.expires_at,
+           released_at = NULL
+         RETURNING lease_token, lease_version, owner, heartbeat_at, expires_at`,
+        [input.projectId, runId, input.leaseToken, input.owner, window.now, window.leaseUntil],
+      );
+      const stored = await loadStoredRun(tx, input.projectId, runId, false);
+      if (stored === undefined || leaseResult.rows[0] === undefined) {
+        throw new PostgresCodecError(
+          "claimed workflow run disappeared",
+          "workflow_run_execution_lease",
+        );
+      }
+      return {
+        snapshot: structuredClone(stored.snapshot),
+        lease: leaseFromRow(leaseResult.rows[0]),
+      };
+    });
+  }
+
+  async heartbeatRun(rawInput: HeartbeatWorkflowRunInput): Promise<WorkflowRunExecutionLease> {
+    const input = validateHeartbeatInput(rawInput);
+    const window = validateLeaseWindow(input.now, input.leaseUntil);
+    return this.client.transaction(async (tx) => {
+      const current = await assertActiveLease(tx, input);
+      if (Date.parse(window.now) < Date.parse(current.heartbeatAt)) {
+        throw new WorkflowRunStoreError("invalid_record", "workflow heartbeat time moved backwards");
+      }
+      const updated = await tx.query(
+        `UPDATE workflow_run_execution_lease
+         SET heartbeat_at = $5, expires_at = $6
+         WHERE project_id = $1 AND run_id = $2
+           AND lease_token = $3 AND lease_version = $4
+         RETURNING lease_token, lease_version, owner, heartbeat_at, expires_at`,
+        [
+          input.projectId,
+          input.runId,
+          input.leaseToken,
+          input.leaseVersion,
+          window.now,
+          window.leaseUntil,
+        ],
+      );
+      if (updated.rows[0] === undefined) {
+        throw new WorkflowRunStoreError("lease_fenced", "workflow run execution lease changed");
+      }
+      return leaseFromRow(updated.rows[0]);
+    });
+  }
+
   async appendEvent(rawInput: AppendWorkflowRunEventInput): Promise<WorkflowRunSnapshot> {
     const input = validateAppendInput(rawInput);
+    return this.#appendEvent(input);
+  }
+
+  async appendClaimedEvent(
+    rawInput: AppendClaimedWorkflowRunEventInput,
+  ): Promise<WorkflowRunSnapshot> {
+    const input = validateClaimedAppendInput(rawInput);
+    return this.#appendEvent(input, input);
+  }
+
+  async #appendEvent(
+    input: AppendWorkflowRunEventInput,
+    fence?: ReleaseWorkflowRunInput,
+  ): Promise<WorkflowRunSnapshot> {
     return this.client.transaction(async (tx) => {
       await tx.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
         [hashWorkflowValue([input.projectId, input.runId])],
       );
+      if (fence !== undefined) await assertActiveLease(tx, fence);
       const stored = await loadStoredRun(tx, input.projectId, input.runId, true);
       if (stored === undefined) throw new WorkflowRunStoreError("missing_record", "workflow run does not exist");
       const replay = stored.events.find((event) => event.eventId === input.event.eventId);
@@ -412,6 +643,28 @@ export class PostgresWorkflowRunStore implements WorkflowRunStore {
         ],
       );
       return structuredClone(snapshot);
+    });
+  }
+
+  async releaseRun(rawInput: ReleaseWorkflowRunInput): Promise<void> {
+    const input = validateReleaseInput(rawInput);
+    await this.client.transaction(async (tx) => {
+      await tx.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [hashWorkflowValue([input.projectId, input.runId])],
+      );
+      await assertActiveLease(tx, input);
+      const released = await tx.query(
+        `UPDATE workflow_run_execution_lease
+         SET released_at = GREATEST(CURRENT_TIMESTAMP, heartbeat_at)
+         WHERE project_id = $1 AND run_id = $2
+           AND lease_token = $3 AND lease_version = $4
+           AND released_at IS NULL`,
+        [input.projectId, input.runId, input.leaseToken, input.leaseVersion],
+      );
+      if (released.rowCount !== 1) {
+        throw new WorkflowRunStoreError("lease_fenced", "workflow run execution lease changed");
+      }
     });
   }
 }

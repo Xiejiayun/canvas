@@ -299,4 +299,91 @@ export function registerWorkflowRunContracts(harness: PostgresContractHarness): 
       );
     });
   });
+
+  test("[WR06] execution leases renew, release, reclaim, and fence stale worker events", async () => {
+    await harness.withDatabase(async (database) => {
+      await saveGraph(new PostgresWorkflowGraphStore(database.client), graph());
+      const store = new PostgresWorkflowRunStore(database.client);
+      await store.createRun({ run: run(), idempotencyKey: "start-1" });
+      const now = new Date(Math.max(Date.now(), Date.parse(NOW) + 1_000));
+      const first = await store.claimRun({
+        projectId: "project-1",
+        owner: "worker-1",
+        leaseToken: "lease-1",
+        now: now.toISOString(),
+        leaseUntil: new Date(now.getTime() + 5_000).toISOString(),
+      });
+      assert.ok(first);
+      assert.equal(first.lease.leaseVersion, 1);
+      assert.equal(await store.claimRun({
+        projectId: "project-1",
+        owner: "worker-2",
+        leaseToken: "lease-2",
+        now: now.toISOString(),
+        leaseUntil: new Date(now.getTime() + 5_000).toISOString(),
+      }), undefined);
+
+      const heartbeatAt = new Date(now.getTime() + 1_000).toISOString();
+      const heartbeat = await store.heartbeatRun({
+        projectId: "project-1",
+        runId: "run-1",
+        leaseToken: first.lease.leaseToken,
+        leaseVersion: first.lease.leaseVersion,
+        now: heartbeatAt,
+        leaseUntil: new Date(now.getTime() + 10_000).toISOString(),
+      });
+      assert.equal(heartbeat.heartbeatAt, heartbeatAt);
+      await store.appendClaimedEvent({
+        projectId: "project-1",
+        runId: "run-1",
+        leaseToken: heartbeat.leaseToken,
+        leaseVersion: heartbeat.leaseVersion,
+        event: { type: "run_started", eventId: "event-1", observedAt: heartbeatAt },
+      });
+      await store.releaseRun({
+        projectId: "project-1",
+        runId: "run-1",
+        leaseToken: heartbeat.leaseToken,
+        leaseVersion: heartbeat.leaseVersion,
+      });
+
+      const secondNow = new Date(now.getTime() + 2_000);
+      const second = await store.claimRun({
+        projectId: "project-1",
+        owner: "worker-2",
+        leaseToken: "lease-2",
+        now: secondNow.toISOString(),
+        leaseUntil: new Date(secondNow.getTime() + 5_000).toISOString(),
+      });
+      assert.ok(second);
+      assert.equal(second.lease.leaseVersion, 2);
+      await expectCode(store.appendClaimedEvent({
+        projectId: "project-1",
+        runId: "run-1",
+        leaseToken: heartbeat.leaseToken,
+        leaseVersion: heartbeat.leaseVersion,
+        event: {
+          type: "block_started",
+          eventId: "stale-event",
+          observedAt: secondNow.toISOString(),
+          blockId: "input",
+          attemptNumber: 1,
+        },
+      }), "lease_fenced");
+      const snapshot = await store.appendClaimedEvent({
+        projectId: "project-1",
+        runId: "run-1",
+        leaseToken: second.lease.leaseToken,
+        leaseVersion: second.lease.leaseVersion,
+        event: {
+          type: "block_started",
+          eventId: "event-2",
+          observedAt: secondNow.toISOString(),
+          blockId: "input",
+          attemptNumber: 1,
+        },
+      });
+      assert.equal(snapshot.highWaterSequence, 2);
+    });
+  });
 }

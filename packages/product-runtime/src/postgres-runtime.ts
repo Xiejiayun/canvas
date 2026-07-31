@@ -28,11 +28,13 @@ import {
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
   PostgresWorkflowGraphStore,
+  PostgresWorkflowRunStore,
   recoverUndoLineageProjection,
   type SqlClient,
 } from "@societas/persistence-postgres";
 import { Pool } from "pg";
 import type { PrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { WorkflowRunEngine, WorkflowRunWorker } from "@societas/workflow-graph";
 
 import type { ProductRuntimeConfig } from "./config.js";
 import {
@@ -46,11 +48,18 @@ import {
 } from "./prototype-semantic-edit-provider.js";
 import { createWorkspaceReadHandler } from "./workspace-handler.js";
 import { createWorkflowGraphHandler } from "./workflow-graph-handler.js";
+import { ProductWorkflowBlockExecutor } from "./workflow-block-executor.js";
+import {
+  AerialWorkflowResearchProvider,
+  deterministicWorkflowResearchProvider,
+} from "./workflow-research-provider.js";
+import { createWorkflowRunHandler } from "./workflow-run-handler.js";
 import type {
   RuntimeComposition,
   RuntimeHttpServer,
   RuntimePool,
   RuntimeRelay,
+  RuntimeWorker,
 } from "./runtime.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
@@ -62,6 +71,7 @@ export interface PostgresRuntimeHttpFactory {
   build(input: {
     workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     workflowGraphHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
+    workflowRunHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     isReady(): boolean;
@@ -168,6 +178,18 @@ class RealWorkerClock implements WorkerClock {
 
   async sleep(ms: number): Promise<void> {
     await new Promise<void>((resolve) => setTimeout(resolve, ms));
+  }
+}
+
+class CompositeRuntimeWorker implements RuntimeWorker {
+  constructor(private readonly workers: readonly RuntimeWorker[]) {}
+
+  async run(): Promise<void> {
+    await Promise.all(this.workers.map((worker) => worker.run()));
+  }
+
+  async stop(): Promise<void> {
+    await Promise.all(this.workers.map((worker) => worker.stop()));
   }
 }
 
@@ -669,6 +691,7 @@ export function createPostgresRuntimeComposition(
       const adapter = new PostgresPersistenceAdapter(resource.sql);
       const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
       const workflowGraphStore = new PostgresWorkflowGraphStore(resource.sql);
+      const workflowRunStore = new PostgresWorkflowRunStore(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
       const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
@@ -698,7 +721,7 @@ export function createPostgresRuntimeComposition(
         now,
         computeFinalRequestHash: (taskAttempt) => hash(taskAttempt),
       });
-      const worker = new AgentLifecycleWorker(service, {
+      const agentWorker = new AgentLifecycleWorker(service, {
         clock: new RealWorkerClock(),
         heartbeat: facade,
         mintLeaseToken: randomUUID,
@@ -707,31 +730,63 @@ export function createPostgresRuntimeComposition(
         heartbeatMs: config.workerHeartbeatMs,
         idleBackoffMs: config.workerIdleBackoffMs,
       });
+      const workspaceHandler = createWorkspaceReadHandler({
+        getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
+        getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
+        getRevision: (revisionId) => artifactStore.getRevision(revisionId),
+        listArtifactRevisions: (artifactId) => artifactStore.listArtifactRevisions(artifactId),
+        commitDraftSave: (input) => draftSaveFacade.saveDraft(input),
+        markRevisionKept: (artifactId, revisionId) => artifactStore.markRevisionKept(artifactId, revisionId),
+        discardDraft: (artifactId, revisionId, deletedAt) => artifactStore.discardDraft(artifactId, revisionId, deletedAt),
+        applyCommand: (command, context) => boardService.applyCommand(command, context),
+      }, {
+        projectId: config.projectId,
+        boardId: config.boardId,
+        tenantId: config.tenantId,
+        actorId: config.callerActorId,
+      }, undefined, generationProvider);
+      const researchProvider = config.providerMode === "aerial"
+        ? new AerialWorkflowResearchProvider(aerialOptions)
+        : deterministicWorkflowResearchProvider;
+      const workflowEngine = new WorkflowRunEngine({
+        graphReader: workflowGraphStore,
+        runStore: workflowRunStore,
+        executor: new ProductWorkflowBlockExecutor(
+          { projectId: config.projectId },
+          { workspaceHandler, researchProvider },
+        ),
+        clock: { now },
+        mintEventId: randomUUID,
+      });
+      const workflowWorker = new WorkflowRunWorker(workflowRunStore, workflowEngine, {
+        projectId: config.projectId,
+        owner: `${config.workerOwner}:workflow`,
+        leaseMs: config.workerLeaseMs,
+        heartbeatMs: config.workerHeartbeatMs,
+        idleBackoffMs: config.workerIdleBackoffMs,
+        clock: new RealWorkerClock(),
+        mintLeaseToken: randomUUID,
+      });
       return {
-        workspaceHandler: createWorkspaceReadHandler({
-          getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
-          getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
-          getRevision: (revisionId) => artifactStore.getRevision(revisionId),
-          listArtifactRevisions: (artifactId) => artifactStore.listArtifactRevisions(artifactId),
-          commitDraftSave: (input) => draftSaveFacade.saveDraft(input),
-          markRevisionKept: (artifactId, revisionId) => artifactStore.markRevisionKept(artifactId, revisionId),
-          discardDraft: (artifactId, revisionId, deletedAt) => artifactStore.discardDraft(artifactId, revisionId, deletedAt),
-          applyCommand: (command, context) => boardService.applyCommand(command, context),
-        }, {
-          projectId: config.projectId,
-          boardId: config.boardId,
-          tenantId: config.tenantId,
-          actorId: config.callerActorId,
-        }, undefined, generationProvider),
+        workspaceHandler,
         workflowGraphHandler: createWorkflowGraphHandler(workflowGraphStore, {
           projectId: config.projectId,
           boardId: config.boardId,
           actorId: config.callerActorId,
           authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
         }),
+        workflowRunHandler: createWorkflowRunHandler({
+          graphReader: workflowGraphStore,
+          runStore: workflowRunStore,
+          engine: workflowEngine,
+        }, {
+          projectId: config.projectId,
+          actorId: config.callerActorId,
+          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
+        }),
         handler: createPostgresLifecycleHandler(facade, config),
         candidateHandler: createPostgresCandidateHandler(resource.sql, config),
-        worker,
+        worker: new CompositeRuntimeWorker([agentWorker, workflowWorker]),
         relay: new RelayLoop(pump, config.relayPollMs),
       };
     },

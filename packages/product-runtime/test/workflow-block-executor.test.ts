@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  type WorkflowBlock,
+  type WorkflowBlockExecutionInput,
+  type WorkflowGraphDocument,
+  type WorkflowPortInput,
+} from "@societas/workflow-graph";
+
+import {
+  AerialWorkflowResearchProvider,
+  deterministicWorkflowResearchProvider,
+  ProductWorkflowBlockExecutor,
+} from "../src/index.js";
+
+const NOW = "2026-07-31T13:00:00.000Z";
+
+function executeInput(block: WorkflowBlock, inputs: WorkflowPortInput[] = []): WorkflowBlockExecutionInput {
+  const graph: WorkflowGraphDocument = {
+    graphId: "graph-1",
+    projectId: "project-1",
+    boardId: "board-1",
+    version: 1,
+    blocks: [block],
+    edges: [],
+    createdBy: "human-1",
+    updatedBy: "human-1",
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  return {
+    runId: "run-1",
+    graph,
+    block,
+    attemptNumber: 1,
+    inputs,
+    signal: new AbortController().signal,
+  };
+}
+
+test("executes Input, Source, Prompt, and simulated Research with typed context", async () => {
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    researchProvider: deterministicWorkflowResearchProvider,
+  });
+  assert.deepEqual(await executor.executeBlock(executeInput({
+    blockId: "input",
+    kind: "input",
+    label: "Input",
+    position: { x: 0, y: 0 },
+    config: { text: "Question" },
+  })), [{ portId: "value", context: { kind: "text", value: "Question" } }]);
+  assert.deepEqual(await executor.executeBlock(executeInput({
+    blockId: "source",
+    kind: "source",
+    label: "Sources",
+    position: { x: 0, y: 0 },
+    config: { sourceRefs: ["source-1"] },
+  })), [{ portId: "sources", context: { kind: "source-set", value: ["source-1"] } }]);
+  assert.deepEqual(await executor.executeBlock(executeInput({
+    blockId: "prompt",
+    kind: "prompt",
+    label: "Prompt",
+    position: { x: 0, y: 0 },
+    config: { template: "Analyze" },
+  }, [{ portId: "context", values: [{ kind: "text", value: "Question" }] }])), [
+    { portId: "prompt", context: { kind: "text", value: "Analyze\n\nQuestion" } },
+  ]);
+  const research = await executor.executeBlock(executeInput({
+    blockId: "research",
+    kind: "research",
+    label: "Research",
+    position: { x: 0, y: 0 },
+    config: { instructions: "Be concise" },
+  }, [
+    { portId: "query", values: [{ kind: "text", value: "Question" }] },
+    { portId: "sources", values: [{ kind: "source-set", value: ["source-1"] }] },
+  ]));
+  assert.deepEqual(research[0]?.context.value, {
+    providerId: "deterministic-demo",
+    mode: "simulated",
+    summary: "Simulated research for: Question",
+    findings: [],
+    sourceRefs: ["source-1"],
+  });
+});
+
+test("Prototype, Review, and Export reuse the durable workspace routes", async () => {
+  const requests: Array<{ method: string; path: string; body?: unknown }> = [];
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
+    researchProvider: deterministicWorkflowResearchProvider,
+    workspaceHandler: async (raw) => {
+      const request = raw as { method: string; path: string; body?: unknown };
+      requests.push(structuredClone(request));
+      if (request.method === "POST") {
+        return {
+          statusCode: 201,
+          body: {
+            drafts: [{
+              generationId: "generation-1",
+              artifact: { artifactId: "artifact-1" },
+              revision: { revisionId: "revision-1" },
+            }],
+          },
+        };
+      }
+      return { statusCode: 200, body: { revision: { revisionId: "revision-1" } } };
+    },
+  });
+  const artifact = await executor.executeBlock(executeInput({
+    blockId: "prototype",
+    kind: "prototype",
+    label: "Prototype",
+    position: { x: 120, y: 80 },
+    config: { intent: "Build a dashboard" },
+  }, [
+    { portId: "instructions", values: [{ kind: "text", value: "Use a clear hierarchy" }] },
+    { portId: "sources", values: [] },
+  ]));
+  assert.deepEqual(artifact, [{
+    portId: "artifact",
+    context: {
+      kind: "artifact-revision",
+      value: { artifactId: "artifact-1", revisionId: "revision-1", generationId: "generation-1" },
+    },
+  }]);
+  assert.deepEqual((requests[0]?.body as { anchor: unknown; idempotencyKey: string }).anchor, { x: 120, y: 80 });
+  assert.equal((requests[0]?.body as { idempotencyKey: string }).idempotencyKey, "workflow:run-1:prototype");
+
+  const review = await executor.executeBlock(executeInput({
+    blockId: "review",
+    kind: "review",
+    label: "Review",
+    position: { x: 0, y: 0 },
+    config: { rubric: "Readable" },
+  }, [{ portId: "artifact", values: [artifact[0]!.context] }]));
+  assert.equal((review[0]?.context.value as { passed: boolean }).passed, true);
+
+  const exported = await executor.executeBlock(executeInput({
+    blockId: "export",
+    kind: "export",
+    label: "Export",
+    position: { x: 0, y: 0 },
+    config: { format: "png" },
+  }, [
+    { portId: "artifact", values: [artifact[0]!.context] },
+    { portId: "review", values: [review[0]!.context] },
+  ]));
+  assert.match((exported[0]?.context.value as { url: string }).url, /export\.png$/u);
+  assert.equal(requests.at(-1)?.method, "GET");
+});
+
+test("Aerial research returns validated live evidence and rejects unknown fields", async () => {
+  const requests: unknown[] = [];
+  let includeUnknownField = false;
+  const provider = new AerialWorkflowResearchProvider({
+    baseUrl: "http://aerial.test/v1",
+    apiKeyFile: "key.txt",
+    model: "gpt-test",
+    timeoutMs: 5_000,
+    readApiKey: async () => "secret",
+    fetchImpl: async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({
+        output: [{
+          content: [{
+            type: "output_text",
+            text: JSON.stringify({
+              summary: "Evidence-backed summary",
+              findings: [{ claim: "Claim", evidence: "Evidence", sourceRefs: ["source-1"] }],
+              ...(includeUnknownField ? { unsupported: true } : {}),
+            }),
+          }],
+        }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+  const result = await provider.research({
+    query: "Question",
+    instructions: "Check evidence",
+    sourceRefs: ["source-1"],
+    signal: new AbortController().signal,
+  });
+  assert.deepEqual(result, {
+    providerId: "aerial-local",
+    mode: "live",
+    summary: "Evidence-backed summary",
+    findings: [{ claim: "Claim", evidence: "Evidence", sourceRefs: ["source-1"] }],
+  });
+  assert.equal((requests[0] as { store: boolean }).store, false);
+  includeUnknownField = true;
+  await assert.rejects(provider.research({
+    query: "Question",
+    instructions: "Check evidence",
+    sourceRefs: ["source-1"],
+    signal: new AbortController().signal,
+  }), /unknown field/u);
+});

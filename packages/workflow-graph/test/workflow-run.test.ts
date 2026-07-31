@@ -14,6 +14,8 @@ import {
   type WorkflowGraphReader,
   type WorkflowPortOutput,
   type WorkflowRun,
+  type WorkflowRunExecutionLease,
+  type WorkflowRunExecutionStore,
 } from "../src/index.js";
 
 const NOW = "2026-07-31T12:00:00.000Z";
@@ -96,6 +98,33 @@ function engine(
     clock: { now: () => new Date(time += 1_000).toISOString() },
     mintEventId: () => `event-${++event}`,
   });
+}
+
+class FencedMemoryRunStore extends InMemoryWorkflowRunStore implements WorkflowRunExecutionStore {
+  readonly lease: WorkflowRunExecutionLease = {
+    leaseToken: "lease-2",
+    leaseVersion: 2,
+    owner: "worker-2",
+    heartbeatAt: "2026-07-31T12:00:03.000Z",
+    expiresAt: "2026-07-31T12:05:00.000Z",
+  };
+
+  async claimRun(_input: Parameters<WorkflowRunExecutionStore["claimRun"]>[0]) {
+    return undefined;
+  }
+
+  async heartbeatRun(_input: Parameters<WorkflowRunExecutionStore["heartbeatRun"]>[0]) {
+    return structuredClone(this.lease);
+  }
+
+  async appendClaimedEvent(input: Parameters<WorkflowRunExecutionStore["appendClaimedEvent"]>[0]) {
+    if (input.leaseToken !== this.lease.leaseToken || input.leaseVersion !== this.lease.leaseVersion) {
+      throw new Error("lease_fenced");
+    }
+    return this.appendEvent(input);
+  }
+
+  async releaseRun(_input: Parameters<WorkflowRunExecutionStore["releaseRun"]>[0]): Promise<void> {}
 }
 
 test("editable graphs may be incomplete, but execution preflight requires every required port", () => {
@@ -224,4 +253,35 @@ test("persists cancellation, aborts in-flight work, and fences late block output
     (await store.listRunEvents("project-1", "run-1")).map((event) => event.type),
     ["run_started", "block_started", "run_cancel_requested", "run_cancelled"],
   );
+});
+
+test("reclaims an interrupted block as a retry under the new execution fence", async () => {
+  const document = graph({ blocks: [block("input", "input", 0)], edges: [] });
+  const store = new FencedMemoryRunStore(reader(document));
+  await store.createRun({ run: run(), idempotencyKey: "start-1" });
+  await store.appendEvent({
+    projectId: "project-1",
+    runId: "run-1",
+    event: { type: "run_started", eventId: "old-1", observedAt: "2026-07-31T12:00:00.000Z" },
+  });
+  await store.appendEvent({
+    projectId: "project-1",
+    runId: "run-1",
+    event: {
+      type: "block_started",
+      eventId: "old-2",
+      observedAt: "2026-07-31T12:00:00.500Z",
+      blockId: "input",
+      attemptNumber: 1,
+    },
+  });
+  const runtime = engine(document, store, async (input) => output(input));
+  const snapshot = await runtime.execute("project-1", "run-1", {
+    leaseToken: store.lease.leaseToken,
+    leaseVersion: store.lease.leaseVersion,
+  });
+
+  assert.equal(snapshot.status, "succeeded");
+  assert.deepEqual(snapshot.blocks[0]?.attempts.map((attempt) => attempt.status), ["failed", "succeeded"]);
+  assert.equal(snapshot.blocks[0]?.attempts[0]?.error?.code, "execution_interrupted");
 });

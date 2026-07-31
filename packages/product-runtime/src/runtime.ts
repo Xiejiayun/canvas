@@ -24,6 +24,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
   buildLifecycle(pool: TPool): Promise<{
     workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     workflowGraphHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
+    workflowRunHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     worker: RuntimeWorker;
@@ -32,6 +33,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
   buildHttp(input: {
     workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     workflowGraphHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
+    workflowRunHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     isReady(): boolean;
@@ -75,6 +77,7 @@ export class ProductRuntime<TPool extends RuntimePool> {
       this.#http = await this.#composition.buildHttp({
         workspaceHandler: lifecycle.workspaceHandler,
         workflowGraphHandler: lifecycle.workflowGraphHandler,
+        workflowRunHandler: lifecycle.workflowRunHandler,
         handler: lifecycle.handler,
         candidateHandler: lifecycle.candidateHandler,
         isReady: () => this.isReady(),

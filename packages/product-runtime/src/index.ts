@@ -5,4 +5,7 @@ export * from "./prototype-generation-provider.js";
 export * from "./prototype-semantic-edit-provider.js";
 export * from "./runtime.js";
 export * from "./workspace-handler.js";
+export * from "./workflow-block-executor.js";
 export * from "./workflow-graph-handler.js";
+export * from "./workflow-research-provider.js";
+export * from "./workflow-run-handler.js";
