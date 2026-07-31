@@ -37,7 +37,10 @@ function agentUiFixture(): {
         boardId: "board-1",
         actorId: "agent-1",
         capability: "layout",
-        structuredIntent: { goal: "Move the selected Prototype" },
+        structuredIntent: {
+          goal: "Move the selected Prototype",
+          artifactReferences: [{ label: "Source dashboard", boardElementId: "element-2", artifactRevisionId: "artifact-revision-7" }],
+        },
         selectionProjection: {
           selectedElementIds: ["element-1"],
           pinnedContextRevisionId: "context-3",
@@ -269,6 +272,7 @@ describe("A25 product client", () => {
     expect(markup).toContain("0 of 4 steps");
     expect(markup).toContain("Understanding the request");
     expect(markup).toContain("Ask Canvas to create or change something");
+    expect(markup).toContain("Context preview");
     expect(markup).not.toContain("Build with Canvas");
   });
 
@@ -293,6 +297,8 @@ describe("A25 product client", () => {
     expect(markup).toContain("Agent task");
     expect(markup).toContain("ready · attempt 1");
     expect(markup).toContain("attempt.completed");
+    expect(markup).toContain("@Source dashboard");
+    expect(markup).toContain("artifact-revision-7");
     expect(markup).toContain("Swarm plan");
     expect(markup).toContain("revision 7 · 1/1 nodes");
     expect(markup).toContain("Reviewer");

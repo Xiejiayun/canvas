@@ -1,4 +1,5 @@
 import { generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType } from "@societas/prototype-artifacts";
+import type { ArtifactReferencePin } from "@societas/project-context";
 
 export type { DiagramType } from "@societas/prototype-artifacts";
 
@@ -238,6 +239,8 @@ export interface GenerationRequest {
   anchor: Point;
   currentPrototype?: Prototype;
   selectedNodeIds: string[];
+  contextRevisionId?: string;
+  artifactReferences?: ArtifactReferencePin[];
   createVariant?: boolean;
   onProgress?(phase: GenerationPhase): void;
 }

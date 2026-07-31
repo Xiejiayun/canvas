@@ -18,6 +18,13 @@ import {
   type PrototypeArtifactRecord,
   type PrototypeArtifactRevisionRecord,
 } from "@societas/prototype-artifacts";
+import {
+  buildPromptContextProjection,
+  validateArtifactReferencePins,
+  type ArtifactReferencePin,
+  type ArtifactReferenceSource,
+  type ProjectContextRevision,
+} from "@societas/project-context";
 
 import { diagramToPng, diagramToSvg } from "./diagram-export.js";
 import {
@@ -30,6 +37,7 @@ export interface WorkspaceReadPort {
 }
 
 export interface WorkspaceProductPort extends WorkspaceReadPort {
+  getProjectContextRevision(projectId: ID, revisionId: ID): Promise<ProjectContextRevision | undefined>;
   getArtifact(artifactId: ID): Promise<PrototypeArtifactRecord | undefined>;
   getRevision(revisionId: ID): Promise<PrototypeArtifactRevisionRecord | undefined>;
   listArtifactRevisions(artifactId: ID): Promise<PrototypeArtifactRevisionRecord[]>;
@@ -74,6 +82,8 @@ interface GenerationInput {
   kind: Exclude<DemoGenerationKind, "blank">;
   scope: "project" | "prototype" | "page" | "selection";
   anchor: { x: number; y: number };
+  contextRevisionId?: string;
+  artifactReferences: ArtifactReferencePin[];
 }
 
 interface DraftPlacementInput {
@@ -138,6 +148,7 @@ function decodePathSegment(encoded: string | undefined): string | undefined {
 function productPort(port: WorkspaceReadPort): WorkspaceProductPort | undefined {
   const candidate = port as Partial<WorkspaceProductPort>;
   return typeof candidate.getArtifact === "function"
+    && typeof candidate.getProjectContextRevision === "function"
     && typeof candidate.getRevision === "function"
     && typeof candidate.listArtifactRevisions === "function"
     && typeof candidate.commitDraftSave === "function"
@@ -179,7 +190,7 @@ function finiteNumber(value: unknown): number | undefined {
 }
 
 function generationInput(body: unknown): GenerationInput | undefined {
-  const record = closedObject(body, ["idempotencyKey", "intent", "kind", "scope", "anchor"]);
+  const record = closedObject(body, ["idempotencyKey", "intent", "kind", "scope", "anchor", "contextRevisionId", "artifactReferences"]);
   if (record === undefined) return undefined;
   const idempotencyKey = nonEmptyString(record["idempotencyKey"]);
   const intent = nonEmptyString(record["intent"]);
@@ -188,6 +199,15 @@ function generationInput(body: unknown): GenerationInput | undefined {
   const anchor = closedObject(record["anchor"], ["x", "y"]);
   const x = finiteNumber(anchor?.["x"]);
   const y = finiteNumber(anchor?.["y"]);
+  const contextRevisionId = record["contextRevisionId"] === undefined
+    ? undefined
+    : nonEmptyString(record["contextRevisionId"]);
+  let artifactReferences: ArtifactReferencePin[];
+  try {
+    artifactReferences = validateArtifactReferencePins(record["artifactReferences"]);
+  } catch {
+    return undefined;
+  }
   if (
     idempotencyKey === undefined
     || intent === undefined
@@ -196,6 +216,7 @@ function generationInput(body: unknown): GenerationInput | undefined {
     || !GENERATION_SCOPES.has(scope as GenerationInput["scope"])
     || x === undefined
     || y === undefined
+    || (record["contextRevisionId"] !== undefined && contextRevisionId === undefined)
   ) return undefined;
   return {
     idempotencyKey,
@@ -203,6 +224,8 @@ function generationInput(body: unknown): GenerationInput | undefined {
     kind: kind as GenerationInput["kind"],
     scope: scope as GenerationInput["scope"],
     anchor: { x, y },
+    ...(contextRevisionId === undefined ? {} : { contextRevisionId }),
+    artifactReferences,
   };
 }
 
@@ -551,6 +574,10 @@ export function createWorkspaceReadHandler(
       if (input === undefined) {
         return rejection(400, "invalid_generation", "Generation input must include intent, kind, anchor, and idempotencyKey.");
       }
+      let snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      if (snapshot === undefined || snapshot.document.projectId !== projectId) {
+        return rejection(404, "workspace_not_found", "Project workspace was not found.");
+      }
       const ids = generatedIds(projectId, input.idempotencyKey);
       let revision = await products.getRevision(ids.revisionId);
       let artifact = await products.getArtifact(ids.artifactId);
@@ -560,6 +587,35 @@ export function createWorkspaceReadHandler(
       } | undefined;
       let providerId = generationProvider.id;
       if (revision === undefined || artifact === undefined) {
+        const contextRevisionId = input.contextRevisionId ?? snapshot.document.contextRevisionId;
+        if (contextRevisionId !== snapshot.document.contextRevisionId) {
+          return rejection(409, "generation_context_changed", "Project memory changed before Generation started.");
+        }
+        const projectContext = await products.getProjectContextRevision(projectId, contextRevisionId);
+        if (projectContext === undefined) {
+          return rejection(409, "generation_context_missing", "The pinned Project memory revision could not be resolved.");
+        }
+        const referenceSources: ArtifactReferenceSource[] = [];
+        for (const pin of input.artifactReferences) {
+          const element = snapshot.document.elements[pin.boardElementId];
+          if (
+            element === undefined
+            || (element.type !== "ui" && element.type !== "diagram")
+            || element.artifactRevisionId !== pin.artifactRevisionId
+          ) {
+            return rejection(409, "generation_reference_changed", `Artifact reference ${pin.label} no longer matches the Canvas.`);
+          }
+          const pinnedRevision = await products.getRevision(pin.artifactRevisionId);
+          if (
+            pinnedRevision === undefined
+            || pinnedRevision.projectId !== projectId
+            || pinnedRevision.artifactId !== element.artifactId
+          ) {
+            return rejection(409, "generation_reference_missing", `Artifact reference ${pin.label} could not be resolved.`);
+          }
+          referenceSources.push({ ...pin, document: pinnedRevision.document });
+        }
+        const promptContext = buildPromptContextProjection(projectContext, referenceSources);
         const createdAt = identity.now();
         let document: PrototypeArtifactDocument;
         try {
@@ -567,6 +623,7 @@ export function createWorkspaceReadHandler(
             kind: input.kind,
             prototypeId: ids.prototypeId,
             intent: input.intent,
+            promptContext,
             now: createdAt,
           });
           document = generated.document;
@@ -605,9 +662,6 @@ export function createWorkspaceReadHandler(
       if (artifact.deletedAt !== undefined) {
         return rejection(409, "generation_was_discarded", "This Generation was already discarded.");
       }
-
-      let snapshot = await products.getLatestBoardSnapshot(config.boardId);
-      if (snapshot === undefined) return rejection(404, "workspace_not_found", "Project workspace was not found.");
       const existing = snapshot.document.elements[ids.elementId];
       let boardWrite: { command: BoardCommand; context: ApplyCommandContext } | undefined;
       if (existing === undefined) {

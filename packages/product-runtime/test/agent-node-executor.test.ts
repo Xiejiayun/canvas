@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import type { AgentTask } from "@societas/agent-contracts";
 import type { BlobDescriptor, BlobPutRequest } from "@societas/blob-store-contracts";
+import type { PromptContextProjection } from "@societas/project-context";
 import {
   createDefaultAgentRunPlan,
   type AgentNodeExecutionContext,
@@ -12,6 +13,16 @@ import {
 import { ProductAgentNodeExecutor } from "../src/index.js";
 
 const NOW = "2026-07-31T15:00:00.000Z";
+
+const promptContext: PromptContextProjection = {
+  contextRevisionId: "context-1",
+  projectMemory: { revisionId: "context-1", revisionNumber: 1, excerpt: "Goals\n- Clear", characterCount: 13, sourceCharacterCount: 13, estimatedTokens: 4, truncated: false },
+  artifactReferences: [],
+  text: "PROJECT MEMORY @ revision context-1\nGoals\n- Clear",
+  characterCount: 51,
+  estimatedTokens: 13,
+  truncated: false,
+};
 
 function task(): AgentTask {
   return {
@@ -142,6 +153,7 @@ test("Aerial node execution uses the routed model and validates reviewer authori
     blobStore: blobs,
     mode: "aerial",
     now: () => NOW,
+    promptContext,
     aerial: {
       baseUrl: "http://aerial.test/v1/",
       apiKeyFile: "ignored",
@@ -152,6 +164,7 @@ test("Aerial node execution uses the routed model and validates reviewer authori
   }).execute(context("review"));
   assert.equal(calls[0]?.url, "http://aerial.test/v1/responses");
   assert.equal(calls[0]?.body["model"], "model-1");
+  assert.match(String(calls[0]?.body["input"]), /PROJECT MEMORY @ revision context-1/u);
   assert.deepEqual(result.usage.inputTokens, 120);
   assert.deepEqual(result.findings, []);
 });

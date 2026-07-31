@@ -105,6 +105,20 @@ async function waitForReadyTask(handler: LifecycleHandler, taskId: string) {
   throw new Error(`task ${taskId} did not become ready`);
 }
 
+async function waitForFailedTask(handler: LifecycleHandler, taskId: string) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const taskAttempt = taskAttemptBody(await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${taskId}`,
+    }));
+    if (taskAttempt.task.task.status === "failed") return taskAttempt;
+    if (taskAttempt.task.task.status === "ready") throw new Error(`task ${taskId} unexpectedly became ready`);
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`task ${taskId} did not fail`);
+}
+
 function workflowRunSnapshot(response: ApiHandlerResponse): WorkflowRunSnapshotView {
   const snapshot = objectBody(response)["snapshot"];
   assert.ok(typeof snapshot === "object" && snapshot !== null && !Array.isArray(snapshot));
@@ -334,10 +348,10 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         structuredIntent: { goal: "align" },
         selectionProjection: {
           selectedElementIds: [],
-          pinnedContextRevisionId: "context-1",
+          pinnedContextRevisionId: initialContext.id,
           allowedOperationTypes: ["createElement"],
         },
-        contextRevisionId: "context-1",
+        contextRevisionId: initialContext.id,
         baseBoardRevision: 0,
         visibility: "private",
         idempotencyKey: "runtime-smoke-create",
@@ -1337,6 +1351,152 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       context_head: savedContext.id,
       board_sequence: contextBoardTransaction.afterBoardRevision,
     });
+
+    const contextBoundWorkspace = await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/workspace",
+    });
+    const contextBoundBoard = objectBody(contextBoundWorkspace)["board"] as {
+      boardRevision: number;
+      contextRevisionId: string;
+    };
+    const referencePrototype = (objectBody(contextBoundWorkspace)["prototypes"] as Array<{
+      elementId: string;
+      artifactRevisionId: string;
+      revision: { artifactId: string; revisionId: string };
+    }>).find((prototype) => prototype.revision.artifactId === generatedDraft.artifact.artifactId);
+    assert.ok(referencePrototype);
+    assert.equal(contextBoundBoard.contextRevisionId, savedContext.id);
+    const referencedGeneration = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/generations",
+      body: {
+        idempotencyKey: "runtime-context-bound-generation",
+        intent: "Create a companion informed by the pinned workspace",
+        kind: "web",
+        scope: "project",
+        anchor: { x: 1_120, y: 180 },
+        contextRevisionId: savedContext.id,
+        artifactReferences: [{
+          label: "Operations workspace",
+          boardElementId: referencePrototype.elementId,
+          artifactRevisionId: referencePrototype.artifactRevisionId,
+        }],
+      },
+    });
+    assert.equal(referencedGeneration.statusCode, 201);
+    assert.equal(
+      (objectBody(referencedGeneration) as { contextRevisionId: string }).contextRevisionId,
+      savedContext.id,
+    );
+    const noOrphanCounts = await verificationPool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM prototype_artifact_revision WHERE project_id = 'project-demo') AS artifact_revisions,
+         (SELECT COUNT(*)::int FROM board_transaction WHERE board_id = 'board-demo') AS transactions,
+         (SELECT current_sequence::int FROM board_head WHERE board_id = 'board-demo') AS board_sequence`,
+    );
+    const staleReferenceGeneration = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/generations",
+      body: {
+        idempotencyKey: "runtime-stale-reference-generation",
+        intent: "This must fail before provider execution",
+        kind: "web",
+        scope: "project",
+        anchor: { x: 1_420, y: 180 },
+        contextRevisionId: savedContext.id,
+        artifactReferences: [{
+          label: "Stale workspace",
+          boardElementId: referencePrototype.elementId,
+          artifactRevisionId: generatedDraft.draftId,
+        }],
+      },
+    });
+    assert.equal(staleReferenceGeneration.statusCode, 409);
+    assert.equal(
+      (objectBody(staleReferenceGeneration)["rejection"] as { code: string }).code,
+      "generation_reference_changed",
+    );
+    const staleMemoryGeneration = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/generations",
+      body: {
+        idempotencyKey: "runtime-stale-memory-generation",
+        intent: "This stale Memory pin must fail",
+        kind: "web",
+        scope: "project",
+        anchor: { x: 1_420, y: 480 },
+        contextRevisionId: initialContext.id,
+        artifactReferences: [],
+      },
+    });
+    assert.equal(staleMemoryGeneration.statusCode, 409);
+    assert.deepEqual((await verificationPool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM prototype_artifact_revision WHERE project_id = 'project-demo') AS artifact_revisions,
+         (SELECT COUNT(*)::int FROM board_transaction WHERE board_id = 'board-demo') AS transactions,
+         (SELECT current_sequence::int FROM board_head WHERE board_id = 'board-demo') AS board_sequence`,
+    )).rows[0], noOrphanCounts.rows[0]);
+
+    const referencedWorkspace = await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" });
+    const referencedBoard = objectBody(referencedWorkspace)["board"] as { boardRevision: number; contextRevisionId: string };
+    const referencedAgentTask = taskAttemptBody(await handler({
+      method: "POST",
+      path: "/api/boards/board-demo/agent-tasks",
+      body: {
+        capability: "layout",
+        structuredIntent: {
+          goal: "Move the selected workspace with pinned reference context",
+          scope: "prototype",
+          artifactReferences: [{
+            label: "Operations workspace",
+            boardElementId: referencePrototype.elementId,
+            artifactRevisionId: referencePrototype.artifactRevisionId,
+          }],
+        },
+        selectionProjection: {
+          selectedElementIds: [referencePrototype.elementId],
+          pinnedContextRevisionId: savedContext.id,
+          allowedOperationTypes: ["transformElements"],
+        },
+        contextRevisionId: savedContext.id,
+        baseBoardRevision: referencedBoard.boardRevision,
+        visibility: "private",
+        idempotencyKey: "runtime-context-bound-agent-task",
+      },
+    }));
+    await waitForReadyTask(handler, referencedAgentTask.task.task.id);
+    const staleReferenceAgentTask = taskAttemptBody(await handler({
+      method: "POST",
+      path: "/api/boards/board-demo/agent-tasks",
+      body: {
+        capability: "layout",
+        structuredIntent: {
+          goal: "This stale Agent reference must fail",
+          scope: "prototype",
+          artifactReferences: [{
+            label: "Stale operations workspace",
+            boardElementId: referencePrototype.elementId,
+            artifactRevisionId: generatedDraft.draftId,
+          }],
+        },
+        selectionProjection: {
+          selectedElementIds: [referencePrototype.elementId],
+          pinnedContextRevisionId: savedContext.id,
+          allowedOperationTypes: ["transformElements"],
+        },
+        contextRevisionId: savedContext.id,
+        baseBoardRevision: referencedBoard.boardRevision,
+        visibility: "private",
+        idempotencyKey: "runtime-stale-reference-agent-task",
+      },
+    }));
+    await waitForFailedTask(handler, staleReferenceAgentTask.task.task.id);
+    const staleAgentCandidates = await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${staleReferenceAgentTask.task.task.id}/candidate-sets`,
+    });
+    assert.deepEqual(objectBody(staleAgentCandidates)["candidateSets"], []);
 
     shutdownStarted = Date.now();
     await runtime.stop();

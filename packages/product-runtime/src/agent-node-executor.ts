@@ -8,6 +8,7 @@ import type {
   AgentNodeExecutionResult,
 } from "@societas/agent-runtime";
 import type { ReviewerFindingSeverity } from "@societas/agent-lifecycle-contracts";
+import type { PromptContextProjection } from "@societas/project-context";
 
 export interface AerialAgentNodeOptions {
   baseUrl: string;
@@ -22,6 +23,7 @@ export interface ProductAgentNodeExecutorOptions {
   blobStore: Pick<BlobStorePort, "put">;
   mode: "fake" | "aerial";
   now(): string;
+  promptContext?: PromptContextProjection;
   aerial?: AerialAgentNodeOptions;
 }
 
@@ -145,7 +147,7 @@ function parseProposal(
   };
 }
 
-function deterministicProposal(context: AgentNodeExecutionContext, task: AgentTask): AgentNodeProposal {
+function deterministicProposal(context: AgentNodeExecutionContext, task: AgentTask, promptContext?: PromptContextProjection): AgentNodeProposal {
   const goal = typeof task.structuredIntent["goal"] === "string" ? task.structuredIntent["goal"] : task.capability;
   const firstReview = context.node.nodeId === "review";
   const repair = context.node.phase === "repair";
@@ -155,7 +157,7 @@ function deterministicProposal(context: AgentNodeExecutionContext, task: AgentTa
     resolvedFindingIds: repair
       ? context.findings.filter((finding) => finding.status !== "resolved" && (finding.severity === "blocker" || finding.severity === "major")).map((finding) => finding.findingId)
       : [],
-    inputTokens: 64 + context.dependencyOutputRefs.length * 8,
+    inputTokens: 64 + context.dependencyOutputRefs.length * 8 + (promptContext?.estimatedTokens ?? 0),
     outputTokens: 64,
     wallClockMs: 1,
   };
@@ -176,7 +178,7 @@ class AerialAgentNodeProvider {
     this.#readApiKey = options.readApiKey ?? ((path) => readFile(path, "utf8"));
   }
 
-  async execute(context: AgentNodeExecutionContext, task: AgentTask): Promise<AgentNodeProposal> {
+  async execute(context: AgentNodeExecutionContext, task: AgentTask, promptContext?: PromptContextProjection): Promise<AgentNodeProposal> {
     const startedAt = Date.now();
     const apiKey = (await this.#readApiKey(this.#apiKeyFile)).trim();
     if (apiKey.length === 0) throw new Error("Aerial API key file is empty");
@@ -188,6 +190,7 @@ class AerialAgentNodeProvider {
         instructions: "Execute exactly one declared Agent work node. Do not expand scope. Reviewer nodes may report findings only for reviewSubjectNodeIds. Repair nodes may resolve only supplied open finding IDs. Return concise evidence-linked JSON.",
         input: JSON.stringify({
           task: { capability: task.capability, structuredIntent: task.structuredIntent },
+          promptContext,
           persona: context.persona,
           node: context.node,
           dependencyOutputRefs: context.dependencyOutputRefs,
@@ -215,6 +218,7 @@ export class ProductAgentNodeExecutor {
   readonly #blobStore: Pick<BlobStorePort, "put">;
   readonly #mode: "fake" | "aerial";
   readonly #now: () => string;
+  readonly #promptContext: PromptContextProjection | undefined;
   readonly #aerial?: AerialAgentNodeProvider;
 
   constructor(options: ProductAgentNodeExecutorOptions) {
@@ -222,6 +226,7 @@ export class ProductAgentNodeExecutor {
     this.#blobStore = options.blobStore;
     this.#mode = options.mode;
     this.#now = options.now;
+    this.#promptContext = options.promptContext === undefined ? undefined : structuredClone(options.promptContext);
     if (options.mode === "aerial") {
       if (options.aerial === undefined) throw new Error("Aerial Agent node options are required in aerial mode");
       this.#aerial = new AerialAgentNodeProvider(options.aerial);
@@ -231,8 +236,8 @@ export class ProductAgentNodeExecutor {
   async execute(context: AgentNodeExecutionContext): Promise<AgentNodeExecutionResult> {
     if (context.run.generationId !== this.#task.id) throw new Error("AgentRun generationId does not match its durable Agent task");
     const proposal = this.#mode === "aerial"
-      ? await this.#aerial!.execute(context, this.#task)
-      : deterministicProposal(context, this.#task);
+      ? await this.#aerial!.execute(context, this.#task, this.#promptContext)
+      : deterministicProposal(context, this.#task, this.#promptContext);
     const createdAt = this.#now();
     const repairAttempt = context.run.phaseDag
       .filter((node) => node.phase === "repair")

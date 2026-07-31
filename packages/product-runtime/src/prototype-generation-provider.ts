@@ -16,6 +16,11 @@ import {
   type UiPage,
   type UiPrototypeDocument,
 } from "@societas/prototype-artifacts";
+import type { PromptContextProjection } from "@societas/project-context";
+
+export interface PrototypeGenerationInput extends DemoGenerationInput {
+  promptContext?: PromptContextProjection;
+}
 
 export interface PrototypeGenerationResult {
   document: PrototypeArtifactDocument;
@@ -24,7 +29,7 @@ export interface PrototypeGenerationResult {
 
 export interface PrototypeGenerationProvider {
   readonly id: string;
-  generate(input: DemoGenerationInput): Promise<PrototypeGenerationResult>;
+  generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult>;
 }
 
 export const deterministicPrototypeGenerationProvider: PrototypeGenerationProvider = {
@@ -494,11 +499,12 @@ export class AerialPrototypeGenerationProvider implements PrototypeGenerationPro
     this.#readApiKey = options.readApiKey ?? ((path) => readFile(path, "utf8"));
   }
 
-  async generate(input: DemoGenerationInput): Promise<PrototypeGenerationResult> {
+  async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {
     const apiKey = (await this.#readApiKey(this.#apiKeyFile)).trim();
     if (apiKey.length === 0) throw new Error("Aerial API key file is empty");
     const ui = input.kind === "mobile" || input.kind === "web";
-    let requestInput = `Requested artifact: ${input.kind}\nUser intent: ${input.intent}\nConstruct the complete editable ${ui ? "multi-page UI" : "diagram"} graph.`;
+    const requestContext = `Requested artifact: ${input.kind}\nUser intent: ${input.intent}\n${input.promptContext === undefined ? "" : `Pinned Project context:\n${input.promptContext.text}\n`}Construct the complete editable ${ui ? "multi-page UI" : "diagram"} graph.`;
+    let requestInput = requestContext;
     let lastError: unknown;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const response = await this.#fetch(`${this.#baseUrl}/responses`, {
@@ -532,7 +538,7 @@ export class AerialPrototypeGenerationProvider implements PrototypeGenerationPro
         lastError = error;
         if (attempt === 2) break;
         const message = error instanceof Error ? error.message : String(error);
-        requestInput = `Repair the complete editable graph below. Return the entire corrected graph, not a patch.\nValidation error: ${message}\nPrevious graph:\n${generatedText}`;
+        requestInput = `${requestContext}\n\nRepair the complete editable graph below. Return the entire corrected graph, not a patch.\nValidation error: ${message}\nPrevious graph:\n${generatedText}`;
       }
     }
     throw lastError;

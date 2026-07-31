@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import type { AgentAttempt, CandidateRevision, CandidateSet } from "@societas/agent-contracts";
+import type { AgentAttempt, AgentTask, CandidateRevision, CandidateSet } from "@societas/agent-contracts";
 import { AgentLifecycleService, type AgentProviderPort, type DurableTaskAttempt } from "@societas/agent-lifecycle";
 import type { AgentModelPolicy, CuratedModel, RecipeBudgets } from "@societas/agent-lifecycle-contracts";
 import {
@@ -44,6 +44,12 @@ import {
 } from "@societas/persistence-postgres";
 import { Pool } from "pg";
 import type { PrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import {
+  buildPromptContextProjection,
+  validateArtifactReferencePins,
+  type ArtifactReferenceSource,
+  type PromptContextProjection,
+} from "@societas/project-context";
 import { WorkflowRunEngine, WorkflowRunWorker } from "@societas/workflow-graph";
 
 import type { ProductRuntimeConfig } from "./config.js";
@@ -238,6 +244,7 @@ class CompositeRuntimeWorker implements RuntimeWorker {
 class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
   readonly #persistence: PostgresPersistenceAdapter;
   readonly #artifactStore: PostgresPrototypeArtifactStore;
+  readonly #projectContextStore: PostgresProjectContextStore;
   readonly #blobStore: PostgresA26BlobStore;
   readonly #semanticEditProvider: PrototypeSemanticEditProvider;
   readonly #orchestrationStore: PostgresAgentOrchestrationStore;
@@ -249,6 +256,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
   constructor(
     persistence: PostgresPersistenceAdapter,
     artifactStore: PostgresPrototypeArtifactStore,
+    projectContextStore: PostgresProjectContextStore,
     blobStore: PostgresA26BlobStore,
     semanticEditProvider: PrototypeSemanticEditProvider,
     orchestrationStore: PostgresAgentOrchestrationStore,
@@ -257,6 +265,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
   ) {
     this.#persistence = persistence;
     this.#artifactStore = artifactStore;
+    this.#projectContextStore = projectContextStore;
     this.#blobStore = blobStore;
     this.#semanticEditProvider = semanticEditProvider;
     this.#orchestrationStore = orchestrationStore;
@@ -280,7 +289,39 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     };
   }
 
-  async #orchestrate(context: Parameters<AgentProviderPort["generate"]>[0]): Promise<string> {
+  async #resolvePromptContext(task: AgentTask, document: BoardDocument): Promise<PromptContextProjection> {
+    if (document.contextRevisionId !== task.contextRevisionId) {
+      throw new Error("Agent task context revision does not match its base Board snapshot");
+    }
+    const context = await this.#projectContextStore.getRevision(task.projectId, task.contextRevisionId);
+    if (context === undefined) throw new Error("Agent task could not resolve its pinned Project context revision");
+    const pins = validateArtifactReferencePins(task.structuredIntent["artifactReferences"]);
+    const sources = await Promise.all(pins.map(async (pin): Promise<ArtifactReferenceSource> => {
+      const element = document.elements[pin.boardElementId];
+      if (
+        element === undefined
+        || (element.type !== "ui" && element.type !== "diagram")
+        || element.artifactRevisionId !== pin.artifactRevisionId
+      ) {
+        throw new Error(`artifact reference ${pin.boardElementId} does not match the pinned Board snapshot`);
+      }
+      const revision = await this.#artifactStore.getRevision(pin.artifactRevisionId);
+      if (
+        revision === undefined
+        || revision.projectId !== task.projectId
+        || revision.artifactId !== element.artifactId
+      ) {
+        throw new Error(`artifact reference ${pin.artifactRevisionId} could not be resolved in this Project`);
+      }
+      return { ...pin, document: revision.document };
+    }));
+    return buildPromptContextProjection(context, sources);
+  }
+
+  async #orchestrate(
+    context: Parameters<AgentProviderPort["generate"]>[0],
+    promptContext: PromptContextProjection,
+  ): Promise<string> {
     const task = context.task.task;
     const attempt = context.attempt.attempt;
     const runId = `agent-run:${task.id}:${attempt.attemptNumber}`;
@@ -318,6 +359,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
       blobStore: this.#blobStore,
       mode: this.#config.providerMode,
       now: () => this.#identity.now(),
+      promptContext,
       ...(this.#config.providerMode === "aerial" ? {
         aerial: {
           baseUrl: this.#config.aerialBaseUrl,
@@ -350,7 +392,8 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     if (baseSnapshot === undefined || baseSnapshot.boardSequence !== task.baseBoardRevision) {
       throw new Error("Prototype Candidate provider could not resolve the task base snapshot");
     }
-    const orchestrationRunId = await this.#orchestrate(context);
+    const promptContext = await this.#resolvePromptContext(task, baseSnapshot.document);
+    const orchestrationRunId = await this.#orchestrate(context, promptContext);
     const candidateSetId = `candidate-set:${task.id}:${attempt.attemptNumber}`;
     const revisionId = `candidate-revision:${task.id}:${attempt.attemptNumber}:1`;
     const operationId = `candidate-operation:${task.id}:${attempt.attemptNumber}:1`;
@@ -438,6 +481,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
         intent: typeof task.structuredIntent["goal"] === "string"
           ? task.structuredIntent["goal"]
           : task.capability,
+        promptContext,
         now: generatedAt,
       });
       const proposedRevisionId = `prototype-revision:${task.id}:${attempt.attemptNumber}:1`;
@@ -850,6 +894,7 @@ export function createPostgresRuntimeComposition(
       const provider = new PrototypeCandidateLifecycleProvider(
         adapter,
         artifactStore,
+        projectContextStore,
         blobStore,
         semanticEditProvider,
         agentOrchestrationStore,
@@ -870,6 +915,7 @@ export function createPostgresRuntimeComposition(
       });
       const workspaceLifecycleHandler = createWorkspaceReadHandler({
         getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
+        getProjectContextRevision: (projectId, revisionId) => projectContextStore.getRevision(projectId, revisionId),
         getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
         getRevision: (revisionId) => artifactStore.getRevision(revisionId),
         listArtifactRevisions: (artifactId) => artifactStore.listArtifactRevisions(artifactId),

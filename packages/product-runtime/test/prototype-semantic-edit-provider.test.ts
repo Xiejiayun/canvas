@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import type { PromptContextProjection } from "@societas/project-context";
 
 import {
   AerialPrototypeSemanticEditProvider,
@@ -10,6 +11,16 @@ import {
 
 const CREATED_AT = "2026-07-31T09:00:00.000Z";
 const UPDATED_AT = "2026-07-31T09:05:00.000Z";
+
+const promptContext: PromptContextProjection = {
+  contextRevisionId: "context-3",
+  projectMemory: { revisionId: "context-3", revisionNumber: 3, excerpt: "Brand voice\n- Direct", characterCount: 20, sourceCharacterCount: 20, estimatedTokens: 5, truncated: false },
+  artifactReferences: [{ label: "Source dashboard", boardElementId: "element-2", artifactRevisionId: "artifact-revision-9", excerpt: "Artifact Source dashboard (ui)", characterCount: 30, sourceCharacterCount: 30, estimatedTokens: 8, truncated: false }],
+  text: "PROJECT MEMORY @ revision context-3\nBrand voice\n- Direct\n\nARTIFACT REFERENCE @Source dashboard [element=element-2; revision=artifact-revision-9]",
+  characterCount: 150,
+  estimatedTokens: 38,
+  truncated: false,
+};
 
 function uiFixture() {
   const document = generateDemoPrototype({
@@ -105,6 +116,7 @@ test("Aerial semantic edit sends a bounded projection and repairs an undeclared 
     pageId: fixture.pageId,
     semanticObjectIds: [fixture.node.id],
     intent: "Make the selected heading clearer",
+    promptContext,
     now: UPDATED_AT,
   });
 
@@ -114,6 +126,8 @@ test("Aerial semantic edit sends a bounded projection and repairs an undeclared 
   const firstBody = JSON.parse(String(requests[0]?.init?.body)) as Record<string, unknown>;
   assert.equal((firstBody["text"] as { format: { name: string } }).format.name, "canvas_semantic_patch");
   assert.match(String(firstBody["input"]), new RegExp(fixture.node.id));
+  assert.match(String(firstBody["input"]), /artifact-revision-9/u);
+  assert.match(String(firstBody["input"]), /Brand voice/u);
   assert.doesNotMatch(String(firstBody["input"]), /UNSELECTED_PRIVATE_CONTEXT_7f9b/u);
   assert.doesNotMatch(String(firstBody["input"]), /secret-key/u);
   const secondBody = JSON.parse(String(requests[1]?.init?.body)) as Record<string, unknown>;

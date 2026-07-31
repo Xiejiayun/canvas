@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Circle, Command, Cpu, Download, GitBranch, Image, Layers3, LayoutDashboard, Link2, LoaderCircle, MessageSquareText, MousePointer2, Play, Radio, Redo2, RotateCcw, Save, Shapes, Sparkles, Trash2, Type, Undo2, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronDown, Circle, Command, Cpu, Download, GitBranch, Image, Layers3, LayoutDashboard, Link2, LoaderCircle, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Shapes, Sparkles, Trash2, Type, Undo2, X } from "lucide-react";
+import {
+  MAX_ARTIFACT_REFERENCE_PINS,
+  buildPromptContextProjection,
+  validateArtifactReferencePins,
+  type ArtifactReferencePin,
+  type ProjectContextRevision,
+} from "@societas/project-context";
 
 import "@xyflow/react/dist/style.css";
 import "konsta/react/theme.css";
@@ -12,21 +19,37 @@ import { type PromptScope, type Prototype, type UiNode } from "./model";
 import type { CandidateSet } from "./lifecycle-api";
 import type { OperatorState } from "./operator-state";
 import { prototypePreviewHtml } from "./preview-html";
+import { prototypeDocumentForContext } from "./product-adapter";
 import { WorkflowStudio } from "./WorkflowStudio";
 import type { WorkflowApi } from "./workflow-api";
 import { currentPrototype, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
 
 export type WorkspaceView = "canvas" | "workflow";
+export type ProjectMemoryDraft = Pick<
+  ProjectContextRevision,
+  "projectGoals" | "targetAudiences" | "brandVoice" | "semanticRationale" | "accessibilityPolicy" | "forbiddenPatterns"
+> & { designSystemRevisionId?: string };
+export type ProjectMemoryStatus = "idle" | "loading" | "saving" | "saved" | "conflict" | "error";
+
+export interface PromptSubmission {
+  prompt: string;
+  artifactReferences: ArtifactReferencePin[];
+}
 
 interface WorkspaceShellProps {
   state: WorkspaceState;
   operator: OperatorState;
   view: WorkspaceView;
+  projectContext?: ProjectContextRevision;
+  projectMemoryStatus?: ProjectMemoryStatus;
+  projectMemoryMessage?: string;
   workflowApi?: WorkflowApi;
   dispatch: Dispatch<WorkspaceAction>;
   onViewChange(view: WorkspaceView): void;
   onHome(): void;
-  onPrompt(prompt: string): void;
+  onPrompt(submission: PromptSubmission): void;
+  onSaveProjectContext?(draft: ProjectMemoryDraft): void;
+  onReloadProjectContext?(): void;
   onGenerateVariants(): void;
   onKeep(): void;
   onRevert(): void;
@@ -57,19 +80,80 @@ function RailButton({ label, shortcut, active, disabled, onClick, children }: { 
   return <Tooltip.Root><Tooltip.Trigger asChild><button type="button" className={active ? "active" : ""} disabled={disabled} onClick={onClick} aria-label={label}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="rail-tooltip" side="right" sideOffset={12}><span>{label}</span>{shortcut === undefined ? null : <kbd>{shortcut}</kbd>}<Tooltip.Arrow className="rail-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
 }
 
-function CanvasChatbox({ state, operator, dispatch, onPrompt, onGenerateVariants, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "dispatch" | "onPrompt" | "onGenerateVariants"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
+function referenceQuery(prompt: string): string | undefined {
+  const match = /(?:^|\s)@([^@\s]*)$/u.exec(prompt);
+  return match?.[1]?.toLowerCase();
+}
+
+function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
   const [prompt, setPrompt] = useState("");
+  const [references, setReferences] = useState<ArtifactReferencePin[]>([]);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const agentActive = operator.busy !== undefined || ["created", "planning", "queued", "running"].includes(operator.selected?.task.task.status ?? "");
+  const contextReady = state.contextRevisionId === undefined || projectContext?.id === state.contextRevisionId;
+  const query = referenceQuery(prompt);
+  const referenceable = state.prototypes.filter((prototype) => prototype.boardElementId !== undefined && prototype.artifactRevisionId !== undefined);
+  const resolvedReferences = useMemo(() => references.flatMap((reference) => {
+    const prototype = state.prototypes.find((item) => item.boardElementId === reference.boardElementId);
+    return prototype?.artifactRevisionId === undefined ? [] : [{
+      label: prototype.title,
+      boardElementId: reference.boardElementId,
+      artifactRevisionId: prototype.artifactRevisionId,
+    }];
+  }), [references, state.prototypes]);
+  const suggestions = query === undefined || resolvedReferences.length >= MAX_ARTIFACT_REFERENCE_PINS ? [] : referenceable.filter((prototype) =>
+    prototype.title.toLowerCase().includes(query)
+    && !resolvedReferences.some((reference) => reference.boardElementId === prototype.boardElementId),
+  ).slice(0, 5);
+
+  const promptContext = useMemo(() => {
+    if (projectContext === undefined) return undefined;
+    const sources = resolvedReferences.flatMap((reference) => {
+      const prototype = state.prototypes.find((item) =>
+        item.boardElementId === reference.boardElementId
+        && item.artifactRevisionId === reference.artifactRevisionId,
+      );
+      return prototype === undefined ? [] : [{ ...reference, document: prototypeDocumentForContext(prototype) }];
+    });
+    return buildPromptContextProjection(projectContext, sources);
+  }, [projectContext, resolvedReferences, state.prototypes]);
+  const selected = currentPrototype(state);
+  const scopeDescription = [
+    `scope=${state.promptScope}`,
+    selected === undefined ? "no artifact selected" : `artifact=${selected.title}`,
+    state.selection.pageId === undefined ? undefined : `page=${state.selection.pageId}`,
+    state.selection.nodeIds.length === 0 ? undefined : `objects=${state.selection.nodeIds.join(",")}`,
+  ].filter((value): value is string => value !== undefined).join("; ");
+  const totalEstimatedTokens = (promptContext?.estimatedTokens ?? 0) + Math.ceil((prompt.length + scopeDescription.length) / 4);
+
+  const addReference = (prototype: Prototype) => {
+    if (prototype.boardElementId === undefined || prototype.artifactRevisionId === undefined) return;
+    setReferences((current) => [...current, {
+      label: prototype.title,
+      boardElementId: prototype.boardElementId!,
+      artifactRevisionId: prototype.artifactRevisionId!,
+    }]);
+    setPrompt((value) => value.replace(/@[^@\s]*$/u, `@${prototype.title} `));
+    inputRef.current?.focus();
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (prompt.trim() === "") return;
-    onPrompt(prompt.trim());
+    onPrompt({ prompt: prompt.trim(), artifactReferences: resolvedReferences });
     setPrompt("");
+    setReferences([]);
+    setPreviewOpen(false);
   };
   return <form className="canvas-chatbox" onSubmit={submit}>
     <div className="chatbox-input">
       <textarea ref={inputRef} rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Ask Canvas to create or change something…" aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
-      <button type="submit" className="prompt-submit" disabled={prompt.trim() === "" || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || agentActive} aria-label="Send prompt"><ArrowUpRight size={16} /></button>
+      <button type="submit" className="prompt-submit" disabled={prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive} aria-label="Send prompt"><ArrowUpRight size={16} /></button>
+      {suggestions.length === 0 ? null : <div className="reference-suggestions" role="listbox" aria-label="Reference an artifact">{suggestions.map((prototype) => <button type="button" role="option" key={prototype.boardElementId} onClick={() => addReference(prototype)}><strong>@{prototype.title}</strong><small>{prototype.kind} · revision {prototype.artifactRevisionId}</small></button>)}</div>}
+    </div>
+    {resolvedReferences.length === 0 ? null : <div className="reference-pins" aria-label="Pinned artifact references">{resolvedReferences.map((reference) => <span key={reference.boardElementId}>@{reference.label}<button type="button" aria-label={`Remove ${reference.label}`} onClick={() => setReferences((current) => current.filter((item) => item.boardElementId !== reference.boardElementId))}><X size={11} /></button></span>)}</div>}
+    <div className="context-preview">
+      <button type="button" aria-expanded={previewOpen} onClick={() => setPreviewOpen((open) => !open)}><BookOpen size={13} /><span>Context preview</span><strong>~{totalEstimatedTokens} tokens</strong><ChevronDown size={12} /></button>
+      {previewOpen ? <div className="context-preview-body"><dl><div><dt>Memory</dt><dd>{promptContext === undefined ? "Loading…" : `${promptContext.projectMemory.characterCount} chars · ~${promptContext.projectMemory.estimatedTokens} tokens · r${promptContext.projectMemory.revisionNumber}`}</dd></div><div><dt>Scope</dt><dd>{scopeDescription}</dd></div><div><dt>References</dt><dd>{resolvedReferences.length === 0 ? "None" : resolvedReferences.map((reference) => `@${reference.label} · ${reference.artifactRevisionId}`).join("; ")}</dd></div></dl>{promptContext?.truncated ? <p>Context is bounded; long sections were truncated.</p> : null}<pre>{promptContext?.text ?? "Project memory is still loading."}</pre></div> : null}
     </div>
     <footer>
       <label className="prompt-scope"><select value={state.promptScope} onChange={(event) => dispatch({ type: "setPromptScope", scope: event.target.value as PromptScope })} aria-label="Prompt scope">
@@ -177,9 +261,12 @@ function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetry
   if (task === undefined || attempt === undefined) return null;
   const active = task.status === "created" || task.status === "planning" || task.status === "queued" || task.status === "running";
   const failed = task.status === "failed" || task.status === "timed_out" || task.status === "cancelled";
+  let artifactReferences: ArtifactReferencePin[] = [];
+  try { artifactReferences = validateArtifactReferencePins(task.structuredIntent["artifactReferences"]); } catch { artifactReferences = []; }
   return <section className="agent-activity" aria-label="Canvas Agent activity">
     <header><span className={`agent-status ${task.status}`}><Cpu size={14} /></span><div><strong>Agent task</strong><small>{task.status} · attempt {attempt.attemptNumber}</small></div></header>
     <p>{typeof task.structuredIntent["goal"] === "string" ? task.structuredIntent["goal"] : task.capability}</p>
+    {artifactReferences.length === 0 ? null : <div className="agent-task-references">{artifactReferences.map((reference) => <span key={reference.boardElementId} title={reference.artifactRevisionId}>@{reference.label}<small>{reference.artifactRevisionId}</small></span>)}</div>}
     {operator.events.length === 0 ? null : <ol className="agent-events">{operator.events.slice(-3).map((event) => <li key={event.eventId}><i />{event.eventType.replace("agent.", "").replace(".v1", "")}</li>)}</ol>}
     <AgentOrchestration operator={operator} onInspectAgentArtifact={onInspectAgentArtifact} />
     {operator.candidateSets.map((candidate) => {
@@ -213,7 +300,7 @@ function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetry
   </section>;
 }
 
-export function CanvasAssistant({ state, operator, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
+export function CanvasAssistant({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
   const activeId = state.busyGenerationIds.at(-1);
   const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId);
   const messages = state.conversations.slice(-8);
@@ -224,7 +311,65 @@ export function CanvasAssistant({ state, operator, dispatch, onPrompt, onGenerat
       {activeGeneration === undefined ? null : <CodexProgress prototype={activeGeneration} />}
       <AgentActivity operator={operator} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} />
     </div>
-    <CanvasChatbox state={state} operator={operator} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} />
+    <CanvasChatbox state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} />
+  </aside>;
+}
+
+function memoryDraft(context: ProjectContextRevision): ProjectMemoryDraft {
+  return {
+    projectGoals: structuredClone(context.projectGoals),
+    targetAudiences: structuredClone(context.targetAudiences),
+    brandVoice: structuredClone(context.brandVoice),
+    semanticRationale: structuredClone(context.semanticRationale),
+    accessibilityPolicy: structuredClone(context.accessibilityPolicy),
+    forbiddenPatterns: structuredClone(context.forbiddenPatterns),
+    ...(context.designSystemRevisionId === undefined ? {} : { designSystemRevisionId: context.designSystemRevisionId }),
+  };
+}
+
+function lines(value: string): string[] {
+  return [...new Set(value.split("\n").map((item) => item.trim()).filter((item) => item.length > 0))];
+}
+
+function ProjectMemoryDrawer({ context, status = "idle", message, onClose, onSave, onReload }: {
+  context?: ProjectContextRevision;
+  status?: ProjectMemoryStatus;
+  message?: string;
+  onClose(): void;
+  onSave?(draft: ProjectMemoryDraft): void;
+  onReload?(): void;
+}) {
+  const [draft, setDraft] = useState<ProjectMemoryDraft | undefined>(() => context === undefined ? undefined : memoryDraft(context));
+  const durable = useMemo(() => context === undefined ? undefined : memoryDraft(context), [context]);
+  const dirty = draft !== undefined && durable !== undefined && JSON.stringify(draft) !== JSON.stringify(durable);
+  const invalidRationale = draft?.semanticRationale.some((entry) => entry.topic.trim() === "" || entry.rationale.trim() === "") ?? false;
+  const invalidAccessibility = draft === undefined
+    || !Number.isFinite(draft.accessibilityPolicy.minimumContrastRatio)
+    || draft.accessibilityPolicy.minimumContrastRatio < 1
+    || draft.accessibilityPolicy.minimumContrastRatio > 21
+    || !Number.isFinite(draft.accessibilityPolicy.minimumTargetSizePx)
+    || draft.accessibilityPolicy.minimumTargetSizePx <= 0;
+  const updateList = (field: "projectGoals" | "targetAudiences" | "brandVoice" | "forbiddenPatterns", value: string) => setDraft((current) => current === undefined ? current : { ...current, [field]: lines(value) });
+  const updateRationale = (id: string, fields: Partial<ProjectMemoryDraft["semanticRationale"][number]>) => setDraft((current) => current === undefined ? current : {
+    ...current,
+    semanticRationale: current.semanticRationale.map((entry) => entry.id === id ? { ...entry, ...fields } : entry),
+  });
+  return <aside className="project-memory-drawer" role="dialog" aria-modal="true" aria-label="Project memory">
+    <header><div><span><BookOpen size={16} /></span><div><strong>Project Memory</strong><small>{context === undefined ? "Loading durable context" : `revision ${context.revisionNumber} · ${context.id}`}</small></div></div><button type="button" onClick={onClose} aria-label="Close Project Memory"><X size={16} /></button></header>
+    {draft === undefined ? <div className="memory-loading"><LoaderCircle size={16} /><p>{message ?? "Loading Project Memory…"}</p><button type="button" onClick={onReload}>Retry</button></div> : <form onSubmit={(event) => { event.preventDefault(); if (!invalidRationale && !invalidAccessibility) onSave?.(draft); }}>
+      {message === undefined ? null : <p className={`memory-message ${status}`}>{message}</p>}
+      <label><span>Goals</span><small>One durable goal per line</small><textarea rows={4} value={draft.projectGoals.join("\n")} onChange={(event) => updateList("projectGoals", event.target.value)} /></label>
+      <label><span>Audiences</span><small>Who the work is for</small><textarea rows={3} value={draft.targetAudiences.join("\n")} onChange={(event) => updateList("targetAudiences", event.target.value)} /></label>
+      <label><span>Brand voice</span><small>Concise behavior and tone rules</small><textarea rows={3} value={draft.brandVoice.join("\n")} onChange={(event) => updateList("brandVoice", event.target.value)} /></label>
+      <fieldset className="memory-rationale"><legend>Semantic rationale</legend>{draft.semanticRationale.map((entry) => <article key={entry.id}><div><input value={entry.topic} onChange={(event) => updateRationale(entry.id, { topic: event.target.value })} aria-label="Rationale topic" placeholder="Decision topic" /><button type="button" onClick={() => setDraft((current) => current === undefined ? current : { ...current, semanticRationale: current.semanticRationale.filter((item) => item.id !== entry.id) })} aria-label={`Remove ${entry.topic || "rationale"}`}><Trash2 size={13} /></button></div><textarea rows={3} value={entry.rationale} onChange={(event) => updateRationale(entry.id, { rationale: event.target.value })} aria-label="Rationale" placeholder="Why this decision matters" /><input value={entry.sourceRefs.join(", ")} onChange={(event) => updateRationale(entry.id, { sourceRefs: [...new Set(event.target.value.split(",").map((value) => value.trim()).filter(Boolean))] })} aria-label="Rationale source references" placeholder="Source refs, comma separated" /></article>)}<button type="button" onClick={() => setDraft((current) => current === undefined ? current : { ...current, semanticRationale: [...current.semanticRationale, { id: nextClientId("memory-decision"), topic: "", rationale: "", sourceRefs: [] }] })}><Plus size={13} />Add rationale</button></fieldset>
+      <fieldset className="memory-accessibility"><legend>Accessibility policy</legend><label><span>Contrast ratio</span><input type="number" min="1" max="21" step="0.1" value={draft.accessibilityPolicy.minimumContrastRatio} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, minimumContrastRatio: Number(event.target.value) } })} /></label><label><span>Minimum target</span><input type="number" min="1" step="1" value={draft.accessibilityPolicy.minimumTargetSizePx} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, minimumTargetSizePx: Number(event.target.value) } })} /></label>{([
+        ["requireKeyboardNavigation", "Keyboard navigation"],
+        ["respectReducedMotion", "Reduced motion"],
+        ["requireAltText", "Alt text"],
+      ] as const).map(([field, label]) => <label className="memory-check" key={field}><input type="checkbox" checked={draft.accessibilityPolicy[field]} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, [field]: event.target.checked } })} /><span>{label}</span></label>)}</fieldset>
+      <label><span>Forbidden patterns</span><small>One hard constraint per line</small><textarea rows={3} value={draft.forbiddenPatterns.join("\n")} onChange={(event) => updateList("forbiddenPatterns", event.target.value)} /></label>
+      <footer><span>{dirty ? "Unsaved changes" : status === "saved" ? "Saved" : "Up to date"}</span><button type="button" onClick={onReload} disabled={status === "saving"}>Reload</button><button type="submit" disabled={!dirty || invalidRationale || invalidAccessibility || status === "saving"}>{status === "saving" ? <LoaderCircle size={13} /> : <Save size={13} />}{status === "saving" ? "Saving" : "Save revision"}</button></footer>
+    </form>}
   </aside>;
 }
 
@@ -233,8 +378,9 @@ function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose():
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
-export function WorkspaceShell({ state, operator, view, workflowApi, dispatch, onViewChange, onHome, onPrompt, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, view, projectContext, projectMemoryStatus, projectMemoryMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
   const draftActionPending = state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0;
@@ -268,6 +414,7 @@ export function WorkspaceShell({ state, operator, view, workflowApi, dispatch, o
       <span className="rail-section-label">View</span>
       <RailButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={19} /></RailButton>
       <RailButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={19} /></RailButton>
+      <RailButton label="Project Memory" active={memoryOpen} disabled={state.projectId === undefined} onClick={() => { if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.(); setMemoryOpen((open) => !open); }}><BookOpen size={19} /></RailButton>
       {view === "canvas" ? <>
         <span className="rail-divider" />
         <span className="rail-section-label">Create</span>
@@ -297,9 +444,10 @@ export function WorkspaceShell({ state, operator, view, workflowApi, dispatch, o
         <InfiniteCanvas state={state} dispatch={dispatch} />
         <aside className={`selection-hud${selected === undefined ? " empty" : ""}`} aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>{selected === undefined ? "No active surface" : "Active surface"}</small><strong>{selected?.title ?? "Select an object to inspect"}</strong></div>{selected === undefined ? null : <kbd>↵ Focus</kbd>}</aside>
       </section>
-      <CanvasAssistant state={state} operator={operator} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} />
+      <CanvasAssistant state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} />
       </>}
     </main>
+    {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
     {view !== "canvas" || preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}
   </div>;
 }

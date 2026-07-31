@@ -1,13 +1,14 @@
-import { lazy, Suspense, useEffect, useMemo, useReducer, useState, type Dispatch, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useState, type Dispatch, type FormEvent } from "react";
 import { ArrowUpRight, Command, GitBranch, History, Plus, Sparkles } from "lucide-react";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
+import type { ArtifactReferencePin, ProjectContextRevision } from "@societas/project-context";
 
 import { nextClientId } from "./client-id";
 import { createLifecycleApi, LifecycleApiError, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
 import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type GenerationPhase, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
-import { createHttpProductAdapter, createLlmProductAdapter, type ProductAdapter } from "./product-adapter";
-import type { WorkspaceView } from "./WorkspaceShell";
+import { createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ProductAdapter } from "./product-adapter";
+import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import type { WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
 
@@ -100,6 +101,38 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const [state, dispatch] = useReducer(workspaceReducer, initial, createInitialWorkspaceState);
   const [operator, dispatchOperator] = useReducer(operatorReducer, initialOperatorState);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("canvas");
+  const [projectContext, setProjectContext] = useState<ProjectContextRevision>();
+  const [projectMemoryStatus, setProjectMemoryStatus] = useState<ProjectMemoryStatus>("idle");
+  const [projectMemoryMessage, setProjectMemoryMessage] = useState<string>();
+
+  const reloadProjectContext = useCallback(() => {
+    setProjectMemoryStatus("loading");
+    setProjectMemoryMessage(undefined);
+    void adapter.loadProjectContext().then((context) => {
+      setProjectContext(context);
+      setProjectMemoryStatus("saved");
+    }, (error: unknown) => {
+      setProjectMemoryStatus("error");
+      setProjectMemoryMessage(error instanceof Error ? error.message : "Project Memory could not be loaded.");
+    });
+  }, [adapter]);
+
+  useEffect(() => {
+    if (state.stage !== "workspace" || state.projectId === undefined || state.contextRevisionId === undefined) return;
+    if (projectContext?.id === state.contextRevisionId) return;
+    let active = true;
+    void adapter.loadProjectContext().then((context) => {
+      if (!active) return;
+      setProjectContext(context);
+      setProjectMemoryStatus("saved");
+      setProjectMemoryMessage(undefined);
+    }, (error: unknown) => {
+      if (!active) return;
+      setProjectMemoryStatus("error");
+      setProjectMemoryMessage(error instanceof Error ? error.message : "Project Memory could not be loaded.");
+    });
+    return () => { active = false; };
+  }, [adapter, projectContext?.id, state.contextRevisionId, state.projectId, state.stage]);
 
   useEffect(() => {
     if (state.boardId !== undefined) dispatchOperator({ type: "context", boardId: state.boardId });
@@ -192,7 +225,11 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     throw new Error("Canvas Agent did not finish within the monitoring window.");
   };
 
-  const submitAgentTask = (prompt: string, selected: NonNullable<ReturnType<typeof currentPrototype>>) => {
+  const submitAgentTask = (
+    prompt: string,
+    artifactReferences: ArtifactReferencePin[],
+    selected: NonNullable<ReturnType<typeof currentPrototype>>,
+  ) => {
     const boardId = state.boardId;
     const boardRevision = state.boardRevision;
     const contextRevisionId = state.contextRevisionId;
@@ -216,6 +253,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
         artifactRevisionId: selected.artifactRevisionId,
         pageId: state.selection.pageId,
         semanticObjectIds: state.selection.nodeIds,
+        artifactReferences,
       },
       selectionProjection: {
         selectedElementIds: [selected.boardElementId],
@@ -238,12 +276,12 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     return true;
   };
 
-  const submitPrompt = (prompt: string) => {
+  const submitPrompt = ({ prompt, artifactReferences }: PromptSubmission) => {
     const selected = currentPrototype(state);
     if (
       selected !== undefined
       && (state.promptScope === "prototype" || state.promptScope === "page" || state.promptScope === "selection")
-      && submitAgentTask(prompt, selected)
+      && submitAgentTask(prompt, artifactReferences, selected)
     ) return;
     const selectedSize = selected === undefined ? { width: 520, height: 360 } : prototypeSize(selected);
     const placeholderId = nextClientId("prototype");
@@ -261,6 +299,8 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       anchor,
       ...(selected === undefined ? {} : { currentPrototype: selected }),
       selectedNodeIds: state.selection.nodeIds,
+      contextRevisionId: state.contextRevisionId,
+      artifactReferences,
       onProgress: (phase) => dispatch({ type: "generationProgressed", placeholderId, phase }),
     }).then(
       (prototype) => afterNextPaint(() => dispatch({
@@ -293,6 +333,8 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
         anchor,
         currentPrototype: selected,
         selectedNodeIds: [],
+        contextRevisionId: state.contextRevisionId,
+        artifactReferences: [],
         createVariant: true,
         onProgress: (phase) => dispatch({ type: "generationProgressed", placeholderId, phase }),
       }).then(
@@ -388,6 +430,44 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     );
   };
 
+  const saveProjectContext = (draft: ProjectMemoryDraft) => {
+    if (projectContext === undefined || state.boardRevision === undefined) {
+      setProjectMemoryStatus("error");
+      setProjectMemoryMessage("Project Memory is not ready to save.");
+      return;
+    }
+    setProjectMemoryStatus("saving");
+    setProjectMemoryMessage(undefined);
+    void adapter.saveProjectContext({
+      ...draft,
+      expectedRevisionNumber: projectContext.revisionNumber,
+      expectedBoardRevision: state.boardRevision,
+      idempotencyKey: nextClientId("project-memory"),
+    }).then(async (saved) => {
+      setProjectContext(saved);
+      dispatch({ type: "workspaceReconciled", snapshot: await adapter.loadWorkspace() });
+      setProjectMemoryStatus("saved");
+      setProjectMemoryMessage(`Saved revision ${saved.revisionNumber} and rebound the Canvas.`);
+    }).catch(async (error: unknown) => {
+      const conflict = error instanceof ProductApiError && error.status === 409;
+      setProjectMemoryStatus(conflict ? "conflict" : "error");
+      setProjectMemoryMessage(conflict
+        ? "Project Memory or the Canvas changed. The latest revision was loaded; review it before saving again."
+        : error instanceof Error ? error.message : "Project Memory could not be saved.");
+      if (!conflict) return;
+      try {
+        const [latestContext, latestWorkspace] = await Promise.all([
+          adapter.loadProjectContext(),
+          adapter.loadWorkspace(),
+        ]);
+        setProjectContext(latestContext);
+        dispatch({ type: "workspaceReconciled", snapshot: latestWorkspace });
+      } catch {
+        setProjectMemoryMessage("Project Memory changed and the latest revision could not be reloaded.");
+      }
+    });
+  };
+
   if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} onCreate={createWorkspace} onOpenSession={() => { setWorkspaceView("canvas"); dispatch({ type: "openSession" }); }} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />;
-  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} workflowApi={workflowApi} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
+  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} workflowApi={workflowApi} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
 }

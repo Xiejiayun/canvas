@@ -2,7 +2,12 @@ import {
   diagramTypeForIntent,
   validatePrototypeArtifactDocument,
   type DiagramPrototypeDocument,
+  type PrototypeArtifactDocument,
 } from "@societas/prototype-artifacts";
+import {
+  validateProjectContextRevision,
+  type ProjectContextRevision,
+} from "@societas/project-context";
 
 import {
   canvasLightDiagramNodeStyle,
@@ -25,12 +30,23 @@ import {
 
 export interface ProductAdapter {
   loadWorkspace(): Promise<WorkspaceSnapshot>;
+  loadProjectContext(): Promise<ProjectContextRevision>;
+  saveProjectContext(request: ProjectContextSaveRequest): Promise<ProjectContextRevision>;
   createWorkspace(request: EntryRequest): Promise<WorkspaceSnapshot>;
   generate(request: GenerationRequest): Promise<Prototype>;
   saveDraft(prototype: Prototype): Promise<DraftSaveResult>;
   keep(prototype: Prototype): Promise<Prototype>;
   discard(prototype: Prototype): Promise<void>;
 }
+
+export type ProjectContextSaveRequest = Pick<
+  ProjectContextRevision,
+  "projectGoals" | "targetAudiences" | "brandVoice" | "semanticRationale" | "accessibilityPolicy" | "forbiddenPatterns" | "designSystemRevisionId"
+> & {
+  expectedRevisionNumber: number;
+  expectedBoardRevision: number;
+  idempotencyKey: string;
+};
 
 export interface DraftSaveResult {
   prototype: Prototype;
@@ -47,6 +63,28 @@ export interface FixtureAdapterOptions {
 export interface LlmProductAdapterOptions {
   fetch?: FetchLike;
   now?: () => string;
+}
+
+function defaultProjectContext(now: string): ProjectContextRevision {
+  return {
+    id: "context-demo",
+    projectId: "project-demo",
+    revisionNumber: 1,
+    projectGoals: ["Create a clear, editable spatial workspace"],
+    targetAudiences: ["Product teams"],
+    brandVoice: ["Clear", "Direct"],
+    semanticRationale: [],
+    accessibilityPolicy: {
+      minimumContrastRatio: 4.5,
+      requireKeyboardNavigation: true,
+      respectReducedMotion: true,
+      minimumTargetSizePx: 44,
+      requireAltText: true,
+    },
+    forbiddenPatterns: ["Dark patterns"],
+    createdBy: "human-demo",
+    createdAt: now,
+  };
 }
 
 function wait(delayMs: number): Promise<void> {
@@ -131,9 +169,29 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
   const delayMs = options.delayMs ?? 260;
   const now = options.now ?? (() => new Date().toISOString());
   let variantNumber = 1;
+  let projectContext = defaultProjectContext(now());
   return {
     async loadWorkspace() {
       return { projectId: "project-demo", projectName: "Untitled project", intent: "", prototypes: [], conversations: [] };
+    },
+    async loadProjectContext() { return structuredClone(projectContext); },
+    async saveProjectContext(request) {
+      projectContext = {
+        id: `context-fixture-${request.expectedRevisionNumber + 1}`,
+        projectId: projectContext.projectId,
+        revisionNumber: request.expectedRevisionNumber + 1,
+        ...(request.expectedRevisionNumber === 0 ? {} : { parentRevisionId: projectContext.id }),
+        projectGoals: structuredClone(request.projectGoals),
+        targetAudiences: structuredClone(request.targetAudiences),
+        brandVoice: structuredClone(request.brandVoice),
+        semanticRationale: structuredClone(request.semanticRationale),
+        accessibilityPolicy: structuredClone(request.accessibilityPolicy),
+        forbiddenPatterns: structuredClone(request.forbiddenPatterns),
+        ...(request.designSystemRevisionId === undefined ? {} : { designSystemRevisionId: request.designSystemRevisionId }),
+        createdBy: "human-demo",
+        createdAt: now(),
+      };
+      return structuredClone(projectContext);
     },
     async createWorkspace(request) {
       reportProgress(request, "structuring");
@@ -227,6 +285,8 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
   const fixture = createFixtureProductAdapter({ delayMs: 0, now });
   return {
     loadWorkspace: fixture.loadWorkspace,
+    loadProjectContext: fixture.loadProjectContext,
+    saveProjectContext: fixture.saveProjectContext,
     async createWorkspace(request) {
       if (request.preset !== "custom" || request.customOutput !== "software-diagram") {
         return fixture.createWorkspace(request);
@@ -272,6 +332,18 @@ interface HttpAdapterOptions {
   projectId?: string;
   fetch?: FetchLike;
   now?: () => string;
+}
+
+export class ProductApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+    readonly detail?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "ProductApiError";
+  }
 }
 
 type ArtifactDocument =
@@ -432,6 +504,16 @@ function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocu
   return { schemaVersion: 1, kind: "blank", prototypeId: prototype.id, name: prototype.title, createdAt, updatedAt };
 }
 
+export function prototypeDocumentForContext(prototype: Prototype): PrototypeArtifactDocument {
+  const fallbackTimestamp = "1970-01-01T00:00:00.000Z";
+  const document = artifactDocument(
+    prototype,
+    prototype.artifactUpdatedAt ?? prototype.artifactCreatedAt ?? fallbackTimestamp,
+  );
+  validatePrototypeArtifactDocument(document);
+  return document;
+}
+
 function draftPlacement(prototype: Prototype) {
   return {
     x: prototype.x,
@@ -458,14 +540,36 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     const body = await response.json();
     if (!response.ok) {
       const rejection = object(body)["rejection"];
-      const message = typeof rejection === "object" && rejection !== null && typeof object(rejection)["message"] === "string" ? object(rejection)["message"] as string : `Product API request failed (${response.status}).`;
-      throw new Error(message);
+      const parsed = typeof rejection === "object" && rejection !== null ? object(rejection) : {};
+      const message = typeof parsed["message"] === "string" ? parsed["message"] : `Product API request failed (${response.status}).`;
+      const code = typeof parsed["code"] === "string" ? parsed["code"] : "product_api_failed";
+      const detail = typeof parsed["detail"] === "object" && parsed["detail"] !== null && !Array.isArray(parsed["detail"])
+        ? parsed["detail"] as Record<string, unknown>
+        : undefined;
+      throw new ProductApiError(message, response.status, code, detail);
     }
     return object(body);
   };
-  const create = async (intent: string, kind: ReturnType<typeof generationKind>, scope: string, anchor: { x: number; y: number }, idempotencyKey: string, onProgress?: (phase: GenerationPhase) => void) => {
+  const create = async (
+    intent: string,
+    kind: ReturnType<typeof generationKind>,
+    scope: string,
+    anchor: { x: number; y: number },
+    idempotencyKey: string,
+    contextRevisionId?: string,
+    artifactReferences: GenerationRequest["artifactReferences"] = [],
+    onProgress?: (phase: GenerationPhase) => void,
+  ) => {
     onProgress?.("structuring");
-    const body = await request("/generations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idempotencyKey, intent, kind, scope, anchor }) });
+    const body = await request("/generations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      idempotencyKey,
+      intent,
+      kind,
+      scope,
+      anchor,
+      ...(contextRevisionId === undefined ? {} : { contextRevisionId }),
+      artifactReferences,
+    }) });
     const drafts = body["drafts"];
     if (!Array.isArray(drafts) || drafts[0] === undefined) throw new Error("Product API returned no generated Draft.");
     onProgress?.("validating");
@@ -501,8 +605,18 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
   };
   return {
     loadWorkspace: load,
+    async loadProjectContext() {
+      return validateProjectContextRevision((await request("/context"))["context"]);
+    },
+    async saveProjectContext(context) {
+      return validateProjectContextRevision((await request("/context", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(context),
+      }))["context"]);
+    },
     async createWorkspace(entry) {
-      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, entry.onProgress);
+      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], entry.onProgress);
       return { projectId, boardId: created.boardId, boardRevision: created.boardRevision, contextRevisionId: created.contextRevisionId, projectName: entry.intent.trim().slice(0, 42) || "Untitled project", intent: entry.intent, prototypes: [created.prototype], conversations: [
         { id: `${entry.placeholderId}:prompt`, role: "user", text: entry.intent, createdAt: now() },
         { id: `${entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${created.prototype.kind} Draft.`, createdAt: now() },
@@ -512,7 +626,16 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       const modifiesExisting = generation.scope === "prototype" || generation.scope === "page" || generation.scope === "selection";
       const kind = modifiesExisting && generation.currentPrototype?.kind === "mobile" ? "mobile" : modifiesExisting && generation.currentPrototype?.kind === "web" ? "web" : modifiesExisting && generation.currentPrototype?.kind === "diagram" ? generation.currentPrototype.diagramType : generationKind(generation.prompt);
       const scope = generation.scope === "canvas" || generation.scope === "generate-here" ? "project" : generation.scope;
-      return (await create(generation.prompt, kind, scope, generation.anchor, generation.placeholderId, generation.onProgress)).prototype;
+      return (await create(
+        generation.prompt,
+        kind,
+        scope,
+        generation.anchor,
+        generation.placeholderId,
+        generation.contextRevisionId,
+        generation.artifactReferences,
+        generation.onProgress,
+      )).prototype;
     },
     async saveDraft(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");

@@ -6,6 +6,7 @@ import {
   type PrototypeArtifactDocument,
   type UiNode,
 } from "@societas/prototype-artifacts";
+import type { PromptContextProjection } from "@societas/project-context";
 
 export interface PrototypeSemanticEditInput {
   document: PrototypeArtifactDocument;
@@ -13,6 +14,7 @@ export interface PrototypeSemanticEditInput {
   pageId?: string;
   semanticObjectIds: readonly string[];
   intent: string;
+  promptContext?: PromptContextProjection;
   now: string;
 }
 
@@ -341,7 +343,7 @@ export class AerialPrototypeSemanticEditProvider implements PrototypeSemanticEdi
   async edit(input: PrototypeSemanticEditInput): Promise<PrototypeSemanticEditResult> {
     const target = targetProjection(input);
     const intent = text(input.intent, "intent", 8_000);
-    const requestContext = `Scope: ${input.scope}\nUser intent: ${intent}\nTarget projection:\n${JSON.stringify(target.projection)}`;
+    const requestContext = `Scope: ${input.scope}\nUser intent: ${intent}\n${input.promptContext === undefined ? "" : `Pinned Project context:\n${input.promptContext.text}\n`}Target projection:\n${JSON.stringify(target.projection)}`;
     const apiKey = (await this.#readApiKey(this.#apiKeyFile)).trim();
     if (apiKey.length === 0) throw new Error("Aerial API key file is empty");
     let requestInput = requestContext;

@@ -393,5 +393,23 @@ depends on durable revision, graph, and Agent truth established earlier.
   repository-wide verification succeeds. The E2E reads the initial Context,
   saves and replays one successor, proves Context/Board atomicity and stale
   rollback, and recovers byte-equivalent Context and Board pins after restart.
-- Phase 4 batch 2 is next: Project Memory editing UI, bounded context preview and
-  token estimate, and durable `@` references that resolve exact revision pins.
+- Phase 4 batch 2 is complete: the left rail opens a responsive Project Memory
+  editor for goals, audiences, brand voice, semantic rationale, accessibility,
+  and forbidden patterns, with dirty/saving/saved/conflict states and Board
+  refresh after every successful revision. Canvas Chat offers durable `@`
+  autocomplete for up to four Board artifacts, displays exact artifact revision
+  chips, and previews the active scope, selection, pinned Memory, reference
+  excerpts, truncation, character count, and deterministic token estimate before
+  submit. One shared fail-closed projection bounds Memory to 4,000 characters,
+  each reference to 1,800, and the provider context to 12,000; the server
+  re-resolves every Context and artifact revision against the pinned Board
+  snapshot rather than trusting client excerpts. The verified projection reaches
+  Agent orchestration, Aerial semantic edit, and Aerial artifact generation,
+  while stale or cross-Project pins fail before provider execution. Project
+  Context tests pass 12/12, Product Runtime tests 51/51, Product tests 156/156,
+  the complete 130-case PostgreSQL suite and runtime PostgreSQL E2E pass.
+  Production-build browser acceptance saved Memory r2, completed an exact `@`
+  reference Generation, rendered two surfaces, forced a concurrent r3 conflict,
+  recovered the latest revision, and found no page overflow at 1440x1000.
+- Phase 4 batch 3 is next: immutable branch lineage, local versus downstream
+  rerun, compare/promote/discard, and true cross-model variants.

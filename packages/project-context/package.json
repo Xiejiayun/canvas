@@ -13,6 +13,7 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/board-schema": "workspace:*"
+    "@societas/board-schema": "workspace:*",
+    "@societas/prototype-artifacts": "workspace:*"
   }
 }

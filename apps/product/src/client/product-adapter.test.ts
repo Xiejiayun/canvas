@@ -78,7 +78,7 @@ describe("HTTP product adapter", () => {
     const snapshot = await adapter.createWorkspace({ intent: "Mobile wellness", preset: "mobile", placeholderId: "create-1", anchor: { x: 12, y: 34 } });
     const sent = JSON.parse(String(calls[0]?.init?.body));
 
-    expect(sent).toEqual({ idempotencyKey: "create-1", intent: "Mobile wellness", kind: "mobile", scope: "project", anchor: { x: 12, y: 34 } });
+    expect(sent).toEqual({ idempotencyKey: "create-1", intent: "Mobile wellness", kind: "mobile", scope: "project", anchor: { x: 12, y: 34 }, artifactReferences: [] });
     expect(snapshot).toMatchObject({ boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" });
     expect(snapshot.prototypes[0]).toMatchObject({ id: "artifact-1", boardElementId: "element-1", artifactRevisionId: "revision-1", generationId: "generation-1", kind: "mobile", status: "draft", x: 12, y: 34 });
     expect(snapshot.prototypes[0]?.kind === "mobile" ? snapshot.prototypes[0].pages[0]?.nodes[0]?.kind : undefined).toBe("container");
@@ -136,10 +136,69 @@ describe("HTTP product adapter", () => {
       anchor: { x: 20, y: 30 },
       currentPrototype: selected,
       selectedNodeIds: [],
+      contextRevisionId: "context-demo",
+      artifactReferences: [{ label: "Mobile wellness", boardElementId: "element-1", artifactRevisionId: "revision-1" }],
     });
 
     const sent = JSON.parse(String(calls[1]?.init?.body));
-    expect(sent).toMatchObject({ kind: "architecture", scope: "project" });
+    expect(sent).toMatchObject({
+      kind: "architecture",
+      scope: "project",
+      contextRevisionId: "context-demo",
+      artifactReferences: [{ label: "Mobile wellness", boardElementId: "element-1", artifactRevisionId: "revision-1" }],
+    });
+  });
+
+  it("loads and saves a closed Project Memory revision", async () => {
+    const context = {
+      id: "context-4",
+      projectId: "project-demo",
+      revisionNumber: 4,
+      parentRevisionId: "context-3",
+      projectGoals: ["Keep evidence visible"],
+      targetAudiences: ["Product teams"],
+      brandVoice: ["Direct"],
+      semanticRationale: [],
+      accessibilityPolicy: {
+        minimumContrastRatio: 4.5,
+        requireKeyboardNavigation: true,
+        respectReducedMotion: true,
+        minimumTargetSizePx: 44,
+        requireAltText: true,
+      },
+      forbiddenPatterns: ["Dark patterns"],
+      createdBy: "human-demo",
+      createdAt: "2026-07-31T08:00:00.000Z",
+    };
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      calls.push({ input, init });
+      return response({ context });
+    } });
+
+    expect(await adapter.loadProjectContext()).toEqual(context);
+    await adapter.saveProjectContext({
+      expectedRevisionNumber: 4,
+      expectedBoardRevision: 7,
+      idempotencyKey: "memory-save-5",
+      projectGoals: context.projectGoals,
+      targetAudiences: context.targetAudiences,
+      brandVoice: context.brandVoice,
+      semanticRationale: context.semanticRationale,
+      accessibilityPolicy: context.accessibilityPolicy,
+      forbiddenPatterns: context.forbiddenPatterns,
+    });
+
+    expect(calls.map((call) => call.input)).toEqual([
+      "/api/projects/project-demo/context",
+      "/api/projects/project-demo/context",
+    ]);
+    expect(JSON.parse(String(calls[1]?.init?.body))).toMatchObject({
+      expectedRevisionNumber: 4,
+      expectedBoardRevision: 7,
+      idempotencyKey: "memory-save-5",
+      projectGoals: ["Keep evidence visible"],
+    });
   });
 
   it("routes the latest UML diagram intents to their durable generation kinds", async () => {

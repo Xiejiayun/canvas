@@ -66,6 +66,9 @@ importers:
       '@radix-ui/react-tooltip':
         specifier: ^1.2.12
         version: 1.2.12(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@societas/project-context':
+        specifier: workspace:*
+        version: link:../../packages/project-context
       '@societas/product-runtime':
         specifier: workspace:*
         version: link:../../packages/product-runtime
@@ -642,6 +645,9 @@ importers:
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema
+      '@societas/prototype-artifacts':
+        specifier: workspace:*
+        version: link:../prototype-artifacts
 
   packages/prototype-artifacts:
     dependencies:

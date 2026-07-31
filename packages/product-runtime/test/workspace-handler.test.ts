@@ -5,11 +5,14 @@ import test from "node:test";
 import { BoardService } from "@societas/board-service";
 import type { BoardCommand, BoardDocument } from "@societas/board-schema";
 import { InMemoryPersistenceAdapter, type BoardSnapshotRecord } from "@societas/persistence-ports";
-import type {
-  PrototypeArtifactDocument,
-  PrototypeArtifactRecord,
-  PrototypeArtifactRevisionRecord,
+import {
+  generateDemoPrototype,
+  type DemoGenerationInput,
+  type PrototypeArtifactDocument,
+  type PrototypeArtifactRecord,
+  type PrototypeArtifactRevisionRecord,
 } from "@societas/prototype-artifacts";
+import type { PromptContextProjection } from "@societas/project-context";
 
 import {
   createWorkspaceReadHandler,
@@ -159,6 +162,27 @@ async function durablePort(options: { conflict?: boolean; currentRevisionId?: st
   const commands: BoardCommand[] = [];
   const product: WorkspaceProductPort = {
     getLatestBoardSnapshot: (boardId) => persistence.getLatestBoardSnapshot(boardId),
+    async getProjectContextRevision(projectId, revisionId) {
+      return projectId === "project-demo" && revisionId === "context-demo" ? {
+        id: "context-demo",
+        projectId: "project-demo",
+        revisionNumber: 1,
+        projectGoals: ["Build clearly"],
+        targetAudiences: ["Product teams"],
+        brandVoice: ["Direct"],
+        semanticRationale: [],
+        accessibilityPolicy: {
+          minimumContrastRatio: 4.5,
+          requireKeyboardNavigation: true,
+          respectReducedMotion: true,
+          minimumTargetSizePx: 44,
+          requireAltText: true,
+        },
+        forbiddenPatterns: ["Dark patterns"],
+        createdBy: "human-demo",
+        createdAt: board.createdAt,
+      } : undefined;
+    },
     async getArtifact(artifactId) { return artifactId === artifact.artifactId ? structuredClone(artifact) : undefined; },
     async getRevision(revisionId) { return structuredClone(revisions.get(revisionId)); },
     async listArtifactRevisions(artifactId) {
@@ -269,6 +293,76 @@ test("workspace handler returns a closed workspace projection", async () => {
     generations: [],
     conversation: [],
   });
+});
+
+test("Generation resolves pinned Project Memory and exact artifact references before calling its provider", async () => {
+  const setup = await durablePort();
+  let captured: (DemoGenerationInput & { promptContext?: PromptContextProjection }) | undefined;
+  const handler = createWorkspaceReadHandler(setup.product, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+  }, { now: () => SAVED_AT }, {
+    id: "capturing-provider",
+    async generate(input) {
+      captured = structuredClone(input);
+      return { document: generateDemoPrototype(input), providerId: "capturing-provider" };
+    },
+  });
+
+  const response = await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/generations",
+    body: {
+      idempotencyKey: "generation-with-context",
+      intent: "Use the referenced workspace structure",
+      kind: "web",
+      scope: "project",
+      anchor: { x: 800, y: 120 },
+      contextRevisionId: "context-demo",
+      artifactReferences: [{
+        label: "Durable workspace",
+        boardElementId: "prototype-1",
+        artifactRevisionId: "artifact-revision-2",
+      }],
+    },
+  });
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(captured?.promptContext?.contextRevisionId, "context-demo");
+  assert.match(captured?.promptContext?.text ?? "", /ARTIFACT REFERENCE @Durable workspace/u);
+  assert.match(captured?.promptContext?.text ?? "", /revision=artifact-revision-2/u);
+  assert.match(captured?.promptContext?.text ?? "", /Build clearly/u);
+});
+
+test("Generation rejects stale Context and artifact pins before provider execution", async () => {
+  const setup = await durablePort();
+  let calls = 0;
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" }, undefined, {
+    id: "must-not-run",
+    async generate(input) {
+      calls += 1;
+      return { document: generateDemoPrototype(input), providerId: "must-not-run" };
+    },
+  });
+  const base = {
+    idempotencyKey: "stale-generation",
+    intent: "Use stale context",
+    kind: "web",
+    scope: "project",
+    anchor: { x: 10, y: 20 },
+  };
+
+  assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: {
+    ...base,
+    contextRevisionId: "context-old",
+    artifactReferences: [],
+  } })).statusCode, 409);
+  assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: {
+    ...base,
+    contextRevisionId: "context-demo",
+    artifactReferences: [{ label: "Old", boardElementId: "prototype-1", artifactRevisionId: "artifact-revision-old" }],
+  } })).statusCode, 409);
+  assert.equal(calls, 0);
 });
 
 test("workspace handler rejects missing or cross-project snapshots", async () => {

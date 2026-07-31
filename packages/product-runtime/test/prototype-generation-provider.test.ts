@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { PromptContextProjection } from "@societas/project-context";
 
 import { AerialPrototypeGenerationProvider } from "../src/index.js";
+
+function promptContext(): PromptContextProjection {
+  return {
+    contextRevisionId: "context-4",
+    projectMemory: { revisionId: "context-4", revisionNumber: 4, excerpt: "Project goals\n- Keep evidence visible", characterCount: 37, sourceCharacterCount: 37, estimatedTokens: 10, truncated: false },
+    artifactReferences: [],
+    text: "PROJECT MEMORY @ revision context-4\nProject goals\n- Keep evidence visible",
+    characterCount: 72,
+    estimatedTokens: 18,
+    truncated: false,
+  };
+}
 
 function uiNode(overrides: Record<string, unknown>) {
   return {
@@ -73,6 +86,7 @@ test("Aerial provider calls the local Responses API and closes output into a UI 
     kind: "web",
     prototypeId: "prototype-1",
     intent: "Coordinate field operations",
+    promptContext: promptContext(),
     now: "2026-07-19T00:00:00.000Z",
   });
 
@@ -83,6 +97,8 @@ test("Aerial provider calls the local Responses API and closes output into a UI 
   assert.match(String(body["instructions"]), /complete editable Prototype graphs/);
   assert.deepEqual(body["reasoning"], { effort: "low" });
   assert.equal(body["max_output_tokens"], 8_000);
+  assert.match(String(body["input"]), /PROJECT MEMORY @ revision context-4/u);
+  assert.match(String(body["input"]), /Keep evidence visible/u);
   assert.equal(result.providerId, "aerial-local");
   assert.equal(result.document.kind, "ui");
   if (result.document.kind !== "ui") throw new Error("expected UI document");
