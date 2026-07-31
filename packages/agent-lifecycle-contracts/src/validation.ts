@@ -297,7 +297,7 @@ export function validateAgentRun(value: unknown, authorizedPhases: readonly Agen
   });
   const modelPolicyRefs = uniqueStrings(run, "modelPolicyRefs", "$");
   if (modelPolicyRefs.length === 0) fail("invalid_value", "$.modelPolicyRefs", "must not be empty");
-  positiveInteger(run, "maxRepairAttempts", "$");
+  const maxRepairAttempts = nonNegativeInteger(run, "maxRepairAttempts", "$");
   const dag = run.phaseDag;
   if (!Array.isArray(dag) || dag.length === 0) fail("invalid_value", "$.phaseDag", "must be a non-empty array");
   const ids = new Set<string>();
@@ -324,11 +324,23 @@ export function validateAgentRun(value: unknown, authorizedPhases: readonly Agen
       if (!ids.has(subject)) fail("invalid_value", `$.phaseDag[${index}].reviewSubjectNodeIds`, "references an unknown node");
       if (!node.dependsOn.includes(subject)) fail("invalid_value", `$.phaseDag[${index}].reviewSubjectNodeIds`, "must be a direct dependency of the reviewer");
     }
+    if (node.role === "reviewer" && node.phase !== "critique") {
+      fail("invalid_value", `$.phaseDag[${index}].phase`, "a reviewer node must use the critique phase");
+    }
+    if (node.phase === "repair") {
+      if (node.role !== "specialist" && node.role !== "operator") fail("invalid_value", `$.phaseDag[${index}].role`, "a repair node requires a specialist or operator");
+      if (!node.dependsOn.some((dependency) => nodes.find((candidate) => candidate.nodeId === dependency)?.role === "reviewer")) {
+        fail("invalid_value", `$.phaseDag[${index}].dependsOn`, "a repair node must depend on a reviewer");
+      }
+    }
   });
   const root = nodes.find((node) => node.nodeId === rootNodeId);
   if (root === undefined) fail("invalid_value", "$.rootNodeId", "references an unknown node");
   if (root.parentNodeId !== undefined) fail("invalid_value", "$.rootNodeId", "must reference the parentless root node");
   if (root.role !== "planner") fail("invalid_value", "$.rootNodeId", "must reference the planner node");
+  if (nodes.filter((node) => node.phase === "repair").length > maxRepairAttempts) {
+    fail("invalid_value", "$.phaseDag", "contains more repair nodes than maxRepairAttempts");
+  }
   assertAcyclic(nodes);
   assertParentTree(nodes, rootNodeId);
   enumValue(run, "status", RUN_STATUSES, "$");

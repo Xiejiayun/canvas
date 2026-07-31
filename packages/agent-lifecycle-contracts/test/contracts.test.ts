@@ -268,7 +268,7 @@ function observation(overrides: Partial<AgentRunObservation> = {}): AgentRunObse
     nodeId,
     status: "succeeded" as const,
     attemptIds: [`attempt-${nodeId}-1`],
-    selectedModelId: "model-primary",
+    attemptRoutes: [{ policyId: "policy-default", selectedModelId: "model-primary", selectedProviderId: "provider-a", fallbackModelIds: ["model-fallback-a"] }],
     progress: { completed: 1, total: 1, unit: "step", message: "Complete" },
     usage: { inputTokens: 100, outputTokens: 100, costMicros: 0, wallClockMs: 1000 },
     outputRefs: nodeId === "b" ? ["artifact-b"] : [],
@@ -346,10 +346,12 @@ test("observation transitions append retry Attempts and preserve cumulative evid
   retry.status = "running";
   retry.nodeObservations[1]!.status = "queued";
   retry.nodeObservations[1]!.attemptIds.push("attempt-b-2");
+  retry.nodeObservations[1]!.attemptRoutes.push({ policyId: "policy-default", selectedModelId: "model-fallback-a", selectedProviderId: "provider-a", fallbackModelIds: [] });
   assert.doesNotThrow(() => validateAgentRunObservationTransition(failed, retry, run));
 
   const corrupt = structuredClone(retry);
   corrupt.nodeObservations[1]!.attemptIds = ["attempt-b-2"];
+  corrupt.nodeObservations[1]!.attemptRoutes = [corrupt.nodeObservations[1]!.attemptRoutes[1]!];
   assert.throws(() => validateAgentRunObservationTransition(retry, corrupt, run), /preserve prior entries/);
   const regressed = structuredClone(retry);
   regressed.nodeObservations[1]!.usage.inputTokens = 0;

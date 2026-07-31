@@ -15,6 +15,7 @@
     "baseUrl": ".",
     "paths": {
       "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
+      "@societas/agent-lifecycle-contracts": ["../agent-lifecycle-contracts/src/index.ts"],
       "@societas/board-schema": ["../board-schema/src/index.ts"]
     }
   },

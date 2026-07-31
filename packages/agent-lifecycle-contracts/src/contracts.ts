@@ -197,7 +197,8 @@ export type AgentWorkStatus =
   | "running"
   | "succeeded"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "skipped";
 
 export interface AgentBudgetUsage {
   inputTokens: number;
@@ -217,7 +218,7 @@ export interface AgentNodeObservation {
   nodeId: ID;
   status: AgentWorkStatus;
   attemptIds: ID[];
-  selectedModelId?: ID;
+  attemptRoutes: AgentModelRoute[];
   progress: AgentWorkProgress;
   usage: AgentBudgetUsage;
   outputRefs: ID[];

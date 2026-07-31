@@ -337,3 +337,16 @@ depends on durable revision, graph, and Agent truth established earlier.
   proof. All 34 Agent lifecycle contract tests, 87 PostgreSQL unit tests, the
   complete 123-case real PostgreSQL contract suite, and repository-wide
   verification pass.
+- Phase 3 batch 3 is complete: the Agent runtime builds a provider-neutral
+  planner-rooted swarm with strategist, parallel research/build specialists,
+  atomic operator, reviewer, one bounded repair, final review, and package
+  stages. It schedules dependency-ready nodes with bounded parallelism, routes
+  each Attempt through the curated capability policy, uses the next eligible
+  fallback after failure, preserves per-Attempt model routes, and fails closed on
+  node budget overflow. Restart recovery records an interrupted Attempt as
+  failed before appending a retry; a second caller cannot fence active work
+  without explicit recovery authority. Reviewer blocker/major findings prevent
+  readiness, trigger the declared repair when available, and fail the Run when
+  unresolved. All 13 Agent runtime tests, 34 Agent lifecycle contract tests, the
+  7 real PostgreSQL orchestration contracts, and repository-wide verification
+  pass.

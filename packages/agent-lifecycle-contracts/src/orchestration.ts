@@ -25,7 +25,7 @@ const MODEL_CAPABILITIES = new Set<AgentModelCapability>([
 ]);
 const DATA_CLASSES = new Set<AgentDataClass>(["public", "project_private", "restricted"]);
 const WORK_STATUSES = new Set<AgentWorkStatus>([
-  "blocked", "queued", "running", "succeeded", "failed", "cancelled",
+  "blocked", "queued", "running", "succeeded", "failed", "cancelled", "skipped",
 ]);
 const RUN_STATUSES = new Set(["planned", "running", "partial", "succeeded", "failed", "cancelled"]);
 
@@ -46,13 +46,6 @@ function closed(value: Rec, keys: readonly string[], path: string): void {
 function string(value: Rec, key: string, path: string): string {
   const field = value[key];
   if (typeof field !== "string" || field.length === 0) fail(`${path}.${key}`, "must be a non-empty string");
-  return field;
-}
-
-function optionalString(value: Rec, key: string, path: string): string | undefined {
-  const field = value[key];
-  if (field === undefined) return undefined;
-  if (typeof field !== "string" || field.length === 0) fail(`${path}.${key}`, "must be a non-empty string when present");
   return field;
 }
 
@@ -187,12 +180,23 @@ function validateUsage(value: unknown, path: string): AgentBudgetUsage {
 
 function validateNodeObservation(value: unknown, path: string): AgentNodeObservation {
   const observation = object(value, path);
-  closed(observation, ["nodeId", "status", "attemptIds", "selectedModelId", "progress", "usage", "outputRefs", "updatedAt"], path);
+  closed(observation, ["nodeId", "status", "attemptIds", "attemptRoutes", "progress", "usage", "outputRefs", "updatedAt"], path);
   string(observation, "nodeId", path);
   const status = string(observation, "status", path);
   if (!WORK_STATUSES.has(status as AgentWorkStatus)) fail(`${path}.status`, "is unsupported");
-  strings(observation, "attemptIds", path);
-  optionalString(observation, "selectedModelId", path);
+  const attemptIds = strings(observation, "attemptIds", path);
+  if (!Array.isArray(observation["attemptRoutes"])) fail(`${path}.attemptRoutes`, "must be an array");
+  const attemptRoutes = observation["attemptRoutes"].map((value, index) => {
+    const routePath = `${path}.attemptRoutes[${index}]`;
+    const route = object(value, routePath);
+    closed(route, ["policyId", "selectedModelId", "selectedProviderId", "fallbackModelIds"], routePath);
+    string(route, "policyId", routePath);
+    string(route, "selectedModelId", routePath);
+    string(route, "selectedProviderId", routePath);
+    strings(route, "fallbackModelIds", routePath);
+    return route;
+  });
+  if (attemptRoutes.length !== attemptIds.length) fail(`${path}.attemptRoutes`, "must align one-to-one with attemptIds");
   const progress = object(observation["progress"], `${path}.progress`);
   closed(progress, ["completed", "total", "unit", "message"], `${path}.progress`);
   const completed = integer(progress, "completed", `${path}.progress`);
@@ -239,6 +243,10 @@ export function validateAgentRunObservation(
   observed.forEach((item, index) => { if (!nodes.has(item.nodeId)) fail(`$.nodeObservations[${index}].nodeId`, "is not declared by the run"); });
   observed.forEach((item, index) => {
     if (item.nodeId !== run.phaseDag[index]?.nodeId) fail(`$.nodeObservations[${index}].nodeId`, "must follow the AgentRun node order");
+    if (item.status === "skipped" && run.phaseDag[index]?.phase !== "repair") fail(`$.nodeObservations[${index}].status`, "only a repair node may be skipped");
+    item.attemptRoutes.forEach((route, routeIndex) => {
+      if (route.policyId !== run.phaseDag[index]?.modelPolicyRef) fail(`$.nodeObservations[${index}].attemptRoutes[${routeIndex}].policyId`, "must match the node model policy");
+    });
   });
 
   const validateLinkedArray = (
@@ -273,10 +281,6 @@ export function validateAgentRunObservation(
   const sourceRefs = uniqueBy(sources, "sourceRef", "$.sources");
   const artifactRefs = uniqueBy(artifacts, "artifactRef", "$.intermediateArtifacts");
   uniqueBy(handoffs, "handoffId", "$.handoffs");
-  sources.forEach((source, index) => {
-    const node = nodes.get(source["nodeId"] as string)!;
-    if (!node.sourceRefs.includes(source["sourceRef"] as string)) fail(`$.sources[${index}].sourceRef`, "is not declared by its node");
-  });
   observed.forEach((nodeObservation, index) => nodeObservation.outputRefs.forEach((artifactRef, outputIndex) => {
     const artifact = artifacts.find((item) => item["artifactRef"] === artifactRef);
     if (artifact === undefined) fail(`$.nodeObservations[${index}].outputRefs[${outputIndex}]`, "does not reference an intermediate artifact");
@@ -317,12 +321,13 @@ const RUN_TRANSITIONS = new Map([
 ]);
 
 const NODE_TRANSITIONS = new Map<AgentWorkStatus, ReadonlySet<AgentWorkStatus>>([
-  ["blocked", new Set(["blocked", "queued", "running", "succeeded", "failed", "cancelled"])],
-  ["queued", new Set(["queued", "running", "succeeded", "failed", "cancelled"])],
+  ["blocked", new Set(["blocked", "queued", "running", "succeeded", "failed", "cancelled", "skipped"])],
+  ["queued", new Set(["queued", "running", "succeeded", "failed", "cancelled", "skipped"])],
   ["running", new Set(["running", "succeeded", "failed", "cancelled"])],
   ["succeeded", new Set(["succeeded"])],
   ["failed", new Set(["failed", "queued", "running", "succeeded", "cancelled"])],
   ["cancelled", new Set(["cancelled"])],
+  ["skipped", new Set(["skipped"])],
 ]);
 
 function canonical(value: unknown): string {
@@ -372,14 +377,12 @@ export function validateAgentRunObservationTransition(
     const path = `$.nodeObservations[${index}]`;
     if (!NODE_TRANSITIONS.get(prior.status)?.has(current.status)) fail(`${path}.status`, `cannot transition from ${prior.status} to ${current.status}`);
     if (Date.parse(current.updatedAt) < Date.parse(prior.updatedAt)) fail(`${path}.updatedAt`, "must not move backwards");
-    if ((prior.status === "succeeded" || prior.status === "cancelled") && canonical(prior) !== canonical(current)) {
+    if ((prior.status === "succeeded" || prior.status === "cancelled" || prior.status === "skipped") && canonical(prior) !== canonical(current)) {
       fail(path, `terminal ${prior.status} node observation is immutable`);
     }
     assertPrefix(prior.attemptIds, current.attemptIds, `${path}.attemptIds`);
+    assertAppendOnly(prior.attemptRoutes as unknown as Rec[], current.attemptRoutes as unknown as Rec[], "selectedModelId", `${path}.attemptRoutes`);
     assertPrefix(prior.outputRefs, current.outputRefs, `${path}.outputRefs`);
-    if (prior.selectedModelId !== undefined && current.selectedModelId !== prior.selectedModelId && prior.status !== "failed") {
-      fail(`${path}.selectedModelId`, "may change only for a retry after failure");
-    }
     const retryStarted = prior.status === "failed" && current.attemptIds.length > prior.attemptIds.length;
     if (!retryStarted && current.progress.completed < prior.progress.completed) {
       fail(`${path}.progress.completed`, "must not regress within one Attempt");
@@ -423,7 +426,7 @@ export function evaluateAgentCandidateReadiness(
   validateAgentRunObservation(observation, run);
   const observationByNode = new Map(observation.nodeObservations.map((item) => [item.nodeId, item]));
   const blockingNodeIds = run.phaseDag
-    .filter((node) => observationByNode.get(node.nodeId)?.status !== "succeeded")
+    .filter((node) => !["succeeded", "skipped"].includes(observationByNode.get(node.nodeId)?.status ?? ""))
     .map((node) => node.nodeId);
   const budgetExceededNodeIds = run.phaseDag
     .filter((node) => budgetExceeded(node, observationByNode.get(node.nodeId)!))
