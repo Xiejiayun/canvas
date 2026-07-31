@@ -98,6 +98,19 @@ const routeCases = [
     url: "/api/projects/project-1/workspace",
   },
   {
+    name: "project context read",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/context",
+  },
+  {
+    name: "project context save",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/context",
+    body: { expectedRevisionNumber: 1, expectedBoardRevision: 3, idempotencyKey: "context-1" },
+  },
+  {
     name: "create generation",
     handler: "workspace",
     method: "POST",

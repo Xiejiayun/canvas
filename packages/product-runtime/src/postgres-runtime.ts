@@ -33,6 +33,8 @@ import {
   PostgresCandidateApplyFacade,
   PostgresCandidatePreviewFacade,
   PostgresPersistenceAdapter,
+  PostgresProjectContextSaveFacade,
+  PostgresProjectContextStore,
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
   PostgresWorkflowGraphStore,
@@ -71,6 +73,7 @@ import type {
 } from "./runtime.js";
 import { ProductAgentNodeExecutor } from "./agent-node-executor.js";
 import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.js";
+import { createProjectContextHandler } from "./project-context-handler.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -127,6 +130,35 @@ export async function ensureDevBoardBaseline(
   identity: ProductRuntimeIdentitySource = DEFAULT_IDENTITY_SOURCE,
 ): Promise<void> {
   if (!config.devAuthEnabled || config.nodeEnv === "production") return;
+  const contextStore = new PostgresProjectContextStore(sql);
+  let projectContext = await contextStore.getCurrent(config.projectId);
+  if (projectContext === undefined) {
+    const createdAt = identity.now();
+    projectContext = await contextStore.saveRevision({
+      revision: {
+        id: "context-demo",
+        projectId: config.projectId,
+        revisionNumber: 1,
+        projectGoals: ["Create a clear, editable spatial workspace"],
+        targetAudiences: ["Product teams"],
+        brandVoice: ["Clear", "Direct"],
+        semanticRationale: [],
+        accessibilityPolicy: {
+          minimumContrastRatio: 4.5,
+          requireKeyboardNavigation: true,
+          respectReducedMotion: true,
+          minimumTargetSizePx: 44,
+          requireAltText: true,
+        },
+        forbiddenPatterns: ["Dark patterns"],
+        createdBy: config.callerActorId,
+        createdAt,
+      },
+      expectedRevisionNumber: 0,
+      actorId: config.callerActorId,
+      idempotencyKey: `dev-project-context:${config.projectId}`,
+    });
+  }
   const snapshotId = `snapshot:${config.boardId}:0`;
   const adapter = new PostgresPersistenceAdapter(sql);
   if (await adapter.getBoardSnapshot(snapshotId) !== undefined) return;
@@ -136,7 +168,7 @@ export async function ensureDevBoardBaseline(
     projectId: config.projectId,
     schemaVersion: 1,
     boardRevision: 0,
-    contextRevisionId: "context-demo",
+    contextRevisionId: projectContext.id,
     elements: {},
     orderByParent: { root: [] },
     createdAt,
@@ -794,6 +826,8 @@ export function createPostgresRuntimeComposition(
       const workflowGraphStore = new PostgresWorkflowGraphStore(resource.sql);
       const workflowRunStore = new PostgresWorkflowRunStore(resource.sql);
       const agentOrchestrationStore = new PostgresAgentOrchestrationStore(resource.sql);
+      const projectContextStore = new PostgresProjectContextStore(resource.sql);
+      const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
       const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
@@ -834,7 +868,7 @@ export function createPostgresRuntimeComposition(
         heartbeatMs: config.workerHeartbeatMs,
         idleBackoffMs: config.workerIdleBackoffMs,
       });
-      const workspaceHandler = createWorkspaceReadHandler({
+      const workspaceLifecycleHandler = createWorkspaceReadHandler({
         getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
         getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
         getRevision: (revisionId) => artifactStore.getRevision(revisionId),
@@ -849,6 +883,27 @@ export function createPostgresRuntimeComposition(
         tenantId: config.tenantId,
         actorId: config.callerActorId,
       }, undefined, generationProvider);
+      const projectContextHandler = createProjectContextHandler(
+        projectContextStore,
+        projectContextSaveFacade,
+        {
+          tenantId: config.tenantId,
+          projectId: config.projectId,
+          boardId: config.boardId,
+          actorId: config.callerActorId,
+          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
+          now,
+          newId: randomUUID,
+        },
+      );
+      const workspaceHandler = (raw: unknown) => {
+        const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
+          ? (raw as Record<string, unknown>)["path"]
+          : undefined;
+        return typeof path === "string" && /^\/api\/projects\/[^/]+\/context(?:\?|$)/u.test(path)
+          ? projectContextHandler(raw)
+          : workspaceLifecycleHandler(raw);
+      };
       const researchProvider = config.providerMode === "aerial"
         ? new AerialWorkflowResearchProvider(aerialOptions)
         : deterministicWorkflowResearchProvider;

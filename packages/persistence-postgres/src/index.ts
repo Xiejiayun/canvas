@@ -59,6 +59,20 @@ export type {
   PrototypeDraftRevisionWrite,
   PrototypeDraftSaveInput,
 } from "./prototype-draft-save-facade.js";
+export {
+  PostgresProjectContextStore,
+  ProjectContextStoreError,
+} from "./project-context-store.js";
+export type {
+  ProjectContextStoreErrorCode,
+  SaveProjectContextInput,
+} from "./project-context-store.js";
+export { PostgresProjectContextSaveFacade } from "./project-context-save-facade.js";
+export type {
+  ProjectContextBoardWrite,
+  ProjectContextSaveInput,
+  ProjectContextSaveResult,
+} from "./project-context-save-facade.js";
 export type { SqlClient, SqlExecutor, SqlResult, SqlRow } from "./sql-client.js";
 export {
   PostgresWorkflowGraphStore,

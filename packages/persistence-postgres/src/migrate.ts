@@ -956,6 +956,67 @@ const MIGRATIONS: readonly Migration[] = [
          ON agent_orchestration_run (project_id, board_id, task_id, created_at, run_id)`,
     ],
   },
+  {
+    version: 13,
+    name: "project_context_revisions",
+    statements: [
+      `CREATE TABLE project_context_head (
+         project_id TEXT PRIMARY KEY,
+         current_revision_id TEXT NOT NULL,
+         current_revision_number BIGINT NOT NULL CHECK (current_revision_number >= 1),
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT project_context_head_identity_check
+           CHECK (project_id <> '' AND current_revision_id <> '' AND created_by <> ''),
+         CONSTRAINT project_context_head_time_check CHECK (created_at <= updated_at),
+         CONSTRAINT project_context_head_revision_key
+           UNIQUE (project_id, current_revision_id, current_revision_number)
+       )`,
+      `CREATE TABLE project_context_revision (
+         project_id TEXT NOT NULL,
+         revision_id TEXT NOT NULL,
+         revision_number BIGINT NOT NULL CHECK (revision_number >= 1),
+         parent_revision_id TEXT,
+         document JSONB NOT NULL,
+         content_hash TEXT NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, revision_id),
+         UNIQUE (project_id, revision_number),
+         UNIQUE (project_id, revision_id, revision_number),
+         CONSTRAINT project_context_revision_parent_fkey
+           FOREIGN KEY (project_id, parent_revision_id)
+           REFERENCES project_context_revision (project_id, revision_id),
+         CONSTRAINT project_context_revision_document_check CHECK (
+           jsonb_typeof(document) = 'object'
+           AND document->>'id' IS NOT DISTINCT FROM revision_id
+           AND document->>'projectId' IS NOT DISTINCT FROM project_id
+           AND (document->>'revisionNumber')::bigint = revision_number
+           AND document->>'parentRevisionId' IS NOT DISTINCT FROM parent_revision_id
+           AND document->>'createdBy' IS NOT DISTINCT FROM created_by
+           AND (document->>'createdAt')::timestamptz = created_at
+         )
+       )`,
+      `ALTER TABLE project_context_head
+         ADD CONSTRAINT project_context_head_current_revision_fkey
+         FOREIGN KEY (project_id, current_revision_id, current_revision_number)
+         REFERENCES project_context_revision (project_id, revision_id, revision_number)
+         DEFERRABLE INITIALLY DEFERRED`,
+      `CREATE TABLE project_context_save_idempotency (
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         revision_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, actor_id, idempotency_key),
+         CONSTRAINT project_context_save_revision_fkey
+           FOREIGN KEY (project_id, revision_id)
+           REFERENCES project_context_revision (project_id, revision_id)
+       )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

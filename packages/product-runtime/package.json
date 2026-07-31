@@ -28,6 +28,7 @@
     "@societas/outbox-relay-pump": "workspace:*",
     "@societas/persistence-ports": "workspace:*",
     "@societas/persistence-postgres": "workspace:*",
+    "@societas/project-context": "workspace:*",
     "@societas/prototype-artifacts": "workspace:*",
     "@societas/workflow-graph": "workspace:*",
     "pg": "^8.13.1"

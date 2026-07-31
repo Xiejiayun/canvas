@@ -377,5 +377,21 @@ depends on durable revision, graph, and Agent truth established earlier.
   19 observation revisions, showed one blocker resolved by repair, fetched the
   repair artifact with HTTP 200, displayed its dependency/model/resolution
   lineage, and reported zero browser errors or warnings.
-- Phase 3 is complete. Phase 4 context, branch/rerun, variants, and large-canvas
-  navigation is next.
+- Phase 3 is complete.
+- Phase 4 batch 1 is complete: PostgreSQL v13 stores immutable Project Context
+  revisions behind a deferred-FK CAS head with hash verification, semantic
+  idempotency that excludes server-generated identity/time, Project isolation,
+  concurrent single-winner successors, and rollback on late failure. The
+  Product runtime exposes Project-authorized Context GET/save routes and binds
+  each saved revision to the Board with an explicit Board revision precondition
+  in one transaction; exact replay is write-free, while stale Context or Board
+  state leaves no orphan revision, idempotency record, Board transaction, or
+  head advance. The development baseline now creates a real `context-demo`
+  revision instead of a dangling identifier. Project Runtime tests pass 49/49,
+  Persistence unit tests 88/88, Product tests 155/155, the complete 130-case
+  real PostgreSQL contract suite and runtime PostgreSQL E2E pass, and
+  repository-wide verification succeeds. The E2E reads the initial Context,
+  saves and replays one successor, proves Context/Board atomicity and stale
+  rollback, and recovers byte-equivalent Context and Board pins after restart.
+- Phase 4 batch 2 is next: Project Memory editing UI, bounded context preview and
+  token estimate, and durable `@` references that resolve exact revision pins.

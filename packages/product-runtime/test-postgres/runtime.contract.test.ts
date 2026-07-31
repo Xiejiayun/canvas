@@ -199,6 +199,35 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     });
     assert.equal(workspace.statusCode, 200);
     assert.deepEqual((workspace.body as { prototypes: unknown[] }).prototypes, []);
+    const contextPath = "/api/projects/project-demo/context";
+    const initialContextResponse = await workspaceHandler({ method: "GET", path: contextPath });
+    assert.equal(initialContextResponse.statusCode, 200);
+    const initialContext = objectBody(initialContextResponse)["context"] as {
+      id: string;
+      projectId: string;
+      revisionNumber: number;
+      parentRevisionId?: string;
+      createdAt: string;
+    };
+    assert.deepEqual(initialContext, {
+      id: "context-demo",
+      projectId: "project-demo",
+      revisionNumber: 1,
+      projectGoals: ["Create a clear, editable spatial workspace"],
+      targetAudiences: ["Product teams"],
+      brandVoice: ["Clear", "Direct"],
+      semanticRationale: [],
+      accessibilityPolicy: {
+        minimumContrastRatio: 4.5,
+        requireKeyboardNavigation: true,
+        respectReducedMotion: true,
+        minimumTargetSizePx: 44,
+        requireAltText: true,
+      },
+      forbiddenPatterns: ["Dark patterns"],
+      createdBy: "human-demo",
+      createdAt: initialContext.createdAt,
+    });
 
     const workflowCreateRequest = {
       method: "POST",
@@ -1185,6 +1214,148 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const pngExport = await workspaceHandler({ method: "GET", path: `${exportBase}/export.png` });
     assert.equal(pngExport.statusCode, 200);
     assert.match(objectBody(pngExport)["dataUrl"] as string, /^data:image\/png;base64,iVBOR/);
+
+    const workspaceBeforeContextSave = await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/workspace",
+    });
+    assert.equal(workspaceBeforeContextSave.statusCode, 200);
+    const boardBeforeContextSave = objectBody(workspaceBeforeContextSave)["board"] as {
+      boardRevision: number;
+      contextRevisionId: string;
+    };
+    assert.equal(boardBeforeContextSave.contextRevisionId, initialContext.id);
+    const contextCountsBefore = await verificationPool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM project_context_revision WHERE project_id = 'project-demo') AS revisions,
+         (SELECT COUNT(*)::int FROM project_context_save_idempotency WHERE project_id = 'project-demo') AS saves,
+         (SELECT COUNT(*)::int FROM board_transaction WHERE board_id = 'board-demo') AS transactions`,
+    );
+    const contextSaveRequest = {
+      method: "POST",
+      path: contextPath,
+      body: {
+        expectedRevisionNumber: initialContext.revisionNumber,
+        expectedBoardRevision: boardBeforeContextSave.boardRevision,
+        idempotencyKey: "runtime-project-context-save",
+        projectGoals: ["Build a trustworthy AI-native spatial workspace"],
+        targetAudiences: ["Product teams", "Research teams"],
+        brandVoice: ["Clear", "Direct", "Evidence-led"],
+        semanticRationale: [{
+          id: "context-rationale-workflow",
+          topic: "Workflow",
+          rationale: "Keep dependencies and review state visible",
+          sourceRefs: ["runtime-contract"],
+        }],
+        accessibilityPolicy: {
+          minimumContrastRatio: 4.5,
+          requireKeyboardNavigation: true,
+          respectReducedMotion: true,
+          minimumTargetSizePx: 44,
+          requireAltText: true,
+        },
+        forbiddenPatterns: ["Dark patterns", "Unreviewed Agent writes"],
+      },
+    };
+    const contextSaved = await workspaceHandler(contextSaveRequest);
+    assert.equal(contextSaved.statusCode, 200);
+    const savedContext = objectBody(contextSaved)["context"] as {
+      id: string;
+      projectId: string;
+      revisionNumber: number;
+      parentRevisionId?: string;
+    };
+    const contextBoardTransaction = objectBody(contextSaved)["boardTransaction"] as {
+      transactionId: string;
+      beforeBoardRevision: number;
+      afterBoardRevision: number;
+      operations: Array<{ type: string; contextRevisionId: string }>;
+    };
+    assert.equal(savedContext.projectId, "project-demo");
+    assert.equal(savedContext.revisionNumber, 2);
+    assert.equal(savedContext.parentRevisionId, initialContext.id);
+    assert.equal(contextBoardTransaction.beforeBoardRevision, boardBeforeContextSave.boardRevision);
+    assert.equal(contextBoardTransaction.afterBoardRevision, boardBeforeContextSave.boardRevision + 1);
+    assert.deepEqual(contextBoardTransaction.operations, [{
+      operationId: `set-board-context:${savedContext.id}`,
+      schemaVersion: 1,
+      type: "setBoardContext",
+      contextRevisionId: savedContext.id,
+    }]);
+    assert.deepEqual(await workspaceHandler(contextSaveRequest), contextSaved);
+    const contextCountsAfter = await verificationPool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM project_context_revision WHERE project_id = 'project-demo') AS revisions,
+         (SELECT COUNT(*)::int FROM project_context_save_idempotency WHERE project_id = 'project-demo') AS saves,
+         (SELECT COUNT(*)::int FROM board_transaction WHERE board_id = 'board-demo') AS transactions,
+         (SELECT current_revision_id FROM project_context_head WHERE project_id = 'project-demo') AS context_head,
+         (SELECT current_sequence::int FROM board_head WHERE board_id = 'board-demo') AS board_sequence,
+         (SELECT document->>'contextRevisionId' FROM board_snapshot
+          WHERE board_id = 'board-demo' ORDER BY board_sequence DESC LIMIT 1) AS board_context`,
+    );
+    assert.deepEqual(contextCountsAfter.rows[0], {
+      revisions: Number(contextCountsBefore.rows[0]?.revisions) + 1,
+      saves: Number(contextCountsBefore.rows[0]?.saves) + 1,
+      transactions: Number(contextCountsBefore.rows[0]?.transactions) + 1,
+      context_head: savedContext.id,
+      board_sequence: contextBoardTransaction.afterBoardRevision,
+      board_context: savedContext.id,
+    });
+
+    const staleBoardSave = structuredClone(contextSaveRequest);
+    staleBoardSave.body.expectedRevisionNumber = savedContext.revisionNumber;
+    staleBoardSave.body.idempotencyKey = "runtime-project-context-stale-board";
+    staleBoardSave.body.projectGoals = ["This successor must roll back"];
+    const staleBoardResponse = await workspaceHandler(staleBoardSave);
+    assert.equal(staleBoardResponse.statusCode, 409);
+    assert.equal(
+      (objectBody(staleBoardResponse)["rejection"] as { code: string }).code,
+      "project_context_board_conflict",
+    );
+    const staleContextSave = structuredClone(contextSaveRequest);
+    staleContextSave.body.expectedRevisionNumber = 0;
+    staleContextSave.body.expectedBoardRevision = contextBoardTransaction.afterBoardRevision;
+    staleContextSave.body.idempotencyKey = "runtime-project-context-stale-context";
+    const staleContextResponse = await workspaceHandler(staleContextSave);
+    assert.equal(staleContextResponse.statusCode, 409);
+    assert.equal(
+      (objectBody(staleContextResponse)["rejection"] as { code: string }).code,
+      "project_context_changed",
+    );
+    const contextCountsAfterConflicts = await verificationPool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM project_context_revision WHERE project_id = 'project-demo') AS revisions,
+         (SELECT COUNT(*)::int FROM project_context_save_idempotency WHERE project_id = 'project-demo') AS saves,
+         (SELECT COUNT(*)::int FROM board_transaction WHERE board_id = 'board-demo') AS transactions,
+         (SELECT current_revision_id FROM project_context_head WHERE project_id = 'project-demo') AS context_head,
+         (SELECT current_sequence::int FROM board_head WHERE board_id = 'board-demo') AS board_sequence`,
+    );
+    assert.deepEqual(contextCountsAfterConflicts.rows[0], {
+      revisions: contextCountsAfter.rows[0]?.revisions,
+      saves: contextCountsAfter.rows[0]?.saves,
+      transactions: contextCountsAfter.rows[0]?.transactions,
+      context_head: savedContext.id,
+      board_sequence: contextBoardTransaction.afterBoardRevision,
+    });
+
+    shutdownStarted = Date.now();
+    await runtime.stop();
+    assert.ok(Date.now() - shutdownStarted < 5_000);
+    runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory));
+    await runtime.start();
+    assert.ok(workspaceHandler);
+    assert.deepEqual(
+      objectBody(await workspaceHandler({ method: "GET", path: contextPath }))["context"],
+      objectBody(contextSaved)["context"],
+    );
+    const workspaceAfterContextRestart = await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/workspace",
+    });
+    assert.equal(
+      (objectBody(workspaceAfterContextRestart)["board"] as { contextRevisionId: string }).contextRevisionId,
+      savedContext.id,
+    );
 
     shutdownStarted = Date.now();
     await runtime.stop();

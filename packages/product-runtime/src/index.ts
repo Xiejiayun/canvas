@@ -3,6 +3,7 @@ export * from "./agent-node-executor.js";
 export * from "./agent-orchestration-handler.js";
 export * from "./diagram-export.js";
 export * from "./postgres-runtime.js";
+export * from "./project-context-handler.js";
 export * from "./prototype-generation-provider.js";
 export * from "./prototype-semantic-edit-provider.js";
 export * from "./runtime.js";

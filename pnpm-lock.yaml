@@ -529,6 +529,9 @@ importers:
       '@societas/persistence-ports':
         specifier: workspace:*
         version: link:../persistence-ports
+      '@societas/project-context':
+        specifier: workspace:*
+        version: link:../project-context
       '@societas/prototype-artifacts':
         specifier: workspace:*
         version: link:../prototype-artifacts
@@ -614,6 +617,9 @@ importers:
       '@societas/persistence-postgres':
         specifier: workspace:*
         version: link:../persistence-postgres
+      '@societas/project-context':
+        specifier: workspace:*
+        version: link:../project-context
       '@societas/prototype-artifacts':
         specifier: workspace:*
         version: link:../prototype-artifacts

@@ -93,6 +93,8 @@ function registerGetRoute(app: FastifyInstance, path: string, handler: ApiHandle
 
 function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): void {
   registerGetRoute(app, "/api/projects/:projectId/workspace", handlers.workspace);
+  registerGetRoute(app, "/api/projects/:projectId/context", handlers.workspace);
+  registerPostRoute(app, "/api/projects/:projectId/context", handlers.workspace);
   registerGetRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph);
   registerPostRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph);
   registerGetRoute(

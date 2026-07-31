@@ -268,3 +268,35 @@ test("v12 persists immutable Agent plans behind versioned observable snapshots",
   assert.match(headFk, /DEFERRABLE INITIALLY DEFERRED/);
   assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, run_id, idempotency_key\)/);
 });
+
+test("v13 persists immutable Project context behind a deferred CAS head", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+  const head = queries.find((query) => query.startsWith("CREATE TABLE project_context_head ("));
+  const revision = queries.find((query) => query.startsWith("CREATE TABLE project_context_revision ("));
+  const headFk = queries.find((query) => query.startsWith("ALTER TABLE project_context_head ADD CONSTRAINT project_context_head_current_revision_fkey"));
+  const idempotency = queries.find((query) => query.startsWith("CREATE TABLE project_context_save_idempotency ("));
+  assert.ok(head, JSON.stringify(queries));
+  assert.ok(revision, JSON.stringify(queries));
+  assert.ok(headFk, JSON.stringify(queries));
+  assert.ok(idempotency, JSON.stringify(queries));
+  assert.match(head, /UNIQUE \(project_id, current_revision_id, current_revision_number\)/);
+  assert.match(revision, /UNIQUE \(project_id, revision_number\)/);
+  assert.match(revision, /project_context_revision_parent_fkey/);
+  assert.match(revision, /project_context_revision_document_check/);
+  assert.match(headFk, /DEFERRABLE INITIALLY DEFERRED/);
+  assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, idempotency_key\)/);
+});
