@@ -29,6 +29,8 @@ export interface WorkflowPortInput {
 
 export interface WorkflowBlockExecutionInput {
   runId: string;
+  maxParallelism: number;
+  fanoutItemId?: string;
   modelRoute?: import("./run-contracts.js").WorkflowModelRoute;
   graph: WorkflowGraphDocument;
   block: WorkflowBlock;
@@ -325,6 +327,7 @@ export class WorkflowRunEngine {
             const block = graph.blocks.find((candidate) => candidate.blockId === blockId)!;
             const execution: Promise<SettledBlock> = this.#deps.executor.executeBlock({
               runId,
+              maxParallelism: snapshot.run.policy.maxParallelism,
               ...(snapshot.run.branch?.modelRoute === undefined ? {} : {
                 modelRoute: structuredClone(snapshot.run.branch.modelRoute),
               }),

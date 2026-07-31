@@ -544,3 +544,19 @@ depends on durable revision, graph, and Agent truth established earlier.
   151-case real PostgreSQL suite and runtime PostgreSQL E2E pass. The durable
   synthesis API is complete; its dedicated visual Workflow/UI block remains in
   the later Phase 5 research-block surface batch.
+- Phase 5 batch 7 is complete: List is now a typed durable Workflow block with
+  manual items or deterministic/Aerial generation, a strict 1-50 item bound,
+  stable item IDs, provider provenance, and grouped outputs persisted through
+  the existing Workflow event log. Downstream Prompt, Research, Prototype, and
+  Diagram blocks execute once per item; chained fan-out preserves ordering and
+  identity, every artifact generation receives an item-scoped idempotency key,
+  incompatible or malformed batches fail closed, and all concurrent fan-out
+  work shares the Run-level `maxParallelism` limit. The Workflow inspector can
+  materialize one successful List output into editable Input-to-Prompt or
+  Input-to-Research flows, saves the expanded graph before acknowledging the
+  action, clears the stale Run view, and automatically fits the new nodes into
+  the viewport. Workflow Graph tests pass 20/20, Product Runtime tests 86/86,
+  Product tests 188/188, the complete 151-case real PostgreSQL suite and runtime
+  PostgreSQL E2E pass, browser interaction and visual layout were verified on a
+  live PostgreSQL-backed server, and repository-wide verification succeeds.
+  Table is the next structured-data Workflow batch.

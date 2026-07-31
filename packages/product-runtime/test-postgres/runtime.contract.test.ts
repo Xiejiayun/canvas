@@ -284,7 +284,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
           kind: "input",
           label: "Brief",
           position: { x: 80, y: 80 },
-          config: { text: "Build an operations dashboard" },
+          config: { text: "Operations dashboard\nAlert triage" },
         }],
         edges: [],
         idempotencyKey: "runtime-workflow-create",
@@ -308,11 +308,42 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       path: `${workflowPath}/save`,
       body: {
         expectedVersion: 1,
-        blocks: [{
-          ...workflowCreateRequest.body.blocks[0],
-          label: "Updated brief",
-        }],
-        edges: [],
+        blocks: [
+          {
+            ...workflowCreateRequest.body.blocks[0],
+            label: "Updated brief",
+          },
+          {
+            blockId: "priorities",
+            kind: "list",
+            label: "Priorities",
+            position: { x: 380, y: 80 },
+            config: { prompt: "Turn the context into priorities", items: [], maxItems: 2 },
+          },
+          {
+            blockId: "prompt",
+            kind: "prompt",
+            label: "Implementation briefs",
+            position: { x: 680, y: 80 },
+            config: { template: "Create implementation brief" },
+          },
+        ],
+        edges: [
+          {
+            edgeId: "brief-to-priorities",
+            sourceBlockId: "brief",
+            sourcePortId: "value",
+            targetBlockId: "priorities",
+            targetPortId: "context",
+          },
+          {
+            edgeId: "priorities-to-prompt",
+            sourceBlockId: "priorities",
+            sourcePortId: "items",
+            targetBlockId: "prompt",
+            targetPortId: "context",
+          },
+        ],
         idempotencyKey: "runtime-workflow-save",
       },
     });
@@ -343,15 +374,41 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const workflowRunPath = `/api/projects/project-demo/workflow-runs/${encodeURIComponent(workflowRunId)}`;
     const completedWorkflowRun = await waitForSucceededWorkflowRun(workflowRunHandler, workflowRunId);
     assert.equal(completedWorkflowRun.run.graphVersion, 2);
-    assert.equal(completedWorkflowRun.highWaterSequence, 4);
+    assert.equal(completedWorkflowRun.highWaterSequence, 8);
     assert.deepEqual(
       completedWorkflowRun.blocks.map((block) => [block.blockId, block.status]),
-      [["brief", "succeeded"]],
+      [["brief", "succeeded"], ["priorities", "succeeded"], ["prompt", "succeeded"]],
     );
     assert.deepEqual(completedWorkflowRun.blocks[0]?.attempts.map((attempt) => attempt.status), ["succeeded"]);
     assert.deepEqual(completedWorkflowRun.blocks[0]?.attempts[0]?.outputs, [{
       portId: "value",
-      context: { kind: "text", value: "Build an operations dashboard" },
+      context: { kind: "text", value: "Operations dashboard\nAlert triage" },
+    }]);
+    const expectedListBatch = {
+      batchId: `${workflowRunId}:priorities:1`,
+      providerId: "deterministic-list-v1",
+      mode: "deterministic",
+      items: [
+        { itemId: "item-1", context: { kind: "text", value: "Operations dashboard" } },
+        { itemId: "item-2", context: { kind: "text", value: "Alert triage" } },
+      ],
+    };
+    assert.deepEqual(completedWorkflowRun.blocks[1]?.attempts[0]?.outputs, [{
+      portId: "items",
+      context: { kind: "item-list", value: expectedListBatch },
+    }]);
+    assert.deepEqual(completedWorkflowRun.blocks[2]?.attempts[0]?.outputs, [{
+      portId: "prompt",
+      context: {
+        kind: "text",
+        value: {
+          ...expectedListBatch,
+          items: [
+            { itemId: "item-1", context: { kind: "text", value: "Create implementation brief\n\nOperations dashboard" } },
+            { itemId: "item-2", context: { kind: "text", value: "Create implementation brief\n\nAlert triage" } },
+          ],
+        },
+      },
     }]);
     const completedWorkflowEvents = await workflowRunHandler({
       method: "GET",
@@ -363,14 +420,20 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       type: string;
       blockId?: string;
     }>;
-    assert.deepEqual(workflowEvents.map((event) => event.sequence), [1, 2, 3, 4]);
+    assert.deepEqual(workflowEvents.map((event) => event.sequence), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.deepEqual(workflowEvents.map((event) => event.type), [
       "run_started",
       "block_started",
       "block_succeeded",
+      "block_started",
+      "block_succeeded",
+      "block_started",
+      "block_succeeded",
       "run_succeeded",
     ]);
-    assert.deepEqual(workflowEvents.slice(1, 3).map((event) => event.blockId), ["brief", "brief"]);
+    assert.deepEqual(workflowEvents.slice(1, 7).map((event) => event.blockId), [
+      "brief", "brief", "priorities", "priorities", "prompt", "prompt",
+    ]);
 
     const workflowModels = await workflowRunHandler({
       method: "GET",

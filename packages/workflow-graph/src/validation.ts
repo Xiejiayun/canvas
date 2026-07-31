@@ -130,6 +130,19 @@ function validateConfig(kind: WorkflowBlockKind, value: unknown, path: string): 
   } else if (kind === "source") {
     closed(config, ["sourceRefs"], path);
     stringArray(config, "sourceRefs", path);
+  } else if (kind === "list") {
+    closed(config, ["prompt", "items", "maxItems"], path);
+    const prompt = string(config, "prompt", path, true);
+    if (prompt.length > 4_000) fail("invalid_value", `${path}.prompt`, "must be at most 4000 characters");
+    const items = array(config["items"], `${path}.items`).map((item, index) => {
+      if (typeof item !== "string" || item.trim().length === 0 || item.length > 512) {
+        fail("invalid_value", `${path}.items[${index}]`, "must be a non-empty string of at most 512 characters");
+      }
+      return item;
+    });
+    const maxItems = safeInteger(config, "maxItems", path, 1);
+    if (maxItems > 50) fail("invalid_value", `${path}.maxItems`, "must be at most 50");
+    if (items.length > maxItems) fail("invalid_value", `${path}.items`, "must not exceed maxItems");
   } else if (kind === "prompt") {
     closed(config, ["template"], path);
     string(config, "template", path, true);

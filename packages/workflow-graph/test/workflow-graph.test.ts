@@ -16,6 +16,7 @@ function block(blockId: string, kind: WorkflowBlock["kind"], x: number): Workflo
   const base = { blockId, kind, label: blockId, position: { x, y: 80 } };
   if (kind === "input") return { ...base, kind, config: { text: "Build an operations dashboard" } };
   if (kind === "source") return { ...base, kind, config: { sourceRefs: ["source-1"] } };
+  if (kind === "list") return { ...base, kind, config: { prompt: "List priorities", items: [], maxItems: 10 } };
   if (kind === "prompt") return { ...base, kind, config: { template: "Use the supplied context" } };
   if (kind === "research") return { ...base, kind, config: { instructions: "Find supporting evidence" } };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Create a UI" } };
@@ -70,12 +71,29 @@ test("validates the initial block vocabulary and returns a deterministic topolog
     ["input", "research", "prototype", "review", "export"],
   );
   const allKinds: WorkflowBlock["kind"][] = [
-    "input", "source", "prompt", "research", "prototype", "diagram", "review", "export",
+    "input", "source", "list", "prompt", "research", "prototype", "diagram", "review", "export",
   ];
   assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({
     blocks: allKinds.map((kind, index) => block(kind, kind, index * 160)),
     edges: [],
   })));
+});
+
+test("List connects typed item fan-out to downstream blocks and closes its bounds", () => {
+  const listGraph = graph({
+    blocks: [block("list", "list", 0), block("prompt", "prompt", 240)],
+    edges: [edge("list-prompt", "list", "items", "prompt", "context")],
+  });
+  assert.doesNotThrow(() => validateWorkflowGraphDocument(listGraph));
+  const list = listGraph.blocks[0];
+  assert.ok(list?.kind === "list");
+  assert.throws(
+    () => validateWorkflowGraphDocument({
+      ...listGraph,
+      blocks: [{ ...list, config: { ...list.config, maxItems: 51 } }, listGraph.blocks[1]!],
+    }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".maxItems"),
+  );
 });
 
 test("allows an empty editable graph but keeps block configs closed", () => {

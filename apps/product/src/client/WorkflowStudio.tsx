@@ -18,6 +18,7 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import {
   WORKFLOW_BLOCK_KINDS,
@@ -41,6 +42,7 @@ import {
   GitBranch,
   GitCompareArrows,
   LoaderCircle,
+  ListChecks,
   MessageSquareText,
   Network,
   PanelTop,
@@ -58,11 +60,14 @@ import { nextClientId } from "./client-id";
 import {
   connectWorkflowGraph,
   createWorkflowBlock,
+  expandWorkflowListItems,
+  readWorkflowListItems,
   removeWorkflowBlocks,
   workflowBlockLabel,
   workflowConfigSummary,
   workflowRunIssue,
   workflowStarterBlocks,
+  type WorkflowListExpansionTarget,
 } from "./workflow-editor";
 import {
   createWorkflowApi,
@@ -70,7 +75,7 @@ import {
   type WorkflowBranchComparison,
 } from "./workflow-api";
 
-type WorkflowBusy = "create" | "save" | "run" | "cancel" | "retry" | "branch" | "compare" | "decision";
+type WorkflowBusy = "create" | "save" | "run" | "expand" | "cancel" | "retry" | "branch" | "compare" | "decision";
 type WorkflowNodeData = {
   block: WorkflowBlock;
   status: WorkflowBlockRunStatus;
@@ -80,6 +85,7 @@ type WorkflowFlowNode = Node<WorkflowNodeData, "workflowBlock">;
 const BLOCK_ICONS: Readonly<Record<WorkflowBlockKind, typeof Braces>> = {
   input: Braces,
   source: Database,
+  list: ListChecks,
   prompt: MessageSquareText,
   research: Search,
   prototype: PanelTop,
@@ -106,6 +112,10 @@ function rememberRun(projectId: string, run: WorkflowRunSnapshot): void {
   if (typeof window !== "undefined") {
     window.localStorage.setItem(runStorageKey(projectId, run.run.graphId), run.run.runId);
   }
+}
+
+function forgetRun(projectId: string, graphId: string): void {
+  if (typeof window !== "undefined") window.localStorage.removeItem(runStorageKey(projectId, graphId));
 }
 
 async function loadRememberedRun(
@@ -197,24 +207,43 @@ export function WorkflowBlockInspector({
   run,
   onChange,
   onDelete,
+  onExpandList,
 }: {
   block: WorkflowBlock;
   disabled: boolean;
   run?: WorkflowRunSnapshot;
   onChange(block: WorkflowBlock): void;
   onDelete(): void;
+  onExpandList(target: WorkflowListExpansionTarget): void;
 }) {
   const field = configField(block);
   const blockRun = run?.blocks.find((candidate) => candidate.blockId === block.blockId);
   const attempt = blockRun?.attempts.at(-1);
   const visibleOutputs = blockRun?.reusedFrom?.outputs ?? attempt?.outputs;
+  const listItems = block.kind === "list"
+    ? readWorkflowListItems(visibleOutputs?.find((output) => output.portId === "items")?.context.value)
+    : undefined;
   return <section className="workflow-inspector-section block-editor" aria-label="Selected workflow block">
     <header><div><small>Selected block</small><strong>{workflowBlockLabel(block.kind)}</strong></div><button type="button" disabled={disabled} onClick={onDelete} aria-label="Delete selected block"><Trash2 size={14} /></button></header>
     <label>Label<input disabled={disabled} value={block.label} onChange={(event) => onChange({ ...block, label: event.target.value })} /></label>
-    {field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "png"} onChange={(event) => {
+    {block.kind === "list" ? <>
+      <label>Generation prompt<textarea disabled={disabled} rows={4} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value } })} /></label>
+      <label>Manual items<textarea disabled={disabled} rows={6} placeholder="One item per line; leave empty to generate" value={block.config.items.join("\n")} onChange={(event) => onChange({
+        ...block,
+        config: {
+          ...block.config,
+          items: event.target.value.split(/\r?\n/u).map((item) => item.trim()).filter(Boolean).slice(0, block.config.maxItems),
+        },
+      })} /></label>
+      <label>Maximum items<input disabled={disabled} type="number" min={1} max={50} value={block.config.maxItems} onChange={(event) => {
+        const maxItems = Math.max(1, Math.min(50, Number(event.target.value) || 1));
+        onChange({ ...block, config: { ...block.config, maxItems, items: block.config.items.slice(0, maxItems) } });
+      }} /></label>
+    </> : field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "png"} onChange={(event) => {
       if (block.kind === "export") onChange({ ...block, config: { format: event.target.value as "json" | "svg" | "png" } });
     }}><option value="json">JSON</option><option value="svg">SVG</option><option value="png">PNG</option></select></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
     {blockRun === undefined ? null : <div className={`workflow-block-result status-${blockRun.status}`}><strong>{blockRun.status}</strong><span>{blockRun.reusedFrom === undefined ? attempt === undefined ? "Not attempted" : `Attempt ${attempt.attemptNumber}` : `Reused from #${blockRun.reusedFrom.sourceRunId.slice(-6)}`}</span>{attempt?.error === undefined ? null : <p>{attempt.error.message}</p>}{visibleOutputs?.map((output) => <details key={output.portId}><summary>{output.portId} · {output.context.kind}</summary><pre>{JSON.stringify(output.context.value, null, 2)}</pre></details>)}</div>}
+    {listItems === undefined ? null : <div className="workflow-list-expand"><p>{listItems.length} durable item{listItems.length === 1 ? " is" : "s are"} ready to materialize as editable flows.</p><div><button type="button" disabled={disabled} onClick={() => onExpandList("prompt")}><MessageSquareText size={13} />Expand to prompts</button><button type="button" disabled={disabled} onClick={() => onExpandList("research")}><Search size={13} />Expand to research</button></div></div>}
   </section>;
 }
 
@@ -292,6 +321,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
   const api = useMemo(() => injectedApi ?? createWorkflowApi(), [injectedApi]);
   const [graphs, setGraphs] = useState<WorkflowGraphDocument[]>([]);
   const [graph, setGraph] = useState<WorkflowGraphDocument>();
+  const [flow, setFlow] = useState<ReactFlowInstance<WorkflowFlowNode, Edge>>();
   const [selectedBlockId, setSelectedBlockId] = useState<string>();
   const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -302,6 +332,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
   const [models, setModels] = useState<WorkflowModelRoute[]>([]);
   const [runFamily, setRunFamily] = useState<WorkflowRunSnapshot[]>([]);
   const [comparison, setComparison] = useState<WorkflowBranchComparison>();
+  const graphBlockCount = graph?.blocks.length ?? 0;
 
   useEffect(() => {
     let disposed = false;
@@ -329,6 +360,14 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
     });
     return () => { disposed = true; };
   }, [api, projectId]);
+
+  useEffect(() => {
+    if (flow === undefined || graphBlockCount === 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      void flow.fitView({ padding: 0.28, maxZoom: 1.15 });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [flow, graphBlockCount]);
 
   const monitoredRunId = run?.run.runId;
   const runIsActive = activeRun(run);
@@ -425,6 +464,36 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
     setError(undefined);
     try {
       await save();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const expandList = async (target: WorkflowListExpansionTarget): Promise<void> => {
+    if (graph === undefined || selectedBlock?.kind !== "list" || run === undefined) return;
+    const blockRun = run.blocks.find((candidate) => candidate.blockId === selectedBlock.blockId);
+    const outputs = blockRun?.reusedFrom?.outputs ?? blockRun?.attempts.at(-1)?.outputs;
+    const items = readWorkflowListItems(outputs?.find((output) => output.portId === "items")?.context.value);
+    if (items === undefined) {
+      setError("The selected List has no valid durable output to expand.");
+      return;
+    }
+    setBusy("expand");
+    setError(undefined);
+    try {
+      const expanded = expandWorkflowListItems(graph, selectedBlock.blockId, items, target, nextClientId);
+      const saved = await api.saveGraph(projectId, expanded.graph, nextClientId("workflow-list-expand"));
+      setGraph(saved);
+      setGraphs((current) => current.map((candidate) => candidate.graphId === saved.graphId ? saved : candidate));
+      setSelectedBlockId(expanded.targetBlockIds[0]);
+      setDirty(false);
+      forgetRun(projectId, saved.graphId);
+      setRun(undefined);
+      setEvents([]);
+      setRunFamily([]);
+      setComparison(undefined);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -619,6 +688,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
         nodeTypes={{ workflowBlock: WorkflowBlockNode }}
         fitView
         fitViewOptions={{ padding: 0.28, maxZoom: 1.15 }}
+        onInit={setFlow}
         minZoom={0.2}
         maxZoom={1.8}
         nodesDraggable={!editingDisabled}
@@ -650,7 +720,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
         if (graph === undefined) return;
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));
         setSelectedBlockId(undefined);
-      }} />}
+      }} onExpandList={(target) => void expandList(target)} />}
       <RunPanel run={run} events={events} blockLabels={blockLabels} busy={busy} selectedBlockId={selectedBlockId} models={models} runFamily={runFamily} comparison={comparison} onCancel={() => void cancel()} onRetry={() => void retry()} onRerun={(mode) => void rerunBranch(mode)} onVariants={() => void generateModelVariants()} onSelectBranch={(member) => {
         setRun(member); setComparison(undefined); rememberRun(projectId, member);
         void Promise.all([

@@ -1,13 +1,16 @@
 import {
+  WORKFLOW_CONTEXT_KINDS,
   WorkflowBlockExecutionError,
   type WorkflowBlockExecutionInput,
   type WorkflowBlockExecutor,
   type WorkflowContextValue,
   type WorkflowJsonValue,
+  type WorkflowPortInput,
   type WorkflowPortOutput,
 } from "@societas/workflow-graph";
 
 import type { WorkflowResearchProvider } from "./workflow-research-provider.js";
+import type { WorkflowListProvider } from "./workflow-list-provider.js";
 
 interface HandlerResponse {
   statusCode: number;
@@ -21,6 +24,7 @@ export interface ProductWorkflowBlockExecutorConfig {
 export interface ProductWorkflowBlockExecutorDeps {
   workspaceHandler(raw: unknown): Promise<HandlerResponse>;
   researchProvider: WorkflowResearchProvider;
+  listProvider: WorkflowListProvider;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -66,19 +70,293 @@ function providerFailure(code: string, message: string, retryable = true): never
   throw new WorkflowBlockExecutionError(code, message, retryable);
 }
 
+interface WorkflowBatchEnvelope {
+  batchId: string;
+  providerId: string;
+  mode: string;
+  items: Array<{ itemId: string; context: WorkflowContextValue }>;
+}
+
+function batchEnvelope(context: WorkflowContextValue): WorkflowBatchEnvelope | undefined {
+  const value = record(context.value);
+  const claimsBatch = context.kind === "item-list" || (
+    value !== undefined
+    && ["batchId", "providerId", "mode", "items"].every((field) => Object.hasOwn(value, field))
+  );
+  if (!claimsBatch) return undefined;
+  if (
+    value === undefined
+    || Reflect.ownKeys(value).some(
+      (key) => key !== "batchId" && key !== "providerId" && key !== "mode" && key !== "items",
+    )
+    || typeof value["batchId"] !== "string"
+    || value["batchId"].length === 0
+    || typeof value["providerId"] !== "string"
+    || value["providerId"].length === 0
+    || typeof value["mode"] !== "string"
+    || value["mode"].length === 0
+    || !Array.isArray(value["items"])
+    || value["items"].length < 1
+    || value["items"].length > 50
+  ) providerFailure("invalid_fanout_batch", "Workflow block received an invalid List batch.", false);
+  const itemIds = new Set<string>();
+  const items = value["items"].map((raw): { itemId: string; context: WorkflowContextValue } | undefined => {
+    const item = record(raw);
+    const itemContext = record(item?.["context"]);
+    if (
+      item === undefined
+      || itemContext === undefined
+      || Reflect.ownKeys(item).some((key) => key !== "itemId" && key !== "context")
+      || Reflect.ownKeys(itemContext).some((key) => key !== "kind" && key !== "value")
+      || typeof item["itemId"] !== "string"
+      || item["itemId"].length === 0
+      || itemIds.has(item["itemId"])
+      || typeof itemContext["kind"] !== "string"
+      || !WORKFLOW_CONTEXT_KINDS.includes(itemContext["kind"] as WorkflowContextValue["kind"])
+      || itemContext["kind"] === "item-list"
+      || !Object.hasOwn(itemContext, "value")
+    ) return undefined;
+    itemIds.add(item["itemId"]);
+    return { itemId: item["itemId"], context: itemContext as unknown as WorkflowContextValue };
+  });
+  if (items.some((item) => item === undefined)) {
+    providerFailure("invalid_fanout_batch", "Workflow block received an invalid List batch.", false);
+  }
+  return {
+    batchId: value["batchId"],
+    providerId: value["providerId"],
+    mode: value["mode"],
+    items: items as WorkflowBatchEnvelope["items"],
+  };
+}
+
+function expandedBatchInputs(inputs: WorkflowPortInput[]): {
+  envelope: WorkflowBatchEnvelope;
+  itemId: string;
+  inputs: WorkflowPortInput[];
+}[] | undefined {
+  const batches = inputs.flatMap((port) => port.values
+    .map(batchEnvelope)
+    .filter((value): value is WorkflowBatchEnvelope => value !== undefined));
+  const envelope = batches[0];
+  if (envelope === undefined) return undefined;
+  const expectedItemIds = envelope.items.map((item) => item.itemId);
+  for (const batch of batches) {
+    if (
+      batch.batchId !== envelope.batchId
+      || batch.providerId !== envelope.providerId
+      || batch.mode !== envelope.mode
+      || batch.items.length !== envelope.items.length
+      || batch.items.some((item, index) => item.itemId !== expectedItemIds[index])
+    ) providerFailure("incompatible_fanout_batches", "Workflow block received incompatible List batches.", false);
+  }
+  return envelope.items.map((item, index) => ({
+    envelope,
+    itemId: item.itemId,
+    inputs: inputs.map((port) => ({
+      portId: port.portId,
+      values: port.values.map((value) => {
+        const batch = batchEnvelope(value);
+        return batch === undefined ? structuredClone(value) : structuredClone(batch.items[index]!.context);
+      }),
+    })),
+  }));
+}
+
+async function mapWithConcurrency<T, U>(
+  values: T[],
+  concurrency: number,
+  action: (value: T, index: number, stopped: () => boolean) => Promise<U>,
+): Promise<U[]> {
+  const result = new Array<U>(values.length);
+  let nextIndex = 0;
+  let failure: unknown;
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, async () => {
+    while (failure === undefined && nextIndex < values.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      try {
+        result[index] = await action(values[index]!, index, () => failure !== undefined);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  }));
+  if (failure !== undefined) throw failure;
+  return result;
+}
+
+class WorkflowRunParallelism {
+  readonly #maximum: number;
+  readonly #waiting: Array<() => void> = [];
+  #active = 0;
+
+  constructor(maximum: number) {
+    this.#maximum = maximum;
+  }
+
+  async run<T>(action: () => Promise<T>): Promise<T> {
+    if (this.#active >= this.#maximum) {
+      await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    }
+    this.#active += 1;
+    try {
+      return await action();
+    } finally {
+      this.#active -= 1;
+      this.#waiting.shift()?.();
+    }
+  }
+}
+
+interface WorkflowRunParallelismEntry {
+  maximum: number;
+  users: number;
+  parallelism: WorkflowRunParallelism;
+}
+
 export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
   readonly #config: ProductWorkflowBlockExecutorConfig;
   readonly #deps: ProductWorkflowBlockExecutorDeps;
+  readonly #runParallelism = new Map<string, WorkflowRunParallelismEntry>();
 
   constructor(config: ProductWorkflowBlockExecutorConfig, deps: ProductWorkflowBlockExecutorDeps) {
     this.#config = config;
     this.#deps = deps;
   }
 
+  async #runWithinRunLimit<T>(input: WorkflowBlockExecutionInput, action: () => Promise<T>): Promise<T> {
+    let entry = this.#runParallelism.get(input.runId);
+    if (entry === undefined) {
+      entry = {
+        maximum: input.maxParallelism,
+        users: 0,
+        parallelism: new WorkflowRunParallelism(input.maxParallelism),
+      };
+      this.#runParallelism.set(input.runId, entry);
+    } else if (entry.maximum !== input.maxParallelism) {
+      providerFailure("inconsistent_run_parallelism", "Workflow Run parallelism changed during execution.", false);
+    }
+    entry.users += 1;
+    try {
+      return await entry.parallelism.run(action);
+    } finally {
+      entry.users -= 1;
+      if (entry.users === 0 && this.#runParallelism.get(input.runId) === entry) {
+        this.#runParallelism.delete(input.runId);
+      }
+    }
+  }
+
   async executeBlock(input: WorkflowBlockExecutionInput): Promise<WorkflowPortOutput[]> {
+    const expanded = expandedBatchInputs(input.inputs);
+    if (expanded === undefined) {
+      return this.#runWithinRunLimit(input, () => this.#executeSingleBlock(input));
+    }
+    const itemOutputs = await mapWithConcurrency(
+      expanded,
+      input.maxParallelism,
+      async (item, _index, stopped) => {
+        try {
+          return await this.#runWithinRunLimit(input, () => {
+            if (stopped()) throw new Error("Workflow List fan-out stopped after an item failure.");
+            return this.#executeSingleBlock({
+              ...input,
+              fanoutItemId: item.itemId,
+              inputs: item.inputs,
+            });
+          });
+        } catch (error) {
+          if (error instanceof WorkflowBlockExecutionError) {
+            throw new WorkflowBlockExecutionError(
+              error.code,
+              `${item.itemId}: ${error.message}`,
+              error.retryable,
+            );
+          }
+          throw new Error(
+            `${item.itemId}: ${error instanceof Error ? error.message : "Workflow List item failed."}`,
+          );
+        }
+      },
+    );
+    const first = itemOutputs[0];
+    if (first === undefined) providerFailure("empty_fanout", "Workflow List fan-out produced no items.", false);
+    return first.map((output, outputIndex) => ({
+      portId: output.portId,
+      context: {
+        kind: output.context.kind,
+        value: {
+          batchId: expanded[0]!.envelope.batchId,
+          providerId: expanded[0]!.envelope.providerId,
+          mode: expanded[0]!.envelope.mode,
+          items: itemOutputs.map((outputs, itemIndex) => {
+            const candidate = outputs[outputIndex];
+            if (candidate === undefined || candidate.portId !== output.portId) {
+              providerFailure("inconsistent_fanout_output", "Workflow List fan-out outputs are inconsistent.", false);
+            }
+            return {
+              itemId: expanded[0]!.envelope.items[itemIndex]!.itemId,
+              context: candidate.context,
+            };
+          }),
+        } as unknown as WorkflowJsonValue,
+      },
+    }));
+  }
+
+  async #executeSingleBlock(input: WorkflowBlockExecutionInput): Promise<WorkflowPortOutput[]> {
     const { block } = input;
     if (block.kind === "input") return output("value", "text", block.config.text);
     if (block.kind === "source") return output("sources", "source-set", [...block.config.sourceRefs]);
+    if (block.kind === "list") {
+      const manualItems = block.config.items.slice(0, block.config.maxItems);
+      let providerId = "manual";
+      let mode = "manual";
+      let items = manualItems;
+      if (items.length === 0) {
+        const context = inputValues(input, "context")
+          .map(contextText)
+          .filter(Boolean)
+          .join("\n\n")
+          .slice(0, 12_000);
+        try {
+          const generated = await this.#deps.listProvider.generate({
+            prompt: block.config.prompt,
+            context: context.length === 0 ? [] : [context],
+            maxItems: block.config.maxItems,
+            signal: input.signal,
+            ...(input.modelRoute === undefined ? {} : { modelId: input.modelRoute.modelId }),
+          });
+          if (
+            generated.providerId !== this.#deps.listProvider.id
+            || (generated.mode !== "deterministic" && generated.mode !== "live")
+          ) throw new Error("Workflow List provider provenance is invalid");
+          providerId = generated.providerId;
+          mode = generated.mode;
+          items = generated.items;
+        } catch (error) {
+          providerFailure(
+            "list_provider_failed",
+            error instanceof Error ? error.message : "Workflow List provider failed.",
+          );
+        }
+      }
+      if (
+        items.length < 1
+        || items.length > block.config.maxItems
+        || items.some((item) => typeof item !== "string" || item.trim().length === 0 || item.length > 512)
+      ) providerFailure("invalid_list_items", "Workflow List items are invalid.", false);
+      return output("items", "item-list", {
+        batchId: `${input.runId}:${block.blockId}:${input.attemptNumber}`,
+        providerId,
+        mode,
+        items: items.map((item, index) => ({
+          itemId: `item-${index + 1}`,
+          context: { kind: "text", value: item.trim() },
+        })),
+      });
+    }
     if (block.kind === "prompt") {
       const context = inputValues(input, "context").map(contextText).filter((value) => value.length > 0);
       const prompt = [block.config.template, ...context].filter((value) => value.length > 0).join("\n\n");
@@ -114,7 +392,9 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         method: "POST",
         path: `/api/projects/${encodeURIComponent(this.#config.projectId)}/generations`,
         body: {
-          idempotencyKey: `workflow:${input.runId}:${block.blockId}`,
+          idempotencyKey: ["workflow", input.runId, block.blockId, input.fanoutItemId]
+            .filter((part) => part !== undefined)
+            .join(":"),
           intent,
           kind: block.kind === "prototype" ? "web" : "diagram",
           scope: "project",

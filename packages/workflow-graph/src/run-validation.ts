@@ -181,8 +181,8 @@ function context(value: unknown, path: string): WorkflowContextValue {
     fail("invalid_value", `${path}.kind`, "is unsupported");
   }
   const data = jsonValue(item["value"], `${path}.value`);
-  if (JSON.stringify(data).length > 65_536) {
-    fail("invalid_value", `${path}.value`, "must be at most 65536 JSON characters");
+  if (JSON.stringify(data).length > 1_000_000) {
+    fail("invalid_value", `${path}.value`, "must be at most 1000000 JSON characters");
   }
   return item as unknown as WorkflowContextValue;
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
   type WorkflowBlock,
@@ -10,6 +11,7 @@ import {
 
 import {
   AerialWorkflowResearchProvider,
+  deterministicWorkflowListProvider,
   deterministicWorkflowResearchProvider,
   ProductWorkflowBlockExecutor,
 } from "../src/index.js";
@@ -31,6 +33,7 @@ function executeInput(block: WorkflowBlock, inputs: WorkflowPortInput[] = []): W
   };
   return {
     runId: "run-1",
+    maxParallelism: 4,
     graph,
     block,
     attemptNumber: 1,
@@ -43,6 +46,7 @@ test("executes Input, Source, Prompt, and simulated Research with typed context"
   const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
     workspaceHandler: async () => ({ statusCode: 500, body: {} }),
     researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
   });
   assert.deepEqual(await executor.executeBlock(executeInput({
     blockId: "input",
@@ -86,10 +90,219 @@ test("executes Input, Source, Prompt, and simulated Research with typed context"
   });
 });
 
+test("List preserves manual items and fans downstream Prompt work out by stable item id", async () => {
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: { id: "must-not-run", async generate() { throw new Error("manual List called provider"); } },
+  });
+  const list = await executor.executeBlock(executeInput({
+    blockId: "list",
+    kind: "list",
+    label: "Priorities",
+    position: { x: 0, y: 0 },
+    config: { prompt: "", items: ["Alpha", "Beta"], maxItems: 2 },
+  }));
+  assert.deepEqual(list[0]?.context.value, {
+    batchId: "run-1:list:1",
+    providerId: "manual",
+    mode: "manual",
+    items: [
+      { itemId: "item-1", context: { kind: "text", value: "Alpha" } },
+      { itemId: "item-2", context: { kind: "text", value: "Beta" } },
+    ],
+  });
+  const prompt = await executor.executeBlock(executeInput({
+    blockId: "prompt",
+    kind: "prompt",
+    label: "Prompt",
+    position: { x: 0, y: 0 },
+    config: { template: "Analyze" },
+  }, [{ portId: "context", values: [list[0]!.context] }]));
+  assert.deepEqual(
+    (prompt[0]?.context.value as { items: Array<{ itemId: string; context: { value: string } }> }).items,
+    [
+      { itemId: "item-1", context: { kind: "text", value: "Analyze\n\nAlpha" } },
+      { itemId: "item-2", context: { kind: "text", value: "Analyze\n\nBeta" } },
+    ],
+  );
+  const research = await executor.executeBlock(executeInput({
+    blockId: "research",
+    kind: "research",
+    label: "Research",
+    position: { x: 0, y: 0 },
+    config: { instructions: "Verify" },
+  }, [
+    { portId: "query", values: [prompt[0]!.context] },
+    { portId: "sources", values: [] },
+  ]));
+  assert.deepEqual(
+    (research[0]?.context.value as { items: Array<{ itemId: string; context: { value: { summary: string } } }> }).items
+      .map((item) => [item.itemId, item.context.value.summary]),
+    [
+      ["item-1", "Simulated research for: Analyze\n\nAlpha"],
+      ["item-2", "Simulated research for: Analyze\n\nBeta"],
+    ],
+  );
+});
+
+test("List fan-out shares Run maxParallelism across concurrent downstream blocks", async () => {
+  let active = 0;
+  let maximumActive = 0;
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    listProvider: deterministicWorkflowListProvider,
+    researchProvider: {
+      id: "bounded-research",
+      async research(input) {
+        active += 1;
+        maximumActive = Math.max(maximumActive, active);
+        await delay(10);
+        active -= 1;
+        return { providerId: "bounded-research", summary: input.query };
+      },
+    },
+  });
+  const list = await executor.executeBlock(executeInput({
+    blockId: "list",
+    kind: "list",
+    label: "Priorities",
+    position: { x: 0, y: 0 },
+    config: { prompt: "", items: ["Alpha", "Beta", "Gamma"], maxItems: 3 },
+  }));
+  const researchInput = executeInput({
+    blockId: "research",
+    kind: "research",
+    label: "Research",
+    position: { x: 0, y: 0 },
+    config: { instructions: "Verify" },
+  }, [
+    { portId: "query", values: [list[0]!.context] },
+    { portId: "sources", values: [] },
+  ]);
+  researchInput.maxParallelism = 2;
+  const secondResearchInput = executeInput({
+    blockId: "research-2",
+    kind: "research",
+    label: "Research 2",
+    position: { x: 0, y: 0 },
+    config: { instructions: "Compare" },
+  }, [
+    { portId: "query", values: [list[0]!.context] },
+    { portId: "sources", values: [] },
+  ]);
+  secondResearchInput.maxParallelism = 2;
+  const [research] = await Promise.all([
+    executor.executeBlock(researchInput),
+    executor.executeBlock(secondResearchInput),
+  ]);
+  assert.equal(maximumActive, 2);
+  assert.deepEqual(
+    (research[0]?.context.value as { items: Array<{ itemId: string; context: { value: { summary: string } } }> }).items
+      .map((item) => [item.itemId, item.context.value.summary]),
+    [["item-1", "Alpha"], ["item-2", "Beta"], ["item-3", "Gamma"]],
+  );
+});
+
+test("List fan-out gives every generated artifact an item-scoped idempotency key", async () => {
+  const keys: string[] = [];
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    workspaceHandler: async (raw) => {
+      const key = (raw as { body: { idempotencyKey: string } }).body.idempotencyKey;
+      keys.push(key);
+      return {
+        statusCode: 201,
+        body: {
+          drafts: [{
+            generationId: `generation:${key}`,
+            artifact: { artifactId: `artifact:${key}` },
+            revision: { revisionId: `revision:${key}` },
+          }],
+        },
+      };
+    },
+  });
+  const list = await executor.executeBlock(executeInput({
+    blockId: "list",
+    kind: "list",
+    label: "Pages",
+    position: { x: 0, y: 0 },
+    config: { prompt: "", items: ["Alpha", "Beta"], maxItems: 2 },
+  }));
+  const generated = await executor.executeBlock(executeInput({
+    blockId: "prototype",
+    kind: "prototype",
+    label: "Prototype",
+    position: { x: 0, y: 0 },
+    config: { intent: "Build" },
+  }, [
+    { portId: "instructions", values: [list[0]!.context] },
+    { portId: "sources", values: [] },
+  ]));
+  assert.deepEqual(keys, ["workflow:run-1:prototype:item-1", "workflow:run-1:prototype:item-2"]);
+  assert.deepEqual(
+    (generated[0]?.context.value as { items: Array<{ itemId: string; context: { value: { artifactId: string } } }> }).items
+      .map((item) => [item.itemId, item.context.value.artifactId]),
+    [
+      ["item-1", "artifact:workflow:run-1:prototype:item-1"],
+      ["item-2", "artifact:workflow:run-1:prototype:item-2"],
+    ],
+  );
+});
+
+test("List fan-out fails closed without starting later items after an item failure", async () => {
+  const started: string[] = [];
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    listProvider: deterministicWorkflowListProvider,
+    researchProvider: {
+      id: "failing-research",
+      async research(input) {
+        started.push(input.query);
+        if (input.query === "Beta") throw new Error("Beta failed");
+        await delay(10);
+        return { providerId: "failing-research", summary: input.query };
+      },
+    },
+  });
+  const list = await executor.executeBlock(executeInput({
+    blockId: "list",
+    kind: "list",
+    label: "Priorities",
+    position: { x: 0, y: 0 },
+    config: { prompt: "", items: ["Alpha", "Beta", "Gamma"], maxItems: 3 },
+  }));
+  const researchInput = executeInput({
+    blockId: "research",
+    kind: "research",
+    label: "Research",
+    position: { x: 0, y: 0 },
+    config: { instructions: "Verify" },
+  }, [
+    { portId: "query", values: [list[0]!.context] },
+    { portId: "sources", values: [] },
+  ]);
+  researchInput.maxParallelism = 2;
+  await assert.rejects(executor.executeBlock(researchInput), /item-2: Beta failed/u);
+  assert.deepEqual(started, ["Alpha", "Beta"]);
+
+  await assert.rejects(executor.executeBlock(executeInput({
+    blockId: "prompt",
+    kind: "prompt",
+    label: "Prompt",
+    position: { x: 0, y: 0 },
+    config: { template: "Analyze" },
+  }, [{ portId: "context", values: [{ kind: "item-list", value: { items: [] } }] }])), (error: unknown) =>
+    error instanceof Error && error.message === "Workflow block received an invalid List batch.");
+});
+
 test("Prototype, Review, and Export reuse the durable workspace routes", async () => {
   const requests: Array<{ method: string; path: string; body?: unknown }> = [];
   const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
     researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
     workspaceHandler: async (raw) => {
       const request = raw as { method: string; path: string; body?: unknown };
       requests.push(structuredClone(request));

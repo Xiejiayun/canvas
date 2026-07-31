@@ -7,6 +7,8 @@ import {
 import {
   connectWorkflowGraph,
   createWorkflowBlock,
+  expandWorkflowListItems,
+  readWorkflowListItems,
   removeWorkflowBlocks,
   workflowRunIssue,
   workflowStarterBlocks,
@@ -35,7 +37,7 @@ describe("workflow editor semantics", () => {
     validateWorkflowGraphDocument(starter);
     expect(workflowRunIssue(starter)).toBeUndefined();
 
-    const kinds = ["input", "source", "prompt", "research", "prototype", "diagram", "review", "export"] as const;
+    const kinds = ["input", "source", "list", "prompt", "research", "prototype", "diagram", "review", "export"] as const;
     const expanded = {
       ...starter,
       blocks: kinds.map((kind, index) => createWorkflowBlock(kind, `${kind}-1`, index)),
@@ -80,5 +82,41 @@ describe("workflow editor semantics", () => {
     const removed = removeWorkflowBlocks(connected, ["input-1"]);
     expect(removed.edges).toEqual([]);
     expect(workflowRunIssue(removed)).toMatch(/instructions must be connected/u);
+  });
+
+  it("materializes durable List output into runnable Prompt and Research flows", () => {
+    const list = createWorkflowBlock("list", "list-1", 1);
+    const base = { ...graph(), blocks: [...graph().blocks, list] };
+    const items = readWorkflowListItems({
+      batchId: "run-1:list-1:1",
+      providerId: "manual",
+      mode: "manual",
+      items: [
+        { itemId: "item-1", context: { kind: "text", value: "Alpha" } },
+        { itemId: "item-2", context: { kind: "text", value: "Beta" } },
+      ],
+    });
+    expect(items).toEqual([
+      { itemId: "item-1", text: "Alpha" },
+      { itemId: "item-2", text: "Beta" },
+    ]);
+    expect(readWorkflowListItems({ items: [{ itemId: "item-1", context: { kind: "source-set", value: [] } }] })).toBeUndefined();
+
+    for (const target of ["prompt", "research"] as const) {
+      let id = 0;
+      const expanded = expandWorkflowListItems(base, list.blockId, items!, target, (scope) => `${scope}-${++id}`);
+      validateWorkflowGraphDocument(expanded.graph);
+      expect(workflowRunIssue(expanded.graph)).toBeUndefined();
+      expect(expanded.targetBlockIds).toHaveLength(2);
+      expect(expanded.graph.blocks.filter((block) => block.kind === "input").map((block) => block.config.text)).toEqual([
+        "Describe what to create",
+        "Alpha",
+        "Beta",
+      ]);
+      for (const targetBlockId of expanded.targetBlockIds) {
+        const edge = expanded.graph.edges.find((candidate) => candidate.targetBlockId === targetBlockId);
+        expect(edge?.targetPortId).toBe(target === "prompt" ? "context" : "query");
+      }
+    }
   });
 });

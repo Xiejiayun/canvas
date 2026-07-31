@@ -3,6 +3,7 @@ import type { ID, ISODateTime } from "@societas/board-schema";
 export const WORKFLOW_BLOCK_KINDS = [
   "input",
   "source",
+  "list",
   "prompt",
   "research",
   "prototype",
@@ -16,6 +17,7 @@ export type WorkflowBlockKind = typeof WORKFLOW_BLOCK_KINDS[number];
 export const WORKFLOW_CONTEXT_KINDS = [
   "text",
   "source-set",
+  "item-list",
   "research-result",
   "artifact-revision",
   "review-result",
@@ -43,6 +45,15 @@ export interface InputWorkflowBlock extends WorkflowBlockBase {
 export interface SourceWorkflowBlock extends WorkflowBlockBase {
   kind: "source";
   config: { sourceRefs: ID[] };
+}
+
+export interface ListWorkflowBlock extends WorkflowBlockBase {
+  kind: "list";
+  config: {
+    prompt: string;
+    items: string[];
+    maxItems: number;
+  };
 }
 
 export interface PromptWorkflowBlock extends WorkflowBlockBase {
@@ -81,6 +92,7 @@ export interface ExportWorkflowBlock extends WorkflowBlockBase {
 export type WorkflowBlock =
   | InputWorkflowBlock
   | SourceWorkflowBlock
+  | ListWorkflowBlock
   | PromptWorkflowBlock
   | ResearchWorkflowBlock
   | PrototypeWorkflowBlock
@@ -135,10 +147,19 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     inputs: [],
     outputs: [{ portId: "sources", provides: "source-set" }],
   },
-  prompt: {
+  list: {
     inputs: [{
       portId: "context",
       accepts: ["text", "source-set", "research-result"],
+      required: false,
+      allowMultiple: true,
+    }],
+    outputs: [{ portId: "items", provides: "item-list" }],
+  },
+  prompt: {
+    inputs: [{
+      portId: "context",
+      accepts: ["text", "source-set", "research-result", "item-list"],
       required: false,
       allowMultiple: true,
     }],
@@ -146,7 +167,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
   },
   research: {
     inputs: [
-      { portId: "query", accepts: ["text"], required: true, allowMultiple: false },
+      { portId: "query", accepts: ["text", "item-list"], required: true, allowMultiple: false },
       { portId: "sources", accepts: ["source-set"], required: false, allowMultiple: true },
     ],
     outputs: [{ portId: "research", provides: "research-result" }],
@@ -155,7 +176,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     inputs: [
       {
         portId: "instructions",
-        accepts: ["text", "research-result"],
+        accepts: ["text", "research-result", "item-list"],
         required: true,
         allowMultiple: false,
       },
@@ -167,7 +188,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     inputs: [
       {
         portId: "instructions",
-        accepts: ["text", "research-result"],
+        accepts: ["text", "research-result", "item-list"],
         required: true,
         allowMultiple: false,
       },
