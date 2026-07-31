@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { clampZoom, fitViewport } from "./canvas-viewport";
 import { BlankView } from "./InfiniteCanvas";
 import { createBlankPrototype, createPlaceholder, generationProgressForPhase } from "./model";
-import { canonicalNodeChanges, shouldFitFocusedPrototype } from "./react-flow-adapter";
+import { canonicalNodeChanges, exceedsNodeDragThreshold, shouldFitFocusedPrototype } from "./react-flow-adapter";
 
 describe("infinite canvas viewport", () => {
   it("clamps zoom to the supported range", () => {
@@ -32,6 +32,11 @@ describe("infinite canvas viewport", () => {
     expect(changes).toEqual([
       { id: "prototype-1", type: "position", position: { x: 40, y: 60 }, dragging: true },
     ]);
+  });
+
+  it("does not treat click jitter as an object drag", () => {
+    expect(exceedsNodeDragThreshold({ x: 100, y: 100 }, { x: 102, y: 101 })).toBe(false);
+    expect(exceedsNodeDragThreshold({ x: 100, y: 100 }, { x: 103, y: 100 })).toBe(true);
   });
 
   it("fits a focused prototype only once until focus identity changes", () => {

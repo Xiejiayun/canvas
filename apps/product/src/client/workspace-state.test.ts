@@ -110,6 +110,49 @@ describe("workspace reducer", () => {
     expect(saved).toMatchObject({ boardId: "board-1", boardRevision: 4, contextRevisionId: "context-4" });
   });
 
+  it("does not queue durable saves for selection or no-op mutations", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const prototype = initial.prototypes[0];
+    if (prototype?.kind !== "mobile") throw new Error("Expected mobile fixture");
+    const page = prototype.pages[0];
+    const node = page?.nodes[0];
+    if (page === undefined || node === undefined) throw new Error("Expected page fixture");
+
+    const selected = workspaceReducer(initial, {
+      type: "selectNode",
+      prototypeId: prototype.id,
+      pageId: page.id,
+      nodeId: node.id,
+      additive: false,
+    });
+    const unchangedPlacement = workspaceReducer(selected, {
+      type: "movePrototype",
+      prototypeId: prototype.id,
+      x: prototype.x,
+      y: prototype.y,
+    });
+    const unchangedNode = workspaceReducer(selected, {
+      type: "moveNode",
+      prototypeId: prototype.id,
+      pageId: page.id,
+      nodeId: node.id,
+      x: node.x,
+      y: node.y,
+    });
+    const unchangedField = workspaceReducer(selected, {
+      type: "updateNode",
+      prototypeId: prototype.id,
+      pageId: page.id,
+      nodeId: node.id,
+      fields: { fill: node.fill },
+    });
+
+    expect(selected.pendingSavePrototypeIds).toEqual([]);
+    expect(unchangedPlacement).toBe(selected);
+    expect(unchangedNode).toBe(selected);
+    expect(unchangedField).toBe(selected);
+  });
+
   it("keeps a newer edit pending when an older save resolves", () => {
     const initial = createInitialWorkspaceState(durableSnapshot());
     const prototype = initial.prototypes[0];

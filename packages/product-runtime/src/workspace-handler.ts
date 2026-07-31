@@ -33,10 +33,14 @@ export interface WorkspaceProductPort extends WorkspaceReadPort {
   getArtifact(artifactId: ID): Promise<PrototypeArtifactRecord | undefined>;
   getRevision(revisionId: ID): Promise<PrototypeArtifactRevisionRecord | undefined>;
   listArtifactRevisions(artifactId: ID): Promise<PrototypeArtifactRevisionRecord[]>;
-  saveArtifactRevision(
-    artifact: PrototypeArtifactRecord,
-    revision: PrototypeArtifactRevisionRecord,
-  ): Promise<void>;
+  commitDraftSave(input: {
+    revision?: {
+      artifact: PrototypeArtifactRecord;
+      revision: PrototypeArtifactRevisionRecord;
+      expectedBaseRevisionId?: ID;
+    };
+    board?: { command: BoardCommand; context: ApplyCommandContext };
+  }): Promise<ApplyCommandResult | undefined>;
   markRevisionKept(artifactId: ID, revisionId: ID): Promise<PrototypeArtifactRevisionRecord>;
   discardDraft(artifactId: ID, revisionId: ID, deletedAt: ISODateTime): Promise<PrototypeArtifactRecord>;
   applyCommand(command: BoardCommand, context: ApplyCommandContext): Promise<ApplyCommandResult>;
@@ -136,7 +140,7 @@ function productPort(port: WorkspaceReadPort): WorkspaceProductPort | undefined 
   return typeof candidate.getArtifact === "function"
     && typeof candidate.getRevision === "function"
     && typeof candidate.listArtifactRevisions === "function"
-    && typeof candidate.saveArtifactRevision === "function"
+    && typeof candidate.commitDraftSave === "function"
     && typeof candidate.markRevisionKept === "function"
     && typeof candidate.discardDraft === "function"
     && typeof candidate.applyCommand === "function"
@@ -445,32 +449,46 @@ async function writeEditedDraft(
       }
     }
   });
-  if (documentChanged) await products.saveArtifactRevision(nextArtifact, nextRevision);
-  if (operations.length > 0) {
-    const result = await products.applyCommand({
-      commandId: `command:${key}:save`,
-      boardId: config.boardId,
-      idempotencyKey: `draft:${key}:save:${snapshot.boardSequence}`,
-      baseBoardRevision: snapshot.boardSequence,
-      preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: snapshot.boardSequence }],
-      operations,
-      clientTimestamp: createdAt,
-    }, {
-      tenantId: config.tenantId ?? "tenant-demo",
-      actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
-      transactionId: `transaction:${key}:save:${snapshot.boardSequence}`,
-      acceptedAt: createdAt,
-      snapshotId: `snapshot:${key}:save:${snapshot.boardSequence + 1}`,
-      outboxEventId: `outbox:${key}:save:${snapshot.boardSequence + 1}`,
-      correlationId: revision.revisionId,
-      source: "human",
-    });
-    if (result.status === "conflict") {
-      return {
-        status: "rejected",
-        response: rejection(409, "draft_save_conflict", "Edited Draft could not be pinned on the Canvas.", result.rejection),
-      };
-    }
+  if (!documentChanged && operations.length === 0) {
+    return { status: "saved", artifact, revision };
+  }
+  const result = await products.commitDraftSave({
+    ...(documentChanged ? {
+      revision: {
+        artifact: nextArtifact,
+        revision: nextRevision,
+        expectedBaseRevisionId: revision.revisionId,
+      },
+    } : {}),
+    ...(operations.length === 0 ? {} : {
+      board: {
+        command: {
+          commandId: `command:${key}:save`,
+          boardId: config.boardId,
+          idempotencyKey: `draft:${key}:save:${snapshot.boardSequence}`,
+          baseBoardRevision: snapshot.boardSequence,
+          preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: snapshot.boardSequence }],
+          operations,
+          clientTimestamp: createdAt,
+        },
+        context: {
+          tenantId: config.tenantId ?? "tenant-demo",
+          actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
+          transactionId: `transaction:${key}:save:${snapshot.boardSequence}`,
+          acceptedAt: createdAt,
+          snapshotId: `snapshot:${key}:save:${snapshot.boardSequence + 1}`,
+          outboxEventId: `outbox:${key}:save:${snapshot.boardSequence + 1}`,
+          correlationId: revision.revisionId,
+          source: "human",
+        },
+      },
+    }),
+  });
+  if (result?.status === "conflict") {
+    return {
+      status: "rejected",
+      response: rejection(409, "draft_save_conflict", "Edited Draft could not be pinned on the Canvas.", result.rejection),
+    };
   }
   return { status: "saved", artifact: nextArtifact, revision: nextRevision };
 }
@@ -536,6 +554,10 @@ export function createWorkspaceReadHandler(
       const ids = generatedIds(projectId, input.idempotencyKey);
       let revision = await products.getRevision(ids.revisionId);
       let artifact = await products.getArtifact(ids.artifactId);
+      let revisionWrite: {
+        artifact: PrototypeArtifactRecord;
+        revision: PrototypeArtifactRevisionRecord;
+      } | undefined;
       let providerId = generationProvider.id;
       if (revision === undefined || artifact === undefined) {
         const createdAt = identity.now();
@@ -575,7 +597,7 @@ export function createWorkspaceReadHandler(
           createdBy: config.actorId ?? "human-demo",
           createdAt,
         };
-        await products.saveArtifactRevision(artifact, revision);
+        revisionWrite = { artifact, revision };
       }
       if (revision.projectId !== projectId || artifact.projectId !== projectId) {
         return rejection(409, "generation_identity_conflict", "Generation idempotency resolved outside this Project.");
@@ -587,6 +609,7 @@ export function createWorkspaceReadHandler(
       let snapshot = await products.getLatestBoardSnapshot(config.boardId);
       if (snapshot === undefined) return rejection(404, "workspace_not_found", "Project workspace was not found.");
       const existing = snapshot.document.elements[ids.elementId];
+      let boardWrite: { command: BoardCommand; context: ApplyCommandContext } | undefined;
       if (existing === undefined) {
         const operation: CreateElementOperation = {
           operationId: `operation:${ids.key}:place`,
@@ -594,37 +617,48 @@ export function createWorkspaceReadHandler(
           type: "createElement",
           element: artifactElement(revision.document, ids, input.anchor),
         };
-        const command: BoardCommand = {
-          commandId: `command:${ids.key}:place`,
-          boardId: config.boardId,
-          requestedIntent: input.intent,
-          idempotencyKey: `generation:${ids.key}:place:${snapshot.boardSequence}`,
-          baseBoardRevision: snapshot.boardSequence,
-          preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: snapshot.boardSequence }],
-          operations: [operation],
-          clientTimestamp: revision.createdAt,
-        };
         const acceptedAt = identity.now();
-        const result = await products.applyCommand(command, {
-          tenantId: config.tenantId ?? "tenant-demo",
-          actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
-          transactionId: `transaction:${ids.key}:place:${snapshot.boardSequence}`,
-          acceptedAt,
-          snapshotId: `snapshot:${ids.key}:place:${snapshot.boardSequence + 1}`,
-          outboxEventId: `outbox:${ids.key}:place:${snapshot.boardSequence + 1}`,
-          correlationId: ids.generationId,
-          source: "system",
-        });
-        if (result.status === "conflict") {
-          return rejection(409, "generation_placement_conflict", "Draft was generated but could not be placed.", result.rejection);
-        }
-        snapshot = await products.getLatestBoardSnapshot(config.boardId);
+        boardWrite = {
+          command: {
+            commandId: `command:${ids.key}:place`,
+            boardId: config.boardId,
+            requestedIntent: input.intent,
+            idempotencyKey: `generation:${ids.key}:place:${snapshot.boardSequence}`,
+            baseBoardRevision: snapshot.boardSequence,
+            preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: snapshot.boardSequence }],
+            operations: [operation],
+            clientTimestamp: revision.createdAt,
+          },
+          context: {
+            tenantId: config.tenantId ?? "tenant-demo",
+            actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
+            transactionId: `transaction:${ids.key}:place:${snapshot.boardSequence}`,
+            acceptedAt,
+            snapshotId: `snapshot:${ids.key}:place:${snapshot.boardSequence + 1}`,
+            outboxEventId: `outbox:${ids.key}:place:${snapshot.boardSequence + 1}`,
+            correlationId: ids.generationId,
+            source: "system",
+          },
+        };
       } else if (
         (existing.type !== "ui" && existing.type !== "diagram")
         || existing.artifactId !== artifact.artifactId
         || existing.artifactRevisionId !== revision.revisionId
       ) {
         return rejection(409, "generation_placement_conflict", "Generation placement id is already in use.");
+      }
+
+      if (revisionWrite !== undefined || boardWrite !== undefined) {
+        const result = await products.commitDraftSave({
+          ...(revisionWrite === undefined ? {} : { revision: revisionWrite }),
+          ...(boardWrite === undefined ? {} : { board: boardWrite }),
+        });
+        if (result?.status === "conflict") {
+          return rejection(409, "generation_placement_conflict", "Draft was generated but could not be placed.", result.rejection);
+        }
+        if (boardWrite !== undefined) {
+          snapshot = await products.getLatestBoardSnapshot(config.boardId);
+        }
       }
 
       const placed = snapshot?.document.elements[ids.elementId];

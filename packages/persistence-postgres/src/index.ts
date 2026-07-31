@@ -37,6 +37,14 @@ export {
   PostgresPrototypeArtifactStore,
   PrototypeArtifactStoreError,
 } from "./prototype-artifact-store.js";
+export {
+  PostgresPrototypeDraftSaveFacade,
+} from "./prototype-draft-save-facade.js";
+export type {
+  PrototypeDraftBoardWrite,
+  PrototypeDraftRevisionWrite,
+  PrototypeDraftSaveInput,
+} from "./prototype-draft-save-facade.js";
 export type { SqlClient, SqlExecutor, SqlResult, SqlRow } from "./sql-client.js";
 export {
   PostgresUndoLineageStore,

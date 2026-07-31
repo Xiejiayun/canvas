@@ -289,10 +289,13 @@ function record(
 }
 
 function updatePrototype(state: WorkspaceState, prototypeId: string, mutate: (prototype: Prototype) => void, label: string): WorkspaceState {
+  const original = state.prototypes.find((item) => item.id === prototypeId);
+  if (original === undefined) return state;
   const prototypes = clonePrototypes(state.prototypes);
   const prototype = prototypes.find((item) => item.id === prototypeId);
   if (prototype === undefined) return state;
   mutate(prototype);
+  if (JSON.stringify(prototype) === JSON.stringify(original)) return state;
   return record(state, prototypes, label, [prototypeId]);
 }
 

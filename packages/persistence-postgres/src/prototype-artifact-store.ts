@@ -152,6 +152,7 @@ export class PostgresPrototypeArtifactStore {
     }
     await this.#client.transaction(async (tx) => {
       const existingArtifact = await this.#artifactForUpdate(tx, artifact.artifactId);
+      const existingRevision = await this.#revisionForUpdate(tx, revision.revisionId);
       if (expectedBaseRevisionId !== undefined) {
         if (existingArtifact === undefined) {
           throw new PrototypeArtifactStoreError("missing_record", "candidate base artifact is missing", {
@@ -159,7 +160,16 @@ export class PostgresPrototypeArtifactStore {
             expectedBaseRevisionId,
           });
         }
-        if (existingArtifact.currentRevisionId !== expectedBaseRevisionId) {
+        const exactTargetReplay = existingArtifact.currentRevisionId === revision.revisionId
+          && existingRevision !== undefined
+          && equal(existingRevision, {
+            ...revision,
+            createdAt: new Date(revision.createdAt).toISOString(),
+          });
+        if (
+          existingArtifact.currentRevisionId !== expectedBaseRevisionId
+          && !exactTargetReplay
+        ) {
           throw new PrototypeArtifactStoreError("conflicting_record", "candidate base artifact revision has changed", {
             artifactId: artifact.artifactId,
             expectedBaseRevisionId,
@@ -193,7 +203,6 @@ export class PostgresPrototypeArtifactStore {
         }
       }
 
-      const existingRevision = await this.#revisionForUpdate(tx, revision.revisionId);
       if (existingRevision === undefined) {
         await tx.query(
           `INSERT INTO prototype_artifact_revision

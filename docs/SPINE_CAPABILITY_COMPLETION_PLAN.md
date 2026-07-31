@@ -249,6 +249,10 @@ depends on durable revision, graph, and Agent truth established earlier.
   artifact drift; Apply atomically creates one formal Prototype revision, pins
   the Board element, records lineage, and retains the payload. Selection changes
   only its declared semantic nodes, while Page edits declare the selected page.
+- Phase 1 batch 3 is complete: Generation and direct Draft saves commit artifact
+  revision plus Board placement/pin in one PostgreSQL transaction with exact
+  replay and zero-increment rollback on conflict; click selection and equivalent
+  reducer mutations no longer create no-op Draft revisions.
 - Remaining Phase 1 work: replace the deterministic local semantic edit with a
-  capability-gated production provider, add richer artifact diff rendering, and
-  close draft-save artifact/Board atomicity before beginning the workflow graph.
+  capability-gated production provider and add richer artifact diff rendering
+  before beginning the workflow graph.

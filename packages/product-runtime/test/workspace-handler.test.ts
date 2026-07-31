@@ -164,10 +164,21 @@ async function durablePort(options: { conflict?: boolean; currentRevisionId?: st
     async listArtifactRevisions(artifactId) {
       return artifactId === artifact.artifactId ? [...revisions.values()].map((value) => structuredClone(value)) : [];
     },
-    async saveArtifactRevision(nextArtifact, nextRevision) {
-      artifact = structuredClone(nextArtifact);
-      revisions.set(nextRevision.revisionId, structuredClone(nextRevision));
-      savedRevisions.push(structuredClone(nextRevision));
+    async commitDraftSave(input) {
+      let boardResult;
+      if (input.board !== undefined) {
+        commands.push(structuredClone(input.board.command));
+        if (options.conflict === true) {
+          return { status: "conflict", rejection: { code: "precondition_failed", message: "board changed" } };
+        }
+        boardResult = await boardService.applyCommand(input.board.command, input.board.context);
+      }
+      if (input.revision !== undefined) {
+        artifact = structuredClone(input.revision.artifact);
+        revisions.set(input.revision.revision.revisionId, structuredClone(input.revision.revision));
+        savedRevisions.push(structuredClone(input.revision.revision));
+      }
+      return boardResult;
     },
     async markRevisionKept(artifactId, revisionId) {
       const value = revisions.get(revisionId);
@@ -389,8 +400,12 @@ test("saving rejects invalid placement dimensions, stale revisions, and board co
   const conflict = await conflictHandler({
     method: "POST",
     path: "/api/projects/project-demo/drafts/artifact-revision-2/save",
-    body: { placement: { x: 400, y: 250, locked: false } },
+    body: {
+      document: { ...conflicted.document, name: "Must roll back with the Board conflict" },
+      placement: { x: 400, y: 250, locked: false },
+    },
   });
   assert.equal(conflict.statusCode, 409);
   assert.equal((conflict.body as { rejection: { code: string } }).rejection.code, "draft_save_conflict");
+  assert.equal(conflicted.savedRevisions.length, 0);
 });

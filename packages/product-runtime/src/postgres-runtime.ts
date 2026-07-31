@@ -26,6 +26,7 @@ import {
   PostgresCandidatePreviewFacade,
   PostgresPersistenceAdapter,
   PostgresPrototypeArtifactStore,
+  PostgresPrototypeDraftSaveFacade,
   recoverUndoLineageProjection,
   type SqlClient,
 } from "@societas/persistence-postgres";
@@ -692,6 +693,7 @@ export function createPostgresRuntimeComposition(
       const facade = new PostgresAgentLifecycleFacade(resource.sql);
       const adapter = new PostgresPersistenceAdapter(resource.sql);
       const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
+      const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
       const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
       await pump.recover(await listOutboxEventsAfter(resource.sql));
@@ -726,7 +728,7 @@ export function createPostgresRuntimeComposition(
           getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
           getRevision: (revisionId) => artifactStore.getRevision(revisionId),
           listArtifactRevisions: (artifactId) => artifactStore.listArtifactRevisions(artifactId),
-          saveArtifactRevision: (artifact, revision) => artifactStore.saveArtifactRevision(artifact, revision),
+          commitDraftSave: (input) => draftSaveFacade.saveDraft(input),
           markRevisionKept: (artifactId, revisionId) => artifactStore.markRevisionKept(artifactId, revisionId),
           discardDraft: (artifactId, revisionId, deletedAt) => artifactStore.discardDraft(artifactId, revisionId, deletedAt),
           applyCommand: (command, context) => boardService.applyCommand(command, context),

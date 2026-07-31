@@ -3,7 +3,7 @@ import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, Rea
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
 
 import { prototypeSize, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
-import { canonicalNodeChanges, shouldFitFocusedPrototype } from "./react-flow-adapter";
+import { canonicalNodeChanges, exceedsNodeDragThreshold, shouldFitFocusedPrototype } from "./react-flow-adapter";
 import type { WorkspaceAction, WorkspaceState } from "./workspace-state";
 
 interface CanvasProps { state: WorkspaceState; dispatch: Dispatch<WorkspaceAction> }
@@ -216,18 +216,32 @@ export function InfiniteCanvas({ state, dispatch }: CanvasProps) {
     if (event.button !== 0) return;
     const start = { x: event.clientX, y: event.clientY };
     const position = (pointer: PointerEvent): Point => ({ x: node.x + (pointer.clientX - start.x) / zoom.current, y: node.y + (pointer.clientY - start.y) / zoom.current });
-    const move = (pointer: PointerEvent) => setNodePreview({ [node.id]: position(pointer) });
-    const finish = (pointer: PointerEvent) => {
-      const next = position(pointer);
+    let dragged = false;
+    function cleanup() {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      dispatch({ type: "moveNode", prototypeId, ...(pageId === undefined ? {} : { pageId }), nodeId: node.id, ...next });
+      window.removeEventListener("pointercancel", cancel);
+    }
+    function move(pointer: PointerEvent) {
+      if (!dragged && !exceedsNodeDragThreshold(start, pointer)) return;
+      dragged = true;
+      setNodePreview({ [node.id]: position(pointer) });
+    }
+    function finish(pointer: PointerEvent) {
+      const next = position(pointer);
+      cleanup();
+      if (dragged || exceedsNodeDragThreshold(start, pointer)) {
+        dispatch({ type: "moveNode", prototypeId, ...(pageId === undefined ? {} : { pageId }), nodeId: node.id, ...next });
+      }
       setNodePreview({});
-    };
+    }
+    function cancel() {
+      cleanup();
+      setNodePreview({});
+    }
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish, { once: true });
-    window.addEventListener("pointercancel", finish, { once: true });
+    window.addEventListener("pointercancel", cancel, { once: true });
   }, [dispatch]);
   const mappedNodes = useMemo<PrototypeFlowNode[]>(() => state.prototypes.map((prototype) => {
     const size = prototypeSize(prototype); const focused = state.focusedPrototypeId === prototype.id;

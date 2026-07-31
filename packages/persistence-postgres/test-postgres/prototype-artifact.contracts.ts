@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { ApplyCommandContext } from "@societas/board-service";
+import type { BoardCommand, BoardDocument } from "@societas/board-schema";
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
 
 import {
   PostgresPrototypeArtifactStore,
+  PostgresPrototypeDraftSaveFacade,
   PrototypeArtifactStoreError,
 } from "../src/index.js";
-import type { PostgresContractHarness } from "./harness.js";
+import { boardDocument } from "./fixtures.js";
+import type { PostgresContractHarness, TestDatabase } from "./harness.js";
 
 const NOW = "2026-07-17T00:00:00.000Z";
 
@@ -35,6 +39,98 @@ function records(kind: "mobile" | "architecture", suffix = "1") {
       createdBy: "human-demo",
       createdAt: NOW,
     },
+  };
+}
+
+function boardWithPrototype(revisionId: string): BoardDocument {
+  const document = boardDocument(0, "board-draft");
+  document.elements["prototype-element"] = {
+    id: "prototype-element",
+    type: "ui",
+    schemaVersion: 1,
+    elementRevision: 1,
+    transform: { x: 120, y: 80, scaleX: 1, scaleY: 1, rotation: 0 },
+    opacity: 1,
+    visible: true,
+    locked: false,
+    createdBy: "human-demo",
+    updatedBy: "human-demo",
+    artifactId: "prototype-1",
+    artifactRevisionId: revisionId,
+    width: 390,
+    height: 844,
+  };
+  document.orderByParent.root = ["prototype-element"];
+  return document;
+}
+
+function boardWrite(baseBoardRevision: number, revisionId: string, suffix: string): {
+  command: BoardCommand;
+  context: ApplyCommandContext;
+} {
+  return {
+    command: {
+      commandId: `command-draft-${suffix}`,
+      boardId: "board-draft",
+      idempotencyKey: `draft-save-${suffix}`,
+      baseBoardRevision,
+      preconditions: [{
+        entityType: "board",
+        entityId: "board-draft",
+        expectedRevision: baseBoardRevision,
+      }],
+      operations: [{
+        operationId: `operation-draft-${suffix}`,
+        schemaVersion: 1,
+        type: "replaceArtifactRevision",
+        elementId: "prototype-element",
+        artifactId: "prototype-1",
+        artifactRevisionId: revisionId,
+      }],
+      clientTimestamp: NOW,
+    },
+    context: {
+      tenantId: "tenant-1",
+      actor: { actorId: "human-demo", actorType: "human" },
+      transactionId: `transaction-draft-${suffix}`,
+      acceptedAt: NOW,
+      snapshotId: `snapshot-draft-${suffix}`,
+      outboxEventId: `outbox-draft-${suffix}`,
+      correlationId: `correlation-draft-${suffix}`,
+      source: "human",
+    },
+  };
+}
+
+async function seedAtomicDraft(database: TestDatabase) {
+  const store = new PostgresPrototypeArtifactStore(database.client);
+  const base = records("mobile");
+  await store.saveArtifactRevision(base.artifact, base.revision);
+  const document = boardWithPrototype(base.revision.revisionId);
+  await database.boardAdapter.saveBoardSnapshot({
+    snapshotId: "snapshot-board-draft-0",
+    boardId: document.id,
+    boardSequence: 0,
+    document,
+    contentHash: "hash-board-draft-0",
+    createdAt: NOW,
+    verified: true,
+  });
+  const nextDocument = structuredClone(base.revision.document);
+  nextDocument.name = "Atomic edited draft";
+  const nextRevision = {
+    ...base.revision,
+    revisionId: "prototype-revision-2",
+    revisionNumber: 2,
+    parentRevisionId: base.revision.revisionId,
+    document: nextDocument,
+    contentHash: "hash-2",
+  };
+  return {
+    store,
+    base,
+    nextArtifact: { ...base.artifact, currentRevisionId: nextRevision.revisionId },
+    nextRevision,
   };
 }
 
@@ -110,6 +206,56 @@ export function registerPrototypeArtifactContracts(harness: PostgresContractHarn
         store.discardDraft(kept.artifact.artifactId, kept.revision.revisionId, deletedAt),
         (error: unknown) => error instanceof PrototypeArtifactStoreError && error.code === "conflicting_record",
       );
+    });
+  });
+
+  test("[PA05] draft revision and Board pin commit in one durable transaction", async () => {
+    await harness.withDatabase(async (database) => {
+      const seeded = await seedAtomicDraft(database);
+      const facade = new PostgresPrototypeDraftSaveFacade(database.client);
+      const input = {
+        revision: {
+          artifact: seeded.nextArtifact,
+          revision: seeded.nextRevision,
+          expectedBaseRevisionId: seeded.base.revision.revisionId,
+        },
+        board: boardWrite(0, seeded.nextRevision.revisionId, "accepted"),
+      };
+      const result = await facade.saveDraft(input);
+      const replay = await facade.saveDraft(input);
+
+      assert.equal(result?.status, "accepted");
+      assert.deepEqual(replay, result);
+      assert.equal((await seeded.store.getArtifact(seeded.base.artifact.artifactId))?.currentRevisionId, seeded.nextRevision.revisionId);
+      assert.equal((await seeded.store.getRevision(seeded.nextRevision.revisionId))?.parentRevisionId, seeded.base.revision.revisionId);
+      const latest = await database.boardAdapter.getLatestBoardSnapshot("board-draft");
+      assert.equal(latest?.boardSequence, 1);
+      const element = latest?.document.elements["prototype-element"];
+      assert.equal(element?.type === "ui" ? element.artifactRevisionId : undefined, seeded.nextRevision.revisionId);
+      const transactions = await database.boardAdapter.listBoardTransactions("board-draft");
+      assert.equal((await seeded.store.listArtifactRevisions(seeded.base.artifact.artifactId)).length, 2);
+      assert.equal(transactions.length, 1);
+      assert.deepEqual(transactions[0]?.createdArtifactRevisionIds, [seeded.nextRevision.revisionId]);
+    });
+  });
+
+  test("[PA06] Board conflict rolls back the staged draft revision and artifact head", async () => {
+    await harness.withDatabase(async (database) => {
+      const seeded = await seedAtomicDraft(database);
+      const result = await new PostgresPrototypeDraftSaveFacade(database.client).saveDraft({
+        revision: {
+          artifact: seeded.nextArtifact,
+          revision: seeded.nextRevision,
+          expectedBaseRevisionId: seeded.base.revision.revisionId,
+        },
+        board: boardWrite(1, seeded.nextRevision.revisionId, "conflict"),
+      });
+
+      assert.equal(result?.status, "conflict");
+      assert.equal(await seeded.store.getRevision(seeded.nextRevision.revisionId), undefined);
+      assert.equal((await seeded.store.getArtifact(seeded.base.artifact.artifactId))?.currentRevisionId, seeded.base.revision.revisionId);
+      assert.equal((await database.boardAdapter.getLatestBoardSnapshot("board-draft"))?.boardSequence, 0);
+      assert.deepEqual(await database.boardAdapter.listBoardTransactions("board-draft"), []);
     });
   });
 }

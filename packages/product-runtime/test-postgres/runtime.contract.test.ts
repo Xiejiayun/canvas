@@ -501,6 +501,17 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       document: typeof editedDocument;
     };
     assert.equal(keptRevision.status, "kept");
+    const directSaveTransaction = await verificationPool.query(
+      `SELECT payload->'createdArtifactRevisionIds' AS created_artifact_revision_ids
+       FROM board_transaction
+       WHERE board_id = 'board-demo'
+       ORDER BY board_sequence DESC
+       LIMIT 1`,
+    );
+    assert.deepEqual(
+      directSaveTransaction.rows[0]?.created_artifact_revision_ids,
+      [keptRevision.revisionId],
+    );
 
     const semanticPageId = keptRevision.document.pageOrder[0];
     assert.ok(semanticPageId);
