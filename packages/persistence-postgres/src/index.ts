@@ -20,6 +20,10 @@ export type {
 export { decodeGeneratedCandidates } from "./agent-lifecycle-codec.js";
 export { PostgresCandidateStore } from "./candidate-adapter.js";
 export { PostgresCandidateApplyFacade } from "./candidate-apply-facade.js";
+export type {
+  CandidateArtifactDiff,
+  CandidateArtifactObjectDiff,
+} from "./candidate-artifact-diff.js";
 export {
   CandidatePreviewFacadeRejected,
   PostgresCandidatePreviewFacade,

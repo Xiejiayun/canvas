@@ -95,6 +95,19 @@ function agentUiFixture(): {
       verdict: "clean",
       drifts: [],
     },
+    artifactDiffs: [{
+      artifactId: "artifact-1",
+      baseRevisionId: "artifact-revision-1",
+      proposedRevisionId: "artifact-revision-2",
+      changedPageIds: ["page-1"],
+      changes: [{
+        objectId: "semantic-node-1",
+        pageId: "page-1",
+        objectType: "node",
+        change: "modified",
+        changedFields: ["x", "y"],
+      }],
+    }],
   };
   const event: LifecycleEvent = {
     eventId: "event-1",
@@ -171,6 +184,9 @@ describe("A25 product client", () => {
     expect(markup).toContain("attempt.completed");
     expect(markup).toContain("transformElements · 1 target");
     expect(markup).toContain("1 semantic target · semantic-node-1");
+    expect(markup).toContain("1 artifact change · artifact-revision-1 → artifact-revision-2");
+    expect(markup).toContain("node · page-1 / semantic-node-1");
+    expect(markup).toContain("x, y");
     expect(markup).toContain(">Preview<");
     expect(markup).toContain(">Apply<");
 

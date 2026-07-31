@@ -106,6 +106,7 @@ test("loads the candidate, ordered revisions, base and current board in one read
   assert.equal(fake.transactions(), 1);
   assert.deepEqual(result.revisions.map((item) => item.id), ["revision-1", "revision-2"]);
   assert.equal(result.preview.verdict, "clean");
+  assert.deepEqual(result.artifactDiffs, []);
   assert.equal(fake.queries.some((query) => /\b(?:INSERT|UPDATE|DELETE)\b/u.test(query)), false);
 });
 

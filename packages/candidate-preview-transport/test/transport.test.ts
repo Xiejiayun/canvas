@@ -30,6 +30,7 @@ function result(): CandidatePreviewResult {
       verdict: "clean",
       drifts: [],
     },
+    artifactDiffs: [],
   };
 }
 

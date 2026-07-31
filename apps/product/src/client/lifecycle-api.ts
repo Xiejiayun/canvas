@@ -166,6 +166,21 @@ export interface CandidatePreviewResult {
   candidateSet: CandidateSet;
   revisions: CandidateRevisionView[];
   preview: CandidatePreview;
+  artifactDiffs: CandidateArtifactDiff[];
+}
+
+export interface CandidateArtifactDiff {
+  artifactId: string;
+  baseRevisionId: string;
+  proposedRevisionId: string;
+  changedPageIds: string[];
+  changes: Array<{
+    objectId: string;
+    pageId?: string;
+    objectType: "prototype" | "page" | "node" | "edge";
+    change: "added" | "removed" | "modified";
+    changedFields: string[];
+  }>;
 }
 
 export interface CandidateConflictReport {
@@ -592,6 +607,31 @@ function candidatePreview(value: unknown): CandidatePreview {
   };
 }
 
+function candidateArtifactDiff(value: unknown, path: string): CandidateArtifactDiff {
+  const parsed = record(value, path);
+  exact(parsed, ["artifactId", "baseRevisionId", "proposedRevisionId", "changedPageIds", "changes"], path);
+  if (!Array.isArray(parsed["changes"])) throw new Error(`${path}.changes must be an array`);
+  return {
+    artifactId: string(parsed["artifactId"], `${path}.artifactId`),
+    baseRevisionId: string(parsed["baseRevisionId"], `${path}.baseRevisionId`),
+    proposedRevisionId: string(parsed["proposedRevisionId"], `${path}.proposedRevisionId`),
+    changedPageIds: stringArray(parsed["changedPageIds"], `${path}.changedPageIds`),
+    changes: parsed["changes"].map((item, index) => {
+      const changePath = `${path}.changes[${index}]`;
+      const change = record(item, changePath);
+      exact(change, ["objectId", "pageId", "objectType", "change", "changedFields"], changePath);
+      const pageId = optionalString(change["pageId"], `${changePath}.pageId`);
+      return {
+        objectId: string(change["objectId"], `${changePath}.objectId`),
+        ...(pageId === undefined ? {} : { pageId }),
+        objectType: enumValue(change["objectType"], ["prototype", "page", "node", "edge"] as const, `${changePath}.objectType`),
+        change: enumValue(change["change"], ["added", "removed", "modified"] as const, `${changePath}.change`),
+        changedFields: stringArray(change["changedFields"], `${changePath}.changedFields`),
+      };
+    }),
+  };
+}
+
 function conflictReport(value: unknown): CandidateConflictReport {
   const parsed = record(value, "report");
   exact(parsed, ["conflicts"], "report");
@@ -682,12 +722,14 @@ export function createLifecycleApi(fetcher: FetchLike = fetch): LifecycleApi {
     },
     async previewCandidate(boardId, candidateSetId) {
       const body = record(await request(`/api/boards/${pathSegment(boardId)}/candidate-sets/${pathSegment(candidateSetId)}/preview`), "response");
-      exact(body, ["candidateSet", "revisions", "preview"], "response");
+      exact(body, ["candidateSet", "revisions", "preview", "artifactDiffs"], "response");
       if (!Array.isArray(body["revisions"])) throw new Error("response.revisions must be an array");
+      if (!Array.isArray(body["artifactDiffs"])) throw new Error("response.artifactDiffs must be an array");
       return {
         candidateSet: candidateSet(body["candidateSet"]),
         revisions: body["revisions"].map((item, index) => candidateRevision(item, `response.revisions[${index}]`)),
         preview: candidatePreview(body["preview"]),
+        artifactDiffs: body["artifactDiffs"].map((item, index) => candidateArtifactDiff(item, `response.artifactDiffs[${index}]`)),
       };
     },
     async applyCandidate(boardId, candidateSetId, input) {

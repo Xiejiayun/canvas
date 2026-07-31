@@ -16,6 +16,21 @@ export interface CandidatePreviewResult {
   candidateSet: CandidateSet;
   revisions: CandidateRevision[];
   preview: RebasePreview;
+  artifactDiffs: CandidateArtifactDiff[];
+}
+
+export interface CandidateArtifactDiff {
+  artifactId: string;
+  baseRevisionId: string;
+  proposedRevisionId: string;
+  changedPageIds: string[];
+  changes: Array<{
+    objectId: string;
+    pageId?: string;
+    objectType: "prototype" | "page" | "node" | "edge";
+    change: "added" | "removed" | "modified";
+    changedFields: string[];
+  }>;
 }
 
 export interface CandidatePreviewFacade {

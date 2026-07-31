@@ -363,6 +363,19 @@ describe("Agent lifecycle API and reducer", () => {
           current: 4,
         }],
       },
+      artifactDiffs: [{
+        artifactId: "artifact-1",
+        baseRevisionId: "artifact-revision-1",
+        proposedRevisionId: "artifact-revision-2",
+        changedPageIds: ["page-1"],
+        changes: [{
+          objectId: "semantic-node-1",
+          pageId: "page-1",
+          objectType: "node",
+          change: "modified",
+          changedFields: ["x", "y"],
+        }],
+      }],
     }));
 
     const preview = await api.previewCandidate("board-1", "set-1");
@@ -381,6 +394,19 @@ describe("Agent lifecycle API and reducer", () => {
       recipeKind: "prototype_document",
     });
     expect(preview.revisions[0]?.previewRefs).toEqual(["semantic-node-1"]);
+    expect(preview.artifactDiffs).toEqual([{
+      artifactId: "artifact-1",
+      baseRevisionId: "artifact-revision-1",
+      proposedRevisionId: "artifact-revision-2",
+      changedPageIds: ["page-1"],
+      changes: [{
+        objectId: "semantic-node-1",
+        pageId: "page-1",
+        objectType: "node",
+        change: "modified",
+        changedFields: ["x", "y"],
+      }],
+    }]);
     expect(state.candidateActions["set-1"]?.preview?.preview.drifts[0]?.kind).toBe("base_sequence_drift");
   });
 

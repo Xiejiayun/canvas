@@ -253,6 +253,14 @@ depends on durable revision, graph, and Agent truth established earlier.
   revision plus Board placement/pin in one PostgreSQL transaction with exact
   replay and zero-increment rollback on conflict; click selection and equivalent
   reducer mutations no longer create no-op Draft revisions.
-- Remaining Phase 1 work: replace the deterministic local semantic edit with a
-  capability-gated production provider and add richer artifact diff rendering
-  before beginning the workflow graph.
+- Phase 1 batch 4 is complete: semantic edits use the configured deterministic
+  or Aerial provider with no hidden production fallback; Aerial receives a
+  size-bounded Page/Selection projection, returns a closed schema patch, and gets
+  one context-preserving repair attempt before failing closed. Candidate Preview
+  derives Page/Object field changes from the hash-addressed staged artifact bytes
+  and renders the exact Page/Object path before Apply.
+- Phase 1 is complete: full verification, 105 PostgreSQL contracts, the runtime
+  PostgreSQL end-to-end test, and browser acceptance proved that one selected
+  heading alone moved from `(260, 100)` to `(284, 116)`, the Candidate applied,
+  and refresh recovered the resulting `web · v2 / kept` revision.
+- Next delivery scope: Phase 2 workflow graph contracts and persistence.

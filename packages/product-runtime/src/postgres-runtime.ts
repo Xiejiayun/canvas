@@ -38,6 +38,11 @@ import {
   AerialPrototypeGenerationProvider,
   deterministicPrototypeGenerationProvider,
 } from "./prototype-generation-provider.js";
+import {
+  AerialPrototypeSemanticEditProvider,
+  deterministicPrototypeSemanticEditProvider,
+  type PrototypeSemanticEditProvider,
+} from "./prototype-semantic-edit-provider.js";
 import { createWorkspaceReadHandler } from "./workspace-handler.js";
 import type {
   RuntimeComposition,
@@ -91,49 +96,6 @@ function canonicalDocumentBytes(document: PrototypeArtifactDocument): Uint8Array
 
 function blobHash(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-}
-
-function semanticDocumentEdit(
-  document: PrototypeArtifactDocument,
-  scope: "page" | "selection",
-  pageId: string | undefined,
-  semanticObjectIds: readonly string[],
-  updatedAt: ISODateTime,
-): { document: PrototypeArtifactDocument; previewRefs: string[] } {
-  const next = structuredClone(document);
-  if (next.kind === "blank") throw new Error("blank Prototypes do not expose semantic objects");
-  if (scope === "page") {
-    if (next.kind !== "ui" || pageId === undefined || next.pages[pageId] === undefined) {
-      throw new Error("page-scoped task does not identify a UI page in the selected Prototype revision");
-    }
-    next.pages[pageId]!.name = `${next.pages[pageId]!.name} · Revised`;
-    next.updatedAt = updatedAt;
-    return { document: next, previewRefs: [pageId] };
-  }
-  if (semanticObjectIds.length === 0) {
-    throw new Error("selection-scoped task must declare semantic object ids");
-  }
-  if (next.kind === "ui") {
-    if (pageId === undefined || next.pages[pageId] === undefined) {
-      throw new Error("selection-scoped UI task does not identify its page");
-    }
-    const page = next.pages[pageId]!;
-    for (const objectId of semanticObjectIds) {
-      const node = page.nodes[objectId];
-      if (node === undefined) throw new Error(`selected semantic object ${objectId} is missing from page ${pageId}`);
-      node.x += 24;
-      node.y += 16;
-    }
-  } else {
-    for (const objectId of semanticObjectIds) {
-      const node = next.nodes[objectId];
-      if (node === undefined) throw new Error(`selected semantic object ${objectId} is missing from the Diagram`);
-      node.x += 24;
-      node.y += 16;
-    }
-  }
-  next.updatedAt = updatedAt;
-  return { document: next, previewRefs: [...semanticObjectIds] };
 }
 
 export async function ensureDevBoardBaseline(
@@ -206,19 +168,22 @@ class RealWorkerClock implements WorkerClock {
   }
 }
 
-class DeterministicLifecycleProvider implements AgentProviderPort {
+class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
   readonly #persistence: PostgresPersistenceAdapter;
   readonly #artifactStore: PostgresPrototypeArtifactStore;
   readonly #blobStore: PostgresA26BlobStore;
+  readonly #semanticEditProvider: PrototypeSemanticEditProvider;
 
   constructor(
     persistence: PostgresPersistenceAdapter,
     artifactStore: PostgresPrototypeArtifactStore,
     blobStore: PostgresA26BlobStore,
+    semanticEditProvider: PrototypeSemanticEditProvider,
   ) {
     this.#persistence = persistence;
     this.#artifactStore = artifactStore;
     this.#blobStore = blobStore;
+    this.#semanticEditProvider = semanticEditProvider;
   }
 
   async generate(context: Parameters<AgentProviderPort["generate"]>[0]) {
@@ -226,7 +191,7 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
     const attempt = context.attempt.attempt;
     const baseSnapshot = await this.#persistence.getLatestBoardSnapshot(task.boardId);
     if (baseSnapshot === undefined || baseSnapshot.boardSequence !== task.baseBoardRevision) {
-      throw new Error("deterministic local Demo provider could not resolve the task base snapshot");
+      throw new Error("Prototype Candidate provider could not resolve the task base snapshot");
     }
     const candidateSetId = `candidate-set:${task.id}:${attempt.attemptNumber}`;
     const revisionId = `candidate-revision:${task.id}:${attempt.attemptNumber}:1`;
@@ -280,6 +245,7 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
     let proposedArtifactRevisions: CandidateRevision["proposedArtifactRevisions"] = [];
     let artifactPreconditions: CandidateRevision["preconditions"] = [];
     let previewRefs: string[] = [];
+    let semanticSummary: string | undefined;
     if (semanticScope !== undefined) {
       if (selectedElements.length !== 1) {
         throw new Error("semantic Prototype tasks require exactly one selected Board element");
@@ -304,13 +270,18 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
         throw new Error("semantic Prototype task could not resolve its selected artifact revision");
       }
       const generatedAt = (attempt.startedAt ?? task.createdAt) as ISODateTime;
-      const semanticEdit = semanticDocumentEdit(
-        baseRevision.document,
-        semanticScope,
-        task.selectionProjection.selectedPageId,
-        task.selectionProjection.selectedSemanticObjectIds ?? [],
-        generatedAt,
-      );
+      const semanticEdit = await this.#semanticEditProvider.edit({
+        document: baseRevision.document,
+        scope: semanticScope,
+        ...(task.selectionProjection.selectedPageId === undefined
+          ? {}
+          : { pageId: task.selectionProjection.selectedPageId }),
+        semanticObjectIds: task.selectionProjection.selectedSemanticObjectIds ?? [],
+        intent: typeof task.structuredIntent["goal"] === "string"
+          ? task.structuredIntent["goal"]
+          : task.capability,
+        now: generatedAt,
+      });
       const proposedRevisionId = `prototype-revision:${task.id}:${attempt.attemptNumber}:1`;
       const bytes = canonicalDocumentBytes(semanticEdit.document);
       const contentHash = blobHash(bytes);
@@ -357,6 +328,7 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
         expectedContentHash: baseRevision.contentHash,
       }];
       previewRefs = semanticEdit.previewRefs;
+      semanticSummary = semanticEdit.summary;
     }
     const revision: CandidateRevision = {
       id: revisionId,
@@ -374,7 +346,7 @@ class DeterministicLifecycleProvider implements AgentProviderPort {
         expectedRevision: element.elementRevision,
       })), ...artifactPreconditions],
       previewRefs,
-      validation: { status: "valid", messages: [semanticScope === undefined ? (selected ? "selection-aware deterministic Board proposal" : "deterministic local Demo provider") : `semantic ${semanticScope} Prototype proposal`] },
+      validation: { status: "valid", messages: [semanticScope === undefined ? (selected ? "selection-aware deterministic Board proposal" : "deterministic local Demo provider") : semanticSummary ?? "semantic Prototype proposal"] },
       provenance: {
         source: "agent-apply",
         taskId: task.id,
@@ -700,15 +672,24 @@ export function createPostgresRuntimeComposition(
       const initialDrain = await pump.drain();
       if (initialDrain.status === "failed") throw initialDrain.error;
       const blobStore = new PostgresA26BlobStore(resource.sql);
-      const provider = new DeterministicLifecycleProvider(adapter, artifactStore, blobStore);
+      const aerialOptions = {
+        baseUrl: config.aerialBaseUrl,
+        apiKeyFile: config.aerialApiKeyFile!,
+        model: config.modelOrAgentId,
+        timeoutMs: config.aerialTimeoutMs,
+      };
       const generationProvider = config.providerMode === "aerial"
-        ? new AerialPrototypeGenerationProvider({
-            baseUrl: config.aerialBaseUrl,
-            apiKeyFile: config.aerialApiKeyFile!,
-            model: config.modelOrAgentId,
-            timeoutMs: config.aerialTimeoutMs,
-          })
+        ? new AerialPrototypeGenerationProvider(aerialOptions)
         : deterministicPrototypeGenerationProvider;
+      const semanticEditProvider = config.providerMode === "aerial"
+        ? new AerialPrototypeSemanticEditProvider(aerialOptions)
+        : deterministicPrototypeSemanticEditProvider;
+      const provider = new PrototypeCandidateLifecycleProvider(
+        adapter,
+        artifactStore,
+        blobStore,
+        semanticEditProvider,
+      );
       const service = new AgentLifecycleService(facade, provider, {
         now,
         computeFinalRequestHash: (taskAttempt) => hash(taskAttempt),

@@ -572,6 +572,19 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(semanticPreview.statusCode, 200);
     const semanticPreviewBody = objectBody(semanticPreview) as {
       preview: { verdict: string };
+      artifactDiffs: Array<{
+        artifactId: string;
+        baseRevisionId: string;
+        proposedRevisionId: string;
+        changedPageIds: string[];
+        changes: Array<{
+          objectId: string;
+          pageId?: string;
+          objectType: string;
+          change: string;
+          changedFields: string[];
+        }>;
+      }>;
       revisions: Array<{
         proposedOperations: Array<{
           type: string;
@@ -599,6 +612,19 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(semanticProposal);
     assert.equal(semanticProposal.baseArtifactRevisionId, keptRevision.revisionId);
     assert.equal(semanticProposal.recipeKind, "prototype_document");
+    assert.deepEqual(semanticPreviewBody.artifactDiffs, [{
+      artifactId: keptRevision.artifactId,
+      baseRevisionId: keptRevision.revisionId,
+      proposedRevisionId: semanticProposal.proposedRevisionId,
+      changedPageIds: [semanticPageId],
+      changes: [{
+        objectId: semanticNode.id,
+        pageId: semanticPageId,
+        objectType: "node",
+        change: "modified",
+        changedFields: ["x", "y"],
+      }],
+    }]);
     const semanticApply = await candidateHandler({
       method: "POST",
       path: `/api/boards/board-demo/candidate-sets/${semanticCandidate.id}/apply`,

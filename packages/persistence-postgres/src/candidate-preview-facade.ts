@@ -6,15 +6,20 @@ import {
 } from "@societas/candidate-rebase-preview";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
+import {
+  loadCandidateArtifactDiffs,
+  type CandidateArtifactDiff,
+} from "./candidate-artifact-diff.js";
 import { loadCandidateArtifactStates } from "./candidate-artifact-state.js";
 import * as candidateOps from "./candidate-operations.js";
 import { int8ToSafeNumber, PostgresCodecError } from "./codec.js";
-import type { SqlClient } from "./sql-client.js";
+import { bindSqlClientToTransaction, type SqlClient } from "./sql-client.js";
 
 export interface CandidatePreviewResult {
   candidateSet: CandidateSet;
   revisions: CandidateRevision[];
   preview: RebasePreview;
+  artifactDiffs: CandidateArtifactDiff[];
 }
 
 export interface CandidatePreviewFacadeRejection {
@@ -76,10 +81,8 @@ export class PostgresCandidatePreviewFacade {
         candidateSetId,
         requesterActorId,
       );
-      const adapter = new PostgresPersistenceAdapter({
-        query: (text, params) => tx.query(text, params),
-        transaction: (fn) => fn(tx),
-      });
+      const bound = bindSqlClientToTransaction(tx);
+      const adapter = new PostgresPersistenceAdapter(bound);
       const baseSnapshot = await adapter.getBoardSnapshot(candidateSet.baseSnapshotId);
       if (
         baseSnapshot === undefined ||
@@ -132,7 +135,13 @@ export class PostgresCandidatePreviewFacade {
         },
         board,
       );
-      return structuredClone({ candidateSet, revisions, preview });
+      const artifactDiffs = await loadCandidateArtifactDiffs(
+        bound,
+        revisions,
+        requesterActorId,
+        new Date().toISOString(),
+      );
+      return structuredClone({ candidateSet, revisions, preview, artifactDiffs });
     });
   }
 }
