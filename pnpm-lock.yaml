@@ -599,6 +599,9 @@ importers:
       '@societas/prototype-artifacts':
         specifier: workspace:*
         version: link:../prototype-artifacts
+      '@societas/workflow-graph':
+        specifier: workspace:*
+        version: link:../workflow-graph
       pg:
         specifier: ^8.13.1
         version: 8.22.0

@@ -20,6 +20,7 @@ function createHandlers(overrides: Partial<ProductApiHandlers> = {}): ProductApi
 
   return {
     workspace: defaultHandler,
+    workflowGraph: defaultHandler,
     boardCommand: defaultHandler,
     candidateApply: defaultHandler,
     undoRedo: defaultHandler,
@@ -30,6 +31,32 @@ function createHandlers(overrides: Partial<ProductApiHandlers> = {}): ProductApi
 }
 
 const routeCases = [
+  {
+    name: "workflow list",
+    handler: "workflowGraph",
+    method: "GET",
+    url: "/api/projects/project-1/workflows",
+  },
+  {
+    name: "workflow create",
+    handler: "workflowGraph",
+    method: "POST",
+    url: "/api/projects/project-1/workflows",
+    body: { blocks: [], edges: [], idempotencyKey: "create-1" },
+  },
+  {
+    name: "workflow read",
+    handler: "workflowGraph",
+    method: "GET",
+    url: "/api/projects/project-1/workflows/workflow-1",
+  },
+  {
+    name: "workflow save",
+    handler: "workflowGraph",
+    method: "POST",
+    url: "/api/projects/project-1/workflows/workflow-1/save",
+    body: { expectedVersion: 1, blocks: [], edges: [], idempotencyKey: "save-1" },
+  },
   {
     name: "workspace read",
     handler: "workspace",
@@ -380,6 +407,7 @@ describe("product server", () => {
       "missing key",
       {
         workspace: vi.fn(),
+        workflowGraph: vi.fn(),
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),
@@ -390,6 +418,7 @@ describe("product server", () => {
       "extra key",
       {
         workspace: vi.fn(),
+        workflowGraph: vi.fn(),
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),
@@ -402,6 +431,7 @@ describe("product server", () => {
       "non-function key",
       {
         workspace: vi.fn(),
+        workflowGraph: vi.fn(),
         boardCommand: vi.fn(),
         candidateApply: vi.fn(),
         undoRedo: vi.fn(),

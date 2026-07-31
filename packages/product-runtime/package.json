@@ -26,6 +26,7 @@
     "@societas/persistence-ports": "workspace:*",
     "@societas/persistence-postgres": "workspace:*",
     "@societas/prototype-artifacts": "workspace:*",
+    "@societas/workflow-graph": "workspace:*",
     "pg": "^8.13.1"
   },
   "devDependencies": {

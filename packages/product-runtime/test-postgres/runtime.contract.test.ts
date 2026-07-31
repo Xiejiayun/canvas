@@ -83,11 +83,13 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     let handler: LifecycleHandler | undefined;
     let candidateHandler: LifecycleHandler | undefined;
     let workspaceHandler: LifecycleHandler | undefined;
+    let workflowGraphHandler: LifecycleHandler | undefined;
     let readiness: (() => boolean) | undefined;
     let listening = false;
     const httpFactory: PostgresRuntimeHttpFactory = {
       async build(input) {
         workspaceHandler = input.workspaceHandler;
+        workflowGraphHandler = input.workflowGraphHandler;
         handler = input.handler;
         candidateHandler = input.candidateHandler;
         readiness = input.isReady;
@@ -110,6 +112,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(handler);
     assert.ok(candidateHandler);
     assert.ok(workspaceHandler);
+    assert.ok(workflowGraphHandler);
 
     const workspace = await workspaceHandler({
       method: "GET",
@@ -117,6 +120,60 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     });
     assert.equal(workspace.statusCode, 200);
     assert.deepEqual((workspace.body as { prototypes: unknown[] }).prototypes, []);
+
+    const workflowCreateRequest = {
+      method: "POST",
+      path: "/api/projects/project-demo/workflows",
+      body: {
+        blocks: [{
+          blockId: "brief",
+          kind: "input",
+          label: "Brief",
+          position: { x: 80, y: 80 },
+          config: { text: "Build an operations dashboard" },
+        }],
+        edges: [],
+        idempotencyKey: "runtime-workflow-create",
+      },
+    };
+    const workflowCreated = await workflowGraphHandler(workflowCreateRequest);
+    assert.equal(workflowCreated.statusCode, 201);
+    assert.deepEqual(await workflowGraphHandler(workflowCreateRequest), {
+      ...workflowCreated,
+      statusCode: 200,
+    });
+    const workflowGraph = objectBody(workflowCreated)["graph"] as {
+      graphId: string;
+      version: number;
+      blocks: Array<{ label: string }>;
+    };
+    assert.equal(workflowGraph.version, 1);
+    const workflowPath = `/api/projects/project-demo/workflows/${encodeURIComponent(workflowGraph.graphId)}`;
+    const workflowSaved = await workflowGraphHandler({
+      method: "POST",
+      path: `${workflowPath}/save`,
+      body: {
+        expectedVersion: 1,
+        blocks: [{
+          ...workflowCreateRequest.body.blocks[0],
+          label: "Updated brief",
+        }],
+        edges: [],
+        idempotencyKey: "runtime-workflow-save",
+      },
+    });
+    assert.equal(workflowSaved.statusCode, 200);
+    assert.equal((objectBody(workflowSaved)["graph"] as { version: number }).version, 2);
+    const workflowList = await workflowGraphHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/workflows",
+    });
+    assert.deepEqual(
+      (objectBody(workflowList)["graphs"] as Array<{ graphId: string; version: number }>).map(
+        (graph) => [graph.graphId, graph.version],
+      ),
+      [[workflowGraph.graphId, 2]],
+    );
 
     const createRequest = {
       method: "POST",
@@ -286,6 +343,14 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(readiness?.(), true);
     assert.ok(handler);
     assert.ok(candidateHandler);
+    assert.ok(workflowGraphHandler);
+
+    const recoveredWorkflow = await workflowGraphHandler({ method: "GET", path: workflowPath });
+    assert.equal(recoveredWorkflow.statusCode, 200);
+    assert.deepEqual(
+      objectBody(recoveredWorkflow)["graph"],
+      objectBody(workflowSaved)["graph"],
+    );
 
     const restartCreateRequest = structuredClone(createRequest);
     restartCreateRequest.body.baseBoardRevision = 1;

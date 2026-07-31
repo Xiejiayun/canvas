@@ -13,6 +13,7 @@ export type ApiHandler = (raw: unknown) => Promise<ApiHandlerResponse>;
 
 export interface ProductApiHandlers {
   workspace: ApiHandler;
+  workflowGraph: ApiHandler;
   boardCommand: ApiHandler;
   candidateApply: ApiHandler;
   undoRedo: ApiHandler;
@@ -33,6 +34,7 @@ export interface ProductServerOptions {
 
 const apiHandlerKeys = [
   "workspace",
+  "workflowGraph",
   "boardCommand",
   "candidateApply",
   "undoRedo",
@@ -42,7 +44,7 @@ const apiHandlerKeys = [
 
 function validateApiHandlers(apiHandlers: unknown): ProductApiHandlers {
   if (typeof apiHandlers !== "object" || apiHandlers === null || Array.isArray(apiHandlers)) {
-    throw new TypeError("apiHandlers must be an object with exactly six handlers.");
+    throw new TypeError("apiHandlers must be an object with exactly seven handlers.");
   }
 
   const ownKeys = Reflect.ownKeys(apiHandlers);
@@ -89,6 +91,18 @@ function registerGetRoute(app: FastifyInstance, path: string, handler: ApiHandle
 
 function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): void {
   registerGetRoute(app, "/api/projects/:projectId/workspace", handlers.workspace);
+  registerGetRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph);
+  registerPostRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph);
+  registerGetRoute(
+    app,
+    "/api/projects/:projectId/workflows/:graphId",
+    handlers.workflowGraph,
+  );
+  registerPostRoute(
+    app,
+    "/api/projects/:projectId/workflows/:graphId/save",
+    handlers.workflowGraph,
+  );
   registerPostRoute(app, "/api/projects/:projectId/generations", handlers.workspace);
   registerGetRoute(
     app,

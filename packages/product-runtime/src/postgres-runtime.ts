@@ -27,6 +27,7 @@ import {
   PostgresPersistenceAdapter,
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
+  PostgresWorkflowGraphStore,
   recoverUndoLineageProjection,
   type SqlClient,
 } from "@societas/persistence-postgres";
@@ -44,6 +45,7 @@ import {
   type PrototypeSemanticEditProvider,
 } from "./prototype-semantic-edit-provider.js";
 import { createWorkspaceReadHandler } from "./workspace-handler.js";
+import { createWorkflowGraphHandler } from "./workflow-graph-handler.js";
 import type {
   RuntimeComposition,
   RuntimeHttpServer,
@@ -59,6 +61,7 @@ export interface PostgresRuntimePool extends RuntimePool {
 export interface PostgresRuntimeHttpFactory {
   build(input: {
     workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
+    workflowGraphHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
     isReady(): boolean;
@@ -665,6 +668,7 @@ export function createPostgresRuntimeComposition(
       const facade = new PostgresAgentLifecycleFacade(resource.sql);
       const adapter = new PostgresPersistenceAdapter(resource.sql);
       const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
+      const workflowGraphStore = new PostgresWorkflowGraphStore(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
       const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
@@ -719,6 +723,12 @@ export function createPostgresRuntimeComposition(
           tenantId: config.tenantId,
           actorId: config.callerActorId,
         }, undefined, generationProvider),
+        workflowGraphHandler: createWorkflowGraphHandler(workflowGraphStore, {
+          projectId: config.projectId,
+          boardId: config.boardId,
+          actorId: config.callerActorId,
+          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
+        }),
         handler: createPostgresLifecycleHandler(facade, config),
         candidateHandler: createPostgresCandidateHandler(resource.sql, config),
         worker,

@@ -280,6 +280,12 @@ depends on durable revision, graph, and Agent truth established earlier.
   concurrent events into a gap-free sequence and atomically rolls back event and
   projection failures; 13 Workflow domain tests, 85 persistence unit tests, the
   complete 115-case PostgreSQL suite, and repository verification pass.
-- Remaining Phase 2 work: authenticated graph/run product APIs and direct block
+- Phase 2 batch 3 is complete: the product server exposes Project-authorized
+  Workflow Graph list/create/read/save routes backed by the PostgreSQL revision
+  store. Project, Board, actor, version, timestamps, and stable create identity
+  are server-owned; exact create/save retries are write-free, stale saves return
+  actionable conflicts, invalid typed graphs never reach persistence, and a
+  real runtime restart recovers the latest graph revision.
+- Remaining Phase 2 work: supervised asynchronous Run APIs plus direct block
   creation, connection, configuration, execution, status, retry, and cancel in
   the infinite-canvas UI.
