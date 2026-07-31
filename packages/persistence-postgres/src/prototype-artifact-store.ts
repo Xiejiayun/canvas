@@ -77,6 +77,9 @@ function revisionFromRow(row: Record<string, unknown>): PrototypeArtifactRevisio
     ...(row["parent_revision_id"] === null || row["parent_revision_id"] === undefined
       ? {}
       : { parentRevisionId: requiredString(row["parent_revision_id"], "revision.parentRevisionId") }),
+    ...(row["variant_lineage"] === null || row["variant_lineage"] === undefined
+      ? {}
+      : { variant: structuredClone(row["variant_lineage"]) as NonNullable<PrototypeArtifactRevisionRecord["variant"]> }),
     status: requiredString(row["status"], "revision.status") as PrototypeArtifactRevisionRecord["status"],
     document: row["document"] as PrototypeArtifactRevisionRecord["document"],
     contentHash: requiredString(row["content_hash"], "revision.contentHash"),
@@ -90,7 +93,7 @@ function revisionFromRow(row: Record<string, unknown>): PrototypeArtifactRevisio
 const ARTIFACT_COLUMNS =
   "artifact_id, project_id, kind, current_revision_id, created_by, created_at, deleted_at";
 const REVISION_COLUMNS =
-  "revision_id, artifact_id, project_id, revision_number, parent_revision_id, status, document, content_hash, created_by, created_at";
+  "revision_id, artifact_id, project_id, revision_number, parent_revision_id, variant_lineage, status, document, content_hash, created_by, created_at";
 
 export class PostgresPrototypeArtifactStore {
   readonly #client: SqlClient;
@@ -195,20 +198,44 @@ export class PostgresPrototypeArtifactStore {
 
       if (revision.parentRevisionId !== undefined) {
         const parent = await tx.query(
-          "SELECT artifact_id FROM prototype_artifact_revision WHERE revision_id = $1",
+          "SELECT artifact_id, variant_lineage FROM prototype_artifact_revision WHERE revision_id = $1",
           [revision.parentRevisionId],
         );
-        if (parent.rows[0]?.artifact_id !== revision.artifactId) {
+        const parentRow = parent.rows[0];
+        if (parentRow?.["artifact_id"] !== revision.artifactId) {
           throw new PrototypeArtifactStoreError("missing_record", "parent revision is missing or belongs to another artifact", { parentRevisionId: revision.parentRevisionId });
+        }
+        const parentVariant = parentRow["variant_lineage"] ?? undefined;
+        if (canonical(parentVariant) !== canonical(revision.variant)) {
+          throw new PrototypeArtifactStoreError("conflicting_record", "variant lineage must remain immutable across child revisions", {
+            parentRevisionId: revision.parentRevisionId,
+          });
+        }
+      }
+      if (revision.variant !== undefined) {
+        const base = await tx.query(
+          "SELECT artifact_id, project_id, content_hash FROM prototype_artifact_revision WHERE revision_id = $1",
+          [revision.variant.baseArtifactRevisionId],
+        );
+        const baseRow = base.rows[0];
+        if (
+          baseRow === undefined
+          || baseRow["project_id"] !== revision.projectId
+          || baseRow["artifact_id"] === revision.artifactId
+          || baseRow["content_hash"] !== revision.variant.baseContentHash
+        ) {
+          throw new PrototypeArtifactStoreError("missing_record", "variant base revision is missing, changed, or belongs to the same artifact", {
+            baseArtifactRevisionId: revision.variant.baseArtifactRevisionId,
+          });
         }
       }
 
       if (existingRevision === undefined) {
         await tx.query(
           `INSERT INTO prototype_artifact_revision
-             (revision_id, artifact_id, project_id, revision_number, parent_revision_id, status, document, content_hash, created_by, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)`,
-          [revision.revisionId, revision.artifactId, revision.projectId, revision.revisionNumber, revision.parentRevisionId ?? null, revision.status, JSON.stringify(revision.document), revision.contentHash, revision.createdBy, revision.createdAt],
+             (revision_id, artifact_id, project_id, revision_number, parent_revision_id, variant_lineage, status, document, content_hash, created_by, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, $10, $11)`,
+          [revision.revisionId, revision.artifactId, revision.projectId, revision.revisionNumber, revision.parentRevisionId ?? null, revision.variant === undefined ? null : JSON.stringify(revision.variant), revision.status, JSON.stringify(revision.document), revision.contentHash, revision.createdBy, revision.createdAt],
         );
       } else if (!equal(existingRevision, { ...revision, createdAt: new Date(revision.createdAt).toISOString() })) {
         throw new PrototypeArtifactStoreError("conflicting_record", "revision id already refers to different data", { revisionId: revision.revisionId });

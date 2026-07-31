@@ -86,6 +86,7 @@ test("Aerial provider calls the local Responses API and closes output into a UI 
     kind: "web",
     prototypeId: "prototype-1",
     intent: "Coordinate field operations",
+    modelId: "gpt-5.4-variant",
     promptContext: promptContext(),
     now: "2026-07-19T00:00:00.000Z",
   });
@@ -93,7 +94,7 @@ test("Aerial provider calls the local Responses API and closes output into a UI 
   assert.equal(requestedUrl, "http://127.0.0.1:18181/v1/responses");
   assert.equal(new Headers(requestedInit?.headers).get("authorization"), "Bearer test-api-key");
   const body = JSON.parse(String(requestedInit?.body)) as Record<string, unknown>;
-  assert.equal(body["model"], "gpt-5.6-sol");
+  assert.equal(body["model"], "gpt-5.4-variant");
   assert.match(String(body["instructions"]), /complete editable Prototype graphs/);
   assert.deepEqual(body["reasoning"], { effort: "low" });
   assert.equal(body["max_output_tokens"], 8_000);

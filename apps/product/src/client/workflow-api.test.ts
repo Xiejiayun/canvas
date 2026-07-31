@@ -97,6 +97,65 @@ describe("workflow API client", () => {
     ]);
   });
 
+  it("decodes model routes, immutable branch lineage, comparison, and decisions", async () => {
+    const branchRun: WorkflowRun = {
+      ...run().run,
+      runId: "run-branch",
+      branch: {
+        branchId: "branch-1",
+        baseRunId: "run-1",
+        rootBlockId: "input-1",
+        rerunMode: "local",
+        reusedBlocks: [],
+        modelRoute: { providerId: "provider-2", modelId: "model-2", displayName: "Model Two" },
+      },
+    };
+    const branch = initialWorkflowRunSnapshot(branchRun, graph());
+    const decision = {
+      decisionId: "decision-1",
+      projectId: "project-1",
+      branchId: "branch-1",
+      runId: "run-branch",
+      decision: "promoted" as const,
+      decidedBy: "human-1",
+      decidedAt: NOW,
+    };
+    const api = createWorkflowApi(async (input) => {
+      const path = String(input);
+      if (path.endsWith("/workflow-models")) return json({ schemaVersion: 1, projectId: "project-1", models: [branchRun.branch!.modelRoute] });
+      if (path.endsWith("/compare")) return json({
+        schemaVersion: 1,
+        branchId: "branch-1",
+        baseRunId: "run-1",
+        branchRunId: "run-branch",
+        rootBlockId: "input-1",
+        rerunMode: "local",
+        modelRoute: branchRun.branch!.modelRoute,
+        decision,
+        blocks: [{ blockId: "input-1", outcome: "changed", baseOutputs: [], branchOutputs: [] }],
+      });
+      if (path.endsWith("/branches")) return json({
+        schemaVersion: 1,
+        projectId: "project-1",
+        baseRunId: "run-1",
+        branches: [branch],
+      });
+      if (path.endsWith("/promote")) return json({ schemaVersion: 1, decision });
+      return json({ schemaVersion: 1, snapshot: branch });
+    });
+
+    expect(await api.listModels("project-1")).toEqual([branchRun.branch!.modelRoute]);
+    expect((await api.listBranchRuns("project-1", "run-1"))[0]?.run.runId).toBe("run-branch");
+    expect((await api.rerun("project-1", "run-1", {
+      idempotencyKey: "branch-1",
+      rootBlockId: "input-1",
+      rerunMode: "local",
+      modelId: "model-2",
+    })).run.branch).toEqual(branchRun.branch);
+    expect((await api.compareRun("project-1", "run-branch")).blocks[0]?.outcome).toBe("changed");
+    expect((await api.decideBranch("project-1", "run-branch", "promote", "decision-1")).decision).toBe("promoted");
+  });
+
   it("preserves actionable server rejection codes and fails closed on malformed graphs", async () => {
     const rejected = createWorkflowApi(async () => json({
       rejection: { code: "workflow_save_conflict", message: "Workflow changed." },

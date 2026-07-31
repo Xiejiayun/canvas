@@ -26,6 +26,7 @@ import {
   type WorkflowBlockKind,
   type WorkflowBlockRunStatus,
   type WorkflowGraphDocument,
+  type WorkflowModelRoute,
   type WorkflowRunEvent,
   type WorkflowRunSnapshot,
 } from "@societas/workflow-graph/client";
@@ -38,6 +39,7 @@ import {
   Download,
   FileCheck2,
   GitBranch,
+  GitCompareArrows,
   LoaderCircle,
   MessageSquareText,
   Network,
@@ -47,6 +49,7 @@ import {
   RefreshCcw,
   Save,
   Search,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 
@@ -61,9 +64,13 @@ import {
   workflowRunIssue,
   workflowStarterBlocks,
 } from "./workflow-editor";
-import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
+import {
+  createWorkflowApi,
+  type WorkflowApi,
+  type WorkflowBranchComparison,
+} from "./workflow-api";
 
-type WorkflowBusy = "create" | "save" | "run" | "cancel" | "retry";
+type WorkflowBusy = "create" | "save" | "run" | "cancel" | "retry" | "branch" | "compare" | "decision";
 type WorkflowNodeData = {
   block: WorkflowBlock;
   status: WorkflowBlockRunStatus;
@@ -105,17 +112,26 @@ async function loadRememberedRun(
   api: WorkflowApi,
   projectId: string,
   graphId: string,
-): Promise<{ run: WorkflowRunSnapshot; events: WorkflowRunEvent[] } | undefined> {
+): Promise<{
+  run: WorkflowRunSnapshot;
+  events: WorkflowRunEvent[];
+  family: WorkflowRunSnapshot[];
+  comparison?: WorkflowBranchComparison;
+} | undefined> {
   if (typeof window === "undefined") return undefined;
   const key = runStorageKey(projectId, graphId);
   const runId = window.localStorage.getItem(key);
   if (runId === null) return undefined;
   try {
-    const [run, events] = await Promise.all([
-      api.getRun(projectId, runId),
+    const run = await api.getRun(projectId, runId);
+    const baseRunId = run.run.branch?.baseRunId ?? run.run.runId;
+    const [events, base, branches, comparison] = await Promise.all([
       api.listRunEvents(projectId, runId),
+      baseRunId === run.run.runId ? Promise.resolve(run) : api.getRun(projectId, baseRunId),
+      api.listBranchRuns(projectId, baseRunId),
+      run.run.branch === undefined ? Promise.resolve(undefined) : api.compareRun(projectId, runId),
     ]);
-    return { run, events };
+    return { run, events, family: [base, ...branches], comparison };
   } catch (error) {
     window.localStorage.removeItem(key);
     throw error;
@@ -191,13 +207,14 @@ export function WorkflowBlockInspector({
   const field = configField(block);
   const blockRun = run?.blocks.find((candidate) => candidate.blockId === block.blockId);
   const attempt = blockRun?.attempts.at(-1);
+  const visibleOutputs = blockRun?.reusedFrom?.outputs ?? attempt?.outputs;
   return <section className="workflow-inspector-section block-editor" aria-label="Selected workflow block">
     <header><div><small>Selected block</small><strong>{workflowBlockLabel(block.kind)}</strong></div><button type="button" disabled={disabled} onClick={onDelete} aria-label="Delete selected block"><Trash2 size={14} /></button></header>
     <label>Label<input disabled={disabled} value={block.label} onChange={(event) => onChange({ ...block, label: event.target.value })} /></label>
     {field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "png"} onChange={(event) => {
       if (block.kind === "export") onChange({ ...block, config: { format: event.target.value as "json" | "svg" | "png" } });
     }}><option value="json">JSON</option><option value="svg">SVG</option><option value="png">PNG</option></select></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
-    {blockRun === undefined ? null : <div className={`workflow-block-result status-${blockRun.status}`}><strong>{blockRun.status}</strong><span>{attempt === undefined ? "Not attempted" : `Attempt ${attempt.attemptNumber}`}</span>{attempt?.error === undefined ? null : <p>{attempt.error.message}</p>}{attempt?.outputs?.map((output) => <details key={output.portId}><summary>{output.portId} · {output.context.kind}</summary><pre>{JSON.stringify(output.context.value, null, 2)}</pre></details>)}</div>}
+    {blockRun === undefined ? null : <div className={`workflow-block-result status-${blockRun.status}`}><strong>{blockRun.status}</strong><span>{blockRun.reusedFrom === undefined ? attempt === undefined ? "Not attempted" : `Attempt ${attempt.attemptNumber}` : `Reused from #${blockRun.reusedFrom.sourceRunId.slice(-6)}`}</span>{attempt?.error === undefined ? null : <p>{attempt.error.message}</p>}{visibleOutputs?.map((output) => <details key={output.portId}><summary>{output.portId} · {output.context.kind}</summary><pre>{JSON.stringify(output.context.value, null, 2)}</pre></details>)}</div>}
   </section>;
 }
 
@@ -213,15 +230,33 @@ function RunPanel({
   events,
   blockLabels,
   busy,
+  selectedBlockId,
+  models,
+  runFamily,
+  comparison,
   onCancel,
   onRetry,
+  onRerun,
+  onVariants,
+  onSelectBranch,
+  onCompare,
+  onDecide,
 }: {
   run?: WorkflowRunSnapshot;
   events: WorkflowRunEvent[];
   blockLabels: ReadonlyMap<string, string>;
   busy?: WorkflowBusy;
+  selectedBlockId?: string;
+  models: WorkflowModelRoute[];
+  runFamily: WorkflowRunSnapshot[];
+  comparison?: WorkflowBranchComparison;
   onCancel(): void;
   onRetry(): void;
+  onRerun(mode: "local" | "downstream"): void;
+  onVariants(): void;
+  onSelectBranch(run: WorkflowRunSnapshot): void;
+  onCompare(): void;
+  onDecide(decision: "promote" | "discard"): void;
 }) {
   return <section className="workflow-inspector-section run-panel" aria-label="Workflow run status">
     <header><div><small>Latest run</small><strong>{run?.status ?? "Not started"}</strong></div>{run === undefined ? null : <span>#{run.run.runId.slice(-6)}</span>}</header>
@@ -230,7 +265,20 @@ function RunPanel({
       <div className="run-counts"><span>{run.blocks.filter((block) => block.status === "succeeded").length}/{run.blocks.length} complete</span><span>{run.highWaterSequence} events</span></div>
       {activeRun(run) ? <button type="button" disabled={busy !== undefined} onClick={onCancel}><CircleStop size={13} />Cancel run</button> : null}
       {run.status === "failed" || run.status === "cancelled" ? <button type="button" disabled={busy !== undefined} onClick={onRetry}><RefreshCcw size={13} />Retry as new run</button> : null}
+      {run.status === "succeeded" && selectedBlockId !== undefined ? <div className="workflow-branch-actions">
+        <button type="button" disabled={busy !== undefined} onClick={() => onRerun("local")}><RefreshCcw size={13} />Rerun block</button>
+        <button type="button" disabled={busy !== undefined} onClick={() => onRerun("downstream")}><GitBranch size={13} />Branch downstream</button>
+        <button type="button" title={models.length < 2 ? "Configure at least two enabled Workflow models" : "Create independent branches from two model routes"} disabled={busy !== undefined || models.length < 2} onClick={onVariants}><Sparkles size={13} />Cross-model variants</button>
+      </div> : null}
+      {run.run.branch === undefined ? null : <div className="workflow-branch-summary">
+        <span>{run.run.branch.rerunMode} branch</span>
+        <strong>{run.run.branch.modelRoute?.displayName ?? "Default model"}</strong>
+        <small>base #{run.run.branch.baseRunId.slice(-6)} · root {blockLabels.get(run.run.branch.rootBlockId) ?? run.run.branch.rootBlockId}</small>
+        <div><button type="button" disabled={busy !== undefined} onClick={onCompare}><GitCompareArrows size={13} />Compare</button><button type="button" disabled={busy !== undefined || run.status !== "succeeded" || comparison?.decision !== undefined} onClick={() => onDecide("promote")}><Check size={13} />Promote</button><button type="button" disabled={busy !== undefined || activeRun(run) || comparison?.decision !== undefined} onClick={() => onDecide("discard")}><Trash2 size={13} />Discard</button></div>
+      </div>}
     </>}
+    {runFamily.length <= 1 ? null : <div className="workflow-variant-list">{runFamily.map((member) => <button type="button" key={member.run.runId} className={member.run.runId === run?.run.runId ? "active" : ""} onClick={() => onSelectBranch(member)}><span>{member.run.branch?.modelRoute?.displayName ?? member.run.branch?.rerunMode ?? "Base run"}</span><strong>{member.status}</strong><small>#{member.run.runId.slice(-6)}</small></button>)}</div>}
+    {comparison === undefined ? null : <div className="workflow-comparison"><header><strong>Branch comparison</strong><span>{comparison.decision?.decision ?? `${comparison.blocks.filter((block) => block.outcome === "changed").length} changed`}</span></header>{comparison.blocks.map((block) => <div key={block.blockId}><span>{blockLabels.get(block.blockId) ?? block.blockId}</span><em className={`outcome-${block.outcome}`}>{block.outcome}</em></div>)}</div>}
     {events.length === 0 ? null : <ol className="workflow-events">{events.slice(-12).reverse().map((event) => <li key={event.eventId}><i /><div><strong>{eventLabel(event, blockLabels)}</strong><small>sequence {event.sequence}</small></div></li>)}</ol>}
   </section>;
 }
@@ -251,11 +299,15 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
   const [error, setError] = useState<string>();
   const [run, setRun] = useState<WorkflowRunSnapshot>();
   const [events, setEvents] = useState<WorkflowRunEvent[]>([]);
+  const [models, setModels] = useState<WorkflowModelRoute[]>([]);
+  const [runFamily, setRunFamily] = useState<WorkflowRunSnapshot[]>([]);
+  const [comparison, setComparison] = useState<WorkflowBranchComparison>();
 
   useEffect(() => {
     let disposed = false;
-    void api.listGraphs(projectId).then((loaded) => {
+    void Promise.all([api.listGraphs(projectId), api.listModels(projectId)]).then(([loaded, availableModels]) => {
       if (disposed) return;
+      setModels(availableModels);
       setGraphs(loaded);
       setGraph(loaded[0]);
       setSelectedBlockId(loaded[0]?.blocks[0]?.blockId);
@@ -266,6 +318,8 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
           if (disposed || remembered === undefined) return;
           setRun(remembered.run);
           setEvents(remembered.events);
+          setRunFamily(remembered.family);
+          setComparison(remembered.comparison);
         }, () => undefined);
       }
     }, (reason: unknown) => {
@@ -309,6 +363,19 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
     };
   }, [api, eventCursor, monitoredRunId, projectId, runIsActive]);
 
+  useEffect(() => {
+    if (!runFamily.some(activeRun)) return;
+    let disposed = false;
+    const timer = window.setInterval(() => {
+      void Promise.all(runFamily.map((member) => api.getRun(projectId, member.run.runId))).then((latest) => {
+        if (disposed) return;
+        setRunFamily(latest);
+        setRun((current) => latest.find((candidate) => candidate.run.runId === current?.run.runId) ?? current);
+      }, (reason: unknown) => { if (!disposed) setError(errorMessage(reason)); });
+    }, 350);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [api, projectId, runFamily]);
+
   const selectedBlock = graph?.blocks.find((block) => block.blockId === selectedBlockId);
   const editingDisabled = busy !== undefined || activeRun(run);
   const runIssue = graph === undefined ? "Create a workflow first." : workflowRunIssue(graph);
@@ -334,6 +401,8 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
       setDirty(false);
       setRun(undefined);
       setEvents([]);
+      setRunFamily([]);
+      setComparison(undefined);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -374,6 +443,8 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
       rememberRun(projectId, started);
       setRun(started);
       setEvents([]);
+      setRunFamily([started]);
+      setComparison(undefined);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -408,11 +479,63 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
       rememberRun(projectId, retried);
       setRun(retried);
       setEvents([]);
+      setRunFamily([retried]);
+      setComparison(undefined);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
       setBusy(undefined);
     }
+  };
+
+  const createBranch = async (mode: "local" | "downstream", model?: WorkflowModelRoute): Promise<WorkflowRunSnapshot | undefined> => {
+    if (run === undefined || selectedBlockId === undefined || run.status !== "succeeded") return undefined;
+    return api.rerun(projectId, run.run.runId, {
+      idempotencyKey: nextClientId(model === undefined ? `workflow-${mode}` : `workflow-variant-${model.modelId}`),
+      rootBlockId: selectedBlockId,
+      rerunMode: mode,
+      ...(model === undefined ? {} : { modelId: model.modelId }),
+    });
+  };
+
+  const rerunBranch = async (mode: "local" | "downstream"): Promise<void> => {
+    setBusy("branch"); setError(undefined); setComparison(undefined);
+    try {
+      const branch = await createBranch(mode);
+      if (branch !== undefined) {
+        setRunFamily([run!, ...await api.listBranchRuns(projectId, run!.run.runId)]);
+        setRun(branch); setEvents([]); rememberRun(projectId, branch);
+      }
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(undefined); }
+  };
+
+  const generateModelVariants = async (): Promise<void> => {
+    if (models.length < 2) return;
+    setBusy("branch"); setError(undefined); setComparison(undefined);
+    try {
+      const created = (await Promise.all(models.slice(0, 2).map((model) => createBranch("downstream", model))))
+        .filter((candidate): candidate is WorkflowRunSnapshot => candidate !== undefined);
+      if (run !== undefined) setRunFamily([run, ...await api.listBranchRuns(projectId, run.run.runId)]);
+      if (created[0] !== undefined) { setRun(created[0]); setEvents([]); rememberRun(projectId, created[0]); }
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(undefined); }
+  };
+
+  const compareBranch = async (): Promise<void> => {
+    if (run?.run.branch === undefined) return;
+    setBusy("compare"); setError(undefined);
+    try { setComparison(await api.compareRun(projectId, run.run.runId)); }
+    catch (reason) { setError(errorMessage(reason)); }
+    finally { setBusy(undefined); }
+  };
+
+  const decideBranch = async (decision: "promote" | "discard"): Promise<void> => {
+    if (run?.run.branch === undefined) return;
+    setBusy("decision"); setError(undefined);
+    try {
+      await api.decideBranch(projectId, run.run.runId, decision, nextClientId(`workflow-${decision}`));
+      setComparison(await api.compareRun(projectId, run.run.runId));
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { setBusy(undefined); }
   };
 
   const blockStatuses = new Map(run?.blocks.map((block) => [block.blockId, block.status]) ?? []);
@@ -465,11 +588,15 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
         setSelectedBlockId(selected?.blocks[0]?.blockId);
         setRun(undefined);
         setEvents([]);
+        setRunFamily([]);
+        setComparison(undefined);
         if (selected !== undefined) {
           void loadRememberedRun(api, projectId, selected.graphId).then((remembered) => {
             if (remembered !== undefined) {
               setRun(remembered.run);
               setEvents(remembered.events);
+              setRunFamily(remembered.family);
+              setComparison(remembered.comparison);
             }
           }, (reason: unknown) => setError(errorMessage(reason)));
         }
@@ -524,7 +651,15 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));
         setSelectedBlockId(undefined);
       }} />}
-      <RunPanel run={run} events={events} blockLabels={blockLabels} busy={busy} onCancel={() => void cancel()} onRetry={() => void retry()} />
+      <RunPanel run={run} events={events} blockLabels={blockLabels} busy={busy} selectedBlockId={selectedBlockId} models={models} runFamily={runFamily} comparison={comparison} onCancel={() => void cancel()} onRetry={() => void retry()} onRerun={(mode) => void rerunBranch(mode)} onVariants={() => void generateModelVariants()} onSelectBranch={(member) => {
+        setRun(member); setComparison(undefined); rememberRun(projectId, member);
+        void Promise.all([
+          api.listRunEvents(projectId, member.run.runId),
+          member.run.branch === undefined ? Promise.resolve(undefined) : api.compareRun(projectId, member.run.runId),
+        ]).then(([nextEvents, nextComparison]) => {
+          setEvents(nextEvents); setComparison(nextComparison);
+        }, (reason: unknown) => setError(errorMessage(reason)));
+      }} onCompare={() => void compareBranch()} onDecide={(decision) => void decideBranch(decision)} />
       {graph === undefined || runIssue === undefined ? null : <section className="workflow-inspector-section run-warning"><AlertTriangle size={14} /><div><strong>Run preflight</strong><p>{runIssue}</p></div></section>}
       {run?.status === "succeeded" ? <section className="workflow-inspector-section run-success"><Check size={14} /><div><strong>Run complete</strong><p>All block outputs and events are durable.</p></div></section> : null}
     </aside>

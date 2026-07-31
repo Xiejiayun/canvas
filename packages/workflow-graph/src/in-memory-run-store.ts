@@ -87,6 +87,14 @@ export class InMemoryWorkflowRunStore implements WorkflowRunStore {
     return clone(this.#runs.get(runKey(projectId, runId))?.snapshot);
   }
 
+  async listBranchRuns(projectId: string, baseRunId: string): Promise<WorkflowRunSnapshot[]> {
+    return clone([...this.#runs.values()]
+      .map((stored) => stored.snapshot)
+      .filter((snapshot) => snapshot.run.projectId === projectId && snapshot.run.branch?.baseRunId === baseRunId)
+      .sort((left, right) => left.run.createdAt.localeCompare(right.run.createdAt)
+        || left.run.runId.localeCompare(right.run.runId)));
+  }
+
   async listRunEvents(projectId: string, runId: string, afterSequence = 0): Promise<WorkflowRunEvent[]> {
     if (!Number.isSafeInteger(afterSequence) || afterSequence < 0) {
       throw new Error("InMemoryWorkflowRunStore: afterSequence must be a non-negative safe integer");

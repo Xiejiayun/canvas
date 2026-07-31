@@ -213,6 +213,13 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
       await wait(delayMs);
       if (request.currentPrototype !== undefined && request.createVariant === true) {
         const result = variantPrototype(request.currentPrototype, request.placeholderId, request.anchor, variantNumber);
+        result.variantOf = request.currentPrototype.artifactRevisionId ?? request.currentPrototype.id;
+        const baseRevisionId = request.variantBaseRevisionId ?? request.currentPrototype.artifactRevisionId;
+        if (baseRevisionId !== undefined) result.variantBaseRevisionId = baseRevisionId;
+        result.variantBranchId = `fixture-variant:${request.placeholderId}`;
+        if (request.modelId !== undefined) {
+          result.variantModelRoute = { providerId: "deterministic-demo", modelId: request.modelId, displayName: request.modelId };
+        }
         variantNumber += 1;
         return finishFixtureGeneration(request, result);
       }
@@ -351,7 +358,18 @@ type ArtifactDocument =
   | { kind: "diagram"; prototypeId: string; name: string; diagramType: DiagramType; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>>; createdAt?: string; updatedAt?: string }
   | { kind: "blank"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string };
 
-interface RevisionPayload { revisionId: string; revisionNumber: number; status: "draft" | "kept"; document: ArtifactDocument }
+interface RevisionPayload {
+  revisionId: string;
+  revisionNumber: number;
+  status: "draft" | "kept";
+  document: ArtifactDocument;
+  variant?: {
+    branchId: string;
+    baseArtifactRevisionId: string;
+    baseContentHash: string;
+    modelRoute: { providerId: string; modelId: string; displayName: string };
+  };
+}
 interface PlacementPayload { elementId?: string; transform?: { x?: number; y?: number }; width?: number; height?: number; locked?: boolean; revision?: RevisionPayload }
 interface DraftPayload { generationId: string; revision: RevisionPayload; placement?: PlacementPayload }
 
@@ -382,7 +400,23 @@ function revision(value: unknown): RevisionPayload {
   if (document.kind !== "ui" && document.kind !== "diagram" && document.kind !== "blank") throw new Error("Product API returned an unsupported artifact kind.");
   const status = record["status"];
   if (status !== "draft" && status !== "kept") throw new Error("Product API returned an unsupported revision status.");
-  return { revisionId: string(record["revisionId"]), revisionNumber: number(record["revisionNumber"], 1), status, document };
+  const variantValue = record["variant"];
+  let variant: RevisionPayload["variant"];
+  if (variantValue !== undefined) {
+    const lineage = object(variantValue);
+    const route = object(lineage["modelRoute"]);
+    variant = {
+      branchId: string(lineage["branchId"]),
+      baseArtifactRevisionId: string(lineage["baseArtifactRevisionId"]),
+      baseContentHash: string(lineage["baseContentHash"]),
+      modelRoute: {
+        providerId: string(route["providerId"]),
+        modelId: string(route["modelId"]),
+        displayName: string(route["displayName"]),
+      },
+    };
+  }
+  return { revisionId: string(record["revisionId"]), revisionNumber: number(record["revisionNumber"], 1), status, document, ...(variant === undefined ? {} : { variant }) };
 }
 
 function placement(value: unknown): PlacementPayload {
@@ -443,6 +477,12 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
     ...(document.createdAt === undefined ? {} : { artifactCreatedAt: document.createdAt }),
     ...(document.updatedAt === undefined ? {} : { artifactUpdatedAt: document.updatedAt }),
     ...(generationId === undefined ? {} : { generationId }),
+    ...(input.variant === undefined ? {} : {
+      variantOf: input.variant.baseArtifactRevisionId,
+      variantBranchId: input.variant.branchId,
+      variantBaseRevisionId: input.variant.baseArtifactRevisionId,
+      variantModelRoute: structuredClone(input.variant.modelRoute),
+    }),
     title: document.name,
     status: input.status,
     x,
@@ -558,6 +598,8 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     idempotencyKey: string,
     contextRevisionId?: string,
     artifactReferences: GenerationRequest["artifactReferences"] = [],
+    modelId?: string,
+    variantBaseRevisionId?: string,
     onProgress?: (phase: GenerationPhase) => void,
   ) => {
     onProgress?.("structuring");
@@ -569,6 +611,8 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       anchor,
       ...(contextRevisionId === undefined ? {} : { contextRevisionId }),
       artifactReferences,
+      ...(modelId === undefined ? {} : { modelId }),
+      ...(variantBaseRevisionId === undefined ? {} : { variantBaseRevisionId }),
     }) });
     const drafts = body["drafts"];
     if (!Array.isArray(drafts) || drafts[0] === undefined) throw new Error("Product API returned no generated Draft.");
@@ -616,7 +660,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       }))["context"]);
     },
     async createWorkspace(entry) {
-      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], entry.onProgress);
+      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], undefined, undefined, entry.onProgress);
       return { projectId, boardId: created.boardId, boardRevision: created.boardRevision, contextRevisionId: created.contextRevisionId, projectName: entry.intent.trim().slice(0, 42) || "Untitled project", intent: entry.intent, prototypes: [created.prototype], conversations: [
         { id: `${entry.placeholderId}:prompt`, role: "user", text: entry.intent, createdAt: now() },
         { id: `${entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${created.prototype.kind} Draft.`, createdAt: now() },
@@ -634,6 +678,8 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
         generation.placeholderId,
         generation.contextRevisionId,
         generation.artifactReferences,
+        generation.modelId,
+        generation.variantBaseRevisionId,
         generation.onProgress,
       )).prototype;
     },

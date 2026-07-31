@@ -1,5 +1,6 @@
 export * from "./contracts.js";
 export * from "./in-memory-run-store.js";
+export * from "./in-memory-branch-decision-store.js";
 export * from "./run-contracts.js";
 export * from "./run-engine.js";
 export * from "./run-projection.js";

@@ -29,6 +29,7 @@ export interface WorkflowPortInput {
 
 export interface WorkflowBlockExecutionInput {
   runId: string;
+  modelRoute?: import("./run-contracts.js").WorkflowModelRoute;
   graph: WorkflowGraphDocument;
   block: WorkflowBlock;
   attemptNumber: number;
@@ -126,7 +127,8 @@ function latestOutput(
   portId: string,
 ): WorkflowContextValue {
   const block = blockSnapshot(snapshot, blockId);
-  const output = block.attempts.at(-1)?.outputs?.find((candidate) => candidate.portId === portId);
+  const output = (block.reusedFrom?.outputs ?? block.attempts.at(-1)?.outputs)
+    ?.find((candidate) => candidate.portId === portId);
   if (block.status !== "succeeded" || output === undefined) {
     throw new Error(`WorkflowRunEngine: dependency ${blockId}.${portId} has no successful output`);
   }
@@ -323,6 +325,9 @@ export class WorkflowRunEngine {
             const block = graph.blocks.find((candidate) => candidate.blockId === blockId)!;
             const execution: Promise<SettledBlock> = this.#deps.executor.executeBlock({
               runId,
+              ...(snapshot.run.branch?.modelRoute === undefined ? {} : {
+                modelRoute: structuredClone(snapshot.run.branch.modelRoute),
+              }),
               graph: structuredClone(graph),
               block: structuredClone(block),
               attemptNumber,

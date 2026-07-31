@@ -411,5 +411,29 @@ depends on durable revision, graph, and Agent truth established earlier.
   Production-build browser acceptance saved Memory r2, completed an exact `@`
   reference Generation, rendered two surfaces, forced a concurrent r3 conflict,
   recovered the latest revision, and found no page overflow at 1440x1000.
-- Phase 4 batch 3 is next: immutable branch lineage, local versus downstream
-  rerun, compare/promote/discard, and true cross-model variants.
+- Phase 4 batch 3 is complete: each Workflow branch is an immutable Run lineage
+  pinned to its base Run, graph revision, rerun root, local/downstream mode,
+  reused block outputs, and optional server-resolved model route. Local rerun
+  executes only the selected block; downstream rerun invalidates its exact
+  descendants; unchanged branches reuse byte-equivalent typed outputs without
+  synthetic Attempts. Compare reports changed/unchanged/reused/incomplete output
+  states, while Promote and Discard append one terminal decision instead of
+  rewriting lineage. Cross-model Workflow variants create independent Runs, and
+  Canvas variants persist a separate Prototype branch ID, base revision/hash,
+  and concrete provider/model route through later child edits. The fake runtime
+  exposes two truthful model routes by default; Aerial deployments opt into
+  additional routes with `ENABLED_MODEL_IDS`. Workflow tests pass 19/19,
+  Product Runtime tests 54/54, Product tests 168/168, Persistence unit tests
+  90/90, the complete 132-case real PostgreSQL suite and runtime PostgreSQL E2E
+  pass, and repository-wide verification succeeds. PostgreSQL v15 adds indexed
+  branch-family lookup without changing the checksum of the already-applied v14
+  migration. Production-build browser acceptance completed two Workflow model
+  branches with Compare, Promote, and Discard, then completed two Canvas model
+  variants sequentially through Board CAS. Browser refresh and runtime restart
+  restored the base Run plus both siblings; the discarded branch automatically
+  restored its terminal comparison decision with invalid Promote/Discard actions
+  disabled. The kept Canvas lineage recovered after restart, the discarded
+  lineage stayed removed, zero browser/HTTP errors appeared, and the page had no
+  overflow at 1440x1000.
+- Phase 4 batch 4 is next: content search, jump-to-result, frames,
+  collapse/expand, bookmarks, and scalable Canvas organization.

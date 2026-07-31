@@ -54,6 +54,11 @@ export {
 export {
   PostgresPrototypeDraftSaveFacade,
 } from "./prototype-draft-save-facade.js";
+export {
+  PostgresWorkflowBranchDecisionStore,
+  WorkflowBranchDecisionStoreError,
+} from "./workflow-branch-decision-store.js";
+export type { WorkflowBranchDecisionStoreErrorCode } from "./workflow-branch-decision-store.js";
 export type {
   PrototypeDraftBoardWrite,
   PrototypeDraftRevisionWrite,

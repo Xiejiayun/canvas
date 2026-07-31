@@ -21,7 +21,17 @@ interface ApiHandlerResponse {
 }
 
 interface WorkflowRunSnapshotView {
-  run: { runId: string; graphVersion: number };
+  run: {
+    runId: string;
+    graphVersion: number;
+    branch?: {
+      branchId: string;
+      baseRunId: string;
+      rootBlockId: string;
+      rerunMode: string;
+      modelRoute?: { providerId: string; modelId: string; displayName: string };
+    };
+  };
   status: string;
   highWaterSequence: number;
   blocks: Array<{
@@ -159,6 +169,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       agentActorId: "agent-demo",
       providerId: "deterministic-fake-provider",
       modelOrAgentId: "deterministic-fake-v1",
+      enabledModelIds: ["deterministic-fake-v1", "deterministic-fake-v2"],
       capabilityContractVersion: "v1",
       workerOwner: "runtime-smoke",
       workerLeaseMs: 5_000,
@@ -339,6 +350,40 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       "run_succeeded",
     ]);
     assert.deepEqual(workflowEvents.slice(1, 3).map((event) => event.blockId), ["brief", "brief"]);
+
+    const workflowModels = await workflowRunHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/workflow-models",
+    });
+    assert.deepEqual((objectBody(workflowModels)["models"] as Array<{ modelId: string }>).map((model) => model.modelId), [
+      "deterministic-fake-v1",
+      "deterministic-fake-v2",
+    ]);
+    const workflowBranchCreated = await workflowRunHandler({
+      method: "POST",
+      path: `${workflowRunPath}/rerun`,
+      body: {
+        idempotencyKey: "runtime-workflow-model-variant",
+        rootBlockId: "brief",
+        rerunMode: "local",
+        modelId: "deterministic-fake-v2",
+      },
+    });
+    assert.equal(workflowBranchCreated.statusCode, 202);
+    const workflowBranchId = workflowRunSnapshot(workflowBranchCreated).run.runId;
+    const workflowBranchPath = `/api/projects/project-demo/workflow-runs/${encodeURIComponent(workflowBranchId)}`;
+    const completedWorkflowBranch = await waitForSucceededWorkflowRun(workflowRunHandler, workflowBranchId);
+    assert.equal(completedWorkflowBranch.run.branch?.baseRunId, workflowRunId);
+    assert.equal(completedWorkflowBranch.run.branch?.modelRoute?.modelId, "deterministic-fake-v2");
+    const workflowBranchComparison = await workflowRunHandler({ method: "GET", path: `${workflowBranchPath}/compare` });
+    assert.equal(workflowBranchComparison.statusCode, 200);
+    assert.equal((objectBody(workflowBranchComparison)["blocks"] as Array<{ outcome: string }>)[0]?.outcome, "unchanged");
+    const workflowBranchPromotion = await workflowRunHandler({
+      method: "POST",
+      path: `${workflowBranchPath}/promote`,
+      body: { idempotencyKey: "runtime-workflow-promote" },
+    });
+    assert.equal((objectBody(workflowBranchPromotion)["decision"] as { decision: string }).decision, "promoted");
 
     const createRequest = {
       method: "POST",
@@ -627,6 +672,14 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       await workflowRunHandler({ method: "GET", path: `${workflowRunPath}/events` }),
       completedWorkflowEvents,
     );
+    assert.deepEqual(
+      workflowRunSnapshot(await workflowRunHandler({ method: "GET", path: workflowBranchPath })),
+      completedWorkflowBranch,
+    );
+    assert.deepEqual(await workflowRunHandler({ method: "GET", path: `${workflowBranchPath}/compare` }), {
+      ...workflowBranchComparison,
+      body: { ...objectBody(workflowBranchComparison), decision: objectBody(workflowBranchPromotion)["decision"] },
+    });
     assert.deepEqual(await handler({ method: "GET", path: orchestrationListPath }), orchestrationList);
     assert.deepEqual(await handler({ method: "GET", path: orchestrationRunPath }), orchestrationSnapshot);
     assert.deepEqual(await handler({ method: "GET", path: repairArtifactPath }), repairArtifactResponse);
@@ -1498,6 +1551,36 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     });
     assert.deepEqual(objectBody(staleAgentCandidates)["candidateSets"], []);
 
+    const modelVariantGeneration = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/generations",
+      body: {
+        idempotencyKey: "runtime-cross-model-variant",
+        intent: "Create a second independent operations direction",
+        kind: "mobile",
+        scope: "prototype",
+        anchor: { x: 1_520, y: 120 },
+        contextRevisionId: savedContext.id,
+        artifactReferences: [],
+        modelId: "deterministic-fake-v2",
+        variantBaseRevisionId: referencePrototype.artifactRevisionId,
+      },
+    });
+    assert.equal(modelVariantGeneration.statusCode, 201);
+    const modelVariantRevision = (objectBody(modelVariantGeneration)["drafts"] as Array<{
+      revision: {
+        revisionId: string;
+        variant: { branchId: string; baseArtifactRevisionId: string; modelRoute: { modelId: string } };
+      };
+    }>)[0]!.revision;
+    assert.equal(modelVariantRevision.variant.baseArtifactRevisionId, referencePrototype.artifactRevisionId);
+    assert.equal(modelVariantRevision.variant.modelRoute.modelId, "deterministic-fake-v2");
+    const storedVariant = await verificationPool.query(
+      "SELECT variant_lineage FROM prototype_artifact_revision WHERE revision_id = $1",
+      [modelVariantRevision.revisionId],
+    );
+    assert.deepEqual(storedVariant.rows[0]?.["variant_lineage"], modelVariantRevision.variant);
+
     shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);
@@ -1516,6 +1599,11 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       (objectBody(workspaceAfterContextRestart)["board"] as { contextRevisionId: string }).contextRevisionId,
       savedContext.id,
     );
+    const recoveredVariant = (objectBody(workspaceAfterContextRestart)["prototypes"] as Array<{
+      revision: { revisionId: string; variant?: { branchId: string; modelRoute: { modelId: string } } };
+    }>).find((prototype) => prototype.revision.revisionId === modelVariantRevision.revisionId);
+    assert.equal(recoveredVariant?.revision.variant?.branchId, modelVariantRevision.variant.branchId);
+    assert.equal(recoveredVariant?.revision.variant?.modelRoute.modelId, "deterministic-fake-v2");
 
     shutdownStarted = Date.now();
     await runtime.stop();

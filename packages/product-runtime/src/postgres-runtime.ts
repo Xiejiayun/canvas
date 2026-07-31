@@ -38,6 +38,7 @@ import {
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
   PostgresWorkflowGraphStore,
+  PostgresWorkflowBranchDecisionStore,
   PostgresWorkflowRunStore,
   recoverUndoLineageProjection,
   type SqlClient,
@@ -869,6 +870,7 @@ export function createPostgresRuntimeComposition(
       const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
       const workflowGraphStore = new PostgresWorkflowGraphStore(resource.sql);
       const workflowRunStore = new PostgresWorkflowRunStore(resource.sql);
+      const workflowBranchDecisions = new PostgresWorkflowBranchDecisionStore(resource.sql);
       const agentOrchestrationStore = new PostgresAgentOrchestrationStore(resource.sql);
       const projectContextStore = new PostgresProjectContextStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
@@ -928,6 +930,7 @@ export function createPostgresRuntimeComposition(
         boardId: config.boardId,
         tenantId: config.tenantId,
         actorId: config.callerActorId,
+        enabledModelIds: config.enabledModelIds,
       }, undefined, generationProvider);
       const projectContextHandler = createProjectContextHandler(
         projectContextStore,
@@ -997,11 +1000,17 @@ export function createPostgresRuntimeComposition(
         workflowRunHandler: createWorkflowRunHandler({
           graphReader: workflowGraphStore,
           runStore: workflowRunStore,
+          branchDecisions: workflowBranchDecisions,
           engine: workflowEngine,
         }, {
           projectId: config.projectId,
           actorId: config.callerActorId,
           authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
+          modelRoutes: config.enabledModelIds.map((modelId) => ({
+            providerId: config.providerId,
+            modelId,
+            displayName: modelId,
+          })),
         }),
         handler: (raw) => {
           const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)

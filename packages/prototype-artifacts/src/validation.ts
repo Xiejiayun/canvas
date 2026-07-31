@@ -274,12 +274,24 @@ export function validatePrototypeArtifactRecord(input: unknown): asserts input i
 
 export function validatePrototypeArtifactRevisionRecord(input: unknown): asserts input is PrototypeArtifactRevisionRecord {
   const value = object(input, "revision");
-  closed(value, ["revisionId", "artifactId", "projectId", "revisionNumber", "parentRevisionId", "status", "document", "contentHash", "createdBy", "createdAt"], "revision");
+  closed(value, ["revisionId", "artifactId", "projectId", "revisionNumber", "parentRevisionId", "variant", "status", "document", "contentHash", "createdBy", "createdAt"], "revision");
   string(value, "revisionId", "revision");
   string(value, "artifactId", "revision");
   string(value, "projectId", "revision");
   integer(value, "revisionNumber", "revision");
   optionalString(value, "parentRevisionId", "revision");
+  if (value["variant"] !== undefined) {
+    const variant = object(value["variant"], "revision.variant");
+    closed(variant, ["branchId", "baseArtifactRevisionId", "baseContentHash", "modelRoute"], "revision.variant");
+    string(variant, "branchId", "revision.variant");
+    string(variant, "baseArtifactRevisionId", "revision.variant");
+    string(variant, "baseContentHash", "revision.variant");
+    const route = object(variant["modelRoute"], "revision.variant.modelRoute");
+    closed(route, ["providerId", "modelId", "displayName"], "revision.variant.modelRoute");
+    string(route, "providerId", "revision.variant.modelRoute");
+    string(route, "modelId", "revision.variant.modelRoute");
+    string(route, "displayName", "revision.variant.modelRoute");
+  }
   const status = string(value, "status", "revision");
   if (status !== "draft" && status !== "kept") fail("revision.status", "is unsupported");
   validatePrototypeArtifactDocument(value["document"]);

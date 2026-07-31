@@ -112,6 +112,7 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
     "/api/projects/:projectId/workflows/:graphId/runs",
     handlers.workflowRun,
   );
+  registerGetRoute(app, "/api/projects/:projectId/workflow-models", handlers.workflowRun);
   registerGetRoute(
     app,
     "/api/projects/:projectId/workflow-runs/:runId",
@@ -120,6 +121,11 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
   registerGetRoute(
     app,
     "/api/projects/:projectId/workflow-runs/:runId/events",
+    handlers.workflowRun,
+  );
+  registerGetRoute(
+    app,
+    "/api/projects/:projectId/workflow-runs/:runId/branches",
     handlers.workflowRun,
   );
   registerPostRoute(
@@ -132,6 +138,10 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): 
     "/api/projects/:projectId/workflow-runs/:runId/retry",
     handlers.workflowRun,
   );
+  registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/rerun", handlers.workflowRun);
+  registerGetRoute(app, "/api/projects/:projectId/workflow-runs/:runId/compare", handlers.workflowRun);
+  registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/promote", handlers.workflowRun);
+  registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/discard", handlers.workflowRun);
   registerPostRoute(app, "/api/projects/:projectId/generations", handlers.workspace);
   registerGetRoute(
     app,

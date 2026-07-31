@@ -18,12 +18,37 @@ export interface WorkflowRunPolicy {
   maxAttemptsPerBlock: number;
 }
 
+export type WorkflowRerunMode = "local" | "downstream";
+
+export interface WorkflowModelRoute {
+  providerId: ID;
+  modelId: ID;
+  displayName: string;
+}
+
+export interface WorkflowReusedBlock {
+  blockId: ID;
+  sourceRunId: ID;
+  sourceAttemptNumber?: number;
+  outputs: WorkflowPortOutput[];
+}
+
+export interface WorkflowRunBranchLineage {
+  branchId: ID;
+  baseRunId: ID;
+  rootBlockId: ID;
+  rerunMode: WorkflowRerunMode;
+  reusedBlocks: WorkflowReusedBlock[];
+  modelRoute?: WorkflowModelRoute;
+}
+
 export interface WorkflowRun {
   runId: ID;
   projectId: ID;
   graphId: ID;
   graphVersion: number;
   policy: WorkflowRunPolicy;
+  branch?: WorkflowRunBranchLineage;
   createdBy: ID;
   createdAt: ISODateTime;
 }
@@ -143,6 +168,7 @@ export interface WorkflowBlockRunSnapshot {
   blockId: ID;
   status: WorkflowBlockRunStatus;
   attempts: WorkflowBlockAttemptSnapshot[];
+  reusedFrom?: Omit<WorkflowReusedBlock, "blockId">;
 }
 
 export interface WorkflowRunSnapshot {
@@ -154,6 +180,28 @@ export interface WorkflowRunSnapshot {
   cancelRequestedAt?: ISODateTime;
   finishedAt?: ISODateTime;
   failureReason?: string;
+}
+
+export type WorkflowBranchDecisionKind = "promoted" | "discarded";
+
+export interface WorkflowBranchDecision {
+  decisionId: ID;
+  projectId: ID;
+  branchId: ID;
+  runId: ID;
+  decision: WorkflowBranchDecisionKind;
+  decidedBy: ID;
+  decidedAt: ISODateTime;
+}
+
+export interface DecideWorkflowBranchInput {
+  decision: WorkflowBranchDecision;
+  idempotencyKey: ID;
+}
+
+export interface WorkflowBranchDecisionStore {
+  getDecision(projectId: ID, branchId: ID): Promise<WorkflowBranchDecision | undefined>;
+  decide(input: DecideWorkflowBranchInput): Promise<WorkflowBranchDecision>;
 }
 
 export interface CreateWorkflowRunInput {
@@ -178,6 +226,7 @@ export interface WorkflowGraphReader {
 export interface WorkflowRunStore {
   createRun(input: CreateWorkflowRunInput): Promise<WorkflowRunSnapshot>;
   getRunSnapshot(projectId: ID, runId: ID): Promise<WorkflowRunSnapshot | undefined>;
+  listBranchRuns(projectId: ID, baseRunId: ID): Promise<WorkflowRunSnapshot[]>;
   listRunEvents(projectId: ID, runId: ID, afterSequence?: number): Promise<WorkflowRunEvent[]>;
   appendEvent(input: AppendWorkflowRunEventInput): Promise<WorkflowRunSnapshot>;
 }

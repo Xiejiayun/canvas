@@ -7,6 +7,7 @@ export interface WorkflowResearchInput {
   instructions: string;
   sourceRefs: string[];
   signal: AbortSignal;
+  modelId?: string;
 }
 
 export interface WorkflowResearchProvider {
@@ -23,6 +24,7 @@ export const deterministicWorkflowResearchProvider: WorkflowResearchProvider = {
       summary: `Simulated research for: ${input.query}`,
       findings: [],
       sourceRefs: [...input.sourceRefs],
+      ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
     };
   },
 };
@@ -115,7 +117,7 @@ export class AerialWorkflowResearchProvider implements WorkflowResearchProvider 
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({
-        model: this.#model,
+        model: input.modelId ?? this.#model,
         instructions: [
           "Research the supplied question using only evidence available to you and the supplied source references.",
           "Keep claims distinct from evidence. Never invent a source. State uncertainty explicitly.",

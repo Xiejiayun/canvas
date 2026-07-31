@@ -97,6 +97,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
           instructions: block.config.instructions,
           sourceRefs,
           signal: input.signal,
+          ...(input.modelRoute === undefined ? {} : { modelId: input.modelRoute.modelId }),
         });
         return output("research", "research-result", result);
       } catch (error) {
@@ -118,6 +119,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
           kind: block.kind === "prototype" ? "web" : "diagram",
           scope: "project",
           anchor: { x: block.position.x, y: block.position.y },
+          ...(input.modelRoute === undefined ? {} : { modelId: input.modelRoute.modelId }),
         },
       });
       const body = record(response.body);

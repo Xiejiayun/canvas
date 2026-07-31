@@ -1014,7 +1014,52 @@ const MIGRATIONS: readonly Migration[] = [
          CONSTRAINT project_context_save_revision_fkey
            FOREIGN KEY (project_id, revision_id)
            REFERENCES project_context_revision (project_id, revision_id)
+      )`,
+    ],
+  },
+  {
+    version: 14,
+    name: "workflow_branch_decisions",
+    statements: [
+      `ALTER TABLE prototype_artifact_revision
+         ADD COLUMN variant_lineage JSONB,
+         ADD CONSTRAINT prototype_artifact_revision_variant_check CHECK (
+           variant_lineage IS NULL OR jsonb_typeof(variant_lineage) = 'object'
+         )`,
+      `CREATE UNIQUE INDEX prototype_artifact_variant_branch_key
+         ON prototype_artifact_revision (project_id, ((variant_lineage)->>'branchId'))
+         WHERE variant_lineage IS NOT NULL AND revision_number = 1`,
+      `CREATE UNIQUE INDEX workflow_run_branch_id_key
+         ON workflow_run (project_id, ((document->'branch')->>'branchId'))
+         WHERE document ? 'branch'`,
+      `CREATE TABLE workflow_branch_decision (
+         project_id TEXT NOT NULL,
+         branch_id TEXT NOT NULL,
+         run_id TEXT NOT NULL,
+         decision_id TEXT NOT NULL,
+         decision TEXT NOT NULL CHECK (decision IN ('promoted', 'discarded')),
+         decided_by TEXT NOT NULL,
+         decided_at TIMESTAMPTZ NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         PRIMARY KEY (project_id, branch_id),
+         UNIQUE (project_id, decision_id),
+         UNIQUE (project_id, decided_by, idempotency_key),
+         CONSTRAINT workflow_branch_decision_run_fkey
+           FOREIGN KEY (project_id, run_id)
+           REFERENCES workflow_run (project_id, run_id),
+         CONSTRAINT workflow_branch_decision_identity_check
+           CHECK (project_id <> '' AND branch_id <> '' AND run_id <> '' AND decision_id <> '' AND decided_by <> '')
        )`,
+    ],
+  },
+  {
+    version: 15,
+    name: "workflow_branch_lookup",
+    statements: [
+      `CREATE INDEX workflow_run_branch_base_idx
+         ON workflow_run (project_id, ((document->'branch')->>'baseRunId'), created_at, run_id)
+         WHERE document ? 'branch'`,
     ],
   },
 ];

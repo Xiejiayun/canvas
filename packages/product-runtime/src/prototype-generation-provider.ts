@@ -20,6 +20,7 @@ import type { PromptContextProjection } from "@societas/project-context";
 
 export interface PrototypeGenerationInput extends DemoGenerationInput {
   promptContext?: PromptContextProjection;
+  modelId?: string;
 }
 
 export interface PrototypeGenerationResult {
@@ -511,7 +512,7 @@ export class AerialPrototypeGenerationProvider implements PrototypeGenerationPro
         method: "POST",
         headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({
-          model: this.#model,
+          model: input.modelId ?? this.#model,
           instructions: AESTHETIC_SYSTEM_PROMPT,
           input: requestInput,
           text: {

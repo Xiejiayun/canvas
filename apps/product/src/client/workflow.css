@@ -133,6 +133,26 @@
 .run-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2563eb, #14b8a6); transition: width .25s; }
 .run-counts { display: flex; justify-content: space-between; color: #8493a8; font-size: 8px; }
 .run-panel button { width: 100%; }
+.workflow-branch-actions { display: grid; gap: 6px; }
+.workflow-branch-summary { display: grid; gap: 5px; padding: 9px; border: 1px solid #cfe0f8; border-radius: 10px; background: #f5f9ff; }
+.workflow-branch-summary > span { color: #3b6fab; font-size: 8px; font-weight: 760; text-transform: uppercase; }
+.workflow-branch-summary > strong { color: #243b5a; font-size: 10px; }
+.workflow-branch-summary > small { overflow: hidden; color: #7185a1; font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-branch-summary > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.workflow-branch-summary > div button { min-width: 0; padding: 0 5px; font-size: 7px; }
+.workflow-variant-list { display: grid; gap: 5px; }
+.workflow-variant-list > button { display: grid; width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 8px 9px; border: 1px solid #dbe3ef; border-radius: 9px; background: #fff; color: #52647c; text-align: left; }
+.workflow-variant-list > button.active { border-color: #7ba6e8; background: #f3f7ff; }
+.workflow-variant-list span { overflow: hidden; font-size: 8px; font-weight: 720; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-variant-list strong { color: #3974b7; font-size: 7px; text-transform: uppercase; }
+.workflow-variant-list small { grid-column: 1 / -1; color: #94a3b8; font-family: ui-monospace, Consolas, monospace; font-size: 7px; }
+.workflow-comparison { display: grid; gap: 5px; padding: 9px; border: 1px solid #dbe3ef; border-radius: 10px; background: #fff; }
+.workflow-comparison > header, .workflow-comparison > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.workflow-comparison > header { padding-bottom: 5px; border-bottom: 1px solid #e7ecf3; }
+.workflow-comparison > header strong, .workflow-comparison > div span { overflow: hidden; color: #475569; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-comparison > header span, .workflow-comparison em { color: #7c8da3; font-size: 7px; font-style: normal; text-transform: uppercase; }
+.workflow-comparison .outcome-changed { color: #b45309; }
+.workflow-comparison .outcome-reused { color: #0f766e; }
 .workflow-events { display: grid; gap: 8px; max-height: 260px; margin: 2px 0 0; overflow-y: auto; padding: 0; list-style: none; }
 .workflow-events li { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: center; gap: 7px; }
 .workflow-events li > i { width: 6px; height: 6px; border-radius: 50%; background: #5b8bd5; box-shadow: 0 0 0 3px #edf4ff; }

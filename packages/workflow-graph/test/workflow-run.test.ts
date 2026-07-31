@@ -177,6 +177,87 @@ test("executes dependency order, passes typed context, and reconstructs the dura
   await assert.rejects(store.listRunEvents("project-1", "run-1", -1), /afterSequence/u);
 });
 
+test("branch runs reuse immutable base output and execute only their declared local root", async () => {
+  const document = graph();
+  const store = new InMemoryWorkflowRunStore(reader(document));
+  const branched = run({
+    runId: "run-branch-1",
+    branch: {
+      branchId: "branch-1",
+      baseRunId: "run-base",
+      rootBlockId: "prototype",
+      rerunMode: "local",
+      reusedBlocks: [{
+        blockId: "input",
+        sourceRunId: "run-base",
+        sourceAttemptNumber: 1,
+        outputs: [{ portId: "value", context: { kind: "text", value: "base brief" } }],
+      }],
+      modelRoute: {
+        providerId: "provider-a",
+        modelId: "model-b",
+        displayName: "Model B",
+      },
+    },
+  });
+  await store.createRun({ run: branched, idempotencyKey: "branch-1" });
+  const seen: WorkflowBlockExecutionInput[] = [];
+  const snapshot = await engine(document, store, async (input) => {
+    seen.push(input);
+    return output(input);
+  }).execute("project-1", "run-branch-1");
+
+  assert.equal(snapshot.status, "succeeded");
+  assert.deepEqual(seen.map((input) => input.block.blockId), ["prototype"]);
+  assert.deepEqual(seen[0]?.inputs[0]?.values, [{ kind: "text", value: "base brief" }]);
+  assert.equal(seen[0]?.modelRoute?.modelId, "model-b");
+  assert.deepEqual(snapshot.blocks.find((item) => item.blockId === "input")?.reusedFrom, {
+    sourceRunId: "run-base",
+    sourceAttemptNumber: 1,
+    outputs: [{ portId: "value", context: { kind: "text", value: "base brief" } }],
+  });
+  assert.deepEqual((await store.listRunEvents("project-1", "run-branch-1")).map((event) => event.type), [
+    "run_started", "block_started", "block_succeeded", "run_succeeded",
+  ]);
+});
+
+test("branch snapshots reject missing reuse and reused downstream descendants", async () => {
+  const document = graph();
+  const missingReuse = new InMemoryWorkflowRunStore(reader(document));
+  await assert.rejects(missingReuse.createRun({
+    run: run({
+      runId: "bad-local",
+      branch: {
+        branchId: "bad-local-branch",
+        baseRunId: "base-run",
+        rootBlockId: "prototype",
+        rerunMode: "local",
+        reusedBlocks: [],
+      },
+    }),
+    idempotencyKey: "bad-local",
+  }), /execute exactly its local invalidation set/u);
+
+  const reusedDescendant = new InMemoryWorkflowRunStore(reader(document));
+  await assert.rejects(reusedDescendant.createRun({
+    run: run({
+      runId: "bad-downstream",
+      branch: {
+        branchId: "bad-downstream-branch",
+        baseRunId: "base-run",
+        rootBlockId: "input",
+        rerunMode: "downstream",
+        reusedBlocks: [{
+          blockId: "prototype",
+          sourceRunId: "base-run",
+          outputs: [{ portId: "artifact", context: { kind: "artifact-revision", value: { revisionId: "old" } } }],
+        }],
+      },
+    }),
+    idempotencyKey: "bad-downstream",
+  }), /execute exactly its downstream invalidation set/u);
+});
+
 test("bounds independent work by maxParallelism", async () => {
   const document = graph({
     blocks: [block("a", "input", 0), block("b", "input", 100), block("c", "input", 200)],

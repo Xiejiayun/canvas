@@ -13,7 +13,9 @@ import {
   createPgSqlClient,
   PostgresCodecError,
   PostgresWorkflowGraphStore,
+  PostgresWorkflowBranchDecisionStore,
   PostgresWorkflowRunStore,
+  WorkflowBranchDecisionStoreError,
   WorkflowRunStoreError,
   type SqlClient,
 } from "../src/index.js";
@@ -388,6 +390,71 @@ export function registerWorkflowRunContracts(harness: PostgresContractHarness): 
         },
       });
       assert.equal(snapshot.highWaterSequence, 2);
+    });
+  });
+
+  test("[WR07] branch lineage survives restart and one append-only promote decision wins", async () => {
+    await harness.withDatabase(async (database) => {
+      const graphStore = new PostgresWorkflowGraphStore(database.client);
+      const document = graph();
+      await saveGraph(graphStore, document);
+      const runStore = new PostgresWorkflowRunStore(database.client);
+      await runStore.createRun({ run: run(), idempotencyKey: "base-1" });
+      let eventId = 0;
+      let time = Date.parse(NOW);
+      const runtime = new WorkflowRunEngine({
+        graphReader: graphStore,
+        runStore,
+        executor: { executeBlock: async (input) => output(input) },
+        clock: { now: () => new Date(time += 1_000).toISOString() },
+        mintEventId: () => `event-branch-${++eventId}`,
+      });
+      const base = await runtime.execute("project-1", "run-1");
+      const input = base.blocks.find((block) => block.blockId === "input")!;
+      const branchRun = run({
+        runId: "run-branch-1",
+        createdAt: "2026-07-31T12:00:06.000Z",
+        branch: {
+          branchId: "branch-1",
+          baseRunId: "run-1",
+          rootBlockId: "prototype",
+          rerunMode: "local",
+          reusedBlocks: [{
+            blockId: "input",
+            sourceRunId: "run-1",
+            sourceAttemptNumber: 1,
+            outputs: structuredClone(input.attempts[0]!.outputs!),
+          }],
+          modelRoute: { providerId: "provider-2", modelId: "model-2", displayName: "Model Two" },
+        },
+      });
+      await runStore.createRun({ run: branchRun, idempotencyKey: "branch-1" });
+      const completed = await runtime.execute("project-1", "run-branch-1");
+      assert.equal(completed.status, "succeeded");
+      assert.equal(completed.blocks.find((block) => block.blockId === "input")?.reusedFrom?.sourceRunId, "run-1");
+      assert.equal((await new PostgresWorkflowRunStore(database.client).getRunSnapshot("project-1", "run-branch-1"))?.run.branch?.modelRoute?.modelId, "model-2");
+      assert.deepEqual(
+        (await new PostgresWorkflowRunStore(database.client).listBranchRuns("project-1", "run-1")).map((item) => item.run.runId),
+        ["run-branch-1"],
+      );
+
+      const decisions = new PostgresWorkflowBranchDecisionStore(database.client);
+      const decision = {
+        decisionId: "decision-1",
+        projectId: "project-1",
+        branchId: "branch-1",
+        runId: "run-branch-1",
+        decision: "promoted" as const,
+        decidedBy: "human-1",
+        decidedAt: "2026-07-31T12:02:00.000Z",
+      };
+      assert.deepEqual(await decisions.decide({ decision, idempotencyKey: "decide-1" }), decision);
+      assert.deepEqual(await decisions.decide({ decision, idempotencyKey: "decide-1" }), decision);
+      await assert.rejects(decisions.decide({
+        decision: { ...decision, decisionId: "decision-2", decision: "discarded" },
+        idempotencyKey: "decide-2",
+      }), (error: unknown) => error instanceof WorkflowBranchDecisionStoreError && error.code === "conflicting_record");
+      assert.deepEqual(await new PostgresWorkflowBranchDecisionStore(database.client).getDecision("project-1", "branch-1"), decision);
     });
   });
 }

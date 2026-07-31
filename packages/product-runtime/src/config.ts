@@ -11,6 +11,7 @@ export interface ProductRuntimeConfig {
   agentActorId: string;
   providerId: string;
   modelOrAgentId: string;
+  enabledModelIds: string[];
   capabilityContractVersion: string;
   workerOwner: string;
   workerLeaseMs: number;
@@ -59,6 +60,16 @@ function boolean(env: Env, key: string, fallback: boolean): boolean {
   throw new Error(`ProductRuntime config: ${key} must be true or false`);
 }
 
+function enabledModelIds(env: Env, primaryModelId: string, providerMode: "fake" | "aerial"): string[] {
+  const raw = env["ENABLED_MODEL_IDS"]
+    ?? (providerMode === "fake" ? `${primaryModelId},deterministic-fake-v2` : primaryModelId);
+  const values = [...new Set([primaryModelId, ...raw.split(",").map((value) => value.trim()).filter(Boolean)])];
+  if (values.length > 8 || values.some((value) => value.length > 160)) {
+    throw new Error("ProductRuntime config: ENABLED_MODEL_IDS must contain at most 8 bounded model ids");
+  }
+  return values;
+}
+
 export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   const rawNodeEnv = env["NODE_ENV"] ?? "development";
   if (rawNodeEnv !== "development" && rawNodeEnv !== "test" && rawNodeEnv !== "production") {
@@ -82,6 +93,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   if (workerHeartbeatMs >= workerLeaseMs) {
     throw new Error("ProductRuntime config: WORKER_HEARTBEAT_MS must be less than WORKER_LEASE_MS");
   }
+  const modelOrAgentId = nonEmpty(env, "MODEL_OR_AGENT_ID", providerMode === "aerial" ? "gpt-5.6-sol" : "deterministic-fake-v1");
   return {
     nodeEnv: rawNodeEnv,
     host: nonEmpty(env, "HOST", "0.0.0.0"),
@@ -94,7 +106,8 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     callerActorId: nonEmpty(env, "DEV_CALLER_ACTOR_ID", "human-demo"),
     agentActorId: nonEmpty(env, "AGENT_ACTOR_ID", "agent-demo"),
     providerId: nonEmpty(env, "PROVIDER_ID", providerMode === "aerial" ? "aerial-local" : "deterministic-fake-provider"),
-    modelOrAgentId: nonEmpty(env, "MODEL_OR_AGENT_ID", providerMode === "aerial" ? "gpt-5.6-sol" : "deterministic-fake-v1"),
+    modelOrAgentId,
+    enabledModelIds: enabledModelIds(env, modelOrAgentId, providerMode),
     capabilityContractVersion: nonEmpty(env, "CAPABILITY_CONTRACT_VERSION", "v1"),
     workerOwner: nonEmpty(env, "WORKER_OWNER", "local-product-runtime"),
     workerLeaseMs,

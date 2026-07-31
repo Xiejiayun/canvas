@@ -84,6 +84,54 @@ describe("HTTP product adapter", () => {
     expect(snapshot.prototypes[0]?.kind === "mobile" ? snapshot.prototypes[0].pages[0]?.nodes[0]?.kind : undefined).toBe("container");
   });
 
+  it("sends a concrete model route and decodes durable variant lineage", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const variantRevision = {
+      ...revision,
+      revisionId: "revision-variant",
+      document: { ...revision.document, prototypeId: "artifact-variant", name: "Model Two variant" },
+      variant: {
+        branchId: "prototype-variant-2",
+        baseArtifactRevisionId: "revision-1",
+        baseContentHash: "sha256:base",
+        modelRoute: { providerId: "provider-2", modelId: "model-2", displayName: "Model Two" },
+      },
+    };
+    let requestNumber = 0;
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      calls.push({ input, init });
+      requestNumber += 1;
+      const payload = requestNumber === 1 ? revision : variantRevision;
+      return response({ ...generationMeta, drafts: [{ generationId: `generation-${requestNumber}`, revision: payload, placement: { elementId: `element-${requestNumber}`, transform: { x: 0, y: 0 }, width: 390, height: 844 } }] }, 201);
+    } });
+    const base = (await adapter.createWorkspace({ intent: "Base", preset: "mobile", placeholderId: "base-1", anchor: { x: 0, y: 0 } })).prototypes[0]!;
+    const variant = await adapter.generate({
+      prompt: "Independent direction",
+      scope: "prototype",
+      placeholderId: "variant-2",
+      anchor: { x: 500, y: 0 },
+      currentPrototype: base,
+      selectedNodeIds: [],
+      contextRevisionId: "context-demo",
+      artifactReferences: [],
+      createVariant: true,
+      modelId: "model-2",
+      variantBaseRevisionId: "revision-1",
+    });
+
+    expect(JSON.parse(String(calls[1]?.init?.body))).toMatchObject({
+      modelId: "model-2",
+      variantBaseRevisionId: "revision-1",
+    });
+    expect(variant).toMatchObject({
+      id: "artifact-variant",
+      artifactRevisionId: "revision-variant",
+      variantBranchId: "prototype-variant-2",
+      variantBaseRevisionId: "revision-1",
+      variantModelRoute: { providerId: "provider-2", modelId: "model-2", displayName: "Model Two" },
+    });
+  });
+
   it("loads durable workspace placements and uses revision ids for Save, Keep, and discard", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({ fetch: async (input, init) => {

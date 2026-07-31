@@ -33,6 +33,7 @@ const CONFIG: ProductRuntimeConfig = {
   agentActorId: "agent-demo",
   providerId: "fake-provider",
   modelOrAgentId: "fake-model",
+  enabledModelIds: ["fake-model", "fake-model-variant"],
   capabilityContractVersion: "v1",
   workerOwner: "worker-demo",
   workerLeaseMs: 30_000,

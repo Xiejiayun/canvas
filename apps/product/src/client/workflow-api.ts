@@ -4,6 +4,8 @@ import {
   type WorkflowBlockAttemptSnapshot,
   type WorkflowBlockRunSnapshot,
   type WorkflowGraphDocument,
+  type WorkflowBranchDecision,
+  type WorkflowModelRoute,
   type WorkflowRunEvent,
   type WorkflowRunSnapshot,
 } from "@societas/workflow-graph/client";
@@ -29,8 +31,35 @@ export interface WorkflowApi {
   startRun(projectId: string, graphId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
   getRun(projectId: string, runId: string): Promise<WorkflowRunSnapshot>;
   listRunEvents(projectId: string, runId: string, afterSequence?: number): Promise<WorkflowRunEvent[]>;
+  listBranchRuns(projectId: string, baseRunId: string): Promise<WorkflowRunSnapshot[]>;
   cancelRun(projectId: string, runId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
   retryRun(projectId: string, runId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
+  listModels(projectId: string): Promise<WorkflowModelRoute[]>;
+  rerun(
+    projectId: string,
+    runId: string,
+    input: { idempotencyKey: string; rootBlockId: string; rerunMode: "local" | "downstream"; modelId?: string },
+  ): Promise<WorkflowRunSnapshot>;
+  compareRun(projectId: string, runId: string): Promise<WorkflowBranchComparison>;
+  decideBranch(projectId: string, runId: string, decision: "promote" | "discard", idempotencyKey: string): Promise<WorkflowBranchDecision>;
+}
+
+export interface WorkflowBranchBlockComparison {
+  blockId: string;
+  outcome: "reused" | "incomplete" | "unchanged" | "changed";
+  baseOutputs?: unknown[];
+  branchOutputs?: unknown[];
+}
+
+export interface WorkflowBranchComparison {
+  branchId: string;
+  baseRunId: string;
+  branchRunId: string;
+  rootBlockId: string;
+  rerunMode: "local" | "downstream";
+  modelRoute?: WorkflowModelRoute;
+  decision?: WorkflowBranchDecision;
+  blocks: WorkflowBranchBlockComparison[];
 }
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -125,18 +154,47 @@ function attempt(value: unknown, path: string): WorkflowBlockAttemptSnapshot {
 
 function blockRun(value: unknown, path: string): WorkflowBlockRunSnapshot {
   const item = record(value, path);
-  exact(item, ["blockId", "status", "attempts"], path);
+  exact(item, ["blockId", "status", "attempts", "reusedFrom"], path);
   string(item["blockId"], `${path}.blockId`);
   enumValue(item["status"], ["pending", "running", "succeeded", "failed", "cancelled"] as const, `${path}.status`);
   if (!Array.isArray(item["attempts"])) throw new Error(`${path}.attempts must be an array`);
   item["attempts"].forEach((candidate, index) => attempt(candidate, `${path}.attempts[${index}]`));
+  if (item["reusedFrom"] !== undefined) {
+    const reused = record(item["reusedFrom"], `${path}.reusedFrom`);
+    exact(reused, ["sourceRunId", "sourceAttemptNumber", "outputs"], `${path}.reusedFrom`);
+    string(reused["sourceRunId"], `${path}.reusedFrom.sourceRunId`);
+    if (reused["sourceAttemptNumber"] !== undefined) safeInteger(reused["sourceAttemptNumber"], `${path}.reusedFrom.sourceAttemptNumber`, 1);
+    outputs(reused["outputs"], `${path}.reusedFrom.outputs`);
+  }
   return structuredClone(item) as unknown as WorkflowBlockRunSnapshot;
+}
+
+function modelRoute(value: unknown, path: string): WorkflowModelRoute {
+  const item = record(value, path);
+  exact(item, ["providerId", "modelId", "displayName"], path);
+  string(item["providerId"], `${path}.providerId`);
+  string(item["modelId"], `${path}.modelId`);
+  string(item["displayName"], `${path}.displayName`);
+  return structuredClone(item) as unknown as WorkflowModelRoute;
+}
+
+function branchDecision(value: unknown, path: string): WorkflowBranchDecision {
+  const item = record(value, path);
+  exact(item, ["decisionId", "projectId", "branchId", "runId", "decision", "decidedBy", "decidedAt"], path);
+  string(item["decisionId"], `${path}.decisionId`);
+  string(item["projectId"], `${path}.projectId`);
+  string(item["branchId"], `${path}.branchId`);
+  string(item["runId"], `${path}.runId`);
+  enumValue(item["decision"], ["promoted", "discarded"] as const, `${path}.decision`);
+  string(item["decidedBy"], `${path}.decidedBy`);
+  timestamp(item["decidedAt"], `${path}.decidedAt`);
+  return structuredClone(item) as unknown as WorkflowBranchDecision;
 }
 
 function runRecord(value: unknown, path: string): void {
   const item = record(value, path);
   exact(item, [
-    "runId", "projectId", "graphId", "graphVersion", "policy", "createdBy", "createdAt",
+    "runId", "projectId", "graphId", "graphVersion", "policy", "branch", "createdBy", "createdAt",
   ], path);
   string(item["runId"], `${path}.runId`);
   string(item["projectId"], `${path}.projectId`);
@@ -146,6 +204,24 @@ function runRecord(value: unknown, path: string): void {
   exact(policy, ["maxParallelism", "maxAttemptsPerBlock"], `${path}.policy`);
   safeInteger(policy["maxParallelism"], `${path}.policy.maxParallelism`, 1);
   safeInteger(policy["maxAttemptsPerBlock"], `${path}.policy.maxAttemptsPerBlock`, 1);
+  if (item["branch"] !== undefined) {
+    const branch = record(item["branch"], `${path}.branch`);
+    exact(branch, ["branchId", "baseRunId", "rootBlockId", "rerunMode", "reusedBlocks", "modelRoute"], `${path}.branch`);
+    string(branch["branchId"], `${path}.branch.branchId`);
+    string(branch["baseRunId"], `${path}.branch.baseRunId`);
+    string(branch["rootBlockId"], `${path}.branch.rootBlockId`);
+    enumValue(branch["rerunMode"], ["local", "downstream"] as const, `${path}.branch.rerunMode`);
+    if (!Array.isArray(branch["reusedBlocks"])) throw new Error(`${path}.branch.reusedBlocks must be an array`);
+    branch["reusedBlocks"].forEach((candidate, index) => {
+      const reused = record(candidate, `${path}.branch.reusedBlocks[${index}]`);
+      exact(reused, ["blockId", "sourceRunId", "sourceAttemptNumber", "outputs"], `${path}.branch.reusedBlocks[${index}]`);
+      string(reused["blockId"], `${path}.branch.reusedBlocks[${index}].blockId`);
+      string(reused["sourceRunId"], `${path}.branch.reusedBlocks[${index}].sourceRunId`);
+      if (reused["sourceAttemptNumber"] !== undefined) safeInteger(reused["sourceAttemptNumber"], `${path}.branch.reusedBlocks[${index}].sourceAttemptNumber`, 1);
+      outputs(reused["outputs"], `${path}.branch.reusedBlocks[${index}].outputs`);
+    });
+    if (branch["modelRoute"] !== undefined) modelRoute(branch["modelRoute"], `${path}.branch.modelRoute`);
+  }
   string(item["createdBy"], `${path}.createdBy`);
   timestamp(item["createdAt"], `${path}.createdAt`);
 }
@@ -292,6 +368,18 @@ export function createWorkflowApi(fetcher: Fetcher = fetch): WorkflowApi {
       }
       return body["events"].map((value, index) => workflowEvent(value, `response.events[${index}]`));
     },
+    async listBranchRuns(projectId, baseRunId) {
+      const body = record(await request(
+        `${projectPath(projectId)}/workflow-runs/${encodeURIComponent(baseRunId)}/branches`,
+      ), "response");
+      exact(body, ["schemaVersion", "projectId", "baseRunId", "branches"], "response");
+      if (body["schemaVersion"] !== 1 || !Array.isArray(body["branches"])) {
+        throw new Error("response.branches is invalid");
+      }
+      string(body["projectId"], "response.projectId");
+      string(body["baseRunId"], "response.baseRunId");
+      return body["branches"].map((value) => snapshot(value));
+    },
     async cancelRun(projectId, runId, idempotencyKey) {
       return runBody(await request(
         `${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}/cancel`,
@@ -303,6 +391,46 @@ export function createWorkflowApi(fetcher: Fetcher = fetch): WorkflowApi {
         `${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}/retry`,
         post({ idempotencyKey }),
       ));
+    },
+    async listModels(projectId) {
+      const body = record(await request(`${projectPath(projectId)}/workflow-models`), "response");
+      exact(body, ["schemaVersion", "projectId", "models"], "response");
+      if (body["schemaVersion"] !== 1 || !Array.isArray(body["models"])) throw new Error("response.models is invalid");
+      return body["models"].map((value, index) => modelRoute(value, `response.models[${index}]`));
+    },
+    async rerun(projectId, runId, input) {
+      return runBody(await request(
+        `${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}/rerun`,
+        post(input),
+      ));
+    },
+    async compareRun(projectId, runId) {
+      const body = record(await request(`${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}/compare`), "response");
+      exact(body, ["schemaVersion", "branchId", "baseRunId", "branchRunId", "rootBlockId", "rerunMode", "modelRoute", "decision", "blocks"], "response");
+      if (body["schemaVersion"] !== 1 || !Array.isArray(body["blocks"])) throw new Error("response comparison is invalid");
+      string(body["branchId"], "response.branchId");
+      string(body["baseRunId"], "response.baseRunId");
+      string(body["branchRunId"], "response.branchRunId");
+      string(body["rootBlockId"], "response.rootBlockId");
+      enumValue(body["rerunMode"], ["local", "downstream"] as const, "response.rerunMode");
+      if (body["modelRoute"] !== undefined) modelRoute(body["modelRoute"], "response.modelRoute");
+      if (body["decision"] !== undefined) branchDecision(body["decision"], "response.decision");
+      body["blocks"].forEach((candidate, index) => {
+        const block = record(candidate, `response.blocks[${index}]`);
+        exact(block, ["blockId", "outcome", "baseOutputs", "branchOutputs"], `response.blocks[${index}]`);
+        string(block["blockId"], `response.blocks[${index}].blockId`);
+        enumValue(block["outcome"], ["reused", "incomplete", "unchanged", "changed"] as const, `response.blocks[${index}].outcome`);
+      });
+      return structuredClone(body) as unknown as WorkflowBranchComparison;
+    },
+    async decideBranch(projectId, runId, decision, idempotencyKey) {
+      const body = record(await request(
+        `${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}/${decision}`,
+        post({ idempotencyKey }),
+      ), "response");
+      exact(body, ["schemaVersion", "decision"], "response");
+      if (body["schemaVersion"] !== 1) throw new Error("response decision is invalid");
+      return branchDecision(body["decision"], "response.decision");
     },
   };
 }

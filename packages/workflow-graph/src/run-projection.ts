@@ -21,6 +21,7 @@ export type WorkflowRunProjectionErrorCode =
   | "unknown_block"
   | "invalid_attempt"
   | "dependency_incomplete"
+  | "invalid_branch"
   | "invalid_output";
 
 export class WorkflowRunProjectionError extends Error {
@@ -54,12 +55,59 @@ export function initialWorkflowRunSnapshot(
   validateWorkflowRun(run);
   validateWorkflowGraphDocument(graph);
   assertPins(run, graph);
+  const reused = new Map(run.branch?.reusedBlocks.map((block) => [block.blockId, block]) ?? []);
+  for (const block of reused.values()) {
+    assertOutputs(graph, block.blockId, block.outputs);
+    if (!graph.blocks.some((candidate) => candidate.blockId === block.blockId)) {
+      reject("unknown_block", `workflow branch reuses unknown block ${block.blockId}`);
+    }
+  }
+  if (run.branch !== undefined && !graph.blocks.some((block) => block.blockId === run.branch!.rootBlockId)) {
+    reject("unknown_block", `workflow branch rerun root ${run.branch.rootBlockId} is unknown`);
+  }
+  if (run.branch !== undefined) {
+    const invalidated = new Set([run.branch.rootBlockId]);
+    if (run.branch.rerunMode === "downstream") {
+      let advanced = true;
+      while (advanced) {
+        advanced = false;
+        for (const edge of graph.edges) {
+          if (invalidated.has(edge.sourceBlockId) && !invalidated.has(edge.targetBlockId)) {
+            invalidated.add(edge.targetBlockId);
+            advanced = true;
+          }
+        }
+      }
+    }
+    for (const block of graph.blocks) {
+      if (invalidated.has(block.blockId) === reused.has(block.blockId)) {
+        reject(
+          "invalid_branch",
+          `workflow branch ${run.branch.branchId} must execute exactly its ${run.branch.rerunMode} invalidation set`,
+        );
+      }
+    }
+  }
   return {
     run: structuredClone(run),
     status: "queued",
     highWaterSequence: 0,
     blocks: graph.blocks
-      .map((block) => ({ blockId: block.blockId, status: "pending" as const, attempts: [] }))
+      .map((block): WorkflowBlockRunSnapshot => {
+        const source = reused.get(block.blockId);
+        return source === undefined
+          ? { blockId: block.blockId, status: "pending", attempts: [] }
+          : {
+              blockId: block.blockId,
+              status: "succeeded",
+              attempts: [],
+              reusedFrom: {
+                sourceRunId: source.sourceRunId,
+                ...(source.sourceAttemptNumber === undefined ? {} : { sourceAttemptNumber: source.sourceAttemptNumber }),
+                outputs: structuredClone(source.outputs),
+              },
+            };
+      })
       .sort((left, right) => left.blockId.localeCompare(right.blockId)),
   };
 }

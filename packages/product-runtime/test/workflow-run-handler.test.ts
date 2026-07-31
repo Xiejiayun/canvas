@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  InMemoryWorkflowBranchDecisionStore,
   InMemoryWorkflowRunStore,
   WorkflowRunEngine,
   type WorkflowBlockExecutionInput,
@@ -44,8 +45,13 @@ function graph(complete = true): WorkflowGraphDocument {
 }
 
 function output(input: WorkflowBlockExecutionInput): WorkflowPortOutput[] {
-  if (input.block.kind !== "input") throw new Error("unexpected block");
-  return [{ portId: "value", context: { kind: "text", value: input.block.config.text } }];
+  if (input.block.kind === "input") {
+    return [{ portId: "value", context: { kind: "text", value: input.block.config.text } }];
+  }
+  if (input.block.kind === "prototype") {
+    return [{ portId: "artifact", context: { kind: "artifact-revision", value: { revisionId: `${input.runId}:prototype` } } }];
+  }
+  throw new Error("unexpected block");
 }
 
 function setup(document = graph(), authorized = true) {
@@ -72,10 +78,19 @@ function setup(document = graph(), authorized = true) {
     clock,
     mintEventId: () => `event-${++event}`,
   });
-  const handle = createWorkflowRunHandler({ graphReader, runStore: store, engine }, {
+  const handle = createWorkflowRunHandler({
+    graphReader,
+    runStore: store,
+    branchDecisions: new InMemoryWorkflowBranchDecisionStore(),
+    engine,
+  }, {
     projectId: "project-1",
     actorId: "human-1",
     authorizeProject: () => authorized,
+    modelRoutes: [
+      { providerId: "provider-1", modelId: "model-1", displayName: "Model One" },
+      { providerId: "provider-2", modelId: "model-2", displayName: "Model Two" },
+    ],
   }, clock);
   return { handle, store, engine };
 }
@@ -155,6 +170,106 @@ test("reads events, cancels a queued Run idempotently, and creates a retry Run",
   assert.equal(snapshot(retried).status, "queued");
   assert.notEqual(snapshot(retried).run.runId, runId);
   assert.equal(snapshot(retried).run.graphVersion, 1);
+});
+
+test("creates a model-routed branch, compares it, and records one terminal decision", async () => {
+  const { handle, engine } = setup();
+  const created = await handle({
+    method: "POST",
+    path: "/api/projects/project-1/workflows/graph-1/runs",
+    body: { idempotencyKey: "base-run" },
+  });
+  const baseRunId = snapshot(created).run.runId;
+  await engine.execute("project-1", baseRunId);
+
+  const models = await handle({ method: "GET", path: "/api/projects/project-1/workflow-models" });
+  assert.deepEqual((models.body as { models: unknown[] }).models, [
+    { providerId: "provider-1", modelId: "model-1", displayName: "Model One" },
+    { providerId: "provider-2", modelId: "model-2", displayName: "Model Two" },
+  ]);
+  const branched = await handle({
+    method: "POST",
+    path: `/api/projects/project-1/workflow-runs/${encodeURIComponent(baseRunId)}/rerun`,
+    body: {
+      idempotencyKey: "branch-run",
+      rootBlockId: "input",
+      rerunMode: "local",
+      modelId: "model-2",
+    },
+  });
+  assert.equal(branched.statusCode, 202);
+  const branch = snapshot(branched);
+  assert.equal(branch.run.branch?.baseRunId, baseRunId);
+  assert.equal(branch.run.branch?.modelRoute?.modelId, "model-2");
+  await engine.execute("project-1", branch.run.runId);
+
+  const branchList = await handle({
+    method: "GET",
+    path: `/api/projects/project-1/workflow-runs/${encodeURIComponent(baseRunId)}/branches`,
+  });
+  assert.deepEqual(
+    (branchList.body as { branches: WorkflowRunSnapshot[] }).branches.map((item) => item.run.runId),
+    [branch.run.runId],
+  );
+
+  const compare = await handle({
+    method: "GET",
+    path: `/api/projects/project-1/workflow-runs/${encodeURIComponent(branch.run.runId)}/compare`,
+  });
+  assert.equal(compare.statusCode, 200);
+  assert.equal((compare.body as { blocks: Array<{ outcome: string }> }).blocks[0]?.outcome, "unchanged");
+  const promoteRequest = {
+    method: "POST",
+    path: `/api/projects/project-1/workflow-runs/${encodeURIComponent(branch.run.runId)}/promote`,
+    body: { idempotencyKey: "promote-1" },
+  };
+  const promoted = await handle(promoteRequest);
+  assert.equal((promoted.body as { decision: { decision: string } }).decision.decision, "promoted");
+  assert.deepEqual(await handle(promoteRequest), promoted);
+  assert.equal((await handle({
+    method: "POST",
+    path: `/api/projects/project-1/workflow-runs/${encodeURIComponent(branch.run.runId)}/discard`,
+    body: { idempotencyKey: "discard-1" },
+  })).statusCode, 409);
+
+  assert.equal((await handle({
+    method: "POST",
+    path: `/api/projects/project-1/workflow-runs/${encodeURIComponent(baseRunId)}/rerun`,
+    body: { idempotencyKey: "bad-model", rootBlockId: "input", rerunMode: "downstream", modelId: "missing" },
+  })).statusCode, 422);
+});
+
+test("splits local rerun from downstream invalidation on a pinned graph", async () => {
+  const document = graph();
+  document.blocks.push({
+    blockId: "prototype",
+    kind: "prototype",
+    label: "Prototype",
+    position: { x: 220, y: 0 },
+    config: { intent: "Build" },
+  });
+  document.edges.push({
+    edgeId: "edge-1",
+    sourceBlockId: "input",
+    sourcePortId: "value",
+    targetBlockId: "prototype",
+    targetPortId: "instructions",
+  });
+  const { handle, engine } = setup(document);
+  const created = await handle({ method: "POST", path: "/api/projects/project-1/workflows/graph-1/runs", body: { idempotencyKey: "base-chain" } });
+  const baseRunId = snapshot(created).run.runId;
+  await engine.execute("project-1", baseRunId);
+  const rerun = async (rerunMode: "local" | "downstream") => snapshot(await handle({
+    method: "POST",
+    path: `/api/projects/project-1/workflow-runs/${encodeURIComponent(baseRunId)}/rerun`,
+    body: { idempotencyKey: `chain-${rerunMode}`, rootBlockId: "input", rerunMode },
+  }));
+  const local = await rerun("local");
+  const downstream = await rerun("downstream");
+  assert.deepEqual(local.run.branch?.reusedBlocks.map((block) => block.blockId), ["prototype"]);
+  assert.deepEqual(downstream.run.branch?.reusedBlocks, []);
+  assert.equal((await engine.execute("project-1", local.run.runId)).blocks.find((block) => block.blockId === "prototype")?.reusedFrom?.sourceRunId, baseRunId);
+  assert.deepEqual((await engine.execute("project-1", downstream.run.runId)).blocks.map((block) => [block.blockId, block.attempts.length]), [["input", 1], ["prototype", 1]]);
 });
 
 test("rejects incomplete graphs, invalid policy, unauthorized Projects, and bad routes", async () => {

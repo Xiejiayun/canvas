@@ -123,12 +123,24 @@ export type PrototypeArtifactDocument =
   | DiagramPrototypeDocument
   | BlankPrototypeDocument;
 
+export interface PrototypeVariantLineage {
+  branchId: ID;
+  baseArtifactRevisionId: ID;
+  baseContentHash: string;
+  modelRoute: {
+    providerId: ID;
+    modelId: ID;
+    displayName: string;
+  };
+}
+
 export interface PrototypeArtifactRevisionRecord {
   revisionId: ID;
   artifactId: ID;
   projectId: ID;
   revisionNumber: number;
   parentRevisionId?: ID;
+  variant?: PrototypeVariantLineage;
   status: PrototypeRevisionStatus;
   document: PrototypeArtifactDocument;
   contentHash: string;

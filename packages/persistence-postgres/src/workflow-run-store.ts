@@ -476,6 +476,31 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
     return structuredClone((await loadStoredRun(this.client, projectId, runId, false))?.snapshot);
   }
 
+  async listBranchRuns(projectId: string, baseRunId: string): Promise<WorkflowRunSnapshot[]> {
+    requiredString(projectId, "projectId");
+    requiredString(baseRunId, "baseRunId");
+    const result = await this.client.query(
+      `SELECT run_id
+       FROM workflow_run
+       WHERE project_id = $1 AND document->'branch'->>'baseRunId' = $2
+       ORDER BY created_at ASC, run_id ASC`,
+      [projectId, baseRunId],
+    );
+    const branches: WorkflowRunSnapshot[] = [];
+    for (const row of result.rows) {
+      const runId = requiredString(row["run_id"], "workflow_run.run_id");
+      const stored = await loadStoredRun(this.client, projectId, runId, false);
+      if (stored === undefined || stored.run.branch?.baseRunId !== baseRunId) {
+        throw new PostgresCodecError(
+          "workflow branch index points to divergent lineage",
+          "workflow_run.document.branch.baseRunId",
+        );
+      }
+      branches.push(structuredClone(stored.snapshot));
+    }
+    return branches;
+  }
+
   async listRunEvents(projectId: string, runId: string, afterSequence = 0): Promise<WorkflowRunEvent[]> {
     requiredString(projectId, "projectId");
     requiredString(runId, "runId");

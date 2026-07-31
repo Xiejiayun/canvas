@@ -365,6 +365,55 @@ test("Generation rejects stale Context and artifact pins before provider executi
   assert.equal(calls, 0);
 });
 
+test("Generation persists independent cross-model variant lineage and rejects route drift", async () => {
+  const setup = await durablePort();
+  const seenModels: Array<string | undefined> = [];
+  const handler = createWorkspaceReadHandler(setup.product, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+    enabledModelIds: ["model-1", "model-2"],
+  }, { now: () => SAVED_AT }, {
+    id: "variant-provider",
+    async generate(input) {
+      seenModels.push(input.modelId);
+      return { document: generateDemoPrototype(input), providerId: "provider-2" };
+    },
+  });
+  const body = {
+    idempotencyKey: "variant-model-2",
+    intent: "Create an independent visual direction",
+    kind: "web",
+    scope: "prototype",
+    anchor: { x: 800, y: 120 },
+    contextRevisionId: "context-demo",
+    artifactReferences: [],
+    modelId: "model-2",
+    variantBaseRevisionId: "artifact-revision-2",
+  };
+  const response = await handler({ method: "POST", path: "/api/projects/project-demo/generations", body });
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(seenModels, ["model-2"]);
+  assert.deepEqual(setup.savedRevisions[0]?.variant, {
+    branchId: setup.savedRevisions[0]?.variant?.branchId,
+    baseArtifactRevisionId: "artifact-revision-2",
+    baseContentHash: hash(setup.document),
+    modelRoute: { providerId: "provider-2", modelId: "model-2", displayName: "model-2" },
+  });
+  assert.match(setup.savedRevisions[0]?.variant?.branchId ?? "", /^prototype-variant:/u);
+
+  assert.equal((await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/generations",
+    body: { ...body, modelId: "model-1" },
+  })).statusCode, 409);
+  assert.equal((await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/generations",
+    body: { ...body, idempotencyKey: "variant-disabled", modelId: "model-3" },
+  })).statusCode, 422);
+  assert.deepEqual(seenModels, ["model-2"]);
+});
+
 test("workspace handler rejects missing or cross-project snapshots", async () => {
   const missing = port(undefined);
   const missingHandler = createWorkspaceReadHandler(missing, {

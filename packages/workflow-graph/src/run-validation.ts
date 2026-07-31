@@ -247,7 +247,7 @@ export function hashWorkflowValue(value: unknown): string {
 
 export function validateWorkflowRun(value: unknown): asserts value is WorkflowRun {
   const run = object(value, "$");
-  closed(run, ["runId", "projectId", "graphId", "graphVersion", "policy", "createdBy", "createdAt"], "$");
+  closed(run, ["runId", "projectId", "graphId", "graphVersion", "policy", "branch", "createdBy", "createdAt"], "$");
   string(run, "runId", "$");
   string(run, "projectId", "$");
   string(run, "graphId", "$");
@@ -256,6 +256,42 @@ export function validateWorkflowRun(value: unknown): asserts value is WorkflowRu
   closed(policy, ["maxParallelism", "maxAttemptsPerBlock"], "$.policy");
   safeInteger(policy, "maxParallelism", "$.policy", 1, 32);
   safeInteger(policy, "maxAttemptsPerBlock", "$.policy", 1, 5);
+  if (run["branch"] !== undefined) {
+    const branch = object(run["branch"], "$.branch");
+    closed(branch, ["branchId", "baseRunId", "rootBlockId", "rerunMode", "reusedBlocks", "modelRoute"], "$.branch");
+    string(branch, "branchId", "$.branch");
+    const baseRunId = string(branch, "baseRunId", "$.branch");
+    if (baseRunId === run["runId"]) fail("invalid_value", "$.branch.baseRunId", "must differ from runId");
+    const rootBlockId = string(branch, "rootBlockId", "$.branch");
+    const rerunMode = string(branch, "rerunMode", "$.branch");
+    if (rerunMode !== "local" && rerunMode !== "downstream") {
+      fail("invalid_value", "$.branch.rerunMode", "is unsupported");
+    }
+    const reusedBlockIds = new Set<string>();
+    array(branch["reusedBlocks"], "$.branch.reusedBlocks").forEach((raw, index) => {
+      const path = `$.branch.reusedBlocks[${index}]`;
+      const reused = object(raw, path);
+      closed(reused, ["blockId", "sourceRunId", "sourceAttemptNumber", "outputs"], path);
+      const blockId = string(reused, "blockId", path);
+      if (blockId === rootBlockId) fail("invalid_value", `${path}.blockId`, "must not reuse the rerun root");
+      if (reusedBlockIds.has(blockId)) fail("invalid_value", `${path}.blockId`, "must be unique");
+      reusedBlockIds.add(blockId);
+      if (string(reused, "sourceRunId", path) !== baseRunId) {
+        fail("invalid_value", `${path}.sourceRunId`, "must reference the immediate branch base Run");
+      }
+      if (reused["sourceAttemptNumber"] !== undefined) {
+        safeInteger(reused, "sourceAttemptNumber", path, 1);
+      }
+      outputs(reused["outputs"], `${path}.outputs`);
+    });
+    if (branch["modelRoute"] !== undefined) {
+      const route = object(branch["modelRoute"], "$.branch.modelRoute");
+      closed(route, ["providerId", "modelId", "displayName"], "$.branch.modelRoute");
+      string(route, "providerId", "$.branch.modelRoute");
+      string(route, "modelId", "$.branch.modelRoute");
+      string(route, "displayName", "$.branch.modelRoute");
+    }
+  }
   string(run, "createdBy", "$");
   timestamp(run, "createdAt", "$");
 }

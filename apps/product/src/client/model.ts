@@ -169,6 +169,9 @@ interface PrototypeBase {
   version: number;
   locked: boolean;
   variantOf?: string;
+  variantBranchId?: string;
+  variantBaseRevisionId?: string;
+  variantModelRoute?: { providerId: string; modelId: string; displayName: string };
   generationLabel?: string;
   generationProgress?: number;
   generationSteps?: GenerationStep[];
@@ -242,6 +245,8 @@ export interface GenerationRequest {
   contextRevisionId?: string;
   artifactReferences?: ArtifactReferencePin[];
   createVariant?: boolean;
+  modelId?: string;
+  variantBaseRevisionId?: string;
   onProgress?(phase: GenerationPhase): void;
 }
 

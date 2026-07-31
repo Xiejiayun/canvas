@@ -300,3 +300,42 @@ test("v13 persists immutable Project context behind a deferred CAS head", async 
   assert.match(headFk, /DEFERRABLE INITIALLY DEFERRED/);
   assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, idempotency_key\)/);
 });
+
+test("v14 persists workflow decisions and cross-model Prototype lineage", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) { queries.push(normalize(text)); return empty(); },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> { return action(executor); },
+  };
+
+  await migratePostgresPersistence(client);
+  const variant = queries.find((query) => query.startsWith("ALTER TABLE prototype_artifact_revision ADD COLUMN variant_lineage"));
+  const branchIndex = queries.find((query) => query.startsWith("CREATE UNIQUE INDEX workflow_run_branch_id_key"));
+  const decisions = queries.find((query) => query.startsWith("CREATE TABLE workflow_branch_decision ("));
+  assert.ok(variant, JSON.stringify(queries));
+  assert.ok(branchIndex, JSON.stringify(queries));
+  assert.ok(decisions, JSON.stringify(queries));
+  assert.match(variant, /prototype_artifact_revision_variant_check/);
+  assert.match(branchIndex, /document->'branch'/);
+  assert.match(decisions, /CHECK \(decision IN \('promoted', 'discarded'\)\)/);
+  assert.match(decisions, /workflow_branch_decision_run_fkey/);
+});
+
+test("v15 indexes durable workflow branch-family recovery without rewriting v14", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) { queries.push(normalize(text)); return empty(); },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> { return action(executor); },
+  };
+
+  await migratePostgresPersistence(client);
+  const branchBaseIndex = queries.find((query) => query.startsWith("CREATE INDEX workflow_run_branch_base_idx"));
+  assert.ok(branchBaseIndex, JSON.stringify(queries));
+  assert.match(branchBaseIndex, /\(document->'branch'\)->>'baseRunId'/);
+});

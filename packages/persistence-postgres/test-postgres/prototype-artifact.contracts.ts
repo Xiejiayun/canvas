@@ -258,4 +258,57 @@ export function registerPrototypeArtifactContracts(harness: PostgresContractHarn
       assert.deepEqual(await database.boardAdapter.listBoardTransactions("board-draft"), []);
     });
   });
+
+  test("[PA07] model variants pin a cross-artifact base and preserve lineage across child edits", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresPrototypeArtifactStore(database.client);
+      const base = records("mobile", "variant-base");
+      await store.saveArtifactRevision(base.artifact, base.revision);
+      const variant = records("mobile", "variant-model-2");
+      const lineage = {
+        branchId: "prototype-variant-1",
+        baseArtifactRevisionId: base.revision.revisionId,
+        baseContentHash: base.revision.contentHash,
+        modelRoute: { providerId: "provider-2", modelId: "model-2", displayName: "Model Two" },
+      };
+      await store.saveArtifactRevision(variant.artifact, { ...variant.revision, variant: lineage });
+      assert.deepEqual((await new PostgresPrototypeArtifactStore(database.client).getRevision(variant.revision.revisionId))?.variant, lineage);
+
+      const childDocument = { ...variant.revision.document, name: "Edited model variant" };
+      const child = {
+        ...variant.revision,
+        revisionId: "prototype-revision-variant-model-2-child",
+        revisionNumber: 2,
+        parentRevisionId: variant.revision.revisionId,
+        variant: lineage,
+        document: childDocument,
+        contentHash: "hash-variant-child",
+      };
+      await store.saveArtifactRevision(
+        { ...variant.artifact, currentRevisionId: child.revisionId },
+        child,
+        variant.revision.revisionId,
+      );
+      assert.equal((await store.getRevision(child.revisionId))?.variant?.baseArtifactRevisionId, base.revision.revisionId);
+
+      await assert.rejects(store.saveArtifactRevision(
+        { ...variant.artifact, currentRevisionId: "prototype-revision-variant-tampered" },
+        {
+          ...child,
+          revisionId: "prototype-revision-variant-tampered",
+          revisionNumber: 3,
+          parentRevisionId: child.revisionId,
+          variant: { ...lineage, modelRoute: { ...lineage.modelRoute, modelId: "model-tampered" } },
+          contentHash: "hash-variant-tampered",
+        },
+        child.revisionId,
+      ), (error: unknown) => error instanceof PrototypeArtifactStoreError && error.code === "conflicting_record");
+
+      const invalid = records("mobile", "variant-invalid");
+      await assert.rejects(store.saveArtifactRevision(invalid.artifact, {
+        ...invalid.revision,
+        variant: { ...lineage, branchId: "prototype-variant-invalid", baseContentHash: "changed" },
+      }), (error: unknown) => error instanceof PrototypeArtifactStoreError && error.code === "missing_record");
+    });
+  });
 }

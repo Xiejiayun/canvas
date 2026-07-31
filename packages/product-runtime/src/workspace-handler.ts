@@ -59,6 +59,7 @@ export interface WorkspaceReadConfig {
   boardId: ID;
   tenantId?: ID;
   actorId?: ID;
+  enabledModelIds?: ID[];
 }
 
 export interface WorkspaceIdentitySource {
@@ -84,6 +85,8 @@ interface GenerationInput {
   anchor: { x: number; y: number };
   contextRevisionId?: string;
   artifactReferences: ArtifactReferencePin[];
+  modelId?: string;
+  variantBaseRevisionId?: string;
 }
 
 interface DraftPlacementInput {
@@ -190,7 +193,7 @@ function finiteNumber(value: unknown): number | undefined {
 }
 
 function generationInput(body: unknown): GenerationInput | undefined {
-  const record = closedObject(body, ["idempotencyKey", "intent", "kind", "scope", "anchor", "contextRevisionId", "artifactReferences"]);
+  const record = closedObject(body, ["idempotencyKey", "intent", "kind", "scope", "anchor", "contextRevisionId", "artifactReferences", "modelId", "variantBaseRevisionId"]);
   if (record === undefined) return undefined;
   const idempotencyKey = nonEmptyString(record["idempotencyKey"]);
   const intent = nonEmptyString(record["intent"]);
@@ -202,6 +205,10 @@ function generationInput(body: unknown): GenerationInput | undefined {
   const contextRevisionId = record["contextRevisionId"] === undefined
     ? undefined
     : nonEmptyString(record["contextRevisionId"]);
+  const modelId = record["modelId"] === undefined ? undefined : nonEmptyString(record["modelId"]);
+  const variantBaseRevisionId = record["variantBaseRevisionId"] === undefined
+    ? undefined
+    : nonEmptyString(record["variantBaseRevisionId"]);
   let artifactReferences: ArtifactReferencePin[];
   try {
     artifactReferences = validateArtifactReferencePins(record["artifactReferences"]);
@@ -217,6 +224,9 @@ function generationInput(body: unknown): GenerationInput | undefined {
     || x === undefined
     || y === undefined
     || (record["contextRevisionId"] !== undefined && contextRevisionId === undefined)
+    || (record["modelId"] !== undefined && modelId === undefined)
+    || (record["variantBaseRevisionId"] !== undefined && variantBaseRevisionId === undefined)
+    || (variantBaseRevisionId !== undefined && modelId === undefined)
   ) return undefined;
   return {
     idempotencyKey,
@@ -225,6 +235,8 @@ function generationInput(body: unknown): GenerationInput | undefined {
     scope: scope as GenerationInput["scope"],
     anchor: { x, y },
     ...(contextRevisionId === undefined ? {} : { contextRevisionId }),
+    ...(modelId === undefined ? {} : { modelId }),
+    ...(variantBaseRevisionId === undefined ? {} : { variantBaseRevisionId }),
     artifactReferences,
   };
 }
@@ -409,6 +421,7 @@ async function writeEditedDraft(
         projectId,
         revisionNumber: revision.revisionNumber + 1,
         parentRevisionId: revision.revisionId,
+        ...(revision.variant === undefined ? {} : { variant: structuredClone(revision.variant) }),
         status: "draft",
         document: nextDocument,
         contentHash: nextHash,
@@ -574,6 +587,9 @@ export function createWorkspaceReadHandler(
       if (input === undefined) {
         return rejection(400, "invalid_generation", "Generation input must include intent, kind, anchor, and idempotencyKey.");
       }
+      if (input.modelId !== undefined && !config.enabledModelIds?.includes(input.modelId)) {
+        return rejection(422, "generation_model_not_allowed", "The selected model is not enabled for this Project.");
+      }
       let snapshot = await products.getLatestBoardSnapshot(config.boardId);
       if (snapshot === undefined || snapshot.document.projectId !== projectId) {
         return rejection(404, "workspace_not_found", "Project workspace was not found.");
@@ -586,6 +602,19 @@ export function createWorkspaceReadHandler(
         revision: PrototypeArtifactRevisionRecord;
       } | undefined;
       let providerId = generationProvider.id;
+      if (
+        revision !== undefined
+        && (
+          (input.variantBaseRevisionId === undefined && revision.variant !== undefined)
+          || (input.variantBaseRevisionId !== undefined && (
+            revision.variant === undefined
+            || revision.variant.baseArtifactRevisionId !== input.variantBaseRevisionId
+            || revision.variant.modelRoute.modelId !== input.modelId
+          ))
+        )
+      ) {
+        return rejection(409, "generation_variant_identity_conflict", "Generation key was reused with different variant lineage.");
+      }
       if (revision === undefined || artifact === undefined) {
         const contextRevisionId = input.contextRevisionId ?? snapshot.document.contextRevisionId;
         if (contextRevisionId !== snapshot.document.contextRevisionId) {
@@ -616,6 +645,15 @@ export function createWorkspaceReadHandler(
           referenceSources.push({ ...pin, document: pinnedRevision.document });
         }
         const promptContext = buildPromptContextProjection(projectContext, referenceSources);
+        const variantBase = input.variantBaseRevisionId === undefined
+          ? undefined
+          : await products.getRevision(input.variantBaseRevisionId);
+        if (
+          input.variantBaseRevisionId !== undefined
+          && (variantBase === undefined || variantBase.projectId !== projectId)
+        ) {
+          return rejection(409, "generation_variant_base_missing", "The immutable variant base revision could not be resolved.");
+        }
         const createdAt = identity.now();
         let document: PrototypeArtifactDocument;
         try {
@@ -624,6 +662,7 @@ export function createWorkspaceReadHandler(
             prototypeId: ids.prototypeId,
             intent: input.intent,
             promptContext,
+            ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
             now: createdAt,
           });
           document = generated.document;
@@ -635,11 +674,26 @@ export function createWorkspaceReadHandler(
         if (document.prototypeId !== ids.prototypeId || document.kind === "blank") {
           return rejection(502, "generation_provider_failed", "The configured generation provider returned invalid artifact identity.");
         }
+        if (variantBase !== undefined && variantBase.document.kind !== document.kind) {
+          return rejection(409, "generation_variant_kind_conflict", "Variant output kind does not match its immutable base revision.");
+        }
         revision = {
           revisionId: ids.revisionId,
           artifactId: ids.artifactId,
           projectId,
           revisionNumber: 1,
+          ...(variantBase === undefined ? {} : {
+            variant: {
+              branchId: `prototype-variant:${ids.key}`,
+              baseArtifactRevisionId: variantBase.revisionId,
+              baseContentHash: variantBase.contentHash,
+              modelRoute: {
+                providerId,
+                modelId: input.modelId!,
+                displayName: input.modelId!,
+              },
+            },
+          }),
           status: "draft",
           document,
           contentHash: contentHash(document),
@@ -728,6 +782,7 @@ export function createWorkspaceReadHandler(
             generationId: ids.generationId,
             status: "completed",
             provider: providerId,
+            ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
             intent: input.intent,
             kind: input.kind,
             scope: input.scope,

@@ -181,6 +181,7 @@ test("Aerial research returns validated live evidence and rejects unknown fields
     instructions: "Check evidence",
     sourceRefs: ["source-1"],
     signal: new AbortController().signal,
+    modelId: "gpt-variant",
   });
   assert.deepEqual(result, {
     providerId: "aerial-local",
@@ -189,6 +190,7 @@ test("Aerial research returns validated live evidence and rejects unknown fields
     findings: [{ claim: "Claim", evidence: "Evidence", sourceRefs: ["source-1"] }],
   });
   assert.equal((requests[0] as { store: boolean }).store, false);
+  assert.equal((requests[0] as { model: string }).model, "gpt-variant");
   includeUnknownField = true;
   await assert.rejects(provider.research({
     query: "Question",

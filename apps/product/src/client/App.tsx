@@ -9,7 +9,7 @@ import { createRendererSpikeSnapshot, prototypeSize, type EntryPreset, type Gene
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ProductAdapter } from "./product-adapter";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
-import type { WorkflowApi } from "./workflow-api";
+import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
@@ -96,6 +96,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     [injectedAdapter],
   );
   const lifecycleApi = useMemo(() => injectedLifecycleApi ?? createLifecycleApi(), [injectedLifecycleApi]);
+  const workflows = useMemo(() => workflowApi ?? createWorkflowApi(), [workflowApi]);
   const rendererSnapshot = useMemo(() => rendererSpikeSnapshot(), []);
   const initial = initialSnapshot ?? rendererSnapshot;
   const [state, dispatch] = useReducer(workspaceReducer, initial, createInitialWorkspaceState);
@@ -316,38 +317,53 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
 
   const generateVariants = () => {
     const selected = currentPrototype(state);
-    if (selected === undefined) return;
+    if (selected === undefined || selected.artifactRevisionId === undefined || state.projectId === undefined) return;
     const size = prototypeSize(selected);
     const planned = [...state.prototypes];
     let preferredAnchor = { x: selected.x + size.width + 96, y: selected.y };
-    for (let index = 0; index < 2; index += 1) {
-      const placeholderId = nextClientId("variant");
-      const anchor = nextAutomaticPrototypeAnchor(planned, preferredAnchor, size);
-      planned.push({ ...selected, id: placeholderId, x: anchor.x, y: anchor.y });
-      preferredAnchor = { x: anchor.x + size.width + 96, y: anchor.y };
-      dispatch({ type: "generationStarted", placeholderId, anchor, label: `Generating variant ${index + 1}` });
-      void adapter.generate({
-        prompt: `Create variant ${index + 1} of ${selected.title}`,
-        scope: "prototype",
-        placeholderId,
-        anchor,
-        currentPrototype: selected,
-        selectedNodeIds: [],
-        contextRevisionId: state.contextRevisionId,
-        artifactReferences: [],
-        createVariant: true,
-        onProgress: (phase) => dispatch({ type: "generationProgressed", placeholderId, phase }),
-      }).then(
-        (prototype) => afterNextPaint(() => dispatch({
-          type: "generationResolved",
-          placeholderId,
-          prototype,
-          prompt: { id: nextClientId("conversation"), role: "user", text: `Generate variant ${index + 1}`, createdAt: new Date().toISOString() },
-          response: { id: nextClientId("conversation"), role: "assistant", text: `${prototype.title} is ready beside the original.`, createdAt: new Date().toISOString() },
-        })),
-        (error: unknown) => dispatch({ type: "generationFailed", placeholderId, message: error instanceof Error ? error.message : "Variant generation failed." }),
-      );
-    }
+    void (async () => {
+      try {
+        const models = await workflows.listModels(state.projectId!);
+        if (models.length < 2) throw new Error("Cross-model variants require at least two enabled models.");
+        const variants = models.slice(0, 2).map((model) => {
+          const placeholderId = nextClientId("variant");
+          const anchor = nextAutomaticPrototypeAnchor(planned, preferredAnchor, size);
+          planned.push({ ...selected, id: placeholderId, x: anchor.x, y: anchor.y });
+          preferredAnchor = { x: anchor.x + size.width + 96, y: anchor.y };
+          dispatch({ type: "generationStarted", placeholderId, anchor, label: `Generating with ${model.displayName}` });
+          return { model, placeholderId, anchor };
+        });
+        for (const { model, placeholderId, anchor } of variants) {
+          try {
+            const prototype = await adapter.generate({
+              prompt: `Create an independent ${model.displayName} variant of ${selected.title}`,
+              scope: "prototype",
+              placeholderId,
+              anchor,
+              currentPrototype: selected,
+              selectedNodeIds: [],
+              contextRevisionId: state.contextRevisionId,
+              artifactReferences: [],
+              createVariant: true,
+              modelId: model.modelId,
+              variantBaseRevisionId: selected.artifactRevisionId,
+              onProgress: (phase) => dispatch({ type: "generationProgressed", placeholderId, phase }),
+            });
+            afterNextPaint(() => dispatch({
+              type: "generationResolved",
+              placeholderId,
+              prototype,
+              prompt: { id: nextClientId("conversation"), role: "user", text: `Generate ${model.displayName} variant`, createdAt: new Date().toISOString() },
+              response: { id: nextClientId("conversation"), role: "assistant", text: `${prototype.title} is ready on independent ${model.displayName} lineage.`, createdAt: new Date().toISOString() },
+            }));
+          } catch (error) {
+            dispatch({ type: "generationFailed", placeholderId, message: error instanceof Error ? error.message : "Variant generation failed." });
+          }
+        }
+      } catch (error) {
+        dispatch({ type: "conversationAdded", entry: { id: nextClientId("conversation"), role: "assistant", text: error instanceof Error ? error.message : "Variant models could not be loaded.", createdAt: new Date().toISOString() } });
+      }
+    })();
   };
 
   const keepSelected = () => {
@@ -469,5 +485,5 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   };
 
   if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} onCreate={createWorkspace} onOpenSession={() => { setWorkspaceView("canvas"); dispatch({ type: "openSession" }); }} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />;
-  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} workflowApi={workflowApi} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
+  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
 }
