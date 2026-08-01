@@ -734,9 +734,36 @@ depends on durable revision, graph, and Agent truth established earlier.
   drawing or VML fallback objects, while accessibility and style audits found
   zero issues and zero direct-formatting drift. The protected download metadata,
   byte hash, hosted preview, 1034 x 780 Workflow interaction, and browser console
-  all passed after a Product rebuild and restart. XLSX, broader artifact history,
-  and rendered verification across those later formats remain subsequent Phase
-  5 batches.
+  all passed after a Product rebuild and restart. XLSX was deferred to the next
+  batch; broader artifact history remains a subsequent Phase 5 batch.
+- Phase 5 batch 16 is complete: native UI revisions now export deterministic,
+  formula-bearing OOXML Excel workbooks without desktop Office or private
+  runtime dependencies. The workbook preserves three native worksheets
+  (`Overview`, `Pages`, and `Components`), two filterable Excel tables, frozen
+  inventory headers, typed dimensions and counts, source-page and component
+  provenance, internal navigation, and 127 auditable formulas for page totals,
+  navigation counts, component area, and right/bottom geometry; it contains no
+  screenshots, drawings, or media fallback. Workflow Graph exposes `xlsx`; the
+  protected Product route and Workflow result validate the exact media type,
+  filename, byte size, source/output hashes, source-page and worksheet counts,
+  canvas dimensions, and builder version without conflating source pages with a
+  generic rendered page count. Workflow Graph tests pass 25/25, Product Runtime
+  tests 130/130, Product tests 222/222, repository-wide verification succeeds,
+  the complete 153-case real PostgreSQL suite passes, and Product Runtime
+  PostgreSQL E2E passes. Production Workflow Run
+  `workflow-run:2023523f12c3d0e607c552e2` completed
+  `Input -> Prototype -> XLSX Export` with eight durable events and produced an
+  exact 62,770-byte, three-source-page, three-worksheet, 1440 x 1024 workbook
+  with SHA-256
+  `d06441362980585ec1978eef302cc6debd71bb8ca3350889307872c8269449a9`.
+  The protected download matched that hash and all response metadata. Artifact
+  Tool imported and rendered every worksheet, identified all 127 formulas, and
+  found zero formula errors; Excel opened the file without repair and proved
+  live dependent recalculation after in-memory source edits; LibreOffice
+  independently rendered three clean PDF pages without clipping, overlap, or
+  unreadable text. The 1034 x 780 Workflow layout, hosted preview, protected
+  download, and result metadata passed visual review with zero browser errors or
+  warnings. Broader artifact history remains a later Phase 5 batch.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

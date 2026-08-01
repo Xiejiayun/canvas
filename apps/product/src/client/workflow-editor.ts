@@ -108,17 +108,18 @@ export interface WorkflowImageView {
 export interface WorkflowDeliverableView {
   artifactId: string;
   revisionId: string;
-  format: "html" | "zip" | "png" | "pdf" | "pptx" | "docx";
+  format: "html" | "zip" | "png" | "pdf" | "pptx" | "docx" | "xlsx";
   previewUrl: string;
   downloadUrl: string;
   filename: string;
-  mediaType: "text/html; charset=utf-8" | "application/zip" | "image/png" | "application/pdf" | "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  mediaType: "text/html; charset=utf-8" | "application/zip" | "image/png" | "application/pdf" | "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   sizeBytes: number;
   contentHash: string;
   sourceContentHash: string;
   builderVersion: string;
   pageCount?: number;
   sourcePageCount?: number;
+  worksheetCount?: number;
   widthPx?: number;
   heightPx?: number;
 }
@@ -432,13 +433,13 @@ export function readWorkflowImages(value: unknown): WorkflowImageView[] {
   return images.every((image) => image !== undefined) ? images as WorkflowImageView[] : [];
 }
 
-function protectedDeliverableUrl(value: unknown, extension: "html" | "zip" | "png" | "pdf" | "pptx" | "docx"): value is string {
+function protectedDeliverableUrl(value: unknown, extension: "html" | "zip" | "png" | "pdf" | "pptx" | "docx" | "xlsx"): value is string {
   return typeof value === "string"
     && value.length <= 2_048
     && !value.includes("\\")
     && !value.includes("?")
     && !value.includes("#")
-    && /^\/api\/projects\/[^/]+\/artifacts\/[^/]+\/revisions\/[^/]+\/export\.(?:html|zip|png|pdf|pptx|docx)$/u.test(value)
+    && /^\/api\/projects\/[^/]+\/artifacts\/[^/]+\/revisions\/[^/]+\/export\.(?:html|zip|png|pdf|pptx|docx|xlsx)$/u.test(value)
     && value.endsWith(`.${extension}`);
 }
 
@@ -448,12 +449,13 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
   const mediaType = item?.["mediaType"];
   const sizeBytes = item?.["sizeBytes"];
   const paged = format === "png" || format === "pdf" || format === "pptx";
-  const sourcePaged = format === "docx";
+  const sourcePaged = format === "docx" || format === "xlsx";
+  const workbook = format === "xlsx";
   const sized = paged || sourcePaged;
   const allowed = new Set([
     "schemaVersion", "artifactId", "revisionId", "format", "url", "previewUrl", "downloadUrl",
     "filename", "mediaType", "sizeBytes", "contentHash", "sourceContentHash", "builderVersion",
-    "pageCount", "sourcePageCount", "widthPx", "heightPx",
+    "pageCount", "sourcePageCount", "worksheetCount", "widthPx", "heightPx",
   ]);
   if (
     item === undefined
@@ -465,7 +467,7 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
     || typeof item["revisionId"] !== "string"
     || item["revisionId"].length === 0
     || item["revisionId"].length > 512
-    || (format !== "html" && format !== "zip" && format !== "png" && format !== "pdf" && format !== "pptx" && format !== "docx")
+    || (format !== "html" && format !== "zip" && format !== "png" && format !== "pdf" && format !== "pptx" && format !== "docx" && format !== "xlsx")
     || !protectedDeliverableUrl(item["previewUrl"], "html")
     || !protectedDeliverableUrl(item["downloadUrl"], format)
     || item["url"] !== item["downloadUrl"]
@@ -485,7 +487,9 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
             ? "application/pdf"
             : format === "pptx"
               ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-              : "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+              : format === "docx"
+                ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     || !Number.isSafeInteger(sizeBytes)
     || (sizeBytes as number) < 1
     || !/^sha256:[a-f0-9]{64}$/u.test(String(item["contentHash"] ?? ""))
@@ -496,6 +500,7 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
     || (!sized && (
       item["pageCount"] !== undefined
       || item["sourcePageCount"] !== undefined
+      || item["worksheetCount"] !== undefined
       || item["widthPx"] !== undefined
       || item["heightPx"] !== undefined
     ))
@@ -504,12 +509,18 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
       || (item["pageCount"] as number) < 1
       || (item["pageCount"] as number) > 12
       || item["sourcePageCount"] !== undefined
+      || item["worksheetCount"] !== undefined
     ))
     || (sourcePaged && (
       !Number.isSafeInteger(item["sourcePageCount"])
       || (item["sourcePageCount"] as number) < 1
       || (item["sourcePageCount"] as number) > 12
       || item["pageCount"] !== undefined
+      || (workbook
+        ? !Number.isSafeInteger(item["worksheetCount"])
+          || (item["worksheetCount"] as number) < 1
+          || (item["worksheetCount"] as number) > 16
+        : item["worksheetCount"] !== undefined)
     ))
     || (sized && (
       !Number.isSafeInteger(item["widthPx"])
@@ -546,6 +557,7 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
       : sourcePaged
         ? {
             sourcePageCount: item["sourcePageCount"] as number,
+            ...(workbook ? { worksheetCount: item["worksheetCount"] as number } : {}),
             widthPx: item["widthPx"] as number,
             heightPx: item["heightPx"] as number,
           }

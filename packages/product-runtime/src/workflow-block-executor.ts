@@ -1332,13 +1332,15 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       providerFailure("artifact_export_failed", `Artifact export failed with status ${response.statusCode}.`);
     }
     const pagedUi = block.config.format === "png" || block.config.format === "pdf" || block.config.format === "pptx";
-    const sourcePagedUi = block.config.format === "docx";
+    const sourcePagedUi = block.config.format === "docx" || block.config.format === "xlsx";
+    const workbookUi = block.config.format === "xlsx";
     const sizedUi = pagedUi || sourcePagedUi;
     const uiDeliverable = block.config.format === "html"
       || block.config.format === "zip"
       || block.config.format === "pdf"
       || block.config.format === "pptx"
       || block.config.format === "docx"
+      || block.config.format === "xlsx"
       || (block.config.format === "png" && response.headers?.["x-canvas-builder-version"] !== undefined);
     if (uiDeliverable) {
       const headers = response.headers ?? {};
@@ -1350,6 +1352,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       const sizeBytes = Number(headers["x-canvas-size-bytes"]);
       const pageCount = Number(headers["x-canvas-page-count"]);
       const sourcePageCount = Number(headers["x-canvas-source-page-count"]);
+      const worksheetCount = Number(headers["x-canvas-worksheet-count"]);
       const widthPx = Number(headers["x-canvas-width-px"]);
       const heightPx = Number(headers["x-canvas-height-px"]);
       const filename = /^\s*(?:inline|attachment); filename="([A-Za-z0-9._-]+)"\s*$/u.exec(headers["content-disposition"] ?? "")?.[1];
@@ -1363,7 +1366,9 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
               ? "application/pdf"
               : block.config.format === "pptx"
                 ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+                : block.config.format === "docx"
+                  ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
       if (
         bytes === undefined
         || !/^sha256:[a-f0-9]{64}$/u.test(contentHash ?? "")
@@ -1385,6 +1390,11 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
           !Number.isSafeInteger(sourcePageCount)
           || sourcePageCount < 1
           || sourcePageCount > 12
+        ))
+        || (workbookUi && (
+          !Number.isSafeInteger(worksheetCount)
+          || worksheetCount < 1
+          || worksheetCount > 16
         ))
         || (sizedUi && (
           !Number.isSafeInteger(widthPx)
@@ -1414,7 +1424,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         ...(pagedUi
           ? { pageCount, widthPx, heightPx }
           : sourcePagedUi
-            ? { sourcePageCount, widthPx, heightPx }
+            ? { sourcePageCount, ...(workbookUi ? { worksheetCount } : {}), widthPx, heightPx }
             : {}),
       });
     }

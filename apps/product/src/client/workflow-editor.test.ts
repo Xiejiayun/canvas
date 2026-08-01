@@ -297,6 +297,22 @@ describe("workflow editor semantics", () => {
     expect(readWorkflowDeliverable(docx)).toMatchObject({ format: "docx", sourcePageCount: 3, widthPx: 1_440 });
     expect(readWorkflowDeliverable({ ...docx, pageCount: 3 })).toBeUndefined();
     expect(readWorkflowDeliverable({ ...docx, downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pptx" })).toBeUndefined();
+    const xlsx = {
+      ...value,
+      format: "xlsx",
+      url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.xlsx",
+      downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.xlsx",
+      filename: "workspace.xlsx",
+      mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      builderVersion: "canvas-ui-xlsx@1",
+      sourcePageCount: 3,
+      worksheetCount: 3,
+      widthPx: 1_440,
+      heightPx: 1_024,
+    };
+    expect(readWorkflowDeliverable(xlsx)).toMatchObject({ format: "xlsx", sourcePageCount: 3, worksheetCount: 3 });
+    expect(readWorkflowDeliverable({ ...xlsx, worksheetCount: undefined })).toBeUndefined();
+    expect(readWorkflowDeliverable({ ...xlsx, pageCount: 3 })).toBeUndefined();
   });
 
   it("decodes closed Image result envelopes without accepting inline binary payloads", () => {

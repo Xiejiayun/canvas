@@ -295,6 +295,12 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
     handlers.workspace,
     auth,
   );
+  registerGetRoute(
+    app,
+    "/api/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/export.xlsx",
+    handlers.workspace,
+    auth,
+  );
   registerPostRoute(app, "/api/boards/:boardId/commands", handlers.boardCommand, auth);
   registerPostRoute(
     app,

@@ -719,6 +719,33 @@ test("UI DOCX export is deterministic editable OOXML with protected source-page 
   assert.equal(first.headers?.["x-canvas-content-hash"], `sha256:${createHash("sha256").update(first.body).digest("hex")}`);
 });
 
+test("UI XLSX export is deterministic formula-bearing OOXML with protected workbook metadata", async () => {
+  const setup = await durablePort();
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" });
+  const path = "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/export.xlsx";
+  const first = await handler({ method: "GET", path });
+  const second = await handler({ method: "GET", path });
+
+  assert.equal(first.statusCode, 200);
+  assert.ok(Buffer.isBuffer(first.body));
+  assert.deepEqual(first.body, second.body);
+  assert.equal(first.body.readUInt32LE(0), 0x04034b50);
+  assert.equal(first.headers?.["content-type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  assert.equal(first.headers?.["content-disposition"], "attachment; filename=\"durable-workspace.xlsx\"");
+  assert.equal(first.headers?.["cache-control"], "private, no-store");
+  assert.equal(first.headers?.["x-content-type-options"], "nosniff");
+  assert.equal(first.headers?.["x-canvas-builder-version"], "canvas-ui-xlsx@1");
+  assert.equal(first.headers?.["x-canvas-source-page-count"], "1");
+  assert.equal(first.headers?.["x-canvas-worksheet-count"], "3");
+  assert.equal(first.headers?.["x-canvas-page-count"], undefined);
+  if (setup.document.kind !== "ui") throw new Error("Expected UI document");
+  const page = setup.document.pages[setup.document.pageOrder[0]!]!;
+  assert.equal(first.headers?.["x-canvas-width-px"], String(page.width));
+  assert.equal(first.headers?.["x-canvas-height-px"], String(page.height));
+  assert.equal(first.headers?.["x-canvas-size-bytes"], String(first.body.length));
+  assert.equal(first.headers?.["x-canvas-content-hash"], `sha256:${createHash("sha256").update(first.body).digest("hex")}`);
+});
+
 test("UI PNG contact sheet and multi-page PDF use the isolated renderer with exact metadata", async () => {
   const setup = await durablePort();
   const calls: string[] = [];
@@ -775,7 +802,7 @@ test("UI rendered exports fail visibly when the isolated renderer is unavailable
   assert.equal((response.body as { rejection: { code: string } }).rejection.code, "ui_renderer_unavailable");
 });
 
-test("HTML, ZIP, PPTX, and DOCX export fail closed for non-UI revisions", async () => {
+test("HTML, ZIP, PPTX, DOCX, and XLSX export fail closed for non-UI revisions", async () => {
   const document = generateDemoPrototype({ kind: "diagram", prototypeId: "artifact-1", intent: "Architecture", now: SAVED_AT });
   const setup = await durablePort({ document });
   const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" });
@@ -797,4 +824,10 @@ test("HTML, ZIP, PPTX, and DOCX export fail closed for non-UI revisions", async 
   });
   assert.equal(docx.statusCode, 422);
   assert.equal((docx.body as { rejection: { code: string } }).rejection.code, "artifact_not_exportable");
+  const xlsx = await handler({
+    method: "GET",
+    path: "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/export.xlsx",
+  });
+  assert.equal(xlsx.statusCode, 422);
+  assert.equal((xlsx.body as { rejection: { code: string } }).rejection.code, "artifact_not_exportable");
 });

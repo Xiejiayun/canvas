@@ -32,6 +32,7 @@ import { buildUiDeliverable, buildUiRenderDocument } from "./ui-deliverable.js";
 import type { UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import { buildUiDocument } from "./ui-document.js";
 import { buildUiPresentation } from "./ui-presentation.js";
+import { buildUiWorkbook } from "./ui-workbook.js";
 import {
   deterministicPrototypeGenerationProvider,
   type PrototypeGenerationProvider,
@@ -1370,7 +1371,7 @@ export function createWorkspaceReadHandler(
       };
     }
 
-    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png|html|zip|pdf|pptx|docx)$/.exec(suffix);
+    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png|html|zip|pdf|pptx|docx|xlsx)$/.exec(suffix);
     if (request.method === "GET" && exportMatch !== null) {
       const artifactId = decodePathSegment(exportMatch[1]);
       const revisionId = decodePathSegment(exportMatch[2]);
@@ -1474,6 +1475,37 @@ export function createWorkspaceReadHandler(
           };
         } catch {
           return rejection(422, "artifact_not_exportable", "The UI Prototype revision could not be built as an editable document safely.");
+        }
+      }
+      if (format === "xlsx") {
+        if (revision.document.kind !== "ui") {
+          return rejection(422, "artifact_not_exportable", "Only UI Prototype revisions support editable XLSX export.");
+        }
+        try {
+          const workbook = buildUiWorkbook(revision);
+          return {
+            statusCode: 200,
+            body: workbook.bytes,
+            headers: {
+              "cache-control": "private, no-store",
+              "content-type": workbook.mediaType,
+              "content-disposition": `attachment; filename="${workbook.filename}"`,
+              "content-security-policy": "default-src 'none'; sandbox",
+              "cross-origin-resource-policy": "same-origin",
+              "referrer-policy": "no-referrer",
+              "x-content-type-options": "nosniff",
+              "x-canvas-builder-version": workbook.builderVersion,
+              "x-canvas-content-hash": workbook.contentHash,
+              "x-canvas-source-content-hash": workbook.sourceContentHash,
+              "x-canvas-size-bytes": String(workbook.bytes.length),
+              "x-canvas-source-page-count": String(workbook.sourcePageCount),
+              "x-canvas-worksheet-count": String(workbook.worksheetCount),
+              "x-canvas-width-px": String(workbook.canvasWidthPx),
+              "x-canvas-height-px": String(workbook.canvasHeightPx),
+            },
+          };
+        } catch {
+          return rejection(422, "artifact_not_exportable", "The UI Prototype revision could not be built as an editable workbook safely.");
         }
       }
       if ((format === "png" || format === "pdf") && revision.document.kind === "ui") {

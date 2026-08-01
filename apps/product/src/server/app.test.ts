@@ -318,6 +318,12 @@ const routeCases = [
     url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.docx",
   },
   {
+    name: "editable Excel download",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.xlsx",
+  },
+  {
     name: "board command",
     handler: "boardCommand",
     method: "POST",

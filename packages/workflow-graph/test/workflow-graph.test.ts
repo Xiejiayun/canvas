@@ -219,8 +219,8 @@ test("Deep Research closes models, search scopes, documents, and bounded loop de
   );
 });
 
-test("Export closes editable PPTX and DOCX alongside rendered PDF, self-contained HTML, React ZIP, and native formats", () => {
-  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx"]);
+test("Export closes editable PPTX, DOCX, and XLSX alongside rendered PDF, self-contained HTML, React ZIP, and native formats", () => {
+  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx"]);
   const exportBlock = block("export", "export", 0);
   assert.ok(exportBlock.kind === "export");
   for (const format of WORKFLOW_EXPORT_FORMATS) {
@@ -230,7 +230,7 @@ test("Export closes editable PPTX and DOCX alongside rendered PDF, self-containe
     })));
   }
   assert.throws(() => validateWorkflowGraphDocument(graph({
-    blocks: [{ ...exportBlock, config: { format: "xlsx" } } as unknown as WorkflowBlock],
+    blocks: [{ ...exportBlock, config: { format: "xls" } } as unknown as WorkflowBlock],
     edges: [],
   })), (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".format"));
 });
