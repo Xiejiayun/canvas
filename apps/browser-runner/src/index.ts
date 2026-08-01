@@ -1,0 +1,38 @@
+import { readFile } from "node:fs/promises";
+
+import { createBrowserRunnerServer } from "./server.js";
+import { PlaywrightBrowserSessionManager } from "./session-manager.js";
+
+function positiveInteger(name: string, fallback: number): number {
+  const raw = process.env[name];
+  const value = raw === undefined ? fallback : Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive safe integer.`);
+  return value;
+}
+
+async function start(): Promise<void> {
+  const tokenFile = process.env["BROWSER_RUNNER_TOKEN_FILE"]?.trim();
+  if (tokenFile === undefined || tokenFile.length === 0) throw new Error("BROWSER_RUNNER_TOKEN_FILE is required.");
+  const token = (await readFile(tokenFile, "utf8")).trim();
+  const nodeEnv = process.env["NODE_ENV"] ?? "development";
+  const allowPrivateNetwork = process.env["BROWSER_RUNNER_ALLOW_PRIVATE_NETWORK"] === "true";
+  if (nodeEnv === "production" && allowPrivateNetwork) throw new Error("Private Browser networking is forbidden in production.");
+  const manager = new PlaywrightBrowserSessionManager({
+    maximumSessions: positiveInteger("BROWSER_RUNNER_MAX_SESSIONS", 4),
+    allowPrivateNetwork,
+    ...(process.env["BROWSER_EXECUTABLE_PATH"] === undefined ? {} : { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] }),
+  });
+  const app = createBrowserRunnerServer({ token, manager, logger: true });
+  const host = process.env["HOST"]?.trim() || "0.0.0.0";
+  const port = positiveInteger("PORT", 3200);
+  if (port > 65_535) throw new Error("PORT must be at most 65535.");
+  await app.listen({ host, port });
+  const shutdown = async (signal: string) => {
+    console.info(`Shutting down Browser runner after ${signal}`);
+    await app.close();
+  };
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+}
+
+await start();

@@ -42,6 +42,22 @@ function block(blockId: string, kind: WorkflowBlock["kind"], x: number): Workflo
       writerModelId: "",
     },
   };
+  if (kind === "browser") return {
+    ...base,
+    kind,
+    config: {
+      instructions: "Inspect the product documentation",
+      startUrl: "https://docs.example.com/guide",
+      allowedDomains: ["example.com"],
+      allowedActions: ["screenshot", "click", "scroll", "wait"],
+      readOnly: true,
+      maxSteps: 12,
+      timeoutSeconds: 120,
+      maxScreenshotBytes: 1_000_000,
+      maxTotalBytes: 8_000_000,
+      modelId: "",
+    },
+  };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Create a UI" } };
   if (kind === "diagram") return { ...base, kind, config: { intent: "Create a diagram" } };
   if (kind === "review") return { ...base, kind, config: { rubric: "Check clarity" } };
@@ -94,7 +110,7 @@ test("validates the initial block vocabulary and returns a deterministic topolog
     ["input", "research", "prototype", "review", "export"],
   );
   const allKinds: WorkflowBlock["kind"][] = [
-    "input", "source", "list", "table", "prompt", "research", "deep-research", "prototype", "diagram", "review", "export",
+    "input", "source", "list", "table", "prompt", "research", "deep-research", "browser", "prototype", "diagram", "review", "export",
   ];
   assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({
     blocks: allKinds.map((kind, index) => block(kind, kind, index * 160)),
@@ -183,6 +199,40 @@ test("Deep Research closes models, search scopes, documents, and bounded loop de
       }],
     }),
     (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".startDate"),
+  );
+});
+
+test("Browser requires an allowed HTTPS origin and bounded controlled actions", () => {
+  const browserGraph = graph({
+    blocks: [block("task", "input", 0), block("browser", "browser", 240), block("prompt", "prompt", 480)],
+    edges: [
+      edge("task-browser", "task", "value", "browser", "task"),
+      edge("browser-prompt", "browser", "browser", "prompt", "context"),
+    ],
+  });
+  assert.doesNotThrow(() => validateWorkflowGraphDocument(browserGraph));
+  const browser = browserGraph.blocks[1];
+  assert.ok(browser?.kind === "browser");
+  assert.throws(
+    () => validateWorkflowGraphDocument({
+      ...browserGraph,
+      blocks: [browserGraph.blocks[0]!, { ...browser, config: { ...browser.config, startUrl: "https://evil.test/" } }, browserGraph.blocks[2]!],
+    }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".startUrl"),
+  );
+  assert.throws(
+    () => validateWorkflowGraphDocument({
+      ...browserGraph,
+      blocks: [browserGraph.blocks[0]!, { ...browser, config: { ...browser.config, allowedActions: ["click"] } }, browserGraph.blocks[2]!],
+    }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".allowedActions"),
+  );
+  assert.throws(
+    () => validateWorkflowGraphDocument({
+      ...browserGraph,
+      blocks: [browserGraph.blocks[0]!, { ...browser, config: { ...browser.config, maxTotalBytes: 50_000 } }, browserGraph.blocks[2]!],
+    }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".maxTotalBytes"),
   );
 });
 

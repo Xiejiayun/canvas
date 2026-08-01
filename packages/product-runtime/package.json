@@ -21,6 +21,7 @@
     "@societas/agent-lifecycle-worker": "workspace:*",
     "@societas/agent-runtime": "workspace:*",
     "@societas/blob-store-contracts": "workspace:*",
+    "@societas/browser-protocol": "workspace:*",
     "@societas/board-service": "workspace:*",
     "@societas/board-schema": "workspace:*",
     "@societas/candidate-apply-transport": "workspace:*",

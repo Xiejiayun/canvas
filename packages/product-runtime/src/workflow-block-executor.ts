@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 
 import {
   WORKFLOW_CONTEXT_KINDS,
@@ -19,6 +20,10 @@ import type {
   WorkflowDeepResearchProvider,
   WorkflowDeepResearchResult,
 } from "./workflow-deep-research-provider.js";
+import {
+  validateWorkflowBrowserResult,
+  type WorkflowBrowserProvider,
+} from "./workflow-browser-provider.js";
 import { extractWebPageText } from "./research-url-importer.js";
 
 interface HandlerResponse {
@@ -38,6 +43,7 @@ export interface ProductWorkflowBlockExecutorDeps {
   listProvider: WorkflowListProvider;
   tableProvider: WorkflowTableProvider;
   deepResearchProvider: WorkflowDeepResearchProvider;
+  browserProvider: WorkflowBrowserProvider;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -554,6 +560,18 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
     return modelId;
   }
 
+  #browserModel(configured: string, input: WorkflowBlockExecutionInput): string {
+    const modelId = configured
+      || input.modelRoute?.modelId
+      || this.#config.defaultModelId
+      || this.#deps.browserProvider.id;
+    if (
+      this.#config.allowedModelIds !== undefined
+      && !this.#config.allowedModelIds.includes(modelId)
+    ) providerFailure("browser_model_unavailable", `Browser model ${modelId} is not enabled.`, false);
+    return modelId;
+  }
+
   async #listedResearchSourceIds(path: string): Promise<string[]> {
     const response = await this.#deps.workspaceHandler({ method: "GET", path });
     const body = record(response.body);
@@ -934,6 +952,48 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         );
       }
     }
+    if (block.kind === "browser") {
+      const task = contextText(inputValues(input, "task")[0]!).trim().slice(0, 12_000);
+      if (task.length === 0) providerFailure("browser_task_invalid", "Browser requires a non-empty task.", false);
+      const modelId = this.#browserModel(block.config.modelId, input);
+      const sessionSeed = [input.runId, block.blockId, input.attemptNumber, input.fanoutItemId ?? ""].join("\u0000");
+      const sessionId = `browser:${createHash("sha256").update(sessionSeed).digest("hex").slice(0, 40)}`;
+      try {
+        const result = validateWorkflowBrowserResult(await this.#deps.browserProvider.browse({
+          sessionId,
+          task,
+          instructions: block.config.instructions,
+          context: boundedTableContext(inputValues(input, "context"), 120_000),
+          startUrl: block.config.startUrl,
+          allowedDomains: [...block.config.allowedDomains],
+          allowedActions: [...block.config.allowedActions],
+          readOnly: block.config.readOnly,
+          maxSteps: block.config.maxSteps,
+          timeoutMs: block.config.timeoutSeconds * 1_000,
+          maxScreenshotBytes: block.config.maxScreenshotBytes,
+          maxTotalBytes: block.config.maxTotalBytes,
+          modelId,
+          signal: input.signal,
+        }), {
+          providerId: this.#deps.browserProvider.id,
+          modelId,
+          startUrl: block.config.startUrl,
+          readOnly: block.config.readOnly,
+          allowedDomains: block.config.allowedDomains,
+          allowedActions: block.config.allowedActions,
+          maxSteps: block.config.maxSteps,
+          maxScreenshotBytes: block.config.maxScreenshotBytes,
+          maxTotalBytes: block.config.maxTotalBytes,
+        });
+        return output("browser", "browser-result", result as unknown as WorkflowJsonValue);
+      } catch (error) {
+        if (error instanceof WorkflowBlockExecutionError) throw error;
+        providerFailure(
+          "browser_provider_failed",
+          error instanceof Error ? error.message : "Browser provider failed.",
+        );
+      }
+    }
     if (block.kind === "prototype" || block.kind === "diagram") {
       const instructions = inputValues(input, "instructions").map(contextText).join("\n\n");
       const intent = [block.config.intent, instructions].filter((value) => value.length > 0).join("\n\n");
@@ -988,6 +1048,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         ...artifact,
       });
     }
+    if (block.kind !== "export") throw new Error(`Unsupported Workflow block kind: ${(block as { kind: string }).kind}`);
     const artifact = artifactReference(inputValues(input, "artifact")[0]);
     const review = record(inputValues(input, "review")[0]?.value);
     if (review?.["passed"] === false) {

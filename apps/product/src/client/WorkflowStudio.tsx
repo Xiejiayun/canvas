@@ -31,6 +31,7 @@ import {
   type WorkflowRunEvent,
   type WorkflowRunSnapshot,
 } from "@societas/workflow-graph/client";
+import { BROWSER_ACTION_TYPES } from "@societas/browser-protocol";
 import {
   AlertTriangle,
   Braces,
@@ -41,6 +42,7 @@ import {
   FileCheck2,
   GitBranch,
   GitCompareArrows,
+  Globe2,
   LoaderCircle,
   ListChecks,
   MessageSquareText,
@@ -63,6 +65,7 @@ import {
   createWorkflowBlock,
   expandWorkflowListItems,
   readWorkflowDeepResearch,
+  readWorkflowBrowser,
   readWorkflowListItems,
   readWorkflowTable,
   removeWorkflowBlocks,
@@ -96,6 +99,7 @@ const BLOCK_ICONS: Readonly<Record<WorkflowBlockKind, typeof Braces>> = {
   prompt: MessageSquareText,
   research: Search,
   "deep-research": Sparkles,
+  browser: Globe2,
   prototype: PanelTop,
   diagram: Network,
   review: FileCheck2,
@@ -286,6 +290,10 @@ export function WorkflowBlockInspector({
     ? visibleOutputs?.find((output) => output.portId === "research")?.context.value
     : undefined;
   const deepResearch = readWorkflowDeepResearch(deepResearchOutput);
+  const browserOutput = block.kind === "browser"
+    ? visibleOutputs?.find((output) => output.portId === "browser")?.context.value
+    : undefined;
+  const browser = readWorkflowBrowser(browserOutput);
   return <section className="workflow-inspector-section block-editor" aria-label="Selected workflow block">
     <header><div><small>Selected block</small><strong>{workflowBlockLabel(block.kind)}</strong></div><button type="button" disabled={disabled} onClick={onDelete} aria-label="Delete selected block"><Trash2 size={14} /></button></header>
     <label>Label<input disabled={disabled} value={block.label} onChange={(event) => onChange({ ...block, label: event.target.value })} /></label>
@@ -352,6 +360,33 @@ export function WorkflowBlockInspector({
       }} /></label>
       <label>Research categories<textarea disabled={disabled} rows={3} placeholder="One focus area per line" value={block.config.categories.join("\n")} onChange={(event) => onChange({ ...block, config: { ...block.config, categories: uniqueLines(event.target.value, 8) } })} /></label>
       <div className="workflow-deep-dates"><label>From date<input disabled={disabled || !block.config.webSearch} type="date" value={block.config.startDate} onChange={(event) => onChange({ ...block, config: { ...block.config, startDate: event.target.value, endDate: block.config.endDate.length > 0 && block.config.endDate < event.target.value ? event.target.value : block.config.endDate } })} /></label><label>Through date<input disabled={disabled || !block.config.webSearch} type="date" min={block.config.startDate || undefined} value={block.config.endDate} onChange={(event) => onChange({ ...block, config: { ...block.config, endDate: event.target.value } })} /></label></div>
+    </> : block.kind === "browser" ? <>
+      <label>Browser instructions<textarea disabled={disabled} rows={5} value={block.config.instructions} onChange={(event) => onChange({ ...block, config: { ...block.config, instructions: event.target.value.slice(0, 8_000) } })} /></label>
+      <label>Browser model<select disabled={disabled} value={block.config.modelId} onChange={(event) => onChange({ ...block, config: { ...block.config, modelId: event.target.value } })}><option value="">Run default</option>{models.map((model) => <option key={`browser:${model.modelId}`} value={model.modelId}>{model.displayName}</option>)}</select></label>
+      <label>Start URL<input disabled={disabled} type="url" value={block.config.startUrl} onChange={(event) => {
+        const startUrl = event.target.value.slice(0, 2_048);
+        let allowedDomains = block.config.allowedDomains;
+        try {
+          const hostname = new URL(startUrl).hostname.toLowerCase();
+          if (hostname.length > 0 && !allowedDomains.includes(hostname)) allowedDomains = [...allowedDomains, hostname].slice(0, 100);
+        } catch {
+          // Preserve the editable value; graph validation explains an incomplete URL before save or Run.
+        }
+        onChange({ ...block, config: { ...block.config, startUrl, allowedDomains } });
+      }} /></label>
+      <label>Allowed domains<textarea disabled={disabled} rows={3} placeholder="One hostname per line; required" value={block.config.allowedDomains.join("\n")} onChange={(event) => onChange({ ...block, config: { ...block.config, allowedDomains: uniqueLines(event.target.value, 100, true) } })} /></label>
+      <label className="workflow-table-toggle"><span><strong>Read-only browsing</strong><small>Blocks form entry and non-GET/HEAD requests.</small></span><input disabled={disabled} type="checkbox" checked={block.config.readOnly} onChange={(event) => onChange({ ...block, config: { ...block.config, readOnly: event.target.checked } })} /></label>
+      <fieldset className="workflow-browser-actions"><legend>Allowed UI actions</legend><div>{BROWSER_ACTION_TYPES.map((action) => <label key={action}><input disabled={disabled || action === "screenshot"} type="checkbox" checked={block.config.allowedActions.includes(action)} onChange={(event) => {
+        const allowedActions = event.target.checked
+          ? BROWSER_ACTION_TYPES.filter((candidate) => candidate === action || block.config.allowedActions.includes(candidate))
+          : block.config.allowedActions.filter((candidate) => candidate !== action);
+        onChange({ ...block, config: { ...block.config, allowedActions: [...allowedActions] } });
+      }} /><span>{action.replaceAll("_", " ")}</span></label>)}</div><p>Risky targets, Enter, sensitive fields, downloads, popups, and out-of-scope navigation still stop before execution.</p></fieldset>
+      <div className="workflow-browser-budgets"><label>Maximum steps<input disabled={disabled} type="number" min={1} max={30} value={block.config.maxSteps} onChange={(event) => onChange({ ...block, config: { ...block.config, maxSteps: Math.max(1, Math.min(30, Number(event.target.value) || 1)) } })} /></label><label>Timeout (seconds)<input disabled={disabled} type="number" min={10} max={300} value={block.config.timeoutSeconds} onChange={(event) => onChange({ ...block, config: { ...block.config, timeoutSeconds: Math.max(10, Math.min(300, Number(event.target.value) || 10)) } })} /></label></div>
+      <div className="workflow-browser-budgets"><label>Screenshot budget (MB)<input disabled={disabled} type="number" min={0.05} max={5} step={0.05} value={block.config.maxScreenshotBytes / 1_000_000} onChange={(event) => {
+        const maxScreenshotBytes = Math.max(50_000, Math.min(5_000_000, Math.round((Number(event.target.value) || 0.05) * 1_000_000)));
+        onChange({ ...block, config: { ...block.config, maxScreenshotBytes, maxTotalBytes: Math.max(block.config.maxTotalBytes, maxScreenshotBytes) } });
+      }} /></label><label>Total image budget (MB)<input disabled={disabled} type="number" min={Math.max(0.1, block.config.maxScreenshotBytes / 1_000_000)} max={50} step={0.1} value={block.config.maxTotalBytes / 1_000_000} onChange={(event) => onChange({ ...block, config: { ...block.config, maxTotalBytes: Math.max(block.config.maxScreenshotBytes, Math.min(50_000_000, Math.round((Number(event.target.value) || 0.1) * 1_000_000))) } })} /></label></div>
     </> : field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "png"} onChange={(event) => {
       if (block.kind === "export") onChange({ ...block, config: { format: event.target.value as "json" | "svg" | "png" } });
     }}><option value="json">JSON</option><option value="svg">SVG</option><option value="png">PNG</option></select></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
@@ -359,6 +394,7 @@ export function WorkflowBlockInspector({
     {listItems === undefined ? null : <div className="workflow-list-expand"><p>{listItems.length} durable item{listItems.length === 1 ? " is" : "s are"} ready to materialize as editable flows.</p><div><button type="button" disabled={disabled} onClick={() => onExpandList("prompt")}><MessageSquareText size={13} />Expand to prompts</button><button type="button" disabled={disabled} onClick={() => onExpandList("research")}><Search size={13} />Expand to research</button></div></div>}
     {table === undefined ? null : <div className="workflow-table-output"><header><div><strong>{table.rows.length} row{table.rows.length === 1 ? "" : "s"}</strong><span>{table.columns.length} column{table.columns.length === 1 ? "" : "s"}{table.webSearchUsed ? " · Web enriched" : ""}</span></div><button type="button" onClick={() => downloadTable(block, tableOutput)}><Download size={13} />CSV</button></header><div className="workflow-table-scroll"><table><thead><tr>{table.columns.map((column) => <th key={column.columnId}>{column.label}</th>)}</tr></thead><tbody>{table.rows.map((row) => <tr key={row.rowId}>{row.values.map((value, index) => <td key={table.columns[index]!.columnId}>{value}</td>)}</tr>)}</tbody></table></div>{table.sources.length === 0 ? null : <ul>{table.sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul>}</div>}
     {deepResearch === undefined ? null : <div className="workflow-deep-output"><header><div><strong>{deepResearch.report.title}</strong><span>{deepResearch.plan.steps.length} step{deepResearch.plan.steps.length === 1 ? "" : "s"} · {deepResearch.mode}{deepResearch.webSearchUsed ? " · Web" : ""}{deepResearch.documentSearchUsed ? " · docs" : ""}</span></div><button type="button" onClick={() => downloadDeepResearch(block, deepResearchOutput)}><Download size={13} />Markdown</button></header><p>{deepResearch.report.executiveSummary}</p><details><summary>Research plan</summary><ol>{deepResearch.plan.steps.map((step, index) => <li key={step.stepId}><strong>{step.question}</strong><span>{deepResearch.steps[index]?.summary}</span></li>)}</ol></details>{deepResearch.report.sections.map((section, index) => <details key={`${index}:${section.heading}`} open={index === 0}><summary>{section.heading}</summary><p>{section.body}</p>{section.sourceUrls.length === 0 && section.sourceRefs.length === 0 ? null : <ul>{section.sourceUrls.map((url) => { const source = deepResearch.sources.web.find((candidate) => candidate.url === url); return <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source?.title ?? url}</a></li>; })}{section.sourceRefs.map((sourceId) => { const source = deepResearch.sources.documents.find((candidate) => candidate.sourceId === sourceId); return <li key={sourceId}><span>{source?.title ?? sourceId}</span></li>; })}</ul>}</details>)}{deepResearch.report.limitations.length === 0 ? null : <details><summary>Limitations</summary><ul>{deepResearch.report.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></details>}<footer>{deepResearch.sources.web.length} Web source{deepResearch.sources.web.length === 1 ? "" : "s"} · {deepResearch.sources.documents.length} document{deepResearch.sources.documents.length === 1 ? "" : "s"}<span>Planner {deepResearch.plannerModelId} · Writer {deepResearch.writerModelId}</span></footer></div>}
+    {browser === undefined ? null : <div className={`workflow-browser-output status-${browser.status}`}><header><div><span><Globe2 size={14} /></span><div><strong>{browser.title || "Browser result"}</strong><a href={browser.finalUrl} target="_blank" rel="noopener noreferrer">{browser.finalUrl}</a></div></div><em>{browser.status.replaceAll("_", " ")}</em></header><p>{browser.summary}</p>{browser.pendingAction === undefined ? null : <div className="workflow-browser-confirmation" role="alert"><AlertTriangle size={14} /><div><strong>Action not executed</strong><span>{browser.pendingAction.reason}</span><small>{browser.pendingAction.type.replaceAll("_", " ")} · {browser.pendingAction.target}</small></div></div>}<div className="workflow-browser-stats"><span>{browser.stepsExecuted}/{browser.maxSteps} steps</span><span>{browser.audit.length} audit events</span><span>{(browser.totalBytes / 1_000_000).toFixed(2)} MB images</span><span>{browser.readOnly ? "Read-only" : "Interactive"}</span></div>{browser.visitedUrls.length === 0 ? null : <details><summary>Visited pages ({browser.visitedUrls.length})</summary><ul>{browser.visitedUrls.map((url) => <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{url}</a></li>)}</ul></details>}<details open={browser.status === "confirmation_required"}><summary>Execution audit ({browser.audit.length})</summary><ol>{browser.audit.slice(-50).reverse().map((event) => <li key={event.sequence} className={`status-${event.status}`}><i /><div><strong>{event.action.replaceAll("_", " ")} · {event.status.replaceAll("_", " ")}</strong><span>{event.detail}</span><small>#{event.sequence} · {event.durationMs} ms · {new Date(event.at).toLocaleTimeString()}</small></div></li>)}</ol></details><footer><span>{browser.mode} · {browser.modelId}</span><code title={browser.finalScreenshot.sha256}>{browser.finalScreenshot.sha256.slice(0, 22)}…</code></footer></div>}
   </section>;
 }
 

@@ -23,6 +23,8 @@ test("parses deterministic local Demo defaults", () => {
   assert.deepEqual(config.enabledModelIds, ["deterministic-fake-v1", "deterministic-fake-v2"]);
   assert.equal(config.aerialBaseUrl, "http://127.0.0.1:18181/v1");
   assert.equal(config.aerialTimeoutMs, 180_000);
+  assert.equal(config.browserRunnerTimeoutMs, 300_000);
+  assert.equal(config.browserRunnerUrl, undefined);
   assert.ok(config.workerHeartbeatMs < config.workerLeaseMs);
 });
 
@@ -31,6 +33,8 @@ test("parses the local Aerial provider without putting the API key in environmen
     ...BASE_ENV,
     PROVIDER_MODE: "aerial",
     APPDATA: "C:\\Users\\demo\\AppData\\Roaming",
+    BROWSER_RUNNER_URL: "http://127.0.0.1:3200",
+    BROWSER_RUNNER_TOKEN_FILE: "C:\\run\\secrets\\browser-runner-token",
   });
 
   assert.equal(config.providerMode, "aerial");
@@ -38,6 +42,7 @@ test("parses the local Aerial provider without putting the API key in environmen
   assert.equal(config.modelOrAgentId, "gpt-5.6-sol");
   assert.deepEqual(config.enabledModelIds, ["gpt-5.6-sol"]);
   assert.equal(config.aerialApiKeyFile, "C:\\Users\\demo\\AppData\\Roaming\\aerial\\api_key");
+  assert.equal(config.browserRunnerUrl, "http://127.0.0.1:3200");
 });
 
 test("rejects invalid fail-closed configuration", () => {
@@ -56,6 +61,10 @@ test("rejects invalid fail-closed configuration", () => {
     ["long session", { ...BASE_ENV, AUTH_SESSION_TTL_HOURS: "721" }],
     ["unsupported provider", { ...BASE_ENV, PROVIDER_MODE: "remote" }],
     ["missing aerial key file", { ...BASE_ENV, PROVIDER_MODE: "aerial" }],
+    ["missing Browser runner token", { ...BASE_ENV, BROWSER_RUNNER_URL: "https://runner.example.com" }],
+    ["unsafe Browser runner URL", { ...BASE_ENV, BROWSER_RUNNER_URL: "http://runner.example.com", BROWSER_RUNNER_TOKEN_FILE: "token" }],
+    ["missing aerial Browser runner", { ...BASE_ENV, PROVIDER_MODE: "aerial", APPDATA: "C:\\Users\\demo" }],
+    ["long Browser runner timeout", { ...BASE_ENV, BROWSER_RUNNER_TIMEOUT_MS: "300001" }],
     ["too many models", { ...BASE_ENV, ENABLED_MODEL_IDS: "a,b,c,d,e,f,g,h,i" }],
     [
       "heartbeat not below lease",

@@ -9,6 +9,7 @@ import {
   createWorkflowBlock,
   expandWorkflowListItems,
   readWorkflowDeepResearch,
+  readWorkflowBrowser,
   readWorkflowListItems,
   readWorkflowTable,
   removeWorkflowBlocks,
@@ -42,7 +43,7 @@ describe("workflow editor semantics", () => {
     validateWorkflowGraphDocument(starter);
     expect(workflowRunIssue(starter)).toBeUndefined();
 
-    const kinds = ["input", "source", "list", "table", "prompt", "research", "deep-research", "prototype", "diagram", "review", "export"] as const;
+    const kinds = ["input", "source", "list", "table", "prompt", "research", "deep-research", "browser", "prototype", "diagram", "review", "export"] as const;
     const expanded = {
       ...starter,
       blocks: kinds.map((kind, index) => createWorkflowBlock(kind, `${kind}-1`, index)),
@@ -51,6 +52,8 @@ describe("workflow editor semantics", () => {
     expect(expanded.blocks.map((block) => block.kind)).toEqual(kinds);
     const deepResearch = expanded.blocks.find((block) => block.kind === "deep-research");
     expect(deepResearch?.kind === "deep-research" && deepResearch.config.webSearch).toBe(false);
+    const browser = expanded.blocks.find((block) => block.kind === "browser");
+    expect(browser?.kind === "browser" && browser.config.readOnly).toBe(true);
   });
 
   it("connects compatible typed ports and rejects incompatible context", () => {
@@ -222,5 +225,42 @@ describe("workflow editor semantics", () => {
       ...value,
       sources: { ...value.sources, web: [{ url: "javascript:alert(1)", title: "Unsafe" }] },
     })).toBeUndefined();
+  });
+
+  it("reads a durable Browser result and rejects unsafe audit URLs", () => {
+    const value = {
+      providerId: "aerial-browser-custom-harness-v1",
+      mode: "live",
+      status: "confirmation_required",
+      modelId: "browser-model",
+      startUrl: "https://example.com/",
+      finalUrl: "https://example.com/form",
+      title: "Example form",
+      readOnly: true,
+      allowedDomains: ["example.com"],
+      allowedActions: ["screenshot", "click", "type"],
+      maxSteps: 12,
+      stepsExecuted: 2,
+      totalBytes: 100_000,
+      summary: "Stopped before entering text.",
+      visitedUrls: ["https://example.com/", "https://example.com/form"],
+      audit: [{
+        sequence: 1,
+        at: "2026-08-01T00:00:00.000Z",
+        action: "navigation",
+        status: "executed",
+        url: "https://example.com/",
+        detail: "Opened example.com.",
+        durationMs: 20,
+      }],
+      finalScreenshot: { sha256: `sha256:${"a".repeat(64)}`, bytes: 50_000 },
+      pendingAction: { type: "type", reason: "Typing is disabled.", target: "input Search" },
+    };
+    expect(readWorkflowBrowser(value)?.pendingAction?.type).toBe("type");
+    expect(readWorkflowBrowser({
+      ...value,
+      audit: [{ ...value.audit[0], url: "javascript:alert(1)" }],
+    })).toBeUndefined();
+    expect(readWorkflowBrowser({ ...value, status: "completed" })).toBeUndefined();
   });
 });

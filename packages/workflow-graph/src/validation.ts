@@ -7,6 +7,7 @@ import {
   type WorkflowEdge,
   type WorkflowGraphDocument,
 } from "./contracts.js";
+import { BROWSER_ACTION_TYPES, browserHostnameAllowed } from "@societas/browser-protocol";
 
 export type WorkflowGraphValidationCode =
   | "invalid_type"
@@ -244,6 +245,62 @@ function validateConfig(kind: WorkflowBlockKind, value: unknown, path: string): 
     if (plannerModelId.length > 160 || writerModelId.length > 160) {
       fail("invalid_value", path, "plannerModelId and writerModelId must be at most 160 characters");
     }
+  } else if (kind === "browser") {
+    closed(config, [
+      "instructions",
+      "startUrl",
+      "allowedDomains",
+      "allowedActions",
+      "readOnly",
+      "maxSteps",
+      "timeoutSeconds",
+      "maxScreenshotBytes",
+      "maxTotalBytes",
+      "modelId",
+    ], path);
+    const instructions = string(config, "instructions", path, true);
+    if (instructions.length > 8_000) fail("invalid_value", `${path}.instructions`, "must be at most 8000 characters");
+    const allowedDomains = stringArray(config, "allowedDomains", path);
+    if (
+      allowedDomains.length < 1
+      || allowedDomains.length > 100
+      || allowedDomains.some((domain) => domain.length > 253 || !WEB_DOMAIN.test(domain))
+    ) fail("invalid_value", `${path}.allowedDomains`, "must contain 1 through 100 unique lowercase hostnames");
+    const startUrl = string(config, "startUrl", path);
+    let parsed: URL;
+    try {
+      parsed = new URL(startUrl);
+    } catch {
+      fail("invalid_value", `${path}.startUrl`, "must be an absolute URL");
+    }
+    if (
+      parsed.protocol !== "https:"
+      || parsed.username !== ""
+      || parsed.password !== ""
+      || parsed.hash !== ""
+      || startUrl.length > 2_048
+      || !browserHostnameAllowed(parsed.hostname, allowedDomains)
+    ) fail("invalid_value", `${path}.startUrl`, "must be a credential-free allowed HTTPS URL without a fragment");
+    const allowedActions = stringArray(config, "allowedActions", path);
+    if (
+      allowedActions.length < 1
+      || allowedActions.length > BROWSER_ACTION_TYPES.length
+      || !allowedActions.includes("screenshot")
+      || allowedActions.some((action) => !BROWSER_ACTION_TYPES.includes(action as typeof BROWSER_ACTION_TYPES[number]))
+    ) fail("invalid_value", `${path}.allowedActions`, "must contain supported unique actions including screenshot");
+    if (typeof config["readOnly"] !== "boolean") fail("invalid_type", `${path}.readOnly`, "must be a boolean");
+    const maxSteps = safeInteger(config, "maxSteps", path, 1);
+    if (maxSteps > 30) fail("invalid_value", `${path}.maxSteps`, "must be at most 30");
+    const timeoutSeconds = safeInteger(config, "timeoutSeconds", path, 10);
+    if (timeoutSeconds > 300) fail("invalid_value", `${path}.timeoutSeconds`, "must be at most 300");
+    const maxScreenshotBytes = safeInteger(config, "maxScreenshotBytes", path, 50_000);
+    if (maxScreenshotBytes > 5_000_000) fail("invalid_value", `${path}.maxScreenshotBytes`, "must be at most 5000000");
+    const maxTotalBytes = safeInteger(config, "maxTotalBytes", path, 100_000);
+    if (maxTotalBytes > 50_000_000 || maxTotalBytes < maxScreenshotBytes) {
+      fail("invalid_value", `${path}.maxTotalBytes`, "must be at least maxScreenshotBytes and at most 50000000");
+    }
+    const modelId = string(config, "modelId", path, true);
+    if (modelId.length > 160) fail("invalid_value", `${path}.modelId`, "must be at most 160 characters");
   } else if (kind === "prototype" || kind === "diagram") {
     closed(config, ["intent"], path);
     string(config, "intent", path, true);

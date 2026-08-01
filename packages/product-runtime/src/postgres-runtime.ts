@@ -84,6 +84,11 @@ import {
   AerialWorkflowDeepResearchProvider,
   deterministicWorkflowDeepResearchProvider,
 } from "./workflow-deep-research-provider.js";
+import {
+  AerialWorkflowBrowserProvider,
+  deterministicWorkflowBrowserProvider,
+  HttpWorkflowBrowserRunner,
+} from "./workflow-browser-provider.js";
 import { createWorkflowRunHandler } from "./workflow-run-handler.js";
 import type {
   RuntimeComposition,
@@ -1087,6 +1092,16 @@ export function createPostgresRuntimeComposition(
       const deepResearchProvider = config.providerMode === "aerial"
         ? new AerialWorkflowDeepResearchProvider(aerialOptions)
         : deterministicWorkflowDeepResearchProvider;
+      const browserProvider = config.providerMode === "aerial"
+        ? new AerialWorkflowBrowserProvider({
+          ...aerialOptions,
+          runner: new HttpWorkflowBrowserRunner({
+            baseUrl: config.browserRunnerUrl!,
+            tokenFile: config.browserRunnerTokenFile!,
+            timeoutMs: config.browserRunnerTimeoutMs,
+          }),
+        })
+        : deterministicWorkflowBrowserProvider;
       const workflowEngine = new WorkflowRunEngine({
         graphReader: workflowGraphStore,
         runStore: workflowRunStore,
@@ -1102,6 +1117,7 @@ export function createPostgresRuntimeComposition(
             listProvider,
             tableProvider,
             deepResearchProvider,
+            browserProvider,
           },
         ),
         clock: { now },

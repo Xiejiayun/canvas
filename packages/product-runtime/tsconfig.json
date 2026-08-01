@@ -21,6 +21,7 @@
       "@societas/agent-lifecycle-worker": ["../agent-lifecycle-worker/src/index.ts"],
       "@societas/agent-runtime": ["../agent-runtime/src/index.ts"],
       "@societas/blob-store-contracts": ["../blob-store-contracts/src/index.ts"],
+      "@societas/browser-protocol": ["../browser-protocol/src/index.ts"],
       "@societas/board-service": ["../board-service/src/index.ts"],
       "@societas/board-schema": ["../board-schema/src/index.ts"],
       "@societas/outbox-relay-pump": ["../outbox-relay-pump/src/index.ts"],

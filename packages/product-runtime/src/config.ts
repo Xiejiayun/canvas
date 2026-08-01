@@ -32,6 +32,9 @@ export interface ProductRuntimeConfig {
   aerialBaseUrl: string;
   aerialApiKeyFile?: string;
   aerialTimeoutMs: number;
+  browserRunnerUrl?: string;
+  browserRunnerTokenFile?: string;
+  browserRunnerTimeoutMs: number;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -49,6 +52,14 @@ function positiveInteger(env: Env, key: string, fallback: number): number {
   const value = raw === undefined ? fallback : Number(raw);
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`ProductRuntime config: ${key} must be a positive safe integer`);
+  }
+  return value;
+}
+
+function positiveIntegerAtMost(env: Env, key: string, fallback: number, maximum: number): number {
+  const value = positiveInteger(env, key, fallback);
+  if (value > maximum) {
+    throw new Error(`ProductRuntime config: ${key} must be at most ${maximum}`);
   }
   return value;
 }
@@ -105,6 +116,26 @@ function googleRedirectUri(value: string | undefined, production: boolean): stri
     throw new Error("ProductRuntime config: GOOGLE_REDIRECT_URI must use the Google callback path and production HTTPS");
   }
   return parsed.toString();
+}
+
+function browserRunnerUrl(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("ProductRuntime config: BROWSER_RUNNER_URL must be an absolute URL");
+  }
+  const localHttp = parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+  if (
+    (parsed.protocol !== "https:" && !localHttp)
+    || parsed.username !== ""
+    || parsed.password !== ""
+    || (parsed.pathname !== "" && parsed.pathname !== "/")
+    || parsed.search !== ""
+    || parsed.hash !== ""
+  ) throw new Error("ProductRuntime config: BROWSER_RUNNER_URL must use HTTPS or loopback HTTP with no path");
+  return parsed.toString().replace(/\/$/u, "");
 }
 
 function enabledModelIds(env: Env, primaryModelId: string, providerMode: "fake" | "aerial"): string[] {
@@ -170,6 +201,14 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   if (providerMode === "aerial" && aerialApiKeyFile === undefined) {
     throw new Error("ProductRuntime config: AERIAL_API_KEY_FILE or APPDATA is required for aerial mode");
   }
+  const runnerUrl = browserRunnerUrl(optional(env, "BROWSER_RUNNER_URL"));
+  const browserRunnerTokenFile = optional(env, "BROWSER_RUNNER_TOKEN_FILE");
+  if ((runnerUrl === undefined) !== (browserRunnerTokenFile === undefined)) {
+    throw new Error("ProductRuntime config: Browser runner requires URL and token file together");
+  }
+  if (providerMode === "aerial" && runnerUrl === undefined) {
+    throw new Error("ProductRuntime config: aerial mode requires the isolated Browser runner");
+  }
   const workerLeaseMs = positiveInteger(env, "WORKER_LEASE_MS", 30_000);
   const workerHeartbeatMs = positiveInteger(env, "WORKER_HEARTBEAT_MS", 5_000);
   if (workerHeartbeatMs >= workerLeaseMs) {
@@ -210,5 +249,8 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     aerialBaseUrl: nonEmpty(env, "AERIAL_BASE_URL", "http://127.0.0.1:18181/v1"),
     ...(aerialApiKeyFile === undefined ? {} : { aerialApiKeyFile }),
     aerialTimeoutMs: positiveInteger(env, "AERIAL_TIMEOUT_MS", 180_000),
+    ...(runnerUrl === undefined ? {} : { browserRunnerUrl: runnerUrl }),
+    ...(browserRunnerTokenFile === undefined ? {} : { browserRunnerTokenFile }),
+    browserRunnerTimeoutMs: positiveIntegerAtMost(env, "BROWSER_RUNNER_TIMEOUT_MS", 300_000, 300_000),
   };
 }

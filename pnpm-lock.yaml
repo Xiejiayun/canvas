@@ -55,6 +55,18 @@ importers:
         specifier: 4.1.10
         version: 4.1.10(@types/node@26.1.1)(vite@7.2.4(@types/node@26.1.1)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.0)(yaml@2.9.0))
 
+  apps/browser-runner:
+    dependencies:
+      '@societas/browser-protocol':
+        specifier: workspace:*
+        version: link:../../packages/browser-protocol
+      fastify:
+        specifier: 5.10.0
+        version: 5.10.0
+      playwright:
+        specifier: 1.61.1
+        version: 1.61.1
+
   apps/product:
     dependencies:
       '@fastify/static':
@@ -69,6 +81,9 @@ importers:
       '@societas/project-context':
         specifier: workspace:*
         version: link:../../packages/project-context
+      '@societas/browser-protocol':
+        specifier: workspace:*
+        version: link:../../packages/browser-protocol
       '@societas/product-runtime':
         specifier: workspace:*
         version: link:../../packages/product-runtime
@@ -257,6 +272,8 @@ importers:
 
   packages/board-schema: {}
 
+  packages/browser-protocol: {}
+
   packages/board-service:
     dependencies:
       '@societas/board-schema':
@@ -379,6 +396,9 @@ importers:
       '@societas/blob-store-contracts':
         specifier: workspace:*
         version: link:../blob-store-contracts
+      '@societas/browser-protocol':
+        specifier: workspace:*
+        version: link:../browser-protocol
       '@societas/code-project-contracts':
         specifier: workspace:*
         version: link:../code-project-contracts
@@ -779,6 +799,9 @@ importers:
       '@societas/board-schema':
         specifier: workspace:*
         version: link:../board-schema
+      '@societas/browser-protocol':
+        specifier: workspace:*
+        version: link:../browser-protocol
 
 packages:
 
@@ -2688,6 +2711,11 @@ packages:
   fs-constants@1.0.0:
     resolution: {integrity: sha1-a+Dem+mYzhavivwkSXue6bfM2a0=, tarball: https://ms-feed-12.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/fs-constants/-/fs-constants-1.0.0.tgz}
 
+  fsevents@2.3.2:
+    resolution: {integrity: sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==}
+    engines: {node: ^8.16.0 || ^10.6.0 || '>=11.0.0'}
+    os: [darwin]
+
   fsevents@2.3.3:
     resolution: {integrity: sha1-ysZAd4XQNnWipeGlMFxpezR9kNY=, tarball: https://ms-feed-12.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/fsevents/-/fsevents-2.3.3.tgz}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
@@ -3124,6 +3152,16 @@ packages:
   picomatch@4.0.5:
     resolution: {integrity: sha1-UepXoX2G9gX4EDlZX7xA7QalX6s=, tarball: https://ms-feed-2.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/picomatch/-/picomatch-4.0.5.tgz}
     engines: {node: '>=12'}
+
+  playwright-core@1.61.1:
+    resolution: {integrity: sha512-h7Qlt6m4REp25qvIdvbDtVmD4LqVXfpRxhORv9L0jzETM05p4fuPJ3dKyuSXQxDSbXnmS79HAgi9589lGSpLkg==}
+    engines: {node: '>=18'}
+    hasBin: true
+
+  playwright@1.61.1:
+    resolution: {integrity: sha512-DWnY5o3YbLWK4GovuAVwpqL+1VwGNdUGrRr++8j8PtQQzvAVZUIMjKQ90fY689sEJZJBbZVw1rXaOKSTitkzPQ==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   pino-abstract-transport@3.0.0:
     resolution: {integrity: sha1-sh5fM6KX6MTJFcYrPOXdSoelLCM=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/pino-abstract-transport/-/pino-abstract-transport-3.0.0.tgz}
@@ -5517,6 +5555,9 @@ snapshots:
 
   fs-constants@1.0.0: {}
 
+  fsevents@2.3.2:
+    optional: true
+
   fsevents@2.3.3:
     optional: true
 
@@ -5873,6 +5914,14 @@ snapshots:
   picocolors@1.1.1: {}
 
   picomatch@4.0.5: {}
+
+  playwright-core@1.61.1: {}
+
+  playwright@1.61.1:
+    dependencies:
+      playwright-core: 1.61.1
+    optionalDependencies:
+      fsevents: 2.3.2
 
   pino-abstract-transport@3.0.0:
     dependencies:

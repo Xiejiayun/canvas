@@ -14,7 +14,8 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/board-schema": ["../board-schema/src/index.ts"]
+      "@societas/board-schema": ["../board-schema/src/index.ts"],
+      "@societas/browser-protocol": ["../browser-protocol/src/index.ts"]
     }
   },
   "include": ["src", "test"]

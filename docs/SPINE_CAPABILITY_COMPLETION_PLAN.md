@@ -594,8 +594,32 @@ depends on durable revision, graph, and Agent truth established earlier.
   Production-build Playwright acceptance completed a two-block Run with six
   durable events, rendered one exact Project document, downloaded a 775-byte
   Markdown report, and restored the same Run/report after server restart with
-  zero browser errors or warnings. Controlled Browser is the next Workflow
-  capability batch.
+  zero browser errors or warnings.
+- Phase 5 batch 10 is complete: Controlled Browser is a typed durable Workflow
+  block with required task input, optional context, HTTPS start URL, explicit
+  domain/action allowlists, read-only mode, model routing, step/time limits, and
+  screenshot/total-image budgets. Deterministic mode remains an explicit
+  simulation. Live Aerial mode uses the official custom visual-harness pattern:
+  strict `browser_action` function calls, full-conversation tool outputs, and
+  screenshot `input_image` feedback. The separately deployable Playwright Runner
+  inherits no host environment, disables extensions, files, service workers,
+  popups, downloads, and dialogs, pins DNS through a controlled CONNECT proxy,
+  rejects private/loopback/metadata/reserved egress, enforces read-only requests,
+  and stops risky actions for confirmation. Product Runtime revalidates every URL,
+  byte budget, screenshot digest, audit event, provider, model, and policy field
+  before persistence. The inspector provides policy controls, durable summaries,
+  visited pages, execution audit, provenance, and confirmation warnings. Browser
+  Protocol tests pass 3/3, Browser Runner tests 2/2, Workflow Graph tests 23/23,
+  Product Runtime tests 105/105, Product tests 197/197, the complete 151-case real
+  PostgreSQL suite and runtime PostgreSQL E2E pass, and repository-wide
+  verification succeeds. Real Runner acceptance covered public navigation,
+  action/screenshot loops, byte hashes, private/metadata/out-of-domain rejection,
+  read-only POST blocking, confirmation stops, cancellation/cleanup, and a
+  non-root read-only container with bounded `/tmp` and Chromium sandbox enabled.
+  Production-build Playwright acceptance completed a two-block Run with six
+  durable events and restored the exact Browser result after refresh and runtime
+  restart with zero browser errors or warnings. Image generation/editing is the
+  next Phase 5 capability batch.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

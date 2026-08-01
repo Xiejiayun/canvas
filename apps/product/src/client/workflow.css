@@ -72,6 +72,7 @@
 .workflow-block::before { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; border-radius: 14px 0 0 14px; background: #6b8fc8; content: ""; }
 .workflow-block.kind-research::before { background: #8b5cf6; }
 .workflow-block.kind-deep-research::before { background: #7c3aed; }
+.workflow-block.kind-browser::before { background: #0f766e; }
 .workflow-block.kind-list::before { background: #2563eb; }
 .workflow-block.kind-table::before { background: #0284c7; }
 .workflow-block.kind-prototype::before, .workflow-block.kind-diagram::before { background: #0ea5a4; }
@@ -139,6 +140,9 @@
 .workflow-list-expand button:disabled { cursor: not-allowed; opacity: .45; transform: none; }
 .workflow-table-toggle { display: flex !important; min-height: 34px; align-items: center; justify-content: space-between; padding: 0 9px; border: 1px solid #d8e0eb; border-radius: 8px; background: #f8fafc; }
 .workflow-table-toggle input { width: 16px; min-height: 16px; margin: 0; accent-color: #2563eb; }
+.workflow-table-toggle > span { display: grid; gap: 1px; text-transform: none; }
+.workflow-table-toggle > span strong { color: #475569; font-size: 8px; }
+.workflow-table-toggle > span small { color: #8493a8; font-size: 7px; font-weight: 500; line-height: 1.35; }
 .workflow-table-output { display: grid; gap: 8px; padding: 9px; border: 1px solid #cfe0f8; border-radius: 10px; background: #f8fbff; }
 .workflow-table-output > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .workflow-table-output > header > div { display: grid; gap: 2px; }
@@ -178,6 +182,45 @@
 .workflow-deep-output a { color: #6d28d9; overflow-wrap: anywhere; }
 .workflow-deep-output > footer { display: grid; gap: 2px; padding-top: 2px; }
 .workflow-deep-output > footer span { overflow-wrap: anywhere; }
+.workflow-browser-budgets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.workflow-browser-budgets > label { display: grid; gap: 5px; color: #64748b; font-size: 8px; font-weight: 710; text-transform: uppercase; }
+.workflow-browser-actions { display: grid; gap: 7px; margin: 0; padding: 8px; border: 1px solid #cfe2df; border-radius: 9px; background: #f6fbfa; }
+.workflow-browser-actions legend { padding: 0 4px; color: #155e75; font-size: 8px; font-weight: 760; text-transform: uppercase; }
+.workflow-browser-actions > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.workflow-browser-actions label { display: flex; min-width: 0; align-items: center; gap: 5px; padding: 4px 6px; border: 1px solid #dceae8; border-radius: 7px; background: #fff; color: #496a68; font-size: 7px; text-transform: capitalize; }
+.workflow-browser-actions input { width: 13px; min-height: 13px; margin: 0; accent-color: #0f766e; }
+.workflow-browser-actions p { margin: 0; color: #67807e; font-size: 7px; line-height: 1.45; }
+.workflow-browser-output { display: grid; gap: 8px; padding: 10px; border: 1px solid #bfdbd5; border-radius: 10px; background: #f4fbf9; }
+.workflow-browser-output > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.workflow-browser-output > header > div { display: flex; min-width: 0; align-items: flex-start; gap: 7px; }
+.workflow-browser-output > header > div > span { display: grid; width: 26px; height: 26px; flex: none; place-items: center; border-radius: 8px; background: #dff5ef; color: #0f766e; }
+.workflow-browser-output > header > div > div { display: grid; min-width: 0; gap: 2px; }
+.workflow-browser-output > header strong { overflow: hidden; color: #134e4a; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-browser-output > header a, .workflow-browser-output details a { color: #0f766e; font-size: 7px; overflow-wrap: anywhere; }
+.workflow-browser-output > header em { flex: none; padding: 3px 6px; border-radius: 99px; background: #dff5ef; color: #0f766e; font-size: 7px; font-style: normal; font-weight: 760; text-transform: capitalize; }
+.workflow-browser-output.status-confirmation_required > header em { background: #fef3c7; color: #92400e; }
+.workflow-browser-output.status-step_limit > header em, .workflow-browser-output.status-simulated > header em { background: #e2e8f0; color: #475569; }
+.workflow-browser-output > p { margin: 0; color: #425b59; font-size: 8px; line-height: 1.55; white-space: pre-wrap; }
+.workflow-browser-confirmation { display: flex; gap: 7px; padding: 8px; border: 1px solid #f3d38b; border-radius: 8px; background: #fff9e8; color: #92400e; }
+.workflow-browser-confirmation > svg { flex: none; margin-top: 1px; }
+.workflow-browser-confirmation > div { display: grid; gap: 2px; }
+.workflow-browser-confirmation strong { font-size: 8px; }
+.workflow-browser-confirmation span, .workflow-browser-confirmation small { font-size: 7px; line-height: 1.4; }
+.workflow-browser-confirmation small { color: #a16207; }
+.workflow-browser-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.workflow-browser-stats span { padding: 5px 6px; border: 1px solid #dceae8; border-radius: 7px; background: #fff; color: #58716f; font-size: 7px; }
+.workflow-browser-output > details { padding: 7px 8px; border: 1px solid #dceae8; border-radius: 8px; background: #fff; }
+.workflow-browser-output > details > summary { color: #245f5b; cursor: pointer; font-size: 8px; font-weight: 750; }
+.workflow-browser-output > details ul { display: grid; max-height: 130px; gap: 4px; margin: 7px 0 0; overflow: auto; padding-left: 14px; }
+.workflow-browser-output > details ol { display: grid; max-height: 220px; gap: 6px; margin: 7px 0 0; overflow: auto; padding: 0; list-style: none; }
+.workflow-browser-output > details ol li { display: grid; grid-template-columns: 6px minmax(0, 1fr); gap: 6px; }
+.workflow-browser-output > details ol li > i { width: 6px; height: 6px; margin-top: 3px; border-radius: 50%; background: #10b981; }
+.workflow-browser-output > details ol li.status-blocked > i, .workflow-browser-output > details ol li.status-confirmation_required > i { background: #f59e0b; }
+.workflow-browser-output > details ol li > div { display: grid; gap: 1px; }
+.workflow-browser-output > details ol strong { color: #365e5b; font-size: 7px; text-transform: capitalize; }
+.workflow-browser-output > details ol span, .workflow-browser-output > details ol small, .workflow-browser-output > details li { color: #728784; font-size: 7px; line-height: 1.4; }
+.workflow-browser-output > footer { display: flex; min-width: 0; justify-content: space-between; gap: 8px; color: #728784; font-size: 7px; }
+.workflow-browser-output > footer code { overflow: hidden; font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
 .run-panel > p, .inspector-empty p, .run-warning p, .run-success p { margin: 0; color: #718096; font-size: 9px; line-height: 1.5; }
 .run-progress { height: 5px; overflow: hidden; border-radius: 99px; background: #e8eef6; }
 .run-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2563eb, #14b8a6); transition: width .25s; }

@@ -131,7 +131,7 @@ do not plan to retrofit them after a public environment/server has been deployed
 
 | Setting | Decision |
 | --- | --- |
-| Resource | Azure Container App |
+| Resource | Azure Container App with Product and isolated Browser Runner containers |
 | Name | `<prefix>-app-demo` |
 | Image | Digest from ACR Basic |
 | Ingress | External HTTPS; WebSocket enabled |
@@ -142,12 +142,43 @@ do not plan to retrofit them after a public environment/server has been deployed
 | Health | Liveness, readiness, and startup probes |
 | Secret source | Key Vault references where supported; never image/environment plaintext in source |
 
-One image initially hosts the React application, API, Hocuspocus collaboration
-service, operation service, and a bounded background worker. The worker must use
+The Product image initially hosts the React application, API, Hocuspocus
+collaboration service, operation service, and a bounded background worker. The worker must use
 PostgreSQL leases, heartbeat, graceful shutdown, idempotent retry, and a connection
 pool isolated from interactive API/collaboration traffic. Do not set
 `minReplicas=0` while PostgreSQL is the only job queue because no external event
 source would reliably wake a scaled-to-zero consumer.
+
+The same Container App revision also runs `Dockerfile.browser-runner` as a sidecar:
+
+- public ingress targets only the Product container on port `3000`;
+- the Browser Runner listens only on `127.0.0.1:3200`, has no ingress, and the
+  Product calls it through `BROWSER_RUNNER_URL=http://127.0.0.1:3200`;
+- mount one generated high-entropy token as a read-only secret file into both
+  containers and set `BROWSER_RUNNER_TOKEN_FILE` to that path; never put the token
+  in an environment variable or image layer;
+- run the sidecar as the image's non-root `pwuser`, make its root filesystem
+  read-only, and mount a size-bounded ephemeral `/tmp` volume for Chromium profiles
+  and caches; no durable volume, managed identity, database credential, provider
+  key, or application session secret is available to this container;
+- keep `BROWSER_RUNNER_ALLOW_PRIVATE_NETWORK=false` in every deployed revision.
+  The runner independently enforces HTTPS port `443`, per-Workflow domain policy,
+  DNS-to-public-address pinning, and rejects loopback, private, metadata, reserved,
+  popup, download, service-worker, and extension paths;
+- require a Container Apps runtime profile where Playwright can start Chromium with
+  `chromiumSandbox=true`; make a real session launch part of the startup/staging
+  smoke gate. Do not deploy with `--no-sandbox`. If the selected Container Apps
+  profile cannot provide the required user-namespace/seccomp behavior, place the
+  Runner on an internal AKS/other isolated workload that can, rather than weakening
+  the browser boundary;
+- use the same immutable revision/digest and one-replica lifecycle for Product and
+  Runner so rollback cannot pair incompatible protocol versions.
+
+Container Apps networking is shared by containers in a replica, so the runner's
+application-layer proxy remains the final per-request egress boundary. Restrict the
+environment's outbound path to approved public HTTPS/DNS infrastructure; if a later
+release needs a stricter per-container firewall, move the Runner to a separate
+internal-only Container App instead of weakening its policy.
 
 Grant the managed identity only:
 
@@ -233,6 +264,7 @@ Initial secret inventory:
 - Entra application/OIDC confidential-client secret, if required by the chosen flow.
 - Copilot reverse-proxy base URL and credential/signing material.
 - Session/cookie signing and encryption material.
+- Product-to-Browser-Runner bearer token, mounted as a shared secret file.
 - Any upload/export signing secrets not replaced by managed identity.
 
 Do not store Google or Copilot credentials in GitHub repository secrets if they are
@@ -334,8 +366,10 @@ Do not create these for the private Demo:
 6. Create PostgreSQL with private access in its delegated subnet and public access disabled.
 7. Create the Workload profiles v2 Container Apps environment with a Consumption
    profile injected into its dedicated infrastructure subnet.
-8. Create the Container App with managed identity, `minReplicas=1`, `maxReplicas=1`,
-   probes, Key Vault references, ACR digest, and Blob/Key Vault/ACR roles.
+8. Create the two-container Container App with managed identity,
+   `minReplicas=1`, `maxReplicas=1`, Product-only ingress, Product and Browser
+   Runner ACR digests, probes, read-only secret mounts, a bounded ephemeral `/tmp`
+   mount for the non-root Runner, and Blob/Key Vault/ACR roles only on Product.
 9. Configure the custom domain, TXT verification, and managed TLS certificate.
 10. Configure Entra External ID with Google and exact redirect URLs.
 11. Configure GitHub Actions OIDC and deploy a non-secret health-check image.

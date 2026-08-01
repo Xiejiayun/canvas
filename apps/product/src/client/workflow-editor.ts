@@ -6,6 +6,7 @@ import {
   type WorkflowEdge,
   type WorkflowGraphDocument,
 } from "@societas/workflow-graph/client";
+import { BROWSER_ACTION_TYPES, type BrowserActionType } from "@societas/browser-protocol";
 
 const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   input: "Input",
@@ -15,6 +16,7 @@ const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   prompt: "Prompt",
   research: "Research",
   "deep-research": "Deep Research",
+  browser: "Browser",
   prototype: "Prototype",
   diagram: "Diagram",
   review: "Review",
@@ -124,6 +126,22 @@ export function createWorkflowBlock(
       maxSteps: 3,
       plannerModelId: "",
       writerModelId: "",
+    },
+  };
+  if (kind === "browser") return {
+    ...base,
+    kind,
+    config: {
+      instructions: "Inspect the site visually, complete the task within policy, and report only what the browser proves.",
+      startUrl: "https://example.com/",
+      allowedDomains: ["example.com"],
+      allowedActions: [...BROWSER_ACTION_TYPES],
+      readOnly: true,
+      maxSteps: 12,
+      timeoutSeconds: 120,
+      maxScreenshotBytes: 1_000_000,
+      maxTotalBytes: 8_000_000,
+      modelId: "",
     },
   };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Build a polished web experience." } };
@@ -429,6 +447,134 @@ export function readWorkflowDeepResearch(value: unknown): WorkflowDeepResearchVi
   };
 }
 
+export interface WorkflowBrowserView {
+  mode: "live" | "simulated";
+  status: "completed" | "confirmation_required" | "step_limit" | "simulated";
+  modelId: string;
+  startUrl: string;
+  finalUrl: string;
+  title: string;
+  readOnly: boolean;
+  maxSteps: number;
+  stepsExecuted: number;
+  totalBytes: number;
+  summary: string;
+  visitedUrls: string[];
+  audit: Array<{
+    sequence: number;
+    at: string;
+    action: BrowserActionType | "navigation";
+    status: "executed" | "blocked" | "confirmation_required";
+    url: string;
+    detail: string;
+    durationMs: number;
+  }>;
+  finalScreenshot: { sha256: string; bytes: number };
+  pendingAction?: { type: BrowserActionType; reason: string; target: string };
+}
+
+function safeBrowserUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 2_048) return false;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function readWorkflowBrowser(value: unknown): WorkflowBrowserView | undefined {
+  const root = record(value);
+  const screenshot = record(root?.["finalScreenshot"]);
+  if (
+    root === undefined
+    || (root["mode"] !== "live" && root["mode"] !== "simulated")
+    || !["completed", "confirmation_required", "step_limit", "simulated"].includes(String(root["status"]))
+    || !boundedViewText(root["modelId"], 160)
+    || !safeBrowserUrl(root["startUrl"])
+    || !safeBrowserUrl(root["finalUrl"])
+    || typeof root["title"] !== "string"
+    || root["title"].length > 300
+    || typeof root["readOnly"] !== "boolean"
+    || !Number.isSafeInteger(root["maxSteps"])
+    || (root["maxSteps"] as number) < 1
+    || (root["maxSteps"] as number) > 30
+    || !Number.isSafeInteger(root["stepsExecuted"])
+    || (root["stepsExecuted"] as number) < 0
+    || (root["stepsExecuted"] as number) > (root["maxSteps"] as number)
+    || !Number.isSafeInteger(root["totalBytes"])
+    || (root["totalBytes"] as number) < 0
+    || !boundedViewText(root["summary"], 8_000)
+    || !Array.isArray(root["visitedUrls"])
+    || root["visitedUrls"].length > 100
+    || root["visitedUrls"].some((url) => !safeBrowserUrl(url))
+    || new Set(root["visitedUrls"]).size !== root["visitedUrls"].length
+    || !Array.isArray(root["audit"])
+    || root["audit"].length > 500
+    || screenshot === undefined
+    || typeof screenshot["sha256"] !== "string"
+    || !/^sha256:[a-f0-9]{64}$/u.test(screenshot["sha256"])
+    || !Number.isSafeInteger(screenshot["bytes"])
+    || (screenshot["bytes"] as number) < 0
+  ) return undefined;
+  const audit = root["audit"].map((raw, index): WorkflowBrowserView["audit"][number] | undefined => {
+    const event = record(raw);
+    if (
+      event === undefined
+      || event["sequence"] !== index + 1
+      || typeof event["at"] !== "string"
+      || Number.isNaN(Date.parse(event["at"]))
+      || (event["action"] !== "navigation" && !BROWSER_ACTION_TYPES.includes(event["action"] as BrowserActionType))
+      || !["executed", "blocked", "confirmation_required"].includes(String(event["status"]))
+      || !safeBrowserUrl(event["url"])
+      || !boundedViewText(event["detail"], 240)
+      || !Number.isSafeInteger(event["durationMs"])
+      || (event["durationMs"] as number) < 0
+    ) return undefined;
+    return {
+      sequence: index + 1,
+      at: event["at"],
+      action: event["action"] as WorkflowBrowserView["audit"][number]["action"],
+      status: event["status"] as WorkflowBrowserView["audit"][number]["status"],
+      url: event["url"],
+      detail: event["detail"],
+      durationMs: event["durationMs"] as number,
+    };
+  });
+  if (audit.some((event) => event === undefined)) return undefined;
+  const pending = root["pendingAction"] === undefined ? undefined : record(root["pendingAction"]);
+  if (
+    (root["status"] === "confirmation_required") !== (pending !== undefined)
+    || (pending !== undefined && (
+      !BROWSER_ACTION_TYPES.includes(pending["type"] as BrowserActionType)
+      || !boundedViewText(pending["reason"], 500)
+      || !boundedViewText(pending["target"], 500)
+    ))
+  ) return undefined;
+  return {
+    mode: root["mode"],
+    status: root["status"] as WorkflowBrowserView["status"],
+    modelId: root["modelId"],
+    startUrl: root["startUrl"],
+    finalUrl: root["finalUrl"],
+    title: root["title"],
+    readOnly: root["readOnly"],
+    maxSteps: root["maxSteps"] as number,
+    stepsExecuted: root["stepsExecuted"] as number,
+    totalBytes: root["totalBytes"] as number,
+    summary: root["summary"],
+    visitedUrls: [...root["visitedUrls"]] as string[],
+    audit: audit as WorkflowBrowserView["audit"],
+    finalScreenshot: { sha256: screenshot["sha256"], bytes: screenshot["bytes"] as number },
+    ...(pending === undefined ? {} : {
+      pendingAction: {
+        type: pending["type"] as BrowserActionType,
+        reason: pending["reason"] as string,
+        target: pending["target"] as string,
+      },
+    }),
+  };
+}
+
 function markdownText(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
 }
@@ -584,6 +730,9 @@ export function workflowConfigSummary(block: WorkflowBlock): string {
       .filter(Boolean)
       .join(" + ") || "connected context";
     return `${block.config.maxSteps} research step${block.config.maxSteps === 1 ? "" : "s"} · ${scopes}`;
+  }
+  if (block.kind === "browser") {
+    return `${block.config.readOnly ? "Read-only" : "Interactive"} · ${block.config.maxSteps} step${block.config.maxSteps === 1 ? "" : "s"} · ${block.config.allowedDomains.length} domain${block.config.allowedDomains.length === 1 ? "" : "s"}`;
   }
   if (block.kind === "prototype" || block.kind === "diagram") return block.config.intent || "No generation intent";
   if (block.kind === "review") return block.config.rubric || "No review rubric";

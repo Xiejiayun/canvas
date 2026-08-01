@@ -1,4 +1,5 @@
 import type { ID, ISODateTime } from "@societas/board-schema";
+import type { BrowserActionType } from "@societas/browser-protocol";
 
 export const WORKFLOW_BLOCK_KINDS = [
   "input",
@@ -8,6 +9,7 @@ export const WORKFLOW_BLOCK_KINDS = [
   "prompt",
   "research",
   "deep-research",
+  "browser",
   "prototype",
   "diagram",
   "review",
@@ -22,6 +24,7 @@ export const WORKFLOW_CONTEXT_KINDS = [
   "item-list",
   "table-data",
   "research-result",
+  "browser-result",
   "artifact-revision",
   "review-result",
   "export-artifact",
@@ -98,6 +101,22 @@ export interface DeepResearchWorkflowBlock extends WorkflowBlockBase {
   };
 }
 
+export interface BrowserWorkflowBlock extends WorkflowBlockBase {
+  kind: "browser";
+  config: {
+    instructions: string;
+    startUrl: string;
+    allowedDomains: string[];
+    allowedActions: BrowserActionType[];
+    readOnly: boolean;
+    maxSteps: number;
+    timeoutSeconds: number;
+    maxScreenshotBytes: number;
+    maxTotalBytes: number;
+    modelId: ID | "";
+  };
+}
+
 export interface PrototypeWorkflowBlock extends WorkflowBlockBase {
   kind: "prototype";
   config: { intent: string };
@@ -129,6 +148,7 @@ export type WorkflowBlock =
   | PromptWorkflowBlock
   | ResearchWorkflowBlock
   | DeepResearchWorkflowBlock
+  | BrowserWorkflowBlock
   | PrototypeWorkflowBlock
   | DiagramWorkflowBlock
   | ReviewWorkflowBlock
@@ -184,7 +204,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
   list: {
     inputs: [{
       portId: "context",
-      accepts: ["text", "source-set", "research-result"],
+      accepts: ["text", "source-set", "research-result", "browser-result"],
       required: false,
       allowMultiple: true,
     }],
@@ -193,7 +213,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
   table: {
     inputs: [{
       portId: "context",
-      accepts: ["text", "source-set", "item-list", "table-data", "research-result"],
+      accepts: ["text", "source-set", "item-list", "table-data", "research-result", "browser-result"],
       required: false,
       allowMultiple: true,
     }],
@@ -202,7 +222,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
   prompt: {
     inputs: [{
       portId: "context",
-      accepts: ["text", "source-set", "research-result", "item-list", "table-data"],
+      accepts: ["text", "source-set", "research-result", "browser-result", "item-list", "table-data"],
       required: false,
       allowMultiple: true,
     }],
@@ -219,13 +239,13 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     inputs: [
       {
         portId: "topic",
-        accepts: ["text", "item-list", "table-data", "research-result"],
+        accepts: ["text", "item-list", "table-data", "research-result", "browser-result"],
         required: true,
         allowMultiple: false,
       },
       {
         portId: "context",
-        accepts: ["text", "source-set", "item-list", "table-data", "research-result"],
+        accepts: ["text", "source-set", "item-list", "table-data", "research-result", "browser-result"],
         required: false,
         allowMultiple: true,
       },
@@ -233,11 +253,28 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     ],
     outputs: [{ portId: "research", provides: "research-result" }],
   },
+  browser: {
+    inputs: [
+      {
+        portId: "task",
+        accepts: ["text", "item-list", "table-data", "research-result", "browser-result"],
+        required: true,
+        allowMultiple: false,
+      },
+      {
+        portId: "context",
+        accepts: ["text", "source-set", "item-list", "table-data", "research-result", "browser-result"],
+        required: false,
+        allowMultiple: true,
+      },
+    ],
+    outputs: [{ portId: "browser", provides: "browser-result" }],
+  },
   prototype: {
     inputs: [
       {
         portId: "instructions",
-        accepts: ["text", "research-result", "item-list", "table-data"],
+        accepts: ["text", "research-result", "browser-result", "item-list", "table-data"],
         required: true,
         allowMultiple: false,
       },
@@ -249,7 +286,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     inputs: [
       {
         portId: "instructions",
-        accepts: ["text", "research-result", "item-list", "table-data"],
+        accepts: ["text", "research-result", "browser-result", "item-list", "table-data"],
         required: true,
         allowMultiple: false,
       },

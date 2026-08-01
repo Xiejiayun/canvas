@@ -187,6 +187,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       providerMode: "fake",
       aerialBaseUrl: "http://127.0.0.1:18181/v1",
       aerialTimeoutMs: 180_000,
+      browserRunnerTimeoutMs: 300_000,
     };
     let handler: LifecycleHandler | undefined;
     let candidateHandler: LifecycleHandler | undefined;
@@ -426,6 +427,24 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
               writerModelId: "",
             },
           },
+          {
+            blockId: "browser",
+            kind: "browser",
+            label: "Controlled browser",
+            position: { x: 680, y: 520 },
+            config: {
+              instructions: "Inspect the configured page without claiming live work in deterministic mode.",
+              startUrl: "https://example.com/",
+              allowedDomains: ["example.com"],
+              allowedActions: ["screenshot", "click", "scroll", "wait"],
+              readOnly: true,
+              maxSteps: 4,
+              timeoutSeconds: 60,
+              maxScreenshotBytes: 1_000_000,
+              maxTotalBytes: 4_000_000,
+              modelId: "",
+            },
+          },
         ],
         edges: [
           {
@@ -455,6 +474,13 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
             sourcePortId: "value",
             targetBlockId: "deep-research",
             targetPortId: "topic",
+          },
+          {
+            edgeId: "brief-to-browser",
+            sourceBlockId: "brief",
+            sourcePortId: "value",
+            targetBlockId: "browser",
+            targetPortId: "task",
           },
         ],
         idempotencyKey: "runtime-workflow-save",
@@ -487,7 +513,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const workflowRunPath = `/api/projects/project-demo/workflow-runs/${encodeURIComponent(workflowRunId)}`;
     const completedWorkflowRun = await waitForSucceededWorkflowRun(workflowRunHandler, workflowRunId);
     assert.equal(completedWorkflowRun.run.graphVersion, 2);
-    assert.equal(completedWorkflowRun.highWaterSequence, 12);
+    assert.equal(completedWorkflowRun.highWaterSequence, 14);
     const completedBlock = (blockId: string) => {
       const block = completedWorkflowRun.blocks.find((candidate) => candidate.blockId === blockId);
       assert.ok(block, `missing completed workflow block ${blockId}`);
@@ -497,6 +523,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       completedWorkflowRun.blocks.map((block) => [block.blockId, block.status]).sort(),
       [
         ["brief", "succeeded"],
+        ["browser", "succeeded"],
         ["deep-research", "succeeded"],
         ["priorities", "succeeded"],
         ["prompt", "succeeded"],
@@ -582,6 +609,25 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       [googleNoteSource.id, googleNoteSource.currentRevisionId],
     ]);
     assert.match(deepResearch.sources.documents[0]!.contentHash, /^sha256:[a-f0-9]{64}$/u);
+    const browserOutput = completedBlock("browser").attempts[0]?.outputs?.[0];
+    assert.equal(browserOutput?.portId, "browser");
+    assert.equal(browserOutput?.context.kind, "browser-result");
+    const browser = browserOutput?.context.value as {
+      providerId: string;
+      mode: string;
+      status: string;
+      modelId: string;
+      summary: string;
+      audit: unknown[];
+      visitedUrls: unknown[];
+    };
+    assert.equal(browser.providerId, "deterministic-browser-v1");
+    assert.equal(browser.mode, "simulated");
+    assert.equal(browser.status, "simulated");
+    assert.equal(browser.modelId, "deterministic-fake-v1");
+    assert.match(browser.summary, /did not open a browser/u);
+    assert.deepEqual(browser.audit, []);
+    assert.deepEqual(browser.visitedUrls, []);
     const completedWorkflowEvents = await workflowRunHandler({
       method: "GET",
       path: `${workflowRunPath}/events`,
@@ -592,16 +638,16 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       type: string;
       blockId?: string;
     }>;
-    assert.deepEqual(workflowEvents.map((event) => event.sequence), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert.deepEqual(workflowEvents.map((event) => event.sequence), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     assert.equal(workflowEvents[0]?.type, "run_started");
     assert.equal(workflowEvents.at(-1)?.type, "run_succeeded");
     assert.deepEqual(
       workflowEvents.filter((event) => event.type === "block_started").map((event) => event.blockId).sort(),
-      ["brief", "priorities", "prompt", "table", "deep-research"].sort(),
+      ["brief", "priorities", "prompt", "table", "deep-research", "browser"].sort(),
     );
     assert.deepEqual(
       workflowEvents.filter((event) => event.type === "block_succeeded").map((event) => event.blockId).sort(),
-      ["brief", "priorities", "prompt", "table", "deep-research"].sort(),
+      ["brief", "priorities", "prompt", "table", "deep-research", "browser"].sort(),
     );
 
     const workflowModels = await workflowRunHandler({

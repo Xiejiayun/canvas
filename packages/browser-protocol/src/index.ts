@@ -1,0 +1,361 @@
+export const BROWSER_ACTION_TYPES = [
+  "screenshot",
+  "click",
+  "double_click",
+  "drag",
+  "type",
+  "keypress",
+  "move",
+  "scroll",
+  "wait",
+] as const;
+
+export type BrowserActionType = typeof BROWSER_ACTION_TYPES[number];
+export type BrowserMouseButton = "left" | "right" | "wheel";
+
+export type BrowserAction =
+  | { type: "screenshot" }
+  | { type: "click"; x: number; y: number; button: BrowserMouseButton }
+  | { type: "double_click"; x: number; y: number; button: BrowserMouseButton }
+  | { type: "drag"; path: Array<{ x: number; y: number }> }
+  | { type: "type"; text: string }
+  | { type: "keypress"; keys: string[] }
+  | { type: "move"; x: number; y: number }
+  | { type: "scroll"; x: number; y: number; scrollX: number; scrollY: number }
+  | { type: "wait"; milliseconds: number };
+
+export interface BrowserSessionPolicy {
+  allowedDomains: string[];
+  allowedActions: BrowserActionType[];
+  readOnly: boolean;
+  maxScreenshotBytes: number;
+  maxTotalBytes: number;
+  timeoutMs: number;
+}
+
+export interface BrowserSessionCreateRequest extends BrowserSessionPolicy {
+  sessionId: string;
+  startUrl: string;
+}
+
+export interface BrowserActionBatchRequest {
+  actions: BrowserAction[];
+}
+
+export interface BrowserScreenshot {
+  mediaType: "image/jpeg";
+  base64: string;
+  bytes: number;
+  sha256: string;
+}
+
+export type BrowserAuditStatus = "executed" | "blocked" | "confirmation_required";
+
+export interface BrowserAuditEvent {
+  sequence: number;
+  at: string;
+  action: BrowserActionType | "navigation";
+  status: BrowserAuditStatus;
+  url: string;
+  detail: string;
+  durationMs: number;
+}
+
+export interface BrowserPendingAction {
+  action: BrowserAction;
+  reason: string;
+  target: string;
+}
+
+export interface BrowserSessionSnapshot {
+  sessionId: string;
+  status: "ready" | "confirmation_required";
+  url: string;
+  title: string;
+  screenshot: BrowserScreenshot;
+  totalBytes: number;
+  audit: BrowserAuditEvent[];
+  visitedUrls: string[];
+  pendingAction?: BrowserPendingAction;
+}
+
+export class BrowserProtocolError extends Error {
+  constructor(readonly path: string, message: string) {
+    super(`${path} ${message}`);
+    this.name = "BrowserProtocolError";
+  }
+}
+
+type JsonRecord = Record<string, unknown>;
+
+function fail(path: string, message: string): never {
+  throw new BrowserProtocolError(path, message);
+}
+
+function record(value: unknown, path: string): JsonRecord {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) fail(path, "must be an object");
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) fail(path, "must be a plain object");
+  return value as JsonRecord;
+}
+
+function closed(value: JsonRecord, fields: readonly string[], path: string): void {
+  const allowed = new Set(fields);
+  const unexpected = Reflect.ownKeys(value).find((key) => typeof key !== "string" || !allowed.has(key));
+  if (unexpected !== undefined) fail(`${path}.${String(unexpected)}`, "is not allowed");
+}
+
+function text(value: JsonRecord, field: string, path: string, maximum: number): string {
+  const item = value[field];
+  if (typeof item !== "string" || item.length === 0 || item.length > maximum) {
+    fail(`${path}.${field}`, `must be a non-empty string of at most ${maximum} characters`);
+  }
+  return item;
+}
+
+function integer(value: JsonRecord, field: string, path: string, minimum: number, maximum: number): number {
+  const item = value[field];
+  if (!Number.isSafeInteger(item) || (item as number) < minimum || (item as number) > maximum) {
+    fail(`${path}.${field}`, `must be a safe integer from ${minimum} through ${maximum}`);
+  }
+  return item as number;
+}
+
+function finite(value: JsonRecord, field: string, path: string): number {
+  const item = value[field];
+  if (typeof item !== "number" || !Number.isFinite(item) || Math.abs(item) > 100_000) {
+    fail(`${path}.${field}`, "must be a bounded finite number");
+  }
+  return item;
+}
+
+function stringArray(value: JsonRecord, field: string, path: string, maximum: number): string[] {
+  const raw = value[field];
+  if (!Array.isArray(raw) || raw.length > maximum) fail(`${path}.${field}`, `must be an array of at most ${maximum} strings`);
+  const result = raw.map((item, index) => {
+    if (typeof item !== "string" || item.length === 0 || item.length > 253) {
+      fail(`${path}.${field}[${index}]`, "must be a non-empty bounded string");
+    }
+    return item;
+  });
+  if (new Set(result).size !== result.length) fail(`${path}.${field}`, "must contain unique values");
+  return result;
+}
+
+const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+
+export function normalizeBrowserDomain(value: string): string {
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
+  if (!DOMAIN.test(normalized)) fail("$.domain", "must be a lowercase public hostname");
+  return normalized;
+}
+
+export function browserHostnameAllowed(hostname: string, allowedDomains: readonly string[]): boolean {
+  const normalized = hostname.toLowerCase().replace(/\.$/u, "");
+  return allowedDomains.some((domain) => normalized === domain || normalized.endsWith(`.${domain}`));
+}
+
+export function parseBrowserAction(value: unknown, path = "$.action"): BrowserAction {
+  const action = record(value, path);
+  const type = text(action, "type", path, 40);
+  if (!BROWSER_ACTION_TYPES.includes(type as BrowserActionType)) fail(`${path}.type`, "is unsupported");
+  if (type === "screenshot") {
+    closed(action, ["type"], path);
+    return { type };
+  }
+  if (type === "click" || type === "double_click") {
+    closed(action, ["type", "x", "y", "button"], path);
+    const button = text(action, "button", path, 10);
+    if (button !== "left" && button !== "right" && button !== "wheel") fail(`${path}.button`, "is unsupported");
+    return { type, x: finite(action, "x", path), y: finite(action, "y", path), button };
+  }
+  if (type === "drag") {
+    closed(action, ["type", "path"], path);
+    if (!Array.isArray(action["path"]) || action["path"].length < 2 || action["path"].length > 100) {
+      fail(`${path}.path`, "must contain 2 through 100 points");
+    }
+    return {
+      type,
+      path: action["path"].map((point, index) => {
+        const item = record(point, `${path}.path[${index}]`);
+        closed(item, ["x", "y"], `${path}.path[${index}]`);
+        return { x: finite(item, "x", `${path}.path[${index}]`), y: finite(item, "y", `${path}.path[${index}]`) };
+      }),
+    };
+  }
+  if (type === "type") {
+    closed(action, ["type", "text"], path);
+    return { type, text: text(action, "text", path, 4_000) };
+  }
+  if (type === "keypress") {
+    closed(action, ["type", "keys"], path);
+    const keys = stringArray(action, "keys", path, 8);
+    if (keys.some((key) => key.length > 40)) fail(`${path}.keys`, "contains an invalid key");
+    return { type, keys };
+  }
+  if (type === "move") {
+    closed(action, ["type", "x", "y"], path);
+    return { type, x: finite(action, "x", path), y: finite(action, "y", path) };
+  }
+  if (type === "scroll") {
+    closed(action, ["type", "x", "y", "scrollX", "scrollY"], path);
+    return {
+      type,
+      x: finite(action, "x", path),
+      y: finite(action, "y", path),
+      scrollX: finite(action, "scrollX", path),
+      scrollY: finite(action, "scrollY", path),
+    };
+  }
+  closed(action, ["type", "milliseconds"], path);
+  return { type: "wait", milliseconds: integer(action, "milliseconds", path, 0, 10_000) };
+}
+
+function parsePolicy(value: JsonRecord, path: string): BrowserSessionPolicy {
+  const allowedDomains = stringArray(value, "allowedDomains", path, 100).map(normalizeBrowserDomain);
+  if (allowedDomains.length === 0) fail(`${path}.allowedDomains`, "must contain at least one domain");
+  const rawActions = stringArray(value, "allowedActions", path, BROWSER_ACTION_TYPES.length);
+  if (rawActions.some((action) => !BROWSER_ACTION_TYPES.includes(action as BrowserActionType))) {
+    fail(`${path}.allowedActions`, "contains an unsupported action");
+  }
+  if (new Set(rawActions).size !== rawActions.length) fail(`${path}.allowedActions`, "must contain unique values");
+  if (typeof value["readOnly"] !== "boolean") fail(`${path}.readOnly`, "must be a boolean");
+  return {
+    allowedDomains,
+    allowedActions: rawActions as BrowserActionType[],
+    readOnly: value["readOnly"],
+    maxScreenshotBytes: integer(value, "maxScreenshotBytes", path, 50_000, 5_000_000),
+    maxTotalBytes: integer(value, "maxTotalBytes", path, 100_000, 50_000_000),
+    timeoutMs: integer(value, "timeoutMs", path, 5_000, 300_000),
+  };
+}
+
+export function parseBrowserSessionCreateRequest(value: unknown): BrowserSessionCreateRequest {
+  const input = record(value, "$");
+  closed(input, [
+    "sessionId", "startUrl", "allowedDomains", "allowedActions", "readOnly",
+    "maxScreenshotBytes", "maxTotalBytes", "timeoutMs",
+  ], "$");
+  const startUrl = text(input, "startUrl", "$", 2_048);
+  let parsed: URL;
+  try {
+    parsed = new URL(startUrl);
+  } catch {
+    fail("$.startUrl", "must be an absolute URL");
+  }
+  if (
+    parsed.protocol !== "https:"
+    || parsed.username !== ""
+    || parsed.password !== ""
+    || parsed.hash !== ""
+  ) fail("$.startUrl", "must be a credential-free HTTPS URL without a fragment");
+  const policy = parsePolicy(input, "$" );
+  if (!browserHostnameAllowed(parsed.hostname, policy.allowedDomains)) {
+    fail("$.startUrl", "must belong to allowedDomains");
+  }
+  return { sessionId: text(input, "sessionId", "$", 200), startUrl: parsed.toString(), ...policy };
+}
+
+export function parseBrowserActionBatchRequest(value: unknown): BrowserActionBatchRequest {
+  const input = record(value, "$");
+  closed(input, ["actions"], "$");
+  if (!Array.isArray(input["actions"]) || input["actions"].length < 1 || input["actions"].length > 20) {
+    fail("$.actions", "must contain 1 through 20 actions");
+  }
+  return { actions: input["actions"].map((action, index) => parseBrowserAction(action, `$.actions[${index}]`)) };
+}
+
+function httpsUrl(value: unknown, path: string): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 2_048) fail(path, "must be a bounded URL");
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    fail(path, "must be an absolute URL");
+  }
+  if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") {
+    fail(path, "must be a credential-free HTTPS URL");
+  }
+  return value;
+}
+
+function base64Bytes(value: unknown, path: string): { value: string; bytes: number } {
+  if (typeof value !== "string" || value.length === 0 || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/u.test(value)) {
+    fail(path, "must be canonical base64");
+  }
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  return { value, bytes: (value.length / 4) * 3 - padding };
+}
+
+export function parseBrowserSessionSnapshot(value: unknown): BrowserSessionSnapshot {
+  const root = record(value, "$");
+  closed(root, ["sessionId", "status", "url", "title", "screenshot", "totalBytes", "audit", "visitedUrls", "pendingAction"], "$");
+  const status = text(root, "status", "$", 40);
+  if (status !== "ready" && status !== "confirmation_required") fail("$.status", "is unsupported");
+  const screenshotValue = record(root["screenshot"], "$.screenshot");
+  closed(screenshotValue, ["mediaType", "base64", "bytes", "sha256"], "$.screenshot");
+  if (screenshotValue["mediaType"] !== "image/jpeg") fail("$.screenshot.mediaType", "must be image/jpeg");
+  const encoded = base64Bytes(screenshotValue["base64"], "$.screenshot.base64");
+  const screenshotBytes = integer(screenshotValue, "bytes", "$.screenshot", 1, 5_000_000);
+  if (encoded.bytes !== screenshotBytes) fail("$.screenshot.bytes", "must match the decoded screenshot size");
+  const sha256 = text(screenshotValue, "sha256", "$.screenshot", 80);
+  if (!/^sha256:[a-f0-9]{64}$/u.test(sha256)) fail("$.screenshot.sha256", "must be a canonical SHA-256 digest");
+  const rawAudit = root["audit"];
+  if (!Array.isArray(rawAudit) || rawAudit.length > 500) fail("$.audit", "must be an array of at most 500 events");
+  const audit = rawAudit.map((raw, index): BrowserAuditEvent => {
+    const path = `$.audit[${index}]`;
+    const event = record(raw, path);
+    closed(event, ["sequence", "at", "action", "status", "url", "detail", "durationMs"], path);
+    const sequence = integer(event, "sequence", path, 1, 500);
+    if (sequence !== index + 1) fail(`${path}.sequence`, "must be contiguous");
+    const at = text(event, "at", path, 40);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(at) || Number.isNaN(Date.parse(at))) {
+      fail(`${path}.at`, "must be an ISO UTC timestamp");
+    }
+    const action = text(event, "action", path, 40);
+    if (action !== "navigation" && !BROWSER_ACTION_TYPES.includes(action as BrowserActionType)) fail(`${path}.action`, "is unsupported");
+    const eventStatus = text(event, "status", path, 40);
+    if (eventStatus !== "executed" && eventStatus !== "blocked" && eventStatus !== "confirmation_required") {
+      fail(`${path}.status`, "is unsupported");
+    }
+    const detail = text(event, "detail", path, 240);
+    return {
+      sequence,
+      at,
+      action: action as BrowserAuditEvent["action"],
+      status: eventStatus,
+      url: httpsUrl(event["url"], `${path}.url`),
+      detail,
+      durationMs: integer(event, "durationMs", path, 0, 300_000),
+    };
+  });
+  const rawVisited = root["visitedUrls"];
+  if (!Array.isArray(rawVisited) || rawVisited.length > 100) fail("$.visitedUrls", "must be an array of at most 100 URLs");
+  const visitedUrls = rawVisited.map((url, index) => httpsUrl(url, `$.visitedUrls[${index}]`));
+  if (new Set(visitedUrls).size !== visitedUrls.length) fail("$.visitedUrls", "must contain unique URLs");
+  let pending: BrowserPendingAction | undefined;
+  if (root["pendingAction"] !== undefined) {
+    const pendingValue = record(root["pendingAction"], "$.pendingAction");
+    closed(pendingValue, ["action", "reason", "target"], "$.pendingAction");
+    pending = {
+      action: parseBrowserAction(pendingValue["action"], "$.pendingAction.action"),
+      reason: text(pendingValue, "reason", "$.pendingAction", 500),
+      target: text(pendingValue, "target", "$.pendingAction", 500),
+    };
+  }
+  if ((status === "confirmation_required") !== (pending !== undefined)) {
+    fail("$.pendingAction", "must be present exactly when confirmation is required");
+  }
+  const totalBytes = integer(root, "totalBytes", "$", screenshotBytes, 50_000_000);
+  return {
+    sessionId: text(root, "sessionId", "$", 200),
+    status,
+    url: httpsUrl(root["url"], "$.url"),
+    title: typeof root["title"] === "string" && root["title"].length <= 300 ? root["title"] : fail("$.title", "must be a string of at most 300 characters"),
+    screenshot: { mediaType: "image/jpeg", base64: encoded.value, bytes: screenshotBytes, sha256 },
+    totalBytes,
+    audit,
+    visitedUrls,
+    ...(pending === undefined ? {} : { pendingAction: pending }),
+  };
+}

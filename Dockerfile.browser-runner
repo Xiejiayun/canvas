@@ -1,0 +1,36 @@
+FROM node:24-alpine AS build
+
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+
+RUN corepack enable
+WORKDIR /workspace
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY apps/browser-runner/package.json apps/browser-runner/package.json
+COPY packages/browser-protocol/package.json packages/browser-protocol/package.json
+RUN pnpm install --frozen-lockfile
+
+COPY tsconfig.base.json eslint.config.mjs ./
+COPY apps/browser-runner apps/browser-runner
+COPY packages/browser-protocol packages/browser-protocol
+RUN pnpm --filter @societas/browser-runner build \
+  && pnpm --filter @societas/browser-runner deploy --prod /opt/browser-runner
+
+FROM mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48 AS runtime
+
+ENV BROWSER_RUNNER_ALLOW_PRIVATE_NETWORK=false
+ENV BROWSER_RUNNER_MAX_SESSIONS=4
+ENV HOME=/tmp/browser-runner-home
+ENV HOST=127.0.0.1
+ENV NODE_ENV=production
+ENV PORT=3200
+ENV XDG_CACHE_HOME=/tmp/browser-runner-cache
+
+WORKDIR /app
+COPY --from=build --chown=pwuser:pwuser /opt/browser-runner ./
+
+USER pwuser
+EXPOSE 3200
+
+CMD ["node", "dist/index.js"]
