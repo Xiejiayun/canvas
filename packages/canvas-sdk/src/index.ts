@@ -211,6 +211,7 @@ export class CanvasWaitTimeoutError extends CanvasSdkError {
 }
 
 interface RequestInput extends CanvasRequestOptions {
+  acceptedStatusCodes?: readonly number[];
   body?: CanvasJsonObject;
   maximumBytes: number;
 }
@@ -383,7 +384,7 @@ export class CanvasClient {
       const version = response.headers.get("x-canvas-api-version");
       if (version !== "1") throw new CanvasProtocolError("Canvas API response did not declare version 1.");
       const bytes = await boundedBytes(response, input.maximumBytes);
-      if (!response.ok) {
+      if (!response.ok && input.acceptedStatusCodes?.includes(response.status) !== true) {
         let body: CanvasJsonObject | undefined;
         try {
           body = jsonFromBytes(bytes);
@@ -412,10 +413,11 @@ export class CanvasClient {
     }
   }
 
-  async #json<T extends CanvasJsonObject>(method: "GET" | "POST", path: string, body: CanvasJsonObject | undefined, options: CanvasRequestOptions): Promise<T> {
+  async #json<T extends CanvasJsonObject>(method: "GET" | "POST", path: string, body: CanvasJsonObject | undefined, options: CanvasRequestOptions, acceptedStatusCodes?: readonly number[]): Promise<T> {
     const result = await this.#request(method, path, {
       ...(body === undefined ? {} : { body }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(acceptedStatusCodes === undefined ? {} : { acceptedStatusCodes }),
       maximumBytes: this.#maxJsonBytes,
     });
     const mediaType = result.response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
@@ -488,6 +490,14 @@ export class CanvasClient {
 
   listCandidateSets(boardId: string, taskId: string, options: CanvasRequestOptions = {}): Promise<{ candidateSets: CanvasCandidateSet[] } & CanvasJsonObject> {
     return this.#json("GET", `/api/v1/boards/${segment(boardId, "boardId")}/tasks/${segment(taskId, "taskId")}/candidate-sets`, undefined, options);
+  }
+
+  previewCandidateSet(boardId: string, candidateSetId: string, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/boards/${segment(boardId, "boardId")}/candidate-sets/${segment(candidateSetId, "candidateSetId")}/preview`, undefined, options);
+  }
+
+  applyCandidateSet(boardId: string, candidateSetId: string, input: { idempotencyKey: string; expectedBaseBoardSequence: number }, options: CanvasRequestOptions = {}): Promise<({ result: CanvasJsonObject } | { report: CanvasJsonObject }) & CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/boards/${segment(boardId, "boardId")}/candidate-sets/${segment(candidateSetId, "candidateSetId")}/apply`, input as unknown as CanvasJsonObject, options, [409]);
   }
 
   listArtifactRevisions(projectId: string, artifactId: string, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; artifact: CanvasArtifactRecord; revisions: CanvasArtifactRevision[] } & CanvasJsonObject> {

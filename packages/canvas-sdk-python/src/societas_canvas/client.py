@@ -217,7 +217,14 @@ class CanvasClient:
         self._max_download_bytes = _bounded_integer(max_download_bytes, 128 * 1024 * 1024, "max_download_bytes", 1024, 512 * 1024 * 1024)
         self._transport = _default_transport if transport is None else transport
 
-    def _request(self, method: HttpMethod, path: str, body: JsonObject | None, maximum_bytes: int) -> TransportResponse:
+    def _request(
+        self,
+        method: HttpMethod,
+        path: str,
+        body: JsonObject | None,
+        maximum_bytes: int,
+        accepted_status_codes: frozenset[int] = frozenset(),
+    ) -> TransportResponse:
         encoded_body: bytes | None = None
         if body is not None:
             try:
@@ -251,7 +258,7 @@ class CanvasClient:
         if headers.get("x-canvas-api-version") != "1":
             raise CanvasProtocolError("Canvas API response did not declare version 1.")
         normalized = TransportResponse(response.status_code, headers, response.body)
-        if not 200 <= response.status_code < 300:
+        if not 200 <= response.status_code < 300 and response.status_code not in accepted_status_codes:
             self._raise_api_error(normalized)
         return normalized
 
@@ -274,8 +281,14 @@ class CanvasClient:
             pass
         raise CanvasApiError(response.status_code, code, message, detail)
 
-    def _json(self, method: HttpMethod, path: str, body: JsonObject | None = None) -> JsonObject:
-        response = self._request(method, path, body, self._max_json_bytes)
+    def _json(
+        self,
+        method: HttpMethod,
+        path: str,
+        body: JsonObject | None = None,
+        accepted_status_codes: frozenset[int] = frozenset(),
+    ) -> JsonObject:
+        response = self._request(method, path, body, self._max_json_bytes, accepted_status_codes)
         media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if media_type != "application/json":
             raise CanvasProtocolError("Canvas API JSON route returned an unsupported media type.")
@@ -344,6 +357,24 @@ class CanvasClient:
 
     def list_candidate_sets(self, board_id: str, task_id: str) -> JsonObject:
         return self._json("GET", f"/api/v1/boards/{_segment(board_id, 'board_id')}/tasks/{_segment(task_id, 'task_id')}/candidate-sets")
+
+    def preview_candidate_set(self, board_id: str, candidate_set_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/boards/{_segment(board_id, 'board_id')}/candidate-sets/{_segment(candidate_set_id, 'candidate_set_id')}/preview")
+
+    def apply_candidate_set(
+        self,
+        board_id: str,
+        candidate_set_id: str,
+        *,
+        idempotency_key: str,
+        expected_base_board_sequence: int,
+    ) -> JsonObject:
+        return self._json(
+            "POST",
+            f"/api/v1/boards/{_segment(board_id, 'board_id')}/candidate-sets/{_segment(candidate_set_id, 'candidate_set_id')}/apply",
+            {"idempotencyKey": idempotency_key, "expectedBaseBoardSequence": expected_base_board_sequence},
+            frozenset((409,)),
+        )
 
     def list_artifact_revisions(self, project_id: str, artifact_id: str) -> JsonObject:
         return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifacts/{_segment(artifact_id, 'artifact_id')}/revisions")

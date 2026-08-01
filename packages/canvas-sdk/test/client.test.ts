@@ -76,6 +76,8 @@ test("maps the complete versioned route family without putting ids in raw path s
     if (url.endsWith("/exports/svg")) return json({ schemaVersion: 1, format: "svg", filename: "diagram.svg", content: "<svg/>" });
     if (url.includes("/artifacts/") && url.endsWith("/revisions")) return json({ schemaVersion: 1, artifact: {}, revisions: [] });
     if (url.includes("/artifacts/")) return json({ schemaVersion: 1, artifact: {}, revision: {} });
+    if (url.endsWith("/preview")) return json({ candidateSet: {}, revisions: [], preview: {}, artifactDiffs: [] });
+    if (url.endsWith("/apply")) return json({ result: { status: "applied", transactionId: "transaction-1", appliedRevisionIds: [] } });
     if (url.endsWith("/candidate-sets")) return json({ candidateSets: [] });
     if (url.includes("/tasks/") && url.includes("/events")) return json({ events: [], nextAfterSequence: null });
     if (url.includes("/tasks")) return json({ taskAttempt: {} });
@@ -109,11 +111,13 @@ test("maps the complete versioned route family without putting ids in raw path s
   await client.getTask("board one", "task:one");
   await client.listTaskEvents("board one", "task:one", 3);
   await client.listCandidateSets("board one", "task:one");
+  await client.previewCandidateSet("board one", "candidate:one");
+  await client.applyCandidateSet("board one", "candidate:one", { idempotencyKey: "apply", expectedBaseBoardSequence: 4 });
   await client.listArtifactRevisions("project one", "artifact:one");
   await client.getArtifactRevision("project one", "artifact:one", "revision:one");
   const exported = await client.getArtifactExport("project one", "artifact:one", "revision:one", "svg");
   assert.equal(exported.kind, "inline");
-  assert.equal(calls.length, 16);
+  assert.equal(calls.length, 18);
   assert.ok(calls.every((call) => call.url.startsWith("https://canvas.example/api/v1/")));
   assert.ok(calls.some((call) => call.url.includes("board%20one/tasks/task%3Aone/events?afterSequence=3")));
   await assert.rejects(
@@ -159,6 +163,16 @@ test("maps API failures, rejects protocol drift, and never exposes the token", a
     fetch: async () => json({}, 200, { "content-length": "2048" }),
   });
   await assert.rejects(oversized.listGraphs("project-1"), /exceeds/u);
+
+  const conflict = new CanvasClient({
+    baseUrl: "https://canvas.example",
+    token: TOKEN,
+    fetch: async () => json({ report: { kind: "conflict", currentBoardSequence: 5 } }, 409),
+  });
+  assert.deepEqual(await conflict.applyCandidateSet("board-1", "candidate-1", {
+    idempotencyKey: "apply",
+    expectedBaseBoardSequence: 4,
+  }), { report: { kind: "conflict", currentBoardSequence: 5 } });
 });
 
 test("waits for a terminal Run and preserves binary export metadata", async () => {

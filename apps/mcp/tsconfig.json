@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "exactOptionalPropertyTypes": true,
+    "lib": ["ES2023", "DOM"],
+    "noEmit": true,
+    "paths": {
+      "@societas/canvas-sdk": ["../../packages/canvas-sdk/src/index.ts"]
+    },
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src", "test"]
+}

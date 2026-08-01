@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { CanvasApiError } from "@societas/canvas-sdk";
+
+import {
+  CANVAS_MCP_TOOLS,
+  callCanvasMcpTool,
+  type CanvasClientPort,
+  McpInvalidParamsError,
+} from "../src/tools.js";
+
+function client(calls: Array<{ method: string; args: unknown[] }>): CanvasClientPort {
+  return new Proxy({}, {
+    get(_target, property) {
+      return async (...args: unknown[]) => {
+        calls.push({ method: String(property), args });
+        if (property === "getArtifactExport") {
+          return {
+            kind: "binary",
+            format: "pdf",
+            bytes: new Uint8Array([1, 2, 3]),
+            mediaType: "application/pdf",
+            filename: "report.pdf",
+            contentHash: "sha256:test",
+          };
+        }
+        return { schemaVersion: 1, method: String(property) };
+      };
+    },
+  }) as CanvasClientPort;
+}
+
+test("publishes a unique closed 18-tool surface with mutation annotations", () => {
+  assert.equal(CANVAS_MCP_TOOLS.length, 18);
+  assert.equal(new Set(CANVAS_MCP_TOOLS.map((tool) => tool.name)).size, 18);
+  assert.ok(CANVAS_MCP_TOOLS.every((tool) => tool.inputSchema["additionalProperties"] === false));
+  assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "list_graphs")?.annotations.readOnlyHint, true);
+  assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "save_graph")?.annotations.destructiveHint, true);
+  assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "start_run")?.annotations.idempotentHint, true);
+});
+
+test("maps every MCP tool to the Project-scoped SDK without raw path input", async () => {
+  const calls: Array<{ method: string; args: unknown[] }> = [];
+  const context = { client: client(calls), projectId: "project-1" };
+  const block = { blockId: "input", kind: "input", label: "Brief", position: { x: 1, y: 2 }, config: { text: "Build" } };
+  const invocations: Array<[string, Record<string, unknown>]> = [
+    ["list_graphs", {}],
+    ["get_graph", { graphId: "graph-1" }],
+    ["create_graph", { blocks: [block], edges: [], idempotencyKey: "create" }],
+    ["save_graph", { graphId: "graph-1", expectedVersion: 1, blocks: [block], edges: [], idempotencyKey: "save" }],
+    ["start_run", { graphId: "graph-1", idempotencyKey: "start", maxParallelism: 2 }],
+    ["get_run", { runId: "run-1" }],
+    ["list_run_events", { runId: "run-1", afterSequence: 4 }],
+    ["cancel_run", { runId: "run-1", idempotencyKey: "cancel" }],
+    ["retry_run", { runId: "run-1", idempotencyKey: "retry" }],
+    ["create_agent_task", {
+      boardId: "board-1",
+      capability: "prototype",
+      structuredIntent: { prompt: "Build" },
+      selectionProjection: { selectedElementIds: [], pinnedContextRevisionId: "context-1", allowedOperationTypes: [] },
+      contextRevisionId: "context-1",
+      baseBoardRevision: 1,
+      visibility: "private",
+      idempotencyKey: "task",
+    }],
+    ["get_agent_task", { boardId: "board-1", taskId: "task-1" }],
+    ["list_agent_task_events", { boardId: "board-1", taskId: "task-1", afterSequence: 2 }],
+    ["list_candidate_sets", { boardId: "board-1", taskId: "task-1" }],
+    ["preview_candidate_set", { boardId: "board-1", candidateSetId: "candidate-1" }],
+    ["apply_candidate_set", { boardId: "board-1", candidateSetId: "candidate-1", idempotencyKey: "apply", expectedBaseBoardSequence: 4 }],
+    ["list_artifact_revisions", { artifactId: "artifact-1" }],
+    ["get_artifact_revision", { artifactId: "artifact-1", revisionId: "revision-1" }],
+    ["get_artifact_export", { artifactId: "artifact-1", revisionId: "revision-1", format: "pdf" }],
+  ];
+  const results = [];
+  for (const [name, args] of invocations) results.push(await callCanvasMcpTool(name, args, context));
+
+  assert.equal(calls.length, 18);
+  assert.deepEqual(calls.slice(0, 9).map((call) => call.args[0]), Array(9).fill("project-1"));
+  assert.ok(results.every((result) => result.isError !== true));
+  const exported = JSON.parse(results.at(-1)!.content[0]!.text) as Record<string, unknown>;
+  assert.equal(exported["base64"], "AQID");
+  assert.equal(exported["sizeBytes"], 3);
+});
+
+test("closes arguments and returns safe structured API failures", async () => {
+  const context = { client: client([]), projectId: "project-1" };
+  await assert.rejects(callCanvasMcpTool("get_graph", { graphId: "graph-1", extra: true }, context), McpInvalidParamsError);
+  await assert.rejects(callCanvasMcpTool("get_artifact_export", { artifactId: "a", revisionId: "r", format: "exe" }, context), /format/u);
+  await assert.rejects(callCanvasMcpTool("unknown", {}, context), /Unknown/u);
+
+  const denied = new Proxy({}, {
+    get() {
+      return async () => { throw new CanvasApiError(403, "insufficient_api_token_scope", "Read only", { actualScope: "read" }); };
+    },
+  }) as CanvasClientPort;
+  const result = await callCanvasMcpTool("list_graphs", {}, { client: denied, projectId: "project-1" });
+  assert.equal(result.isError, true);
+  assert.deepEqual(JSON.parse(result.content[0]!.text), {
+    error: { kind: "api", statusCode: 403, code: "insufficient_api_token_scope", message: "Read only", detail: { actualScope: "read" } },
+  });
+});

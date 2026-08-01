@@ -656,6 +656,8 @@ describe("product server", () => {
     ["run create", "POST", "/api/v1/projects/project-1/graphs/graph-1/runs", "workflowRun", "/api/projects/project-1/workflows/graph-1/runs", { idempotencyKey: "run-1" }],
     ["run status", "GET", "/api/v1/projects/project-1/runs/run-1", "workflowRun", "/api/projects/project-1/workflow-runs/run-1", undefined],
     ["task events", "GET", "/api/v1/boards/board-1/tasks/task-1/events?afterSequence=2", "agentLifecycle", "/api/boards/board-1/agent-tasks/task-1/events?afterSequence=2", undefined],
+    ["candidate preview", "GET", "/api/v1/boards/board-1/candidate-sets/candidate-1/preview", "candidateApply", "/api/boards/board-1/candidate-sets/candidate-1/preview", undefined],
+    ["candidate apply", "POST", "/api/v1/boards/board-1/candidate-sets/candidate-1/apply", "candidateApply", "/api/boards/board-1/candidate-sets/candidate-1/apply", { idempotencyKey: "apply-1", expectedBaseBoardSequence: 4 }],
     ["artifact export", "GET", "/api/v1/projects/project-1/artifacts/artifact-1/revisions/revision-1/exports/pdf", "workspace", "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pdf", undefined],
   ] as const)("authenticates and maps versioned API %s", async (_name, method, url, handlerName, internalPath, body) => {
     const selectedHandler = vi.fn(async () => ({

@@ -137,6 +137,7 @@ function versionedInternalPath(rawPath: string): string | undefined {
     [/^\/api\/v1\/projects\/([^/]+)\/runs(\/.*)?$/u, "/api/projects/$1/workflow-runs$2"],
     [/^\/api\/v1\/projects\/([^/]+)\/artifacts(\/.*)?$/u, "/api/projects/$1/artifacts$2"],
     [/^\/api\/v1\/boards\/([^/]+)\/tasks(\/.*)?$/u, "/api/boards/$1/agent-tasks$2"],
+    [/^\/api\/v1\/boards\/([^/]+)\/candidate-sets(\/.*)?$/u, "/api/boards/$1/candidate-sets$2"],
   ];
   for (const [pattern, replacement] of rules) {
     if (pattern.test(pathname)) return `${pathname.replace(pattern, replacement)}${query}`;
@@ -188,6 +189,8 @@ function registerVersionedApiRoutes(app: FastifyInstance, handlers: ProductApiHa
   registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId", handlers.agentLifecycle, auth);
   registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId/events", handlers.agentLifecycle, auth);
   registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId/candidate-sets", handlers.agentLifecycle, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/candidate-sets/:candidateSetId/preview", handlers.candidateApply, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/boards/:boardId/candidate-sets/:candidateSetId/apply", handlers.candidateApply, auth);
   registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions", handlers.workspace, auth);
   registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId", handlers.workspace, auth);
   registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/exports/:format", handlers.workspace, auth);

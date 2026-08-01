@@ -21,6 +21,6 @@ The client keeps credentials in memory only, refuses redirects, verifies
 `x-canvas-api-version: 1`, bounds JSON/download sizes, and maps server failures
 to `CanvasApiError` without including credentials in error text.
 
-Available groups cover Workflow Graphs and Runs, Agent Tasks and candidate sets,
-Artifact revision history, and binary or inline exports. See
+Available groups cover Workflow Graphs and Runs, Agent Tasks, candidate preview
+and atomic apply, Artifact revision history, and binary or inline exports. See
 [`examples/run-workflow.ts`](./examples/run-workflow.ts) for a complete Run.

@@ -57,6 +57,10 @@ class CanvasClientTests(unittest.TestCase):
                 return response({"schemaVersion": 1, "artifact": {}, "revisions": []})
             if "/artifacts/" in request.url:
                 return response({"schemaVersion": 1, "artifact": {}, "revision": {}})
+            if request.url.endswith("/preview"):
+                return response({"candidateSet": {}, "revisions": [], "preview": {}, "artifactDiffs": []})
+            if request.url.endswith("/apply"):
+                return response({"result": {"status": "applied", "transactionId": "transaction-1", "appliedRevisionIds": []}})
             if request.url.endswith("/candidate-sets"):
                 return response({"candidateSets": []})
             if "/tasks/" in request.url and "/events" in request.url:
@@ -85,12 +89,14 @@ class CanvasClientTests(unittest.TestCase):
         client.get_task("board one", "task:one")
         client.list_task_events("board one", "task:one", 3)
         client.list_candidate_sets("board one", "task:one")
+        client.preview_candidate_set("board one", "candidate:one")
+        client.apply_candidate_set("board one", "candidate:one", idempotency_key="apply", expected_base_board_sequence=4)
         client.list_artifact_revisions("project one", "artifact:one")
         client.get_artifact_revision("project one", "artifact:one", "revision:one")
         exported = client.get_artifact_export("project one", "artifact:one", "revision:one", "svg")
 
         self.assertIsInstance(exported, InlineArtifactExport)
-        self.assertEqual(len(calls), 16)
+        self.assertEqual(len(calls), 18)
         self.assertTrue(all(call.url.startswith("https://canvas.example/api/v1/") for call in calls))
         self.assertTrue(any("board%20one/tasks/task%3Aone/events?afterSequence=3" in call.url for call in calls))
         with self.assertRaisesRegex(TypeError, "supported"):
@@ -136,6 +142,21 @@ class CanvasClientTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(CanvasProtocolError, "exceeds"):
             oversized.list_graphs("project-1")
+
+        conflict = CanvasClient(
+            base_url="https://canvas.example",
+            token=TOKEN,
+            transport=lambda _: response({"report": {"kind": "conflict", "currentBoardSequence": 5}}, 409),
+        )
+        self.assertEqual(
+            conflict.apply_candidate_set(
+                "board-1",
+                "candidate-1",
+                idempotency_key="apply",
+                expected_base_board_sequence=4,
+            ),
+            {"report": {"kind": "conflict", "currentBoardSequence": 5}},
+        )
 
     def test_waits_for_terminal_run_and_preserves_binary_metadata(self) -> None:
         reads = 0

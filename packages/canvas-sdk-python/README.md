@@ -30,5 +30,6 @@ The client keeps credentials in memory only, refuses redirects, verifies
 failures to credential-free `CanvasApiError` values.
 
 Available methods cover Workflow Graphs and Runs, Run polling and events,
-Agent Tasks and candidate sets, Artifact revision history, and binary or inline
-exports. See [`examples/run_workflow.py`](./examples/run_workflow.py).
+Agent Tasks, candidate preview and atomic apply, Artifact revision history, and
+binary or inline exports. See
+[`examples/run_workflow.py`](./examples/run_workflow.py).

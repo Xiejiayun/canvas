@@ -70,6 +70,12 @@ importers:
         specifier: 1.61.1
         version: 1.61.1
 
+  apps/mcp:
+    dependencies:
+      '@societas/canvas-sdk':
+        specifier: workspace:*
+        version: link:../../packages/canvas-sdk
+
   apps/product:
     dependencies:
       '@fastify/static':

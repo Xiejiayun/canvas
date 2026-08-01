@@ -985,3 +985,30 @@ depends on durable revision, graph, and Agent truth established earlier.
   service and database were removed afterward. Authenticated MCP, Webhooks and
   scheduled automation, real Google OAuth-client acceptance, and the final
   Azure deployment audit remain; Phase 6 is not complete.
+- Phase 6 batch 26 is complete: the independent `apps/mcp` service exposes a
+  stateless Streamable HTTP endpoint at `/mcp/projects/{projectId}` and
+  revalidates the supplied Project Bearer token against Product `/api/v1` on
+  every request. It never accepts browser cookies, persists tokens, or copies
+  authorization rules; read/write scope, current membership, Project hiding,
+  revocation, and structured failures remain owned by Product. Eighteen closed
+  tools cover Graph create/read/save, Run start/status/events/cancel/retry,
+  Agent Task create/status/events/candidate preview/apply, and Artifact
+  revision/export.
+  Mutations require explicit idempotency or expected-version inputs, binary
+  exports are base64 with a configurable hard byte limit, and MCP errors never
+  expose upstream credentials or stacks. The service supports the current
+  `2025-11-25` protocol plus four compatible versions, JSON-RPC batches bounded
+  to 64 entries, Host and Origin allowlists, HTTPS-only production Product
+  access, request/body/export/concurrency limits, health/readiness, graceful
+  shutdown, and a dedicated non-root `Dockerfile.mcp`. MCP lint/typecheck/build
+  pass, contract tests pass 14/14, Product tests pass 309/309, and repository-wide
+  `pnpm verify` succeeds. A fresh isolated PostgreSQL, Product, and MCP acceptance
+  negotiated `2025-11-25`, discovered the complete tool surface, created a Graph,
+  completed a Run, proved a read token can list but receives structured
+  `403` on write, and proved revocation blocks the next MCP request with `401`;
+  all temporary services were removed. The additional clean Docker image build
+  reached Corepack but could not download pinned pnpm because this machine's npm
+  TLS handshake failed, so image construction must be rerun when registry access
+  is healthy. Webhooks and scheduled automation, real Google OAuth-client
+  acceptance, and the final Azure deployment audit remain; Phase 6 is not
+  complete.
