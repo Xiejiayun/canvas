@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
-import { Bookmark, ChevronDown, ChevronRight, MessageSquareText } from "lucide-react";
+import { Bot, Bookmark, ChevronDown, ChevronRight, MessageSquareText, MousePointer2 } from "lucide-react";
 
 import type { CanvasCommentAnchor, CanvasCommentThread } from "./canvas-comments";
 import { prototypeSize, type CanvasFrame, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
+import { presenceColor, type AgentJobPresence, type ProjectMemberPresence } from "./project-presence";
 import { canonicalNodeChanges, exceedsNodeDragThreshold, shouldFitFocusedPrototype } from "./react-flow-adapter";
 import type { WorkspaceAction, WorkspaceState } from "./workspace-state";
 
@@ -23,6 +24,18 @@ interface CanvasProps {
   canComment?: boolean;
   onPlaceComment?(anchor: CanvasCommentAnchor): void;
   onSelectComment?(threadId: string): void;
+  presence?: ProjectMemberPresence[];
+  selfActorId?: string;
+  presenceStatus?: "disabled" | "connecting" | "live" | "retrying";
+  agentJobs?: AgentJobPresence[];
+  onPresenceCursor?(point?: Point): void;
+  onPresenceViewport?(viewport: FlowViewport): void;
+}
+interface PresenceSelectionVisual {
+  actorId: string;
+  displayName: string;
+  color: string;
+  nodeCount: number;
 }
 interface PrototypeNodeData extends Record<string, unknown> {
   prototype: Prototype;
@@ -31,6 +44,7 @@ interface PrototypeNodeData extends Record<string, unknown> {
   nodePreview: Record<string, Point>;
   readOnly: boolean;
   dispatch: Dispatch<WorkspaceAction>;
+  presenceSelections: PresenceSelectionVisual[];
   startNodeDrag(event: ReactPointerEvent, prototypeId: string, pageId: string | undefined, node: { id: string; x: number; y: number }): void;
 }
 type PrototypeFlowNode = Node<PrototypeNodeData, "prototype">;
@@ -48,7 +62,14 @@ interface CommentNodeData extends Record<string, unknown> {
   onSelect(threadId: string): void;
 }
 type CommentFlowNode = Node<CommentNodeData, "comment">;
-type CanvasFlowNode = PrototypeFlowNode | FrameFlowNode | CommentFlowNode;
+interface PresenceCursorNodeData extends Record<string, unknown> {
+  actorId: string;
+  displayName: string;
+  role: ProjectMemberPresence["role"];
+  color: string;
+}
+type PresenceCursorFlowNode = Node<PresenceCursorNodeData, "presence">;
+type CanvasFlowNode = PrototypeFlowNode | FrameFlowNode | CommentFlowNode | PresenceCursorFlowNode;
 
 function isPrototypeFlowNode(node: CanvasFlowNode): node is PrototypeFlowNode {
   return node.type === "prototype";
@@ -236,8 +257,9 @@ export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, r
 }
 
 function PrototypeNode({ data, selected }: NodeProps<PrototypeFlowNode>) {
-  const { prototype, focused, selectedNodeIds, nodePreview, readOnly, dispatch, startNodeDrag } = data;
+  const { prototype, focused, selectedNodeIds, nodePreview, readOnly, dispatch, startNodeDrag, presenceSelections } = data;
   return <article className={`prototype-frame ${prototype.kind} ${prototype.status}${selected ? " selected" : ""}${focused ? " focused" : ""}`} data-prototype={prototype.id} onDoubleClick={(event) => { event.stopPropagation(); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }}>
+    {presenceSelections.length === 0 ? null : <div className="remote-selection-stack" aria-label={`${presenceSelections.length} collaborators selecting this surface`}>{presenceSelections.slice(0, 3).map((presence) => <span key={presence.actorId} style={{ "--presence-color": presence.color } as CSSProperties} title={`${presence.displayName} selected ${presence.nodeCount === 0 ? "this surface" : `${presence.nodeCount} object${presence.nodeCount === 1 ? "" : "s"}`}`}>{presence.displayName.slice(0, 1).toUpperCase()}</span>)}</div>}
     <header className="prototype-chrome" title="Drag boundary"><div><strong>{prototype.title}</strong><span>{prototype.kind} · v{prototype.version}{prototype.variantModelRoute === undefined ? "" : ` · ${prototype.variantModelRoute.displayName}`}</span></div><div className="prototype-status"><span>{prototype.status}</span>{prototype.variantBranchId === undefined ? null : <span>Variant</span>}{prototype.locked ? <span>Locked</span> : null}</div></header>
     {prototype.status === "generating" || prototype.status === "failed" ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.kind === "mobile" ? <KonstaProvider theme="ios"><div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></KonstaProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
   </article>;
@@ -261,12 +283,27 @@ function CommentNode({ data }: NodeProps<CommentFlowNode>) {
   </button>;
 }
 
-const nodeTypes = { prototype: PrototypeNode, frame: FrameNode, comment: CommentNode };
+function PresenceCursorNode({ data }: NodeProps<PresenceCursorFlowNode>) {
+  return <div className="remote-cursor" style={{ "--presence-color": data.color } as CSSProperties} aria-label={`${data.displayName} cursor`}><MousePointer2 size={20} fill="currentColor" /><span>{data.displayName}<small>{data.role}</small></span></div>;
+}
 
-export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame, comments = [], activeCommentId, commentPlacementActive = false, canComment = false, onPlaceComment, onSelectComment }: CanvasProps) {
+// eslint-disable-next-line react-refresh/only-export-components -- shared with the focused minimap regression test
+export function canvasMiniMapNodeColor(node: Pick<Node, "type" | "data">): string {
+  if (node.type === "frame") return "#dbeafe";
+  if (node.type === "comment") return (node.data as CommentNodeData).thread.status === "open" ? "#4f46e5" : "#94a3b8";
+  if (node.type === "presence") return (node.data as PresenceCursorNodeData).color;
+  const prototype = (node.data as PrototypeNodeData).prototype;
+  return prototype.kind === "diagram" ? "#93c5fd" : prototype.kind === "mobile" ? "#c4b5fd" : "#86efac";
+}
+
+const nodeTypes = { prototype: PrototypeNode, frame: FrameNode, comment: CommentNode, presence: PresenceCursorNode };
+
+export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame, comments = [], activeCommentId, commentPlacementActive = false, canComment = false, onPlaceComment, onSelectComment, presence = [], selfActorId, presenceStatus = "disabled", agentJobs = [], onPresenceCursor, onPresenceViewport }: CanvasProps) {
   const [nodePreview, setNodePreview] = useState<Record<string, Point>>({});
   const zoom = useRef(state.viewport.zoom);
   const flow = useRef<ReactFlowInstance<CanvasFlowNode> | undefined>(undefined);
+  const lastPresenceCursorAt = useRef(0);
+  const lastPresenceViewportAt = useRef(0);
   const lastFittedPrototypeId = useRef<string | undefined>(undefined);
   const lastFittedGenerationId = useRef<string | undefined>(undefined);
   const lastResolvedFitSignature = useRef<string | undefined>(undefined);
@@ -301,6 +338,14 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     window.addEventListener("pointerup", finish, { once: true });
     window.addEventListener("pointercancel", cancel, { once: true });
   }, [dispatch, readOnly]);
+  const collaborators = useMemo(() => presence.filter((member) => member.actorId !== selfActorId), [presence, selfActorId]);
+  const collaboratorSelectionKey = JSON.stringify(collaborators.map((member) => ({
+    actorId: member.actorId,
+    displayName: member.displayName,
+    prototypeId: member.selection.prototypeId,
+    nodeCount: member.selection.nodeIds.length,
+  })));
+  const collaboratorSelections = useMemo(() => JSON.parse(collaboratorSelectionKey) as Array<{ actorId: string; displayName: string; prototypeId?: string; nodeCount: number }>, [collaboratorSelectionKey]);
   const baseNodes = useMemo<Array<FrameFlowNode | PrototypeFlowNode>>(() => {
     const frameById = new Map(state.frames.map((frame) => [frame.id, frame]));
     const frameNodes: FrameFlowNode[] = state.frames.map((frame) => ({
@@ -320,6 +365,7 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
         const size = prototypeSize(prototype);
         const focused = state.focusedPrototypeId === prototype.id;
         const parentId = prototype.frameId !== undefined && frameById.has(prototype.frameId) ? prototype.frameId : undefined;
+        const presenceSelections = collaboratorSelections.flatMap((member): PresenceSelectionVisual[] => member.prototypeId === prototype.id ? [{ actorId: member.actorId, displayName: member.displayName, color: presenceColor(member.actorId), nodeCount: member.nodeCount }] : []);
         return {
           id: prototype.id,
           type: "prototype",
@@ -331,11 +377,11 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
           height: size.height + 42,
           zIndex: 1,
           ...(parentId === undefined ? {} : { parentId, extent: "parent" as const }),
-          data: { prototype, focused, selectedNodeIds: state.selection.nodeIds, nodePreview, readOnly, dispatch, startNodeDrag },
+          data: { prototype, focused, selectedNodeIds: state.selection.nodeIds, nodePreview, readOnly, dispatch, startNodeDrag, presenceSelections },
         };
       });
     return [...frameNodes, ...prototypeNodes];
-  }, [dispatch, nodePreview, onBookmarkFrame, onToggleFrame, readOnly, startNodeDrag, state.focusedPrototypeId, state.frames, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
+  }, [collaboratorSelections, dispatch, nodePreview, onBookmarkFrame, onToggleFrame, readOnly, startNodeDrag, state.focusedPrototypeId, state.frames, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
   const commentNodes = useMemo<CommentFlowNode[]>(() => {
     const frameIds = new Set(state.frames.map((frame) => frame.id));
     const prototypeByElementId = new Map(state.prototypes.flatMap((prototype) => prototype.boardElementId === undefined ? [] : [[prototype.boardElementId, prototype] as const]));
@@ -363,7 +409,17 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
       }];
     });
   }, [activeCommentId, comments, onSelectComment, state.frames, state.prototypes]);
-  const mappedNodes = useMemo<CanvasFlowNode[]>(() => [...baseNodes, ...commentNodes], [baseNodes, commentNodes]);
+  const presenceNodes = useMemo<PresenceCursorFlowNode[]>(() => collaborators.flatMap((member) => member.cursor === undefined ? [] : [{
+    id: `presence:${member.actorId}`,
+    type: "presence" as const,
+    position: { x: member.cursor.x, y: member.cursor.y },
+    draggable: false,
+    selectable: false,
+    focusable: false,
+    zIndex: 20,
+    data: { actorId: member.actorId, displayName: member.displayName, role: member.role, color: presenceColor(member.actorId) },
+  }]), [collaborators]);
+  const mappedNodes = useMemo<CanvasFlowNode[]>(() => [...baseNodes, ...commentNodes, ...presenceNodes], [baseNodes, commentNodes, presenceNodes]);
   const [nodes, setNodes] = useNodesState<CanvasFlowNode>(mappedNodes);
   const onNodesChange = useCallback((changes: NodeChange<CanvasFlowNode>[]) => {
     setNodes((current) => applyNodeChanges(canonicalNodeChanges(changes), current));
@@ -407,7 +463,13 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     if (target !== undefined) void flow.current.fitView({ nodes: [target], padding: target.type === "frame" ? 0.12 : 0.2, maxZoom: target.type === "frame" ? 0.85 : 1 });
   }, [mappedNodes, navigationTarget]);
 
-  return <section className={`infinite-canvas${commentPlacementActive ? " placing-comment" : ""}`} aria-label="Infinite prototype canvas"><ReactFlow<CanvasFlowNode>
+  return <section className={`infinite-canvas${commentPlacementActive ? " placing-comment" : ""}`} aria-label="Infinite prototype canvas" onPointerMove={(event) => {
+    if (onPresenceCursor === undefined || flow.current === undefined) return;
+    const current = performance.now();
+    if (current - lastPresenceCursorAt.current < 80) return;
+    lastPresenceCursorAt.current = current;
+    onPresenceCursor(flow.current.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+  }} onPointerLeave={() => onPresenceCursor?.(undefined)}><ReactFlow<CanvasFlowNode>
     nodes={nodes} nodeTypes={nodeTypes} onNodesChange={onNodesChange} minZoom={0.1} maxZoom={2.4} defaultViewport={state.viewport as FlowViewport}
     nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} elevateNodesOnSelect selectionOnDrag={false}
     onPaneClick={(event) => {
@@ -450,14 +512,20 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
         dispatch({ type: "movePrototype", prototypeId: node.id, x: node.position.x, y: node.position.y });
       }
     }}
-    onMove={(_, viewport) => { zoom.current = viewport.zoom; }} onMoveEnd={(_, viewport) => dispatch({ type: "setViewport", viewport })}
+    onMove={(_, viewport) => {
+      zoom.current = viewport.zoom;
+      const current = performance.now();
+      if (current - lastPresenceViewportAt.current >= 120) {
+        lastPresenceViewportAt.current = current;
+        onPresenceViewport?.(viewport);
+      }
+    }} onMoveEnd={(_, viewport) => { onPresenceViewport?.(viewport); dispatch({ type: "setViewport", viewport }); }}
   ><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
-    <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={(node) => {
-      if (node.type === "frame") return "#dbeafe";
-      if (node.type === "comment") return (node as CommentFlowNode).data.thread.status === "open" ? "#4f46e5" : "#94a3b8";
-      const prototype = (node as PrototypeFlowNode).data.prototype;
-      return prototype.kind === "diagram" ? "#93c5fd" : prototype.kind === "mobile" ? "#c4b5fd" : "#86efac";
-    }} maskColor="rgb(241 245 249 / 72%)" />
+    <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(241 245 249 / 72%)" />
     <Controls showInteractive={false} position="bottom-right" />
-  </ReactFlow></section>;
+  </ReactFlow><aside className="canvas-presence-tray" aria-label="Live collaboration">
+    <div className={`presence-connection ${presenceStatus}`}><i /><span>{presenceStatus === "live" ? `${presence.length} online` : presenceStatus === "retrying" ? "Reconnecting" : "Connecting"}</span></div>
+    {collaborators.length === 0 ? null : <div className="presence-members">{collaborators.slice(0, 5).map((member) => <button key={member.actorId} type="button" style={{ "--presence-color": presenceColor(member.actorId) } as CSSProperties} title={`Follow ${member.displayName}'s viewport`} onClick={() => void flow.current?.setViewport(member.viewport, { duration: 400 })}><span>{member.displayName.slice(0, 1).toUpperCase()}</span><small>{member.displayName}</small></button>)}</div>}
+    {agentJobs.length === 0 ? null : <div className="presence-agent-jobs">{agentJobs.slice(0, 3).map((job) => <span key={job.jobId} title={`${job.type} · ${job.status}`}><Bot size={13} /><strong>{job.type}</strong><small>{job.status}</small></span>)}</div>}
+  </aside></section>;
 }

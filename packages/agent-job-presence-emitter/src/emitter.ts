@@ -1,8 +1,6 @@
-// This package is intentionally only an event-construction + append boundary.
-// The repository does not yet have an Agent lifecycle unit of work that atomically
-// commits a task/attempt transition with its outbox event. A future lifecycle
-// vertical must own that atomic boundary and call this emitter with server-issued
-// globally unique outbox metadata after validating the lifecycle snapshot.
+// This package owns the closed coarse-presence event shape. Lifecycle persistence
+// uses the pure builder inside its transaction; append-only callers may use the
+// convenience emitter when they already own an equivalent atomic boundary.
 
 import {
   validateAgentAttempt,
@@ -195,10 +193,14 @@ function eventFor(input: EmitJobPresenceEventInput): OutboxEventDraft {
   };
 }
 
+export function buildJobPresenceEvent(input: unknown): OutboxEventDraft {
+  return clone(eventFor(inputAt(input)));
+}
+
 export async function emitJobPresenceEvent(
   input: unknown,
   port: JobPresenceOutboxPort,
 ): Promise<OutboxEvent> {
-  const event = eventFor(inputAt(input));
+  const event = buildJobPresenceEvent(input);
   return clone(await port.appendOutboxEvent(clone(event)));
 }

@@ -111,6 +111,7 @@ function createComposition(input?: {
         workflowRunHandler: async () => ({ statusCode: 200, body: {} }),
         handler: async () => ({ statusCode: 200, body: {} }),
         candidateHandler: async () => ({ statusCode: 200, body: {} }),
+        presenceHandler: async () => ({ statusCode: 200, body: {} }),
         authStore,
         worker,
         relay,

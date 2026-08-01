@@ -22,6 +22,7 @@ import type {
   RetryInput,
 } from "@societas/agent-lifecycle";
 import type { AgentAttempt } from "@societas/agent-contracts";
+import { buildJobPresenceEvent } from "@societas/agent-job-presence-emitter";
 import type { IdempotencyRecord, IdempotencyScope, OutboxEventDraft } from "@societas/persistence-ports";
 import type { CandidateRevisionDraft } from "@societas/candidate-store";
 
@@ -261,6 +262,7 @@ export async function createQueuedTask(
     });
   }
   await appendOutboxEvent(tx, input.outboxEvent);
+  await appendOutboxEvent(tx, jobPresenceEvent(input.tenantId, input.taskAttempt));
   return structuredClone(input.taskAttempt);
 }
 
@@ -353,6 +355,7 @@ export async function claimOrReclaim(
     tx,
     lifecycleEvent(taskRecord.tenantId, claimed, "agent.attempt.running.v1"),
   );
+  await appendOutboxEvent(tx, jobPresenceEvent(taskRecord.tenantId, claimed));
   return { claimed: true, taskAttempt: structuredClone(claimed) };
 }
 
@@ -436,6 +439,20 @@ function lifecycleEvent(
   };
 }
 
+function jobPresenceEvent(tenantId: string, taskAttempt: DurableTaskAttempt): OutboxEventDraft {
+  const { task, attempt } = taskAttempt;
+  return buildJobPresenceEvent({
+    source: { kind: "attempt", task: task.task, attempt: attempt.attempt },
+    context: {
+      tenantId,
+      eventId: `agent.job.presence.changed:${task.task.id}:${task.version}`,
+      correlationId: task.task.id,
+      causationId: attempt.attempt.id,
+      createdAt: task.updatedAt,
+    },
+  });
+}
+
 function requireLifecycleEvent(
   provided: OutboxEventDraft,
   expected: OutboxEventDraft,
@@ -476,6 +493,7 @@ export async function retryTask(
   await insertAgentAttempt(tx, retried.attempt);
   await updateAgentTask(tx, locked.tenantId, retried.task);
   await appendOutboxEvent(tx, input.outboxEvent);
+  await appendOutboxEvent(tx, jobPresenceEvent(locked.tenantId, retried));
   return structuredClone(retried);
 }
 
@@ -497,6 +515,7 @@ export async function cancelTask(
   await updateAgentTask(tx, locked.tenantId, cancelled.task);
   await updateAgentAttempt(tx, cancelled.attempt);
   await appendOutboxEvent(tx, input.outboxEvent);
+  await appendOutboxEvent(tx, jobPresenceEvent(locked.tenantId, cancelled));
   return structuredClone(cancelled);
 }
 
@@ -643,6 +662,7 @@ export async function completeAttempt(
     reject("corrupt_record", "completion idempotency row appeared after lifecycle lock");
   }
   await appendOutboxEvent(tx, lifecycleEvent(locked.tenantId, completed, "agent.attempt.completed.v1"));
+  await appendOutboxEvent(tx, jobPresenceEvent(locked.tenantId, completed));
   return structuredClone(completed);
 }
 
@@ -666,5 +686,6 @@ export async function failAttempt(
   await updateAgentTask(tx, locked.tenantId, failed.task);
   await updateAgentAttempt(tx, failed.attempt);
   await appendOutboxEvent(tx, lifecycleEvent(locked.tenantId, failed, "agent.attempt.terminal.v1"));
+  await appendOutboxEvent(tx, jobPresenceEvent(locked.tenantId, failed));
   return structuredClone(failed);
 }

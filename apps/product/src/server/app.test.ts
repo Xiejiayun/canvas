@@ -138,6 +138,26 @@ const routeCases = [
     url: "/api/share-links/link-1",
   },
   {
+    name: "Project member presence",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/presence?boardId=board-1&after=3&waitMs=0",
+  },
+  {
+    name: "update Project member presence",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/presence/sessions",
+    body: { boardId: "board-1", sessionId: "presence-1", sequence: 1, activity: "active", cursor: null, selection: { nodeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } },
+  },
+  {
+    name: "leave Project member presence",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/presence/sessions/presence-1/leave",
+    body: { sequence: 2 },
+  },
+  {
     name: "workflow list",
     handler: "workflowGraph",
     method: "GET",

@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@societas/agent-contracts": "workspace:*",
+    "@societas/agent-job-presence-emitter": "workspace:*",
     "@societas/agent-lifecycle": "workspace:*",
     "@societas/agent-lifecycle-contracts": "workspace:*",
     "@societas/artifacts": "workspace:*",

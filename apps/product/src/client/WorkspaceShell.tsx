@@ -31,6 +31,7 @@ import type { OperatorState } from "./operator-state";
 import { prototypePreviewHtml } from "./preview-html";
 import { prototypeDocumentForContext, type ArtifactHistory, type ArtifactHistoryRevision, type ArtifactRestoreResult } from "./product-adapter";
 import { ShareLinksDrawer } from "./share-links";
+import { useProjectPresence } from "./use-project-presence";
 import { WorkflowStudio } from "./WorkflowStudio";
 import type { WorkflowApi } from "./workflow-api";
 import { currentPrototype, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
@@ -744,6 +745,16 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
   const [navigationTarget, setNavigationTarget] = useState<{ nodeId: string; requestId: number }>();
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
+  const presenceSelection = useMemo(() => ({
+    ...(state.selection.prototypeId === undefined ? {} : { prototypeId: state.selection.prototypeId }),
+    nodeIds: state.selection.nodeIds,
+  }), [state.selection.nodeIds, state.selection.prototypeId]);
+  const livePresence = useProjectPresence({
+    projectId: view === "canvas" ? state.projectId : undefined,
+    boardId: view === "canvas" ? state.boardId : undefined,
+    selection: presenceSelection,
+    viewport: state.viewport,
+  });
   const historyArtifactId = selected?.artifactRevisionId === undefined ? undefined : selected.id;
   const visibleHistoryResult = historyResult?.artifactId === historyArtifactId ? historyResult : undefined;
   const draftActionPending = state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0;
@@ -893,9 +904,9 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       {view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} /> : <><section className="canvas-workspace">
         <header className="workspace-topbar">
           <div className="session-meta"><span className="workspace-symbol"><Command size={15} /></span><div><small>Canvas / editable workspace</small><strong>{state.projectName}</strong></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
-          <div className="workspace-telemetry"><span><Cpu size={13} />Canvas runtime</span><span><Layers3 size={13} />{state.prototypes.length} surfaces</span>{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <span title={authUser.email}>{authUser.displayName}</span>}<button type="button" disabled={readOnly} onClick={focusPrompt}><Sparkles size={14} />Ask Canvas<kbd>{modifierLabel} K</kbd></button></div>
+          <div className="workspace-telemetry"><span><Cpu size={13} />Canvas runtime</span><span><Layers3 size={13} />{state.prototypes.length} surfaces</span><span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <span title={authUser.email}>{authUser.displayName}</span>}<button type="button" disabled={readOnly} onClick={focusPrompt}><Sparkles size={14} />Ask Canvas<kbd>{modifierLabel} K</kbd></button></div>
         </header>
-        <InfiniteCanvas state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? []} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} onPlaceComment={(anchor) => { setPendingCommentAnchor(anchor); setCommentPlacementActive(false); setCommentsOpen(true); setShareLinksOpen(false); setCommentMessage(undefined); }} onSelectComment={(threadId) => { setActiveCommentId(threadId); setCommentsOpen(true); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
+        <InfiniteCanvas state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? []} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={(anchor) => { setPendingCommentAnchor(anchor); setCommentPlacementActive(false); setCommentsOpen(true); setShareLinksOpen(false); setCommentMessage(undefined); }} onSelectComment={(threadId) => { setActiveCommentId(threadId); setCommentsOpen(true); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
           const base = organizationBase("move-frame");
           if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "move_frame", frameId: frame.id, x, y });
         }} />

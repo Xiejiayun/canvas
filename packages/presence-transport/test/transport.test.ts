@@ -8,6 +8,7 @@ import {
 import type { JobPresenceStatus } from "@societas/presence-projection";
 
 import {
+  createPresenceRequestHandler,
   handlePresenceRequest,
   type PresenceTransportResponse,
 } from "../src/index.js";
@@ -367,4 +368,30 @@ test("unknown source failures are rethrown", async () => {
     }),
     (error: unknown) => error === sentinel,
   );
+});
+
+test("shared handler incrementally projects outbox history and coalesces concurrent refreshes", async () => {
+  const adapter = new InMemoryPersistenceAdapter();
+  await append(adapter, presenceEvent(1, "job-1", "member-1", "queued"));
+  const cursors: Array<number | undefined> = [];
+  const handler = createPresenceRequestHandler({
+    port: {
+      async listOutboxEventsAfter(afterSequence?: number) {
+        cursors.push(afterSequence);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return adapter.listOutboxEventsAfter(afterSequence);
+      },
+    },
+  });
+  const [first, concurrent] = await Promise.all([
+    handler(get(`${BOARD_PATH}/jobs/job-1`)),
+    handler(get(`${BOARD_PATH}/jobs/job-1`)),
+  ]);
+  assert.deepEqual(concurrent, first);
+  assert.deepEqual(cursors, [-1]);
+
+  await append(adapter, presenceEvent(2, "job-1", "member-1", "running"));
+  const advanced = await handler(get(`${BOARD_PATH}/jobs/job-1`));
+  assert.equal("job" in advanced.body ? advanced.body.job.status : undefined, "running");
+  assert.deepEqual(cursors, [-1, 1]);
 });

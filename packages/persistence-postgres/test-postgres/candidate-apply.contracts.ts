@@ -436,7 +436,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
       const counts = await boardCounts(pool);
       assert.equal(counts.transactions, 1);
       assert.equal(counts.snapshots, 2);
-      assert.equal(counts.outbox, 2);
+      assert.equal(counts.outbox, 3);
       assert.equal(counts.applyIdem, 1);
       assert.equal(counts.head, 1);
       assert.equal(counts.setState, "applied");
@@ -782,7 +782,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
       assert.equal(counts.transactions, 0);
       assert.equal(counts.snapshots, 1);
       assert.equal(counts.idempotency, 1);
-      assert.equal(counts.outbox, 1);
+      assert.equal(counts.outbox, 2);
       assert.equal(counts.applyIdem, 1);
       assert.equal(counts.head, 0);
       assert.equal(counts.setState, "ready");
@@ -924,7 +924,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
         snapshots: 1,
         transactions: 0,
         idempotency: 1,
-        outbox: 1,
+        outbox: 2,
         applyIdem: 1,
         head: 0,
         setState: "ready",
@@ -990,7 +990,7 @@ export function registerCandidateApplyContracts(harness: PostgresContractHarness
         snapshots: 1,
         transactions: 0,
         idempotency: 1,
-        outbox: 1,
+        outbox: 2,
         applyIdem: 1,
         head: 0,
         setState: "ready",

@@ -34,6 +34,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
     workflowRunHandler: RuntimeApiHandler;
     handler: RuntimeApiHandler;
     candidateHandler: RuntimeApiHandler;
+    presenceHandler: RuntimeApiHandler;
     authStore: GoogleAuthStore;
     worker: RuntimeWorker;
     relay: RuntimeRelay;
@@ -44,6 +45,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
     workflowRunHandler: RuntimeApiHandler;
     handler: RuntimeApiHandler;
     candidateHandler: RuntimeApiHandler;
+    presenceHandler: RuntimeApiHandler;
     authStore: GoogleAuthStore;
     isReady(): boolean;
   }): Promise<RuntimeHttpServer>;
@@ -89,6 +91,7 @@ export class ProductRuntime<TPool extends RuntimePool> {
         workflowRunHandler: lifecycle.workflowRunHandler,
         handler: lifecycle.handler,
         candidateHandler: lifecycle.candidateHandler,
+        presenceHandler: lifecycle.presenceHandler,
         authStore: lifecycle.authStore,
         isReady: () => this.isReady(),
       });

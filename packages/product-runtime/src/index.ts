@@ -13,6 +13,7 @@ export * from "./ui-workbook.js";
 export * from "./postgres-runtime.js";
 export * from "./project-access.js";
 export * from "./project-membership-handler.js";
+export * from "./project-presence-handler.js";
 export * from "./project-share-link-handler.js";
 export * from "./project-context-handler.js";
 export * from "./research-source-handler.js";

@@ -23,6 +23,7 @@ import { handleCandidateApplyRequest } from "@societas/candidate-apply-transport
 import { handleCandidatePreviewRequest } from "@societas/candidate-preview-transport";
 import { OutboxRelayProjectionPump } from "@societas/outbox-relay-pump";
 import type { OutboxEventDraft } from "@societas/persistence-ports";
+import { createPresenceRequestHandler } from "@societas/presence-transport";
 import {
   createPgSqlClient,
   listOutboxEventsAfter,
@@ -142,6 +143,11 @@ import {
   createCanvasCommentHandler,
   isCanvasCommentRequest,
 } from "./canvas-comment-handler.js";
+import {
+  createProjectPresenceHandler,
+  isProjectPresenceRequest,
+  ProjectPresenceCoordinator,
+} from "./project-presence-handler.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -160,6 +166,7 @@ export interface PostgresRuntimeHttpFactory {
     workflowRunHandler: ProductRuntimeApiHandler;
     handler: ProductRuntimeApiHandler;
     candidateHandler: ProductRuntimeApiHandler;
+    presenceHandler: ProductRuntimeApiHandler;
     authStore: GoogleAuthStore;
     isReady(): boolean;
   }): Promise<RuntimeHttpServer>;
@@ -1138,6 +1145,11 @@ export function createPostgresRuntimeComposition(
         },
         { now, newId: randomUUID },
       );
+      const projectPresenceHandler = createProjectPresenceHandler(
+        new ProjectPresenceCoordinator(),
+        { projectId: config.projectId, boardId: config.boardId },
+      );
+      const agentPresenceHandler = createPresenceRequestHandler({ port: adapter });
       const authorizeRequest = async (
         raw: unknown,
         suppliedIdentity: ProductRequestIdentity | undefined,
@@ -1246,6 +1258,14 @@ export function createPostgresRuntimeComposition(
           return access === undefined
             ? projectAccessDeniedResponse({ status: "not_found" })
             : canvasCommentHandler(raw, identity, access);
+        }
+        if (isProjectPresenceRequest(raw)) {
+          const identity = requestIdentity(config, suppliedIdentity);
+          if (identity === undefined) return unauthenticatedRuntimeResponse();
+          const access = await projectAccess.resolve(identity);
+          return access === undefined
+            ? projectAccessDeniedResponse({ status: "not_found" })
+            : projectPresenceHandler(raw, identity, access);
         }
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
@@ -1391,12 +1411,27 @@ export function createPostgresRuntimeComposition(
           ? authorized.response
           : requiredRuntimeResponse(await candidate(raw));
       };
+      const presenceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        const authorized = await authorizeRequest(raw, suppliedIdentity);
+        if (authorized.status === "denied") return authorized.response;
+        const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
+          ? (raw as Record<string, unknown>)["path"]
+          : undefined;
+        const boardId = typeof path === "string"
+          ? /^\/api\/boards\/([^/]+)\/presence\//u.exec(path)?.[1]
+          : undefined;
+        if (boardId !== config.boardId) {
+          return { statusCode: 404, body: { rejection: { code: "resource_not_found", message: "Resource not found." } } };
+        }
+        return agentPresenceHandler(raw);
+      };
       return {
         workspaceHandler,
         workflowGraphHandler,
         workflowRunHandler,
         handler: lifecycleApiHandler,
         candidateHandler,
+        presenceHandler,
         authStore: new PostgresGoogleAuthStore(resource.sql, config.tenantId),
         worker: new CompositeRuntimeWorker([agentWorker, workflowWorker]),
         relay: new RelayLoop(pump, config.relayPollMs),

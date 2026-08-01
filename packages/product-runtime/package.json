@@ -30,6 +30,7 @@
     "@societas/outbox-relay-pump": "workspace:*",
     "@societas/persistence-ports": "workspace:*",
     "@societas/persistence-postgres": "workspace:*",
+    "@societas/presence-transport": "workspace:*",
     "@societas/project-context": "workspace:*",
     "@societas/prototype-artifacts": "workspace:*",
     "@societas/research-sources": "workspace:*",

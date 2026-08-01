@@ -513,6 +513,9 @@ importers:
       '@societas/agent-contracts':
         specifier: workspace:*
         version: link:../agent-contracts
+      '@societas/agent-job-presence-emitter':
+        specifier: workspace:*
+        version: link:../agent-job-presence-emitter
       '@societas/agent-lifecycle':
         specifier: workspace:*
         version: link:../agent-lifecycle
@@ -652,6 +655,9 @@ importers:
       '@societas/persistence-postgres':
         specifier: workspace:*
         version: link:../persistence-postgres
+      '@societas/presence-transport':
+        specifier: workspace:*
+        version: link:../presence-transport
       '@societas/project-context':
         specifier: workspace:*
         version: link:../project-context

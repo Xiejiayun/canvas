@@ -54,7 +54,7 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
           boardCommand: unavailableHandler,
           candidateApply: input.candidateHandler,
           undoRedo: unavailableHandler,
-          presence: unavailableHandler,
+          presence: input.presenceHandler,
           agentLifecycle: input.handler,
         },
       });

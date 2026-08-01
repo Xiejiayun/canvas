@@ -197,6 +197,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     let workspaceHandler: LifecycleHandler | undefined;
     let workflowGraphHandler: LifecycleHandler | undefined;
     let workflowRunHandler: LifecycleHandler | undefined;
+    let presenceHandler: LifecycleHandler | undefined;
     let authStore: GoogleAuthStore | undefined;
     let readiness: (() => boolean) | undefined;
     let listening = false;
@@ -208,6 +209,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         authStore = input.authStore;
         handler = input.handler;
         candidateHandler = input.candidateHandler;
+        presenceHandler = input.presenceHandler;
         readiness = input.isReady;
         return {
           async listen() {
@@ -248,6 +250,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(readiness?.(), true);
     assert.ok(handler);
     assert.ok(candidateHandler);
+    assert.ok(presenceHandler);
     assert.ok(workspaceHandler);
     assert.ok(workflowGraphHandler);
     assert.ok(workflowRunHandler);
@@ -404,6 +407,31 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         body: { anchor: { kind: "coordinate", x: 240, y: 180 }, body: "Viewer cannot post", idempotencyKey: "runtime-viewer-comment" },
       }, viewer);
       assert.equal(viewerCommentDenied.statusCode, 403);
+
+      const ownerPresence = await workspaceHandler({
+        method: "POST",
+        path: "/api/projects/project-demo/presence/sessions",
+        body: { boardId: "board-demo", sessionId: "presence-owner", sequence: 1, activity: "active", cursor: { x: 120, y: 180 }, selection: { prototypeId: "prototype-1", nodeIds: [] }, viewport: { x: 10, y: 20, zoom: 0.8 } },
+      }, googlePrincipal);
+      assert.equal(ownerPresence.statusCode, 200);
+      const viewerPresence = await workspaceHandler({
+        method: "POST",
+        path: "/api/projects/project-demo/presence/sessions",
+        body: { boardId: "board-demo", sessionId: "presence-viewer", sequence: 1, activity: "idle", cursor: null, selection: { nodeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } },
+      }, viewer);
+      assert.equal(viewerPresence.statusCode, 200);
+      const livePresence = await workspaceHandler({
+        method: "GET",
+        path: "/api/projects/project-demo/presence?boardId=board-demo&after=0&waitMs=0",
+      }, viewer);
+      assert.equal(livePresence.statusCode, 200);
+      const livePresenceBody = objectBody(livePresence)["presence"] as { selfActorId: string; members: Array<{ actorId: string; role: string; cursor?: unknown }> };
+      assert.equal(livePresenceBody.selfActorId, viewer.actorId);
+      assert.deepEqual(livePresenceBody.members.map(({ actorId, role }) => ({ actorId, role })), [
+        { actorId: googlePrincipal.actorId, role: "owner" },
+        { actorId: viewer.actorId, role: "viewer" },
+      ]);
+      assert.equal(JSON.stringify(livePresenceBody).includes("@example.com"), false);
 
       const commentRequest = {
         method: "POST",
@@ -1082,16 +1110,32 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(events.statusCode, 200);
     const eventsBody = objectBody(events);
     assert.ok(Array.isArray(eventsBody["events"]));
-    const eventRecords = eventsBody["events"] as Array<{ eventType: string; sequence: number }>;
+    const eventRecords = eventsBody["events"] as Array<{ eventType: string; sequence: number; payload: Record<string, unknown>; createdAt: string }>;
     assert.deepEqual(eventRecords.map((event) => event.eventType), [
       "agent.task.queued.v1",
+      "agent.job.presence.changed",
       "agent.attempt.running.v1",
+      "agent.job.presence.changed",
       "agent.attempt.completed.v1",
+      "agent.job.presence.changed",
     ]);
     assert.deepEqual(
       eventRecords.map((event) => event.sequence),
       [...eventRecords].map((event) => event.sequence).sort((left, right) => left - right),
     );
+    const donePresence = eventRecords.filter((event) => event.eventType === "agent.job.presence.changed").at(-1)!;
+    const donePayload = donePresence.payload as { jobId: string; memberId: string; type: string; status: string };
+    const projectedJob = await presenceHandler({
+      method: "GET",
+      path: `/api/boards/board-demo/presence/members/${encodeURIComponent(donePayload.memberId)}`,
+    });
+    assert.equal(projectedJob.statusCode, 200);
+    const projectedJobs = objectBody(projectedJob)["jobs"] as Array<{ jobId: string; memberId: string; type: string; status: string; updatedAt: string }>;
+    assert.deepEqual(projectedJobs.find((job) => job.jobId === created.task.task.id), {
+      ...donePayload,
+      updatedAt: donePresence.createdAt,
+    });
+    assert.ok(projectedJobs.every((job) => Object.keys(job).sort().join(",") === "jobId,memberId,status,type,updatedAt"));
 
     const candidateSets = await handler({
       method: "GET",
@@ -1196,7 +1240,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       tasks: 1,
       attempts: 1,
       candidate_sets: 1,
-      events: 3,
+      events: 6,
       board_zero: 1,
       proposed_operations: 1,
       board_sequence: 1,

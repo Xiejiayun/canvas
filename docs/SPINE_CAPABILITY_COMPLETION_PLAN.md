@@ -913,3 +913,30 @@ depends on durable revision, graph, and Agent truth established earlier.
   requests remain zero. Live presence, the external API/SDK and automation
   surfaces, real Google OAuth-client acceptance, and the final Azure deployment
   audit remain; Phase 6 is not complete.
+- Phase 6 batch 23 is complete: every authenticated Project member, including
+  Viewer, now participates in ephemeral Board-scoped Presence with server-owned
+  display name and role, active/idle state, cursor, selection, viewport, and
+  multi-tab session count. Updates are sequence-fenced, Project and Board
+  isolated, bounded to 100 selected nodes and members, and expire after 30
+  seconds without exposing email, prompt, candidate, model, or cost detail.
+  A 120 ms client batch, eight-second heartbeat, bounded 20-second long poll,
+  immediate revision wake-up, explicit leave, and stable no-change projections
+  keep interaction responsive without turning Agent polling or React renders
+  into Presence writes. The Canvas shows connection state, collaborator avatars,
+  remote cursors and selection badges, click-to-follow viewport, and coarse
+  queued/running Agent work. Agent lifecycle persistence now appends each coarse
+  Presence transition in the same PostgreSQL transaction as queued, running,
+  done, failed, retry, or cancel state; an injected Presence append failure
+  rolls back lifecycle rows, events, and outbox sequence together. Presence
+  Transport incrementally folds only new outbox events and coalesces concurrent
+  refreshes. Product tests pass 291/291, Product Runtime tests 156/156,
+  Presence Transport tests 16/16, Persistence unit tests 104/104, the complete
+  172-case real PostgreSQL suite and Product Runtime PostgreSQL E2E pass, and
+  repository-wide verification succeeds. Production-build dual-account browser
+  acceptance proved two online members, remote cursor and selection rendering,
+  exact viewport follow, one designed heartbeat per stable session over 12
+  seconds, 1034 x 780 without horizontal overflow, and zero console errors,
+  warnings, or failed requests; Agent running state appears and clears on
+  completion. The external API/SDK and automation surfaces, real Google
+  OAuth-client acceptance, and the final Azure deployment audit remain; Phase 6
+  is not complete.

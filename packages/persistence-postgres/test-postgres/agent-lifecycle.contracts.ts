@@ -207,7 +207,7 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
     });
   });
 
-  test("[AL02] concurrent same-key create converges to one task, attempt, event, and sequence", async () => {
+  test("[AL02] concurrent same-key create converges to one task and one atomic lifecycle-plus-presence pair", async () => {
     await harness.withDatabase(async ({ createPool, pool }) => {
       const secondPool = createPool(2);
       try {
@@ -231,7 +231,7 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
           attempts: 1,
           idempotency: 1,
           outbox: 1,
-          sequence: 1,
+          sequence: 2,
         });
       } finally {
         await secondPool.end();
@@ -446,7 +446,7 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
           attempts: 1,
           idempotency: 1,
           outbox: 1,
-          sequence: 1,
+          sequence: 2,
         });
       } finally {
         await secondPool.end();
@@ -1319,10 +1319,21 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
         const events = await restarted.listTaskEventsAfter("task-al21");
         assert.deepEqual(events.map((event) => event.eventType), [
           "agent.task.queued.v1",
+          "agent.job.presence.changed",
           "agent.attempt.running.v1",
+          "agent.job.presence.changed",
           "agent.attempt.completed.v1",
+          "agent.job.presence.changed",
           "agent.test.correlation-owned.v1",
         ]);
+        assert.deepEqual(
+          events.filter((event) => event.eventType === "agent.job.presence.changed").map((event) => event.payload),
+          [
+            { jobId: "task-al21", memberId: "actor-1", type: "generate", status: "queued" },
+            { jobId: "task-al21", memberId: "actor-1", type: "generate", status: "running" },
+            { jobId: "task-al21", memberId: "actor-1", type: "generate", status: "done" },
+          ],
+        );
         assert.equal(events[0]?.publishedAt, "2026-07-16T00:04:00.000Z");
         assert.equal(events[1]?.publishedAt, undefined);
         assert.deepEqual(
@@ -1340,6 +1351,60 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
       } finally {
         await restartPool.end();
       }
+    });
+  });
+
+  test("[AL22] a failed coarse-Presence append rolls back its lifecycle transition and sequence", async () => {
+    await harness.withDatabase(async ({ client, pool }) => {
+      let outboxInserts = 0;
+      const faultClient: SqlClient = {
+        query: client.query.bind(client),
+        transaction: (fn) => client.transaction((tx) => fn({
+          async query(text, params) {
+            const result = await tx.query(text, params);
+            if (/^\s*INSERT INTO outbox_event/u.test(text) && ++outboxInserts === 2) {
+              throw new Error("injected create Presence append failure");
+            }
+            return result;
+          },
+        })),
+      };
+      await assert.rejects(
+        new PostgresAgentLifecycleFacade(faultClient).createQueuedTask(createQueuedTaskInput("task-al22-create")),
+        /injected create Presence append failure/u,
+      );
+      assert.deepEqual(await counts(pool), { tasks: 0, attempts: 0, idempotency: 0, outbox: 0, sequence: 0 });
+    });
+
+    await harness.withDatabase(async ({ client, lifecycleFacade, pool }) => {
+      const taskId = "task-al22-complete";
+      await lifecycleFacade.createQueuedTask(createQueuedTaskInput(taskId));
+      const claimed = await lifecycleFacade.claimOrReclaim(claimInput("al22"));
+      if (!claimed.claimed) throw new Error("expected completion claim");
+      const before = await lifecycleWriteCounts(pool);
+      let outboxInserts = 0;
+      const faultClient: SqlClient = {
+        query: client.query.bind(client),
+        transaction: (fn) => client.transaction((tx) => fn({
+          async query(text, params) {
+            const result = await tx.query(text, params);
+            if (/^\s*INSERT INTO outbox_event/u.test(text) && ++outboxInserts === 2) {
+              throw new Error("injected completion Presence append failure");
+            }
+            return result;
+          },
+        })),
+      };
+      await assert.rejects(
+        new PostgresAgentLifecycleFacade(faultClient).completeAttempt(
+          claimed.taskAttempt.attempt.attempt.id,
+          completeInput("lease-al22", claimed.taskAttempt.attempt.leaseVersion, "al22"),
+          generatedCandidates(taskId, claimed.taskAttempt.attempt.attempt.id, "al22"),
+        ),
+        /injected completion Presence append failure/u,
+      );
+      assert.deepEqual(await lifecycleWriteCounts(pool), before);
+      assert.equal((await lifecycleFacade.getCurrentTaskAttempt(taskId))?.task.task.status, "running");
     });
   });
 }

@@ -1,0 +1,214 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import type { Viewport } from "./model";
+import {
+  parseAgentJobPresence,
+  parseProjectPresenceSnapshot,
+  type AgentJobPresence,
+  type ProjectMemberPresence,
+  type ProjectPresenceActivity,
+  type ProjectPresencePoint,
+  type ProjectPresenceSelection,
+} from "./project-presence";
+
+const UPDATE_DEBOUNCE_MS = 120;
+const HEARTBEAT_MS = 8_000;
+const AGENT_POLL_MS = 3_000;
+const RETRY_MS = 1_500;
+
+function newSessionId(): string {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? `presence-${crypto.randomUUID()}`
+    : `presence-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function json(response: Response): Promise<unknown> {
+  const payload = await response.json() as unknown;
+  if (!response.ok) {
+    const message = typeof payload === "object" && payload !== null
+      ? (payload as { rejection?: { message?: unknown } }).rejection?.message
+      : undefined;
+    throw new Error(typeof message === "string" ? message : `Presence request failed (${response.status}).`);
+  }
+  return payload;
+}
+
+interface LocalPresence {
+  activity: ProjectPresenceActivity;
+  cursor?: ProjectPresencePoint;
+  selection: ProjectPresenceSelection;
+  viewport: Viewport;
+}
+
+function sameAgentJobs(left: AgentJobPresence[], right: AgentJobPresence[]): boolean {
+  return left.length === right.length && left.every((job, index) => {
+    const candidate = right[index];
+    return candidate !== undefined
+      && job.jobId === candidate.jobId
+      && job.memberId === candidate.memberId
+      && job.type === candidate.type
+      && job.status === candidate.status
+      && job.updatedAt === candidate.updatedAt;
+  });
+}
+
+export interface ProjectPresenceState {
+  members: ProjectMemberPresence[];
+  agentJobs: AgentJobPresence[];
+  selfActorId?: string;
+  status: "disabled" | "connecting" | "live" | "retrying";
+  setCursor(point?: ProjectPresencePoint): void;
+  setViewport(viewport: Viewport): void;
+}
+
+export function useProjectPresence(input: {
+  projectId?: string;
+  boardId?: string;
+  selection: ProjectPresenceSelection;
+  viewport: Viewport;
+}): ProjectPresenceState {
+  const enabled = input.projectId !== undefined && input.boardId !== undefined;
+  const sessionId = useRef(newSessionId());
+  const sequence = useRef(0);
+  const revision = useRef(0);
+  const [activity, setActivity] = useState<ProjectPresenceActivity>(typeof document === "undefined" || document.visibilityState === "visible" ? "active" : "idle");
+  const [cursor, setCursorState] = useState<ProjectPresencePoint>();
+  const liveViewport = useRef(input.viewport);
+  const viewportTimer = useRef<number | undefined>(undefined);
+  const [members, setMembers] = useState<ProjectMemberPresence[]>([]);
+  const [agentJobs, setAgentJobs] = useState<AgentJobPresence[]>([]);
+  const [selfActorId, setSelfActorId] = useState<string>();
+  const [status, setStatus] = useState<ProjectPresenceState["status"]>(enabled ? "connecting" : "disabled");
+  const local = useRef<LocalPresence>({ activity, cursor, selection: input.selection, viewport: input.viewport });
+
+  const postUpdate = useCallback(async (signal?: AbortSignal) => {
+    if (input.projectId === undefined || input.boardId === undefined) return;
+    sequence.current += 1;
+    const current = local.current;
+    await json(await fetch(`/api/projects/${encodeURIComponent(input.projectId)}/presence/sessions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        boardId: input.boardId,
+        sessionId: sessionId.current,
+        sequence: sequence.current,
+        activity: current.activity,
+        cursor: current.cursor ?? null,
+        selection: current.selection,
+        viewport: current.viewport,
+      }),
+      signal,
+    }));
+  }, [input.boardId, input.projectId]);
+
+  useEffect(() => {
+    const onVisibility = () => setActivity(document.visibilityState === "visible" ? "active" : "idle");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  useEffect(() => {
+    liveViewport.current = input.viewport;
+    local.current = { ...local.current, viewport: input.viewport };
+  }, [input.viewport]);
+
+  useEffect(() => {
+    local.current = { ...local.current, activity, cursor, selection: input.selection };
+  }, [activity, cursor, input.selection]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setTimeout(() => {
+      void postUpdate().catch((error: unknown) => {
+        if (!(error instanceof DOMException && error.name === "AbortError")) setStatus("retrying");
+      });
+    }, UPDATE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [activity, cursor, enabled, input.selection, postUpdate]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setInterval(() => void postUpdate().catch(() => setStatus("retrying")), HEARTBEAT_MS);
+    return () => window.clearInterval(timer);
+  }, [enabled, postUpdate]);
+
+  useEffect(() => {
+    if (input.projectId === undefined || input.boardId === undefined) return;
+    const activeSessionId = sessionId.current;
+    const controller = new AbortController();
+    let stopped = false;
+    const loop = async () => {
+      while (!stopped) {
+        try {
+          const response = await fetch(`/api/projects/${encodeURIComponent(input.projectId!)}/presence?boardId=${encodeURIComponent(input.boardId!)}&after=${revision.current}&waitMs=20000`, { signal: controller.signal });
+          const snapshot = parseProjectPresenceSnapshot(await json(response));
+          revision.current = snapshot.revision;
+          setMembers(snapshot.members);
+          setSelfActorId(snapshot.selfActorId);
+          setStatus("live");
+        } catch (error: unknown) {
+          if (stopped || (error instanceof DOMException && error.name === "AbortError")) break;
+          setStatus("retrying");
+          await new Promise((resolve) => window.setTimeout(resolve, RETRY_MS));
+        }
+      }
+    };
+    void postUpdate(controller.signal).then(loop, loop);
+    return () => {
+      stopped = true;
+      controller.abort();
+      sequence.current += 1;
+      void fetch(`/api/projects/${encodeURIComponent(input.projectId!)}/presence/sessions/${encodeURIComponent(activeSessionId)}/leave`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sequence: sequence.current }),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+  }, [enabled, input.boardId, input.projectId, postUpdate]);
+
+  useEffect(() => {
+    if (input.boardId === undefined) return;
+    let stopped = false;
+    const refresh = async () => {
+      try {
+        const response = await fetch(`/api/boards/${encodeURIComponent(input.boardId!)}/presence/jobs`);
+        const jobs = parseAgentJobPresence(await json(response));
+        const activeJobs = jobs.filter((job) => job.status === "queued" || job.status === "running");
+        if (!stopped) setAgentJobs((current) => sameAgentJobs(current, activeJobs) ? current : activeJobs);
+      } catch {
+        if (!stopped) setStatus("retrying");
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), AGENT_POLL_MS);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [input.boardId]);
+
+  const setCursor = useCallback((point?: ProjectPresencePoint) => {
+    setCursorState((current) => current?.x === point?.x && current?.y === point?.y ? current : point);
+  }, []);
+
+  const setViewport = useCallback((viewport: Viewport) => {
+    liveViewport.current = viewport;
+    local.current = { ...local.current, viewport };
+    if (viewportTimer.current !== undefined) return;
+    viewportTimer.current = window.setTimeout(() => {
+      viewportTimer.current = undefined;
+      void postUpdate().catch(() => setStatus("retrying"));
+    }, UPDATE_DEBOUNCE_MS);
+  }, [postUpdate]);
+
+  useEffect(() => () => {
+    if (viewportTimer.current !== undefined) window.clearTimeout(viewportTimer.current);
+  }, []);
+
+  return useMemo(() => ({
+    members: enabled ? members : [],
+    agentJobs: enabled ? agentJobs : [],
+    selfActorId: enabled ? selfActorId : undefined,
+    status: enabled ? status : "disabled",
+    setCursor,
+    setViewport,
+  }), [agentJobs, enabled, members, selfActorId, setCursor, setViewport, status]);
+}

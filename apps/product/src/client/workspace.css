@@ -176,6 +176,7 @@
 @keyframes generationScan { 0% { top: 8%; opacity: 0; } 18% { opacity: 1; } 82% { opacity: 1; } 100% { top: 92%; opacity: 0; } }
 @keyframes backdropIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes modalIn { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes workspacePulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 
 @media (max-width: 920px) {
   .workspace-telemetry > span { display: none; }
@@ -776,6 +777,33 @@
 .canvas-organization-error { position: fixed; z-index: 80; right: 18px; bottom: 18px; max-width: 360px; padding: 9px 11px; border: 1px solid #fed7aa; border-radius: 10px; background: #fff7ed; color: #9a3412; box-shadow: 0 12px 30px rgb(15 23 42 / 14%); font-size: 9px; }
 .workspace-access-error { position: fixed; z-index: 80; right: 18px; bottom: 18px; max-width: 360px; padding: 9px 11px; border: 1px solid #fecaca; border-radius: 10px; background: #fef2f2; color: #991b1b; box-shadow: 0 12px 30px rgb(15 23 42 / 14%); font-size: 9px; }
 
+.canvas-skill-shell .workspace-telemetry > .workspace-presence-status { border-color: #bbf7d0; background: #f0fdf4; color: #15803d; }
+.canvas-skill-shell .workspace-telemetry > .workspace-presence-status svg { color: #16a34a; }
+.canvas-skill-shell .workspace-telemetry > .workspace-presence-status.connecting,
+.canvas-skill-shell .workspace-telemetry > .workspace-presence-status.retrying { border-color: #fde68a; background: #fffbeb; color: #a16207; }
+.prototype-frame { position: relative; }
+.remote-selection-stack { position: absolute; z-index: 32; top: 7px; left: 9px; display: flex; padding-left: 3px; pointer-events: none; }
+.remote-selection-stack span { display: grid; width: 24px; height: 24px; place-items: center; margin-left: -3px; border: 2px solid #fff; border-radius: 50%; background: var(--presence-color); color: #fff; box-shadow: 0 4px 10px rgb(15 23 42 / 18%); font-size: 8px; font-weight: 800; }
+.react-flow__node-presence { width: auto !important; pointer-events: none !important; }
+.remote-cursor { display: flex; align-items: flex-start; color: var(--presence-color); filter: drop-shadow(0 3px 5px rgb(15 23 42 / 20%)); transform: translate(-3px, -3px); }
+.remote-cursor > svg { flex: none; stroke: #fff; stroke-width: 1.5; }
+.remote-cursor > span { display: grid; min-width: 72px; gap: 1px; margin: 15px 0 0 -3px; padding: 4px 7px; border: 1px solid color-mix(in srgb, var(--presence-color) 45%, white); border-radius: 0 7px 7px; background: color-mix(in srgb, var(--presence-color) 88%, white); color: #fff; font-size: 8px; font-weight: 760; line-height: 1.15; }
+.remote-cursor small { color: rgb(255 255 255 / 76%); font-size: 6.5px; font-weight: 650; text-transform: uppercase; }
+.canvas-presence-tray { position: absolute; z-index: 12; top: 74px; right: 14px; display: grid; justify-items: end; gap: 7px; max-width: 300px; pointer-events: none; }
+.presence-connection { display: inline-flex; min-height: 26px; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid #dbe3ef; border-radius: 999px; background: rgb(255 255 255 / 92%); color: #64748b; box-shadow: 0 8px 22px rgb(15 23 42 / 9%); font-size: 7.5px; font-weight: 730; backdrop-filter: blur(12px); }
+.presence-connection i { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; }
+.presence-connection.live i { background: #22c55e; box-shadow: 0 0 0 3px rgb(34 197 94 / 12%); }
+.presence-connection.retrying i { background: #f59e0b; animation: workspacePulse 1.2s ease-in-out infinite; }
+.presence-members { display: flex; align-items: center; padding: 4px; border: 1px solid #dbe3ef; border-radius: 12px; background: rgb(255 255 255 / 92%); box-shadow: 0 9px 25px rgb(15 23 42 / 10%); pointer-events: auto; backdrop-filter: blur(12px); }
+.presence-members button { display: flex; align-items: center; gap: 6px; min-width: 30px; min-height: 30px; padding: 2px 6px 2px 2px; border: 0; border-radius: 8px; background: transparent; color: #475569; cursor: pointer; }
+.presence-members button:hover { background: #f1f5f9; }
+.presence-members button > span { display: grid; width: 25px; height: 25px; flex: none; place-items: center; border: 2px solid #fff; border-radius: 50%; background: var(--presence-color); color: #fff; box-shadow: 0 2px 7px rgb(15 23 42 / 14%); font-size: 8px; font-weight: 800; }
+.presence-members button small { max-width: 88px; overflow: hidden; font-size: 7.5px; font-weight: 680; text-overflow: ellipsis; white-space: nowrap; }
+.presence-agent-jobs { display: grid; gap: 4px; width: min(250px, calc(100vw - 90px)); }
+.presence-agent-jobs > span { display: grid; min-height: 30px; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid #c7d2fe; border-radius: 9px; background: rgb(238 242 255 / 94%); color: #4f46e5; box-shadow: 0 8px 20px rgb(79 70 229 / 8%); }
+.presence-agent-jobs strong { overflow: hidden; font-size: 7.5px; text-overflow: ellipsis; white-space: nowrap; }
+.presence-agent-jobs small { font-size: 6.5px; font-weight: 760; text-transform: uppercase; }
+
 @media (max-width: 1200px) {
   .canvas-skill-shell.comments-open .session-canvas { grid-template-columns: minmax(0, 1fr); }
   .canvas-skill-shell.comments-open .canvas-assistant { display: none; }
@@ -802,4 +830,6 @@
   .shared-preview-meta dl { grid-template-columns: repeat(3, auto); }
   .shared-preview-meta p { display: none; }
   .shared-view-account > span, .shared-view-account > small { display: none; }
+  .canvas-presence-tray { top: 64px; right: 8px; }
+  .presence-members button small, .presence-agent-jobs { display: none; }
 }

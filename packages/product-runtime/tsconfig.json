@@ -15,6 +15,7 @@
     "baseUrl": ".",
     "paths": {
       "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
+      "@societas/agent-job-presence-emitter": ["../agent-job-presence-emitter/src/index.ts"],
       "@societas/agent-lifecycle": ["../agent-lifecycle/src/index.ts"],
       "@societas/agent-lifecycle-contracts": ["../agent-lifecycle-contracts/src/index.ts"],
       "@societas/agent-lifecycle-transport": ["../agent-lifecycle-transport/src/index.ts"],
@@ -27,6 +28,7 @@
       "@societas/outbox-relay-pump": ["../outbox-relay-pump/src/index.ts"],
       "@societas/persistence-ports": ["../persistence-ports/src/index.ts"],
       "@societas/persistence-postgres": ["../persistence-postgres/src/index.ts"],
+      "@societas/presence-transport": ["../presence-transport/src/index.ts"],
       "@societas/project-context": ["../project-context/src/index.ts"],
       "@societas/prototype-artifacts": ["../prototype-artifacts/src/index.ts"]
       ,"@societas/workflow-graph": ["../workflow-graph/src/index.ts"]

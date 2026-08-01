@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { clampZoom, fitViewport } from "./canvas-viewport";
-import { BlankView } from "./InfiniteCanvas";
+import { BlankView, canvasMiniMapNodeColor } from "./InfiniteCanvas";
 import { createBlankPrototype, createPlaceholder, generationProgressForPhase } from "./model";
 import { canonicalNodeChanges, exceedsNodeDragThreshold, shouldFitFocusedPrototype } from "./react-flow-adapter";
 
@@ -57,5 +57,9 @@ describe("infinite canvas viewport", () => {
     expect(markup).toContain("Canvas is working");
     expect(markup).toContain("Validating generated content");
     expect(markup).not.toContain("Overall progress");
+  });
+
+  it("renders Presence cursors in the minimap without treating them as prototypes", () => {
+    expect(canvasMiniMapNodeColor({ type: "presence", data: { color: "#0284c7" } })).toBe("#0284c7");
   });
 });
