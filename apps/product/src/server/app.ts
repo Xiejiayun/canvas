@@ -136,6 +136,14 @@ function registerGetRoute(
 }
 
 function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, auth?: ProductAuthService): void {
+  registerGetRoute(app, "/api/workspace-access", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/access-requests", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/access-requests/me", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/access-requests", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/access-requests/:requestId/resolve", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/members", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/members/:actorId/role", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/members/:actorId/remove", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/workspace", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/membership", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);

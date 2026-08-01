@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
-import { ArtifactHistoryDrawer, CanvasAssistant, WorkspaceRoleBadge } from "./WorkspaceShell";
+import { AccessRequestScreen } from "./WorkspaceAccessGate";
+import { ArtifactHistoryDrawer, CanvasAssistant, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
 import { createWebPrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
@@ -271,6 +272,44 @@ describe("A25 product client", () => {
     }} />);
     expect(markup).toContain("viewer · read only");
     expect(markup).toContain("viewer@example.com · Read only");
+  });
+
+  it("renders a clear pending-access screen without exposing the workspace", () => {
+    const markup = renderToStaticMarkup(<AccessRequestScreen
+      user={{ actorId: "google:actor-1", email: "member@example.com", displayName: "Member", authMethod: "google" }}
+      access={{
+        projectId: "project-1",
+        accessRequests: [{
+          projectId: "project-1",
+          requestId: "request-1",
+          requesterActorId: "google:actor-1",
+          email: "member@example.com",
+          displayName: "Member",
+          requestedRole: "editor",
+          status: "pending",
+          createdAt: NOW,
+        }],
+      }}
+      selectedRole="editor"
+      busy={false}
+      onRoleChange={() => undefined}
+      onRequest={() => undefined}
+      onRefresh={() => undefined}
+      onSignOut={() => undefined}
+    />);
+    expect(markup).toContain("Request access to Canvas");
+    expect(markup).toContain("Waiting for an Owner");
+    expect(markup).toContain("Request pending");
+    expect(markup).toContain("member@example.com");
+    expect(markup).not.toContain("What do you want to make?");
+  });
+
+  it("gives Owners a dedicated members and access-management surface", () => {
+    const markup = renderToStaticMarkup(<ProjectMembersDrawer projectId="project-1" currentActorId="owner-1" onClose={() => undefined} />);
+    expect(markup).toContain("Members &amp; access");
+    expect(markup).toContain("Access requests");
+    expect(markup).toContain("Workspace members");
+    expect(markup).toContain("Every membership change is durable and idempotent.");
   });
 
   it("renders the deterministic renderer workspace from the query switch", () => {

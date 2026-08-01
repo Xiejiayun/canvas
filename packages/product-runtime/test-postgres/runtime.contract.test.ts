@@ -391,6 +391,85 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" }, outsider)).statusCode, 404);
       assert.equal((await handler({ method: "GET", path: "/api/boards/board-demo/agent-tasks/task-1" }, outsider)).statusCode, 404);
 
+      const initialWorkspaceAccess = objectBody(await workspaceHandler({
+        method: "GET",
+        path: "/api/workspace-access",
+      }, outsider));
+      assert.equal(initialWorkspaceAccess["projectId"], config.projectId);
+      assert.equal(initialWorkspaceAccess["membership"], null);
+      assert.deepEqual(initialWorkspaceAccess["accessRequests"], []);
+      assert.equal((await workspaceHandler({
+        method: "GET",
+        path: "/api/projects/project-demo/access-requests",
+      }, outsider)).statusCode, 404);
+      assert.equal((await workspaceHandler({
+        method: "GET",
+        path: "/api/projects/project-demo/access-requests",
+      }, viewer)).statusCode, 403);
+
+      const accessRequestInput = {
+        method: "POST",
+        path: "/api/projects/project-demo/access-requests",
+        body: { requestedRole: "editor", idempotencyKey: "runtime-outsider-access" },
+      };
+      const accessRequested = await workspaceHandler(accessRequestInput, outsider);
+      assert.equal(accessRequested.statusCode, 201);
+      const accessRequest = objectBody(accessRequested)["accessRequest"] as {
+        requestId: string;
+        requesterActorId: string;
+        status: string;
+      };
+      assert.equal(accessRequest.requesterActorId, outsider.actorId);
+      assert.equal(accessRequest.status, "pending");
+      const accessRequestReplay = await workspaceHandler(accessRequestInput, outsider);
+      assert.equal(accessRequestReplay.statusCode, 200);
+      assert.deepEqual(objectBody(accessRequestReplay)["accessRequest"], accessRequest);
+
+      const ownerRequests = objectBody(await workspaceHandler({
+        method: "GET",
+        path: "/api/projects/project-demo/access-requests",
+      }, googlePrincipal))["accessRequests"] as Array<{ requestId: string }>;
+      assert.deepEqual(ownerRequests.map(({ requestId }) => requestId), [accessRequest.requestId]);
+      const approvalRequest = {
+        method: "POST",
+        path: `/api/projects/project-demo/access-requests/${encodeURIComponent(accessRequest.requestId)}/resolve`,
+        body: { decision: "approve", role: "viewer", idempotencyKey: "runtime-outsider-approval" },
+      };
+      const approved = await workspaceHandler(approvalRequest, googlePrincipal);
+      assert.equal(approved.statusCode, 200);
+      assert.equal((objectBody(approved)["accessRequest"] as { status: string }).status, "approved");
+      const approvalReplay = await workspaceHandler(approvalRequest, googlePrincipal);
+      assert.deepEqual(objectBody(approvalReplay)["accessRequest"], objectBody(approved)["accessRequest"]);
+      assert.equal(objectBody(approvalReplay)["replayed"], true);
+      assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" }, outsider)).statusCode, 200);
+
+      const roleChanged = await workspaceHandler({
+        method: "POST",
+        path: `/api/projects/project-demo/members/${encodeURIComponent(outsider.actorId)}/role`,
+        body: { expectedRole: "viewer", role: "editor", idempotencyKey: "runtime-outsider-editor" },
+      }, googlePrincipal);
+      assert.equal((objectBody(roleChanged)["change"] as { membership: { role: string } }).membership.role, "editor");
+      const ownerMembers = objectBody(await workspaceHandler({
+        method: "GET",
+        path: "/api/projects/project-demo/members",
+      }, googlePrincipal))["members"] as Array<{ actorId: string; role: string }>;
+      assert.equal(ownerMembers.find(({ actorId }) => actorId === outsider.actorId)?.role, "editor");
+
+      const removalRequest = {
+        method: "POST",
+        path: `/api/projects/project-demo/members/${encodeURIComponent(outsider.actorId)}/remove`,
+        body: { expectedRole: "editor", idempotencyKey: "runtime-outsider-remove" },
+      };
+      const removed = await workspaceHandler(removalRequest, googlePrincipal);
+      assert.equal(removed.statusCode, 200);
+      const removalReplay = await workspaceHandler(removalRequest, googlePrincipal);
+      assert.deepEqual(objectBody(removalReplay)["change"], objectBody(removed)["change"]);
+      assert.equal(objectBody(removalReplay)["replayed"], true);
+      assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" }, outsider)).statusCode, 404);
+      const removedWorkspaceAccess = objectBody(await workspaceHandler({ method: "GET", path: "/api/workspace-access" }, outsider));
+      assert.equal(removedWorkspaceAccess["membership"], null);
+      assert.equal((removedWorkspaceAccess["accessRequests"] as Array<{ status: string }>)[0]?.status, "approved");
+
       const editorMutation = await workspaceHandler({
         method: "POST",
         path: "/api/projects/project-demo/research-sources",

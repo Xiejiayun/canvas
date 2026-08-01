@@ -50,6 +50,56 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 .auth-loading { display: grid; min-height: 180px; place-items: center; gap: 10px; color: #5d6d83; }
 .auth-loading svg { animation: authSpin 1s linear infinite; }
 
+.access-shell { display: grid; width: 100%; min-height: 100%; place-items: center; overflow-y: auto; padding: 92px 28px 42px; background-color: #f6f8fb; background-image: radial-gradient(circle at 50% -10%, rgb(219 234 254 / 92%), transparent 38%), linear-gradient(rgb(37 99 235 / 3.5%) 1px, transparent 1px), linear-gradient(90deg, rgb(37 99 235 / 3.5%) 1px, transparent 1px); background-size: auto, 40px 40px, 40px 40px; }
+.access-header { position: fixed; z-index: 4; top: 0; right: 0; left: 0; display: flex; min-height: 66px; align-items: center; justify-content: space-between; gap: 20px; padding: 10px clamp(18px, 4vw, 48px); border-bottom: 1px solid rgb(203 213 225 / 76%); background: rgb(255 255 255 / 88%); box-shadow: 0 8px 28px rgb(15 23 42 / 4%); backdrop-filter: blur(16px); }
+.access-header > div:first-child { display: flex; align-items: center; gap: 9px; color: #172033; }
+.access-header > div:first-child > span { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #bfdbfe; border-radius: 10px; background: #eff6ff; color: #2563eb; }
+.access-header > div:first-child strong { font-size: 13px; letter-spacing: -.02em; }
+.access-account { display: grid; grid-template-columns: 32px minmax(0, 1fr) 30px; align-items: center; gap: 8px; }
+.access-account > span { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 9px; background: #e8eef9; color: #315f9a; font-size: 11px; font-weight: 800; text-transform: uppercase; }
+.access-account > div { display: grid; min-width: 0; gap: 1px; }
+.access-account strong, .access-account small { max-width: min(240px, 30vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.access-account strong { color: #334155; font-size: 10px; }
+.access-account small { color: #94a3b8; font-size: 8px; }
+.access-account button { display: grid; width: 30px; height: 30px; place-items: center; padding: 0; border: 1px solid #dbe3ef; border-radius: 8px; background: #fff; color: #64748b; cursor: pointer; }
+.access-card { display: grid; width: min(620px, 100%); gap: 20px; padding: clamp(24px, 4vw, 36px); border: 1px solid rgb(198 211 230 / 86%); border-radius: 24px; background: rgb(255 255 255 / 96%); box-shadow: 0 28px 80px rgb(30 51 82 / 14%); animation: homeReveal .38s cubic-bezier(.2, .75, .2, 1) both; }
+.access-intro { display: grid; justify-items: center; gap: 8px; text-align: center; }
+.access-intro > span { display: grid; width: 48px; height: 48px; place-items: center; border: 1px solid #bfdbfe; border-radius: 15px; background: #eff6ff; color: #2563eb; box-shadow: 0 8px 24px rgb(37 99 235 / 10%); }
+.access-intro > small { margin-top: 4px; color: #7c8ba0; font-size: 8.5px; font-weight: 780; letter-spacing: .12em; text-transform: uppercase; }
+.access-intro h1, .access-intro p { margin: 0; }
+.access-intro h1 { color: #172033; font-size: clamp(27px, 4vw, 36px); letter-spacing: -.045em; }
+.access-intro p { max-width: 500px; color: #64748b; font-size: 11px; line-height: 1.7; }
+.access-status { display: grid; min-height: 58px; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 9px; padding: 10px 12px; border: 1px solid #fde68a; border-radius: 12px; background: #fffbeb; color: #b45309; }
+.access-status.approved { border-color: #a7f3d0; background: #ecfdf5; color: #047857; }
+.access-status.denied { border-color: #fecaca; background: #fff5f5; color: #b42318; }
+.access-status > div { display: grid; gap: 2px; }
+.access-status strong { font-size: 10px; }
+.access-status span { color: #7c6a4e; font-size: 8.5px; line-height: 1.4; }
+.access-status.approved span { color: #4c7c6b; }
+.access-status.denied span { color: #916565; }
+.access-role-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0; border: 0; margin: 0; }
+.access-role-picker legend { grid-column: 1 / -1; margin-bottom: 7px; color: #475569; font-size: 9px; font-weight: 780; letter-spacing: .06em; text-transform: uppercase; }
+.access-role-picker > button { position: relative; display: grid; min-height: 112px; align-content: start; justify-items: start; gap: 8px; padding: 12px; border: 1px solid #dbe3ef; border-radius: 13px; background: #fff; color: #475569; cursor: pointer; text-align: left; }
+.access-role-picker > button:hover:not(:disabled) { border-color: #93c5fd; background: #f8fbff; transform: translateY(-1px); }
+.access-role-picker > button.selected { border-color: #60a5fa; background: #eff6ff; box-shadow: 0 0 0 3px rgb(37 99 235 / 8%); }
+.access-role-picker > button > span { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 8px; background: #f1f5f9; color: #475569; font-size: 9px; font-weight: 800; }
+.access-role-picker > button.selected > span { background: #dbeafe; color: #1d4ed8; }
+.access-role-picker > button > div { display: grid; gap: 4px; }
+.access-role-picker strong { color: #27364d; font-size: 10px; }
+.access-role-picker small { color: #8190a3; font-size: 8px; line-height: 1.45; }
+.access-role-picker > button > svg { position: absolute; top: 12px; right: 12px; color: #2563eb; }
+.access-message { padding: 9px 11px; border: 1px solid #fecaca; border-radius: 10px; margin: -4px 0 0; background: #fff5f5; color: #b42318; font-size: 9px; line-height: 1.5; }
+.access-card > footer { display: flex; justify-content: flex-end; gap: 8px; }
+.access-card > footer button { display: inline-flex; min-height: 38px; align-items: center; justify-content: center; gap: 7px; padding: 0 13px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #475569; cursor: pointer; font-size: 9.5px; font-weight: 730; }
+.access-card > footer button svg[data-lucide="loader-circle"], .access-loading svg { animation: authSpin 1s linear infinite; }
+.access-card > footer .access-submit { border-color: #2563eb; background: #2563eb; color: #fff; box-shadow: 0 8px 20px rgb(37 99 235 / 18%); }
+.access-card > footer button:not(:disabled):hover { border-color: #93c5fd; transform: translateY(-1px); }
+.access-card > footer .access-submit:not(:disabled):hover { border-color: #1d4ed8; background: #1d4ed8; }
+.access-project-id { overflow: hidden; color: #94a3b8; font-size: 7.5px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.access-loading { display: grid; justify-items: center; gap: 10px; color: #64748b; }
+.access-loading strong { font-size: 11px; }
+.access-failure { width: min(480px, 100%); }
+
 .brand-symbol { display: grid; width: 38px; height: 38px; flex: none; place-items: center; border: 1px solid #bfdbfe; border-radius: 12px; background: #eff6ff; color: #2563eb; box-shadow: 0 5px 16px rgb(37 99 235 / 8%); }
 
 /* Entry shell */
@@ -118,6 +168,15 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 }
 
 @media (max-width: 680px) {
+  .access-shell { align-items: start; padding: 84px 12px 20px; }
+  .access-header { min-height: 60px; padding-inline: 12px; }
+  .access-account > div { display: none; }
+  .access-account { grid-template-columns: 32px 30px; }
+  .access-card { gap: 16px; padding: 20px 16px; border-radius: 18px; }
+  .access-role-picker { grid-template-columns: 1fr; }
+  .access-role-picker > button { min-height: 78px; grid-template-columns: 28px 1fr; align-items: center; }
+  .access-role-picker > button > div { padding-right: 24px; }
+  .access-card > footer { display: grid; grid-template-columns: 1fr 1fr; }
   .home-shell { grid-template-columns: 1fr; grid-template-rows: 66px 1fr; }
   .session-sidebar { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; padding: 10px 12px; border-right: 0; border-bottom: 1px solid #dbe3ef; }
   .brand-lockup { padding: 0; }

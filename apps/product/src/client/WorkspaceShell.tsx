@@ -25,7 +25,17 @@ import { prototypeDocumentForContext, type ArtifactHistory, type ArtifactHistory
 import { WorkflowStudio } from "./WorkflowStudio";
 import type { WorkflowApi } from "./workflow-api";
 import { currentPrototype, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
-import type { WorkspaceAccess } from "./workspace-access";
+import {
+  changeWorkspaceMemberRole,
+  loadWorkspaceAccessRequests,
+  loadWorkspaceMembers,
+  removeWorkspaceMember,
+  resolveWorkspaceAccessRequest,
+  type WorkspaceAccess,
+  type WorkspaceAccessRequest,
+  type WorkspaceMember,
+  type WorkspaceRole,
+} from "./workspace-access";
 
 export type WorkspaceView = "canvas" | "workflow";
 export type ProjectMemoryDraft = Pick<
@@ -548,11 +558,95 @@ function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose():
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
+export function ProjectMembersDrawer({
+  projectId,
+  currentActorId,
+  onClose,
+}: {
+  projectId: string;
+  currentActorId: string;
+  onClose(): void;
+}) {
+  const [members, setMembers] = useState<WorkspaceMember[]>();
+  const [requests, setRequests] = useState<WorkspaceAccessRequest[]>();
+  const [memberRoles, setMemberRoles] = useState<Record<string, WorkspaceRole>>({});
+  const [requestRoles, setRequestRoles] = useState<Record<string, WorkspaceRole>>({});
+  const [busyKey, setBusyKey] = useState<string>();
+  const [removeActorId, setRemoveActorId] = useState<string>();
+  const [message, setMessage] = useState<string>();
+
+  const applySnapshot = useCallback((nextMembers: WorkspaceMember[], nextRequests: WorkspaceAccessRequest[]) => {
+    setMembers(nextMembers);
+    setRequests(nextRequests);
+    setMemberRoles(Object.fromEntries(nextMembers.map((member) => [member.actorId, member.role])));
+    setRequestRoles(Object.fromEntries(nextRequests.map((request) => [request.requestId, request.requestedRole])));
+    setMessage(undefined);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const [nextMembers, nextRequests] = await Promise.all([
+      loadWorkspaceMembers(projectId),
+      loadWorkspaceAccessRequests(projectId),
+    ]);
+    applySnapshot(nextMembers, nextRequests);
+  }, [applySnapshot, projectId]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      loadWorkspaceMembers(projectId),
+      loadWorkspaceAccessRequests(projectId),
+    ]).then(([nextMembers, nextRequests]) => {
+      if (active) applySnapshot(nextMembers, nextRequests);
+    }, (error: unknown) => {
+      if (active) setMessage(error instanceof Error ? error.message : "Members could not be loaded.");
+    });
+    return () => { active = false; };
+  }, [applySnapshot, projectId]);
+
+  const run = (key: string, action: () => Promise<void>, actorId?: string) => {
+    if (busyKey !== undefined) return;
+    setBusyKey(key);
+    setMessage(undefined);
+    void action().then(async () => {
+      if (actorId === currentActorId) {
+        window.location.reload();
+        return;
+      }
+      await refresh();
+      setRemoveActorId(undefined);
+    }).catch((error: unknown) => {
+      setMessage(error instanceof Error ? error.message : "Membership could not be updated.");
+    }).finally(() => setBusyKey(undefined));
+  };
+
+  const pending = requests?.filter((request) => request.status === "pending") ?? [];
+  const resolved = requests?.filter((request) => request.status !== "pending").slice(0, 5) ?? [];
+  return <aside className="project-members-drawer" role="dialog" aria-modal="true" aria-label="Project members">
+    <header><div><span><UserRound size={16} /></span><div><strong>Members & access</strong><small>{members === undefined ? "Loading workspace roles" : `${members.length} member${members.length === 1 ? "" : "s"} · ${pending.length} pending`}</small></div></div><button type="button" onClick={onClose} aria-label="Close members"><X size={16} /></button></header>
+    <div className="project-members-content">
+      <section className="access-request-list"><header><div><strong>Access requests</strong><small>Only Owners can approve or decline</small></div><button type="button" disabled={busyKey !== undefined} onClick={() => run("refresh", async () => undefined)} aria-label="Refresh members"><RotateCcw size={13} /></button></header>
+        {requests === undefined ? <div className="members-loading"><LoaderCircle size={17} /><span>Loading requests…</span></div> : pending.length === 0 ? <p className="members-empty">No pending requests.</p> : pending.map((request) => <article key={request.requestId} className="access-request-row"><span>{request.displayName.slice(0, 1)}</span><div><strong>{request.displayName}</strong><small>{request.email}</small><em>Requested {request.requestedRole} · {new Date(request.createdAt).toLocaleString()}</em></div><select aria-label={`Role for ${request.displayName}`} value={requestRoles[request.requestId] ?? request.requestedRole} disabled={busyKey !== undefined} onChange={(event) => setRequestRoles((current) => ({ ...current, [request.requestId]: event.target.value as WorkspaceRole }))}>{["owner", "editor", "commenter", "viewer"].map((role) => <option key={role} value={role}>{role}</option>)}</select><div className="request-actions"><button type="button" disabled={busyKey !== undefined} onClick={() => run(`approve:${request.requestId}`, async () => { await resolveWorkspaceAccessRequest(projectId, request.requestId, { decision: "approve", role: requestRoles[request.requestId] ?? request.requestedRole, idempotencyKey: nextClientId("approve-access") }); })}>{busyKey === `approve:${request.requestId}` ? <LoaderCircle size={12} /> : <Check size={12} />}Approve</button><button type="button" disabled={busyKey !== undefined} onClick={() => run(`deny:${request.requestId}`, async () => { await resolveWorkspaceAccessRequest(projectId, request.requestId, { decision: "deny", idempotencyKey: nextClientId("deny-access") }); })}><X size={12} />Decline</button></div></article>)}
+      </section>
+      <section className="member-list"><header><div><strong>Workspace members</strong><small>Role changes apply immediately</small></div></header>
+        {members === undefined ? <div className="members-loading"><LoaderCircle size={17} /><span>Loading members…</span></div> : members.map((member) => {
+          const selectedRole = memberRoles[member.actorId] ?? member.role;
+          const removing = removeActorId === member.actorId;
+          return <article key={member.actorId} className="member-row"><span>{member.displayName.slice(0, 1)}</span><div><strong>{member.displayName}{member.actorId === currentActorId ? " · you" : ""}</strong><small>{member.email}</small><em>Joined {new Date(member.createdAt).toLocaleDateString()}</em></div><div className="member-role-control"><select aria-label={`Role for ${member.displayName}`} value={selectedRole} disabled={busyKey !== undefined} onChange={(event) => setMemberRoles((current) => ({ ...current, [member.actorId]: event.target.value as WorkspaceRole }))}>{["owner", "editor", "commenter", "viewer"].map((role) => <option key={role} value={role}>{role}</option>)}</select><button type="button" disabled={busyKey !== undefined || selectedRole === member.role} onClick={() => run(`role:${member.actorId}`, () => changeWorkspaceMemberRole(projectId, member.actorId, member.role, selectedRole, nextClientId("member-role")), member.actorId)}>{busyKey === `role:${member.actorId}` ? <LoaderCircle size={12} /> : <Check size={12} />}Save</button></div>{removing ? <div className="member-remove-confirm"><span>Remove access?</span><button type="button" disabled={busyKey !== undefined} onClick={() => setRemoveActorId(undefined)}>Cancel</button><button type="button" disabled={busyKey !== undefined} onClick={() => run(`remove:${member.actorId}`, () => removeWorkspaceMember(projectId, member.actorId, member.role, nextClientId("remove-member")), member.actorId)}>{busyKey === `remove:${member.actorId}` ? <LoaderCircle size={12} /> : <Trash2 size={12} />}Remove</button></div> : <button type="button" className="member-remove" disabled={busyKey !== undefined} onClick={() => setRemoveActorId(member.actorId)} aria-label={`Remove ${member.displayName}`}><Trash2 size={13} /></button>}</article>;
+        })}
+      </section>
+      {resolved.length === 0 ? null : <section className="resolved-request-list"><header><strong>Recent decisions</strong></header>{resolved.map((request) => <div key={request.requestId}><span className={request.status}>{request.status}</span><strong>{request.displayName}</strong><small>{request.status === "approved" ? `as ${request.resolvedRole}` : request.requestedRole}</small></div>)}</section>}
+    </div>
+    <footer><span>Every membership change is durable and idempotent.</span>{message === undefined ? null : <p role="alert">{message}</p>}</footer>
+  </aside>;
+}
+
 export function WorkspaceShell({ state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
   const [historyResult, setHistoryResult] = useState<
     | { artifactId: string; status: "ready"; history: ArtifactHistory }
     | { artifactId: string; status: "error"; message: string }
@@ -627,7 +721,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       if (view !== "canvas") return;
       const target = event.target as HTMLElement | null;
       if (target?.matches("input,textarea,select,[contenteditable='true']")) return;
-      if (event.key === "Escape") { if (historyPreview !== undefined) setHistoryPreview(undefined); else if (preview !== undefined) dispatch({ type: "closePreview" }); else if (historyOpen) setHistoryOpen(false); else if (organizerOpen) setOrganizerOpen(false); else if (memoryOpen) setMemoryOpen(false); else dispatch({ type: "focusPrototype" }); }
+      if (event.key === "Escape") { if (historyPreview !== undefined) setHistoryPreview(undefined); else if (preview !== undefined) dispatch({ type: "closePreview" }); else if (historyOpen) setHistoryOpen(false); else if (membersOpen) setMembersOpen(false); else if (organizerOpen) setOrganizerOpen(false); else if (memoryOpen) setMemoryOpen(false); else dispatch({ type: "focusPrototype" }); }
       if (event.key === "Enter" && state.selection.prototypeId !== undefined) dispatch({ type: "focusPrototype", prototypeId: state.selection.prototypeId });
       if (!readOnly && (event.key === "Delete" || event.key === "Backspace")) dispatch({ type: "deleteSelection" });
       if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "v") dispatch({ type: "setTool", tool: "select" });
@@ -639,7 +733,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [dispatch, focusPrompt, historyOpen, historyPreview, memoryOpen, organizerOpen, preview, readOnly, state.selection.prototypeId, view]);
+  }, [dispatch, focusPrompt, historyOpen, historyPreview, membersOpen, memoryOpen, organizerOpen, preview, readOnly, state.selection.prototypeId, view]);
 
   return <div className="session-shell canvas-skill-shell antialiased">
     <Tooltip.Provider delayDuration={250}><nav className="session-rail" aria-label="Session tools">
@@ -649,9 +743,10 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       <span className="rail-section-label">View</span>
       <RailButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={19} /></RailButton>
       <RailButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={19} /></RailButton>
-      <RailButton label="Project Memory" active={memoryOpen} disabled={state.projectId === undefined} onClick={() => { if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.(); setMemoryOpen((open) => !open); setOrganizerOpen(false); setHistoryOpen(false); }}><BookOpen size={19} /></RailButton>
-      <RailButton label="Search & organize" shortcut={`${modifierLabel} F`} active={organizerOpen} disabled={state.projectId === undefined} onClick={() => { setOrganizerOpen((open) => !open); setMemoryOpen(false); setHistoryOpen(false); }}><Search size={19} /></RailButton>
-      <RailButton label="Version history" active={view === "canvas" && historyOpen} disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={() => { const nextOpen = !historyOpen; setHistoryOpen(nextOpen); if (nextOpen) setHistoryResult(undefined); setMemoryOpen(false); setOrganizerOpen(false); setHistoryPreview(undefined); }}><History size={19} /></RailButton>
+      <RailButton label="Project Memory" active={memoryOpen} disabled={state.projectId === undefined} onClick={() => { if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.(); setMemoryOpen((open) => !open); setMembersOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><BookOpen size={19} /></RailButton>
+      {workspaceAccess?.capabilities.manageMembers === true ? <RailButton label="Members & access" active={membersOpen} disabled={state.projectId === undefined} onClick={() => { setMembersOpen((open) => !open); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><UserRound size={19} /></RailButton> : null}
+      <RailButton label="Search & organize" shortcut={`${modifierLabel} F`} active={organizerOpen} disabled={state.projectId === undefined} onClick={() => { setOrganizerOpen((open) => !open); setMembersOpen(false); setMemoryOpen(false); setHistoryOpen(false); }}><Search size={19} /></RailButton>
+      <RailButton label="Version history" active={view === "canvas" && historyOpen} disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={() => { const nextOpen = !historyOpen; setHistoryOpen(nextOpen); if (nextOpen) setHistoryResult(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryPreview(undefined); }}><History size={19} /></RailButton>
       {view === "canvas" ? <>
         <span className="rail-divider" />
         <span className="rail-section-label">Create</span>
@@ -691,6 +786,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       </>}
     </main>
     {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
+    {membersOpen && state.projectId !== undefined && workspaceAccess?.capabilities.manageMembers === true ? <ProjectMembersDrawer projectId={state.projectId} currentActorId={workspaceAccess.actor.actorId} onClose={() => setMembersOpen(false)} /> : null}
     {organizerOpen ? <CanvasOrganizerDrawer state={state} pending={canvasOrganizationPending === true} message={canvasOrganizationMessage} dispatch={dispatch} onClose={() => setOrganizerOpen(false)} onOrganize={onOrganizeCanvas} onNavigate={navigateCanvas} /> : null}
     {view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} restoreRevisionId={restoreRevisionId} restoreStatus={restoreStatus} restoreMessage={restoreMessage} readOnly={readOnly} onSelect={(revisionId) => { setSelectedHistoryRevisionId(revisionId); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onPreview={(revision) => setHistoryPreview(revision.prototype)} onRequestRestore={(revision) => { setRestoreRevisionId(revision.revisionId); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onCancelRestore={() => { setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onConfirmRestore={restoreHistoricalRevision} onReload={() => { setHistoryResult(undefined); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
     {view !== "canvas" ? null : historyPreview !== undefined

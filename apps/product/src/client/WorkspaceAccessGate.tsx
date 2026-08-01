@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { ArrowRight, CheckCircle2, Clock3, LoaderCircle, LockKeyhole, LogOut, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
+
+import type { AuthUser } from "./auth-client";
+import { nextClientId } from "./client-id";
+import {
+  loadWorkspaceEntryAccess,
+  requestWorkspaceAccess,
+  type RequestedWorkspaceRole,
+  type WorkspaceEntryAccess,
+} from "./workspace-access";
+
+interface WorkspaceAccessGateProps {
+  user: AuthUser;
+  onSignOut(): Promise<void>;
+  children(access: NonNullable<WorkspaceEntryAccess["membership"]>): ReactNode;
+}
+
+type GateState =
+  | { status: "loading" }
+  | { status: "ready"; access: WorkspaceEntryAccess }
+  | { status: "error"; message: string };
+
+const ROLE_OPTIONS: Array<{
+  role: RequestedWorkspaceRole;
+  title: string;
+  description: string;
+}> = [
+  { role: "editor", title: "Editor", description: "Create, edit, run Agents, and manage Canvas content." },
+  { role: "commenter", title: "Commenter", description: "Review the workspace and participate in discussions." },
+  { role: "viewer", title: "Viewer", description: "Inspect the workspace without changing its content." },
+];
+
+export function AccessRequestScreen({
+  user,
+  access,
+  selectedRole,
+  busy,
+  message,
+  onRoleChange,
+  onRequest,
+  onRefresh,
+  onSignOut,
+}: {
+  user: AuthUser;
+  access: WorkspaceEntryAccess;
+  selectedRole: RequestedWorkspaceRole;
+  busy: boolean;
+  message?: string;
+  onRoleChange(role: RequestedWorkspaceRole): void;
+  onRequest(): void;
+  onRefresh(): void;
+  onSignOut(): void;
+}) {
+  const pending = access.accessRequests.find((request) => request.status === "pending");
+  const latest = access.accessRequests[0];
+  return <main className="access-shell">
+    <header className="access-header"><div><span><ShieldCheck size={17} /></span><strong>Canvas</strong></div><div className="access-account"><span>{user.displayName.slice(0, 1)}</span><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button type="button" onClick={onSignOut} aria-label="Sign out"><LogOut size={15} /></button></div></header>
+    <section className="access-card" aria-live="polite">
+      <div className="access-intro"><span><LockKeyhole size={22} /></span><small>Protected workspace</small><h1>Request access to Canvas</h1><p>You are signed in, but this Google account is not a member of the workspace yet. Choose the role you need and an Owner can approve it.</p></div>
+      {latest === undefined ? null : <div className={`access-status ${latest.status}`}>
+        {latest.status === "pending" ? <Clock3 size={18} /> : latest.status === "approved" ? <CheckCircle2 size={18} /> : <XCircle size={18} />}
+        <div><strong>{latest.status === "pending" ? "Waiting for an Owner" : latest.status === "approved" ? "Previously approved" : "Previous request declined"}</strong><span>{latest.status === "approved" ? `Approved as ${latest.resolvedRole}` : latest.status === "denied" ? "You can submit a new request with a different role." : `Requested ${latest.requestedRole} · ${new Date(latest.createdAt).toLocaleString()}`}</span></div>
+      </div>}
+      <fieldset className="access-role-picker" disabled={busy || pending !== undefined}>
+        <legend>Requested role</legend>
+        {ROLE_OPTIONS.map((option) => <button type="button" key={option.role} className={selectedRole === option.role ? "selected" : ""} aria-pressed={selectedRole === option.role} onClick={() => onRoleChange(option.role)}><span>{option.title.slice(0, 1)}</span><div><strong>{option.title}</strong><small>{option.description}</small></div>{selectedRole === option.role ? <CheckCircle2 size={17} /> : null}</button>)}
+      </fieldset>
+      {message === undefined ? null : <p className="access-message" role="alert">{message}</p>}
+      <footer><button type="button" className="access-refresh" disabled={busy} onClick={onRefresh}>{busy ? <LoaderCircle size={15} /> : <RefreshCw size={15} />}Check access</button><button type="button" className="access-submit" disabled={busy || pending !== undefined} onClick={onRequest}>{busy ? <LoaderCircle size={15} /> : <ArrowRight size={15} />}{pending === undefined ? "Send request" : "Request pending"}</button></footer>
+      <small className="access-project-id">Workspace · {access.projectId}</small>
+    </section>
+  </main>;
+}
+
+export function WorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAccessGateProps) {
+  const [state, setState] = useState<GateState>({ status: "loading" });
+  const [selectedRole, setSelectedRole] = useState<RequestedWorkspaceRole>("editor");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string>();
+
+  const refresh = useCallback(async (failureMode: "screen" | "message" = "message") => {
+    try {
+      const access = await loadWorkspaceEntryAccess();
+      setState({ status: "ready", access });
+      setMessage(undefined);
+    } catch (error) {
+      const nextMessage = error instanceof Error ? error.message : "Workspace access could not be checked.";
+      if (failureMode === "message") setMessage(nextMessage);
+      else setState({ status: "error", message: nextMessage });
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void loadWorkspaceEntryAccess().then((access) => {
+      if (active) setState({ status: "ready", access });
+    }, (error: unknown) => {
+      if (active) setState({
+        status: "error",
+        message: error instanceof Error ? error.message : "Workspace access could not be checked.",
+      });
+    });
+    return () => { active = false; };
+  }, []);
+
+  const checkAccess = () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage(undefined);
+    void refresh("screen").finally(() => setBusy(false));
+  };
+
+  const pending = state.status === "ready"
+    && state.access.membership === undefined
+    && state.access.accessRequests.some((request) => request.status === "pending");
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setInterval(() => { void refresh(); }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [pending, refresh]);
+
+  const admitted = state.status === "ready" && state.access.membership !== undefined;
+  useEffect(() => {
+    if (!admitted) return;
+    const timer = window.setInterval(() => { void refresh(); }, 30_000);
+    const onVisibility = () => { if (document.visibilityState === "visible") void refresh(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [admitted, refresh]);
+
+  const submit = () => {
+    if (state.status !== "ready" || busy) return;
+    setBusy(true);
+    setMessage(undefined);
+    void requestWorkspaceAccess(state.access.projectId, selectedRole, nextClientId("access-request")).then(
+      (accessRequest) => {
+        setState((current) => current.status !== "ready" ? current : {
+          status: "ready",
+          access: {
+            ...current.access,
+            accessRequests: [accessRequest, ...current.access.accessRequests.filter((item) => item.requestId !== accessRequest.requestId)],
+          },
+        });
+        return refresh();
+      },
+      (error: unknown) => setMessage(error instanceof Error ? error.message : "Access request could not be sent."),
+    ).finally(() => setBusy(false));
+  };
+
+  if (state.status === "loading") return <main className="access-shell"><div className="access-loading"><LoaderCircle size={23} /><strong>Checking workspace access…</strong></div></main>;
+  if (state.status === "error") return <main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><XCircle size={22} /></span><small>Access check unavailable</small><h1>Canvas could not verify membership</h1><p>{state.message}</p></div><footer><button type="button" className="access-refresh" disabled={busy} onClick={checkAccess}>{busy ? <LoaderCircle size={15} /> : <RefreshCw size={15} />}Try again</button><button type="button" onClick={() => void onSignOut()}><LogOut size={15} />Sign out</button></footer></section></main>;
+  if (state.access.membership !== undefined) return children(state.access.membership);
+  return <AccessRequestScreen user={user} access={state.access} selectedRole={selectedRole} busy={busy} message={message} onRoleChange={setSelectedRole} onRequest={submit} onRefresh={checkAccess} onSignOut={() => void onSignOut()} />;
+}

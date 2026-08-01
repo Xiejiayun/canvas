@@ -563,3 +563,39 @@ test("v25 persists closed Project membership roles and scoped lookup indexes", a
   assert.match(membership, /role IN \('owner', 'editor', 'commenter', 'viewer'\)/);
   assert.match(membership, /normalized_email = lower\(btrim\(email\)\)/);
 });
+
+test("v26 persists access-request lifecycle and idempotent membership changes", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+
+  const request = queries.find((query) => query.startsWith("CREATE TABLE project_access_request ("));
+  const pendingIndex = queries.find((query) => query.startsWith("CREATE UNIQUE INDEX project_access_request_one_pending_idx"));
+  const createReplay = queries.find((query) => query.startsWith("CREATE TABLE project_access_request_create_idempotency ("));
+  const resolveReplay = queries.find((query) => query.startsWith("CREATE TABLE project_access_request_resolve_idempotency ("));
+  const membershipReplay = queries.find((query) => query.startsWith("CREATE TABLE project_membership_change_idempotency ("));
+
+  assert.ok(request);
+  assert.ok(pendingIndex);
+  assert.ok(createReplay);
+  assert.ok(resolveReplay);
+  assert.ok(membershipReplay);
+  assert.match(request, /requested_role IN \('editor', 'commenter', 'viewer'\)/);
+  assert.match(request, /status IN \('pending', 'approved', 'denied'\)/);
+  assert.match(request, /project_access_request_resolution_check/);
+  assert.match(pendingIndex, /WHERE status = 'pending'/);
+  assert.match(createReplay, /REFERENCES project_access_request/);
+  assert.match(resolveReplay, /REFERENCES project_access_request/);
+  assert.match(membershipReplay, /jsonb_typeof\(result\) = 'object'/);
+});

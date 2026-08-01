@@ -320,7 +320,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v25 with required relations", async () => {
+test("[01] fresh migration installs v1 through v26 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -351,6 +351,7 @@ test("[01] fresh migration installs v1 through v25 with required relations", asy
         { version: 23, name: "image_artifact_revisions" },
         { version: 24, name: "prototype_artifact_restore_provenance" },
         { version: 25, name: "project_workspace_memberships" },
+        { version: 26, name: "project_access_requests" },
       ],
     );
     const requiredRelations = [
@@ -401,6 +402,10 @@ test("[01] fresh migration installs v1 through v25 with required relations", asy
       "image_artifact_revision",
       "image_artifact_write_idempotency",
       "project_membership",
+      "project_access_request",
+      "project_access_request_create_idempotency",
+      "project_access_request_resolve_idempotency",
+      "project_membership_change_idempotency",
     ];
     const relations = await database.pool.query(
       `SELECT relname
@@ -502,7 +507,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
     }, { migrate: false });
   }
 });

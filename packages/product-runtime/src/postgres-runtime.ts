@@ -128,6 +128,10 @@ import {
   projectAccessResponse,
   type ProjectAccess,
 } from "./project-access.js";
+import {
+  createProjectMembershipHandler,
+  isProjectMembershipManagementRequest,
+} from "./project-membership-handler.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -1064,6 +1068,12 @@ export function createPostgresRuntimeComposition(
           timeoutMs: config.browserRunnerTimeoutMs,
         });
       const projectAccess = new ProjectAccessAuthorizer(projectMembershipStore, config, now);
+      const projectMembershipHandler = createProjectMembershipHandler(
+        projectMembershipStore,
+        projectAccess,
+        { tenantId: config.tenantId, projectId: config.projectId },
+        { now, newId: randomUUID },
+      );
       const authorizeRequest = async (
         raw: unknown,
         suppliedIdentity: ProductRequestIdentity | undefined,
@@ -1151,6 +1161,12 @@ export function createPostgresRuntimeComposition(
         };
       };
       const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        if (isProjectMembershipManagementRequest(raw)) {
+          const identity = requestIdentity(config, suppliedIdentity);
+          return identity === undefined
+            ? unauthenticatedRuntimeResponse()
+            : projectMembershipHandler(raw, identity);
+        }
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
         if (isProjectMembershipRequest(raw, config.projectId)) {

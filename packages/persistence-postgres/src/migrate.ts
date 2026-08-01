@@ -1437,6 +1437,98 @@ const MIGRATIONS: readonly Migration[] = [
          ON project_membership (tenant_id, actor_id, project_id)`,
     ],
   },
+  {
+    version: 26,
+    name: "project_access_requests",
+    statements: [
+      `CREATE TABLE project_access_request (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         request_id TEXT NOT NULL,
+         requester_actor_id TEXT NOT NULL,
+         email TEXT NOT NULL,
+         normalized_email TEXT NOT NULL,
+         display_name TEXT NOT NULL,
+         requested_role TEXT NOT NULL,
+         status TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         resolved_at TIMESTAMPTZ,
+         resolved_by TEXT,
+         resolved_role TEXT,
+         CONSTRAINT project_access_request_pkey PRIMARY KEY (tenant_id, project_id, request_id),
+         CONSTRAINT project_access_request_identity_check CHECK (
+           tenant_id <> '' AND project_id <> '' AND request_id <> ''
+           AND requester_actor_id <> '' AND email <> '' AND normalized_email <> ''
+           AND display_name <> ''
+         ),
+         CONSTRAINT project_access_request_email_check CHECK (
+           normalized_email = lower(btrim(email))
+         ),
+         CONSTRAINT project_access_request_requested_role_check CHECK (
+           requested_role IN ('editor', 'commenter', 'viewer')
+         ),
+         CONSTRAINT project_access_request_status_check CHECK (
+           status IN ('pending', 'approved', 'denied')
+         ),
+         CONSTRAINT project_access_request_resolved_role_check CHECK (
+           resolved_role IS NULL OR resolved_role IN ('owner', 'editor', 'commenter', 'viewer')
+         ),
+         CONSTRAINT project_access_request_resolution_check CHECK (
+           (status = 'pending' AND resolved_at IS NULL AND resolved_by IS NULL AND resolved_role IS NULL)
+           OR (status = 'approved' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL AND resolved_role IS NOT NULL)
+           OR (status = 'denied' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL AND resolved_role IS NULL)
+         ),
+         CONSTRAINT project_access_request_time_check CHECK (
+           resolved_at IS NULL OR created_at <= resolved_at
+         )
+       )`,
+      `CREATE UNIQUE INDEX project_access_request_one_pending_idx
+         ON project_access_request (tenant_id, project_id, requester_actor_id)
+         WHERE status = 'pending'`,
+      `CREATE INDEX project_access_request_project_status_idx
+         ON project_access_request (tenant_id, project_id, status, created_at, request_id)`,
+      `CREATE TABLE project_access_request_create_idempotency (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         requester_actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         request_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, project_id, requester_actor_id, idempotency_key),
+         CONSTRAINT project_access_request_create_request_fkey
+           FOREIGN KEY (tenant_id, project_id, request_id)
+           REFERENCES project_access_request (tenant_id, project_id, request_id)
+       )`,
+      `CREATE TABLE project_access_request_resolve_idempotency (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         resolver_actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         request_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, project_id, resolver_actor_id, idempotency_key),
+         CONSTRAINT project_access_request_resolve_request_fkey
+           FOREIGN KEY (tenant_id, project_id, request_id)
+           REFERENCES project_access_request (tenant_id, project_id, request_id)
+       )`,
+      `CREATE TABLE project_membership_change_idempotency (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         owner_actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         subject_actor_id TEXT NOT NULL,
+         result JSONB NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, project_id, owner_actor_id, idempotency_key),
+         CONSTRAINT project_membership_change_result_check CHECK (
+           jsonb_typeof(result) = 'object'
+         )
+       )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

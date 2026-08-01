@@ -839,3 +839,28 @@ depends on durable revision, graph, and Agent truth established earlier.
   beside a completed editable Canvas with zero console errors or warnings.
   Owner-driven membership administration, links, comments, presence, and access
   requests remain the next collaboration batches; Phase 6 is not complete.
+- Phase 6 batch 20 is complete: PostgreSQL v26 now persists a closed Project
+  access-request lifecycle plus create, resolve, role-change, and removal
+  idempotency records. One pending request per actor is enforced under a
+  Project-scoped advisory lock; Owner approval atomically creates the selected
+  `owner`, `editor`, `commenter`, or `viewer` membership, denial creates none,
+  concurrent resolutions have one winner, stale role expectations conflict, and
+  the last Owner cannot be removed or demoted. Authenticated nonmembers can only
+  discover the configured Project through `GET /api/workspace-access`, inspect
+  their own request history, and submit a new request; every ordinary Workspace,
+  Workflow, Board, Candidate, and Agent route remains hidden. Owner-only routes
+  list requests/members, resolve requests, change roles, and remove access. The
+  login flow now stops nonmembers at a responsive access-request screen with
+  polling and explicit role choice, while Owners receive a Members & access
+  drawer with pending decisions, role controls, removal confirmation, recent
+  decisions, progress, and error states. Membership is rechecked after focus and
+  on a bounded interval so remote revocation returns the user to the request
+  gate. Repository verification passes; Product tests pass 253/253, Product
+  Runtime tests 140/140, Persistence unit tests 102/102, the complete 164-case
+  real PostgreSQL suite and Product Runtime PostgreSQL E2E pass. Production-build
+  browser acceptance at 1034 x 780 proved the real Google-session lifecycle from
+  nonmember request through Owner approval, Viewer read-only access, Owner
+  removal, and return to the request gate with no horizontal overflow and zero
+  browser warnings or errors. Links, comments, presence, the external API/SDK
+  surface, automation, and real Google OAuth-client acceptance remain; Phase 6
+  is not complete.

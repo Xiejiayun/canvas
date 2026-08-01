@@ -33,6 +33,58 @@ function createHandlers(overrides: Partial<ProductApiHandlers> = {}): ProductApi
 
 const routeCases = [
   {
+    name: "workspace access",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/workspace-access",
+  },
+  {
+    name: "request Project access",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/access-requests",
+    body: { requestedRole: "editor", idempotencyKey: "access-1" },
+  },
+  {
+    name: "own Project access requests",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/access-requests/me",
+  },
+  {
+    name: "all Project access requests",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/access-requests",
+  },
+  {
+    name: "resolve Project access request",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/access-requests/request-1/resolve",
+    body: { decision: "approve", role: "viewer", idempotencyKey: "resolve-1" },
+  },
+  {
+    name: "Project members",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/members",
+  },
+  {
+    name: "change Project member role",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/members/member-1/role",
+    body: { expectedRole: "viewer", role: "editor", idempotencyKey: "role-1" },
+  },
+  {
+    name: "remove Project member",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/members/member-1/remove",
+    body: { expectedRole: "viewer", idempotencyKey: "remove-1" },
+  },
+  {
     name: "workflow list",
     handler: "workflowGraph",
     method: "GET",

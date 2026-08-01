@@ -70,12 +70,22 @@ export {
 } from "./project-context-store.js";
 export {
   PostgresProjectMembershipStore,
+  ProjectMembershipStoreError,
   PROJECT_MEMBERSHIP_ROLES,
 } from "./project-membership-store.js";
 export type {
   BootstrapProjectOwnerInput,
+  ChangeProjectMembershipInput,
+  ProjectAccessRequest,
+  ProjectAccessRequestStatus,
   ProjectMembership,
+  ProjectMembershipChangeResult,
   ProjectMembershipRole,
+  ProjectMembershipStoreErrorCode,
+  RequestProjectAccessInput,
+  RequestedProjectMembershipRole,
+  ResolveProjectAccessInput,
+  StoreMutationResult,
 } from "./project-membership-store.js";
 export type {
   ProjectContextStoreErrorCode,
