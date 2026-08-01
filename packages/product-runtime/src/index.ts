@@ -12,6 +12,8 @@ export * from "./ui-presentation.js";
 export * from "./ui-workbook.js";
 export * from "./postgres-runtime.js";
 export * from "./project-access.js";
+export * from "./project-api-token.js";
+export * from "./project-api-token-handler.js";
 export * from "./project-membership-handler.js";
 export * from "./project-presence-handler.js";
 export * from "./project-share-link-handler.js";

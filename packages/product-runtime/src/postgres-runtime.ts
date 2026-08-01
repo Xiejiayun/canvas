@@ -36,6 +36,7 @@ import {
   PostgresCandidatePreviewFacade,
   PostgresImageArtifactStore,
   PostgresPersistenceAdapter,
+  PostgresProjectApiTokenStore,
   PostgresProjectContextSaveFacade,
   PostgresProjectContextStore,
   PostgresProjectMembershipStore,
@@ -140,6 +141,12 @@ import {
   isProjectMembershipManagementRequest,
 } from "./project-membership-handler.js";
 import {
+  createProjectApiTokenHandler,
+  isProjectApiTokenRequest,
+} from "./project-api-token-handler.js";
+import { mintProjectApiTokenSecret } from "./project-api-token.js";
+import type { ProjectApiTokenAuthenticationPort } from "./project-api-token.js";
+import {
   createCanvasCommentHandler,
   isCanvasCommentRequest,
 } from "./canvas-comment-handler.js";
@@ -168,6 +175,7 @@ export interface PostgresRuntimeHttpFactory {
     candidateHandler: ProductRuntimeApiHandler;
     presenceHandler: ProductRuntimeApiHandler;
     authStore: GoogleAuthStore;
+    apiTokenStore: ProjectApiTokenAuthenticationPort;
     isReady(): boolean;
   }): Promise<RuntimeHttpServer>;
 }
@@ -1022,6 +1030,7 @@ export function createPostgresRuntimeComposition(
       const imageArtifactStore = new PostgresImageArtifactStore(resource.sql);
       const projectMembershipStore = new PostgresProjectMembershipStore(resource.sql);
       const projectShareLinkStore = new PostgresProjectShareLinkStore(resource.sql);
+      const projectApiTokenStore = new PostgresProjectApiTokenStore(resource.sql);
       const canvasCommentStore = new PostgresCanvasCommentStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
@@ -1087,6 +1096,11 @@ export function createPostgresRuntimeComposition(
           timeoutMs: config.browserRunnerTimeoutMs,
         });
       const projectAccess = new ProjectAccessAuthorizer(projectMembershipStore, config, now);
+      const projectApiTokenHandler = createProjectApiTokenHandler(
+        projectApiTokenStore,
+        { tenantId: config.tenantId, projectId: config.projectId },
+        { now, newId: randomUUID, newSecret: mintProjectApiTokenSecret },
+      );
       const projectShareLinkHandler = createProjectShareLinkHandler(
         projectShareLinkStore,
         {
@@ -1237,6 +1251,14 @@ export function createPostgresRuntimeComposition(
         };
       };
       const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        if (isProjectApiTokenRequest(raw)) {
+          const identity = requestIdentity(config, suppliedIdentity);
+          if (identity === undefined) return unauthenticatedRuntimeResponse();
+          const access = await projectAccess.resolve(identity);
+          return access === undefined
+            ? projectAccessDeniedResponse({ status: "not_found" })
+            : projectApiTokenHandler(raw, identity, access);
+        }
         if (isProjectMembershipManagementRequest(raw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           return identity === undefined
@@ -1433,6 +1455,7 @@ export function createPostgresRuntimeComposition(
         candidateHandler,
         presenceHandler,
         authStore: new PostgresGoogleAuthStore(resource.sql, config.tenantId),
+        apiTokenStore: projectApiTokenStore,
         worker: new CompositeRuntimeWorker([agentWorker, workflowWorker]),
         relay: new RelayLoop(pump, config.relayPollMs),
       };

@@ -95,3 +95,27 @@ test("unknown humans and mismatched service principals remain hidden", async () 
   assert.equal(await authorizer.resolve({ ...identity("service"), authMethod: "service" }), undefined);
   assert.equal((await authorizer.resolve({ ...identity("agent-1"), authMethod: "service" }))?.role, "editor");
 });
+
+test("API tokens inherit current membership and read scope cannot mutate", async () => {
+  const memberships = new MemoryMemberships();
+  memberships.values.set("owner", membership("owner", "owner"));
+  const authorizer = new ProjectAccessAuthorizer(memberships, CONFIG, () => NOW);
+  const apiIdentity: ProductRequestIdentity = {
+    ...identity("owner"),
+    authMethod: "api_token",
+    apiTokenId: "token-1",
+    apiTokenProjectId: "project-1",
+    apiTokenScope: "read",
+  };
+  assert.equal((await authorizer.authorize({ method: "GET" }, apiIdentity)).status, "allowed");
+  const denied = await authorizer.authorize({ method: "POST" }, apiIdentity);
+  assert.equal(denied.status, "forbidden");
+  assert.deepEqual(projectAccessDeniedResponse(denied).body, {
+    rejection: {
+      code: "insufficient_api_token_scope",
+      message: "This API token is read-only for the requested operation.",
+      detail: { actualScope: "read", requiredScopes: ["write"] },
+    },
+  });
+  assert.equal(await authorizer.resolve({ ...apiIdentity, apiTokenProjectId: "project-other" }), undefined);
+});

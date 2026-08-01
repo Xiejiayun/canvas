@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { hashProjectApiTokenSecret, mintProjectApiTokenSecret } from "@societas/product-runtime";
 import type {
   GoogleAuthIdentity,
   GoogleAuthLoginAttempt,
@@ -100,6 +101,34 @@ afterEach(async () => {
 });
 
 describe("Google authentication", () => {
+  it("authenticates only a closed Project Bearer token without accepting it as a cookie", async () => {
+    const store = new MemoryGoogleAuthStore();
+    const secret = mintProjectApiTokenSecret(() => Buffer.alloc(32, 5));
+    const authenticateToken = vi.fn(async () => ({
+      projectId: "project-1",
+      tokenId: "token-1",
+      scope: "read" as const,
+      actorId: "actor-1",
+      email: "owner@example.com",
+      displayName: "Canvas Owner",
+      expiresAt: "2026-09-01T00:00:00.000Z",
+    }));
+    const auth = service(store, { apiTokens: { authenticateToken } });
+    await expect(auth.authenticateApiToken(`Bearer ${secret}`)).resolves.toEqual({
+      actorId: "actor-1",
+      email: "owner@example.com",
+      displayName: "Canvas Owner",
+      authMethod: "api_token",
+      apiTokenId: "token-1",
+      apiTokenProjectId: "project-1",
+      apiTokenScope: "read",
+    });
+    expect(authenticateToken).toHaveBeenCalledWith(hashProjectApiTokenSecret(secret), NOW.toISOString());
+    await expect(auth.authenticateApiToken(`Basic ${secret}`)).resolves.toBeUndefined();
+    await expect(auth.authenticateApiToken("Bearer canvas_pat_short")).resolves.toBeUndefined();
+    await expect(auth.authenticate(`canvas_session=${secret}`)).resolves.toBeUndefined();
+  });
+
   it("creates one-time state, nonce, and PKCE before redirecting to Google", async () => {
     const store = new MemoryGoogleAuthStore();
     const auth = service(store);

@@ -113,6 +113,7 @@ function createComposition(input?: {
         candidateHandler: async () => ({ statusCode: 200, body: {} }),
         presenceHandler: async () => ({ statusCode: 200, body: {} }),
         authStore,
+        apiTokenStore: { authenticateToken: async () => undefined },
         worker,
         relay,
       };

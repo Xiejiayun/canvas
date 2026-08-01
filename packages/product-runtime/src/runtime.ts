@@ -1,4 +1,5 @@
 import type { GoogleAuthStore, ProductRequestIdentity } from "./google-auth-store.js";
+import type { ProjectApiTokenAuthenticationPort } from "./project-api-token.js";
 
 export interface RuntimePool {
   close(): Promise<void>;
@@ -36,6 +37,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
     candidateHandler: RuntimeApiHandler;
     presenceHandler: RuntimeApiHandler;
     authStore: GoogleAuthStore;
+    apiTokenStore: ProjectApiTokenAuthenticationPort;
     worker: RuntimeWorker;
     relay: RuntimeRelay;
   }>;
@@ -47,6 +49,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
     candidateHandler: RuntimeApiHandler;
     presenceHandler: RuntimeApiHandler;
     authStore: GoogleAuthStore;
+    apiTokenStore: ProjectApiTokenAuthenticationPort;
     isReady(): boolean;
   }): Promise<RuntimeHttpServer>;
 }
@@ -93,6 +96,7 @@ export class ProductRuntime<TPool extends RuntimePool> {
         candidateHandler: lifecycle.candidateHandler,
         presenceHandler: lifecycle.presenceHandler,
         authStore: lifecycle.authStore,
+        apiTokenStore: lifecycle.apiTokenStore,
         isReady: () => this.isReady(),
       });
       this.#relayRun = this.#observe(lifecycle.relay.run());

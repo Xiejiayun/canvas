@@ -32,6 +32,7 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
       }
       const auth = createGoogleAuthService({
         store: input.authStore,
+        apiTokens: input.apiTokenStore,
         googleEnabled: config.googleAuthEnabled,
         clientId: config.googleClientId,
         clientSecret: googleClientSecret,

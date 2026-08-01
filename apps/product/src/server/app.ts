@@ -103,6 +103,96 @@ async function callApiHandler(
   return reply.code(response.statusCode).send(response.body);
 }
 
+async function callVersionedApiHandler(
+  handler: ApiHandler,
+  raw: unknown,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  auth: ProductAuthService | undefined,
+): Promise<unknown> {
+  reply.header("x-canvas-api-version", "1").header("cache-control", "no-store");
+  const identity = await auth?.authenticateApiToken(request.headers.authorization);
+  if (identity === undefined) {
+    return reply
+      .header("www-authenticate", 'Bearer realm="canvas-api", error="invalid_token"')
+      .code(401)
+      .send({ error: { code: "invalid_api_token", message: "A valid Project API token is required." } });
+  }
+  const response = await handler(raw, identity);
+  for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
+  reply.header("x-canvas-api-version", "1").header("cache-control", "no-store");
+  return reply.code(response.statusCode).send(response.body);
+}
+
+function versionedInternalPath(rawPath: string): string | undefined {
+  const queryIndex = rawPath.indexOf("?");
+  const pathname = queryIndex < 0 ? rawPath : rawPath.slice(0, queryIndex);
+  const query = queryIndex < 0 ? "" : rawPath.slice(queryIndex);
+  const artifactExport = /^\/api\/v1\/projects\/([^/]+)\/artifacts\/([^/]+)\/revisions\/([^/]+)\/exports\/(svg|png|html|zip|pdf|pptx|docx|xlsx)$/u.exec(pathname);
+  if (artifactExport !== null) {
+    return `/api/projects/${artifactExport[1]}/artifacts/${artifactExport[2]}/revisions/${artifactExport[3]}/export.${artifactExport[4]}${query}`;
+  }
+  const rules: ReadonlyArray<readonly [RegExp, string]> = [
+    [/^\/api\/v1\/projects\/([^/]+)\/graphs(\/.*)?$/u, "/api/projects/$1/workflows$2"],
+    [/^\/api\/v1\/projects\/([^/]+)\/runs(\/.*)?$/u, "/api/projects/$1/workflow-runs$2"],
+    [/^\/api\/v1\/projects\/([^/]+)\/artifacts(\/.*)?$/u, "/api/projects/$1/artifacts$2"],
+    [/^\/api\/v1\/boards\/([^/]+)\/tasks(\/.*)?$/u, "/api/boards/$1/agent-tasks$2"],
+  ];
+  for (const [pattern, replacement] of rules) {
+    if (pattern.test(pathname)) return `${pathname.replace(pattern, replacement)}${query}`;
+  }
+  return undefined;
+}
+
+function registerVersionedRoute(
+  app: FastifyInstance,
+  method: "GET" | "POST",
+  path: string,
+  handler: ApiHandler,
+  auth: ProductAuthService | undefined,
+  bodyLimit?: number,
+): void {
+  app.route({
+    method,
+    url: path,
+    ...(bodyLimit === undefined ? {} : { bodyLimit }),
+    handler: async (request, reply) => {
+      const internalPath = versionedInternalPath(request.raw.url ?? "");
+      if (internalPath === undefined) {
+        return reply
+          .header("x-canvas-api-version", "1")
+          .header("cache-control", "no-store")
+          .code(404)
+          .send({ error: { code: "api_route_not_found", message: "API route was not found." } });
+      }
+      return callVersionedApiHandler(handler, {
+        method: request.method,
+        path: internalPath,
+        ...(request.body === undefined ? {} : { body: request.body }),
+      }, request, reply, auth);
+    },
+  });
+}
+
+function registerVersionedApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, auth?: ProductAuthService): void {
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/graphs", handlers.workflowGraph, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs", handlers.workflowGraph, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/graphs/:graphId", handlers.workflowGraph, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs/:graphId/save", handlers.workflowGraph, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs/:graphId/runs", handlers.workflowRun, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/runs/:runId", handlers.workflowRun, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/runs/:runId/events", handlers.workflowRun, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/runs/:runId/cancel", handlers.workflowRun, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/runs/:runId/retry", handlers.workflowRun, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/boards/:boardId/tasks", handlers.agentLifecycle, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId", handlers.agentLifecycle, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId/events", handlers.agentLifecycle, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId/candidate-sets", handlers.agentLifecycle, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions", handlers.workspace, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId", handlers.workspace, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/exports/:format", handlers.workspace, auth);
+}
+
 function registerPostRoute(
   app: FastifyInstance,
   path: string,
@@ -144,6 +234,9 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   registerGetRoute(app, "/api/projects/:projectId/members", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/members/:actorId/role", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/members/:actorId/remove", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/api-tokens", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/api-tokens", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/api-tokens/:tokenId/revoke", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/comments", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/comments", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/comments/:threadId/replies", handlers.workspace, auth);
@@ -410,6 +503,7 @@ export async function createProductServer(
   if (apiHandlers !== undefined) {
     if (options.auth !== undefined) registerGoogleAuthRoutes(app, options.auth);
     registerApiRoutes(app, apiHandlers, options.auth);
+    registerVersionedApiRoutes(app, apiHandlers, options.auth);
   }
 
   if (options.serveStatic ?? true) {

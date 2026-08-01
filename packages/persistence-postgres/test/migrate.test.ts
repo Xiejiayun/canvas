@@ -664,3 +664,30 @@ test("v28 persists revision-pinned Project-member share links with bounded expir
   assert.match(links, /REFERENCES board_snapshot/);
   assert.match(replay, /operation IN \('create', 'revoke'\)/);
 });
+
+test("v29 persists hashed scoped Project API tokens with bounded lifetime and revocation", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+
+  const tokens = queries.find((query) => query.startsWith("CREATE TABLE project_api_token ("));
+  const expiry = queries.find((query) => query.startsWith("CREATE INDEX project_api_token_active_expiry_idx"));
+
+  assert.ok(tokens);
+  assert.ok(expiry);
+  assert.match(tokens, /token_hash ~ '\^sha256:\[0-9a-f\]\{64\}\$'/);
+  assert.match(tokens, /scope IN \('read', 'write'\)/);
+  assert.match(tokens, /expires_at <= created_at \+ INTERVAL '365 days'/);
+  assert.match(tokens, /ON DELETE CASCADE/);
+});

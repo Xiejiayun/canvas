@@ -5,6 +5,7 @@ import {
   type ApiHandler,
   type ProductApiHandlers,
 } from "./app";
+import type { ProductAuthService } from "./google-auth";
 
 const servers: Awaited<ReturnType<typeof createProductServer>>[] = [];
 
@@ -83,6 +84,26 @@ const routeCases = [
     method: "POST",
     url: "/api/projects/project-1/members/member-1/remove",
     body: { expectedRole: "viewer", idempotencyKey: "remove-1" },
+  },
+  {
+    name: "Project API tokens",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/api-tokens",
+  },
+  {
+    name: "create Project API token",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/api-tokens",
+    body: { name: "CI", scope: "write", expiresAt: "2026-09-01T00:00:00.000Z" },
+  },
+  {
+    name: "revoke Project API token",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/api-tokens/token-1/revoke",
+    body: { expectedStatus: "active" },
   },
   {
     name: "Canvas comments",
@@ -629,6 +650,97 @@ describe("product server", () => {
       expect(selectedHandler).toHaveBeenCalledTimes(1);
     });
   }
+
+  it.each([
+    ["graph list", "GET", "/api/v1/projects/project-1/graphs", "workflowGraph", "/api/projects/project-1/workflows", undefined],
+    ["run create", "POST", "/api/v1/projects/project-1/graphs/graph-1/runs", "workflowRun", "/api/projects/project-1/workflows/graph-1/runs", { idempotencyKey: "run-1" }],
+    ["run status", "GET", "/api/v1/projects/project-1/runs/run-1", "workflowRun", "/api/projects/project-1/workflow-runs/run-1", undefined],
+    ["task events", "GET", "/api/v1/boards/board-1/tasks/task-1/events?afterSequence=2", "agentLifecycle", "/api/boards/board-1/agent-tasks/task-1/events?afterSequence=2", undefined],
+    ["artifact export", "GET", "/api/v1/projects/project-1/artifacts/artifact-1/revisions/revision-1/exports/pdf", "workspace", "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pdf", undefined],
+  ] as const)("authenticates and maps versioned API %s", async (_name, method, url, handlerName, internalPath, body) => {
+    const selectedHandler = vi.fn(async () => ({
+      statusCode: method === "POST" ? 202 : 200,
+      body: { accepted: true },
+      headers: { "cache-control": "public", "x-canvas-api-version": "0" },
+    }));
+    const identity = {
+      actorId: "owner-1",
+      email: "owner@example.test",
+      displayName: "Owner",
+      authMethod: "api_token" as const,
+      apiTokenId: "token-1",
+      apiTokenProjectId: "project-1",
+      apiTokenScope: "write" as const,
+    };
+    const auth: ProductAuthService = {
+      publicConfig: () => ({ googleEnabled: false, developmentAuth: false, accessRestricted: false }),
+      authenticate: async () => undefined,
+      authenticateApiToken: vi.fn(async (authorization) => authorization === "Bearer canvas_pat_valid" ? identity : undefined),
+      beginGoogleLogin: async () => { throw new Error("unused"); },
+      completeGoogleLogin: async () => { throw new Error("unused"); },
+      logout: async () => "",
+      clearStateCookie: () => "",
+    };
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ [handlerName]: selectedHandler }),
+      auth,
+      serveStatic: false,
+    });
+    servers.push(server);
+    const response = await server.inject({
+      method,
+      url,
+      headers: { authorization: "Bearer canvas_pat_valid" },
+      ...(body === undefined ? {} : { payload: body }),
+    });
+    expect(response.statusCode).toBe(method === "POST" ? 202 : 200);
+    expect(response.headers["x-canvas-api-version"]).toBe("1");
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(selectedHandler).toHaveBeenCalledWith({
+      method,
+      path: internalPath,
+      ...(body === undefined ? {} : { body }),
+    }, identity);
+  });
+
+  it("rejects versioned API requests without a valid Bearer token", async () => {
+    const workflowRun = vi.fn(async () => ({ statusCode: 200, body: {} }));
+    const auth: ProductAuthService = {
+      publicConfig: () => ({ googleEnabled: false, developmentAuth: false, accessRestricted: false }),
+      authenticate: async () => ({ actorId: "cookie-user", email: "cookie@example.test", displayName: "Cookie", authMethod: "google" }),
+      authenticateApiToken: async () => undefined,
+      beginGoogleLogin: async () => { throw new Error("unused"); },
+      completeGoogleLogin: async () => { throw new Error("unused"); },
+      logout: async () => "",
+      clearStateCookie: () => "",
+    };
+    const server = await createProductServer({ apiHandlers: createHandlers({ workflowRun }), auth, serveStatic: false });
+    servers.push(server);
+    const response = await server.inject({ method: "GET", url: "/api/v1/projects/project-1/runs/run-1", headers: { cookie: "canvas_session=cookie" } });
+    expect(response.statusCode).toBe(401);
+    expect(response.headers["www-authenticate"]).toContain("invalid_token");
+    expect(response.json()).toEqual({ error: { code: "invalid_api_token", message: "A valid Project API token is required." } });
+    expect(workflowRun).not.toHaveBeenCalled();
+  });
+
+  it("keeps versioned API routes closed when authentication is not configured", async () => {
+    const workflowRun = vi.fn(async () => ({ statusCode: 200, body: {} }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workflowRun }),
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/v1/projects/project-1/runs/run-1",
+      headers: { authorization: "Bearer canvas_pat_unconfigured" },
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.headers["www-authenticate"]).toContain("invalid_token");
+    expect(workflowRun).not.toHaveBeenCalled();
+  });
 
   it("accepts bounded ResearchSource payloads above Fastify's default body limit", async () => {
     const workspace = vi.fn(async () => ({ statusCode: 200, body: { accepted: true } }));

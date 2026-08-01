@@ -7,7 +7,13 @@ import {
 } from "node:crypto";
 
 import type { FastifyInstance } from "fastify";
-import type { GoogleAuthStore, ProductRequestIdentity } from "@societas/product-runtime";
+import {
+  hashProjectApiTokenSecret,
+  isProjectApiTokenSecret,
+  type GoogleAuthStore,
+  type ProductRequestIdentity,
+  type ProjectApiTokenAuthenticationPort,
+} from "@societas/product-runtime";
 
 export type { ProductRequestIdentity } from "@societas/product-runtime";
 
@@ -44,6 +50,7 @@ interface CompletedLogin {
 
 export interface GoogleAuthServiceOptions {
   store: GoogleAuthStore;
+  apiTokens?: ProjectApiTokenAuthenticationPort;
   googleEnabled: boolean;
   clientId?: string;
   clientSecret?: string;
@@ -69,6 +76,7 @@ export interface GoogleAuthServiceOptions {
 export interface ProductAuthService {
   publicConfig(): PublicAuthConfig;
   authenticate(cookieHeader: string | undefined): Promise<ProductRequestIdentity | undefined>;
+  authenticateApiToken(authorizationHeader: string | undefined): Promise<ProductRequestIdentity | undefined>;
   beginGoogleLogin(returnTo?: string): Promise<{ authorizationUrl: string; stateCookie: string }>;
   completeGoogleLogin(query: unknown, cookieHeader: string | undefined): Promise<CompletedLogin>;
   logout(cookieHeader: string | undefined): Promise<string>;
@@ -329,6 +337,25 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
         email: session.email,
         displayName: session.displayName,
         authMethod: "google",
+      };
+    },
+
+    async authenticateApiToken(authorizationHeader) {
+      const match = /^Bearer ([^\s]+)$/u.exec(authorizationHeader ?? "");
+      const secret = match?.[1];
+      if (secret === undefined || !isProjectApiTokenSecret(secret)) return undefined;
+      const principal = await options.apiTokens?.authenticateToken(
+        hashProjectApiTokenSecret(secret),
+        now().toISOString(),
+      );
+      return principal === undefined ? undefined : {
+        actorId: principal.actorId,
+        email: principal.email,
+        displayName: principal.displayName,
+        authMethod: "api_token",
+        apiTokenId: principal.tokenId,
+        apiTokenProjectId: principal.projectId,
+        apiTokenScope: principal.scope,
       };
     },
 

@@ -1749,7 +1749,54 @@ const MIGRATIONS: readonly Migration[] = [
          CONSTRAINT project_share_link_write_link_fkey
            FOREIGN KEY (tenant_id, project_id, link_id)
            REFERENCES project_share_link (tenant_id, project_id, link_id)
+      )`,
+    ],
+  },
+  {
+    version: 29,
+    name: "project_api_tokens",
+    statements: [
+      `CREATE TABLE project_api_token (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         token_id TEXT NOT NULL,
+         token_hash TEXT NOT NULL,
+         name TEXT NOT NULL,
+         scope TEXT NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         expires_at TIMESTAMPTZ NOT NULL,
+         last_used_at TIMESTAMPTZ,
+         revoked_by TEXT,
+         revoked_at TIMESTAMPTZ,
+         CONSTRAINT project_api_token_pkey PRIMARY KEY (tenant_id, project_id, token_id),
+         CONSTRAINT project_api_token_hash_key UNIQUE (token_hash),
+         CONSTRAINT project_api_token_identity_check CHECK (
+           tenant_id <> '' AND project_id <> '' AND token_id <> ''
+           AND token_hash ~ '^sha256:[0-9a-f]{64}$'
+           AND length(btrim(name)) BETWEEN 1 AND 80 AND created_by <> ''
+         ),
+         CONSTRAINT project_api_token_scope_check CHECK (scope IN ('read', 'write')),
+         CONSTRAINT project_api_token_expiry_check CHECK (
+           created_at < expires_at AND expires_at <= created_at + INTERVAL '365 days'
+         ),
+         CONSTRAINT project_api_token_usage_check CHECK (
+           last_used_at IS NULL OR last_used_at >= created_at
+         ),
+         CONSTRAINT project_api_token_revocation_check CHECK (
+           (revoked_at IS NULL AND revoked_by IS NULL)
+           OR (revoked_at IS NOT NULL AND revoked_by IS NOT NULL AND revoked_by <> ''
+             AND revoked_at >= created_at)
+         ),
+         CONSTRAINT project_api_token_creator_fkey
+           FOREIGN KEY (tenant_id, project_id, created_by)
+           REFERENCES project_membership (tenant_id, project_id, actor_id)
+           ON DELETE CASCADE
        )`,
+      `CREATE INDEX project_api_token_project_idx
+         ON project_api_token (tenant_id, project_id, created_at DESC, token_id)`,
+      `CREATE INDEX project_api_token_active_expiry_idx
+         ON project_api_token (expires_at) WHERE revoked_at IS NULL`,
     ],
   },
 ];

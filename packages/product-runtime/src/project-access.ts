@@ -29,7 +29,7 @@ export interface ProjectMembershipPort {
 export type ProjectAccessResolution =
   | { status: "allowed"; access: ProjectAccess }
   | { status: "not_found" }
-  | { status: "forbidden"; access: ProjectAccess };
+  | { status: "forbidden"; access: ProjectAccess; reason: "project_role" | "api_token_scope" };
 
 function capabilities(role: ProjectMembershipRole): ProjectAccessCapabilities {
   const edit = role === "owner" || role === "editor";
@@ -76,6 +76,12 @@ export class ProjectAccessAuthorizer {
         ? access(identity, this.config.projectId, "editor")
         : undefined;
     }
+    if (
+      identity.authMethod === "api_token"
+      && (identity.apiTokenProjectId !== this.config.projectId
+        || identity.apiTokenId === undefined
+        || identity.apiTokenScope === undefined)
+    ) return undefined;
     let membership = await this.memberships.getMembership(
       this.config.tenantId,
       this.config.projectId,
@@ -109,8 +115,15 @@ export class ProjectAccessAuthorizer {
     const resolved = await this.resolve(identity);
     if (resolved === undefined) return { status: "not_found" };
     const method = methodOf(raw);
+    if (
+      identity.authMethod === "api_token"
+      && identity.apiTokenScope === "read"
+      && method !== undefined
+      && method !== "GET"
+      && method !== "HEAD"
+    ) return { status: "forbidden", access: resolved, reason: "api_token_scope" };
     return method !== undefined && method !== "GET" && method !== "HEAD" && !resolved.capabilities.edit
-      ? { status: "forbidden", access: resolved }
+      ? { status: "forbidden", access: resolved, reason: "project_role" }
       : { status: "allowed", access: resolved };
   }
 }
@@ -128,6 +141,18 @@ export function projectAccessDeniedResponse(result: Exclude<ProjectAccessResolut
     return {
       statusCode: 404,
       body: { rejection: { code: "resource_not_found", message: "Resource not found." } },
+    };
+  }
+  if (result.reason === "api_token_scope") {
+    return {
+      statusCode: 403,
+      body: {
+        rejection: {
+          code: "insufficient_api_token_scope",
+          message: "This API token is read-only for the requested operation.",
+          detail: { actualScope: "read", requiredScopes: ["write"] },
+        },
+      },
     };
   }
   return {

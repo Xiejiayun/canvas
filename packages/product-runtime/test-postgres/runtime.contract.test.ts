@@ -6,11 +6,13 @@ import { Pool } from "pg";
 
 import {
   createPostgresRuntimeComposition,
+  hashProjectApiTokenSecret,
   ProductRuntime,
   type PostgresRuntimeHttpFactory,
   type PostgresRuntimePool,
   type ProductRuntimeConfig,
   type GoogleAuthStore,
+  type ProjectApiTokenAuthenticationPort,
   type ProductRequestIdentity,
 } from "../src/index.js";
 
@@ -199,6 +201,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     let workflowRunHandler: LifecycleHandler | undefined;
     let presenceHandler: LifecycleHandler | undefined;
     let authStore: GoogleAuthStore | undefined;
+    let apiTokenStore: ProjectApiTokenAuthenticationPort | undefined;
     let readiness: (() => boolean) | undefined;
     let listening = false;
     const httpFactory: PostgresRuntimeHttpFactory = {
@@ -211,6 +214,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         candidateHandler = input.candidateHandler;
         presenceHandler = input.presenceHandler;
         readiness = input.isReady;
+        apiTokenStore = input.apiTokenStore;
         return {
           async listen() {
             assert.equal(input.isReady(), false);
@@ -255,6 +259,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(workflowGraphHandler);
     assert.ok(workflowRunHandler);
     assert.ok(authStore);
+    assert.ok(apiTokenStore);
 
     const googlePrincipal: ProductRequestIdentity = {
       actorId: "google:runtime-owner",
@@ -327,6 +332,68 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       role: "owner",
       capabilities: { read: true, edit: true, comment: true, manageMembers: true },
     });
+
+    const tokenExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1_000).toISOString();
+    const tokenCreated = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/api-tokens",
+      body: { name: "Runtime read client", scope: "read", expiresAt: tokenExpiresAt },
+    }, googlePrincipal);
+    assert.equal(tokenCreated.statusCode, 201);
+    const tokenBody = objectBody(tokenCreated) as {
+      apiToken: { tokenId: string; scope: "read"; status: "active" };
+      secret: string;
+    };
+    assert.match(tokenBody.secret, /^canvas_pat_[A-Za-z0-9_-]{43}$/u);
+    assert.equal(JSON.stringify(tokenBody.apiToken).includes(tokenBody.secret), false);
+    const tokenPrincipal = await apiTokenStore.authenticateToken(
+      hashProjectApiTokenSecret(tokenBody.secret),
+      new Date().toISOString(),
+    );
+    assert.ok(tokenPrincipal);
+    const tokenIdentity: ProductRequestIdentity = {
+      actorId: tokenPrincipal.actorId,
+      email: tokenPrincipal.email,
+      displayName: tokenPrincipal.displayName,
+      authMethod: "api_token",
+      apiTokenId: tokenPrincipal.tokenId,
+      apiTokenProjectId: tokenPrincipal.projectId,
+      apiTokenScope: tokenPrincipal.scope,
+    };
+    assert.equal((await workflowGraphHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/workflows",
+    }, tokenIdentity)).statusCode, 200);
+    const readWriteDenied = await workflowGraphHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/workflows",
+      body: {},
+    }, tokenIdentity);
+    assert.equal(readWriteDenied.statusCode, 403);
+    assert.equal((objectBody(readWriteDenied)["rejection"] as { code: string }).code, "insufficient_api_token_scope");
+    const tokenRevoked = await workspaceHandler({
+      method: "POST",
+      path: `/api/projects/project-demo/api-tokens/${encodeURIComponent(tokenBody.apiToken.tokenId)}/revoke`,
+      body: { expectedStatus: "active" },
+    }, googlePrincipal);
+    assert.equal(tokenRevoked.statusCode, 200);
+    assert.equal(await apiTokenStore.authenticateToken(hashProjectApiTokenSecret(tokenBody.secret), new Date().toISOString()), undefined);
+    assert.equal(await apiTokenStore.authenticateToken(`sha256:${"f".repeat(64)}`, new Date().toISOString()), undefined);
+
+    const expiringToken = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/api-tokens",
+      body: { name: "Runtime expiring client", scope: "write", expiresAt: tokenExpiresAt },
+    }, googlePrincipal);
+    assert.equal(expiringToken.statusCode, 201);
+    const expiringSecret = (objectBody(expiringToken) as { secret: string }).secret;
+    assert.equal(
+      await apiTokenStore.authenticateToken(
+        hashProjectApiTokenSecret(expiringSecret),
+        new Date(Date.parse(tokenExpiresAt) + 1).toISOString(),
+      ),
+      undefined,
+    );
 
     const accessPool = new Pool({ connectionString: config.databaseUrl });
     const seedMembership = async (principal: ProductRequestIdentity, role: "editor" | "commenter" | "viewer") => {

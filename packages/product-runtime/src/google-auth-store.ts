@@ -24,7 +24,10 @@ export interface ProductRequestIdentity {
   actorId: string;
   email: string;
   displayName: string;
-  authMethod: "google" | "development" | "service";
+  authMethod: "google" | "development" | "service" | "api_token";
+  apiTokenId?: string;
+  apiTokenProjectId?: string;
+  apiTokenScope?: "read" | "write";
 }
 
 export interface GoogleAuthStore {

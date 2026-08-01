@@ -940,3 +940,27 @@ depends on durable revision, graph, and Agent truth established earlier.
   completion. The external API/SDK and automation surfaces, real Google
   OAuth-client acceptance, and the final Azure deployment audit remain; Phase 6
   is not complete.
+- Phase 6 batch 24 is complete: PostgreSQL v29 now persists Project API tokens
+  as unique SHA-256 digests with explicit `read` or `write` scope, a maximum
+  365-day lifetime, a 50-active-token Project quota, durable revocation, bounded
+  recent listing, and a 15-minute `lastUsedAt` write throttle. The plaintext
+  `canvas_pat_` secret is returned exactly once and never appears in list or
+  persistence projections; deleting the creator's membership cascades the
+  token, so every request inherits the creator's current role as well as the
+  narrower token scope. Browser cookies are never accepted on the new
+  `/api/v1` surface. Versioned Graph, Run, Agent Task, candidate-set, Artifact
+  revision, and export routes require Bearer authentication, return explicit
+  version/no-store headers, preserve existing durable handlers, and fail closed
+  for missing, malformed, invalid, expired, or revoked credentials. Owners now
+  manage tokens inside Members & access with name, scope, lifetime, one-time
+  copy/dismiss, last-use status, and two-step revocation. Product tests pass
+  307/307, Product Runtime tests pass 160/160, Persistence unit tests pass
+  105/105, the complete 174-case real PostgreSQL suite and Product Runtime
+  PostgreSQL E2E pass, and repository-wide verification succeeds.
+  Production-build browser acceptance proved create/copy/dismiss/use/revoke,
+  `200` for a valid read, `403` for a read-token write, `401` for cookie-only,
+  invalid, and revoked access, no horizontal overflow at 1440 x 900,
+  1034 x 780, or 600 x 780, and zero console warnings, errors, or failed UI
+  requests. TypeScript/Python SDKs, authenticated MCP, Webhooks and scheduled
+  automation, real Google OAuth-client acceptance, and the final Azure
+  deployment audit remain; Phase 6 is not complete.

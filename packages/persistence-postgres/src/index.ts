@@ -91,6 +91,20 @@ export {
   PROJECT_MEMBERSHIP_ROLES,
 } from "./project-membership-store.js";
 export {
+  PostgresProjectApiTokenStore,
+  ProjectApiTokenStoreError,
+  PROJECT_API_TOKEN_SCOPES,
+} from "./project-api-token-store.js";
+export type {
+  CreateProjectApiTokenInput,
+  ProjectApiToken,
+  ProjectApiTokenPrincipal,
+  ProjectApiTokenScope,
+  ProjectApiTokenStatus,
+  ProjectApiTokenStoreErrorCode,
+  RevokeProjectApiTokenInput,
+} from "./project-api-token-store.js";
+export {
   PostgresProjectShareLinkStore,
   ProjectShareLinkStoreError,
 } from "./project-share-link-store.js";
