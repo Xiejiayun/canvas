@@ -637,7 +637,29 @@ depends on durable revision, graph, and Agent truth established earlier.
   completed a two-block Image Run with six durable events, loaded and downloaded
   the protected 1024 x 1024 result, restored the same revision after a runtime
   restart, and verified the 1034 px layout without MiniMap overlap or browser
-  errors. Reproducible React/HTML/ZIP deliverables are the next Phase 5 batch.
+  errors.
+- Phase 5 batch 12 is complete: native UI revisions now produce a deterministic,
+  self-contained interactive HTML preview and a reproducible React/Vite
+  TypeScript project ZIP. The builder pins React 19.2.7, React DOM 19.2.7, and
+  Vite 7.2.4; fixes ZIP entry order, storage mode, and timestamps; and records
+  builder version, source hash, output hash, file name, media type, and exact
+  byte size. A generated ZIP was independently extracted, installed with its
+  frozen lockfile through the public Azure npm mirror, and built successfully.
+  Protected HTML/ZIP routes are Project-authorized and use `private, no-store`,
+  `nosniff`, same-origin resource policy, no-referrer policy, and a sandboxed CSP
+  that allows scripts but forbids same-origin access and network connections.
+  Export blocks now default to HTML, persist preview/download URLs and complete
+  provenance, and render a responsive sandboxed iframe plus Preview and Download
+  controls in the Workflow inspector. Workflow Graph tests pass 25/25, Product
+  Runtime tests 116/116, Product tests 214/214, the complete 153-case real
+  PostgreSQL suite and runtime PostgreSQL E2E pass, and repository-wide
+  verification succeeds. Production-build Playwright acceptance on a clean
+  PostgreSQL database completed `Input -> Prototype -> ZIP Export`, switched all
+  three preview pages, downloaded the exact 49,928-byte durable ZIP, matched its
+  SHA-256 after runtime restart, verified response security headers, found no
+  browser errors or warnings, and visually cleared the 1034 x 780 layout without
+  overlap or preview scrollbars. PDF/PNG, PPTX, DOCX, XLSX, broader artifact
+  history, and their rendered visual verification remain later Phase 5 batches.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

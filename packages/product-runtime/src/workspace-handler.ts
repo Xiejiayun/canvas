@@ -28,6 +28,7 @@ import {
 } from "@societas/project-context";
 
 import { diagramToPng, diagramToSvg } from "./diagram-export.js";
+import { buildUiDeliverable } from "./ui-deliverable.js";
 import {
   deterministicPrototypeGenerationProvider,
   type PrototypeGenerationProvider,
@@ -70,6 +71,7 @@ export interface WorkspaceIdentitySource {
 interface HandlerResponse {
   statusCode: number;
   body: unknown;
+  headers?: Record<string, string>;
 }
 
 interface RequestEnvelope {
@@ -1364,7 +1366,7 @@ export function createWorkspaceReadHandler(
       };
     }
 
-    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png)$/.exec(suffix);
+    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png|html|zip)$/.exec(suffix);
     if (request.method === "GET" && exportMatch !== null) {
       const artifactId = decodePathSegment(exportMatch[1]);
       const revisionId = decodePathSegment(exportMatch[2]);
@@ -1378,6 +1380,38 @@ export function createWorkspaceReadHandler(
         || revision.projectId !== projectId
         || revision.artifactId !== artifact.artifactId
       ) return rejection(404, "artifact_revision_not_found", "Artifact revision was not found.");
+      if (format === "html" || format === "zip") {
+        if (revision.document.kind !== "ui") {
+          return rejection(422, "artifact_not_exportable", "Only UI Prototype revisions support HTML and React ZIP export.");
+        }
+        let deliverable;
+        try {
+          deliverable = buildUiDeliverable(revision);
+        } catch {
+          return rejection(422, "artifact_not_exportable", "The UI Prototype revision could not be built safely.");
+        }
+        const file = deliverable[format];
+        const contentSecurityPolicy = format === "html"
+          ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+          : "default-src 'none'; sandbox";
+        return {
+          statusCode: 200,
+          body: file.bytes,
+          headers: {
+            "cache-control": "private, no-store",
+            "content-type": file.mediaType,
+            "content-disposition": `${format === "html" ? "inline" : "attachment"}; filename="${file.filename}"`,
+            "content-security-policy": contentSecurityPolicy,
+            "cross-origin-resource-policy": "same-origin",
+            "referrer-policy": "no-referrer",
+            "x-content-type-options": "nosniff",
+            "x-canvas-builder-version": deliverable.builderVersion,
+            "x-canvas-content-hash": file.contentHash,
+            "x-canvas-source-content-hash": deliverable.sourceContentHash,
+            "x-canvas-size-bytes": String(file.bytes.length),
+          },
+        };
+      }
       if (revision.document.kind !== "diagram") {
         return rejection(422, "artifact_not_exportable", "Only Diagram revisions support SVG and PNG export.");
       }

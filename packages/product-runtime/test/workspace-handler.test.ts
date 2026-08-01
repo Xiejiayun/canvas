@@ -133,15 +133,15 @@ function uiDocument(): PrototypeArtifactDocument {
   };
 }
 
-async function durablePort(options: { conflict?: boolean; currentRevisionId?: string } = {}) {
+async function durablePort(options: { conflict?: boolean; currentRevisionId?: string; document?: PrototypeArtifactDocument } = {}) {
   const persistence = new InMemoryPersistenceAdapter();
   await persistence.saveBoardSnapshot(structuredClone(snapshot));
   const boardService = new BoardService(persistence);
-  const document = uiDocument();
+  const document = options.document ?? uiDocument();
   let artifact: PrototypeArtifactRecord = {
     artifactId: "artifact-1",
     projectId: "project-demo",
-    kind: "ui",
+    kind: document.kind,
     currentRevisionId: options.currentRevisionId ?? "artifact-revision-2",
     createdBy: "human-demo",
     createdAt: board.createdAt,
@@ -635,4 +635,46 @@ test("saving rejects invalid placement dimensions, stale revisions, and board co
   assert.equal(conflict.statusCode, 409);
   assert.equal((conflict.body as { rejection: { code: string } }).rejection.code, "draft_save_conflict");
   assert.equal(conflicted.savedRevisions.length, 0);
+});
+
+test("UI HTML and React ZIP exports are deterministic protected bytes with exact provenance", async () => {
+  const setup = await durablePort();
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" });
+  const basePath = "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/export";
+  const firstHtml = await handler({ method: "GET", path: `${basePath}.html` });
+  const secondHtml = await handler({ method: "GET", path: `${basePath}.html` });
+  const zip = await handler({ method: "GET", path: `${basePath}.zip` });
+
+  assert.equal(firstHtml.statusCode, 200);
+  assert.ok(Buffer.isBuffer(firstHtml.body));
+  assert.deepEqual(firstHtml.body, secondHtml.body);
+  assert.match(firstHtml.body.toString("utf8"), /^<!doctype html>/u);
+  assert.equal(firstHtml.headers?.["cache-control"], "private, no-store");
+  assert.equal(firstHtml.headers?.["content-type"], "text/html; charset=utf-8");
+  assert.equal(firstHtml.headers?.["content-disposition"], "inline; filename=\"durable-workspace.html\"");
+  assert.match(firstHtml.headers?.["content-security-policy"] ?? "", /sandbox allow-scripts/u);
+  assert.doesNotMatch(firstHtml.headers?.["content-security-policy"] ?? "", /allow-same-origin/u);
+  assert.match(firstHtml.headers?.["x-canvas-content-hash"] ?? "", /^sha256:[a-f0-9]{64}$/u);
+  assert.match(firstHtml.headers?.["x-canvas-source-content-hash"] ?? "", /^sha256:[a-f0-9]{64}$/u);
+  assert.equal(firstHtml.headers?.["x-canvas-builder-version"], "canvas-ui-deliverable@1");
+  assert.equal(firstHtml.headers?.["x-canvas-size-bytes"], String(firstHtml.body.length));
+
+  assert.equal(zip.statusCode, 200);
+  assert.ok(Buffer.isBuffer(zip.body));
+  assert.equal(zip.body.readUInt32LE(0), 0x04034b50);
+  assert.equal(zip.headers?.["content-type"], "application/zip");
+  assert.equal(zip.headers?.["content-disposition"], "attachment; filename=\"durable-workspace-react.zip\"");
+  assert.equal(zip.headers?.["cache-control"], "private, no-store");
+});
+
+test("HTML and ZIP export fail closed for non-UI revisions", async () => {
+  const document = generateDemoPrototype({ kind: "diagram", prototypeId: "artifact-1", intent: "Architecture", now: SAVED_AT });
+  const setup = await durablePort({ document });
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" });
+  const response = await handler({
+    method: "GET",
+    path: "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/export.html",
+  });
+  assert.equal(response.statusCode, 422);
+  assert.equal((response.body as { rejection: { code: string } }).rejection.code, "artifact_not_exportable");
 });

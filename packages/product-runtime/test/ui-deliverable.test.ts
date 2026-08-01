@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { access, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import test from "node:test";
+
+import {
+  generateDemoPrototype,
+  type PrototypeArtifactRevisionRecord,
+} from "@societas/prototype-artifacts";
+
+import { buildUiDeliverable, UI_DELIVERABLE_BUILDER_VERSION } from "../src/index.js";
+
+const run = promisify(execFile);
+const NOW = "2026-08-01T03:00:00.000Z";
+
+function revision(kind: "web" | "diagram" = "web"): PrototypeArtifactRevisionRecord {
+  const document = generateDemoPrototype({ kind, prototypeId: "prototype-1", intent: "Incident command workspace", now: NOW });
+  return {
+    revisionId: "revision-1",
+    artifactId: "artifact-1",
+    projectId: "project-1",
+    revisionNumber: 1,
+    status: "kept",
+    document,
+    contentHash: createHash("sha256").update(JSON.stringify(document)).digest("hex"),
+    createdBy: "human-1",
+    createdAt: NOW,
+  };
+}
+
+function archiveEntries(bytes: Buffer): Map<string, Buffer> {
+  const entries = new Map<string, Buffer>();
+  let offset = 0;
+  while (bytes.readUInt32LE(offset) === 0x04034b50) {
+    assert.equal(bytes.readUInt16LE(offset + 8), 0, "entries use deterministic store mode");
+    assert.equal(bytes.readUInt16LE(offset + 10), 0, "entries use a fixed time");
+    assert.equal(bytes.readUInt16LE(offset + 12), 0x0021, "entries use 1980-01-01");
+    const size = bytes.readUInt32LE(offset + 18);
+    const nameLength = bytes.readUInt16LE(offset + 26);
+    const extraLength = bytes.readUInt16LE(offset + 28);
+    const nameStart = offset + 30;
+    const dataStart = nameStart + nameLength + extraLength;
+    const name = bytes.subarray(nameStart, nameStart + nameLength).toString("utf8");
+    entries.set(name, bytes.subarray(dataStart, dataStart + size));
+    offset = dataStart + size;
+  }
+  assert.equal(bytes.readUInt32LE(offset), 0x02014b50, "ZIP has a central directory");
+  assert.equal(bytes.readUInt32LE(bytes.length - 22), 0x06054b50, "ZIP has an end record");
+  assert.equal(bytes.readUInt16LE(bytes.length - 12), entries.size);
+  return entries;
+}
+
+test("UI deliverables rebuild byte-identically with valid self-contained HTML and ZIP entries", () => {
+  const first = buildUiDeliverable(revision());
+  const second = buildUiDeliverable(revision());
+  assert.deepEqual(first, second);
+  assert.equal(first.builderVersion, UI_DELIVERABLE_BUILDER_VERSION);
+  assert.match(first.sourceContentHash, /^sha256:[a-f0-9]{64}$/u);
+  assert.equal(first.html.contentHash, `sha256:${createHash("sha256").update(first.html.bytes).digest("hex")}`);
+  assert.equal(first.zip.contentHash, `sha256:${createHash("sha256").update(first.zip.bytes).digest("hex")}`);
+
+  const html = first.html.bytes.toString("utf8");
+  assert.match(html, /^<!doctype html>/u);
+  assert.match(html, /const prototype=/u);
+  assert.doesNotMatch(html, /https?:\/\//u);
+  assert.doesNotMatch(html, /<script[^>]+src=/u);
+
+  const entries = archiveEntries(first.zip.bytes);
+  assert.deepEqual([...entries.keys()], first.zip.entries);
+  assert.deepEqual([...entries.keys()], [
+    ".npmrc",
+    "canvas-deliverable.json",
+    "index.html",
+    "package.json",
+    "pnpm-lock.yaml",
+    "README.md",
+    "src/main.tsx",
+    "src/prototype.ts",
+    "src/styles.css",
+    "tsconfig.json",
+  ]);
+  assert.equal(entries.get("pnpm-lock.yaml")?.length, 17_066);
+  assert.equal(createHash("sha256").update(entries.get("pnpm-lock.yaml")!).digest("hex"), "fcce13ea9ba13b87339dba5403b4930d87438ebdaa3d88d8505118d9a381bdec");
+  assert.deepEqual(JSON.parse(entries.get("package.json")!.toString("utf8")), {
+    dependencies: { react: "19.2.7", "react-dom": "19.2.7" },
+    devDependencies: { vite: "7.2.4" },
+    name: "canvas-incident-command-workspace",
+    private: true,
+    scripts: { build: "vite build", dev: "vite", preview: "vite preview" },
+    type: "module",
+    version: "1.0.0",
+  });
+});
+
+test("generated React/Vite TypeScript project builds with its pinned dependency versions", { timeout: 120_000 }, async () => {
+  const deliverable = buildUiDeliverable(revision());
+  const entries = archiveEntries(deliverable.zip.bytes);
+  const directory = await mkdtemp(join(tmpdir(), "canvas-ui-deliverable-"));
+  try {
+    for (const [path, bytes] of entries) {
+      const target = join(directory, ...path.split("/"));
+      await mkdir(join(target, ".."), { recursive: true });
+      await writeFile(target, bytes);
+    }
+    const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
+    const repositoryDependencies = join(repositoryRoot, "node_modules");
+    const productDependencies = join(repositoryRoot, "apps", "product", "node_modules");
+    await symlink(productDependencies, join(directory, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+    await run(process.execPath, [join(repositoryDependencies, "vite", "bin", "vite.js"), "build"], { cwd: directory });
+    await access(join(directory, "dist", "index.html"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("UI deliverable builder fails closed for non-UI revisions", () => {
+  assert.throws(() => buildUiDeliverable(revision("diagram")), /Only UI Prototype revisions/u);
+});

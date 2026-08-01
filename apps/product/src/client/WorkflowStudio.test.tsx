@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { createWorkflowBlock } from "./workflow-editor";
 import { WorkflowBlockInspector } from "./WorkflowStudio";
+import type { WorkflowRunSnapshot } from "@societas/workflow-graph/client";
 
 describe("Workflow Image inspector", () => {
   it("renders capability, upload, local edit, output, crop, adjustment, and expansion controls", () => {
@@ -31,5 +32,75 @@ describe("Workflow Image inspector", () => {
     expect(html).toContain("Adjustments");
     expect(html).toContain("Expand canvas");
     expect(html).toContain("PNG");
+  });
+});
+
+describe("Workflow deliverable inspector", () => {
+  it("renders a sandboxed hosted preview, download, hashes, and source revision", () => {
+    const block = createWorkflowBlock("export", "export-1", 0);
+    const now = "2026-08-01T04:00:00.000Z";
+    const value = {
+      schemaVersion: 1,
+      artifactId: "artifact-1",
+      revisionId: "revision-1",
+      format: "zip",
+      url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.zip",
+      previewUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.html",
+      downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.zip",
+      filename: "incident-workspace-react.zip",
+      mediaType: "application/zip",
+      sizeBytes: 42_000,
+      contentHash: `sha256:${"a".repeat(64)}`,
+      sourceContentHash: `sha256:${"b".repeat(64)}`,
+      builderVersion: "canvas-ui-deliverable@1",
+    };
+    const run: WorkflowRunSnapshot = {
+      run: {
+        runId: "run-1",
+        projectId: "project-1",
+        graphId: "graph-1",
+        graphVersion: 1,
+        policy: { maxParallelism: 2, maxAttemptsPerBlock: 2 },
+        createdBy: "human-1",
+        createdAt: now,
+      },
+      status: "succeeded",
+      highWaterSequence: 3,
+      blocks: [{
+        blockId: block.blockId,
+        status: "succeeded",
+        attempts: [{
+          attemptNumber: 1,
+          status: "succeeded",
+          startedAt: now,
+          finishedAt: now,
+          outputs: [{ portId: "export", context: { kind: "export-artifact", value } }],
+        }],
+      }],
+      startedAt: now,
+      finishedAt: now,
+    };
+    const html = renderToStaticMarkup(<WorkflowBlockInspector
+      block={block}
+      disabled={false}
+      run={run}
+      models={[]}
+      projectId="project-1"
+      imageCapability={{ enabled: false }}
+      uploadingImage={false}
+      researchSources={[]}
+      onChange={() => undefined}
+      onDelete={() => undefined}
+      onExpandList={() => undefined}
+      onUploadImage={() => undefined}
+    />);
+
+    expect(html).toContain("React project ready");
+    expect(html).toContain("sandbox=\"allow-scripts\"");
+    expect(html).not.toContain("allow-same-origin");
+    expect(html).toContain("Preview");
+    expect(html).toContain("Download");
+    expect(html).toContain("Provenance");
+    expect(html).toContain("revision-1");
   });
 });

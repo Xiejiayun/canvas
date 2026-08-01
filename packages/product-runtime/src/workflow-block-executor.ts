@@ -41,6 +41,7 @@ import { extractWebPageText } from "./research-url-importer.js";
 interface HandlerResponse {
   statusCode: number;
   body: unknown;
+  headers?: Record<string, string>;
 }
 
 export interface ProductWorkflowBlockExecutorConfig {
@@ -1329,6 +1330,46 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
     const response = await this.#deps.workspaceHandler({ method: "GET", path: url });
     if (response.statusCode !== 200) {
       providerFailure("artifact_export_failed", `Artifact export failed with status ${response.statusCode}.`);
+    }
+    if (block.config.format === "html" || block.config.format === "zip") {
+      const headers = response.headers ?? {};
+      const bytes = Buffer.isBuffer(response.body) ? response.body : undefined;
+      const contentHash = headers["x-canvas-content-hash"];
+      const sourceContentHash = headers["x-canvas-source-content-hash"];
+      const builderVersion = headers["x-canvas-builder-version"];
+      const mediaType = headers["content-type"];
+      const sizeBytes = Number(headers["x-canvas-size-bytes"]);
+      const filename = /^\s*(?:inline|attachment); filename="([A-Za-z0-9._-]+)"\s*$/u.exec(headers["content-disposition"] ?? "")?.[1];
+      if (
+        bytes === undefined
+        || !/^sha256:[a-f0-9]{64}$/u.test(contentHash ?? "")
+        || sha256(bytes) !== contentHash
+        || !/^sha256:[a-f0-9]{64}$/u.test(sourceContentHash ?? "")
+        || typeof builderVersion !== "string"
+        || builderVersion.length === 0
+        || builderVersion.length > 120
+        || mediaType !== (block.config.format === "html" ? "text/html; charset=utf-8" : "application/zip")
+        || !Number.isSafeInteger(sizeBytes)
+        || sizeBytes !== bytes.length
+        || filename === undefined
+      ) {
+        providerFailure("artifact_export_invalid", "Artifact export metadata or bytes were invalid.", false);
+      }
+      const previewUrl = `/api/projects/${encodeURIComponent(this.#config.projectId)}/artifacts/${encodeURIComponent(artifact.artifactId)}/revisions/${encodeURIComponent(artifact.revisionId)}/export.html`;
+      return output("export", "export-artifact", {
+        schemaVersion: 1,
+        ...artifact,
+        format: block.config.format,
+        url,
+        previewUrl,
+        downloadUrl: url,
+        filename,
+        mediaType,
+        sizeBytes,
+        contentHash,
+        sourceContentHash: sourceContentHash as string,
+        builderVersion,
+      });
     }
     return output("export", "export-artifact", { ...artifact, format: block.config.format, url });
   }

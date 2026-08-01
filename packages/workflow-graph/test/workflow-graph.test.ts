@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  WORKFLOW_EXPORT_FORMATS,
   topologicalWorkflowBlockIds,
   validateWorkflowGraphDocument,
   WorkflowGraphValidationError,
@@ -216,6 +217,22 @@ test("Deep Research closes models, search scopes, documents, and bounded loop de
     }),
     (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".startDate"),
   );
+});
+
+test("Export closes self-contained HTML and React ZIP alongside native formats", () => {
+  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip"]);
+  const exportBlock = block("export", "export", 0);
+  assert.ok(exportBlock.kind === "export");
+  for (const format of WORKFLOW_EXPORT_FORMATS) {
+    assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({
+      blocks: [{ ...exportBlock, config: { format } }],
+      edges: [],
+    })));
+  }
+  assert.throws(() => validateWorkflowGraphDocument(graph({
+    blocks: [{ ...exportBlock, config: { format: "pdf" } } as unknown as WorkflowBlock],
+    edges: [],
+  })), (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".format"));
 });
 
 test("Browser requires an allowed HTTPS origin and bounded controlled actions", () => {

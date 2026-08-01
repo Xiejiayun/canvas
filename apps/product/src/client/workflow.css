@@ -278,6 +278,25 @@
 .workflow-image-result > details { padding-top: 6px; border-top: 1px solid #eee3f1; }
 .workflow-image-result > details summary { color: #7c3d86; cursor: pointer; font-size: 7px; font-weight: 730; }
 .workflow-image-result > details pre { max-height: 180px; margin: 6px 0 0; overflow: auto; color: #5f5365; font-family: ui-monospace, Consolas, monospace; font-size: 7px; white-space: pre-wrap; }
+.workflow-deliverable { display: grid; gap: 8px; padding: 9px; border: 1px solid #cbd9ee; border-radius: 11px; background: #f7faff; }
+.workflow-deliverable > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px; }
+.workflow-deliverable > header > div { display: flex; min-width: 0; align-items: center; gap: 6px; }
+.workflow-deliverable > header > div:first-child > span { display: grid; width: 27px; height: 27px; flex: none; place-items: center; border-radius: 8px; color: #315f9a; background: #e6effd; }
+.workflow-deliverable > header > div:first-child > div { display: grid; min-width: 0; gap: 1px; }
+.workflow-deliverable > header strong { overflow: hidden; color: #263f63; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-deliverable > header small { overflow: hidden; color: #7185a1; font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-deliverable > header > div:last-child { justify-content: flex-end; }
+.workflow-deliverable > header a { display: inline-flex; min-height: 28px; align-items: center; gap: 4px; padding: 0 7px; border: 1px solid #c5d5ed; border-radius: 7px; color: #315f9a; background: #fff; font-size: 7px; font-weight: 750; text-decoration: none; }
+.workflow-deliverable-preview { overflow: hidden; border: 1px solid #d9e2f0; border-radius: 9px; background: #e8edf5; aspect-ratio: 4 / 3; }
+.workflow-deliverable-preview iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.workflow-deliverable > footer { display: flex; min-width: 0; justify-content: space-between; gap: 7px; color: #7185a1; font-size: 7px; }
+.workflow-deliverable > footer code { overflow: hidden; font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-deliverable > details { padding-top: 6px; border-top: 1px solid #dce5f2; }
+.workflow-deliverable > details summary { color: #3b6497; cursor: pointer; font-size: 7px; font-weight: 740; }
+.workflow-deliverable dl { display: grid; gap: 4px; margin: 7px 0 0; }
+.workflow-deliverable dl div { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 5px; }
+.workflow-deliverable dt { color: #8392a8; font-size: 7px; }
+.workflow-deliverable dd { margin: 0; overflow: hidden; color: #52647c; font-family: ui-monospace, Consolas, monospace; font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
 .run-panel > p, .inspector-empty p, .run-warning p, .run-success p { margin: 0; color: #718096; font-size: 9px; line-height: 1.5; }
 .run-progress { height: 5px; overflow: hidden; border-radius: 99px; background: #e8eef6; }
 .run-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2563eb, #14b8a6); transition: width .25s; }

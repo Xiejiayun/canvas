@@ -105,6 +105,20 @@ export interface WorkflowImageView {
   revisedPrompt?: string;
 }
 
+export interface WorkflowDeliverableView {
+  artifactId: string;
+  revisionId: string;
+  format: "html" | "zip";
+  previewUrl: string;
+  downloadUrl: string;
+  filename: string;
+  mediaType: "text/html; charset=utf-8" | "application/zip";
+  sizeBytes: number;
+  contentHash: string;
+  sourceContentHash: string;
+  builderVersion: string;
+}
+
 export function workflowBlockLabel(kind: WorkflowBlockKind): string {
   return BLOCK_LABELS[kind];
 }
@@ -187,7 +201,7 @@ export function createWorkflowBlock(
   if (kind === "prototype") return { ...base, kind, config: { intent: "Build a polished web experience." } };
   if (kind === "diagram") return { ...base, kind, config: { intent: "Create a clear system diagram." } };
   if (kind === "review") return { ...base, kind, config: { rubric: "Check structure, clarity, and completeness." } };
-  return { ...base, kind, config: { format: "png" } };
+  return { ...base, kind, config: { format: "html" } };
 }
 
 export function workflowStarterBlocks(blockId: string): WorkflowBlock[] {
@@ -412,6 +426,74 @@ export function readWorkflowImages(value: unknown): WorkflowImageView[] {
     return context?.["kind"] === "image-result" ? readWorkflowImage(context["value"]) : undefined;
   });
   return images.every((image) => image !== undefined) ? images as WorkflowImageView[] : [];
+}
+
+function protectedDeliverableUrl(value: unknown, extension: "html" | "zip"): value is string {
+  return typeof value === "string"
+    && value.length <= 2_048
+    && !value.includes("\\")
+    && !value.includes("?")
+    && !value.includes("#")
+    && /^\/api\/projects\/[^/]+\/artifacts\/[^/]+\/revisions\/[^/]+\/export\.(?:html|zip)$/u.test(value)
+    && value.endsWith(`.${extension}`);
+}
+
+export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView | undefined {
+  const item = record(value);
+  const format = item?.["format"];
+  const mediaType = item?.["mediaType"];
+  const sizeBytes = item?.["sizeBytes"];
+  const allowed = new Set([
+    "schemaVersion", "artifactId", "revisionId", "format", "url", "previewUrl", "downloadUrl",
+    "filename", "mediaType", "sizeBytes", "contentHash", "sourceContentHash", "builderVersion",
+  ]);
+  if (
+    item === undefined
+    || Object.keys(item).some((key) => !allowed.has(key))
+    || item["schemaVersion"] !== 1
+    || typeof item["artifactId"] !== "string"
+    || item["artifactId"].length === 0
+    || item["artifactId"].length > 512
+    || typeof item["revisionId"] !== "string"
+    || item["revisionId"].length === 0
+    || item["revisionId"].length > 512
+    || (format !== "html" && format !== "zip")
+    || !protectedDeliverableUrl(item["previewUrl"], "html")
+    || !protectedDeliverableUrl(item["downloadUrl"], format)
+    || item["url"] !== item["downloadUrl"]
+    || typeof item["filename"] !== "string"
+    || item["filename"].length === 0
+    || item["filename"].length > 180
+    || item["filename"].includes("/")
+    || item["filename"].includes("\\")
+    || !item["filename"].endsWith(`.${format}`)
+    || mediaType !== (format === "html" ? "text/html; charset=utf-8" : "application/zip")
+    || !Number.isSafeInteger(sizeBytes)
+    || (sizeBytes as number) < 1
+    || !/^sha256:[a-f0-9]{64}$/u.test(String(item["contentHash"] ?? ""))
+    || !/^sha256:[a-f0-9]{64}$/u.test(String(item["sourceContentHash"] ?? ""))
+    || typeof item["builderVersion"] !== "string"
+    || item["builderVersion"].length === 0
+    || item["builderVersion"].length > 120
+  ) return undefined;
+  const expectedSuffix = `/artifacts/${encodeURIComponent(item["artifactId"])}/revisions/${encodeURIComponent(item["revisionId"])}/export`;
+  if (
+    !(item["previewUrl"] as string).includes(`${expectedSuffix}.html`)
+    || !(item["downloadUrl"] as string).includes(`${expectedSuffix}.${format}`)
+  ) return undefined;
+  return {
+    artifactId: item["artifactId"],
+    revisionId: item["revisionId"],
+    format,
+    previewUrl: item["previewUrl"],
+    downloadUrl: item["downloadUrl"],
+    filename: item["filename"],
+    mediaType: mediaType as WorkflowDeliverableView["mediaType"],
+    sizeBytes: sizeBytes as number,
+    contentHash: item["contentHash"] as string,
+    sourceContentHash: item["sourceContentHash"] as string,
+    builderVersion: item["builderVersion"],
+  };
 }
 
 function boundedViewText(value: unknown, maximum: number): value is string {

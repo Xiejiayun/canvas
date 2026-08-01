@@ -10,6 +10,7 @@ import {
   expandWorkflowListItems,
   readWorkflowDeepResearch,
   readWorkflowBrowser,
+  readWorkflowDeliverable,
   readWorkflowImages,
   readWorkflowListItems,
   readWorkflowTable,
@@ -57,6 +58,8 @@ describe("workflow editor semantics", () => {
     expect(browser?.kind === "browser" && browser.config.readOnly).toBe(true);
     const image = expanded.blocks.find((block) => block.kind === "image");
     expect(image?.kind === "image" && workflowConfigSummary(image)).toBe("Generate · 1024x1024 · medium · PNG");
+    const exportBlock = expanded.blocks.find((block) => block.kind === "export");
+    expect(exportBlock?.kind === "export" && exportBlock.config.format).toBe("html");
   });
 
   it("connects compatible typed ports and rejects incompatible context", () => {
@@ -228,6 +231,28 @@ describe("workflow editor semantics", () => {
       ...value,
       sources: { ...value.sources, web: [{ url: "javascript:alert(1)", title: "Unsafe" }] },
     })).toBeUndefined();
+  });
+
+  it("reads only closed protected HTML and ZIP deliverable metadata", () => {
+    const value = {
+      schemaVersion: 1,
+      artifactId: "artifact-1",
+      revisionId: "revision-1",
+      format: "zip",
+      url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.zip",
+      previewUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.html",
+      downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.zip",
+      filename: "workspace-react.zip",
+      mediaType: "application/zip",
+      sizeBytes: 42_000,
+      contentHash: `sha256:${"a".repeat(64)}`,
+      sourceContentHash: `sha256:${"b".repeat(64)}`,
+      builderVersion: "canvas-ui-deliverable@1",
+    };
+    expect(readWorkflowDeliverable(value)).toMatchObject({ format: "zip", filename: "workspace-react.zip", sizeBytes: 42_000 });
+    expect(readWorkflowDeliverable({ ...value, previewUrl: "https://attacker.example/preview.html" })).toBeUndefined();
+    expect(readWorkflowDeliverable({ ...value, filename: "../workspace.zip" })).toBeUndefined();
+    expect(readWorkflowDeliverable({ ...value, contentHash: `sha256:${"z".repeat(64)}` })).toBeUndefined();
   });
 
   it("decodes closed Image result envelopes without accepting inline binary payloads", () => {

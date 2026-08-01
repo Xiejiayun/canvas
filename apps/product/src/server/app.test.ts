@@ -288,6 +288,18 @@ const routeCases = [
     url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.png",
   },
   {
+    name: "UI HTML preview",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.html",
+  },
+  {
+    name: "React ZIP download",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.zip",
+  },
+  {
     name: "board command",
     handler: "boardCommand",
     method: "POST",

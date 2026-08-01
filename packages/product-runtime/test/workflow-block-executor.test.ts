@@ -754,6 +754,21 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
           },
         };
       }
+      if (request.path.endsWith("/export.html")) {
+        const bytes = Buffer.from("<!doctype html><title>Prototype</title>");
+        return {
+          statusCode: 200,
+          body: bytes,
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "content-disposition": "inline; filename=\"prototype.html\"",
+            "x-canvas-builder-version": "canvas-ui-deliverable@1",
+            "x-canvas-content-hash": `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+            "x-canvas-source-content-hash": `sha256:${"b".repeat(64)}`,
+            "x-canvas-size-bytes": String(bytes.length),
+          },
+        };
+      }
       return { statusCode: 200, body: { revision: { revisionId: "revision-1" } } };
     },
   });
@@ -798,6 +813,32 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
   ]));
   assert.match((exported[0]?.context.value as { url: string }).url, /export\.png$/u);
   assert.equal(requests.at(-1)?.method, "GET");
+
+  const html = await executor.executeBlock(executeInput({
+    blockId: "html-export",
+    kind: "export",
+    label: "HTML Export",
+    position: { x: 0, y: 0 },
+    config: { format: "html" },
+  }, [
+    { portId: "artifact", values: [artifact[0]!.context] },
+    { portId: "review", values: [review[0]!.context] },
+  ]));
+  assert.deepEqual(html[0]?.context.value, {
+    schemaVersion: 1,
+    artifactId: "artifact-1",
+    revisionId: "revision-1",
+    format: "html",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.html",
+    previewUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.html",
+    downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.html",
+    filename: "prototype.html",
+    mediaType: "text/html; charset=utf-8",
+    sizeBytes: 39,
+    contentHash: `sha256:${createHash("sha256").update(Buffer.from("<!doctype html><title>Prototype</title>")).digest("hex")}`,
+    sourceContentHash: `sha256:${"b".repeat(64)}`,
+    builderVersion: "canvas-ui-deliverable@1",
+  });
 });
 
 test("Aerial research returns validated live evidence and rejects unknown fields", async () => {
