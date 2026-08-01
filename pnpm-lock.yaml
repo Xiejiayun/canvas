@@ -394,6 +394,10 @@ importers:
         specifier: workspace:*
         version: link:../board-schema
 
+  packages/canvas-sdk: {}
+
+  packages/canvas-sdk-python: {}
+
   packages/change-set-contracts:
     dependencies:
       '@societas/blob-store-contracts':

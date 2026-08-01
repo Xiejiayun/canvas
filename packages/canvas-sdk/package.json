@@ -1,0 +1,29 @@
+{
+  "name": "@societas/canvas-sdk",
+  "version": "0.1.0",
+  "description": "TypeScript client for the versioned Societas Canvas API",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --platform neutral --target es2022 --out-dir dist --clean",
+    "lint": "eslint src test examples",
+    "test": "tsx --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

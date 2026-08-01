@@ -1,0 +1,378 @@
+from __future__ import annotations
+
+import json
+import re
+import socket
+import time
+from collections.abc import Callable
+from email.message import Message
+from http.client import HTTPResponse
+from typing import Any, Literal
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from .types import (
+    ArtifactExport,
+    ArtifactExportFormat,
+    BinaryArtifactExport,
+    InlineArtifactExport,
+    JsonObject,
+    JsonValue,
+    TransportRequest,
+    TransportResponse,
+)
+
+Transport = Callable[[TransportRequest], TransportResponse]
+HttpMethod = Literal["GET", "POST"]
+
+_TOKEN_PATTERN = re.compile(r"^canvas_pat_[A-Za-z0-9_-]{43}$")
+_TERMINAL_RUN_STATUSES = frozenset(("succeeded", "failed", "cancelled"))
+_EXPORT_FORMATS = frozenset(("svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx"))
+_FILENAME_PATTERN = re.compile(r'(?:^|;)\s*filename=(?:"([^"]+)"|([^;]+))', re.IGNORECASE)
+
+
+class CanvasSdkError(Exception):
+    """Base error for safe, credential-free SDK failures."""
+
+
+class CanvasApiError(CanvasSdkError):
+    def __init__(self, status_code: int, code: str, message: str, detail: JsonObject | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.detail = detail
+
+
+class CanvasProtocolError(CanvasSdkError):
+    pass
+
+
+class CanvasTransportError(CanvasSdkError):
+    pass
+
+
+class CanvasWaitTimeoutError(CanvasSdkError):
+    def __init__(self, run_id: str, timeout_seconds: float) -> None:
+        super().__init__(f"Canvas Run {run_id} did not finish within {timeout_seconds:g} seconds.")
+        self.run_id = run_id
+        self.timeout_seconds = timeout_seconds
+
+
+class _NoRedirects(HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> None:
+        return None
+
+
+_OPENER = build_opener(_NoRedirects())
+
+
+def _bounded_integer(value: int | None, fallback: int, name: str, minimum: int, maximum: int) -> int:
+    result = fallback if value is None else value
+    if isinstance(result, bool) or not isinstance(result, int) or result < minimum or result > maximum:
+        raise TypeError(f"{name} must be an integer from {minimum} through {maximum}.")
+    return result
+
+
+def _bounded_number(value: float | None, fallback: float, name: str, minimum: float, maximum: float) -> float:
+    result = fallback if value is None else value
+    if isinstance(result, bool) or not isinstance(result, (int, float)) or not minimum <= float(result) <= maximum:
+        raise TypeError(f"{name} must be a number from {minimum:g} through {maximum:g}.")
+    return float(result)
+
+
+def _normalized_base_url(raw: str) -> str:
+    if not isinstance(raw, str):
+        raise TypeError("base_url must be an absolute HTTP or HTTPS URL.")
+    try:
+        parsed = urlsplit(raw)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as error:
+        raise TypeError("base_url must be an absolute HTTP or HTTPS URL.") from error
+    if (
+        parsed.scheme not in ("http", "https")
+        or hostname is None
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise TypeError("base_url must be an absolute HTTP or HTTPS URL without credentials, query, or fragment.")
+    netloc = hostname if port is None else f"{hostname}:{port}"
+    if ":" in hostname and not hostname.startswith("["):
+        netloc = f"[{hostname}]" if port is None else f"[{hostname}]:{port}"
+    return urlunsplit((parsed.scheme, netloc, parsed.path.rstrip("/"), "", ""))
+
+
+def _segment(value: str, name: str) -> str:
+    if not isinstance(value, str) or not value or len(value) > 240 or "/" in value:
+        raise TypeError(f"{name} must be a bounded non-empty path segment.")
+    return quote(value, safe="")
+
+
+def _export_format(value: ArtifactExportFormat) -> ArtifactExportFormat:
+    if value not in _EXPORT_FORMATS:
+        raise TypeError("format must be a supported Canvas artifact export format.")
+    return value
+
+
+def _header_map(headers: Message | dict[str, str]) -> dict[str, str]:
+    return {key.lower(): value for key, value in headers.items()}
+
+
+def _declared_size(headers: dict[str, str], maximum_bytes: int) -> None:
+    declared = headers.get("content-length")
+    if declared is not None and (not declared.isdigit() or int(declared) > maximum_bytes):
+        raise CanvasProtocolError(f"Canvas API response exceeds the {maximum_bytes}-byte limit.")
+
+
+def _read_bounded(response: HTTPResponse | HTTPError, headers: dict[str, str], maximum_bytes: int) -> bytes:
+    _declared_size(headers, maximum_bytes)
+    body = response.read(maximum_bytes + 1)
+    if len(body) > maximum_bytes:
+        raise CanvasProtocolError(f"Canvas API response exceeds the {maximum_bytes}-byte limit.")
+    return body
+
+
+def _default_transport(request: TransportRequest) -> TransportResponse:
+    http_request = Request(
+        request.url,
+        data=request.body,
+        headers=request.headers,
+        method=request.method,
+    )
+    try:
+        response = _OPENER.open(http_request, timeout=request.timeout_seconds)
+    except HTTPError as error:
+        try:
+            headers = _header_map(error.headers)
+            body = _read_bounded(error, headers, request.maximum_bytes)
+            return TransportResponse(error.code, headers, body)
+        finally:
+            error.close()
+    except (URLError, TimeoutError, socket.timeout, OSError):
+        raise CanvasTransportError("Canvas API request failed before a response was received.") from None
+    with response:
+        headers = _header_map(response.headers)
+        body = _read_bounded(response, headers, request.maximum_bytes)
+        return TransportResponse(response.status, headers, body)
+
+
+def _json_object(body: bytes) -> JsonObject:
+    try:
+        value = json.loads(body.decode("utf-8", errors="strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise CanvasProtocolError("Canvas API returned invalid UTF-8 JSON.") from None
+    if not isinstance(value, dict):
+        raise CanvasProtocolError("Canvas API response must be a JSON object.")
+    return value
+
+
+def _redact(value: JsonValue, token: str) -> JsonValue:
+    if isinstance(value, str):
+        return value.replace(token, "[REDACTED]")
+    if isinstance(value, list):
+        return [_redact(item, token) for item in value]
+    if isinstance(value, dict):
+        return {key.replace(token, "[REDACTED]"): _redact(item, token) for key, item in value.items()}
+    return value
+
+
+def _filename(value: str | None) -> str | None:
+    if value is None:
+        return None
+    match = _FILENAME_PATTERN.search(value)
+    filename = ((match.group(1) or match.group(2)).strip() if match else "")
+    if not filename or len(filename) > 240 or "/" in filename or "\\" in filename:
+        return None
+    return filename
+
+
+class CanvasClient:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        token: str,
+        timeout_seconds: float = 30,
+        max_json_bytes: int = 8 * 1024 * 1024,
+        max_download_bytes: int = 128 * 1024 * 1024,
+        transport: Transport | None = None,
+    ) -> None:
+        self._base_url = _normalized_base_url(base_url)
+        if not isinstance(token, str) or _TOKEN_PATTERN.fullmatch(token) is None:
+            raise TypeError("token must be a canonical Canvas Project API token.")
+        self._token = token
+        self._timeout_seconds = _bounded_number(timeout_seconds, 30, "timeout_seconds", 0.001, 300)
+        self._max_json_bytes = _bounded_integer(max_json_bytes, 8 * 1024 * 1024, "max_json_bytes", 1024, 64 * 1024 * 1024)
+        self._max_download_bytes = _bounded_integer(max_download_bytes, 128 * 1024 * 1024, "max_download_bytes", 1024, 512 * 1024 * 1024)
+        self._transport = _default_transport if transport is None else transport
+
+    def _request(self, method: HttpMethod, path: str, body: JsonObject | None, maximum_bytes: int) -> TransportResponse:
+        encoded_body: bytes | None = None
+        if body is not None:
+            try:
+                encoded_body = json.dumps(body, allow_nan=False, separators=(",", ":")).encode("utf-8")
+            except (TypeError, ValueError):
+                raise TypeError("request body must contain only JSON values.") from None
+        request = TransportRequest(
+            method=method,
+            url=f"{self._base_url}{path}",
+            headers={
+                "Accept": "application/json, application/octet-stream;q=0.9, */*;q=0.8",
+                "Authorization": f"Bearer {self._token}",
+                **({"Content-Type": "application/json"} if body is not None else {}),
+            },
+            body=encoded_body,
+            timeout_seconds=self._timeout_seconds,
+            maximum_bytes=maximum_bytes,
+        )
+        try:
+            response = self._transport(request)
+        except CanvasSdkError:
+            raise
+        except Exception:
+            raise CanvasTransportError("Canvas API request failed before a response was received.") from None
+        if 300 <= response.status_code < 400:
+            raise CanvasProtocolError("Canvas API redirects are not allowed.")
+        headers = _header_map(response.headers)
+        _declared_size(headers, maximum_bytes)
+        if len(response.body) > maximum_bytes:
+            raise CanvasProtocolError(f"Canvas API response exceeds the {maximum_bytes}-byte limit.")
+        if headers.get("x-canvas-api-version") != "1":
+            raise CanvasProtocolError("Canvas API response did not declare version 1.")
+        normalized = TransportResponse(response.status_code, headers, response.body)
+        if not 200 <= response.status_code < 300:
+            self._raise_api_error(normalized)
+        return normalized
+
+    def _raise_api_error(self, response: TransportResponse) -> None:
+        code = "http_error"
+        message = f"Canvas API request failed with HTTP {response.status_code}."
+        detail: JsonObject | None = None
+        try:
+            body = _json_object(response.body)
+            candidate = body.get("rejection", body.get("error"))
+            if isinstance(candidate, dict) and isinstance(candidate.get("code"), str) and isinstance(candidate.get("message"), str):
+                code = candidate["code"].replace(self._token, "[REDACTED]")
+                message = candidate["message"].replace(self._token, "[REDACTED]")
+                raw_detail = candidate.get("detail")
+                if isinstance(raw_detail, dict):
+                    redacted_detail = _redact(raw_detail, self._token)
+                    if isinstance(redacted_detail, dict):
+                        detail = redacted_detail
+        except CanvasProtocolError:
+            pass
+        raise CanvasApiError(response.status_code, code, message, detail)
+
+    def _json(self, method: HttpMethod, path: str, body: JsonObject | None = None) -> JsonObject:
+        response = self._request(method, path, body, self._max_json_bytes)
+        media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if media_type != "application/json":
+            raise CanvasProtocolError("Canvas API JSON route returned an unsupported media type.")
+        return _json_object(response.body)
+
+    def list_graphs(self, project_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/graphs")
+
+    def get_graph(self, project_id: str, graph_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/graphs/{_segment(graph_id, 'graph_id')}")
+
+    def create_graph(self, project_id: str, input: JsonObject) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/graphs", input)
+
+    def save_graph(self, project_id: str, graph_id: str, input: JsonObject) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/graphs/{_segment(graph_id, 'graph_id')}/save", input)
+
+    def start_run(self, project_id: str, graph_id: str, input: JsonObject) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/graphs/{_segment(graph_id, 'graph_id')}/runs", input)
+
+    def get_run(self, project_id: str, run_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/runs/{_segment(run_id, 'run_id')}")
+
+    def list_run_events(self, project_id: str, run_id: str, after_sequence: int | None = None) -> JsonObject:
+        cursor = "" if after_sequence is None else f"?afterSequence={_bounded_integer(after_sequence, 0, 'after_sequence', 0, 2**53 - 1)}"
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/runs/{_segment(run_id, 'run_id')}/events{cursor}")
+
+    def cancel_run(self, project_id: str, run_id: str, idempotency_key: str) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/runs/{_segment(run_id, 'run_id')}/cancel", {"idempotencyKey": idempotency_key})
+
+    def retry_run(self, project_id: str, run_id: str, idempotency_key: str) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/runs/{_segment(run_id, 'run_id')}/retry", {"idempotencyKey": idempotency_key})
+
+    def wait_for_run(
+        self,
+        project_id: str,
+        run_id: str,
+        *,
+        poll_interval_seconds: float = 1,
+        timeout_seconds: float = 300,
+    ) -> JsonObject:
+        poll_interval = _bounded_number(poll_interval_seconds, 1, "poll_interval_seconds", 0.05, 60)
+        timeout = _bounded_number(timeout_seconds, 300, "timeout_seconds", 0.001, 24 * 60 * 60)
+        deadline = time.monotonic() + timeout
+        while True:
+            response = self.get_run(project_id, run_id)
+            snapshot = response.get("snapshot")
+            if not isinstance(snapshot, dict) or not isinstance(snapshot.get("status"), str):
+                raise CanvasProtocolError("Canvas Run response did not contain a valid snapshot.")
+            if snapshot["status"] in _TERMINAL_RUN_STATUSES:
+                return snapshot
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CanvasWaitTimeoutError(run_id, timeout)
+            time.sleep(min(poll_interval, remaining))
+
+    def create_task(self, board_id: str, input: JsonObject) -> JsonObject:
+        return self._json("POST", f"/api/v1/boards/{_segment(board_id, 'board_id')}/tasks", input)
+
+    def get_task(self, board_id: str, task_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/boards/{_segment(board_id, 'board_id')}/tasks/{_segment(task_id, 'task_id')}")
+
+    def list_task_events(self, board_id: str, task_id: str, after_sequence: int | None = None) -> JsonObject:
+        cursor = "" if after_sequence is None else f"?afterSequence={_bounded_integer(after_sequence, 0, 'after_sequence', 0, 2**53 - 1)}"
+        return self._json("GET", f"/api/v1/boards/{_segment(board_id, 'board_id')}/tasks/{_segment(task_id, 'task_id')}/events{cursor}")
+
+    def list_candidate_sets(self, board_id: str, task_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/boards/{_segment(board_id, 'board_id')}/tasks/{_segment(task_id, 'task_id')}/candidate-sets")
+
+    def list_artifact_revisions(self, project_id: str, artifact_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifacts/{_segment(artifact_id, 'artifact_id')}/revisions")
+
+    def get_artifact_revision(self, project_id: str, artifact_id: str, revision_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifacts/{_segment(artifact_id, 'artifact_id')}/revisions/{_segment(revision_id, 'revision_id')}")
+
+    def get_artifact_export(
+        self,
+        project_id: str,
+        artifact_id: str,
+        revision_id: str,
+        format: ArtifactExportFormat,
+    ) -> ArtifactExport:
+        export_format = _export_format(format)
+        response = self._request(
+            "GET",
+            f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifacts/{_segment(artifact_id, 'artifact_id')}/revisions/{_segment(revision_id, 'revision_id')}/exports/{export_format}",
+            None,
+            self._max_download_bytes,
+        )
+        media_type = response.headers.get("content-type", "application/octet-stream").split(";", 1)[0].strip().lower()
+        if media_type == "application/json":
+            return InlineArtifactExport("inline", export_format, _json_object(response.body))
+        return BinaryArtifactExport(
+            "binary",
+            export_format,
+            response.body,
+            media_type,
+            _filename(response.headers.get("content-disposition")),
+            response.headers.get("x-canvas-content-hash"),
+        )

@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
+
+from societas_canvas import (  # noqa: E402
+    BinaryArtifactExport,
+    CanvasApiError,
+    CanvasClient,
+    CanvasProtocolError,
+    InlineArtifactExport,
+    TransportRequest,
+    TransportResponse,
+)
+
+TOKEN = f"canvas_pat_{'a' * 43}"
+
+
+def response(body: object, status: int = 200, headers: dict[str, str] | None = None) -> TransportResponse:
+    return TransportResponse(
+        status,
+        {"content-type": "application/json", "x-canvas-api-version": "1", **(headers or {})},
+        json.dumps(body).encode(),
+    )
+
+
+class CanvasClientTests(unittest.TestCase):
+    def test_validates_configuration_and_sends_closed_bearer_request(self) -> None:
+        with self.assertRaisesRegex(TypeError, "HTTP or HTTPS"):
+            CanvasClient(base_url="file:///tmp/canvas", token=TOKEN)
+        with self.assertRaisesRegex(TypeError, "canonical"):
+            CanvasClient(base_url="https://canvas.example", token="short")
+        observed: list[TransportRequest] = []
+
+        def transport(request: TransportRequest) -> TransportResponse:
+            observed.append(request)
+            return response({"schemaVersion": 1, "projectId": "project one", "boardId": "board-1", "graphs": []})
+
+        client = CanvasClient(base_url="https://canvas.example/", token=TOKEN, transport=transport)
+        self.assertEqual(client.list_graphs("project one")["graphs"], [])
+        self.assertEqual(observed[0].url, "https://canvas.example/api/v1/projects/project%20one/graphs")
+        self.assertEqual(observed[0].headers["Authorization"], f"Bearer {TOKEN}")
+        self.assertEqual(observed[0].method, "GET")
+
+    def test_maps_the_complete_versioned_route_family(self) -> None:
+        calls: list[TransportRequest] = []
+
+        def transport(request: TransportRequest) -> TransportResponse:
+            calls.append(request)
+            if request.url.endswith("/exports/svg"):
+                return response({"schemaVersion": 1, "format": "svg", "content": "<svg/>"})
+            if "/artifacts/" in request.url and request.url.endswith("/revisions"):
+                return response({"schemaVersion": 1, "artifact": {}, "revisions": []})
+            if "/artifacts/" in request.url:
+                return response({"schemaVersion": 1, "artifact": {}, "revision": {}})
+            if request.url.endswith("/candidate-sets"):
+                return response({"candidateSets": []})
+            if "/tasks/" in request.url and "/events" in request.url:
+                return response({"events": [], "nextAfterSequence": None})
+            if "/tasks" in request.url:
+                return response({"taskAttempt": {}})
+            if "/runs/" in request.url and "/events" in request.url:
+                return response({"schemaVersion": 1, "events": []})
+            if "/runs" in request.url:
+                return response({"schemaVersion": 1, "snapshot": {"status": "succeeded"}})
+            if request.url.endswith("/graphs") and request.method == "GET":
+                return response({"schemaVersion": 1, "graphs": []})
+            return response({"schemaVersion": 1, "graph": {}})
+
+        client = CanvasClient(base_url="https://canvas.example", token=TOKEN, transport=transport)
+        client.list_graphs("project one")
+        client.get_graph("project one", "graph:one")
+        client.create_graph("project one", {"blocks": [], "edges": [], "idempotencyKey": "create"})
+        client.save_graph("project one", "graph:one", {"expectedVersion": 1, "blocks": [], "edges": [], "idempotencyKey": "save"})
+        client.start_run("project one", "graph:one", {"idempotencyKey": "start"})
+        client.get_run("project one", "run:one")
+        client.list_run_events("project one", "run:one", 2)
+        client.cancel_run("project one", "run:one", "cancel")
+        client.retry_run("project one", "run:one", "retry")
+        client.create_task("board one", {"idempotencyKey": "create"})
+        client.get_task("board one", "task:one")
+        client.list_task_events("board one", "task:one", 3)
+        client.list_candidate_sets("board one", "task:one")
+        client.list_artifact_revisions("project one", "artifact:one")
+        client.get_artifact_revision("project one", "artifact:one", "revision:one")
+        exported = client.get_artifact_export("project one", "artifact:one", "revision:one", "svg")
+
+        self.assertIsInstance(exported, InlineArtifactExport)
+        self.assertEqual(len(calls), 16)
+        self.assertTrue(all(call.url.startswith("https://canvas.example/api/v1/") for call in calls))
+        self.assertTrue(any("board%20one/tasks/task%3Aone/events?afterSequence=3" in call.url for call in calls))
+        with self.assertRaisesRegex(TypeError, "supported"):
+            client.get_artifact_export("project one", "artifact:one", "revision:one", "../secret")  # type: ignore[arg-type]
+
+    def test_maps_failures_rejects_protocol_drift_and_redacts_token(self) -> None:
+        rejected = CanvasClient(
+            base_url="https://canvas.example",
+            token=TOKEN,
+            transport=lambda _: response(
+                {"error": {"code": "denied", "message": f"Do not echo {TOKEN}", "detail": {TOKEN: TOKEN}}},
+                403,
+            ),
+        )
+        with self.assertRaises(CanvasApiError) as raised:
+            rejected.list_graphs("project-1")
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assertEqual(raised.exception.code, "denied")
+        self.assertNotIn(TOKEN, str(raised.exception))
+        self.assertNotIn(TOKEN, str(raised.exception.detail))
+
+        drifted = CanvasClient(
+            base_url="https://canvas.example",
+            token=TOKEN,
+            transport=lambda _: TransportResponse(200, {"content-type": "application/json"}, b"{}"),
+        )
+        with self.assertRaises(CanvasProtocolError):
+            drifted.list_graphs("project-1")
+
+        redirected = CanvasClient(
+            base_url="https://canvas.example",
+            token=TOKEN,
+            transport=lambda _: TransportResponse(302, {"location": "https://other.example"}, b""),
+        )
+        with self.assertRaisesRegex(CanvasProtocolError, "redirect"):
+            redirected.list_graphs("project-1")
+
+        oversized = CanvasClient(
+            base_url="https://canvas.example",
+            token=TOKEN,
+            max_json_bytes=1024,
+            transport=lambda _: response({}, headers={"content-length": "2048"}),
+        )
+        with self.assertRaisesRegex(CanvasProtocolError, "exceeds"):
+            oversized.list_graphs("project-1")
+
+    def test_waits_for_terminal_run_and_preserves_binary_metadata(self) -> None:
+        reads = 0
+
+        def transport(request: TransportRequest) -> TransportResponse:
+            nonlocal reads
+            if request.url.endswith("/exports/pdf"):
+                return TransportResponse(
+                    200,
+                    {
+                        "content-type": "application/pdf",
+                        "content-disposition": 'attachment; filename="report.pdf"',
+                        "x-canvas-api-version": "1",
+                        "x-canvas-content-hash": f"sha256:{'b' * 64}",
+                    },
+                    bytes((1, 2, 3)),
+                )
+            reads += 1
+            return response({"schemaVersion": 1, "snapshot": {"status": "running" if reads == 1 else "succeeded"}})
+
+        client = CanvasClient(base_url="https://canvas.example", token=TOKEN, transport=transport)
+        snapshot = client.wait_for_run("project-1", "run-1", poll_interval_seconds=0.05, timeout_seconds=2)
+        self.assertEqual(snapshot["status"], "succeeded")
+        self.assertEqual(reads, 2)
+        exported = client.get_artifact_export("project-1", "artifact-1", "revision-1", "pdf")
+        self.assertIsInstance(exported, BinaryArtifactExport)
+        self.assertEqual(exported.bytes, bytes((1, 2, 3)))
+        self.assertEqual(exported.filename, "report.pdf")
+        self.assertEqual(exported.content_hash, f"sha256:{'b' * 64}")
+
+
+if __name__ == "__main__":
+    unittest.main()

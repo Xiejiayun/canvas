@@ -9,6 +9,9 @@ node_modules/
 /coverage
 /.playwright-cli/
 /output/
+.pytest_cache/
+__pycache__/
+*.py[cod]
 
 # next.js
 /.next/

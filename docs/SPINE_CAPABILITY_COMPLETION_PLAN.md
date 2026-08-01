@@ -964,3 +964,24 @@ depends on durable revision, graph, and Agent truth established earlier.
   requests. TypeScript/Python SDKs, authenticated MCP, Webhooks and scheduled
   automation, real Google OAuth-client acceptance, and the final Azure
   deployment audit remain; Phase 6 is not complete.
+- Phase 6 batch 25 is complete: `@societas/canvas-sdk` provides a dependency-free
+  TypeScript client for Node.js 18+ and modern browsers, and
+  `societas-canvas-sdk` provides a Python 3.11+ standard-library client. Both
+  call the real `/api/v1` Graph, Run, Run event/cancel/retry, Agent Task,
+  candidate-set, Artifact revision, and export routes; include complete Run
+  examples; and distinguish inline Diagram exports from protected binary
+  deliverables. Both validate canonical Project tokens and path segments,
+  refuse redirects, require `x-canvas-api-version: 1`, bound JSON and download
+  bytes, preserve server error codes without exposing credentials, and poll
+  Runs to terminal state. The TypeScript client additionally composes caller
+  cancellation with a bounded request timeout without depending on newer
+  `AbortSignal` static helpers. TypeScript tests pass 5/5, Python tests pass
+  4/4, both packages participate in repository lint/typecheck/test/build gates,
+  Product tests remain 307/307, Product Runtime tests remain 160/160, and
+  repository-wide `pnpm verify` succeeds. A fresh isolated PostgreSQL and
+  production-build server acceptance created a Graph through TypeScript,
+  completed independent Runs through the TypeScript and Python examples, then
+  proved a revoked token returns `401` through both clients; the temporary
+  service and database were removed afterward. Authenticated MCP, Webhooks and
+  scheduled automation, real Google OAuth-client acceptance, and the final
+  Azure deployment audit remain; Phase 6 is not complete.
