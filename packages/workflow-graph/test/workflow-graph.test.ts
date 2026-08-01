@@ -24,6 +24,24 @@ function block(blockId: string, kind: WorkflowBlock["kind"], x: number): Workflo
   };
   if (kind === "prompt") return { ...base, kind, config: { template: "Use the supplied context" } };
   if (kind === "research") return { ...base, kind, config: { instructions: "Find supporting evidence" } };
+  if (kind === "deep-research") return {
+    ...base,
+    kind,
+    config: {
+      instructions: "Plan, investigate, and synthesize",
+      webSearch: true,
+      documentSearch: true,
+      allowedDomains: ["example.com"],
+      blockedDomains: [],
+      categories: ["market research"],
+      startDate: "2026-01-01",
+      endDate: "2026-07-31",
+      documentSourceIds: [],
+      maxSteps: 3,
+      plannerModelId: "",
+      writerModelId: "",
+    },
+  };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Create a UI" } };
   if (kind === "diagram") return { ...base, kind, config: { intent: "Create a diagram" } };
   if (kind === "review") return { ...base, kind, config: { rubric: "Check clarity" } };
@@ -76,7 +94,7 @@ test("validates the initial block vocabulary and returns a deterministic topolog
     ["input", "research", "prototype", "review", "export"],
   );
   const allKinds: WorkflowBlock["kind"][] = [
-    "input", "source", "list", "table", "prompt", "research", "prototype", "diagram", "review", "export",
+    "input", "source", "list", "table", "prompt", "research", "deep-research", "prototype", "diagram", "review", "export",
   ];
   assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({
     blocks: allKinds.map((kind, index) => block(kind, kind, index * 160)),
@@ -122,6 +140,49 @@ test("Table closes structured columns, rows, and web enrichment intent", () => {
       ],
     }),
     (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".rows[0]"),
+  );
+});
+
+test("Deep Research closes models, search scopes, documents, and bounded loop depth", () => {
+  const deepGraph = graph({
+    blocks: [block("topic", "input", 0), block("sources", "source", 0), block("deep", "deep-research", 240)],
+    edges: [
+      edge("topic-deep", "topic", "value", "deep", "topic"),
+      edge("sources-deep", "sources", "sources", "deep", "sources"),
+    ],
+  });
+  assert.doesNotThrow(() => validateWorkflowGraphDocument(deepGraph));
+  const deep = deepGraph.blocks[2];
+  assert.ok(deep?.kind === "deep-research");
+  assert.throws(
+    () => validateWorkflowGraphDocument({
+      ...deepGraph,
+      blocks: [deepGraph.blocks[0]!, deepGraph.blocks[1]!, {
+        ...deep,
+        config: { ...deep.config, blockedDomains: ["example.com"] },
+      }],
+    }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && /both allowed and blocked/u.test(error.message),
+  );
+  assert.throws(
+    () => validateWorkflowGraphDocument({
+      ...deepGraph,
+      blocks: [deepGraph.blocks[0]!, deepGraph.blocks[1]!, {
+        ...deep,
+        config: { ...deep.config, maxSteps: 7 },
+      }],
+    }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".maxSteps"),
+  );
+  assert.throws(
+    () => validateWorkflowGraphDocument({
+      ...deepGraph,
+      blocks: [deepGraph.blocks[0]!, deepGraph.blocks[1]!, {
+        ...deep,
+        config: { ...deep.config, startDate: "2026-02-30" },
+      }],
+    }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".startDate"),
   );
 });
 

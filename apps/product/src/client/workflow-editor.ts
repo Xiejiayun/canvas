@@ -14,6 +14,7 @@ const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   table: "Table",
   prompt: "Prompt",
   research: "Research",
+  "deep-research": "Deep Research",
   prototype: "Prototype",
   diagram: "Diagram",
   review: "Review",
@@ -47,6 +48,37 @@ export interface WorkflowTableView {
   sources: Array<{ url: string; title: string }>;
 }
 
+export interface WorkflowDeepResearchView {
+  mode: "simulated" | "live";
+  plannerModelId: string;
+  writerModelId: string;
+  webSearchUsed: boolean;
+  documentSearchUsed: boolean;
+  plan: {
+    title: string;
+    objective: string;
+    steps: Array<{ stepId: string; question: string }>;
+  };
+  steps: Array<{ stepId: string; question: string; summary: string }>;
+  report: {
+    title: string;
+    executiveSummary: string;
+    sections: Array<{ heading: string; body: string; sourceUrls: string[]; sourceRefs: string[] }>;
+    limitations: string[];
+  };
+  sources: {
+    web: Array<{ url: string; title: string }>;
+    documents: Array<{
+      sourceId: string;
+      title: string;
+      kind: string;
+      processedCharacters: number;
+      inputCharacters: number;
+      truncated: boolean;
+    }>;
+  };
+}
+
 export function workflowBlockLabel(kind: WorkflowBlockKind): string {
   return BLOCK_LABELS[kind];
 }
@@ -76,6 +108,24 @@ export function createWorkflowBlock(
   };
   if (kind === "prompt") return { ...base, kind, config: { template: "Turn this context into clear instructions." } };
   if (kind === "research") return { ...base, kind, config: { instructions: "Find evidence and state uncertainty." } };
+  if (kind === "deep-research") return {
+    ...base,
+    kind,
+    config: {
+      instructions: "Plan a rigorous investigation, distinguish claims from evidence, and state uncertainty.",
+      webSearch: false,
+      documentSearch: true,
+      allowedDomains: [],
+      blockedDomains: [],
+      categories: [],
+      startDate: "",
+      endDate: "",
+      documentSourceIds: [],
+      maxSteps: 3,
+      plannerModelId: "",
+      writerModelId: "",
+    },
+  };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Build a polished web experience." } };
   if (kind === "diagram") return { ...base, kind, config: { intent: "Create a clear system diagram." } };
   if (kind === "review") return { ...base, kind, config: { rubric: "Check structure, clarity, and completeness." } };
@@ -235,6 +285,191 @@ export function readWorkflowTable(value: unknown): WorkflowTableView | undefined
   };
 }
 
+function boundedViewText(value: unknown, maximum: number): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= maximum;
+}
+
+function viewCitations(value: unknown, allowed: ReadonlySet<string>, maximum: number): string[] | undefined {
+  if (
+    !Array.isArray(value)
+    || value.length > maximum
+    || value.some((item) => typeof item !== "string" || !allowed.has(item))
+    || new Set(value).size !== value.length
+  ) return undefined;
+  return [...value] as string[];
+}
+
+export function readWorkflowDeepResearch(value: unknown): WorkflowDeepResearchView | undefined {
+  const root = record(value);
+  const plan = record(root?.["plan"]);
+  const report = record(root?.["report"]);
+  const sourcesRoot = record(root?.["sources"]);
+  if (
+    root === undefined
+    || (root["mode"] !== "simulated" && root["mode"] !== "live")
+    || !boundedViewText(root["plannerModelId"], 160)
+    || !boundedViewText(root["writerModelId"], 160)
+    || typeof root["webSearchUsed"] !== "boolean"
+    || typeof root["documentSearchUsed"] !== "boolean"
+    || plan === undefined
+    || !boundedViewText(plan["title"], 240)
+    || !boundedViewText(plan["objective"], 1_200)
+    || !Array.isArray(plan["steps"])
+    || plan["steps"].length < 1
+    || plan["steps"].length > 6
+    || !Array.isArray(root["steps"])
+    || root["steps"].length !== plan["steps"].length
+    || report === undefined
+    || !boundedViewText(report["title"], 240)
+    || !boundedViewText(report["executiveSummary"], 4_000)
+    || !Array.isArray(report["sections"])
+    || report["sections"].length < 1
+    || report["sections"].length > 12
+    || !Array.isArray(report["limitations"])
+    || report["limitations"].length > 8
+    || report["limitations"].some((item) => !boundedViewText(item, 800))
+    || sourcesRoot === undefined
+    || !Array.isArray(sourcesRoot["web"])
+    || sourcesRoot["web"].length > 300
+    || !Array.isArray(sourcesRoot["documents"])
+    || sourcesRoot["documents"].length > 24
+  ) return undefined;
+  const webUrls = new Set<string>();
+  const webSources = sourcesRoot["web"].map((raw): WorkflowDeepResearchView["sources"]["web"][number] | undefined => {
+    const source = record(raw);
+    if (
+      source === undefined
+      || typeof source["url"] !== "string"
+      || source["url"].length > 2_048
+      || !httpUrl(source["url"])
+      || webUrls.has(source["url"])
+      || !boundedViewText(source["title"], 300)
+    ) return undefined;
+    webUrls.add(source["url"]);
+    return { url: source["url"], title: source["title"] };
+  });
+  if (webSources.some((source) => source === undefined)) return undefined;
+  const documentIds = new Set<string>();
+  const documents = sourcesRoot["documents"].map((raw): WorkflowDeepResearchView["sources"]["documents"][number] | undefined => {
+    const source = record(raw);
+    if (
+      source === undefined
+      || !boundedViewText(source["sourceId"], 240)
+      || documentIds.has(source["sourceId"])
+      || !boundedViewText(source["title"], 240)
+      || !boundedViewText(source["kind"], 80)
+      || !Number.isSafeInteger(source["processedCharacters"])
+      || (source["processedCharacters"] as number) < 0
+      || !Number.isSafeInteger(source["inputCharacters"])
+      || (source["inputCharacters"] as number) < (source["processedCharacters"] as number)
+      || typeof source["truncated"] !== "boolean"
+    ) return undefined;
+    documentIds.add(source["sourceId"]);
+    return {
+      sourceId: source["sourceId"],
+      title: source["title"],
+      kind: source["kind"],
+      processedCharacters: source["processedCharacters"] as number,
+      inputCharacters: source["inputCharacters"] as number,
+      truncated: source["truncated"],
+    };
+  });
+  if (documents.some((source) => source === undefined)) return undefined;
+  const planSteps = plan["steps"].map((raw): WorkflowDeepResearchView["plan"]["steps"][number] | undefined => {
+    const step = record(raw);
+    return step !== undefined && boundedViewText(step["stepId"], 80) && boundedViewText(step["question"], 800)
+      ? { stepId: step["stepId"], question: step["question"] }
+      : undefined;
+  });
+  if (planSteps.some((step) => step === undefined) || new Set(planSteps.map((step) => step!.stepId)).size !== planSteps.length) return undefined;
+  const validPlanSteps = planSteps as WorkflowDeepResearchView["plan"]["steps"];
+  const steps = root["steps"].map((raw, index): WorkflowDeepResearchView["steps"][number] | undefined => {
+    const step = record(raw);
+    const planned = validPlanSteps[index]!;
+    return step !== undefined
+      && step["stepId"] === planned.stepId
+      && step["question"] === planned.question
+      && boundedViewText(step["summary"], 4_000)
+      ? { stepId: planned.stepId, question: planned.question, summary: step["summary"] }
+      : undefined;
+  });
+  if (steps.some((step) => step === undefined)) return undefined;
+  const sections = report["sections"].map((raw): WorkflowDeepResearchView["report"]["sections"][number] | undefined => {
+    const section = record(raw);
+    if (section === undefined || !boundedViewText(section["heading"], 240) || !boundedViewText(section["body"], 8_000)) return undefined;
+    const sourceUrls = viewCitations(section["sourceUrls"], webUrls, 20);
+    const sourceRefs = viewCitations(section["sourceRefs"], documentIds, 30);
+    return sourceUrls === undefined || sourceRefs === undefined
+      ? undefined
+      : { heading: section["heading"], body: section["body"], sourceUrls, sourceRefs };
+  });
+  if (sections.some((section) => section === undefined)) return undefined;
+  return {
+    mode: root["mode"],
+    plannerModelId: root["plannerModelId"],
+    writerModelId: root["writerModelId"],
+    webSearchUsed: root["webSearchUsed"],
+    documentSearchUsed: root["documentSearchUsed"],
+    plan: {
+      title: plan["title"],
+      objective: plan["objective"],
+      steps: validPlanSteps,
+    },
+    steps: steps as WorkflowDeepResearchView["steps"],
+    report: {
+      title: report["title"],
+      executiveSummary: report["executiveSummary"],
+      sections: sections as WorkflowDeepResearchView["report"]["sections"],
+      limitations: [...report["limitations"]] as string[],
+    },
+    sources: {
+      web: webSources as WorkflowDeepResearchView["sources"]["web"],
+      documents: documents as WorkflowDeepResearchView["sources"]["documents"],
+    },
+  };
+}
+
+function markdownText(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
+}
+
+export function workflowDeepResearchMarkdown(value: unknown): string | undefined {
+  const research = readWorkflowDeepResearch(value);
+  if (research === undefined) return undefined;
+  const webSources = new Map(research.sources.web.map((source) => [source.url, source]));
+  const documents = new Map(research.sources.documents.map((source) => [source.sourceId, source]));
+  const lines = [
+    `# ${research.report.title}`,
+    "",
+    research.report.executiveSummary,
+    "",
+  ];
+  for (const section of research.report.sections) {
+    lines.push(`## ${section.heading}`, "", section.body, "");
+    if (section.sourceUrls.length > 0 || section.sourceRefs.length > 0) {
+      lines.push("Sources:", "");
+      for (const url of section.sourceUrls) {
+        const source = webSources.get(url)!;
+        lines.push(`- [${markdownText(source.title)}](<${url.replaceAll(">", "%3E")}>)`);
+      }
+      for (const sourceId of section.sourceRefs) {
+        const source = documents.get(sourceId)!;
+        lines.push(`- Internal document: ${markdownText(source.title)} (source ID: ${markdownText(sourceId)})`);
+      }
+      lines.push("");
+    }
+  }
+  if (research.report.limitations.length > 0) {
+    lines.push("## Limitations", "", ...research.report.limitations.map((limitation) => `- ${limitation}`), "");
+  }
+  lines.push(
+    "---",
+    `Mode: ${research.mode}; planner: ${research.plannerModelId}; writer: ${research.writerModelId}; Web sources: ${research.sources.web.length}; Project documents: ${research.sources.documents.length}.`,
+    "",
+  );
+  return lines.join("\n");
+}
+
 function csvCell(value: string): string {
   const safeValue = /^[\t\r\n ]*[=+@-]/u.test(value) ? `'${value}` : value;
   return /[",\r\n]/u.test(safeValue) ? `"${safeValue.replaceAll('"', '""')}"` : safeValue;
@@ -344,6 +579,12 @@ export function workflowConfigSummary(block: WorkflowBlock): string {
   }
   if (block.kind === "prompt") return block.config.template || "Empty template";
   if (block.kind === "research") return block.config.instructions || "No research instructions";
+  if (block.kind === "deep-research") {
+    const scopes = [block.config.webSearch ? "Web" : "", block.config.documentSearch ? "docs" : ""]
+      .filter(Boolean)
+      .join(" + ") || "connected context";
+    return `${block.config.maxSteps} research step${block.config.maxSteps === 1 ? "" : "s"} · ${scopes}`;
+  }
   if (block.kind === "prototype" || block.kind === "diagram") return block.config.intent || "No generation intent";
   if (block.kind === "review") return block.config.rubric || "No review rubric";
   return block.config.format.toUpperCase();

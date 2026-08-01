@@ -8,11 +8,13 @@ import {
   connectWorkflowGraph,
   createWorkflowBlock,
   expandWorkflowListItems,
+  readWorkflowDeepResearch,
   readWorkflowListItems,
   readWorkflowTable,
   removeWorkflowBlocks,
   workflowTableCsv,
   workflowConfigSummary,
+  workflowDeepResearchMarkdown,
   workflowRunIssue,
   workflowStarterBlocks,
 } from "./workflow-editor";
@@ -40,13 +42,15 @@ describe("workflow editor semantics", () => {
     validateWorkflowGraphDocument(starter);
     expect(workflowRunIssue(starter)).toBeUndefined();
 
-    const kinds = ["input", "source", "list", "table", "prompt", "research", "prototype", "diagram", "review", "export"] as const;
+    const kinds = ["input", "source", "list", "table", "prompt", "research", "deep-research", "prototype", "diagram", "review", "export"] as const;
     const expanded = {
       ...starter,
       blocks: kinds.map((kind, index) => createWorkflowBlock(kind, `${kind}-1`, index)),
     };
     validateWorkflowGraphDocument(expanded);
     expect(expanded.blocks.map((block) => block.kind)).toEqual(kinds);
+    const deepResearch = expanded.blocks.find((block) => block.kind === "deep-research");
+    expect(deepResearch?.kind === "deep-research" && deepResearch.config.webSearch).toBe(false);
   });
 
   it("connects compatible typed ports and rejects incompatible context", () => {
@@ -166,5 +170,57 @@ describe("workflow editor semantics", () => {
       ...tableBlock,
       config: { prompt: "", columns: ["Company"], rows: [], maxRows: 1, webSearch: false },
     })).toBe("1 column · up to 1 row");
+  });
+
+  it("reads a durable Deep Research report with closed Web and document citations", () => {
+    const value = {
+      providerId: "aerial-local",
+      mode: "live",
+      plannerModelId: "planner-model",
+      writerModelId: "writer-model",
+      webSearchUsed: true,
+      documentSearchUsed: true,
+      search: {},
+      plan: {
+        title: "Plan",
+        objective: "Compare products",
+        steps: [{ stepId: "step-1", question: "What differs?" }],
+      },
+      steps: [{ stepId: "step-1", question: "What differs?", summary: "Durability differs.", findings: [], sourceUrls: [], sourceRefs: [] }],
+      report: {
+        title: "Comparison",
+        executiveSummary: "Durable evidence is the key difference.",
+        sections: [{
+          heading: "Evidence",
+          body: "Alpha persists citations.",
+          sourceUrls: ["https://example.com/research"],
+          sourceRefs: ["doc-1"],
+        }],
+        limitations: ["One public source."],
+      },
+      sources: {
+        web: [{ url: "https://example.com/research", title: "Research guide" }],
+        documents: [{
+          sourceId: "doc-1",
+          revisionId: "revision-1",
+          kind: "file",
+          title: "Internal brief",
+          contentHash: `sha256:${"a".repeat(64)}`,
+          inputCharacters: 100,
+          processedCharacters: 100,
+          truncated: false,
+        }],
+      },
+    };
+    const report = readWorkflowDeepResearch(value);
+    expect(report?.report.sections[0]?.sourceUrls).toEqual(["https://example.com/research"]);
+    expect(report?.sources.documents[0]?.title).toBe("Internal brief");
+    expect(workflowDeepResearchMarkdown(value)).toContain("[Research guide](<https://example.com/research>)");
+    expect(workflowDeepResearchMarkdown(value)).toContain("Internal document: Internal brief (source ID: doc-1)");
+    expect(workflowDeepResearchMarkdown(value)).toContain("## Limitations");
+    expect(readWorkflowDeepResearch({
+      ...value,
+      sources: { ...value.sources, web: [{ url: "javascript:alert(1)", title: "Unsafe" }] },
+    })).toBeUndefined();
   });
 });

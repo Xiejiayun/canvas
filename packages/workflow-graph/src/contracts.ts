@@ -7,6 +7,7 @@ export const WORKFLOW_BLOCK_KINDS = [
   "table",
   "prompt",
   "research",
+  "deep-research",
   "prototype",
   "diagram",
   "review",
@@ -79,6 +80,24 @@ export interface ResearchWorkflowBlock extends WorkflowBlockBase {
   config: { instructions: string };
 }
 
+export interface DeepResearchWorkflowBlock extends WorkflowBlockBase {
+  kind: "deep-research";
+  config: {
+    instructions: string;
+    webSearch: boolean;
+    documentSearch: boolean;
+    allowedDomains: string[];
+    blockedDomains: string[];
+    categories: string[];
+    startDate: string;
+    endDate: string;
+    documentSourceIds: ID[];
+    maxSteps: number;
+    plannerModelId: ID | "";
+    writerModelId: ID | "";
+  };
+}
+
 export interface PrototypeWorkflowBlock extends WorkflowBlockBase {
   kind: "prototype";
   config: { intent: string };
@@ -109,6 +128,7 @@ export type WorkflowBlock =
   | TableWorkflowBlock
   | PromptWorkflowBlock
   | ResearchWorkflowBlock
+  | DeepResearchWorkflowBlock
   | PrototypeWorkflowBlock
   | DiagramWorkflowBlock
   | ReviewWorkflowBlock
@@ -191,6 +211,24 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
   research: {
     inputs: [
       { portId: "query", accepts: ["text", "item-list"], required: true, allowMultiple: false },
+      { portId: "sources", accepts: ["source-set"], required: false, allowMultiple: true },
+    ],
+    outputs: [{ portId: "research", provides: "research-result" }],
+  },
+  "deep-research": {
+    inputs: [
+      {
+        portId: "topic",
+        accepts: ["text", "item-list", "table-data", "research-result"],
+        required: true,
+        allowMultiple: false,
+      },
+      {
+        portId: "context",
+        accepts: ["text", "source-set", "item-list", "table-data", "research-result"],
+        required: false,
+        allowMultiple: true,
+      },
       { portId: "sources", accepts: ["source-set"], required: false, allowMultiple: true },
     ],
     outputs: [{ portId: "research", provides: "research-result" }],

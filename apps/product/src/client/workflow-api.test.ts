@@ -123,6 +123,17 @@ describe("workflow API client", () => {
     const api = createWorkflowApi(async (input) => {
       const path = String(input);
       if (path.endsWith("/workflow-models")) return json({ schemaVersion: 1, projectId: "project-1", models: [branchRun.branch!.modelRoute] });
+      if (path.endsWith("/research-sources?limit=100")) return json({
+        sources: [{
+          source: {
+            id: "source-1",
+            kind: "file",
+            title: "Market brief",
+            currentRevisionId: "revision-1",
+          },
+          revision: { id: "revision-1", sourceId: "source-1", kind: "file" },
+        }],
+      });
       if (path.endsWith("/compare")) return json({
         schemaVersion: 1,
         branchId: "branch-1",
@@ -145,6 +156,12 @@ describe("workflow API client", () => {
     });
 
     expect(await api.listModels("project-1")).toEqual([branchRun.branch!.modelRoute]);
+    expect(await api.listResearchSources("project-1")).toEqual([{
+      sourceId: "source-1",
+      revisionId: "revision-1",
+      kind: "file",
+      title: "Market brief",
+    }]);
     expect((await api.listBranchRuns("project-1", "run-1"))[0]?.run.runId).toBe("run-branch");
     expect((await api.rerun("project-1", "run-1", {
       idempotencyKey: "branch-1",

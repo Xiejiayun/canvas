@@ -574,8 +574,28 @@ depends on durable revision, graph, and Agent truth established earlier.
   PostgreSQL suite and runtime PostgreSQL E2E pass, and repository-wide
   verification succeeds. Production-build Playwright acceptance restored the
   persisted Table after runtime restart, rendered correct singular row/column
-  labels, and downloaded byte-verified BOM/CRLF CSV. Deep Research is the next
-  Workflow capability batch.
+  labels, and downloaded byte-verified BOM/CRLF CSV.
+- Phase 5 batch 9 is complete: Deep Research is a typed durable Workflow block
+  with required topic, multi-context and connected Source inputs, explicit
+  planner/writer model routes, one-to-six investigation steps, Project document
+  selection or relevance search, optional live Web search, allow/block domain
+  policy, category focus, and bounded date preferences. Document resolution
+  reads exact current hash-addressed revisions, closes UTF-8 and Web Page text,
+  uses four-way bounded reads, and limits total provider text to 240,000
+  characters. Aerial executes a strict-schema plan, evidence loop, and final
+  report; Web search must actually run when requested, every URL/document
+  citation must come from exact tool or Project evidence, and domain policy is
+  re-enforced server-side. Deterministic mode is explicitly simulated and never
+  claims live browsing. The durable report records search scope, models, steps,
+  findings, source provenance, limitations, and renders in the inspector with a
+  cited Markdown download. Workflow Graph tests pass 22/22, Product Runtime
+  tests 98/98, Product tests 196/196, the complete 151-case real PostgreSQL suite
+  and runtime PostgreSQL E2E pass, and repository-wide verification succeeds.
+  Production-build Playwright acceptance completed a two-block Run with six
+  durable events, rendered one exact Project document, downloaded a 775-byte
+  Markdown report, and restored the same Run/report after server restart with
+  zero browser errors or warnings. Controlled Browser is the next Workflow
+  capability batch.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

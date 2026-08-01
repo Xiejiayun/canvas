@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+
 import {
   WORKFLOW_CONTEXT_KINDS,
   WorkflowBlockExecutionError,
@@ -12,6 +14,12 @@ import {
 import type { WorkflowResearchProvider } from "./workflow-research-provider.js";
 import type { WorkflowListProvider } from "./workflow-list-provider.js";
 import type { WorkflowTableProvider, WorkflowTableResult } from "./workflow-table-provider.js";
+import type {
+  WorkflowDeepResearchDocument,
+  WorkflowDeepResearchProvider,
+  WorkflowDeepResearchResult,
+} from "./workflow-deep-research-provider.js";
+import { extractWebPageText } from "./research-url-importer.js";
 
 interface HandlerResponse {
   statusCode: number;
@@ -20,6 +28,8 @@ interface HandlerResponse {
 
 export interface ProductWorkflowBlockExecutorConfig {
   projectId: string;
+  defaultModelId?: string;
+  allowedModelIds?: readonly string[];
 }
 
 export interface ProductWorkflowBlockExecutorDeps {
@@ -27,6 +37,7 @@ export interface ProductWorkflowBlockExecutorDeps {
   researchProvider: WorkflowResearchProvider;
   listProvider: WorkflowListProvider;
   tableProvider: WorkflowTableProvider;
+  deepResearchProvider: WorkflowDeepResearchProvider;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -193,6 +204,16 @@ function boundedTableContext(values: WorkflowContextValue[], maximum: number): s
   return result;
 }
 
+function boundedDeepResearchContext(values: WorkflowContextValue[], maximum: number): string[] {
+  return boundedTableContext(values.filter((value) => value.kind !== "source-set"), maximum);
+}
+
+function sourceIds(values: WorkflowContextValue[]): string[] {
+  return values.flatMap((context) => context.kind === "source-set" && Array.isArray(context.value)
+    ? context.value.filter((value): value is string => typeof value === "string")
+    : []);
+}
+
 function closedTableResult(
   result: WorkflowTableResult,
   requestedColumns: readonly string[],
@@ -263,6 +284,202 @@ function closedTableResult(
   return result;
 }
 
+function boundedResultText(value: unknown, maximum: number): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= maximum;
+}
+
+function sameStrings(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function validCitations(value: unknown, allowed: ReadonlySet<string>, maximum: number): value is string[] {
+  return Array.isArray(value)
+    && value.length <= maximum
+    && value.every((item) => typeof item === "string" && allowed.has(item))
+    && new Set(value).size === value.length;
+}
+
+function closedDeepResearchResult(
+  result: WorkflowDeepResearchResult,
+  providerId: string,
+  plannerModelId: string,
+  writerModelId: string,
+  config: {
+    webSearch: boolean;
+    documentSearch: boolean;
+    allowedDomains: string[];
+    blockedDomains: string[];
+    categories: string[];
+    startDate: string;
+    endDate: string;
+    maxSteps: number;
+  },
+  documents: readonly WorkflowDeepResearchDocument[],
+): WorkflowDeepResearchResult {
+  if (
+    typeof result !== "object"
+    || result === null
+    || Array.isArray(result)
+    || Reflect.ownKeys(result).some(
+      (key) => ![
+        "providerId", "mode", "plannerModelId", "writerModelId", "webSearchUsed", "documentSearchUsed",
+        "search", "plan", "steps", "report", "sources",
+      ].includes(String(key)),
+    )
+    || result.providerId !== providerId
+    || (result.mode !== "simulated" && result.mode !== "live")
+    || result.plannerModelId !== plannerModelId
+    || result.writerModelId !== writerModelId
+    || result.webSearchUsed !== config.webSearch
+    || result.documentSearchUsed !== (documents.length > 0)
+    || typeof result.search !== "object"
+    || result.search === null
+    || Array.isArray(result.search)
+    || Reflect.ownKeys(result.search).some(
+      (key) => !["web", "documents", "allowedDomains", "blockedDomains", "categories", "startDate", "endDate"].includes(String(key)),
+    )
+    || result.search.web !== config.webSearch
+    || result.search.documents !== config.documentSearch
+    || !sameStrings(result.search.allowedDomains, config.allowedDomains)
+    || !sameStrings(result.search.blockedDomains, config.blockedDomains)
+    || !sameStrings(result.search.categories, config.categories)
+    || result.search.startDate !== config.startDate
+    || result.search.endDate !== config.endDate
+  ) providerFailure("invalid_deep_research_output", "Deep Research provider provenance or search scope is invalid.", false);
+  if (
+    typeof result.sources !== "object"
+    || result.sources === null
+    || Array.isArray(result.sources)
+    || Reflect.ownKeys(result.sources).some((key) => key !== "web" && key !== "documents")
+    || !Array.isArray(result.sources.web)
+    || result.sources.web.length > 300
+    || !Array.isArray(result.sources.documents)
+    || result.sources.documents.length !== documents.length
+  ) providerFailure("invalid_deep_research_output", "Deep Research sources are invalid.", false);
+  const webUrls = new Set<string>();
+  for (const source of result.sources.web) {
+    if (
+      typeof source !== "object"
+      || source === null
+      || Array.isArray(source)
+      || Reflect.ownKeys(source).some((key) => key !== "url" && key !== "title")
+      || typeof source.url !== "string"
+      || !httpUrl(source.url)
+      || source.url.length > 2_048
+      || !boundedResultText(source.title, 300)
+      || webUrls.has(source.url)
+    ) providerFailure("invalid_deep_research_output", "Deep Research Web sources are invalid.", false);
+    webUrls.add(source.url);
+  }
+  const documentIds = new Set(documents.map((document) => document.sourceId));
+  result.sources.documents.forEach((source, index) => {
+    const expected = documents[index]!;
+    if (
+      typeof source !== "object"
+      || source === null
+      || Array.isArray(source)
+      || Reflect.ownKeys(source).some(
+        (key) => ![
+          "sourceId", "revisionId", "kind", "title", "contentHash", "inputCharacters", "processedCharacters", "truncated",
+        ].includes(String(key)),
+      )
+      || source.sourceId !== expected.sourceId
+      || source.revisionId !== expected.revisionId
+      || source.kind !== expected.kind
+      || source.title !== expected.title
+      || source.contentHash !== expected.contentHash
+      || source.inputCharacters !== expected.inputCharacters
+      || source.processedCharacters !== expected.text.length
+      || source.truncated !== expected.truncated
+    ) providerFailure("invalid_deep_research_output", "Deep Research document provenance is invalid.", false);
+  });
+  if (
+    typeof result.plan !== "object"
+    || result.plan === null
+    || Array.isArray(result.plan)
+    || Reflect.ownKeys(result.plan).some((key) => key !== "title" && key !== "objective" && key !== "steps")
+    || !boundedResultText(result.plan.title, 240)
+    || !boundedResultText(result.plan.objective, 1_200)
+    || !Array.isArray(result.plan.steps)
+    || result.plan.steps.length < 1
+    || result.plan.steps.length > config.maxSteps
+    || !Array.isArray(result.steps)
+    || result.steps.length !== result.plan.steps.length
+  ) providerFailure("invalid_deep_research_output", "Deep Research plan is invalid.", false);
+  const stepIds = new Set<string>();
+  result.plan.steps.forEach((step, index) => {
+    const completed = result.steps[index];
+    if (
+      typeof step !== "object"
+      || step === null
+      || Array.isArray(step)
+      || Reflect.ownKeys(step).some((key) => key !== "stepId" && key !== "question")
+      || !boundedResultText(step.stepId, 80)
+      || stepIds.has(step.stepId)
+      || !boundedResultText(step.question, 800)
+      || typeof completed !== "object"
+      || completed === null
+      || Array.isArray(completed)
+      || Reflect.ownKeys(completed).some(
+        (key) => !["stepId", "question", "summary", "findings", "sourceUrls", "sourceRefs"].includes(String(key)),
+      )
+      || completed.stepId !== step.stepId
+      || completed.question !== step.question
+      || !boundedResultText(completed.summary, 4_000)
+      || !validCitations(completed.sourceUrls, webUrls, 48)
+      || !validCitations(completed.sourceRefs, documentIds, 72)
+      || !Array.isArray(completed.findings)
+      || completed.findings.length > 6
+    ) providerFailure("invalid_deep_research_output", "Deep Research steps are invalid.", false);
+    stepIds.add(step.stepId);
+    for (const finding of completed.findings) {
+      if (
+        typeof finding !== "object"
+        || finding === null
+        || Array.isArray(finding)
+        || Reflect.ownKeys(finding).some(
+          (key) => !["claim", "evidence", "sourceUrls", "sourceRefs"].includes(String(key)),
+        )
+        || !boundedResultText(finding.claim, 1_200)
+        || !boundedResultText(finding.evidence, 2_400)
+        || !validCitations(finding.sourceUrls, webUrls, 8)
+        || !validCitations(finding.sourceRefs, documentIds, 12)
+      ) providerFailure("invalid_deep_research_output", "Deep Research findings are invalid.", false);
+    }
+  });
+  if (
+    typeof result.report !== "object"
+    || result.report === null
+    || Array.isArray(result.report)
+    || Reflect.ownKeys(result.report).some(
+      (key) => !["title", "executiveSummary", "sections", "limitations"].includes(String(key)),
+    )
+    || !boundedResultText(result.report.title, 240)
+    || !boundedResultText(result.report.executiveSummary, 4_000)
+    || !Array.isArray(result.report.sections)
+    || result.report.sections.length < 1
+    || result.report.sections.length > 12
+    || !Array.isArray(result.report.limitations)
+    || result.report.limitations.length > 8
+    || result.report.limitations.some((limitation) => !boundedResultText(limitation, 800))
+  ) providerFailure("invalid_deep_research_output", "Deep Research report is invalid.", false);
+  for (const section of result.report.sections) {
+    if (
+      typeof section !== "object"
+      || section === null
+      || Array.isArray(section)
+      || Reflect.ownKeys(section).some(
+        (key) => !["heading", "body", "sourceUrls", "sourceRefs"].includes(String(key)),
+      )
+      || !boundedResultText(section.heading, 240)
+      || !boundedResultText(section.body, 8_000)
+      || !validCitations(section.sourceUrls, webUrls, 20)
+      || !validCitations(section.sourceRefs, documentIds, 30)
+    ) providerFailure("invalid_deep_research_output", "Deep Research report sections are invalid.", false);
+  }
+  return result;
+}
+
 async function mapWithConcurrency<T, U>(
   values: T[],
   concurrency: number,
@@ -323,6 +540,124 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
   constructor(config: ProductWorkflowBlockExecutorConfig, deps: ProductWorkflowBlockExecutorDeps) {
     this.#config = config;
     this.#deps = deps;
+  }
+
+  #deepResearchModel(configured: string, input: WorkflowBlockExecutionInput): string {
+    const modelId = configured
+      || input.modelRoute?.modelId
+      || this.#config.defaultModelId
+      || this.#deps.deepResearchProvider.id;
+    if (
+      this.#config.allowedModelIds !== undefined
+      && !this.#config.allowedModelIds.includes(modelId)
+    ) providerFailure("deep_research_model_unavailable", `Deep Research model ${modelId} is not enabled.`, false);
+    return modelId;
+  }
+
+  async #listedResearchSourceIds(path: string): Promise<string[]> {
+    const response = await this.#deps.workspaceHandler({ method: "GET", path });
+    const body = record(response.body);
+    if (response.statusCode !== 200 || !Array.isArray(body?.["sources"])) {
+      providerFailure("deep_research_document_search_failed", "Deep Research could not search Project documents.");
+    }
+    const ids = body["sources"].map((raw) => {
+      const source = record(record(raw)?.["source"]);
+      return typeof source?.["id"] === "string" ? source["id"] : undefined;
+    });
+    if (ids.some((id) => id === undefined)) {
+      providerFailure("deep_research_document_search_failed", "Deep Research document search returned invalid records.", false);
+    }
+    return [...new Set(ids as string[])];
+  }
+
+  async #readResearchDocument(sourceId: string): Promise<WorkflowDeepResearchDocument> {
+    const response = await this.#deps.workspaceHandler({
+      method: "GET",
+      path: `/api/projects/${encodeURIComponent(this.#config.projectId)}/research-sources/${encodeURIComponent(sourceId)}`,
+    });
+    const body = record(response.body);
+    const source = record(body?.["source"]);
+    const revision = record(body?.["revision"]);
+    if (
+      response.statusCode !== 200
+      || body === undefined
+      || source?.["id"] !== sourceId
+      || typeof source["kind"] !== "string"
+      || !["note", "file", "web_page", "youtube_transcript", "folder_synthesis"].includes(source["kind"])
+      || !boundedResultText(source["title"], 240)
+      || typeof revision?.["id"] !== "string"
+      || revision["sourceId"] !== sourceId
+      || revision["kind"] !== source["kind"]
+      || typeof revision["contentHash"] !== "string"
+      || !/^sha256:[a-f0-9]{64}$/u.test(revision["contentHash"])
+    ) providerFailure("deep_research_document_unavailable", `Deep Research source ${sourceId} is unavailable or invalid.`, false);
+    let text: string;
+    if (typeof body["text"] === "string") {
+      text = body["text"];
+    } else if (typeof body["contentBase64"] === "string") {
+      const bytes = Buffer.from(body["contentBase64"], "base64");
+      if (bytes.toString("base64") !== body["contentBase64"]) {
+        providerFailure("deep_research_document_unavailable", `Deep Research source ${sourceId} has invalid bytes.`, false);
+      }
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        providerFailure("deep_research_document_unavailable", `Deep Research source ${sourceId} is not UTF-8 text.`, false);
+      }
+    } else {
+      providerFailure("deep_research_document_unavailable", `Deep Research source ${sourceId} has no readable content.`, false);
+    }
+    if (source["kind"] === "web_page") text = extractWebPageText(text, source["title"]).text;
+    if (text.trim().length === 0) {
+      providerFailure("deep_research_document_unavailable", `Deep Research source ${sourceId} has no searchable text.`, false);
+    }
+    return {
+      sourceId,
+      revisionId: revision["id"],
+      kind: source["kind"],
+      title: source["title"],
+      contentHash: revision["contentHash"],
+      text,
+      inputCharacters: text.length,
+      truncated: false,
+    };
+  }
+
+  async #deepResearchDocuments(
+    input: WorkflowBlockExecutionInput,
+    topic: string,
+  ): Promise<WorkflowDeepResearchDocument[]> {
+    if (input.block.kind !== "deep-research") throw new Error("Deep Research document resolution requires its block");
+    const connected = sourceIds([
+      ...inputValues(input, "sources"),
+      ...inputValues(input, "context"),
+    ]);
+    const selected = input.block.config.documentSearch ? input.block.config.documentSourceIds : [];
+    let ids = [...new Set([...connected, ...selected])];
+    if (input.block.config.documentSearch && ids.length === 0) {
+      const query = topic.trim().slice(0, 400);
+      if (query.length > 0) {
+        ids = await this.#listedResearchSourceIds(
+          `/api/projects/${encodeURIComponent(this.#config.projectId)}/research-sources?query=${encodeURIComponent(query)}&limit=24`,
+        );
+      }
+      if (ids.length === 0) {
+        ids = await this.#listedResearchSourceIds(
+          `/api/projects/${encodeURIComponent(this.#config.projectId)}/research-sources?limit=24`,
+        );
+      }
+    }
+    if (ids.length > 24 || ids.some((id) => id.length === 0 || id.length > 240)) {
+      providerFailure("deep_research_documents_invalid", "Deep Research accepts at most 24 bounded Project document references.", false);
+    }
+    if (ids.length === 0) return [];
+    const documents = await mapWithConcurrency(ids, 4, async (sourceId) => this.#readResearchDocument(sourceId));
+    const perDocumentLimit = Math.max(1, Math.min(20_000, Math.floor(240_000 / documents.length)));
+    return documents.map((document) => ({
+      ...document,
+      text: document.text.slice(0, perDocumentLimit),
+      truncated: document.text.length > perDocumentLimit,
+    }));
   }
 
   async #runWithinRunLimit<T>(input: WorkflowBlockExecutionInput, action: () => Promise<T>): Promise<T> {
@@ -547,6 +882,55 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         providerFailure(
           "research_provider_failed",
           error instanceof Error ? error.message : "Research provider failed.",
+        );
+      }
+    }
+    if (block.kind === "deep-research") {
+      const topic = contextText(inputValues(input, "topic")[0]!).trim().slice(0, 12_000);
+      if (topic.length === 0) {
+        providerFailure("deep_research_topic_invalid", "Deep Research requires a non-empty topic.", false);
+      }
+      if (block.config.webSearch && !this.#deps.deepResearchProvider.supportsWebSearch) {
+        providerFailure(
+          "deep_research_web_search_unavailable",
+          "Deep Research Web search is unavailable for the configured provider.",
+          false,
+        );
+      }
+      const documents = await this.#deepResearchDocuments(input, topic);
+      const plannerModelId = this.#deepResearchModel(block.config.plannerModelId, input);
+      const writerModelId = this.#deepResearchModel(block.config.writerModelId, input);
+      try {
+        const result = closedDeepResearchResult(
+          await this.#deps.deepResearchProvider.research({
+            topic,
+            instructions: block.config.instructions,
+            context: boundedDeepResearchContext(inputValues(input, "context"), 120_000),
+            documents,
+            webSearch: block.config.webSearch,
+            documentSearch: block.config.documentSearch,
+            allowedDomains: [...block.config.allowedDomains],
+            blockedDomains: [...block.config.blockedDomains],
+            categories: [...block.config.categories],
+            startDate: block.config.startDate,
+            endDate: block.config.endDate,
+            maxSteps: block.config.maxSteps,
+            plannerModelId,
+            writerModelId,
+            signal: input.signal,
+          }),
+          this.#deps.deepResearchProvider.id,
+          plannerModelId,
+          writerModelId,
+          block.config,
+          documents,
+        );
+        return output("research", "research-result", result as unknown as WorkflowJsonValue);
+      } catch (error) {
+        if (error instanceof WorkflowBlockExecutionError) throw error;
+        providerFailure(
+          "deep_research_provider_failed",
+          error instanceof Error ? error.message : "Deep Research provider failed.",
         );
       }
     }

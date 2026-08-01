@@ -12,10 +12,12 @@ import {
 
 import {
   AerialWorkflowResearchProvider,
+  deterministicWorkflowDeepResearchProvider,
   deterministicWorkflowListProvider,
   deterministicWorkflowResearchProvider,
   deterministicWorkflowTableProvider,
   ProductWorkflowBlockExecutor,
+  type WorkflowDeepResearchInput,
 } from "../src/index.js";
 
 const NOW = "2026-07-31T13:00:00.000Z";
@@ -50,6 +52,7 @@ test("executes Input, Source, Prompt, and simulated Research with typed context"
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: deterministicWorkflowListProvider,
     tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
   });
   assert.deepEqual(await executor.executeBlock(executeInput({
     blockId: "input",
@@ -99,6 +102,7 @@ test("List preserves manual items and fans downstream Prompt work out by stable 
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: { id: "must-not-run", async generate() { throw new Error("manual List called provider"); } },
     tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
   });
   const list = await executor.executeBlock(executeInput({
     blockId: "list",
@@ -157,6 +161,7 @@ test("List fan-out shares Run maxParallelism across concurrent downstream blocks
     workspaceHandler: async () => ({ statusCode: 500, body: {} }),
     listProvider: deterministicWorkflowListProvider,
     tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
     researchProvider: {
       id: "bounded-research",
       async research(input) {
@@ -215,6 +220,7 @@ test("List fan-out gives every generated artifact an item-scoped idempotency key
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: deterministicWorkflowListProvider,
     tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
     workspaceHandler: async (raw) => {
       const key = (raw as { body: { idempotencyKey: string } }).body.idempotencyKey;
       keys.push(key);
@@ -264,6 +270,7 @@ test("Table aggregates a List batch into one structured durable table", async ()
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: deterministicWorkflowListProvider,
     tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
   });
   const list = await executor.executeBlock(executeInput({
     blockId: "list",
@@ -323,6 +330,7 @@ test("Table preserves manual rows without provider work and fails closed when We
       supportsWebSearch: false,
       async generate() { throw new Error("manual table called provider"); },
     },
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
   });
   const block = {
     blockId: "table",
@@ -347,12 +355,112 @@ test("Table preserves manual rows without provider work and fails closed when We
   );
 });
 
+test("Deep Research resolves relevant Project documents and always honors connected source context", async () => {
+  const paths: string[] = [];
+  let captured: WorkflowDeepResearchInput | undefined;
+  const executor = new ProductWorkflowBlockExecutor({
+    projectId: "project-1",
+    defaultModelId: "default-model",
+    allowedModelIds: ["default-model", "planner-model", "writer-model"],
+  }, {
+    workspaceHandler: async (raw) => {
+      const path = (raw as { path: string }).path;
+      paths.push(path);
+      if (path.includes("?query=")) {
+        return { statusCode: 200, body: { sources: [{ source: { id: "doc-1" } }] } };
+      }
+      if (path.endsWith("/research-sources/doc-1")) {
+        return {
+          statusCode: 200,
+          body: {
+            source: { id: "doc-1", kind: "note", title: "Market notes" },
+            revision: {
+              id: "revision-1",
+              sourceId: "doc-1",
+              kind: "note",
+              contentHash: `sha256:${"b".repeat(64)}`,
+            },
+            text: "Alpha is strong in durable workflow orchestration.",
+          },
+        };
+      }
+      return { statusCode: 404, body: {} };
+    },
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: {
+      id: "capturing-deep-research",
+      supportsWebSearch: false,
+      async research(input) {
+        captured = input;
+        return {
+          ...await deterministicWorkflowDeepResearchProvider.research(input),
+          providerId: "capturing-deep-research",
+        };
+      },
+    },
+  });
+  const block = {
+    blockId: "deep",
+    kind: "deep-research" as const,
+    label: "Deep Research",
+    position: { x: 0, y: 0 },
+    config: {
+      instructions: "Compare the market",
+      webSearch: false,
+      documentSearch: true,
+      allowedDomains: [],
+      blockedDomains: [],
+      categories: ["market research"],
+      startDate: "",
+      endDate: "",
+      documentSourceIds: [],
+      maxSteps: 2,
+      plannerModelId: "planner-model",
+      writerModelId: "writer-model",
+    },
+  };
+  const researched = await executor.executeBlock(executeInput(block, [
+    { portId: "topic", values: [{ kind: "text", value: "AI workspace market" }] },
+    { portId: "context", values: [{ kind: "text", value: "Focus on evidence quality." }] },
+    { portId: "sources", values: [] },
+  ]));
+  assert.equal(researched[0]?.context.kind, "research-result");
+  assert.equal(captured?.plannerModelId, "planner-model");
+  assert.equal(captured?.writerModelId, "writer-model");
+  assert.deepEqual(captured?.context, ["Focus on evidence quality."]);
+  assert.deepEqual(captured?.documents[0], {
+    sourceId: "doc-1",
+    revisionId: "revision-1",
+    kind: "note",
+    title: "Market notes",
+    contentHash: `sha256:${"b".repeat(64)}`,
+    text: "Alpha is strong in durable workflow orchestration.",
+    inputCharacters: 50,
+    truncated: false,
+  });
+  assert.ok(paths[0]?.includes("query=AI%20workspace%20market"));
+
+  await executor.executeBlock(executeInput({
+    ...block,
+    config: { ...block.config, documentSearch: false },
+  }, [
+    { portId: "topic", values: [{ kind: "text", value: "AI workspace market" }] },
+    { portId: "context", values: [] },
+    { portId: "sources", values: [{ kind: "source-set", value: ["doc-1"] }] },
+  ]));
+  assert.equal(captured?.documentSearch, false);
+  assert.deepEqual(captured?.documents.map((document) => document.sourceId), ["doc-1"]);
+});
+
 test("List fan-out fails closed without starting later items after an item failure", async () => {
   const started: string[] = [];
   const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
     workspaceHandler: async () => ({ statusCode: 500, body: {} }),
     listProvider: deterministicWorkflowListProvider,
     tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
     researchProvider: {
       id: "failing-research",
       async research(input) {
@@ -400,6 +508,7 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: deterministicWorkflowListProvider,
     tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
     workspaceHandler: async (raw) => {
       const request = raw as { method: string; path: string; body?: unknown };
       requests.push(structuredClone(request));

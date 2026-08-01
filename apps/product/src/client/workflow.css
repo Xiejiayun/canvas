@@ -71,6 +71,7 @@
 .workflow-block.selected { border-color: #3978dc; box-shadow: 0 0 0 3px rgb(37 99 235 / 11%), 0 16px 38px rgb(15 23 42 / 12%); }
 .workflow-block::before { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; border-radius: 14px 0 0 14px; background: #6b8fc8; content: ""; }
 .workflow-block.kind-research::before { background: #8b5cf6; }
+.workflow-block.kind-deep-research::before { background: #7c3aed; }
 .workflow-block.kind-list::before { background: #2563eb; }
 .workflow-block.kind-table::before { background: #0284c7; }
 .workflow-block.kind-prototype::before, .workflow-block.kind-diagram::before { background: #0ea5a4; }
@@ -151,6 +152,32 @@
 .workflow-table-output td { color: #475569; }
 .workflow-table-output ul { display: grid; gap: 3px; margin: 0; padding: 7px 0 0 14px; border-top: 1px solid #dbe5f2; }
 .workflow-table-output a { color: #2563eb; font-size: 8px; overflow-wrap: anywhere; }
+.workflow-deep-models, .workflow-deep-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.workflow-deep-documents { display: grid; gap: 6px; margin: 0; padding: 8px; border: 1px solid #d8e0eb; border-radius: 9px; background: #f8fafc; }
+.workflow-deep-documents legend { padding: 0 4px; color: #475569; font-size: 8px; font-weight: 760; text-transform: uppercase; }
+.workflow-deep-documents > p, .workflow-deep-documents > small { margin: 0; color: #64748b; font-size: 8px; line-height: 1.45; }
+.workflow-deep-documents > div { display: grid; max-height: 156px; gap: 4px; overflow: auto; }
+.workflow-deep-documents > div > label { display: flex; min-height: 34px; grid-template-columns: none; flex-direction: row; align-items: center; gap: 7px; padding: 5px 7px; border: 1px solid #e2e8f0; border-radius: 7px; background: #fff; text-transform: none; }
+.workflow-deep-documents input { width: 14px; min-height: 14px; margin: 0; accent-color: #7c3aed; }
+.workflow-deep-documents span { display: grid; min-width: 0; gap: 1px; }
+.workflow-deep-documents strong { overflow: hidden; color: #334155; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-deep-documents small { color: #7c8aa0; font-size: 7px; text-transform: capitalize; }
+.workflow-deep-output { display: grid; gap: 8px; padding: 10px; border: 1px solid #ddd6fe; border-radius: 10px; background: #faf8ff; }
+.workflow-deep-output > header { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
+.workflow-deep-output > header > div { display: grid; gap: 2px; }
+.workflow-deep-output > header strong { color: #4c1d95; font-size: 9px; line-height: 1.35; }
+.workflow-deep-output > header button { display: inline-flex; min-height: 27px; flex: none; align-items: center; gap: 4px; padding: 0 8px; border: 1px solid #d8ccf3; border-radius: 7px; background: #fff; color: #6d28d9; cursor: pointer; font-size: 8px; font-weight: 750; }
+.workflow-deep-output > header button:hover { border-color: #b9a4e8; background: #f5f0ff; }
+.workflow-deep-output > header span, .workflow-deep-output > footer { color: #7c6fa0; font-size: 8px; }
+.workflow-deep-output > p, .workflow-deep-output details > p { margin: 0; color: #4b5563; font-size: 8px; line-height: 1.55; white-space: pre-wrap; }
+.workflow-deep-output details { padding: 7px 8px; border: 1px solid #e7e1f7; border-radius: 8px; background: #fff; }
+.workflow-deep-output summary { color: #5b3c8f; cursor: pointer; font-size: 8px; font-weight: 760; }
+.workflow-deep-output ol, .workflow-deep-output ul { display: grid; gap: 5px; margin: 7px 0 0; padding-left: 16px; }
+.workflow-deep-output li { color: #596579; font-size: 8px; line-height: 1.45; }
+.workflow-deep-output li strong, .workflow-deep-output li span { display: block; }
+.workflow-deep-output a { color: #6d28d9; overflow-wrap: anywhere; }
+.workflow-deep-output > footer { display: grid; gap: 2px; padding-top: 2px; }
+.workflow-deep-output > footer span { overflow-wrap: anywhere; }
 .run-panel > p, .inspector-empty p, .run-warning p, .run-success p { margin: 0; color: #718096; font-size: 9px; line-height: 1.5; }
 .run-progress { height: 5px; overflow: hidden; border-radius: 99px; background: #e8eef6; }
 .run-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2563eb, #14b8a6); transition: width .25s; }

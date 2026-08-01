@@ -113,6 +113,14 @@ function stringArray(value: JsonRecord, field: string, path: string): string[] {
 }
 
 const UTC_MILLIS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
+const WEB_DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+
+function validIsoDate(value: string): boolean {
+  if (!ISO_DATE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
 
 function timestamp(value: JsonRecord, field: string, path: string): string {
   const item = string(value, field, path);
@@ -177,6 +185,65 @@ function validateConfig(kind: WorkflowBlockKind, value: unknown, path: string): 
   } else if (kind === "research") {
     closed(config, ["instructions"], path);
     string(config, "instructions", path, true);
+  } else if (kind === "deep-research") {
+    closed(config, [
+      "instructions",
+      "webSearch",
+      "documentSearch",
+      "allowedDomains",
+      "blockedDomains",
+      "categories",
+      "startDate",
+      "endDate",
+      "documentSourceIds",
+      "maxSteps",
+      "plannerModelId",
+      "writerModelId",
+    ], path);
+    const instructions = string(config, "instructions", path, true);
+    if (instructions.length > 8_000) {
+      fail("invalid_value", `${path}.instructions`, "must be at most 8000 characters");
+    }
+    if (typeof config["webSearch"] !== "boolean" || typeof config["documentSearch"] !== "boolean") {
+      fail("invalid_type", path, "webSearch and documentSearch must be booleans");
+    }
+    const allowedDomains = stringArray(config, "allowedDomains", path);
+    const blockedDomains = stringArray(config, "blockedDomains", path);
+    if (
+      allowedDomains.length > 100
+      || blockedDomains.length > 100
+      || [...allowedDomains, ...blockedDomains].some(
+        (domain) => domain.length > 253 || !WEB_DOMAIN.test(domain),
+      )
+    ) fail("invalid_value", path, "Web domains must be unique lowercase hostnames with at most 100 per list");
+    if (allowedDomains.some((domain) => blockedDomains.includes(domain))) {
+      fail("invalid_value", path, "the same Web domain cannot be both allowed and blocked");
+    }
+    const categories = stringArray(config, "categories", path);
+    if (categories.length > 8 || categories.some((category) => category.trim() !== category || category.length > 80)) {
+      fail("invalid_value", `${path}.categories`, "must contain at most 8 trimmed labels of at most 80 characters");
+    }
+    const startDate = string(config, "startDate", path, true);
+    const endDate = string(config, "endDate", path, true);
+    for (const [field, date] of [["startDate", startDate], ["endDate", endDate]] as const) {
+      if (date.length > 0 && !validIsoDate(date)) {
+        fail("invalid_value", `${path}.${field}`, "must be an empty string or a valid ISO date");
+      }
+    }
+    if (startDate.length > 0 && endDate.length > 0 && startDate > endDate) {
+      fail("invalid_value", `${path}.endDate`, "must be on or after startDate");
+    }
+    const documentSourceIds = stringArray(config, "documentSourceIds", path);
+    if (documentSourceIds.length > 24 || documentSourceIds.some((sourceId) => sourceId.length > 240)) {
+      fail("invalid_value", `${path}.documentSourceIds`, "must contain at most 24 bounded source IDs");
+    }
+    const maxSteps = safeInteger(config, "maxSteps", path, 1);
+    if (maxSteps > 6) fail("invalid_value", `${path}.maxSteps`, "must be at most 6");
+    const plannerModelId = string(config, "plannerModelId", path, true);
+    const writerModelId = string(config, "writerModelId", path, true);
+    if (plannerModelId.length > 160 || writerModelId.length > 160) {
+      fail("invalid_value", path, "plannerModelId and writerModelId must be at most 160 characters");
+    }
   } else if (kind === "prototype" || kind === "diagram") {
     closed(config, ["intent"], path);
     string(config, "intent", path, true);

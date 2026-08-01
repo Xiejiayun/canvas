@@ -62,11 +62,13 @@ import {
   connectWorkflowGraph,
   createWorkflowBlock,
   expandWorkflowListItems,
+  readWorkflowDeepResearch,
   readWorkflowListItems,
   readWorkflowTable,
   removeWorkflowBlocks,
   workflowBlockLabel,
   workflowConfigSummary,
+  workflowDeepResearchMarkdown,
   workflowRunIssue,
   workflowStarterBlocks,
   workflowTableCsv,
@@ -76,6 +78,7 @@ import {
   createWorkflowApi,
   type WorkflowApi,
   type WorkflowBranchComparison,
+  type WorkflowResearchSourceOption,
 } from "./workflow-api";
 
 type WorkflowBusy = "create" | "save" | "run" | "expand" | "cancel" | "retry" | "branch" | "compare" | "decision";
@@ -92,6 +95,7 @@ const BLOCK_ICONS: Readonly<Record<WorkflowBlockKind, typeof Braces>> = {
   table: Table2,
   prompt: MessageSquareText,
   research: Search,
+  "deep-research": Sparkles,
   prototype: PanelTop,
   diagram: Network,
   review: FileCheck2,
@@ -220,6 +224,13 @@ function tableRows(value: string, columns: number, maximum: number): string[][] 
     });
 }
 
+function uniqueLines(value: string, maximum: number, lowercase = false): string[] {
+  return [...new Set(value.split(/\r?\n/u)
+    .map((item) => lowercase ? item.trim().toLowerCase() : item.trim())
+    .filter(Boolean))]
+    .slice(0, maximum);
+}
+
 function downloadTable(block: WorkflowBlock, value: unknown): void {
   const csv = workflowTableCsv(value);
   const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
@@ -230,10 +241,23 @@ function downloadTable(block: WorkflowBlock, value: unknown): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+function downloadDeepResearch(block: WorkflowBlock, value: unknown): void {
+  const markdown = workflowDeepResearchMarkdown(value);
+  if (markdown === undefined) return;
+  const url = URL.createObjectURL(new Blob([markdown], { type: "text/markdown;charset=utf-8" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${block.label.trim().replace(/[^a-z0-9]+/giu, "-").replace(/^-|-$/gu, "").toLowerCase() || "deep-research"}.md`;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export function WorkflowBlockInspector({
   block,
   disabled,
   run,
+  models,
+  researchSources,
   onChange,
   onDelete,
   onExpandList,
@@ -241,6 +265,8 @@ export function WorkflowBlockInspector({
   block: WorkflowBlock;
   disabled: boolean;
   run?: WorkflowRunSnapshot;
+  models: WorkflowModelRoute[];
+  researchSources: WorkflowResearchSourceOption[];
   onChange(block: WorkflowBlock): void;
   onDelete(): void;
   onExpandList(target: WorkflowListExpansionTarget): void;
@@ -256,6 +282,10 @@ export function WorkflowBlockInspector({
     ? visibleOutputs?.find((output) => output.portId === "table")?.context.value
     : undefined;
   const table = readWorkflowTable(tableOutput);
+  const deepResearchOutput = block.kind === "deep-research"
+    ? visibleOutputs?.find((output) => output.portId === "research")?.context.value
+    : undefined;
+  const deepResearch = readWorkflowDeepResearch(deepResearchOutput);
   return <section className="workflow-inspector-section block-editor" aria-label="Selected workflow block">
     <header><div><small>Selected block</small><strong>{workflowBlockLabel(block.kind)}</strong></div><button type="button" disabled={disabled} onClick={onDelete} aria-label="Delete selected block"><Trash2 size={14} /></button></header>
     <label>Label<input disabled={disabled} value={block.label} onChange={(event) => onChange({ ...block, label: event.target.value })} /></label>
@@ -297,12 +327,38 @@ export function WorkflowBlockInspector({
         onChange({ ...block, config: { ...block.config, maxRows, rows: block.config.rows.slice(0, maxRows) } });
       }} /></label>
       <label className="workflow-table-toggle"><span>Web search enrichment</span><input disabled={disabled} type="checkbox" checked={block.config.webSearch} onChange={(event) => onChange({ ...block, config: { ...block.config, webSearch: event.target.checked } })} /></label>
+    </> : block.kind === "deep-research" ? <>
+      <label>Research instructions<textarea disabled={disabled} rows={5} value={block.config.instructions} onChange={(event) => onChange({ ...block, config: { ...block.config, instructions: event.target.value.slice(0, 8_000) } })} /></label>
+      <div className="workflow-deep-models">
+        <label>Planner model<select disabled={disabled} value={block.config.plannerModelId} onChange={(event) => onChange({ ...block, config: { ...block.config, plannerModelId: event.target.value } })}><option value="">Run default</option>{models.map((model) => <option key={`planner:${model.modelId}`} value={model.modelId}>{model.displayName}</option>)}</select></label>
+        <label>Writer model<select disabled={disabled} value={block.config.writerModelId} onChange={(event) => onChange({ ...block, config: { ...block.config, writerModelId: event.target.value } })}><option value="">Run default</option>{models.map((model) => <option key={`writer:${model.modelId}`} value={model.modelId}>{model.displayName}</option>)}</select></label>
+      </div>
+      <label>Maximum research steps<input disabled={disabled} type="number" min={1} max={6} value={block.config.maxSteps} onChange={(event) => onChange({ ...block, config: { ...block.config, maxSteps: Math.max(1, Math.min(6, Number(event.target.value) || 1)) } })} /></label>
+      <label className="workflow-table-toggle"><span>Live Web search</span><input disabled={disabled} type="checkbox" checked={block.config.webSearch} onChange={(event) => onChange({ ...block, config: { ...block.config, webSearch: event.target.checked } })} /></label>
+      <label className="workflow-table-toggle"><span>Project document search</span><input disabled={disabled} type="checkbox" checked={block.config.documentSearch} onChange={(event) => onChange({ ...block, config: { ...block.config, documentSearch: event.target.checked } })} /></label>
+      {block.config.documentSearch ? <fieldset className="workflow-deep-documents"><legend>Document scope</legend><p>{block.config.documentSourceIds.length === 0 ? "Search up to 24 relevant Project documents." : `${block.config.documentSourceIds.length} selected document${block.config.documentSourceIds.length === 1 ? "" : "s"}.`} Connected Source blocks are always included.</p>{researchSources.length === 0 ? <small>No Project documents are available.</small> : <div>{researchSources.map((source) => <label key={source.sourceId}><input disabled={disabled} type="checkbox" checked={block.config.documentSourceIds.includes(source.sourceId)} onChange={(event) => {
+        const documentSourceIds = event.target.checked
+          ? [...new Set([...block.config.documentSourceIds, source.sourceId])].slice(0, 24)
+          : block.config.documentSourceIds.filter((sourceId) => sourceId !== source.sourceId);
+        onChange({ ...block, config: { ...block.config, documentSourceIds } });
+      }} /><span><strong>{source.title}</strong><small>{source.kind.replaceAll("_", " ")}</small></span></label>)}</div>}</fieldset> : null}
+      <label>Allowed Web domains<textarea disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line; empty allows any" value={block.config.allowedDomains.join("\n")} onChange={(event) => {
+        const allowedDomains = uniqueLines(event.target.value, 100, true);
+        onChange({ ...block, config: { ...block.config, allowedDomains, blockedDomains: block.config.blockedDomains.filter((domain) => !allowedDomains.includes(domain)) } });
+      }} /></label>
+      <label>Blocked Web domains<textarea disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line" value={block.config.blockedDomains.join("\n")} onChange={(event) => {
+        const blockedDomains = uniqueLines(event.target.value, 100, true);
+        onChange({ ...block, config: { ...block.config, blockedDomains, allowedDomains: block.config.allowedDomains.filter((domain) => !blockedDomains.includes(domain)) } });
+      }} /></label>
+      <label>Research categories<textarea disabled={disabled} rows={3} placeholder="One focus area per line" value={block.config.categories.join("\n")} onChange={(event) => onChange({ ...block, config: { ...block.config, categories: uniqueLines(event.target.value, 8) } })} /></label>
+      <div className="workflow-deep-dates"><label>From date<input disabled={disabled || !block.config.webSearch} type="date" value={block.config.startDate} onChange={(event) => onChange({ ...block, config: { ...block.config, startDate: event.target.value, endDate: block.config.endDate.length > 0 && block.config.endDate < event.target.value ? event.target.value : block.config.endDate } })} /></label><label>Through date<input disabled={disabled || !block.config.webSearch} type="date" min={block.config.startDate || undefined} value={block.config.endDate} onChange={(event) => onChange({ ...block, config: { ...block.config, endDate: event.target.value } })} /></label></div>
     </> : field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "png"} onChange={(event) => {
       if (block.kind === "export") onChange({ ...block, config: { format: event.target.value as "json" | "svg" | "png" } });
     }}><option value="json">JSON</option><option value="svg">SVG</option><option value="png">PNG</option></select></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
     {blockRun === undefined ? null : <div className={`workflow-block-result status-${blockRun.status}`}><strong>{blockRun.status}</strong><span>{blockRun.reusedFrom === undefined ? attempt === undefined ? "Not attempted" : `Attempt ${attempt.attemptNumber}` : `Reused from #${blockRun.reusedFrom.sourceRunId.slice(-6)}`}</span>{attempt?.error === undefined ? null : <p>{attempt.error.message}</p>}{visibleOutputs?.map((output) => <details key={output.portId}><summary>{output.portId} · {output.context.kind}</summary><pre>{JSON.stringify(output.context.value, null, 2)}</pre></details>)}</div>}
     {listItems === undefined ? null : <div className="workflow-list-expand"><p>{listItems.length} durable item{listItems.length === 1 ? " is" : "s are"} ready to materialize as editable flows.</p><div><button type="button" disabled={disabled} onClick={() => onExpandList("prompt")}><MessageSquareText size={13} />Expand to prompts</button><button type="button" disabled={disabled} onClick={() => onExpandList("research")}><Search size={13} />Expand to research</button></div></div>}
     {table === undefined ? null : <div className="workflow-table-output"><header><div><strong>{table.rows.length} row{table.rows.length === 1 ? "" : "s"}</strong><span>{table.columns.length} column{table.columns.length === 1 ? "" : "s"}{table.webSearchUsed ? " · Web enriched" : ""}</span></div><button type="button" onClick={() => downloadTable(block, tableOutput)}><Download size={13} />CSV</button></header><div className="workflow-table-scroll"><table><thead><tr>{table.columns.map((column) => <th key={column.columnId}>{column.label}</th>)}</tr></thead><tbody>{table.rows.map((row) => <tr key={row.rowId}>{row.values.map((value, index) => <td key={table.columns[index]!.columnId}>{value}</td>)}</tr>)}</tbody></table></div>{table.sources.length === 0 ? null : <ul>{table.sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul>}</div>}
+    {deepResearch === undefined ? null : <div className="workflow-deep-output"><header><div><strong>{deepResearch.report.title}</strong><span>{deepResearch.plan.steps.length} step{deepResearch.plan.steps.length === 1 ? "" : "s"} · {deepResearch.mode}{deepResearch.webSearchUsed ? " · Web" : ""}{deepResearch.documentSearchUsed ? " · docs" : ""}</span></div><button type="button" onClick={() => downloadDeepResearch(block, deepResearchOutput)}><Download size={13} />Markdown</button></header><p>{deepResearch.report.executiveSummary}</p><details><summary>Research plan</summary><ol>{deepResearch.plan.steps.map((step, index) => <li key={step.stepId}><strong>{step.question}</strong><span>{deepResearch.steps[index]?.summary}</span></li>)}</ol></details>{deepResearch.report.sections.map((section, index) => <details key={`${index}:${section.heading}`} open={index === 0}><summary>{section.heading}</summary><p>{section.body}</p>{section.sourceUrls.length === 0 && section.sourceRefs.length === 0 ? null : <ul>{section.sourceUrls.map((url) => { const source = deepResearch.sources.web.find((candidate) => candidate.url === url); return <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source?.title ?? url}</a></li>; })}{section.sourceRefs.map((sourceId) => { const source = deepResearch.sources.documents.find((candidate) => candidate.sourceId === sourceId); return <li key={sourceId}><span>{source?.title ?? sourceId}</span></li>; })}</ul>}</details>)}{deepResearch.report.limitations.length === 0 ? null : <details><summary>Limitations</summary><ul>{deepResearch.report.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></details>}<footer>{deepResearch.sources.web.length} Web source{deepResearch.sources.web.length === 1 ? "" : "s"} · {deepResearch.sources.documents.length} document{deepResearch.sources.documents.length === 1 ? "" : "s"}<span>Planner {deepResearch.plannerModelId} · Writer {deepResearch.writerModelId}</span></footer></div>}
   </section>;
 }
 
@@ -389,15 +445,21 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
   const [run, setRun] = useState<WorkflowRunSnapshot>();
   const [events, setEvents] = useState<WorkflowRunEvent[]>([]);
   const [models, setModels] = useState<WorkflowModelRoute[]>([]);
+  const [researchSources, setResearchSources] = useState<WorkflowResearchSourceOption[]>([]);
   const [runFamily, setRunFamily] = useState<WorkflowRunSnapshot[]>([]);
   const [comparison, setComparison] = useState<WorkflowBranchComparison>();
   const graphBlockCount = graph?.blocks.length ?? 0;
 
   useEffect(() => {
     let disposed = false;
-    void Promise.all([api.listGraphs(projectId), api.listModels(projectId)]).then(([loaded, availableModels]) => {
+    void Promise.all([
+      api.listGraphs(projectId),
+      api.listModels(projectId),
+      api.listResearchSources(projectId),
+    ]).then(([loaded, availableModels, availableResearchSources]) => {
       if (disposed) return;
       setModels(availableModels);
+      setResearchSources(availableResearchSources);
       setGraphs(loaded);
       setGraph(loaded[0]);
       setSelectedBlockId(loaded[0]?.blocks[0]?.blockId);
@@ -775,7 +837,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
       {error === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error}</span><button type="button" onClick={() => setError(undefined)} aria-label="Dismiss workflow error">×</button></div>}
     </main>
     <aside className="workflow-inspector" aria-label="Workflow inspector">
-      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} onChange={(block) => graph === undefined ? undefined : changeGraph(replaceBlock(graph, block))} onDelete={() => {
+      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} researchSources={researchSources} onChange={(block) => graph === undefined ? undefined : changeGraph(replaceBlock(graph, block))} onDelete={() => {
         if (graph === undefined) return;
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));
         setSelectedBlockId(undefined);

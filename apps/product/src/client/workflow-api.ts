@@ -35,6 +35,7 @@ export interface WorkflowApi {
   cancelRun(projectId: string, runId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
   retryRun(projectId: string, runId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
   listModels(projectId: string): Promise<WorkflowModelRoute[]>;
+  listResearchSources(projectId: string): Promise<WorkflowResearchSourceOption[]>;
   rerun(
     projectId: string,
     runId: string,
@@ -42,6 +43,13 @@ export interface WorkflowApi {
   ): Promise<WorkflowRunSnapshot>;
   compareRun(projectId: string, runId: string): Promise<WorkflowBranchComparison>;
   decideBranch(projectId: string, runId: string, decision: "promote" | "discard", idempotencyKey: string): Promise<WorkflowBranchDecision>;
+}
+
+export interface WorkflowResearchSourceOption {
+  sourceId: string;
+  revisionId: string;
+  kind: "note" | "file" | "web_page" | "youtube_transcript" | "folder_synthesis";
+  title: string;
 }
 
 export interface WorkflowBranchBlockComparison {
@@ -397,6 +405,35 @@ export function createWorkflowApi(fetcher: Fetcher = fetch): WorkflowApi {
       exact(body, ["schemaVersion", "projectId", "models"], "response");
       if (body["schemaVersion"] !== 1 || !Array.isArray(body["models"])) throw new Error("response.models is invalid");
       return body["models"].map((value, index) => modelRoute(value, `response.models[${index}]`));
+    },
+    async listResearchSources(projectId) {
+      const body = record(await request(`${projectPath(projectId)}/research-sources?limit=100`), "response");
+      exact(body, ["sources"], "response");
+      if (!Array.isArray(body["sources"]) || body["sources"].length > 100) {
+        throw new Error("response.sources is invalid");
+      }
+      const ids = new Set<string>();
+      return body["sources"].map((value, index): WorkflowResearchSourceOption => {
+        const item = record(value, `response.sources[${index}]`);
+        const source = record(item["source"], `response.sources[${index}].source`);
+        const revision = record(item["revision"], `response.sources[${index}].revision`);
+        const sourceId = string(source["id"], `response.sources[${index}].source.id`);
+        const revisionId = string(revision["id"], `response.sources[${index}].revision.id`);
+        const kind = enumValue(
+          source["kind"],
+          ["note", "file", "web_page", "youtube_transcript", "folder_synthesis"] as const,
+          `response.sources[${index}].source.kind`,
+        );
+        const title = string(source["title"], `response.sources[${index}].source.title`);
+        if (
+          ids.has(sourceId)
+          || source["currentRevisionId"] !== revisionId
+          || revision["sourceId"] !== sourceId
+          || revision["kind"] !== kind
+        ) throw new Error(`response.sources[${index}] has inconsistent provenance`);
+        ids.add(sourceId);
+        return { sourceId, revisionId, kind, title };
+      });
     },
     async rerun(projectId, runId, input) {
       return runBody(await request(

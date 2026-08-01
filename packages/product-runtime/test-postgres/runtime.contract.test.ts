@@ -146,7 +146,7 @@ async function waitForSucceededWorkflowRun(handler: LifecycleHandler, runId: str
     const snapshot = workflowRunSnapshot(response);
     if (snapshot.status === "succeeded") return snapshot;
     if (snapshot.status === "failed" || snapshot.status === "cancelled") {
-      throw new Error(`workflow run ${runId} finished as ${snapshot.status}`);
+      throw new Error(`workflow run ${runId} finished as ${snapshot.status}: ${JSON.stringify(snapshot.blocks)}`);
     }
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
   }
@@ -303,6 +303,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     }, googlePrincipal);
     assert.equal(googleNote.statusCode, 201);
     assert.equal((objectBody(googleNote)["revision"] as { createdBy: string }).createdBy, googlePrincipal.actorId);
+    const googleNoteSource = objectBody(googleNote)["source"] as { id: string; currentRevisionId: string };
 
     const workspace = await workspaceHandler({
       method: "GET",
@@ -405,6 +406,26 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
               webSearch: false,
             },
           },
+          {
+            blockId: "deep-research",
+            kind: "deep-research",
+            label: "Deep research report",
+            position: { x: 380, y: 520 },
+            config: {
+              instructions: "Ground the report in exact Project evidence and state limitations.",
+              webSearch: false,
+              documentSearch: true,
+              allowedDomains: [],
+              blockedDomains: [],
+              categories: ["operations"],
+              startDate: "",
+              endDate: "",
+              documentSourceIds: [],
+              maxSteps: 2,
+              plannerModelId: "",
+              writerModelId: "",
+            },
+          },
         ],
         edges: [
           {
@@ -427,6 +448,13 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
             sourcePortId: "items",
             targetBlockId: "table",
             targetPortId: "context",
+          },
+          {
+            edgeId: "brief-to-deep-research",
+            sourceBlockId: "brief",
+            sourcePortId: "value",
+            targetBlockId: "deep-research",
+            targetPortId: "topic",
           },
         ],
         idempotencyKey: "runtime-workflow-save",
@@ -459,18 +487,24 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const workflowRunPath = `/api/projects/project-demo/workflow-runs/${encodeURIComponent(workflowRunId)}`;
     const completedWorkflowRun = await waitForSucceededWorkflowRun(workflowRunHandler, workflowRunId);
     assert.equal(completedWorkflowRun.run.graphVersion, 2);
-    assert.equal(completedWorkflowRun.highWaterSequence, 10);
+    assert.equal(completedWorkflowRun.highWaterSequence, 12);
+    const completedBlock = (blockId: string) => {
+      const block = completedWorkflowRun.blocks.find((candidate) => candidate.blockId === blockId);
+      assert.ok(block, `missing completed workflow block ${blockId}`);
+      return block;
+    };
     assert.deepEqual(
-      completedWorkflowRun.blocks.map((block) => [block.blockId, block.status]),
+      completedWorkflowRun.blocks.map((block) => [block.blockId, block.status]).sort(),
       [
         ["brief", "succeeded"],
+        ["deep-research", "succeeded"],
         ["priorities", "succeeded"],
         ["prompt", "succeeded"],
         ["table", "succeeded"],
-      ],
+      ].sort(),
     );
-    assert.deepEqual(completedWorkflowRun.blocks[0]?.attempts.map((attempt) => attempt.status), ["succeeded"]);
-    assert.deepEqual(completedWorkflowRun.blocks[0]?.attempts[0]?.outputs, [{
+    assert.deepEqual(completedBlock("brief").attempts.map((attempt) => attempt.status), ["succeeded"]);
+    assert.deepEqual(completedBlock("brief").attempts[0]?.outputs, [{
       portId: "value",
       context: { kind: "text", value: "Operations dashboard\nAlert triage" },
     }]);
@@ -483,11 +517,11 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         { itemId: "item-2", context: { kind: "text", value: "Alert triage" } },
       ],
     };
-    assert.deepEqual(completedWorkflowRun.blocks[1]?.attempts[0]?.outputs, [{
+    assert.deepEqual(completedBlock("priorities").attempts[0]?.outputs, [{
       portId: "items",
       context: { kind: "item-list", value: expectedListBatch },
     }]);
-    assert.deepEqual(completedWorkflowRun.blocks[2]?.attempts[0]?.outputs, [{
+    assert.deepEqual(completedBlock("prompt").attempts[0]?.outputs, [{
       portId: "prompt",
       context: {
         kind: "text",
@@ -500,7 +534,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         },
       },
     }]);
-    assert.deepEqual(completedWorkflowRun.blocks[3]?.attempts[0]?.outputs, [{
+    assert.deepEqual(completedBlock("table").attempts[0]?.outputs, [{
       portId: "table",
       context: {
         kind: "table-data",
@@ -526,6 +560,28 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         },
       },
     }]);
+    const deepResearchOutput = completedBlock("deep-research").attempts[0]?.outputs?.[0];
+    assert.equal(deepResearchOutput?.portId, "research");
+    assert.equal(deepResearchOutput?.context.kind, "research-result");
+    const deepResearch = deepResearchOutput?.context.value as {
+      providerId: string;
+      mode: string;
+      plannerModelId: string;
+      writerModelId: string;
+      documentSearchUsed: boolean;
+      report: { sections: Array<{ sourceRefs: string[] }> };
+      sources: { documents: Array<{ sourceId: string; revisionId: string; contentHash: string }> };
+    };
+    assert.equal(deepResearch.providerId, "deterministic-deep-research-v1");
+    assert.equal(deepResearch.mode, "simulated");
+    assert.equal(deepResearch.plannerModelId, "deterministic-fake-v1");
+    assert.equal(deepResearch.writerModelId, "deterministic-fake-v1");
+    assert.equal(deepResearch.documentSearchUsed, true);
+    assert.deepEqual(deepResearch.report.sections[0]?.sourceRefs, [googleNoteSource.id]);
+    assert.deepEqual(deepResearch.sources.documents.map((source) => [source.sourceId, source.revisionId]), [
+      [googleNoteSource.id, googleNoteSource.currentRevisionId],
+    ]);
+    assert.match(deepResearch.sources.documents[0]!.contentHash, /^sha256:[a-f0-9]{64}$/u);
     const completedWorkflowEvents = await workflowRunHandler({
       method: "GET",
       path: `${workflowRunPath}/events`,
@@ -536,16 +592,16 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       type: string;
       blockId?: string;
     }>;
-    assert.deepEqual(workflowEvents.map((event) => event.sequence), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.deepEqual(workflowEvents.map((event) => event.sequence), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     assert.equal(workflowEvents[0]?.type, "run_started");
     assert.equal(workflowEvents.at(-1)?.type, "run_succeeded");
     assert.deepEqual(
-      workflowEvents.filter((event) => event.type === "block_started").map((event) => event.blockId),
-      ["brief", "priorities", "prompt", "table"],
+      workflowEvents.filter((event) => event.type === "block_started").map((event) => event.blockId).sort(),
+      ["brief", "priorities", "prompt", "table", "deep-research"].sort(),
     );
     assert.deepEqual(
       workflowEvents.filter((event) => event.type === "block_succeeded").map((event) => event.blockId).sort(),
-      ["brief", "priorities", "prompt", "table"].sort(),
+      ["brief", "priorities", "prompt", "table", "deep-research"].sort(),
     );
 
     const workflowModels = await workflowRunHandler({
