@@ -36,6 +36,7 @@ import {
   PostgresPersistenceAdapter,
   PostgresProjectContextSaveFacade,
   PostgresProjectContextStore,
+  PostgresProjectMembershipStore,
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
   PostgresResearchSourceStore,
@@ -121,6 +122,12 @@ import {
   type GoogleAuthStore,
   type ProductRequestIdentity,
 } from "./google-auth-store.js";
+import {
+  ProjectAccessAuthorizer,
+  projectAccessDeniedResponse,
+  projectAccessResponse,
+  type ProjectAccess,
+} from "./project-access.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -148,6 +155,11 @@ export type ProductRuntimeApiHandler = (
   raw: unknown,
   identity?: ProductRequestIdentity,
 ) => Promise<{ statusCode: number; body: unknown; headers?: Record<string, string> }>;
+
+type ProductRuntimeApiResponse = Awaited<ReturnType<ProductRuntimeApiHandler>>;
+type AuthorizedRuntimeRequest =
+  | { status: "denied"; response: ProductRuntimeApiResponse }
+  | { status: "allowed"; identity: ProductRequestIdentity; access: ProjectAccess };
 
 function now(): ISODateTime {
   return new Date().toISOString() as ISODateTime;
@@ -864,11 +876,43 @@ function requestActorId(
     : undefined;
 }
 
+function requestIdentity(
+  config: ProductRuntimeConfig,
+  identity: ProductRequestIdentity | undefined,
+): ProductRequestIdentity | undefined {
+  const actorId = requestActorId(config, identity);
+  if (actorId === undefined) return undefined;
+  return identity ?? {
+    actorId,
+    email: `${actorId}@development.invalid`,
+    displayName: "Development User",
+    authMethod: "development",
+  };
+}
+
+function isProjectMembershipRequest(raw: unknown, projectId: string): boolean {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
+  const path = (raw as Record<string, unknown>)["path"];
+  if (typeof path !== "string") return false;
+  const match = /^\/api\/projects\/([^/?]+)\/membership(?:\?|$)/u.exec(path);
+  if (match?.[1] === undefined) return false;
+  try {
+    return decodeURIComponent(match[1]) === projectId;
+  } catch {
+    return false;
+  }
+}
+
 function unauthenticatedRuntimeResponse() {
   return Promise.resolve({
     statusCode: 404,
     body: { rejection: { code: "resource_not_found", message: "Resource not found." } },
   });
+}
+
+function requiredRuntimeResponse<T>(response: T): Exclude<T, undefined> {
+  if (response === undefined) throw new Error("Product runtime handler returned no response");
+  return response as Exclude<T, undefined>;
 }
 
 function authenticatedConfig(config: ProductRuntimeConfig, actorId: string): ProductRuntimeConfig {
@@ -955,6 +999,7 @@ export function createPostgresRuntimeComposition(
       const researchSourceStore = new PostgresResearchSourceStore(resource.sql);
       const researchFolderStore = new PostgresResearchFolderStore(resource.sql);
       const imageArtifactStore = new PostgresImageArtifactStore(resource.sql);
+      const projectMembershipStore = new PostgresProjectMembershipStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
@@ -1018,6 +1063,21 @@ export function createPostgresRuntimeComposition(
           tokenFile: config.browserRunnerTokenFile,
           timeoutMs: config.browserRunnerTimeoutMs,
         });
+      const projectAccess = new ProjectAccessAuthorizer(projectMembershipStore, config, now);
+      const authorizeRequest = async (
+        raw: unknown,
+        suppliedIdentity: ProductRequestIdentity | undefined,
+      ): Promise<AuthorizedRuntimeRequest> => {
+        const identity = requestIdentity(config, suppliedIdentity);
+        if (identity === undefined) {
+          return { status: "denied", response: await unauthenticatedRuntimeResponse() };
+        }
+        const authorization = await projectAccess.authorize(raw, identity);
+        if (authorization.status !== "allowed") {
+          return { status: "denied", response: projectAccessDeniedResponse(authorization) };
+        }
+        return { status: "allowed", identity, access: authorization.access };
+      };
       const workspaceHandlerFor = (actorId: string) => {
         const authorizeProject = (projectId: string) => projectId === config.projectId;
         const workspaceLifecycleHandler = createWorkspaceReadHandler(workspacePort, {
@@ -1090,9 +1150,13 @@ export function createPostgresRuntimeComposition(
           return workspaceLifecycleHandler(raw);
         };
       };
-      const workspaceHandler: ProductRuntimeApiHandler = (raw, identity) => {
-        const actorId = requestActorId(config, identity);
-        return actorId === undefined ? unauthenticatedRuntimeResponse() : workspaceHandlerFor(actorId)(raw);
+      const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        const authorized = await authorizeRequest(raw, suppliedIdentity);
+        if (authorized.status === "denied") return authorized.response;
+        if (isProjectMembershipRequest(raw, config.projectId)) {
+          return projectAccessResponse(authorized.access);
+        }
+        return requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId)(raw));
       };
       const serviceIdentity: ProductRequestIdentity = {
         actorId: config.agentActorId,
@@ -1161,27 +1225,27 @@ export function createPostgresRuntimeComposition(
         clock: new RealWorkerClock(),
         mintLeaseToken: randomUUID,
       });
-      const workflowGraphHandler: ProductRuntimeApiHandler = (raw, identity) => {
-        const actorId = requestActorId(config, identity);
-        if (actorId === undefined) return unauthenticatedRuntimeResponse();
-        return createWorkflowGraphHandler(workflowGraphStore, {
+      const workflowGraphHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        const authorized = await authorizeRequest(raw, suppliedIdentity);
+        if (authorized.status === "denied") return authorized.response;
+        return requiredRuntimeResponse(await createWorkflowGraphHandler(workflowGraphStore, {
           projectId: config.projectId,
           boardId: config.boardId,
-          actorId,
+          actorId: authorized.identity.actorId,
           authorizeProject: (projectId) => projectId === config.projectId,
-        })(raw);
+        })(raw));
       };
-      const workflowRunHandler: ProductRuntimeApiHandler = (raw, identity) => {
-        const actorId = requestActorId(config, identity);
-        if (actorId === undefined) return unauthenticatedRuntimeResponse();
-        return createWorkflowRunHandler({
+      const workflowRunHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        const authorized = await authorizeRequest(raw, suppliedIdentity);
+        if (authorized.status === "denied") return authorized.response;
+        return requiredRuntimeResponse(await createWorkflowRunHandler({
           graphReader: workflowGraphStore,
           runStore: workflowRunStore,
           branchDecisions: workflowBranchDecisions,
           engine: workflowEngine,
         }, {
           projectId: config.projectId,
-          actorId,
+          actorId: authorized.identity.actorId,
           authorizeProject: (projectId) => projectId === config.projectId,
           modelRoutes: config.enabledModelIds.map((modelId) => ({
             providerId: config.providerId,
@@ -1194,17 +1258,18 @@ export function createPostgresRuntimeComposition(
               ...(config.imageModelId === undefined ? {} : { modelId: config.imageModelId }),
             },
           },
-        })(raw);
+        })(raw));
       };
-      const lifecycleApiHandler: ProductRuntimeApiHandler = (raw, identity) => {
-        const actorId = requestActorId(config, identity);
-        if (actorId === undefined) return unauthenticatedRuntimeResponse();
+      const lifecycleApiHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        const authorized = await authorizeRequest(raw, suppliedIdentity);
+        if (authorized.status === "denied") return authorized.response;
+        const actorId = authorized.identity.actorId;
         const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? (raw as Record<string, unknown>)["path"]
           : undefined;
         const pathname = typeof path === "string" ? path.split("?", 1)[0] ?? "" : "";
         if (/^\/api\/boards\/[^/]+\/agent-tasks\/[^/]+\/orchestration-runs(?:\/|$)/u.test(pathname)) {
-          return createAgentOrchestrationHandler(
+          return requiredRuntimeResponse(await createAgentOrchestrationHandler(
             agentOrchestrationStore,
             facade,
             blobStore,
@@ -1216,17 +1281,19 @@ export function createPostgresRuntimeComposition(
               authorizeBoard: (boardId) => boardId === config.boardId,
               now,
             },
-          )(raw);
+          )(raw));
         }
-        return createPostgresLifecycleHandler(
+        return requiredRuntimeResponse(await createPostgresLifecycleHandler(
           facade,
           authenticatedConfig(config, actorId),
-        )(raw);
+        )(raw));
       };
       const candidate = createPostgresCandidateHandler(resource.sql, config);
-      const candidateHandler: ProductRuntimeApiHandler = (raw, identity) => {
-        const actorId = requestActorId(config, identity);
-        return actorId === undefined ? unauthenticatedRuntimeResponse() : candidate(raw);
+      const candidateHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        const authorized = await authorizeRequest(raw, suppliedIdentity);
+        return authorized.status === "denied"
+          ? authorized.response
+          : requiredRuntimeResponse(await candidate(raw));
       };
       return {
         workspaceHandler,

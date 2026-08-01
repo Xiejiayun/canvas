@@ -19,6 +19,7 @@ test("parses deterministic local Demo defaults", () => {
   assert.equal(config.googleAuthEnabled, false);
   assert.equal(config.authCookieSecure, false);
   assert.equal(config.authSessionTtlMs, 7 * 24 * 60 * 60 * 1_000);
+  assert.deepEqual(config.workspaceOwnerEmails, []);
   assert.equal(config.providerMode, "fake");
   assert.deepEqual(config.enabledModelIds, ["deterministic-fake-v1", "deterministic-fake-v2"]);
   assert.equal(config.aerialBaseUrl, "http://127.0.0.1:18181/v1");
@@ -73,6 +74,8 @@ test("rejects invalid fail-closed configuration", () => {
     ["conflicting Google secrets", { ...BASE_ENV, GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret", GOOGLE_CLIENT_SECRET_FILE: "secret.txt", GOOGLE_REDIRECT_URI: "http://127.0.0.1:3000/api/auth/google/callback" }],
     ["invalid allowed email", { ...BASE_ENV, AUTH_ALLOWED_EMAILS: "not-an-email" }],
     ["invalid allowed domain", { ...BASE_ENV, AUTH_ALLOWED_DOMAINS: "https://example.com" }],
+    ["invalid workspace owner", { ...BASE_ENV, WORKSPACE_OWNER_EMAILS: "not-an-email" }],
+    ["workspace owner outside access policy", { ...BASE_ENV, AUTH_ALLOWED_EMAILS: "member@example.com", WORKSPACE_OWNER_EMAILS: "owner@example.com" }],
     ["long session", { ...BASE_ENV, AUTH_SESSION_TTL_HOURS: "721" }],
     ["unsupported provider", { ...BASE_ENV, PROVIDER_MODE: "remote" }],
     ["missing aerial key file", { ...BASE_ENV, PROVIDER_MODE: "aerial" }],
@@ -107,6 +110,17 @@ test("forbids development authentication in production", () => {
     /Google auth is required in production/,
   );
 
+  assert.throws(
+    () => parseProductRuntimeConfig({
+      ...BASE_ENV,
+      NODE_ENV: "production",
+      GOOGLE_CLIENT_ID: "client.apps.googleusercontent.com",
+      GOOGLE_CLIENT_SECRET_FILE: "/run/secrets/google-client-secret",
+      GOOGLE_REDIRECT_URI: "https://canvas.example.com/api/auth/google/callback",
+    }),
+    /WORKSPACE_OWNER_EMAILS is required in production/,
+  );
+
   const config = parseProductRuntimeConfig({
     ...BASE_ENV,
     NODE_ENV: "production",
@@ -115,10 +129,12 @@ test("forbids development authentication in production", () => {
     GOOGLE_REDIRECT_URI: "https://canvas.example.com/api/auth/google/callback",
     AUTH_ALLOWED_EMAILS: "Owner@Example.com",
     AUTH_ALLOWED_DOMAINS: "team.example.com",
+    WORKSPACE_OWNER_EMAILS: "Owner@Example.com",
   });
   assert.equal(config.devAuthEnabled, false);
   assert.equal(config.googleAuthEnabled, true);
   assert.equal(config.authCookieSecure, true);
   assert.deepEqual(config.authAllowedEmails, ["owner@example.com"]);
   assert.deepEqual(config.authAllowedDomains, ["team.example.com"]);
+  assert.deepEqual(config.workspaceOwnerEmails, ["owner@example.com"]);
 });

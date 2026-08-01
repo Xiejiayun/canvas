@@ -44,6 +44,7 @@ const CONFIG: ProductRuntimeConfig = {
   googleAuthEnabled: false,
   authAllowedEmails: [],
   authAllowedDomains: [],
+  workspaceOwnerEmails: [],
   authSessionTtlMs: 7 * 24 * 60 * 60 * 1_000,
   authCookieSecure: false,
   providerMode: "fake",

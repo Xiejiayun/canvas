@@ -182,6 +182,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       googleAuthEnabled: false,
       authAllowedEmails: [],
       authAllowedDomains: [],
+      workspaceOwnerEmails: [],
       authSessionTtlMs: 7 * 24 * 60 * 60 * 1_000,
       authCookieSecure: false,
       providerMode: "fake",
@@ -307,6 +308,99 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(googleNote.statusCode, 201);
     assert.equal((objectBody(googleNote)["revision"] as { createdBy: string }).createdBy, googlePrincipal.actorId);
     const googleNoteSource = objectBody(googleNote)["source"] as { id: string; currentRevisionId: string };
+
+    const ownerMembership = await workspaceHandler({
+      method: "GET",
+      path: "/api/projects/project-demo/membership",
+    }, googlePrincipal);
+    assert.equal(ownerMembership.statusCode, 200);
+    assert.deepEqual(objectBody(ownerMembership)["membership"], {
+      projectId: "project-demo",
+      actor: {
+        actorId: googlePrincipal.actorId,
+        email: googlePrincipal.email,
+        displayName: googlePrincipal.displayName,
+      },
+      role: "owner",
+      capabilities: { read: true, edit: true, comment: true, manageMembers: true },
+    });
+
+    const accessPool = new Pool({ connectionString: config.databaseUrl });
+    const seedMembership = async (principal: ProductRequestIdentity, role: "editor" | "commenter" | "viewer") => {
+      await accessPool.query(
+        `INSERT INTO project_membership
+           (tenant_id, project_id, actor_id, email, normalized_email, display_name, role,
+            created_by, created_at, updated_by, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$8,$9)`,
+        [
+          config.tenantId,
+          config.projectId,
+          principal.actorId,
+          principal.email,
+          principal.email.toLowerCase(),
+          principal.displayName,
+          role,
+          googlePrincipal.actorId,
+          "2026-08-01T00:02:00.000Z",
+        ],
+      );
+    };
+    try {
+      const viewer: ProductRequestIdentity = {
+        actorId: "google:runtime-viewer",
+        email: "viewer@example.com",
+        displayName: "Runtime Viewer",
+        authMethod: "google",
+      };
+      const editor: ProductRequestIdentity = {
+        actorId: "google:runtime-editor",
+        email: "editor@example.com",
+        displayName: "Runtime Editor",
+        authMethod: "google",
+      };
+      const outsider: ProductRequestIdentity = {
+        actorId: "google:runtime-outsider",
+        email: "outsider@example.com",
+        displayName: "Runtime Outsider",
+        authMethod: "google",
+      };
+      await seedMembership(viewer, "viewer");
+      await seedMembership(editor, "editor");
+
+      const viewerAccess = objectBody(await workspaceHandler({
+        method: "GET",
+        path: "/api/projects/project-demo/membership",
+      }, viewer))["membership"] as { role: string; capabilities: { edit: boolean } };
+      assert.deepEqual(viewerAccess, {
+        projectId: "project-demo",
+        actor: { actorId: viewer.actorId, email: viewer.email, displayName: viewer.displayName },
+        role: "viewer",
+        capabilities: { read: true, edit: false, comment: false, manageMembers: false },
+      });
+      assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" }, viewer)).statusCode, 200);
+      for (const denied of [
+        await workspaceHandler({ method: "POST", path: "/api/projects/project-demo/research-sources", body: {} }, viewer),
+        await workflowGraphHandler({ method: "POST", path: "/api/projects/project-demo/workflows", body: {} }, viewer),
+        await workflowRunHandler({ method: "POST", path: "/api/projects/project-demo/workflows/graph-1/runs", body: {} }, viewer),
+        await handler({ method: "POST", path: "/api/boards/board-demo/agent-tasks", body: {} }, viewer),
+        await candidateHandler({ method: "POST", path: "/api/boards/board-demo/candidate-sets/set-1/apply", body: {} }, viewer),
+      ]) {
+        assert.equal(denied.statusCode, 403);
+        assert.equal((objectBody(denied)["rejection"] as { code: string }).code, "insufficient_project_role");
+      }
+      assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" }, outsider)).statusCode, 404);
+      assert.equal((await handler({ method: "GET", path: "/api/boards/board-demo/agent-tasks/task-1" }, outsider)).statusCode, 404);
+
+      const editorMutation = await workspaceHandler({
+        method: "POST",
+        path: "/api/projects/project-demo/research-sources",
+        body: {},
+      }, editor);
+      assert.equal(editorMutation.statusCode, 422);
+      assert.notEqual((objectBody(editorMutation)["rejection"] as { code: string }).code, "insufficient_project_role");
+    } finally {
+      await accessPool.end();
+    }
 
     const workspace = await workspaceHandler({
       method: "GET",

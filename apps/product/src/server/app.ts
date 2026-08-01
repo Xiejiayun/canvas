@@ -137,6 +137,7 @@ function registerGetRoute(
 
 function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, auth?: ProductAuthService): void {
   registerGetRoute(app, "/api/projects/:projectId/workspace", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/membership", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace, auth);

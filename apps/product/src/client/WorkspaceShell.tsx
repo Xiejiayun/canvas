@@ -25,6 +25,7 @@ import { prototypeDocumentForContext, type ArtifactHistory, type ArtifactHistory
 import { WorkflowStudio } from "./WorkflowStudio";
 import type { WorkflowApi } from "./workflow-api";
 import { currentPrototype, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
+import type { WorkspaceAccess } from "./workspace-access";
 
 export type WorkspaceView = "canvas" | "workflow";
 export type ProjectMemoryDraft = Pick<
@@ -47,6 +48,8 @@ interface WorkspaceShellProps {
   projectMemoryMessage?: string;
   workflowApi?: WorkflowApi;
   authUser?: AuthUser;
+  workspaceAccess?: WorkspaceAccess;
+  workspaceAccessMessage?: string;
   onSignOut?(): Promise<void>;
   canvasOrganizationPending?: boolean;
   canvasOrganizationMessage?: string;
@@ -89,12 +92,17 @@ function RailButton({ label, shortcut, active, disabled, onClick, children }: { 
   return <Tooltip.Root><Tooltip.Trigger asChild><button type="button" className={active ? "active" : ""} disabled={disabled} onClick={onClick} aria-label={label}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="rail-tooltip" side="right" sideOffset={12}><span>{label}</span>{shortcut === undefined ? null : <kbd>{shortcut}</kbd>}<Tooltip.Arrow className="rail-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
 }
 
+export function WorkspaceRoleBadge({ access }: { access: WorkspaceAccess }) {
+  const readOnly = !access.capabilities.edit;
+  return <span className={`workspace-role ${access.role}`} title={`${access.actor.email} · ${readOnly ? "Read only" : "Can edit"}`}><UserRound size={13} />{access.role}{readOnly ? " · read only" : ""}</span>;
+}
+
 function referenceQuery(prompt: string): string | undefined {
   const match = /(?:^|\s)@([^@\s]*)$/u.exec(prompt);
   return match?.[1]?.toLowerCase();
 }
 
-function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
+function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, inputRef, readOnly = false }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants"> & { inputRef: RefObject<HTMLTextAreaElement | null>; readOnly?: boolean }) {
   const [prompt, setPrompt] = useState("");
   const [references, setReferences] = useState<ArtifactReferencePin[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -147,7 +155,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (prompt.trim() === "") return;
+    if (readOnly || prompt.trim() === "") return;
     onPrompt({ prompt: prompt.trim(), artifactReferences: resolvedReferences });
     setPrompt("");
     setReferences([]);
@@ -155,8 +163,8 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   };
   return <form className="canvas-chatbox" onSubmit={submit}>
     <div className="chatbox-input">
-      <textarea ref={inputRef} rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Ask Canvas to create or change something…" aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
-      <button type="submit" className="prompt-submit" disabled={prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive} aria-label="Send prompt"><ArrowUpRight size={16} /></button>
+      <textarea ref={inputRef} rows={3} value={prompt} readOnly={readOnly} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder={readOnly ? "This workspace role has read-only access." : "Ask Canvas to create or change something…"} aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
+      <button type="submit" className="prompt-submit" disabled={readOnly || prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive} aria-label="Send prompt"><ArrowUpRight size={16} /></button>
       {suggestions.length === 0 ? null : <div className="reference-suggestions" role="listbox" aria-label="Reference an artifact">{suggestions.map((prototype) => <button type="button" role="option" key={prototype.boardElementId} onClick={() => addReference(prototype)}><strong>@{prototype.title}</strong><small>{prototype.kind} · revision {prototype.artifactRevisionId}</small></button>)}</div>}
     </div>
     {resolvedReferences.length === 0 ? null : <div className="reference-pins" aria-label="Pinned artifact references">{resolvedReferences.map((reference) => <span key={reference.boardElementId}>@{reference.label}<button type="button" aria-label={`Remove ${reference.label}`} onClick={() => setReferences((current) => current.filter((item) => item.boardElementId !== reference.boardElementId))}><X size={11} /></button></span>)}</div>}
@@ -168,7 +176,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
       <label className="prompt-scope"><select value={state.promptScope} onChange={(event) => dispatch({ type: "setPromptScope", scope: event.target.value as PromptScope })} aria-label="Prompt scope">
         <option value="canvas">Canvas</option><option value="prototype">Prototype</option><option value="page">Page</option><option value="selection">Selection</option><option value="generate-here">Here</option>
       </select><ChevronDown size={13} /></label>
-      <button type="button" className="variants-button" onClick={onGenerateVariants} disabled={state.selection.prototypeId === undefined}><Layers3 size={14} />2 variants</button>
+      <button type="button" className="variants-button" onClick={onGenerateVariants} disabled={readOnly || state.selection.prototypeId === undefined}><Layers3 size={14} />2 variants</button>
       <small>Enter to send · Shift Enter for a new line</small>
     </footer>
   </form>;
@@ -264,7 +272,7 @@ function AgentOrchestration({ operator, onInspectAgentArtifact }: Pick<Workspace
   </section>;
 }
 
-function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: Pick<WorkspaceShellProps, "operator" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact">) {
+function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: Pick<WorkspaceShellProps, "operator" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { mutationDisabled?: boolean }) {
   const task = operator.selected?.task.task;
   const attempt = operator.selected?.attempt.attempt;
   if (task === undefined || attempt === undefined) return null;
@@ -300,16 +308,16 @@ function AgentActivity({ operator, onPreviewCandidate, onApplyCandidate, onRetry
         {preview?.preview.drifts.length ? <p className="candidate-warning">{preview.preview.drifts.length} conflict signal{preview.preview.drifts.length === 1 ? "" : "s"}</p> : null}
         {action?.conflict === undefined ? null : <p className="candidate-warning">Apply blocked by {action.conflict.conflicts.length} conflict{action.conflict.conflicts.length === 1 ? "" : "s"}.</p>}
         {action?.error === undefined ? null : <p className="candidate-warning">{action.error.message}</p>}
-        {action?.applied === undefined ? <footer><button type="button" disabled={action?.busy !== undefined} onClick={() => onPreviewCandidate(candidate)}>Preview</button><button type="button" disabled={preview?.preview.verdict !== "clean" || action?.conflict !== undefined || action?.busy !== undefined} onClick={() => onApplyCandidate(candidate)}>Apply</button></footer> : <p className="candidate-applied"><Check size={13} />Applied</p>}
+        {action?.applied === undefined ? <footer><button type="button" disabled={action?.busy !== undefined} onClick={() => onPreviewCandidate(candidate)}>Preview</button><button type="button" disabled={mutationDisabled || preview?.preview.verdict !== "clean" || action?.conflict !== undefined || action?.busy !== undefined} onClick={() => onApplyCandidate(candidate)}>Apply</button></footer> : <p className="candidate-applied"><Check size={13} />Applied</p>}
       </article>;
     })}
     {operator.rejection === undefined ? null : <p className="candidate-warning">{operator.rejection.message}</p>}
-    {active ? <button className="agent-secondary" type="button" disabled={operator.busy !== undefined} onClick={onCancelAgentTask}>Cancel task</button> : null}
-    {failed ? <button className="agent-secondary" type="button" disabled={operator.busy !== undefined} onClick={onRetryAgentTask}>Retry task</button> : null}
+    {active ? <button className="agent-secondary" type="button" disabled={mutationDisabled || operator.busy !== undefined} onClick={onCancelAgentTask}>Cancel task</button> : null}
+    {failed ? <button className="agent-secondary" type="button" disabled={mutationDisabled || operator.busy !== undefined} onClick={onRetryAgentTask}>Retry task</button> : null}
   </section>;
 }
 
-export function CanvasAssistant({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
+export function CanvasAssistant({ state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null> }) {
   const activeId = state.busyGenerationIds.at(-1);
   const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId);
   const messages = state.conversations.slice(-8);
@@ -318,9 +326,9 @@ export function CanvasAssistant({ state, operator, projectContext, dispatch, onP
     <div className="assistant-thread">
       {messages.length === 0 && activeGeneration === undefined && operator.selected === undefined ? <div className="assistant-empty"><Sparkles size={18} /><strong>Build with Canvas</strong><p>Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects.</p></div> : messages.map((message) => <article key={message.id} className={`assistant-message ${message.role}`}><small>{message.role === "user" ? "You" : "Canvas"}</small><p>{message.text}</p></article>)}
       {activeGeneration === undefined ? null : <CodexProgress prototype={activeGeneration} />}
-      <AgentActivity operator={operator} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} />
+      <AgentActivity operator={operator} mutationDisabled={workspaceAccess?.capabilities.edit !== true} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} />
     </div>
-    <CanvasChatbox state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} />
+    <CanvasChatbox state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} readOnly={workspaceAccess?.capabilities.edit !== true} />
   </aside>;
 }
 
@@ -377,7 +385,7 @@ function ProjectMemoryDrawer({ context, status = "idle", message, onClose, onSav
         ["requireAltText", "Alt text"],
       ] as const).map(([field, label]) => <label className="memory-check" key={field}><input type="checkbox" checked={draft.accessibilityPolicy[field]} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, [field]: event.target.checked } })} /><span>{label}</span></label>)}</fieldset>
       <label><span>Forbidden patterns</span><small>One hard constraint per line</small><textarea rows={3} value={draft.forbiddenPatterns.join("\n")} onChange={(event) => updateList("forbiddenPatterns", event.target.value)} /></label>
-      <footer><span>{dirty ? "Unsaved changes" : status === "saved" ? "Saved" : "Up to date"}</span><button type="button" onClick={onReload} disabled={status === "saving"}>Reload</button><button type="submit" disabled={!dirty || invalidRationale || invalidAccessibility || status === "saving"}>{status === "saving" ? <LoaderCircle size={13} /> : <Save size={13} />}{status === "saving" ? "Saving" : "Save revision"}</button></footer>
+      <footer><span>{dirty ? "Unsaved changes" : status === "saved" ? "Saved" : "Up to date"}</span><button type="button" onClick={onReload} disabled={status === "saving"}>Reload</button><button type="submit" disabled={onSave === undefined || !dirty || invalidRationale || invalidAccessibility || status === "saving"}>{status === "saving" ? <LoaderCircle size={13} /> : <Save size={13} />}{status === "saving" ? "Saving" : "Save revision"}</button></footer>
     </form>}
   </aside>;
 }
@@ -480,7 +488,7 @@ function historyMetrics(prototype: Prototype): { surfaces: number; objects: numb
   return { surfaces: 1, objects: prototype.nodes.length };
 }
 
-export function ArtifactHistoryDrawer({ projectId, history, status, message, selectedRevisionId, restoreRevisionId, restoreStatus, restoreMessage, onSelect, onPreview, onRequestRestore, onCancelRestore, onConfirmRestore, onReload, onClose }: {
+export function ArtifactHistoryDrawer({ projectId, history, status, message, selectedRevisionId, restoreRevisionId, restoreStatus, restoreMessage, readOnly = false, onSelect, onPreview, onRequestRestore, onCancelRestore, onConfirmRestore, onReload, onClose }: {
   projectId: string;
   history?: ArtifactHistory;
   status: "loading" | "ready" | "error";
@@ -489,6 +497,7 @@ export function ArtifactHistoryDrawer({ projectId, history, status, message, sel
   restoreRevisionId?: string;
   restoreStatus: "idle" | "restoring" | "error";
   restoreMessage?: string;
+  readOnly?: boolean;
   onSelect(revisionId: string): void;
   onPreview(revision: ArtifactHistoryRevision): void;
   onRequestRestore(revision: ArtifactHistoryRevision): void;
@@ -528,7 +537,7 @@ export function ArtifactHistoryDrawer({ projectId, history, status, message, sel
     <header><div><span><History size={16} /></span><div><strong>Version history</strong><small>{history === undefined ? "Immutable artifact revisions" : `${history.revisions.length} revisions · ${history.kind}`}</small></div></div><button type="button" onClick={onClose} aria-label="Close version history"><X size={16} /></button></header>
     {status === "loading" ? <div className="history-loading"><LoaderCircle size={18} /><p>Loading immutable revisions…</p></div> : status === "error" ? <div className="history-loading"><p>{message ?? "Version history could not be loaded."}</p><button type="button" onClick={onReload}>Try again</button></div> : <>
       <section className="artifact-revision-list"><header><strong>Revisions</strong><span>{revisions.length}</span></header>{revisions.map((revision) => <button type="button" key={revision.revisionId} className={revision.revisionId === selected?.revisionId ? "selected" : ""} aria-pressed={revision.revisionId === selected?.revisionId} onClick={() => onSelect(revision.revisionId)}><span>v{revision.revisionNumber}</span><div><strong>{revision.prototype.title}</strong><small>{revision.createdBy} · {new Date(revision.createdAt).toLocaleString()}</small></div><em className={revision.status}>{revision.revisionId === history?.currentRevisionId ? "current" : revision.status}</em></button>)}</section>
-      {selected === undefined || selectedMetrics === undefined ? <div className="history-loading"><p>No revision is available.</p></div> : <section className="artifact-revision-detail"><header><div><small>Selected revision</small><strong>Version {selected.revisionNumber}</strong></div><div className="history-actions"><button type="button" onClick={() => onPreview(selected)}><Play size={13} />Preview</button><button type="button" disabled={selected.revisionId === history?.currentRevisionId || restoreStatus === "restoring"} onClick={() => onRequestRestore(selected)}><RotateCcw size={13} />{selected.revisionId === history?.currentRevisionId ? "Current" : "Restore"}</button></div></header><dl><div><dt>Status</dt><dd>{selected.revisionId === history?.currentRevisionId ? "Current head" : selected.status}</dd></div><div><dt>Created</dt><dd>{new Date(selected.createdAt).toLocaleString()}</dd></div><div><dt>Author</dt><dd>{selected.createdBy}</dd></div><div><dt>Content</dt><dd>{selectedMetrics.surfaces} surface{selectedMetrics.surfaces === 1 ? "" : "s"} · {selectedMetrics.objects} objects</dd></div><div><dt>Revision ID</dt><dd>{selected.revisionId}</dd></div><div><dt>Hash</dt><dd>{selected.contentHash}</dd></div>{selected.restoredFromRevisionId === undefined ? null : <div><dt>Restored from</dt><dd title={selected.restoredFromRevisionId}>{restoredFrom === undefined ? "Historical revision" : `v${restoredFrom.revisionNumber}`} · {selected.restoredFromRevisionId}</dd></div>}</dl>{selected.revisionId === history?.currentRevisionId || currentMetrics === undefined ? <p className="history-comparison">This is the revision currently pinned on the Canvas.</p> : <p className="history-comparison">Compared with current v{current?.revisionNumber}: {selectedMetrics.surfaces} → {currentMetrics.surfaces} surfaces and {selectedMetrics.objects} → {currentMetrics.objects} objects.</p>}{restorePending ? <section className="history-restore-confirm" role="alertdialog" aria-label={`Restore version ${selected.revisionNumber}`}><strong>Restore v{selected.revisionNumber} as new v{nextRevisionNumber}?</strong><p>This creates v{nextRevisionNumber} from v{selected.revisionNumber}. All later versions, including current v{current?.revisionNumber}, remain in history.</p>{restoreMessage === undefined ? null : <span role="alert">{restoreMessage}</span>}<div><button type="button" disabled={restoreStatus === "restoring"} onClick={onCancelRestore}>Cancel</button><button type="button" disabled={restoreStatus === "restoring"} onClick={() => onConfirmRestore(selected)}>{restoreStatus === "restoring" ? <LoaderCircle size={13} /> : <RotateCcw size={13} />}Restore as v{nextRevisionNumber}</button></div></section> : null}<div className="history-downloads"><a href={revisionBase} target="_blank" rel="noopener noreferrer"><ArrowUpRight size={12} />Revision JSON</a>{downloads.map(([label, href]) => <a key={label} href={href} download><Download size={12} />{label}</a>)}</div></section>}
+      {selected === undefined || selectedMetrics === undefined ? <div className="history-loading"><p>No revision is available.</p></div> : <section className="artifact-revision-detail"><header><div><small>Selected revision</small><strong>Version {selected.revisionNumber}</strong></div><div className="history-actions"><button type="button" onClick={() => onPreview(selected)}><Play size={13} />Preview</button><button type="button" disabled={readOnly || selected.revisionId === history?.currentRevisionId || restoreStatus === "restoring"} onClick={() => onRequestRestore(selected)}><RotateCcw size={13} />{selected.revisionId === history?.currentRevisionId ? "Current" : "Restore"}</button></div></header><dl><div><dt>Status</dt><dd>{selected.revisionId === history?.currentRevisionId ? "Current head" : selected.status}</dd></div><div><dt>Created</dt><dd>{new Date(selected.createdAt).toLocaleString()}</dd></div><div><dt>Author</dt><dd>{selected.createdBy}</dd></div><div><dt>Content</dt><dd>{selectedMetrics.surfaces} surface{selectedMetrics.surfaces === 1 ? "" : "s"} · {selectedMetrics.objects} objects</dd></div><div><dt>Revision ID</dt><dd>{selected.revisionId}</dd></div><div><dt>Hash</dt><dd>{selected.contentHash}</dd></div>{selected.restoredFromRevisionId === undefined ? null : <div><dt>Restored from</dt><dd title={selected.restoredFromRevisionId}>{restoredFrom === undefined ? "Historical revision" : `v${restoredFrom.revisionNumber}`} · {selected.restoredFromRevisionId}</dd></div>}</dl>{selected.revisionId === history?.currentRevisionId || currentMetrics === undefined ? <p className="history-comparison">This is the revision currently pinned on the Canvas.</p> : <p className="history-comparison">Compared with current v{current?.revisionNumber}: {selectedMetrics.surfaces} → {currentMetrics.surfaces} surfaces and {selectedMetrics.objects} → {currentMetrics.objects} objects.</p>}{restorePending ? <section className="history-restore-confirm" role="alertdialog" aria-label={`Restore version ${selected.revisionNumber}`}><strong>Restore v{selected.revisionNumber} as new v{nextRevisionNumber}?</strong><p>This creates v{nextRevisionNumber} from v{selected.revisionNumber}. All later versions, including current v{current?.revisionNumber}, remain in history.</p>{restoreMessage === undefined ? null : <span role="alert">{restoreMessage}</span>}<div><button type="button" disabled={restoreStatus === "restoring"} onClick={onCancelRestore}>Cancel</button><button type="button" disabled={readOnly || restoreStatus === "restoring"} onClick={() => onConfirmRestore(selected)}>{restoreStatus === "restoring" ? <LoaderCircle size={13} /> : <RotateCcw size={13} />}Restore as v{nextRevisionNumber}</button></div></section> : null}<div className="history-downloads"><a href={revisionBase} target="_blank" rel="noopener noreferrer"><ArrowUpRight size={12} />Revision JSON</a>{downloads.map(([label, href]) => <a key={label} href={href} download><Download size={12} />{label}</a>)}</div></section>}
     </>}
     <footer><span>Append-only · older revisions are never overwritten</span>{message === undefined ? null : <p>{message}</p>}</footer>
   </aside>;
@@ -539,7 +548,7 @@ function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose():
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
-export function WorkspaceShell({ state, operator, view, authUser, onSignOut, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
@@ -560,6 +569,7 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
   const historyArtifactId = selected?.artifactRevisionId === undefined ? undefined : selected.id;
   const visibleHistoryResult = historyResult?.artifactId === historyArtifactId ? historyResult : undefined;
   const draftActionPending = state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0;
+  const readOnly = workspaceAccess?.capabilities.edit !== true;
   const preview = state.prototypes.find((prototype) => prototype.id === state.previewPrototypeId);
   const addNode = (kind: "text" | "shape" | "image") => dispatch({ type: "addNode", node: nodeTemplate(kind) });
   const focusPrompt = useCallback(() => promptRef.current?.focus(), []);
@@ -619,17 +629,17 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
       if (target?.matches("input,textarea,select,[contenteditable='true']")) return;
       if (event.key === "Escape") { if (historyPreview !== undefined) setHistoryPreview(undefined); else if (preview !== undefined) dispatch({ type: "closePreview" }); else if (historyOpen) setHistoryOpen(false); else if (organizerOpen) setOrganizerOpen(false); else if (memoryOpen) setMemoryOpen(false); else dispatch({ type: "focusPrototype" }); }
       if (event.key === "Enter" && state.selection.prototypeId !== undefined) dispatch({ type: "focusPrototype", prototypeId: state.selection.prototypeId });
-      if (event.key === "Delete" || event.key === "Backspace") dispatch({ type: "deleteSelection" });
+      if (!readOnly && (event.key === "Delete" || event.key === "Backspace")) dispatch({ type: "deleteSelection" });
       if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "v") dispatch({ type: "setTool", tool: "select" });
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); focusPrompt(); }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") { event.preventDefault(); setOrganizerOpen(true); setMemoryOpen(false); setHistoryOpen(false); }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") { event.preventDefault(); dispatch({ type: event.shiftKey ? "redo" : "undo" }); }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") { event.preventDefault(); dispatch({ type: "redo" }); }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") { event.preventDefault(); dispatch({ type: "duplicateSelection", idSuffix: nextClientId("copy") }); }
+      if (!readOnly && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") { event.preventDefault(); dispatch({ type: event.shiftKey ? "redo" : "undo" }); }
+      if (!readOnly && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") { event.preventDefault(); dispatch({ type: "redo" }); }
+      if (!readOnly && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") { event.preventDefault(); dispatch({ type: "duplicateSelection", idSuffix: nextClientId("copy") }); }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [dispatch, focusPrompt, historyOpen, historyPreview, memoryOpen, organizerOpen, preview, state.selection.prototypeId, view]);
+  }, [dispatch, focusPrompt, historyOpen, historyPreview, memoryOpen, organizerOpen, preview, readOnly, state.selection.prototypeId, view]);
 
   return <div className="session-shell canvas-skill-shell antialiased">
     <Tooltip.Provider delayDuration={250}><nav className="session-rail" aria-label="Session tools">
@@ -646,42 +656,43 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
         <span className="rail-divider" />
         <span className="rail-section-label">Create</span>
         <RailButton label="Select" shortcut="V" active={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={19} /></RailButton>
-        <RailButton label="Ask Canvas" shortcut={`${modifierLabel} K`} onClick={focusPrompt}><Sparkles size={19} /></RailButton>
-        <RailButton label="Add text" onClick={() => addNode("text")}><Type size={19} /></RailButton>
-        <RailButton label="Add shape" onClick={() => addNode("shape")}><Shapes size={19} /></RailButton>
-        <RailButton label="Add image" onClick={() => addNode("image")}><Image size={19} /></RailButton>
-        <RailButton label="Connect selected" disabled={state.selection.nodeIds.length < 2} onClick={() => dispatch({ type: "connectSelection", edgeId: nextClientId("edge") })}><Link2 size={19} /></RailButton>
-        <RailButton label="Delete selection" disabled={state.selection.prototypeId === undefined} onClick={() => dispatch({ type: "deleteSelection" })}><Trash2 size={19} /></RailButton>
+        <RailButton label="Ask Canvas" shortcut={`${modifierLabel} K`} disabled={readOnly} onClick={focusPrompt}><Sparkles size={19} /></RailButton>
+        <RailButton label="Add text" disabled={readOnly} onClick={() => addNode("text")}><Type size={19} /></RailButton>
+        <RailButton label="Add shape" disabled={readOnly} onClick={() => addNode("shape")}><Shapes size={19} /></RailButton>
+        <RailButton label="Add image" disabled={readOnly} onClick={() => addNode("image")}><Image size={19} /></RailButton>
+        <RailButton label="Connect selected" disabled={readOnly || state.selection.nodeIds.length < 2} onClick={() => dispatch({ type: "connectSelection", edgeId: nextClientId("edge") })}><Link2 size={19} /></RailButton>
+        <RailButton label="Delete selection" disabled={readOnly || state.selection.prototypeId === undefined} onClick={() => dispatch({ type: "deleteSelection" })}><Trash2 size={19} /></RailButton>
       </> : null}
       <span className="rail-spacer" />
       {view === "canvas" ? <>
-        <RailButton label="Undo" shortcut={`${modifierLabel} Z`} disabled={state.past.length === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 size={18} /></RailButton>
-        <RailButton label="Redo" shortcut={`Shift ${modifierLabel} Z`} disabled={state.future.length === 0} onClick={() => dispatch({ type: "redo" })}><Redo2 size={18} /></RailButton>
+        <RailButton label="Undo" shortcut={`${modifierLabel} Z`} disabled={readOnly || state.past.length === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 size={18} /></RailButton>
+        <RailButton label="Redo" shortcut={`Shift ${modifierLabel} Z`} disabled={readOnly || state.future.length === 0} onClick={() => dispatch({ type: "redo" })}><Redo2 size={18} /></RailButton>
         <RailButton label="Preview" disabled={selected === undefined} onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })}><Play size={18} /></RailButton>
         {selected?.kind === "diagram" ? <><RailButton label="Export SVG" onClick={() => downloadDiagramSvg(selected)}><Download size={18} /></RailButton><RailButton label="Export PNG" onClick={() => void downloadDiagramPng(selected)}><Image size={18} /></RailButton></> : null}
-        {selected?.status === "draft" ? <><RailButton label="Keep draft" disabled={draftActionPending} onClick={onKeep}><Save size={18} /></RailButton><RailButton label="Discard draft" disabled={draftActionPending} onClick={onRevert}><RotateCcw size={18} /></RailButton></> : null}
+        {selected?.status === "draft" ? <><RailButton label="Keep draft" disabled={readOnly || draftActionPending} onClick={onKeep}><Save size={18} /></RailButton><RailButton label="Discard draft" disabled={readOnly || draftActionPending} onClick={onRevert}><RotateCcw size={18} /></RailButton></> : null}
       </> : null}
       {authUser === undefined ? null : <RailButton label={`Sign out ${authUser.email}`} onClick={() => void onSignOut?.()}><LogOut size={18} /></RailButton>}
     </nav></Tooltip.Provider>
     <main className="session-canvas">
-      {view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} /> : <><section className="canvas-workspace">
+      {view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} /> : <><section className="canvas-workspace">
         <header className="workspace-topbar">
           <div className="session-meta"><span className="workspace-symbol"><Command size={15} /></span><div><small>Canvas / editable workspace</small><strong>{state.projectName}</strong></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
-          <div className="workspace-telemetry"><span><Cpu size={13} />Canvas runtime</span><span><Layers3 size={13} />{state.prototypes.length} surfaces</span>{authUser === undefined ? null : <span title={authUser.email}><UserRound size={13} />{authUser.displayName}</span>}<button type="button" onClick={focusPrompt}><Sparkles size={14} />Ask Canvas<kbd>{modifierLabel} K</kbd></button></div>
+          <div className="workspace-telemetry"><span><Cpu size={13} />Canvas runtime</span><span><Layers3 size={13} />{state.prototypes.length} surfaces</span>{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <span title={authUser.email}>{authUser.displayName}</span>}<button type="button" disabled={readOnly} onClick={focusPrompt}><Sparkles size={14} />Ask Canvas<kbd>{modifierLabel} K</kbd></button></div>
         </header>
-        <InfiniteCanvas state={state} dispatch={dispatch} navigationTarget={navigationTarget} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
+        <InfiniteCanvas state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
           const base = organizationBase("move-frame");
           if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "move_frame", frameId: frame.id, x, y });
         }} />
         <aside className={`selection-hud${selected === undefined ? " empty" : ""}`} aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>{selected === undefined ? "No active surface" : "Active surface"}</small><strong>{selected?.title ?? "Select an object to inspect"}</strong></div>{selected === undefined ? null : <kbd>↵ Focus</kbd>}</aside>
       </section>
-      <CanvasAssistant state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} />
+      <CanvasAssistant state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} />
       {canvasOrganizationMessage === undefined ? null : <div className="canvas-organization-error" role="alert">{canvasOrganizationMessage}</div>}
+      {workspaceAccessMessage === undefined ? null : <div className="workspace-access-error" role="alert">{workspaceAccessMessage}</div>}
       </>}
     </main>
-    {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
+    {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
     {organizerOpen ? <CanvasOrganizerDrawer state={state} pending={canvasOrganizationPending === true} message={canvasOrganizationMessage} dispatch={dispatch} onClose={() => setOrganizerOpen(false)} onOrganize={onOrganizeCanvas} onNavigate={navigateCanvas} /> : null}
-    {view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} restoreRevisionId={restoreRevisionId} restoreStatus={restoreStatus} restoreMessage={restoreMessage} onSelect={(revisionId) => { setSelectedHistoryRevisionId(revisionId); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onPreview={(revision) => setHistoryPreview(revision.prototype)} onRequestRestore={(revision) => { setRestoreRevisionId(revision.revisionId); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onCancelRestore={() => { setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onConfirmRestore={restoreHistoricalRevision} onReload={() => { setHistoryResult(undefined); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
+    {view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} restoreRevisionId={restoreRevisionId} restoreStatus={restoreStatus} restoreMessage={restoreMessage} readOnly={readOnly} onSelect={(revisionId) => { setSelectedHistoryRevisionId(revisionId); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onPreview={(revision) => setHistoryPreview(revision.prototype)} onRequestRestore={(revision) => { setRestoreRevisionId(revision.revisionId); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onCancelRestore={() => { setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onConfirmRestore={restoreHistoricalRevision} onReload={() => { setHistoryResult(undefined); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
     {view !== "canvas" ? null : historyPreview !== undefined
       ? <PreviewModal prototype={historyPreview} onClose={() => setHistoryPreview(undefined)} />
       : preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}

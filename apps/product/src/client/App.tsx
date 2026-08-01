@@ -12,6 +12,7 @@ import { createHttpProductAdapter, createLlmProductAdapter, ProductApiError, typ
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
+import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
 const DRAFT_AUTOSAVE_DELAY_MS = 600;
@@ -22,6 +23,7 @@ interface AppProps {
   workflowApi?: WorkflowApi;
   initialSnapshot?: WorkspaceSnapshot;
   authUser?: AuthUser;
+  initialWorkspaceAccess?: WorkspaceAccess;
   onSignOut?(): Promise<void>;
 }
 
@@ -98,7 +100,7 @@ export function IntentEntry({
   );
 }
 
-export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot, authUser, onSignOut }: AppProps) {
+export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot, authUser, initialWorkspaceAccess, onSignOut }: AppProps) {
   const adapter = useMemo(
     () => injectedAdapter ?? (import.meta.env.DEV ? createLlmProductAdapter() : createHttpProductAdapter()),
     [injectedAdapter],
@@ -115,6 +117,39 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const [projectMemoryMessage, setProjectMemoryMessage] = useState<string>();
   const [canvasOrganizationPending, setCanvasOrganizationPending] = useState(false);
   const [canvasOrganizationMessage, setCanvasOrganizationMessage] = useState<string>();
+  const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess | undefined>(initialWorkspaceAccess);
+  const [workspaceAccessMessage, setWorkspaceAccessMessage] = useState<string>();
+  const effectiveWorkspaceAccess = useMemo<WorkspaceAccess | undefined>(() => (
+    workspaceAccess?.projectId === state.projectId ? workspaceAccess : undefined
+  ) ?? (
+    import.meta.env.DEV && authUser === undefined && state.projectId !== undefined
+      ? {
+          projectId: state.projectId,
+          actor: { actorId: "development-local", email: "local@development.invalid", displayName: "Local Developer" },
+          role: "owner",
+          capabilities: { read: true, edit: true, comment: true, manageMembers: true },
+        }
+      : undefined
+  ), [authUser, state.projectId, workspaceAccess]);
+
+  useEffect(() => {
+    if (
+      state.projectId === undefined
+      || initialWorkspaceAccess?.projectId === state.projectId
+      || (import.meta.env.DEV && authUser === undefined)
+    ) return;
+    let active = true;
+    void loadWorkspaceAccess(state.projectId).then((access) => {
+      if (!active) return;
+      setWorkspaceAccess(access);
+      setWorkspaceAccessMessage(undefined);
+    }, (error: unknown) => {
+      if (!active) return;
+      setWorkspaceAccess(undefined);
+      setWorkspaceAccessMessage(error instanceof Error ? error.message : "Workspace access could not be loaded.");
+    });
+    return () => { active = false; };
+  }, [authUser, initialWorkspaceAccess?.projectId, state.projectId]);
 
   const reloadProjectContext = useCallback(() => {
     setProjectMemoryStatus("loading");
@@ -157,6 +192,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   }, [adapter, initialSnapshot, rendererSnapshot]);
 
   useEffect(() => {
+    if (effectiveWorkspaceAccess?.capabilities.edit !== true) return;
     if (state.saveInFlight !== undefined) return;
     const prototypeId = state.pendingSavePrototypeIds.find((id) => !state.saveErrorPrototypeIds.includes(id));
     if (prototypeId === undefined) return;
@@ -171,7 +207,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       );
     }, DRAFT_AUTOSAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [adapter, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
+  }, [adapter, effectiveWorkspaceAccess, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
 
   const createWorkspace = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -561,5 +597,5 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   };
 
   if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} authUser={authUser} onSignOut={onSignOut} onCreate={createWorkspace} onOpenSession={() => { setWorkspaceView("canvas"); dispatch({ type: "openSession" }); }} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />;
-  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={authUser} onSignOut={onSignOut} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
+  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={authUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={onSignOut} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
 }

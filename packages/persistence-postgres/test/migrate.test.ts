@@ -537,3 +537,29 @@ test("v24 records same-artifact Restore provenance", async () => {
   assert.match(constraint, /UNIQUE \(project_id, artifact_id, revision_id\)/);
   assert.match(constraint, /FOREIGN KEY \(project_id, artifact_id, restored_from_revision_id\)/);
 });
+
+test("v25 persists closed Project membership roles and scoped lookup indexes", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+  const membership = queries.find((query) => query.startsWith("CREATE TABLE project_membership ("));
+  const roleIndex = queries.find((query) => query.startsWith("CREATE INDEX project_membership_project_role_idx"));
+  const actorIndex = queries.find((query) => query.startsWith("CREATE INDEX project_membership_actor_idx"));
+  assert.ok(membership);
+  assert.ok(roleIndex);
+  assert.ok(actorIndex);
+  assert.match(membership, /PRIMARY KEY \(tenant_id, project_id, actor_id\)/);
+  assert.match(membership, /role IN \('owner', 'editor', 'commenter', 'viewer'\)/);
+  assert.match(membership, /normalized_email = lower\(btrim\(email\)\)/);
+});

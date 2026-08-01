@@ -68,6 +68,15 @@ export {
   PostgresProjectContextStore,
   ProjectContextStoreError,
 } from "./project-context-store.js";
+export {
+  PostgresProjectMembershipStore,
+  PROJECT_MEMBERSHIP_ROLES,
+} from "./project-membership-store.js";
+export type {
+  BootstrapProjectOwnerInput,
+  ProjectMembership,
+  ProjectMembershipRole,
+} from "./project-membership-store.js";
 export type {
   ProjectContextStoreErrorCode,
   SaveProjectContextInput,

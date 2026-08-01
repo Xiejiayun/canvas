@@ -237,6 +237,10 @@
 .canvas-skill-shell .workspace-telemetry button { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; box-shadow: 0 8px 20px rgb(37 99 235 / 8%); }
 .canvas-skill-shell .workspace-telemetry button:hover { border-color: #93c5fd; box-shadow: 0 10px 24px rgb(37 99 235 / 12%); }
 .canvas-skill-shell .workspace-telemetry kbd { border-color: #bfdbfe; color: #64748b; }
+.canvas-skill-shell .workspace-telemetry > .workspace-role { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
+.canvas-skill-shell .workspace-telemetry > .workspace-role.commenter,
+.canvas-skill-shell .workspace-telemetry > .workspace-role.viewer { border-color: #e2e8f0; background: #f8fafc; color: #475569; }
+.canvas-skill-shell .workspace-telemetry button:disabled { cursor: not-allowed; opacity: .48; transform: none; box-shadow: none; }
 
 .canvas-skill-shell .react-flow__controls { border-color: #dbe3f3 !important; background: rgb(255 255 255 / 94%) !important; box-shadow: 0 14px 30px rgb(15 23 42 / 12%) !important; }
 .canvas-skill-shell .react-flow__controls-button { border-bottom-color: #e2e8f0 !important; color: #64748b !important; }
@@ -552,6 +556,7 @@
 .canvas-organizer > footer span { display: inline-flex; align-items: center; gap: 5px; color: #64748b; font-size: 8.5px; }
 .canvas-organizer > footer p { margin: 0; color: #b45309; font-size: 8.5px; }
 .canvas-organization-error { position: fixed; z-index: 80; right: 18px; bottom: 18px; max-width: 360px; padding: 9px 11px; border: 1px solid #fed7aa; border-radius: 10px; background: #fff7ed; color: #9a3412; box-shadow: 0 12px 30px rgb(15 23 42 / 14%); font-size: 9px; }
+.workspace-access-error { position: fixed; z-index: 80; right: 18px; bottom: 18px; max-width: 360px; padding: 9px 11px; border: 1px solid #fecaca; border-radius: 10px; background: #fef2f2; color: #991b1b; box-shadow: 0 12px 30px rgb(15 23 42 / 14%); font-size: 9px; }
 
 @media (max-width: 980px) {
   .canvas-skill-shell .session-canvas { grid-template-columns: minmax(0, 1fr) minmax(320px, 36vw); }

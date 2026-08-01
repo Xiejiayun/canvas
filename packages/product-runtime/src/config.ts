@@ -26,6 +26,7 @@ export interface ProductRuntimeConfig {
   googleRedirectUri?: string;
   authAllowedEmails: string[];
   authAllowedDomains: string[];
+  workspaceOwnerEmails: string[];
   authSessionTtlMs: number;
   authCookieSecure: boolean;
   providerMode: "fake" | "aerial";
@@ -194,6 +195,20 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   if (authAllowedDomains.some((domain) => !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(domain))) {
     throw new Error("ProductRuntime config: AUTH_ALLOWED_DOMAINS contains an invalid domain");
   }
+  const workspaceOwnerEmails = normalizedList(env, "WORKSPACE_OWNER_EMAILS", 50);
+  if (workspaceOwnerEmails.some((email) => !/^[^@\s]+@[^@\s]+$/u.test(email))) {
+    throw new Error("ProductRuntime config: WORKSPACE_OWNER_EMAILS contains an invalid email");
+  }
+  if (rawNodeEnv === "production" && workspaceOwnerEmails.length === 0) {
+    throw new Error("ProductRuntime config: WORKSPACE_OWNER_EMAILS is required in production");
+  }
+  const accessRestricted = authAllowedEmails.length > 0 || authAllowedDomains.length > 0;
+  if (accessRestricted && workspaceOwnerEmails.some((email) => {
+    const domain = email.slice(email.lastIndexOf("@") + 1);
+    return !authAllowedEmails.includes(email) && !authAllowedDomains.includes(domain);
+  })) {
+    throw new Error("ProductRuntime config: every workspace owner must satisfy the Google access policy");
+  }
   const providerMode = env["PROVIDER_MODE"] ?? "fake";
   if (providerMode !== "fake" && providerMode !== "aerial") {
     throw new Error("ProductRuntime config: PROVIDER_MODE is unsupported");
@@ -246,6 +261,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     ...(redirectUri === undefined ? {} : { googleRedirectUri: redirectUri }),
     authAllowedEmails,
     authAllowedDomains,
+    workspaceOwnerEmails,
     authSessionTtlMs: authSessionTtlHours * 60 * 60 * 1_000,
     authCookieSecure,
     providerMode,

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
-import { ArtifactHistoryDrawer, CanvasAssistant } from "./WorkspaceShell";
+import { ArtifactHistoryDrawer, CanvasAssistant, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
 import { createWebPrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
@@ -262,6 +262,17 @@ describe("A25 product client", () => {
     expect(markup).toContain('aria-label="Sign out"');
   });
 
+  it("shows authoritative read-only workspace role truth", () => {
+    const markup = renderToStaticMarkup(<WorkspaceRoleBadge access={{
+      projectId: "project-1",
+      actor: { actorId: "viewer-1", email: "viewer@example.com", displayName: "Viewer" },
+      role: "viewer",
+      capabilities: { read: true, edit: false, comment: false, manageMembers: false },
+    }} />);
+    expect(markup).toContain("viewer · read only");
+    expect(markup).toContain("viewer@example.com · Read only");
+  });
+
   it("renders the deterministic renderer workspace from the query switch", () => {
     const originalWindow = globalThis.window;
     Object.defineProperty(globalThis, "window", {
@@ -279,7 +290,7 @@ describe("A25 product client", () => {
 
   it("keeps Canvas Chat visible with Codex-style generation progress", () => {
     const state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating Diagram" });
-    const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+    const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} workspaceAccess={{ projectId: "project-1", actor: { actorId: "owner-1", email: "owner@example.com", displayName: "Owner" }, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } }} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
 
     expect(markup).toContain("Canvas Chat");
     expect(markup).toContain("Working");

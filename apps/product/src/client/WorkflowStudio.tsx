@@ -531,6 +531,7 @@ function RunPanel({
   models,
   runFamily,
   comparison,
+  mutationDisabled = false,
   onCancel,
   onRetry,
   onRerun,
@@ -547,6 +548,7 @@ function RunPanel({
   models: WorkflowModelRoute[];
   runFamily: WorkflowRunSnapshot[];
   comparison?: WorkflowBranchComparison;
+  mutationDisabled?: boolean;
   onCancel(): void;
   onRetry(): void;
   onRerun(mode: "local" | "downstream"): void;
@@ -560,18 +562,18 @@ function RunPanel({
     {run === undefined ? <p>Save a runnable graph, then start it to see live block status and durable events.</p> : <>
       <div className="run-progress"><i style={{ width: `${run.blocks.length === 0 ? 0 : (run.blocks.filter((block) => block.status === "succeeded").length / run.blocks.length) * 100}%` }} /></div>
       <div className="run-counts"><span>{run.blocks.filter((block) => block.status === "succeeded").length}/{run.blocks.length} complete</span><span>{run.highWaterSequence} events</span></div>
-      {activeRun(run) ? <button type="button" disabled={busy !== undefined} onClick={onCancel}><CircleStop size={13} />Cancel run</button> : null}
-      {run.status === "failed" || run.status === "cancelled" ? <button type="button" disabled={busy !== undefined} onClick={onRetry}><RefreshCcw size={13} />Retry as new run</button> : null}
+      {activeRun(run) ? <button type="button" disabled={mutationDisabled || busy !== undefined} onClick={onCancel}><CircleStop size={13} />Cancel run</button> : null}
+      {run.status === "failed" || run.status === "cancelled" ? <button type="button" disabled={mutationDisabled || busy !== undefined} onClick={onRetry}><RefreshCcw size={13} />Retry as new run</button> : null}
       {run.status === "succeeded" && selectedBlockId !== undefined ? <div className="workflow-branch-actions">
-        <button type="button" disabled={busy !== undefined} onClick={() => onRerun("local")}><RefreshCcw size={13} />Rerun block</button>
-        <button type="button" disabled={busy !== undefined} onClick={() => onRerun("downstream")}><GitBranch size={13} />Branch downstream</button>
-        <button type="button" title={models.length < 2 ? "Configure at least two enabled Workflow models" : "Create independent branches from two model routes"} disabled={busy !== undefined || models.length < 2} onClick={onVariants}><Sparkles size={13} />Cross-model variants</button>
+        <button type="button" disabled={mutationDisabled || busy !== undefined} onClick={() => onRerun("local")}><RefreshCcw size={13} />Rerun block</button>
+        <button type="button" disabled={mutationDisabled || busy !== undefined} onClick={() => onRerun("downstream")}><GitBranch size={13} />Branch downstream</button>
+        <button type="button" title={models.length < 2 ? "Configure at least two enabled Workflow models" : "Create independent branches from two model routes"} disabled={mutationDisabled || busy !== undefined || models.length < 2} onClick={onVariants}><Sparkles size={13} />Cross-model variants</button>
       </div> : null}
       {run.run.branch === undefined ? null : <div className="workflow-branch-summary">
         <span>{run.run.branch.rerunMode} branch</span>
         <strong>{run.run.branch.modelRoute?.displayName ?? "Default model"}</strong>
         <small>base #{run.run.branch.baseRunId.slice(-6)} · root {blockLabels.get(run.run.branch.rootBlockId) ?? run.run.branch.rootBlockId}</small>
-        <div><button type="button" disabled={busy !== undefined} onClick={onCompare}><GitCompareArrows size={13} />Compare</button><button type="button" disabled={busy !== undefined || run.status !== "succeeded" || comparison?.decision !== undefined} onClick={() => onDecide("promote")}><Check size={13} />Promote</button><button type="button" disabled={busy !== undefined || activeRun(run) || comparison?.decision !== undefined} onClick={() => onDecide("discard")}><Trash2 size={13} />Discard</button></div>
+        <div><button type="button" disabled={busy !== undefined} onClick={onCompare}><GitCompareArrows size={13} />Compare</button><button type="button" disabled={mutationDisabled || busy !== undefined || run.status !== "succeeded" || comparison?.decision !== undefined} onClick={() => onDecide("promote")}><Check size={13} />Promote</button><button type="button" disabled={mutationDisabled || busy !== undefined || activeRun(run) || comparison?.decision !== undefined} onClick={() => onDecide("discard")}><Trash2 size={13} />Discard</button></div>
       </div>}
     </>}
     {runFamily.length <= 1 ? null : <div className="workflow-variant-list">{runFamily.map((member) => <button type="button" key={member.run.runId} className={member.run.runId === run?.run.runId ? "active" : ""} onClick={() => onSelectBranch(member)}><span>{member.run.branch?.modelRoute?.displayName ?? member.run.branch?.rerunMode ?? "Base run"}</span><strong>{member.status}</strong><small>#{member.run.runId.slice(-6)}</small></button>)}</div>}
@@ -583,9 +585,10 @@ function RunPanel({
 export interface WorkflowStudioProps {
   projectId: string;
   api?: WorkflowApi;
+  readOnly?: boolean;
 }
 
-export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioProps) {
+export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false }: WorkflowStudioProps) {
   const api = useMemo(() => injectedApi ?? createWorkflowApi(), [injectedApi]);
   const [graphs, setGraphs] = useState<WorkflowGraphDocument[]>([]);
   const [graph, setGraph] = useState<WorkflowGraphDocument>();
@@ -692,7 +695,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
   }, [api, projectId, runFamily]);
 
   const selectedBlock = graph?.blocks.find((block) => block.blockId === selectedBlockId);
-  const editingDisabled = busy !== undefined || activeRun(run);
+  const editingDisabled = readOnly || busy !== undefined || activeRun(run);
   const imageGenerationRequired = graph?.blocks.some((block) => block.kind === "image" && (
     block.config.mode === "generate"
     || block.config.prompt.trim().length > 0
@@ -986,7 +989,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
           }, (reason: unknown) => setError(errorMessage(reason)));
         }
       }}>{graphs.map((candidate, index) => <option key={candidate.graphId} value={candidate.graphId}>Workflow {index + 1} · v{candidate.version}</option>)}</select></label>
-      <div className="workflow-toolbar-actions"><button type="button" disabled={busy !== undefined || activeRun(run)} onClick={() => void createGraph()}><Plus size={14} />New</button><button type="button" disabled={!dirty || busy !== undefined || activeRun(run)} onClick={() => void saveOnly()}><Save size={14} />Save</button><button className="run" type="button" title={runIssue} disabled={graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Run</button></div>
+      <div className="workflow-toolbar-actions"><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />New</button><button type="button" disabled={!dirty || editingDisabled} onClick={() => void saveOnly()}><Save size={14} />Save</button><button className="run" type="button" title={runIssue} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Run</button></div>
     </header>
     <aside className="workflow-palette" aria-label="Workflow block palette"><header><small>Block library</small><strong>Add to graph</strong></header><div>{WORKFLOW_BLOCK_KINDS.map((kind) => {
       const Icon = BLOCK_ICONS[kind];
@@ -998,7 +1001,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
       }}><span><Icon size={15} /></span><div><strong>{workflowBlockLabel(kind)}</strong><small>{WORKFLOW_BLOCK_PORTS[kind].inputs.length} in · {WORKFLOW_BLOCK_PORTS[kind].outputs.length} out</small></div><Plus size={13} /></button>;
     })}</div><footer><GitBranch size={13} /><span>Connect compatible ports. Cycles and invalid context are blocked before save.</span></footer></aside>
     <main className="workflow-canvas">
-      {loading ? <div className="workflow-empty"><LoaderCircle className="spin" size={22} /><strong>Loading workflows</strong></div> : graph === undefined ? <div className="workflow-empty"><GitBranch size={28} /><strong>No workflow yet</strong><p>Create a durable graph with a starter Input block.</p><button type="button" disabled={busy !== undefined} onClick={() => void createGraph()}><Plus size={14} />Create workflow</button></div> : <ReactFlow<WorkflowFlowNode, Edge>
+      {loading ? <div className="workflow-empty"><LoaderCircle className="spin" size={22} /><strong>Loading workflows</strong></div> : graph === undefined ? <div className="workflow-empty"><GitBranch size={28} /><strong>No workflow yet</strong><p>Create a durable graph with a starter Input block.</p><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />Create workflow</button></div> : <ReactFlow<WorkflowFlowNode, Edge>
         nodes={nodes}
         edges={flowEdges}
         nodeTypes={{ workflowBlock: WorkflowBlockNode }}
@@ -1010,7 +1013,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
         nodesDraggable={!editingDisabled}
         nodesConnectable={!editingDisabled}
         elementsSelectable
-        deleteKeyCode={["Backspace", "Delete"]}
+        deleteKeyCode={editingDisabled ? null : ["Backspace", "Delete"]}
         onNodeClick={(_event, node) => setSelectedBlockId(node.id)}
         onPaneClick={() => setSelectedBlockId(undefined)}
         onNodeDragStop={(_event, node) => {
@@ -1037,7 +1040,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));
         setSelectedBlockId(undefined);
       }} onExpandList={(target) => void expandList(target)} onUploadImage={(role, file) => void uploadImage(selectedBlock.blockId, role, file)} />}
-      <RunPanel run={run} events={events} blockLabels={blockLabels} busy={busy} selectedBlockId={selectedBlockId} models={models} runFamily={runFamily} comparison={comparison} onCancel={() => void cancel()} onRetry={() => void retry()} onRerun={(mode) => void rerunBranch(mode)} onVariants={() => void generateModelVariants()} onSelectBranch={(member) => {
+      <RunPanel run={run} events={events} blockLabels={blockLabels} busy={busy} mutationDisabled={readOnly} selectedBlockId={selectedBlockId} models={models} runFamily={runFamily} comparison={comparison} onCancel={() => void cancel()} onRetry={() => void retry()} onRerun={(mode) => void rerunBranch(mode)} onVariants={() => void generateModelVariants()} onSelectBranch={(member) => {
         setRun(member); setComparison(undefined); rememberRun(projectId, member);
         void Promise.all([
           api.listRunEvents(projectId, member.run.runId),

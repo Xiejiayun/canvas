@@ -820,3 +820,22 @@ depends on durable revision, graph, and Agent truth established earlier.
   external release-owner action until an existing Google Cloud OAuth Web client,
   secret, and exact production callback URI are supplied; a placeholder client
   correctly fails at Google with `Error 401: invalid_client`.
+- Phase 6 batch 19 is complete: authenticated Project membership is durable in
+  PostgreSQL v25 with closed `owner`, `editor`, `commenter`, and `viewer` roles.
+  Production requires explicit `WORKSPACE_OWNER_EMAILS`; matching Google
+  identities bootstrap as owners, while non-production can atomically assign the
+  first authenticated human without a concurrent double claim. A single runtime
+  authorization boundary now resolves every current Workspace, Workflow, Agent,
+  and Candidate request: all members can read, only owner/editor can mutate,
+  commenter retains the future comment capability, unknown actors remain hidden,
+  and only the configured Agent service principal receives scoped editor
+  authority. `GET /api/projects/:projectId/membership` exposes current role and
+  capabilities without cache; the Canvas and Workflow UI display role truth and
+  disable authoring, Agent mutation, Run mutation, autosave, and Restore controls
+  until edit authority is proven. Product Runtime tests pass 136/136, Product
+  tests 232/232, Persistence unit tests 101/101, the complete 157-case real
+  PostgreSQL suite and Product Runtime PostgreSQL E2E pass, and repository-wide
+  verification succeeds. Browser acceptance at 1034 x 780 showed the owner badge
+  beside a completed editable Canvas with zero console errors or warnings.
+  Owner-driven membership administration, links, comments, presence, and access
+  requests remain the next collaboration batches; Phase 6 is not complete.

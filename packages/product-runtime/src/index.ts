@@ -10,6 +10,7 @@ export * from "./ui-document.js";
 export * from "./ui-presentation.js";
 export * from "./ui-workbook.js";
 export * from "./postgres-runtime.js";
+export * from "./project-access.js";
 export * from "./project-context-handler.js";
 export * from "./research-source-handler.js";
 export * from "./research-folder-handler.js";

@@ -1401,6 +1401,42 @@ const MIGRATIONS: readonly Migration[] = [
            REFERENCES prototype_artifact_revision (project_id, artifact_id, revision_id)`,
     ],
   },
+  {
+    version: 25,
+    name: "project_workspace_memberships",
+    statements: [
+      `CREATE TABLE project_membership (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         email TEXT NOT NULL,
+         normalized_email TEXT NOT NULL,
+         display_name TEXT NOT NULL,
+         role TEXT NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_by TEXT NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT project_membership_pkey PRIMARY KEY (tenant_id, project_id, actor_id),
+         CONSTRAINT project_membership_identity_check CHECK (
+           tenant_id <> '' AND project_id <> '' AND actor_id <> ''
+           AND email <> '' AND normalized_email <> '' AND display_name <> ''
+           AND created_by <> '' AND updated_by <> ''
+         ),
+         CONSTRAINT project_membership_email_check CHECK (
+           normalized_email = lower(btrim(email))
+         ),
+         CONSTRAINT project_membership_role_check CHECK (
+           role IN ('owner', 'editor', 'commenter', 'viewer')
+         ),
+         CONSTRAINT project_membership_time_check CHECK (created_at <= updated_at)
+       )`,
+      `CREATE INDEX project_membership_project_role_idx
+         ON project_membership (tenant_id, project_id, role, actor_id)`,
+      `CREATE INDEX project_membership_actor_idx
+         ON project_membership (tenant_id, actor_id, project_id)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

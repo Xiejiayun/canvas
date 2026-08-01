@@ -11,6 +11,7 @@ export interface CanvasNavigationTarget { nodeId: string; requestId: number }
 interface CanvasProps {
   state: WorkspaceState;
   dispatch: Dispatch<WorkspaceAction>;
+  readOnly?: boolean;
   navigationTarget?: CanvasNavigationTarget;
   onToggleFrame(frame: CanvasFrame): void;
   onBookmarkFrame(frame: CanvasFrame): void;
@@ -21,12 +22,14 @@ interface PrototypeNodeData extends Record<string, unknown> {
   focused: boolean;
   selectedNodeIds: string[];
   nodePreview: Record<string, Point>;
+  readOnly: boolean;
   dispatch: Dispatch<WorkspaceAction>;
   startNodeDrag(event: ReactPointerEvent, prototypeId: string, pageId: string | undefined, node: { id: string; x: number; y: number }): void;
 }
 type PrototypeFlowNode = Node<PrototypeNodeData, "prototype">;
 interface FrameNodeData extends Record<string, unknown> {
   frame: CanvasFrame;
+  readOnly: boolean;
   onToggle(frame: CanvasFrame): void;
   onBookmark(frame: CanvasFrame): void;
 }
@@ -43,12 +46,12 @@ function nodeStyle(node: UiNode, preview?: Point): CSSProperties {
   return { left: preview?.x ?? node.x, top: preview?.y ?? node.y, width: node.width, height: node.height, background: node.fill, color: node.color, fontSize: node.fontSize, borderRadius: node.borderRadius ?? 10, "--node-line-clamp": lineClamp } as CSSProperties;
 }
 
-function UiNodeView({ node, prototypeId, pageId, root, mobile, selected, preview, onPointerDown, dispatch }: {
+function UiNodeView({ node, prototypeId, pageId, root, mobile, selected, preview, readOnly, onPointerDown, dispatch }: {
   node: UiNode; prototypeId: string; pageId?: string; root?: boolean; selected: boolean; preview?: Point;
-  mobile?: boolean;
+  mobile?: boolean; readOnly: boolean;
   onPointerDown(event: ReactPointerEvent, node: UiNode): void; dispatch: Dispatch<WorkspaceAction>;
 }) {
-  const editable = node.kind === "text" || node.kind === "component";
+  const editable = !readOnly && (node.kind === "text" || node.kind === "component");
   const text = <span contentEditable={editable && selected} suppressContentEditableWarning onPointerDown={(event) => { if (editable && selected) event.stopPropagation(); }} onBlur={(event) => { if (editable) dispatch({ type: "updateNode", prototypeId, ...(pageId === undefined ? {} : { pageId }), nodeId: node.id, fields: { text: event.currentTarget.textContent ?? "" } }); }}>{node.text ?? node.label}</span>;
   const content = node.kind === "image" ? <span className="image-placeholder">{node.alt ?? node.label}</span>
     : node.kind === "container" ? mobile && root !== true ? <MobileCard className="mobile-card" contentWrap={false} /> : null
@@ -63,8 +66,9 @@ function UiNodeView({ node, prototypeId, pageId, root, mobile, selected, preview
   </div>;
 }
 
-function UiPageView({ page, prototype, focused, selectedNodeIds, nodePreview, startNodeDrag, dispatch }: {
+function UiPageView({ page, prototype, focused, selectedNodeIds, nodePreview, readOnly, startNodeDrag, dispatch }: {
   page: UiPage; prototype: UiPrototype; focused: boolean; selectedNodeIds: string[]; nodePreview: Record<string, Point>;
+  readOnly: boolean;
   startNodeDrag(event: ReactPointerEvent, prototypeId: string, pageId: string | undefined, node: { id: string; x: number; y: number }): void; dispatch: Dispatch<WorkspaceAction>;
 }) {
   return <article className={`page-frame nodrag ${prototype.kind}${prototype.activePageId === page.id ? " active" : ""}`} style={{ width: page.width, height: page.height, background: page.background }} onPointerDown={(event) => {
@@ -74,11 +78,11 @@ function UiPageView({ page, prototype, focused, selectedNodeIds, nodePreview, st
     dispatch({ type: "clearNodeSelection" });
   }}>
     <div className="page-label">{page.name}</div>
-    {page.nodes.map((node) => <UiNodeView key={node.id} node={node} prototypeId={prototype.id} pageId={page.id} mobile={prototype.kind === "mobile"} root={page.rootNodeIds?.includes(node.id) ?? (node.parentId === undefined && node.kind === "container")} selected={selectedNodeIds.includes(node.id)} preview={nodePreview[node.id]} dispatch={dispatch} onPointerDown={(event, selectedNode) => {
+    {page.nodes.map((node) => <UiNodeView key={node.id} node={node} prototypeId={prototype.id} pageId={page.id} mobile={prototype.kind === "mobile"} root={page.rootNodeIds?.includes(node.id) ?? (node.parentId === undefined && node.kind === "container")} selected={selectedNodeIds.includes(node.id)} preview={nodePreview[node.id]} readOnly={readOnly} dispatch={dispatch} onPointerDown={(event, selectedNode) => {
       if (selectedNode.locked === true) return;
       event.stopPropagation();
       dispatch({ type: "selectNode", prototypeId: prototype.id, pageId: page.id, nodeId: selectedNode.id, additive: event.metaKey || event.ctrlKey || event.shiftKey });
-      startNodeDrag(event, prototype.id, page.id, selectedNode);
+      if (!readOnly) startNodeDrag(event, prototype.id, page.id, selectedNode);
     }} />)}
   </article>;
 }
@@ -157,8 +161,9 @@ function diagramEdgeRoute(diagramType: DiagramPrototype["diagramType"], source: 
   return { path: `M ${start.x} ${start.y} H ${middleX} V ${end.y} H ${end.x}`, label: { x: middleX, y: (start.y + end.y) / 2 - 10 } };
 }
 
-function DiagramView({ prototype, focused, selectedNodeIds, nodePreview, startNodeDrag, dispatch }: {
+function DiagramView({ prototype, focused, selectedNodeIds, nodePreview, readOnly, startNodeDrag, dispatch }: {
   prototype: DiagramPrototype; focused: boolean; selectedNodeIds: string[]; nodePreview: Record<string, Point>;
+  readOnly: boolean;
   startNodeDrag(event: ReactPointerEvent, prototypeId: string, pageId: string | undefined, node: { id: string; x: number; y: number }): void; dispatch: Dispatch<WorkspaceAction>;
 }) {
   const nodes = useMemo(() => new Map(prototype.nodes.map((node) => [node.id, node])), [prototype.nodes]);
@@ -168,12 +173,12 @@ function DiagramView({ prototype, focused, selectedNodeIds, nodePreview, startNo
   const renderNode = (node: DiagramNode) => {
     const preview = nodePreview[node.id];
     const positioned = positionedDiagramNode(node, preview);
-    const editing = focused && selectedNodeIds.includes(node.id);
+    const editing = !readOnly && focused && selectedNodeIds.includes(node.id);
     return <g key={node.id} className={`diagram-node ${node.semanticType} nodrag${selectedNodeIds.includes(node.id) ? " selected" : ""}`} style={{ "--diagram-node-fill": node.fill, "--diagram-node-stroke": node.stroke } as CSSProperties} data-render-object={node.id} onPointerDown={(event) => {
       if (node.locked === true) return;
       event.stopPropagation();
       dispatch({ type: "selectNode", prototypeId: prototype.id, nodeId: node.id, additive: event.metaKey || event.ctrlKey || event.shiftKey });
-      startNodeDrag(event, prototype.id, undefined, node);
+      if (!readOnly) startNodeDrag(event, prototype.id, undefined, node);
     }}><title>{node.label}</title><DiagramNodeShape node={positioned} /><DiagramNodeLabel node={positioned} editing={editing} onBlur={(label) => dispatch({ type: "updateDiagramNode", nodeId: node.id, label })} /></g>;
   };
   return <svg className="diagram-surface nodrag" width={prototype.width} height={prototype.height} viewBox={`0 0 ${prototype.width} ${prototype.height}`}>
@@ -193,8 +198,9 @@ function DiagramView({ prototype, focused, selectedNodeIds, nodePreview, startNo
   </svg>;
 }
 
-export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, startNodeDrag, dispatch }: {
+export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, readOnly = false, startNodeDrag, dispatch }: {
   prototype: Prototype; focused?: boolean; selectedNodeIds?: string[]; nodePreview?: Record<string, Point>;
+  readOnly?: boolean;
   startNodeDrag?: PrototypeNodeData["startNodeDrag"]; dispatch?: Dispatch<WorkspaceAction>;
 }) {
   const size = prototypeSize(prototype);
@@ -207,19 +213,19 @@ export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, s
     </div>;
   }
   if (prototype.kind !== "blank") return <div className="blank-surface nodrag" style={{ width: size.width, height: size.height }}><span>{prototype.generationLabel ?? "Blank canvas"}</span></div>;
-  return <div className="blank-surface editable nodrag" style={{ width: size.width, height: size.height }}><span>Blank canvas</span>{prototype.nodes.map((node) => <UiNodeView key={node.id} node={node} prototypeId={prototype.id} selected={selectedNodeIds.includes(node.id)} preview={nodePreview[node.id]} dispatch={dispatch as Dispatch<WorkspaceAction>} onPointerDown={(event, selectedNode) => {
+  return <div className="blank-surface editable nodrag" style={{ width: size.width, height: size.height }}><span>Blank canvas</span>{prototype.nodes.map((node) => <UiNodeView key={node.id} node={node} prototypeId={prototype.id} selected={selectedNodeIds.includes(node.id)} preview={nodePreview[node.id]} readOnly={readOnly} dispatch={dispatch as Dispatch<WorkspaceAction>} onPointerDown={(event, selectedNode) => {
     if (selectedNode.locked === true || dispatch === undefined || startNodeDrag === undefined) return;
     event.stopPropagation();
     dispatch({ type: "selectNode", prototypeId: prototype.id, nodeId: selectedNode.id, additive: event.metaKey || event.ctrlKey || event.shiftKey });
-    startNodeDrag(event, prototype.id, undefined, selectedNode);
+    if (!readOnly) startNodeDrag(event, prototype.id, undefined, selectedNode);
   }} />)}</div>;
 }
 
 function PrototypeNode({ data, selected }: NodeProps<PrototypeFlowNode>) {
-  const { prototype, focused, selectedNodeIds, nodePreview, dispatch, startNodeDrag } = data;
+  const { prototype, focused, selectedNodeIds, nodePreview, readOnly, dispatch, startNodeDrag } = data;
   return <article className={`prototype-frame ${prototype.kind} ${prototype.status}${selected ? " selected" : ""}${focused ? " focused" : ""}`} data-prototype={prototype.id} onDoubleClick={(event) => { event.stopPropagation(); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }}>
     <header className="prototype-chrome" title="Drag boundary"><div><strong>{prototype.title}</strong><span>{prototype.kind} · v{prototype.version}{prototype.variantModelRoute === undefined ? "" : ` · ${prototype.variantModelRoute.displayName}`}</span></div><div className="prototype-status"><span>{prototype.status}</span>{prototype.variantBranchId === undefined ? null : <span>Variant</span>}{prototype.locked ? <span>Locked</span> : null}</div></header>
-    {prototype.status === "generating" || prototype.status === "failed" ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.kind === "mobile" ? <KonstaProvider theme="ios"><div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></KonstaProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
+    {prototype.status === "generating" || prototype.status === "failed" ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.kind === "mobile" ? <KonstaProvider theme="ios"><div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></KonstaProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
   </article>;
 }
 
@@ -227,16 +233,16 @@ function FrameNode({ data }: NodeProps<FrameFlowNode>) {
   const { frame } = data;
   return <section className={`canvas-frame-node${frame.collapsed ? " collapsed" : ""}`} style={{ width: frame.width, height: frame.collapsed ? 64 : frame.height }}>
     <header className="canvas-frame-chrome" title="Drag Frame">
-      <button type="button" aria-label={frame.collapsed ? `Expand ${frame.name}` : `Collapse ${frame.name}`} onClick={(event) => { event.stopPropagation(); data.onToggle(frame); }}>{frame.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</button>
+      <button type="button" disabled={data.readOnly} aria-label={frame.collapsed ? `Expand ${frame.name}` : `Collapse ${frame.name}`} onClick={(event) => { event.stopPropagation(); data.onToggle(frame); }}>{frame.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</button>
       <div><strong>{frame.name}</strong><span>{frame.childElementIds.length} surfaces</span></div>
-      <button type="button" className={frame.bookmarked ? "active" : ""} aria-label={frame.bookmarked ? `Remove bookmark from ${frame.name}` : `Bookmark ${frame.name}`} onClick={(event) => { event.stopPropagation(); data.onBookmark(frame); }}><Bookmark size={14} fill={frame.bookmarked ? "currentColor" : "none"} /></button>
+      <button type="button" disabled={data.readOnly} className={frame.bookmarked ? "active" : ""} aria-label={frame.bookmarked ? `Remove bookmark from ${frame.name}` : `Bookmark ${frame.name}`} onClick={(event) => { event.stopPropagation(); data.onBookmark(frame); }}><Bookmark size={14} fill={frame.bookmarked ? "currentColor" : "none"} /></button>
     </header>
   </section>;
 }
 
 const nodeTypes = { prototype: PrototypeNode, frame: FrameNode };
 
-export function InfiniteCanvas({ state, dispatch, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame }: CanvasProps) {
+export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame }: CanvasProps) {
   const [nodePreview, setNodePreview] = useState<Record<string, Point>>({});
   const zoom = useRef(state.viewport.zoom);
   const flow = useRef<ReactFlowInstance<CanvasFlowNode> | undefined>(undefined);
@@ -244,7 +250,7 @@ export function InfiniteCanvas({ state, dispatch, navigationTarget, onToggleFram
   const lastFittedGenerationId = useRef<string | undefined>(undefined);
   const lastResolvedFitSignature = useRef<string | undefined>(undefined);
   const startNodeDrag = useCallback((event: ReactPointerEvent, prototypeId: string, pageId: string | undefined, node: { id: string; x: number; y: number }) => {
-    if (event.button !== 0) return;
+    if (readOnly || event.button !== 0) return;
     const start = { x: event.clientX, y: event.clientY };
     const position = (pointer: PointerEvent): Point => ({ x: node.x + (pointer.clientX - start.x) / zoom.current, y: node.y + (pointer.clientY - start.y) / zoom.current });
     let dragged = false;
@@ -273,19 +279,19 @@ export function InfiniteCanvas({ state, dispatch, navigationTarget, onToggleFram
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish, { once: true });
     window.addEventListener("pointercancel", cancel, { once: true });
-  }, [dispatch]);
+  }, [dispatch, readOnly]);
   const mappedNodes = useMemo<CanvasFlowNode[]>(() => {
     const frameById = new Map(state.frames.map((frame) => [frame.id, frame]));
     const frameNodes: FrameFlowNode[] = state.frames.map((frame) => ({
       id: frame.id,
       type: "frame",
       position: { x: frame.x, y: frame.y },
-      draggable: !frame.locked,
+      draggable: !readOnly && !frame.locked,
       dragHandle: ".canvas-frame-chrome",
       width: frame.width,
       height: frame.collapsed ? 64 : frame.height,
       zIndex: 0,
-      data: { frame, onToggle: onToggleFrame, onBookmark: onBookmarkFrame },
+      data: { frame, readOnly, onToggle: onToggleFrame, onBookmark: onBookmarkFrame },
     }));
     const prototypeNodes: PrototypeFlowNode[] = state.prototypes
       .filter((prototype) => prototype.frameId === undefined || frameById.get(prototype.frameId)?.collapsed !== true)
@@ -298,17 +304,17 @@ export function InfiniteCanvas({ state, dispatch, navigationTarget, onToggleFram
           type: "prototype",
           position: { x: prototype.x, y: prototype.y },
           selected: state.selection.prototypeId === prototype.id,
-          draggable: !prototype.locked,
+          draggable: !readOnly && !prototype.locked,
           dragHandle: ".prototype-chrome",
           width: size.width,
           height: size.height + 42,
           zIndex: 1,
           ...(parentId === undefined ? {} : { parentId, extent: "parent" as const }),
-          data: { prototype, focused, selectedNodeIds: state.selection.nodeIds, nodePreview, dispatch, startNodeDrag },
+          data: { prototype, focused, selectedNodeIds: state.selection.nodeIds, nodePreview, readOnly, dispatch, startNodeDrag },
         };
       });
     return [...frameNodes, ...prototypeNodes];
-  }, [dispatch, nodePreview, onBookmarkFrame, onToggleFrame, startNodeDrag, state.focusedPrototypeId, state.frames, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
+  }, [dispatch, nodePreview, onBookmarkFrame, onToggleFrame, readOnly, startNodeDrag, state.focusedPrototypeId, state.frames, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
   const [nodes, setNodes] = useNodesState<CanvasFlowNode>(mappedNodes);
   const onNodesChange = useCallback((changes: NodeChange<CanvasFlowNode>[]) => {
     setNodes((current) => applyNodeChanges(canonicalNodeChanges(changes), current));
@@ -372,6 +378,7 @@ export function InfiniteCanvas({ state, dispatch, navigationTarget, onToggleFram
       if (node.type === "prototype") dispatch({ type: "selectPrototype", prototypeId: node.id });
     }}
     onNodeDragStop={(_, node) => {
+      if (readOnly) return;
       if (node.type === "frame") {
         const frame = state.frames.find((candidate) => candidate.id === node.id);
         if (frame !== undefined) onMoveFrame(frame, node.position.x, node.position.y);

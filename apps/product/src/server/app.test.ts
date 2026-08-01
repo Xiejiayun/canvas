@@ -131,6 +131,12 @@ const routeCases = [
     url: "/api/projects/project-1/workspace",
   },
   {
+    name: "current Project membership",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/membership",
+  },
+  {
     name: "project context read",
     handler: "workspace",
     method: "GET",

@@ -31,6 +31,7 @@ GOOGLE_CLIENT_ID=<oauth-client-id>
 GOOGLE_CLIENT_SECRET=<key-vault-backed-secret>
 GOOGLE_REDIRECT_URI=https://<your-domain>/api/auth/google/callback
 AUTH_COOKIE_SECURE=true
+WORKSPACE_OWNER_EMAILS=owner@example.com
 ```
 
 Instead of `GOOGLE_CLIENT_SECRET`, set `GOOGLE_CLIENT_SECRET_FILE` to the path of
@@ -47,6 +48,15 @@ AUTH_SESSION_TTL_HOURS=168
 When both allowlists are empty, any Google account with a verified email may
 sign in. When either list is configured, an exact email or exact email domain
 must match. Session lifetime is bounded to 1–720 hours.
+
+`WORKSPACE_OWNER_EMAILS` is mandatory in production. A matching authenticated
+Google identity is atomically persisted as a Project `owner`; other signed-in
+accounts remain unable to discover the Project without a persisted membership.
+Owner-driven member management is delivered by the following collaboration
+batch. In non-production environments with no configured owner, the first
+authenticated human becomes the initial owner. Current access is available at
+`GET /api/projects/:projectId/membership` with server-derived `owner`, `editor`,
+`commenter`, or `viewer` role and capability flags.
 
 ## Public and protected endpoints
 
