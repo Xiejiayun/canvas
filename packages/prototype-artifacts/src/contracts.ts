@@ -140,6 +140,7 @@ export interface PrototypeArtifactRevisionRecord {
   projectId: ID;
   revisionNumber: number;
   parentRevisionId?: ID;
+  restoredFromRevisionId?: ID;
   variant?: PrototypeVariantLineage;
   status: PrototypeRevisionStatus;
   document: PrototypeArtifactDocument;

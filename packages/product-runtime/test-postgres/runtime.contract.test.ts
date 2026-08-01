@@ -1623,7 +1623,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(diagramGeneration.statusCode, 201);
     const diagramDraft = (objectBody(diagramGeneration)["drafts"] as Array<{
       artifact: { artifactId: string };
-      revision: { revisionId: string; document: { kind: string } };
+      revision: { revisionId: string; document: { kind: string; name: string } };
     }>)[0];
     assert.ok(diagramDraft);
     assert.equal(diagramDraft.revision.document.kind, "diagram");
@@ -1634,6 +1634,66 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const pngExport = await workspaceHandler({ method: "GET", path: `${exportBase}/export.png` });
     assert.equal(pngExport.statusCode, 200);
     assert.match(objectBody(pngExport)["dataUrl"] as string, /^data:image\/png;base64,iVBOR/);
+
+    const editedDiagram = await workspaceHandler({
+      method: "POST",
+      path: `/api/projects/project-demo/drafts/${encodeURIComponent(diagramDraft.revision.revisionId)}/save`,
+      body: { document: { ...diagramDraft.revision.document, name: "Edited checkout sequence" } },
+    });
+    assert.equal(editedDiagram.statusCode, 200);
+    const editedDiagramRevisionId = (objectBody(editedDiagram)["draft"] as { revisionId: string }).revisionId;
+    const restoreDiagramRequest = {
+      method: "POST",
+      path: `/api/projects/project-demo/artifacts/${encodeURIComponent(diagramDraft.artifact.artifactId)}/revisions/${encodeURIComponent(diagramDraft.revision.revisionId)}/restore`,
+      body: { expectedCurrentRevisionId: editedDiagramRevisionId },
+    };
+    const restoredDiagram = await workspaceHandler(restoreDiagramRequest);
+    assert.equal(restoredDiagram.statusCode, 200);
+    const restoredDiagramRevision = objectBody(restoredDiagram)["revision"] as {
+      revisionId: string;
+      revisionNumber: number;
+      parentRevisionId: string;
+      restoredFromRevisionId: string;
+      status: string;
+      document: { name: string };
+    };
+    const restoredDiagramRevisionId = restoredDiagramRevision.revisionId;
+    assert.equal(restoredDiagramRevision.revisionNumber, 3);
+    assert.equal(restoredDiagramRevision.parentRevisionId, editedDiagramRevisionId);
+    assert.equal(restoredDiagramRevision.restoredFromRevisionId, diagramDraft.revision.revisionId);
+    assert.equal(restoredDiagramRevision.status, "kept");
+    assert.deepEqual(restoredDiagramRevision.document, diagramDraft.revision.document);
+    const restoreCounts = await verificationPool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM prototype_artifact_revision WHERE artifact_id = $1) AS revisions,
+         (SELECT COUNT(*)::int FROM board_transaction WHERE board_id = 'board-demo') AS transactions`,
+      [diagramDraft.artifact.artifactId],
+    );
+    const replayedDiagramRestore = await workspaceHandler(restoreDiagramRequest);
+    assert.equal(replayedDiagramRestore.statusCode, 200);
+    assert.equal(objectBody(replayedDiagramRestore)["replayed"], true);
+    assert.deepEqual((await verificationPool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM prototype_artifact_revision WHERE artifact_id = $1) AS revisions,
+         (SELECT COUNT(*)::int FROM board_transaction WHERE board_id = 'board-demo') AS transactions`,
+      [diagramDraft.artifact.artifactId],
+    )).rows[0], restoreCounts.rows[0]);
+    const durableRestore = await verificationPool.query(
+      `SELECT revision_number::int, parent_revision_id, restored_from_revision_id, content_hash
+         FROM prototype_artifact_revision WHERE artifact_id = $1 ORDER BY revision_number`,
+      [diagramDraft.artifact.artifactId],
+    );
+    assert.deepEqual(durableRestore.rows.map((row) => ({
+      revisionNumber: row.revision_number,
+      parentRevisionId: row.parent_revision_id ?? undefined,
+      restoredFromRevisionId: row.restored_from_revision_id ?? undefined,
+    })), [
+      { revisionNumber: 1, parentRevisionId: undefined, restoredFromRevisionId: undefined },
+      { revisionNumber: 2, parentRevisionId: diagramDraft.revision.revisionId, restoredFromRevisionId: undefined },
+      { revisionNumber: 3, parentRevisionId: editedDiagramRevisionId, restoredFromRevisionId: diagramDraft.revision.revisionId },
+    ]);
+    assert.equal(durableRestore.rows[0]?.content_hash, durableRestore.rows[2]?.content_hash);
+    assert.notEqual(durableRestore.rows[1]?.content_hash, durableRestore.rows[2]?.content_hash);
 
     const workspaceBeforeContextSave = await workspaceHandler({
       method: "GET",
@@ -2135,6 +2195,25 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     }>).find((prototype) => prototype.revision.revisionId === modelVariantRevision.revisionId);
     assert.equal(recoveredVariant?.revision.variant?.branchId, modelVariantRevision.variant.branchId);
     assert.equal(recoveredVariant?.revision.variant?.modelRoute.modelId, "deterministic-fake-v2");
+    const recoveredRestore = (objectBody(workspaceAfterContextRestart)["prototypes"] as Array<{
+      artifactId: string;
+      revision: { revisionId: string; restoredFromRevisionId?: string; document: { name: string } };
+    }>).find((prototype) => prototype.artifactId === diagramDraft.artifact.artifactId);
+    assert.equal(recoveredRestore?.revision.revisionId, restoredDiagramRevisionId);
+    assert.equal(recoveredRestore?.revision.restoredFromRevisionId, diagramDraft.revision.revisionId);
+    assert.equal(recoveredRestore?.revision.document.name, diagramDraft.revision.document.name);
+    const recoveredRestoreHistory = objectBody(await workspaceHandler({
+      method: "GET",
+      path: `/api/projects/project-demo/artifacts/${encodeURIComponent(diagramDraft.artifact.artifactId)}/revisions`,
+    }))["revisions"] as Array<{ revisionNumber: number; restoredFromRevisionId?: string }>;
+    assert.deepEqual(recoveredRestoreHistory.map((revision) => ({
+      revisionNumber: revision.revisionNumber,
+      restoredFromRevisionId: revision.restoredFromRevisionId,
+    })), [
+      { revisionNumber: 1, restoredFromRevisionId: undefined },
+      { revisionNumber: 2, restoredFromRevisionId: undefined },
+      { revisionNumber: 3, restoredFromRevisionId: diagramDraft.revision.revisionId },
+    ]);
     const recoveredFrames = objectBody(workspaceAfterContextRestart)["frames"] as Array<{ elementId: string; collapsed: boolean; bookmarked: boolean; childElementIds: string[] }>;
     assert.deepEqual(recoveredFrames.find((frame) => frame.elementId === frameId), {
       elementId: frameId,

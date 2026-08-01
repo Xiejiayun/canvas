@@ -235,6 +235,60 @@ describe("HTTP product adapter", () => {
     await expect(adapter.loadArtifactHistory("artifact-1")).rejects.toThrow("outside the requested scope");
   });
 
+  it("restores one historical revision and reconciles every authoritative Canvas placement", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const createdAt = "2026-07-17T08:00:00.000Z";
+    const firstDocument = structuredClone({ schemaVersion: 1, ...revision.document, createdAt, updatedAt: createdAt });
+    delete (firstDocument.pages["page-1"]!.nodes.next as { navigateToPageId?: string }).navigateToPageId;
+    const currentDocument = { ...firstDocument, name: "Mobile wellness refined", updatedAt: "2026-07-17T09:00:00.000Z" };
+    const first = { ...revision, artifactId: "artifact-1", projectId: "project-demo", document: firstDocument, contentHash: "a".repeat(64), createdBy: "human-1", createdAt };
+    const currentRevision = { ...first, revisionId: "revision-2", revisionNumber: 2, parentRevisionId: "revision-1", status: "kept", document: currentDocument, contentHash: "b".repeat(64), createdAt: currentDocument.updatedAt };
+    const restoredRevision = { ...first, revisionId: "revision-3", revisionNumber: 3, parentRevisionId: "revision-2", restoredFromRevisionId: "revision-1", status: "kept", createdBy: "human-2", createdAt: "2026-07-17T10:00:00.000Z" };
+    const restoredBody = {
+      schemaVersion: 1,
+      artifact: { artifactId: "artifact-1", projectId: "project-demo", kind: "ui", currentRevisionId: "revision-3", createdBy: "human-1", createdAt },
+      revision: restoredRevision,
+      revisions: [first, currentRevision, restoredRevision],
+      boardId: "board-demo",
+      board: { boardRevision: 8, contextRevisionId: "context-demo" },
+      prototypes: [
+        { elementId: "element-1", transform: { x: 5, y: 6 }, width: 390, height: 844, revision: restoredRevision },
+        { elementId: "element-2", transform: { x: 505, y: 6 }, width: 390, height: 844, revision: restoredRevision },
+      ],
+      frames: [],
+    };
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      calls.push({ input, init });
+      return response(restoredBody);
+    } });
+    const current = {
+      projectId: "project-demo",
+      boardId: "board-demo",
+      boardRevision: 7,
+      contextRevisionId: "context-demo",
+      projectName: "Existing project",
+      intent: "Keep local context",
+      prototypes: [],
+      frames: [],
+      conversations: [],
+    };
+
+    const result = await adapter.restoreArtifactRevision("artifact-1", "revision-1", "revision-2", current);
+
+    expect(calls[0]?.input).toBe("/api/projects/project-demo/artifacts/artifact-1/revisions/revision-1/restore");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ expectedCurrentRevisionId: "revision-2" });
+    expect(result).toMatchObject({
+      restoredRevisionId: "revision-3",
+      history: { currentRevisionId: "revision-3" },
+      workspace: { boardRevision: 8, projectName: "Existing project", intent: "Keep local context" },
+    });
+    expect(result.history.revisions[2]?.restoredFromRevisionId).toBe("revision-1");
+    expect(result.workspace.prototypes.map((prototype) => prototype.artifactRevisionId)).toEqual(["revision-3", "revision-3"]);
+
+    restoredBody.prototypes[1]!.revision = currentRevision as unknown as typeof restoredRevision;
+    await expect(adapter.restoreArtifactRevision("artifact-1", "revision-1", "revision-2", current)).rejects.toThrow("repin every restored Canvas placement");
+  });
+
   it("round-trips durable Frame organization and parent/bookmark placement metadata", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const organizedBody = {

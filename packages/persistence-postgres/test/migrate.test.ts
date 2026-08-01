@@ -514,3 +514,26 @@ test("v23 persists immutable Image revisions, content blobs, lineage, and idempo
   assert.match(revision, /REFERENCES content_blob \(project_id, content_hash, blob_class\)/);
   assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, idempotency_key\)/);
 });
+
+test("v24 records same-artifact Restore provenance", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+  const column = queries.find((query) => query.startsWith("ALTER TABLE prototype_artifact_revision ADD COLUMN restored_from_revision_id"));
+  const constraint = queries.find((query) => query.includes("prototype_artifact_revision_restore_fkey"));
+  assert.ok(column);
+  assert.ok(constraint);
+  assert.match(constraint, /UNIQUE \(project_id, artifact_id, revision_id\)/);
+  assert.match(constraint, /FOREIGN KEY \(project_id, artifact_id, restored_from_revision_id\)/);
+});

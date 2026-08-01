@@ -385,6 +385,14 @@ responsive failure. Secret, origin, and security gates are non-waivable.
   evidence, known limitations, and rollback before advancing heads.
 - Undo, Restore, RevertChangeSet, and RollbackRelease are distinct append-only
   commands and labels.
+- Artifact Restore accepts one immutable historical revision plus the exact
+  expected current head. It appends a kept child revision whose document and
+  content hash exactly match the source, records `restoredFromRevisionId`, and
+  atomically repins every placement of that artifact on the Canvas. The source,
+  current head, and all intermediate revisions remain immutable. Exact retries
+  are write-free; stale heads, current-source requests, unplaced artifacts,
+  cross-Project/artifact sources, or Board conflicts return a visible conflict
+  instead of overwriting collaborator state.
 
 ## 9. Future offline behavior (P1)
 

@@ -784,7 +784,28 @@ depends on durable revision, graph, and Agent truth established earlier.
   `4e3df98261872772ea3226caa614e789a606d2abcacdcc691d764621a6f40632`;
   its protected source hash matched v1. After a Product restart, the same two
   revisions, current head, and session recovered with zero browser errors or
-  warnings. Append-only Restore remains the next artifact-history batch.
+  warnings.
+- Phase 5 batch 18 is complete: Artifact Restore is now an explicit append-only
+  command rather than a history overwrite. The protected route requires an exact
+  expected head, copies the selected immutable document and hash into a new kept
+  child, records durable `restoredFromRevisionId` provenance in PostgreSQL v24,
+  and atomically repins every placement through the existing artifact-plus-Board
+  transaction. Deterministic identity makes acknowledged retries write-free;
+  malformed input, current-source requests, stale heads, deleted or unplaced
+  artifacts, cross-Project/artifact sources, and Board conflicts fail closed
+  without losing collaborator revisions. The Version history drawer disables
+  Restore for the current head, previews the exact scope and effect in a
+  confirmation panel, explains that later versions remain, reports progress or
+  failure, refreshes the authoritative history, selects the new head, and
+  reconciles the Canvas immediately. Product Runtime tests pass 133/133, Product
+  tests pass 227/227, Persistence unit tests pass 100/100, the complete 154-case
+  real PostgreSQL suite and Product Runtime PostgreSQL E2E pass, and the
+  repository build succeeds. Production-build Playwright acceptance at
+  1034 x 780 restored v1 over v2 as v3, kept v2 visible, showed the exact source
+  content and provenance on the Canvas, retained one preview modal, and reported
+  zero browser warnings or errors. A Product restart recovered v3 as current
+  with v2 and v1 still intact. Phase 5 is complete; Phase 6 collaboration,
+  sharing, and automation surfaces are next.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

@@ -274,12 +274,13 @@ export function validatePrototypeArtifactRecord(input: unknown): asserts input i
 
 export function validatePrototypeArtifactRevisionRecord(input: unknown): asserts input is PrototypeArtifactRevisionRecord {
   const value = object(input, "revision");
-  closed(value, ["revisionId", "artifactId", "projectId", "revisionNumber", "parentRevisionId", "variant", "status", "document", "contentHash", "createdBy", "createdAt"], "revision");
-  string(value, "revisionId", "revision");
+  closed(value, ["revisionId", "artifactId", "projectId", "revisionNumber", "parentRevisionId", "restoredFromRevisionId", "variant", "status", "document", "contentHash", "createdBy", "createdAt"], "revision");
+  const revisionId = string(value, "revisionId", "revision");
   string(value, "artifactId", "revision");
   string(value, "projectId", "revision");
   integer(value, "revisionNumber", "revision");
-  optionalString(value, "parentRevisionId", "revision");
+  const parentRevisionId = optionalString(value, "parentRevisionId", "revision");
+  const restoredFromRevisionId = optionalString(value, "restoredFromRevisionId", "revision");
   if (value["variant"] !== undefined) {
     const variant = object(value["variant"], "revision.variant");
     closed(variant, ["branchId", "baseArtifactRevisionId", "baseContentHash", "modelRoute"], "revision.variant");
@@ -294,6 +295,13 @@ export function validatePrototypeArtifactRevisionRecord(input: unknown): asserts
   }
   const status = string(value, "status", "revision");
   if (status !== "draft" && status !== "kept") fail("revision.status", "is unsupported");
+  if (restoredFromRevisionId !== undefined) {
+    if (parentRevisionId === undefined) fail("revision.parentRevisionId", "is required for a restored revision");
+    if (restoredFromRevisionId === revisionId || restoredFromRevisionId === parentRevisionId) {
+      fail("revision.restoredFromRevisionId", "must reference an older non-parent revision");
+    }
+    if (status !== "kept") fail("revision.status", "restored revisions must be kept");
+  }
   validatePrototypeArtifactDocument(value["document"]);
   string(value, "contentHash", "revision");
   string(value, "createdBy", "revision");

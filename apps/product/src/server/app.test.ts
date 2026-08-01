@@ -276,6 +276,13 @@ const routeCases = [
     url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1",
   },
   {
+    name: "restore artifact revision",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/restore",
+    body: { expectedCurrentRevisionId: "revision-2" },
+  },
+  {
     name: "diagram SVG export",
     handler: "workspace",
     method: "GET",

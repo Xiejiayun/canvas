@@ -21,7 +21,7 @@ import { prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type P
 import type { CandidateSet } from "./lifecycle-api";
 import type { OperatorState } from "./operator-state";
 import { prototypePreviewHtml } from "./preview-html";
-import { prototypeDocumentForContext, type ArtifactHistory, type ArtifactHistoryRevision } from "./product-adapter";
+import { prototypeDocumentForContext, type ArtifactHistory, type ArtifactHistoryRevision, type ArtifactRestoreResult } from "./product-adapter";
 import { WorkflowStudio } from "./WorkflowStudio";
 import type { WorkflowApi } from "./workflow-api";
 import { currentPrototype, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
@@ -58,6 +58,7 @@ interface WorkspaceShellProps {
   onReloadProjectContext?(): void;
   onOrganizeCanvas(request: CanvasOrganizationRequest): void;
   onLoadArtifactHistory(artifactId: string): Promise<ArtifactHistory>;
+  onRestoreArtifactRevision(artifactId: string, sourceRevisionId: string, expectedCurrentRevisionId: string): Promise<ArtifactRestoreResult>;
   onGenerateVariants(): void;
   onKeep(): void;
   onRevert(): void;
@@ -479,14 +480,20 @@ function historyMetrics(prototype: Prototype): { surfaces: number; objects: numb
   return { surfaces: 1, objects: prototype.nodes.length };
 }
 
-export function ArtifactHistoryDrawer({ projectId, history, status, message, selectedRevisionId, onSelect, onPreview, onReload, onClose }: {
+export function ArtifactHistoryDrawer({ projectId, history, status, message, selectedRevisionId, restoreRevisionId, restoreStatus, restoreMessage, onSelect, onPreview, onRequestRestore, onCancelRestore, onConfirmRestore, onReload, onClose }: {
   projectId: string;
   history?: ArtifactHistory;
   status: "loading" | "ready" | "error";
   message?: string;
   selectedRevisionId?: string;
+  restoreRevisionId?: string;
+  restoreStatus: "idle" | "restoring" | "error";
+  restoreMessage?: string;
   onSelect(revisionId: string): void;
   onPreview(revision: ArtifactHistoryRevision): void;
+  onRequestRestore(revision: ArtifactHistoryRevision): void;
+  onCancelRestore(): void;
+  onConfirmRestore(revision: ArtifactHistoryRevision): void;
   onReload(): void;
   onClose(): void;
 }) {
@@ -494,8 +501,13 @@ export function ArtifactHistoryDrawer({ projectId, history, status, message, sel
   const selected = history?.revisions.find((revision) => revision.revisionId === selectedRevisionId)
     ?? revisions[0];
   const current = history?.revisions.find((revision) => revision.revisionId === history.currentRevisionId);
+  const restoredFrom = history?.revisions.find((revision) => revision.revisionId === selected?.restoredFromRevisionId);
   const selectedMetrics = selected === undefined ? undefined : historyMetrics(selected.prototype);
   const currentMetrics = current === undefined ? undefined : historyMetrics(current.prototype);
+  const restorePending = selected !== undefined
+    && selected.revisionId === restoreRevisionId
+    && selected.revisionId !== history?.currentRevisionId;
+  const nextRevisionNumber = (current?.revisionNumber ?? 0) + 1;
   const revisionBase = selected === undefined
     ? undefined
     : `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(history!.artifactId)}/revisions/${encodeURIComponent(selected.revisionId)}`;
@@ -516,7 +528,7 @@ export function ArtifactHistoryDrawer({ projectId, history, status, message, sel
     <header><div><span><History size={16} /></span><div><strong>Version history</strong><small>{history === undefined ? "Immutable artifact revisions" : `${history.revisions.length} revisions · ${history.kind}`}</small></div></div><button type="button" onClick={onClose} aria-label="Close version history"><X size={16} /></button></header>
     {status === "loading" ? <div className="history-loading"><LoaderCircle size={18} /><p>Loading immutable revisions…</p></div> : status === "error" ? <div className="history-loading"><p>{message ?? "Version history could not be loaded."}</p><button type="button" onClick={onReload}>Try again</button></div> : <>
       <section className="artifact-revision-list"><header><strong>Revisions</strong><span>{revisions.length}</span></header>{revisions.map((revision) => <button type="button" key={revision.revisionId} className={revision.revisionId === selected?.revisionId ? "selected" : ""} aria-pressed={revision.revisionId === selected?.revisionId} onClick={() => onSelect(revision.revisionId)}><span>v{revision.revisionNumber}</span><div><strong>{revision.prototype.title}</strong><small>{revision.createdBy} · {new Date(revision.createdAt).toLocaleString()}</small></div><em className={revision.status}>{revision.revisionId === history?.currentRevisionId ? "current" : revision.status}</em></button>)}</section>
-      {selected === undefined || selectedMetrics === undefined ? <div className="history-loading"><p>No revision is available.</p></div> : <section className="artifact-revision-detail"><header><div><small>Selected revision</small><strong>Version {selected.revisionNumber}</strong></div><button type="button" onClick={() => onPreview(selected)}><Play size={13} />Preview</button></header><dl><div><dt>Status</dt><dd>{selected.revisionId === history?.currentRevisionId ? "Current head" : selected.status}</dd></div><div><dt>Created</dt><dd>{new Date(selected.createdAt).toLocaleString()}</dd></div><div><dt>Author</dt><dd>{selected.createdBy}</dd></div><div><dt>Content</dt><dd>{selectedMetrics.surfaces} surface{selectedMetrics.surfaces === 1 ? "" : "s"} · {selectedMetrics.objects} objects</dd></div><div><dt>Revision ID</dt><dd>{selected.revisionId}</dd></div><div><dt>Hash</dt><dd>{selected.contentHash}</dd></div></dl>{selected.revisionId === history?.currentRevisionId || currentMetrics === undefined ? <p className="history-comparison">This is the revision currently pinned on the Canvas.</p> : <p className="history-comparison">Compared with current v{current?.revisionNumber}: {selectedMetrics.surfaces} → {currentMetrics.surfaces} surfaces and {selectedMetrics.objects} → {currentMetrics.objects} objects.</p>}<div className="history-downloads"><a href={revisionBase} target="_blank" rel="noopener noreferrer"><ArrowUpRight size={12} />Revision JSON</a>{downloads.map(([label, href]) => <a key={label} href={href} download><Download size={12} />{label}</a>)}</div></section>}
+      {selected === undefined || selectedMetrics === undefined ? <div className="history-loading"><p>No revision is available.</p></div> : <section className="artifact-revision-detail"><header><div><small>Selected revision</small><strong>Version {selected.revisionNumber}</strong></div><div className="history-actions"><button type="button" onClick={() => onPreview(selected)}><Play size={13} />Preview</button><button type="button" disabled={selected.revisionId === history?.currentRevisionId || restoreStatus === "restoring"} onClick={() => onRequestRestore(selected)}><RotateCcw size={13} />{selected.revisionId === history?.currentRevisionId ? "Current" : "Restore"}</button></div></header><dl><div><dt>Status</dt><dd>{selected.revisionId === history?.currentRevisionId ? "Current head" : selected.status}</dd></div><div><dt>Created</dt><dd>{new Date(selected.createdAt).toLocaleString()}</dd></div><div><dt>Author</dt><dd>{selected.createdBy}</dd></div><div><dt>Content</dt><dd>{selectedMetrics.surfaces} surface{selectedMetrics.surfaces === 1 ? "" : "s"} · {selectedMetrics.objects} objects</dd></div><div><dt>Revision ID</dt><dd>{selected.revisionId}</dd></div><div><dt>Hash</dt><dd>{selected.contentHash}</dd></div>{selected.restoredFromRevisionId === undefined ? null : <div><dt>Restored from</dt><dd title={selected.restoredFromRevisionId}>{restoredFrom === undefined ? "Historical revision" : `v${restoredFrom.revisionNumber}`} · {selected.restoredFromRevisionId}</dd></div>}</dl>{selected.revisionId === history?.currentRevisionId || currentMetrics === undefined ? <p className="history-comparison">This is the revision currently pinned on the Canvas.</p> : <p className="history-comparison">Compared with current v{current?.revisionNumber}: {selectedMetrics.surfaces} → {currentMetrics.surfaces} surfaces and {selectedMetrics.objects} → {currentMetrics.objects} objects.</p>}{restorePending ? <section className="history-restore-confirm" role="alertdialog" aria-label={`Restore version ${selected.revisionNumber}`}><strong>Restore v{selected.revisionNumber} as new v{nextRevisionNumber}?</strong><p>This creates v{nextRevisionNumber} from v{selected.revisionNumber}. All later versions, including current v{current?.revisionNumber}, remain in history.</p>{restoreMessage === undefined ? null : <span role="alert">{restoreMessage}</span>}<div><button type="button" disabled={restoreStatus === "restoring"} onClick={onCancelRestore}>Cancel</button><button type="button" disabled={restoreStatus === "restoring"} onClick={() => onConfirmRestore(selected)}>{restoreStatus === "restoring" ? <LoaderCircle size={13} /> : <RotateCcw size={13} />}Restore as v{nextRevisionNumber}</button></div></section> : null}<div className="history-downloads"><a href={revisionBase} target="_blank" rel="noopener noreferrer"><ArrowUpRight size={12} />Revision JSON</a>{downloads.map(([label, href]) => <a key={label} href={href} download><Download size={12} />{label}</a>)}</div></section>}
     </>}
     <footer><span>Append-only · older revisions are never overwritten</span>{message === undefined ? null : <p>{message}</p>}</footer>
   </aside>;
@@ -527,7 +539,7 @@ function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose():
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
-export function WorkspaceShell({ state, operator, view, authUser, onSignOut, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, view, authUser, onSignOut, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
@@ -539,6 +551,9 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
   const [selectedHistoryRevisionId, setSelectedHistoryRevisionId] = useState<string>();
   const [historyPreview, setHistoryPreview] = useState<Prototype>();
   const [historyReloadKey, setHistoryReloadKey] = useState(0);
+  const [restoreRevisionId, setRestoreRevisionId] = useState<string>();
+  const [restoreStatus, setRestoreStatus] = useState<"idle" | "restoring" | "error">("idle");
+  const [restoreMessage, setRestoreMessage] = useState<string>();
   const [navigationTarget, setNavigationTarget] = useState<{ nodeId: string; requestId: number }>();
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
@@ -566,6 +581,9 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
       if (!current) return;
       setHistoryResult({ artifactId: historyArtifactId, status: "ready", history });
       setSelectedHistoryRevisionId(history.currentRevisionId);
+      setRestoreRevisionId(undefined);
+      setRestoreStatus("idle");
+      setRestoreMessage(undefined);
     }, (error: unknown) => {
       if (!current) return;
       setHistoryResult({
@@ -576,6 +594,23 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
     });
     return () => { current = false; };
   }, [historyArtifactId, historyOpen, historyReloadKey, onLoadArtifactHistory]);
+
+  const restoreHistoricalRevision = (revision: ArtifactHistoryRevision) => {
+    const history = visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined;
+    if (history === undefined || restoreStatus === "restoring" || revision.revisionId === history.currentRevisionId) return;
+    setRestoreStatus("restoring");
+    setRestoreMessage(undefined);
+    void onRestoreArtifactRevision(history.artifactId, revision.revisionId, history.currentRevisionId).then((result) => {
+      setHistoryResult({ artifactId: history.artifactId, status: "ready", history: result.history });
+      setSelectedHistoryRevisionId(result.restoredRevisionId);
+      setRestoreRevisionId(undefined);
+      setRestoreStatus("idle");
+      setHistoryPreview(undefined);
+    }, (error: unknown) => {
+      setRestoreStatus("error");
+      setRestoreMessage(error instanceof Error ? error.message : "The historical revision could not be restored.");
+    });
+  };
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -646,7 +681,7 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
     </main>
     {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
     {organizerOpen ? <CanvasOrganizerDrawer state={state} pending={canvasOrganizationPending === true} message={canvasOrganizationMessage} dispatch={dispatch} onClose={() => setOrganizerOpen(false)} onOrganize={onOrganizeCanvas} onNavigate={navigateCanvas} /> : null}
-    {view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} onSelect={setSelectedHistoryRevisionId} onPreview={(revision) => setHistoryPreview(revision.prototype)} onReload={() => { setHistoryResult(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
+    {view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} restoreRevisionId={restoreRevisionId} restoreStatus={restoreStatus} restoreMessage={restoreMessage} onSelect={(revisionId) => { setSelectedHistoryRevisionId(revisionId); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onPreview={(revision) => setHistoryPreview(revision.prototype)} onRequestRestore={(revision) => { setRestoreRevisionId(revision.revisionId); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onCancelRestore={() => { setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onConfirmRestore={restoreHistoricalRevision} onReload={() => { setHistoryResult(undefined); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
     {view !== "canvas" ? null : historyPreview !== undefined
       ? <PreviewModal prototype={historyPreview} onClose={() => setHistoryPreview(undefined)} />
       : preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}

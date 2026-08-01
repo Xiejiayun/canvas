@@ -134,4 +134,23 @@ test("revision validator binds document identity to artifact identity", () => {
     () => validatePrototypeArtifactRevisionRecord({ ...revision, artifactId: "artifact-2" }),
     PrototypeArtifactValidationError,
   );
+  validatePrototypeArtifactRevisionRecord({
+    ...revision,
+    revisionId: "revision-3",
+    revisionNumber: 3,
+    parentRevisionId: "revision-2",
+    restoredFromRevisionId: "revision-1",
+    status: "kept",
+  });
+  assert.throws(
+    () => validatePrototypeArtifactRevisionRecord({
+      ...revision,
+      revisionId: "revision-3",
+      revisionNumber: 3,
+      parentRevisionId: "revision-2",
+      restoredFromRevisionId: "revision-2",
+      status: "kept",
+    }),
+    PrototypeArtifactValidationError,
+  );
 });

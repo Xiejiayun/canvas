@@ -1387,6 +1387,20 @@ const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX image_artifact_revision_artifact_idx ON image_artifact_revision (project_id, artifact_id, revision_number DESC)`,
     ],
   },
+  {
+    version: 24,
+    name: "prototype_artifact_restore_provenance",
+    statements: [
+      `ALTER TABLE prototype_artifact_revision
+         ADD COLUMN restored_from_revision_id TEXT`,
+      `ALTER TABLE prototype_artifact_revision
+         ADD CONSTRAINT prototype_artifact_revision_scope_key
+           UNIQUE (project_id, artifact_id, revision_id),
+         ADD CONSTRAINT prototype_artifact_revision_restore_fkey
+           FOREIGN KEY (project_id, artifact_id, restored_from_revision_id)
+           REFERENCES prototype_artifact_revision (project_id, artifact_id, revision_id)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

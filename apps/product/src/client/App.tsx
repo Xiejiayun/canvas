@@ -8,7 +8,7 @@ import type { AuthUser } from "./auth-client";
 import { createLifecycleApi, LifecycleApiError, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
 import { createRendererSpikeSnapshot, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationPhase, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
-import { createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ProductAdapter } from "./product-adapter";
+import { createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
@@ -414,6 +414,44 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     }).finally(() => setCanvasOrganizationPending(false));
   };
 
+  const restoreArtifactRevision = async (
+    artifactId: string,
+    sourceRevisionId: string,
+    expectedCurrentRevisionId: string,
+  ): Promise<ArtifactRestoreResult> => {
+    if (
+      state.projectId === undefined
+      || state.saveInFlight !== undefined
+      || state.pendingSavePrototypeIds.length > 0
+      || state.hasLocalOnlyChanges
+    ) throw new Error("Save or discard local Canvas changes before restoring a historical revision.");
+    const current: WorkspaceSnapshot = {
+      projectId: state.projectId,
+      ...(state.boardId === undefined ? {} : { boardId: state.boardId }),
+      ...(state.boardRevision === undefined ? {} : { boardRevision: state.boardRevision }),
+      ...(state.contextRevisionId === undefined ? {} : { contextRevisionId: state.contextRevisionId }),
+      projectName: state.projectName,
+      intent: state.intent,
+      prototypes: structuredClone(state.prototypes),
+      frames: structuredClone(state.frames),
+      conversations: structuredClone(state.conversations),
+    };
+    dispatch({ type: "setSyncStatus", status: "saving" });
+    try {
+      const restored = await adapter.restoreArtifactRevision(
+        artifactId,
+        sourceRevisionId,
+        expectedCurrentRevisionId,
+        current,
+      );
+      dispatch({ type: "workspaceReconciled", snapshot: restored.workspace });
+      return restored;
+    } catch (error) {
+      dispatch({ type: "setSyncStatus", status: "error" });
+      throw error;
+    }
+  };
+
   const revertSelected = () => {
     const selected = currentPrototype(state);
     if (selected === undefined || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) return;
@@ -523,5 +561,5 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   };
 
   if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} authUser={authUser} onSignOut={onSignOut} onCreate={createWorkspace} onOpenSession={() => { setWorkspaceView("canvas"); dispatch({ type: "openSession" }); }} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />;
-  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={authUser} onSignOut={onSignOut} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
+  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={authUser} onSignOut={onSignOut} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
 }

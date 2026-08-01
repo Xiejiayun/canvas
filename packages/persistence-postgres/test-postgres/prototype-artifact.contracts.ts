@@ -311,4 +311,64 @@ export function registerPrototypeArtifactContracts(harness: PostgresContractHarn
       }), (error: unknown) => error instanceof PrototypeArtifactStoreError && error.code === "missing_record");
     });
   });
+
+  test("[PA08] Restore provenance preserves exact older content across restart and rejects false lineage", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresPrototypeArtifactStore(database.client);
+      const base = records("mobile", "restore");
+      await store.saveArtifactRevision(base.artifact, base.revision);
+      const editedDocument = { ...base.revision.document, name: "Edited before Restore" };
+      const edited = {
+        ...base.revision,
+        revisionId: "prototype-revision-restore-2",
+        revisionNumber: 2,
+        parentRevisionId: base.revision.revisionId,
+        document: editedDocument,
+        contentHash: "hash-restore-2",
+      };
+      await store.saveArtifactRevision(
+        { ...base.artifact, currentRevisionId: edited.revisionId },
+        edited,
+        base.revision.revisionId,
+      );
+      const restored = {
+        ...base.revision,
+        revisionId: "prototype-revision-restore-3",
+        revisionNumber: 3,
+        parentRevisionId: edited.revisionId,
+        restoredFromRevisionId: base.revision.revisionId,
+        status: "kept" as const,
+      };
+      await store.saveArtifactRevision(
+        { ...base.artifact, currentRevisionId: restored.revisionId },
+        restored,
+        edited.revisionId,
+      );
+
+      const recovered = new PostgresPrototypeArtifactStore(database.client);
+      assert.deepEqual(await recovered.getRevision(restored.revisionId), restored);
+      assert.deepEqual(
+        (await recovered.listArtifactRevisions(base.artifact.artifactId)).map((revision) => ({
+          revisionNumber: revision.revisionNumber,
+          restoredFromRevisionId: revision.restoredFromRevisionId,
+        })),
+        [
+          { revisionNumber: 1, restoredFromRevisionId: undefined },
+          { revisionNumber: 2, restoredFromRevisionId: undefined },
+          { revisionNumber: 3, restoredFromRevisionId: base.revision.revisionId },
+        ],
+      );
+      await assert.rejects(store.saveArtifactRevision(
+        { ...base.artifact, currentRevisionId: "prototype-revision-restore-false" },
+        {
+          ...restored,
+          revisionId: "prototype-revision-restore-false",
+          revisionNumber: 4,
+          parentRevisionId: restored.revisionId,
+          contentHash: "not-the-source-hash",
+        },
+        restored.revisionId,
+      ), (error: unknown) => error instanceof PrototypeArtifactStoreError && error.code === "conflicting_record");
+    });
+  });
 }

@@ -134,9 +134,27 @@ function uiDocument(): PrototypeArtifactDocument {
   };
 }
 
-async function durablePort(options: { conflict?: boolean; currentRevisionId?: string; document?: PrototypeArtifactDocument } = {}) {
+async function durablePort(options: {
+  conflict?: boolean;
+  currentRevisionId?: string;
+  document?: PrototypeArtifactDocument;
+  olderDocument?: PrototypeArtifactDocument;
+  placementCount?: 0 | 1 | 2;
+} = {}) {
   const persistence = new InMemoryPersistenceAdapter();
-  await persistence.saveBoardSnapshot(structuredClone(snapshot));
+  const initialSnapshot = structuredClone(snapshot);
+  if (options.placementCount === 0) {
+    delete initialSnapshot.document.elements["prototype-1"];
+    initialSnapshot.document.orderByParent.root = ["shape-1"];
+  } else if (options.placementCount === 2) {
+    initialSnapshot.document.elements["prototype-2"] = {
+      ...structuredClone(initialSnapshot.document.elements["prototype-1"]!),
+      id: "prototype-2",
+      transform: { x: 620, y: 80, scaleX: 1, scaleY: 1, rotation: 0 },
+    };
+    initialSnapshot.document.orderByParent.root = ["prototype-1", "prototype-2", "shape-1"];
+  }
+  await persistence.saveBoardSnapshot(initialSnapshot);
   const boardService = new BoardService(persistence);
   const document = options.document ?? uiDocument();
   let artifact: PrototypeArtifactRecord = {
@@ -152,13 +170,28 @@ async function durablePort(options: { conflict?: boolean; currentRevisionId?: st
     artifactId: artifact.artifactId,
     projectId: artifact.projectId,
     revisionNumber: 2,
+    ...(options.olderDocument === undefined ? {} : { parentRevisionId: "artifact-revision-1" }),
     status: "draft",
     document,
     contentHash: hash(document),
     createdBy: "human-demo",
     createdAt: board.updatedAt,
   };
-  const revisions = new Map([[revision.revisionId, revision]]);
+  const olderRevision: PrototypeArtifactRevisionRecord | undefined = options.olderDocument === undefined ? undefined : {
+    revisionId: "artifact-revision-1",
+    artifactId: artifact.artifactId,
+    projectId: artifact.projectId,
+    revisionNumber: 1,
+    status: "kept",
+    document: options.olderDocument,
+    contentHash: hash(options.olderDocument),
+    createdBy: "human-demo",
+    createdAt: board.createdAt,
+  };
+  const revisions = new Map([
+    ...(olderRevision === undefined ? [] : [[olderRevision.revisionId, olderRevision] as const]),
+    [revision.revisionId, revision] as const,
+  ]);
   const savedRevisions: PrototypeArtifactRevisionRecord[] = [];
   const commands: BoardCommand[] = [];
   const product: WorkspaceProductPort = {
@@ -224,7 +257,15 @@ async function durablePort(options: { conflict?: boolean; currentRevisionId?: st
       return boardService.applyCommand(command, context);
     },
   };
-  return { product, document, savedRevisions, commands, persistence };
+  return {
+    product,
+    document,
+    revisions,
+    savedRevisions,
+    commands,
+    persistence,
+    getArtifact: () => structuredClone(artifact),
+  };
 }
 
 test("workspace handler rejects malformed and unavailable routes", async () => {
@@ -614,6 +655,102 @@ test("artifact history returns the immutable revision chain and exact current he
     method: "GET",
     path: "/api/projects/project-demo/artifacts/missing/revisions",
   })).statusCode, 404);
+});
+
+test("Restore appends exact historical content, repins every placement, and replays without writes", async () => {
+  const sourceDocument = { ...uiDocument(), name: "Original durable workspace", updatedAt: board.createdAt };
+  const setup = await durablePort({ olderDocument: sourceDocument, placementCount: 2 });
+  const handler = createWorkspaceReadHandler(setup.product, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+    actorId: "human-restorer",
+  }, { now: () => SAVED_AT });
+  const request = {
+    method: "POST",
+    path: "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-1/restore",
+    body: { expectedCurrentRevisionId: "artifact-revision-2" },
+  };
+
+  const restored = await handler(request);
+  const replayed = await handler(request);
+
+  assert.equal(restored.statusCode, 200);
+  assert.equal(replayed.statusCode, 200);
+  assert.equal((replayed.body as { replayed: boolean }).replayed, true);
+  assert.equal(setup.savedRevisions.length, 1);
+  assert.equal(setup.commands.length, 1);
+  const appended = setup.savedRevisions[0]!;
+  assert.equal(appended.revisionNumber, 3);
+  assert.equal(appended.parentRevisionId, "artifact-revision-2");
+  assert.equal(appended.restoredFromRevisionId, "artifact-revision-1");
+  assert.equal(appended.status, "kept");
+  assert.equal(appended.createdBy, "human-restorer");
+  assert.equal(appended.createdAt, SAVED_AT);
+  assert.equal(appended.contentHash, hash(sourceDocument));
+  assert.deepEqual(appended.document, sourceDocument);
+  assert.deepEqual(setup.commands[0]?.operations.map((operation) => operation.type), [
+    "replaceArtifactRevision",
+    "replaceArtifactRevision",
+  ]);
+  const latest = await setup.persistence.getLatestBoardSnapshot("board-demo");
+  assert.equal(latest?.boardSequence, 5);
+  assert.deepEqual(["prototype-1", "prototype-2"].map((elementId) => {
+    const element = latest?.document.elements[elementId];
+    return element?.type === "ui" ? element.artifactRevisionId : undefined;
+  }), [appended.revisionId, appended.revisionId]);
+  assert.equal((restored.body as { artifact: { currentRevisionId: string } }).artifact.currentRevisionId, appended.revisionId);
+  assert.deepEqual((restored.body as { revisions: PrototypeArtifactRevisionRecord[] }).revisions.map((item) => ({
+    revisionNumber: item.revisionNumber,
+    parentRevisionId: item.parentRevisionId,
+    restoredFromRevisionId: item.restoredFromRevisionId,
+  })), [
+    { revisionNumber: 1, parentRevisionId: undefined, restoredFromRevisionId: undefined },
+    { revisionNumber: 2, parentRevisionId: "artifact-revision-1", restoredFromRevisionId: undefined },
+    { revisionNumber: 3, parentRevisionId: "artifact-revision-2", restoredFromRevisionId: "artifact-revision-1" },
+  ]);
+});
+
+test("Restore rejects malformed, stale, current, unplaced, cross-scope, and Board-conflicting requests", async () => {
+  const sourceDocument = { ...uiDocument(), name: "Original durable workspace", updatedAt: board.createdAt };
+  const setup = await durablePort({ olderDocument: sourceDocument });
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" });
+  const path = "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-1/restore";
+  assert.equal((await handler({ method: "POST", path, body: { expectedCurrentRevisionId: "artifact-revision-2", extra: true } })).statusCode, 400);
+  assert.equal((await handler({ method: "POST", path, body: { expectedCurrentRevisionId: "artifact-revision-1" } })).statusCode, 409);
+  assert.equal((await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/restore",
+    body: { expectedCurrentRevisionId: "artifact-revision-2" },
+  })).statusCode, 409);
+
+  setup.revisions.set("cross-project-revision", {
+    ...setup.revisions.get("artifact-revision-1")!,
+    revisionId: "cross-project-revision",
+    projectId: "other-project",
+  });
+  assert.equal((await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/artifacts/artifact-1/revisions/cross-project-revision/restore",
+    body: { expectedCurrentRevisionId: "artifact-revision-2" },
+  })).statusCode, 404);
+
+  const unplaced = await durablePort({ olderDocument: sourceDocument, placementCount: 0 });
+  assert.equal((await createWorkspaceReadHandler(unplaced.product, { projectId: "project-demo", boardId: "board-demo" })({
+    method: "POST",
+    path,
+    body: { expectedCurrentRevisionId: "artifact-revision-2" },
+  })).statusCode, 409);
+
+  const conflicted = await durablePort({ olderDocument: sourceDocument, conflict: true });
+  const conflict = await createWorkspaceReadHandler(conflicted.product, { projectId: "project-demo", boardId: "board-demo" })({
+    method: "POST",
+    path,
+    body: { expectedCurrentRevisionId: "artifact-revision-2" },
+  });
+  assert.equal(conflict.statusCode, 409);
+  assert.equal((conflict.body as { rejection: { code: string } }).rejection.code, "artifact_restore_conflict");
+  assert.equal(conflicted.savedRevisions.length, 0);
+  assert.equal(conflicted.getArtifact().currentRevisionId, "artifact-revision-2");
 });
 
 test("replaying an acknowledged content save returns the current revision without another write", async () => {

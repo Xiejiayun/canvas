@@ -33,6 +33,12 @@ import {
 export interface ProductAdapter {
   loadWorkspace(): Promise<WorkspaceSnapshot>;
   loadArtifactHistory(artifactId: string): Promise<ArtifactHistory>;
+  restoreArtifactRevision(
+    artifactId: string,
+    sourceRevisionId: string,
+    expectedCurrentRevisionId: string,
+    current: WorkspaceSnapshot,
+  ): Promise<ArtifactRestoreResult>;
   loadProjectContext(): Promise<ProjectContextRevision>;
   saveProjectContext(request: ProjectContextSaveRequest): Promise<ProjectContextRevision>;
   createWorkspace(request: EntryRequest): Promise<WorkspaceSnapshot>;
@@ -47,6 +53,7 @@ export interface ArtifactHistoryRevision {
   revisionId: string;
   revisionNumber: number;
   parentRevisionId?: string;
+  restoredFromRevisionId?: string;
   status: "draft" | "kept";
   contentHash: string;
   createdBy: string;
@@ -61,6 +68,12 @@ export interface ArtifactHistory {
   createdBy: string;
   createdAt: string;
   revisions: ArtifactHistoryRevision[];
+}
+
+export interface ArtifactRestoreResult {
+  restoredRevisionId: string;
+  history: ArtifactHistory;
+  workspace: WorkspaceSnapshot;
 }
 
 export type ProjectContextSaveRequest = Pick<
@@ -315,6 +328,7 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
     },
     async saveDraft(prototype) { return { prototype: structuredClone(prototype) }; },
     async loadArtifactHistory() { throw new Error("Artifact history requires the durable Product runtime."); },
+    async restoreArtifactRevision() { throw new Error("Artifact Restore requires the durable Product runtime."); },
     async keep(prototype) { return { ...structuredClone(prototype), status: "kept" }; },
     async discard() {},
     async organize(request, current) { return applyFixtureOrganization(request, current); },
@@ -368,6 +382,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
   return {
     loadWorkspace: fixture.loadWorkspace,
     loadArtifactHistory: fixture.loadArtifactHistory,
+    restoreArtifactRevision: fixture.restoreArtifactRevision,
     loadProjectContext: fixture.loadProjectContext,
     saveProjectContext: fixture.saveProjectContext,
     async createWorkspace(request) {
@@ -438,6 +453,7 @@ type ArtifactDocument =
 interface RevisionPayload {
   revisionId: string;
   revisionNumber: number;
+  restoredFromRevisionId?: string;
   status: "draft" | "kept";
   document: ArtifactDocument;
   variant?: {
@@ -493,7 +509,14 @@ function revision(value: unknown): RevisionPayload {
       },
     };
   }
-  return { revisionId: string(record["revisionId"]), revisionNumber: number(record["revisionNumber"], 1), status, document, ...(variant === undefined ? {} : { variant }) };
+  return {
+    revisionId: string(record["revisionId"]),
+    revisionNumber: number(record["revisionNumber"], 1),
+    ...(record["restoredFromRevisionId"] === undefined ? {} : { restoredFromRevisionId: string(record["restoredFromRevisionId"]) }),
+    status,
+    document,
+    ...(variant === undefined ? {} : { variant }),
+  };
 }
 
 function exactFields(record: Record<string, unknown>, allowed: readonly string[], label: string): void {
@@ -512,7 +535,7 @@ function canonicalTimestamp(value: unknown): string {
 function historyRevision(value: unknown, artifactId: string, projectId: string, kind: ArtifactHistory["kind"]): ArtifactHistoryRevision {
   const record = object(value);
   exactFields(record, [
-    "revisionId", "artifactId", "projectId", "revisionNumber", "parentRevisionId", "variant",
+    "revisionId", "artifactId", "projectId", "revisionNumber", "parentRevisionId", "restoredFromRevisionId", "variant",
     "status", "document", "contentHash", "createdBy", "createdAt",
   ], "artifact revision");
   if (record["artifactId"] !== artifactId || record["projectId"] !== projectId) {
@@ -531,6 +554,7 @@ function historyRevision(value: unknown, artifactId: string, projectId: string, 
     revisionId: parsed.revisionId,
     revisionNumber,
     ...(record["parentRevisionId"] === undefined ? {} : { parentRevisionId: string(record["parentRevisionId"]) }),
+    ...(record["restoredFromRevisionId"] === undefined ? {} : { restoredFromRevisionId: string(record["restoredFromRevisionId"]) }),
     status: parsed.status,
     contentHash,
     createdBy: string(record["createdBy"]),
@@ -565,6 +589,12 @@ function artifactHistory(value: unknown, projectId: string): ArtifactHistory {
     }
     if (index === 0 ? item.parentRevisionId !== undefined : item.parentRevisionId !== revisions[index - 1]?.revisionId) {
       throw new Error("Product API returned invalid artifact revision lineage.");
+    }
+    if (item.restoredFromRevisionId !== undefined) {
+      const sourceIndex = revisions.findIndex((candidate) => candidate.revisionId === item.restoredFromRevisionId);
+      if (sourceIndex < 0 || sourceIndex >= index || item.restoredFromRevisionId === item.parentRevisionId || item.status !== "kept") {
+        throw new Error("Product API returned invalid artifact Restore provenance.");
+      }
     }
   });
   const currentRevisionId = string(artifact["currentRevisionId"]);
@@ -839,6 +869,34 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     loadWorkspace: load,
     async loadArtifactHistory(artifactId) {
       return artifactHistory(await request(`/artifacts/${encodeURIComponent(artifactId)}/revisions`), projectId);
+    },
+    async restoreArtifactRevision(artifactId, sourceRevisionId, expectedCurrentRevisionId, current) {
+      const body = await request(
+        `/artifacts/${encodeURIComponent(artifactId)}/revisions/${encodeURIComponent(sourceRevisionId)}/restore`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ expectedCurrentRevisionId }),
+        },
+      );
+      const restored = revision(body["revision"]);
+      if (restored.restoredFromRevisionId !== sourceRevisionId) {
+        throw new Error("Product API returned mismatched artifact Restore provenance.");
+      }
+      const history = artifactHistory({
+        schemaVersion: body["schemaVersion"],
+        artifact: body["artifact"],
+        revisions: body["revisions"],
+      }, projectId);
+      if (history.artifactId !== artifactId || history.currentRevisionId !== restored.revisionId) {
+        throw new Error("Product API returned an inconsistent restored artifact head.");
+      }
+      const workspace = workspaceFromBody(body, current);
+      const placements = workspace.prototypes.filter((prototype) => prototype.id === artifactId);
+      if (placements.length === 0 || placements.some((prototype) => prototype.artifactRevisionId !== restored.revisionId)) {
+        throw new Error("Product API did not repin every restored Canvas placement.");
+      }
+      return { restoredRevisionId: restored.revisionId, history, workspace };
     },
     async loadProjectContext() {
       return validateProjectContextRevision((await request("/context"))["context"]);

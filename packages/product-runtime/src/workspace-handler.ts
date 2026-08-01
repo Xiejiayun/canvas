@@ -104,6 +104,10 @@ interface DraftPlacementInput {
   locked: boolean;
 }
 
+interface ArtifactRestoreInput {
+  expectedCurrentRevisionId: ID;
+}
+
 interface CanvasOrganizationBase {
   idempotencyKey: string;
   expectedBoardRevision: number;
@@ -417,6 +421,14 @@ function keepDocument(body: unknown): KeepDocumentResult {
     ...(document === undefined ? {} : { document }),
     placement: { x, y, locked, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) },
   };
+}
+
+function artifactRestoreInput(body: unknown): ArtifactRestoreInput | undefined {
+  const record = closedObject(body, ["expectedCurrentRevisionId"]);
+  const expectedCurrentRevisionId = nonEmptyString(record?.["expectedCurrentRevisionId"]);
+  return record === undefined || expectedCurrentRevisionId === undefined || expectedCurrentRevisionId.length > 512
+    ? undefined
+    : { expectedCurrentRevisionId };
 }
 
 function digest(value: string): string {
@@ -1334,6 +1346,160 @@ export function createWorkspaceReadHandler(
           schemaVersion: 1,
           draft: { revisionId: revision.revisionId, status: "discarded" },
           artifact: discarded,
+        },
+      };
+    }
+
+    const restoreMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/restore$/.exec(suffix);
+    if (request.method === "POST" && restoreMatch !== null) {
+      const artifactId = decodePathSegment(restoreMatch[1]);
+      const sourceRevisionId = decodePathSegment(restoreMatch[2]);
+      const input = artifactRestoreInput(request.body);
+      if (artifactId === undefined || sourceRevisionId === undefined || input === undefined) {
+        return rejection(400, "invalid_artifact_restore", "Restore requires one expected current revision.");
+      }
+      const artifact = await products.getArtifact(artifactId);
+      const sourceRevision = await products.getRevision(sourceRevisionId);
+      if (
+        artifact === undefined
+        || sourceRevision === undefined
+        || artifact.projectId !== projectId
+        || sourceRevision.projectId !== projectId
+        || sourceRevision.artifactId !== artifact.artifactId
+      ) return rejection(404, "artifact_revision_not_found", "Restore source revision was not found.");
+      if (artifact.deletedAt !== undefined) {
+        return rejection(409, "artifact_restore_deleted", "A discarded artifact cannot be restored on the Canvas.");
+      }
+      if (artifact.currentRevisionId === sourceRevision.revisionId) {
+        return rejection(409, "artifact_restore_source_is_current", "The selected revision is already current.");
+      }
+
+      const expectedRevision = await products.getRevision(input.expectedCurrentRevisionId);
+      if (
+        expectedRevision === undefined
+        || expectedRevision.projectId !== projectId
+        || expectedRevision.artifactId !== artifact.artifactId
+      ) return rejection(409, "artifact_restore_conflict", "The artifact head changed before Restore.");
+      const restoreKey = digest(`${artifact.artifactId}\0${expectedRevision.revisionId}\0${sourceRevision.revisionId}\0restore`);
+      const restoredRevisionId = `revision:${restoreKey}:${expectedRevision.revisionNumber + 1}`;
+      let restoredArtifact = artifact;
+      let restoredRevision: PrototypeArtifactRevisionRecord | undefined;
+      let replayed = false;
+      if (artifact.currentRevisionId !== expectedRevision.revisionId) {
+        const currentRevision = await products.getRevision(artifact.currentRevisionId);
+        if (
+          currentRevision !== undefined
+          && currentRevision.revisionId === restoredRevisionId
+          && currentRevision.artifactId === artifact.artifactId
+          && currentRevision.projectId === projectId
+          && currentRevision.revisionNumber === expectedRevision.revisionNumber + 1
+          && currentRevision.parentRevisionId === expectedRevision.revisionId
+          && currentRevision.restoredFromRevisionId === sourceRevision.revisionId
+          && currentRevision.status === "kept"
+          && currentRevision.contentHash === sourceRevision.contentHash
+          && contentHash(currentRevision.document) === contentHash(sourceRevision.document)
+        ) {
+          restoredRevision = currentRevision;
+          replayed = true;
+        } else {
+          return rejection(409, "artifact_restore_conflict", "The artifact head changed before Restore.");
+        }
+      }
+
+      const snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      if (snapshot === undefined || snapshot.document.projectId !== projectId) {
+        return rejection(404, "workspace_not_found", "Project workspace was not found.");
+      }
+      const placedElements = Object.values(snapshot.document.elements)
+        .filter((element): element is Extract<BoardElement, { type: "ui" | "diagram" }> =>
+          (element.type === "ui" || element.type === "diagram") && element.artifactId === artifact.artifactId);
+      if (placedElements.length === 0) {
+        return rejection(409, "artifact_restore_not_placed", "Restore requires an artifact placed on this Canvas.");
+      }
+      const expectedPinnedRevisionId = replayed ? restoredRevisionId : expectedRevision.revisionId;
+      if (placedElements.some((element) => element.artifactRevisionId !== expectedPinnedRevisionId)) {
+        return rejection(409, "artifact_restore_conflict", "Canvas placements changed before Restore.");
+      }
+
+      if (!replayed) {
+        const createdAt = identity.now();
+        restoredRevision = {
+          revisionId: restoredRevisionId,
+          artifactId: artifact.artifactId,
+          projectId,
+          revisionNumber: expectedRevision.revisionNumber + 1,
+          parentRevisionId: expectedRevision.revisionId,
+          restoredFromRevisionId: sourceRevision.revisionId,
+          ...(expectedRevision.variant === undefined ? {} : { variant: structuredClone(expectedRevision.variant) }),
+          status: "kept",
+          document: structuredClone(sourceRevision.document),
+          contentHash: sourceRevision.contentHash,
+          createdBy: config.actorId ?? "human-demo",
+          createdAt,
+        };
+        restoredArtifact = { ...artifact, currentRevisionId: restoredRevisionId };
+        const operations: BoardOperation[] = placedElements.map((element, index) => ({
+          operationId: `operation:${restoreKey}:${index + 1}:restore`,
+          schemaVersion: 1,
+          type: "replaceArtifactRevision",
+          elementId: element.id,
+          artifactId: artifact.artifactId,
+          artifactRevisionId: restoredRevisionId,
+        }));
+        let result: ApplyCommandResult | undefined;
+        try {
+          result = await products.commitDraftSave({
+            revision: {
+              artifact: restoredArtifact,
+              revision: restoredRevision,
+              expectedBaseRevisionId: expectedRevision.revisionId,
+            },
+            board: {
+              command: {
+                commandId: `command:${restoreKey}:restore`,
+                boardId: config.boardId,
+                requestedIntent: `Restore artifact revision ${sourceRevision.revisionNumber}`,
+                idempotencyKey: `artifact-restore:${restoreKey}`,
+                baseBoardRevision: snapshot.boardSequence,
+                preconditions: [{ entityType: "board", entityId: config.boardId, expectedRevision: snapshot.boardSequence }],
+                operations,
+                clientTimestamp: createdAt,
+              },
+              context: {
+                tenantId: config.tenantId ?? "tenant-demo",
+                actor: { actorId: config.actorId ?? "human-demo", actorType: "human" },
+                transactionId: `transaction:${restoreKey}:restore`,
+                acceptedAt: createdAt,
+                snapshotId: `snapshot:${restoreKey}:restore`,
+                outboxEventId: `outbox:${restoreKey}:restore`,
+                correlationId: restoredRevisionId,
+                source: "human",
+              },
+            },
+          });
+        } catch (error) {
+          if (typeof error === "object" && error !== null && "code" in error && error.code === "conflicting_record") {
+            return rejection(409, "artifact_restore_conflict", "The artifact head changed before Restore.");
+          }
+          throw error;
+        }
+        if (result?.status === "conflict") {
+          return rejection(409, "artifact_restore_conflict", "Restore could not repin every Canvas placement.", result.rejection);
+        }
+      }
+
+      const latest = await products.getLatestBoardSnapshot(config.boardId);
+      if (latest === undefined || latest.document.projectId !== projectId || restoredRevision === undefined) {
+        return rejection(500, "workspace_state_unavailable", "Restored workspace metadata could not be recovered.");
+      }
+      return {
+        statusCode: 200,
+        body: {
+          ...await workspaceBody(products, latest, projectId, config.boardId),
+          artifact: restoredArtifact,
+          revision: restoredRevision,
+          revisions: await products.listArtifactRevisions(artifact.artifactId),
+          replayed,
         },
       };
     }

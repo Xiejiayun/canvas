@@ -363,8 +363,13 @@ describe("A25 product client", () => {
         ],
       }}
       selectedRevisionId="revision-1"
+      restoreRevisionId="revision-1"
+      restoreStatus="idle"
       onSelect={() => undefined}
       onPreview={() => undefined}
+      onRequestRestore={() => undefined}
+      onCancelRestore={() => undefined}
+      onConfirmRestore={() => undefined}
       onReload={() => undefined}
       onClose={() => undefined}
     />);
@@ -375,6 +380,9 @@ describe("A25 product client", () => {
     expect(markup).toContain("revision-1/export.xlsx");
     expect(markup).toContain("revision-1/export.pptx");
     expect(markup).toContain("Revision JSON");
+    expect(markup).toContain("Restore v1 as new v3?");
+    expect(markup).toContain("All later versions, including current v2, remain in history.");
+    expect(markup).toContain("Restore as v3");
     expect(markup).toContain("Append-only · older revisions are never overwritten");
   });
 });
