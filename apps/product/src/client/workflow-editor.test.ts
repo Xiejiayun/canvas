@@ -268,6 +268,20 @@ describe("workflow editor semantics", () => {
     expect(readWorkflowDeliverable(pdf)).toMatchObject({ format: "pdf", pageCount: 3, widthPx: 1_504 });
     expect(readWorkflowDeliverable({ ...pdf, pageCount: undefined })).toBeUndefined();
     expect(readWorkflowDeliverable({ ...value, pageCount: 3 })).toBeUndefined();
+    const pptx = {
+      ...value,
+      format: "pptx",
+      url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pptx",
+      downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pptx",
+      filename: "workspace.pptx",
+      mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      builderVersion: "canvas-ui-pptx@1",
+      pageCount: 3,
+      widthPx: 1_440,
+      heightPx: 1_024,
+    };
+    expect(readWorkflowDeliverable(pptx)).toMatchObject({ format: "pptx", pageCount: 3, widthPx: 1_440 });
+    expect(readWorkflowDeliverable({ ...pptx, mediaType: "application/zip" })).toBeUndefined();
   });
 
   it("decodes closed Image result envelopes without accepting inline binary payloads", () => {

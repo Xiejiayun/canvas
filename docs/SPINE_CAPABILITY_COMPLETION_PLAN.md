@@ -687,6 +687,31 @@ depends on durable revision, graph, and Agent truth established earlier.
   visual review after Fit View with zero browser errors or warnings. PPTX, DOCX,
   XLSX, broader artifact history, and their rendered verification remain later
   Phase 5 batches.
+- Phase 5 batch 14 is complete: native UI revisions now export deterministic,
+  editable OOXML PowerPoint presentations without desktop Office or private
+  runtime dependencies. Each UI page becomes one centered slide; containers,
+  text, buttons, inputs, image placeholder layers, and internal page navigation
+  remain native PowerPoint objects, while fixed ZIP timestamps, relationships,
+  core properties, object ordering, and provenance make identical revisions
+  rebuild byte-for-byte. Workflow Graph exposes `pptx`; the protected Product
+  route and Workflow result validate the exact media type, filename, byte size,
+  source/output hashes, slide count, dimensions, and builder version; the UI
+  offers PowerPoint as an editable Export option with the existing hosted HTML
+  preview and protected download. Workflow Graph tests pass 25/25, Product
+  Runtime tests 124/124, Product tests 218/218, repository-wide verification
+  succeeds, the complete 153-case real PostgreSQL suite passes, and Product
+  Runtime PostgreSQL E2E passes. A production-build Workflow completed
+  `Input -> Prototype -> PPTX Export` with eight durable events and produced a
+  3-slide, 51,006-byte, 1440 x 1024 presentation with SHA-256
+  `6b40556f81a494c2f0011a954bca8b399f5af4a3480cc246072fab32addf5605`.
+  PowerPoint opened it without repair, found 16 editable native objects per
+  slide and internal links on slides 1 and 2; Artifact Tool rendered every
+  slide with no overflow, and LibreOffice independently converted it to a
+  3-page PDF. The same immutable revision downloaded byte-identically after a
+  Product restart. Protected response headers and 1034 x 780 Preview/Download
+  browser interaction passed with zero console errors or warnings. DOCX, XLSX,
+  broader artifact history, and rendered verification across those formats
+  remain later Phase 5 batches.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

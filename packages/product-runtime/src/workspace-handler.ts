@@ -30,6 +30,7 @@ import {
 import { diagramToPng, diagramToSvg } from "./diagram-export.js";
 import { buildUiDeliverable, buildUiRenderDocument } from "./ui-deliverable.js";
 import type { UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
+import { buildUiPresentation } from "./ui-presentation.js";
 import {
   deterministicPrototypeGenerationProvider,
   type PrototypeGenerationProvider,
@@ -1368,7 +1369,7 @@ export function createWorkspaceReadHandler(
       };
     }
 
-    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png|html|zip|pdf)$/.exec(suffix);
+    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png|html|zip|pdf|pptx)$/.exec(suffix);
     if (request.method === "GET" && exportMatch !== null) {
       const artifactId = decodePathSegment(exportMatch[1]);
       const revisionId = decodePathSegment(exportMatch[2]);
@@ -1413,6 +1414,36 @@ export function createWorkspaceReadHandler(
             "x-canvas-size-bytes": String(file.bytes.length),
           },
         };
+      }
+      if (format === "pptx") {
+        if (revision.document.kind !== "ui") {
+          return rejection(422, "artifact_not_exportable", "Only UI Prototype revisions support editable PPTX export.");
+        }
+        try {
+          const presentation = buildUiPresentation(revision);
+          return {
+            statusCode: 200,
+            body: presentation.bytes,
+            headers: {
+              "cache-control": "private, no-store",
+              "content-type": presentation.mediaType,
+              "content-disposition": `attachment; filename="${presentation.filename}"`,
+              "content-security-policy": "default-src 'none'; sandbox",
+              "cross-origin-resource-policy": "same-origin",
+              "referrer-policy": "no-referrer",
+              "x-content-type-options": "nosniff",
+              "x-canvas-builder-version": presentation.builderVersion,
+              "x-canvas-content-hash": presentation.contentHash,
+              "x-canvas-source-content-hash": presentation.sourceContentHash,
+              "x-canvas-size-bytes": String(presentation.bytes.length),
+              "x-canvas-page-count": String(presentation.pageCount),
+              "x-canvas-width-px": String(presentation.slideWidthPx),
+              "x-canvas-height-px": String(presentation.slideHeightPx),
+            },
+          };
+        } catch {
+          return rejection(422, "artifact_not_exportable", "The UI Prototype revision could not be built as an editable presentation safely.");
+        }
       }
       if ((format === "png" || format === "pdf") && revision.document.kind === "ui") {
         if (uiRenderer === undefined) {

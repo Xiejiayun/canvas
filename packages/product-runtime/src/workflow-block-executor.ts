@@ -1331,10 +1331,11 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
     if (response.statusCode !== 200) {
       providerFailure("artifact_export_failed", `Artifact export failed with status ${response.statusCode}.`);
     }
-    const renderedUi = block.config.format === "png" || block.config.format === "pdf";
+    const pagedUi = block.config.format === "png" || block.config.format === "pdf" || block.config.format === "pptx";
     const uiDeliverable = block.config.format === "html"
       || block.config.format === "zip"
       || block.config.format === "pdf"
+      || block.config.format === "pptx"
       || (block.config.format === "png" && response.headers?.["x-canvas-builder-version"] !== undefined);
     if (uiDeliverable) {
       const headers = response.headers ?? {};
@@ -1354,7 +1355,9 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
           ? "application/zip"
           : block.config.format === "png"
             ? "image/png"
-            : "application/pdf";
+            : block.config.format === "pdf"
+              ? "application/pdf"
+              : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
       if (
         bytes === undefined
         || !/^sha256:[a-f0-9]{64}$/u.test(contentHash ?? "")
@@ -1367,7 +1370,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         || !Number.isSafeInteger(sizeBytes)
         || sizeBytes !== bytes.length
         || filename === undefined
-        || (renderedUi && (
+        || (pagedUi && (
           !Number.isSafeInteger(pageCount)
           || pageCount < 1
           || pageCount > 12
@@ -1395,7 +1398,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         contentHash,
         sourceContentHash: sourceContentHash as string,
         builderVersion,
-        ...(renderedUi ? { pageCount, widthPx, heightPx } : {}),
+        ...(pagedUi ? { pageCount, widthPx, heightPx } : {}),
       });
     }
     return output("export", "export-artifact", { ...artifact, format: block.config.format, url });

@@ -108,11 +108,11 @@ export interface WorkflowImageView {
 export interface WorkflowDeliverableView {
   artifactId: string;
   revisionId: string;
-  format: "html" | "zip" | "png" | "pdf";
+  format: "html" | "zip" | "png" | "pdf" | "pptx";
   previewUrl: string;
   downloadUrl: string;
   filename: string;
-  mediaType: "text/html; charset=utf-8" | "application/zip" | "image/png" | "application/pdf";
+  mediaType: "text/html; charset=utf-8" | "application/zip" | "image/png" | "application/pdf" | "application/vnd.openxmlformats-officedocument.presentationml.presentation";
   sizeBytes: number;
   contentHash: string;
   sourceContentHash: string;
@@ -431,13 +431,13 @@ export function readWorkflowImages(value: unknown): WorkflowImageView[] {
   return images.every((image) => image !== undefined) ? images as WorkflowImageView[] : [];
 }
 
-function protectedDeliverableUrl(value: unknown, extension: "html" | "zip" | "png" | "pdf"): value is string {
+function protectedDeliverableUrl(value: unknown, extension: "html" | "zip" | "png" | "pdf" | "pptx"): value is string {
   return typeof value === "string"
     && value.length <= 2_048
     && !value.includes("\\")
     && !value.includes("?")
     && !value.includes("#")
-    && /^\/api\/projects\/[^/]+\/artifacts\/[^/]+\/revisions\/[^/]+\/export\.(?:html|zip|png|pdf)$/u.test(value)
+    && /^\/api\/projects\/[^/]+\/artifacts\/[^/]+\/revisions\/[^/]+\/export\.(?:html|zip|png|pdf|pptx)$/u.test(value)
     && value.endsWith(`.${extension}`);
 }
 
@@ -446,7 +446,7 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
   const format = item?.["format"];
   const mediaType = item?.["mediaType"];
   const sizeBytes = item?.["sizeBytes"];
-  const rendered = format === "png" || format === "pdf";
+  const paged = format === "png" || format === "pdf" || format === "pptx";
   const allowed = new Set([
     "schemaVersion", "artifactId", "revisionId", "format", "url", "previewUrl", "downloadUrl",
     "filename", "mediaType", "sizeBytes", "contentHash", "sourceContentHash", "builderVersion",
@@ -462,7 +462,7 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
     || typeof item["revisionId"] !== "string"
     || item["revisionId"].length === 0
     || item["revisionId"].length > 512
-    || (format !== "html" && format !== "zip" && format !== "png" && format !== "pdf")
+    || (format !== "html" && format !== "zip" && format !== "png" && format !== "pdf" && format !== "pptx")
     || !protectedDeliverableUrl(item["previewUrl"], "html")
     || !protectedDeliverableUrl(item["downloadUrl"], format)
     || item["url"] !== item["downloadUrl"]
@@ -478,7 +478,9 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
         ? "application/zip"
         : format === "png"
           ? "image/png"
-          : "application/pdf")
+          : format === "pdf"
+            ? "application/pdf"
+            : "application/vnd.openxmlformats-officedocument.presentationml.presentation")
     || !Number.isSafeInteger(sizeBytes)
     || (sizeBytes as number) < 1
     || !/^sha256:[a-f0-9]{64}$/u.test(String(item["contentHash"] ?? ""))
@@ -486,12 +488,12 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
     || typeof item["builderVersion"] !== "string"
     || item["builderVersion"].length === 0
     || item["builderVersion"].length > 120
-    || (!rendered && (
+    || (!paged && (
       item["pageCount"] !== undefined
       || item["widthPx"] !== undefined
       || item["heightPx"] !== undefined
     ))
-    || (rendered && (
+    || (paged && (
       !Number.isSafeInteger(item["pageCount"])
       || (item["pageCount"] as number) < 1
       || (item["pageCount"] as number) > 12
@@ -520,7 +522,7 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
     contentHash: item["contentHash"] as string,
     sourceContentHash: item["sourceContentHash"] as string,
     builderVersion: item["builderVersion"],
-    ...(rendered ? {
+    ...(paged ? {
       pageCount: item["pageCount"] as number,
       widthPx: item["widthPx"] as number,
       heightPx: item["heightPx"] as number,

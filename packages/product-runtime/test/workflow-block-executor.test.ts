@@ -787,6 +787,24 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
           },
         };
       }
+      if (request.path.endsWith("/export.pptx")) {
+        const bytes = Buffer.from([80, 75, 3, 4]);
+        return {
+          statusCode: 200,
+          body: bytes,
+          headers: {
+            "content-type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "content-disposition": "attachment; filename=\"prototype.pptx\"",
+            "x-canvas-builder-version": "canvas-ui-pptx@1",
+            "x-canvas-content-hash": `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+            "x-canvas-source-content-hash": `sha256:${"b".repeat(64)}`,
+            "x-canvas-size-bytes": String(bytes.length),
+            "x-canvas-page-count": "3",
+            "x-canvas-width-px": "1440",
+            "x-canvas-height-px": "1024",
+          },
+        };
+      }
       return { statusCode: 200, body: { revision: { revisionId: "revision-1" } } };
     },
   });
@@ -885,6 +903,35 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
     pageCount: 3,
     widthPx: 1504,
     heightPx: 3326,
+  });
+
+  const pptx = await executor.executeBlock(executeInput({
+    blockId: "pptx-export",
+    kind: "export",
+    label: "PowerPoint Export",
+    position: { x: 0, y: 0 },
+    config: { format: "pptx" },
+  }, [
+    { portId: "artifact", values: [artifact[0]!.context] },
+    { portId: "review", values: [review[0]!.context] },
+  ]));
+  assert.deepEqual(pptx[0]?.context.value, {
+    schemaVersion: 1,
+    artifactId: "artifact-1",
+    revisionId: "revision-1",
+    format: "pptx",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pptx",
+    previewUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.html",
+    downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pptx",
+    filename: "prototype.pptx",
+    mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    sizeBytes: 4,
+    contentHash: `sha256:${createHash("sha256").update(Buffer.from([80, 75, 3, 4])).digest("hex")}`,
+    sourceContentHash: `sha256:${"b".repeat(64)}`,
+    builderVersion: "canvas-ui-pptx@1",
+    pageCount: 3,
+    widthPx: 1440,
+    heightPx: 1024,
   });
 });
 
