@@ -691,3 +691,34 @@ test("v29 persists hashed scoped Project API tokens with bounded lifetime and re
   assert.match(tokens, /expires_at <= created_at \+ INTERVAL '365 days'/);
   assert.match(tokens, /ON DELETE CASCADE/);
 });
+
+test("v30 persists webhook subscriptions, unique deliveries, leases, and append-only attempts", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+
+  const subscription = queries.find((query) => query.startsWith("CREATE TABLE project_webhook_subscription ("));
+  const delivery = queries.find((query) => query.startsWith("CREATE TABLE project_webhook_delivery ("));
+  const attempt = queries.find((query) => query.startsWith("CREATE TABLE project_webhook_delivery_attempt ("));
+  const due = queries.find((query) => query.startsWith("CREATE INDEX project_webhook_delivery_due_idx"));
+  assert.ok(subscription);
+  assert.ok(delivery);
+  assert.ok(attempt);
+  assert.ok(due);
+  assert.match(subscription, /status IN \('active', 'disabled'\)/);
+  assert.match(delivery, /UNIQUE \(tenant_id, project_id, subscription_id, event_id\)/);
+  assert.match(delivery, /attempt_count BETWEEN 0 AND 8/);
+  assert.match(attempt, /outcome IN \('delivered', 'retrying', 'failed'\)/);
+  assert.match(due, /WHERE status IN \('pending', 'retrying'\)/);
+});

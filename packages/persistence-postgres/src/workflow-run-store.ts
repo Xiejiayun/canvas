@@ -23,8 +23,10 @@ import {
   type WorkflowRunSnapshot,
   type WorkflowRunStore,
 } from "@societas/workflow-graph";
+import type { OutboxEventDraft } from "@societas/persistence-ports";
 
 import { int8ToSafeNumber, PostgresCodecError } from "./codec.js";
+import { appendOutboxEvent } from "./outbox-operations.js";
 import type { SqlClient, SqlExecutor, SqlRow } from "./sql-client.js";
 
 export type WorkflowRunStoreErrorCode =
@@ -49,6 +51,84 @@ interface StoredWorkflowRun {
   graph: WorkflowGraphDocument;
   events: WorkflowRunEvent[];
   snapshot: WorkflowRunSnapshot;
+}
+
+export interface WorkflowRunOutboxContext {
+  tenantId: string;
+  boardId: string;
+}
+
+function workflowCreatedOutboxEvent(
+  context: WorkflowRunOutboxContext,
+  run: WorkflowRun,
+): OutboxEventDraft {
+  return {
+    eventId: `workflow:${hashWorkflowValue([run.projectId, run.runId, "created"])}`,
+    eventType: "workflow.run.created.v1",
+    tenantId: context.tenantId,
+    projectId: run.projectId,
+    boardId: context.boardId,
+    actorId: run.createdBy,
+    correlationId: run.runId,
+    causationId: run.runId,
+    payload: {
+      runId: run.runId,
+      graphId: run.graphId,
+      graphVersion: run.graphVersion,
+      status: "queued",
+    },
+    createdAt: run.createdAt,
+  };
+}
+
+function workflowEventType(event: WorkflowRunEvent): string {
+  switch (event.type) {
+    case "run_started": return "workflow.run.started.v1";
+    case "run_cancel_requested": return "workflow.run.cancel_requested.v1";
+    case "run_succeeded": return "workflow.run.succeeded.v1";
+    case "run_failed": return "workflow.run.failed.v1";
+    case "run_cancelled": return "workflow.run.cancelled.v1";
+    case "block_started": return "workflow.block.started.v1";
+    case "block_succeeded": return "workflow.block.succeeded.v1";
+    case "block_failed": return "workflow.block.failed.v1";
+  }
+}
+
+function workflowEventPayload(event: WorkflowRunEvent, snapshot: WorkflowRunSnapshot) {
+  const base = { runId: event.runId, eventSequence: event.sequence, status: snapshot.status };
+  if (event.type === "block_started" || event.type === "block_succeeded") {
+    return { ...base, blockId: event.blockId, attemptNumber: event.attemptNumber };
+  }
+  if (event.type === "block_failed") {
+    return {
+      ...base,
+      blockId: event.blockId,
+      attemptNumber: event.attemptNumber,
+      error: { code: event.error.code, retryable: event.error.retryable },
+    };
+  }
+  if (event.type === "run_failed") return { ...base, reason: event.reason };
+  return base;
+}
+
+function workflowOutboxEvent(
+  context: WorkflowRunOutboxContext,
+  run: WorkflowRun,
+  event: WorkflowRunEvent,
+  snapshot: WorkflowRunSnapshot,
+): OutboxEventDraft {
+  return {
+    eventId: `workflow:${hashWorkflowValue([run.projectId, run.runId, event.eventId])}`,
+    eventType: workflowEventType(event),
+    tenantId: context.tenantId,
+    projectId: run.projectId,
+    boardId: context.boardId,
+    actorId: event.type === "run_cancel_requested" ? event.requestedBy : run.createdBy,
+    correlationId: run.runId,
+    causationId: event.eventId,
+    payload: workflowEventPayload(event, snapshot),
+    createdAt: event.observedAt,
+  };
 }
 
 function requiredString(value: unknown, path: string): string {
@@ -380,7 +460,10 @@ async function loadStoredRun(
 }
 
 export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
-  constructor(private readonly client: SqlClient) {}
+  constructor(
+    private readonly client: SqlClient,
+    private readonly outboxContext?: WorkflowRunOutboxContext,
+  ) {}
 
   async createRun(rawInput: CreateWorkflowRunInput): Promise<WorkflowRunSnapshot> {
     const input = validateCreateInput(rawInput);
@@ -466,6 +549,9 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
           input.run.createdAt,
         ],
       );
+      if (this.outboxContext !== undefined) {
+        await appendOutboxEvent(tx, workflowCreatedOutboxEvent(this.outboxContext, input.run));
+      }
       return structuredClone(snapshot);
     });
   }
@@ -682,6 +768,9 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
           snapshot.finishedAt ?? null,
         ],
       );
+      if (this.outboxContext !== undefined) {
+        await appendOutboxEvent(tx, workflowOutboxEvent(this.outboxContext, stored.run, event, snapshot));
+      }
       return structuredClone(snapshot);
     });
   }

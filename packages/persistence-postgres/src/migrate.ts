@@ -1799,6 +1799,134 @@ const MIGRATIONS: readonly Migration[] = [
          ON project_api_token (expires_at) WHERE revoked_at IS NULL`,
     ],
   },
+  {
+    version: 30,
+    name: "project_webhooks",
+    statements: [
+      `CREATE TABLE project_webhook_subscription (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         subscription_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         endpoint_url TEXT NOT NULL,
+         event_types TEXT[] NOT NULL,
+         status TEXT NOT NULL,
+         cursor_sequence BIGINT NOT NULL,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         disabled_by TEXT,
+         disabled_at TIMESTAMPTZ,
+         CONSTRAINT project_webhook_subscription_pkey
+           PRIMARY KEY (tenant_id, project_id, subscription_id),
+         CONSTRAINT project_webhook_subscription_identity_check CHECK (
+           tenant_id <> '' AND project_id <> '' AND subscription_id <> ''
+           AND length(btrim(name)) BETWEEN 1 AND 80
+           AND length(endpoint_url) BETWEEN 1 AND 2048
+           AND cardinality(event_types) BETWEEN 1 AND 32
+           AND cursor_sequence >= 0 AND created_by <> ''
+         ),
+         CONSTRAINT project_webhook_subscription_status_check CHECK (
+           status IN ('active', 'disabled')
+         ),
+         CONSTRAINT project_webhook_subscription_disable_check CHECK (
+           (status = 'active' AND disabled_by IS NULL AND disabled_at IS NULL)
+           OR (status = 'disabled' AND disabled_by IS NOT NULL AND disabled_by <> ''
+             AND disabled_at IS NOT NULL AND disabled_at >= created_at)
+         )
+       )`,
+      `CREATE INDEX project_webhook_subscription_project_idx
+         ON project_webhook_subscription
+         (tenant_id, project_id, status, created_at DESC, subscription_id)`,
+      `CREATE TABLE project_webhook_create_idempotency (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         subscription_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT project_webhook_create_idempotency_pkey
+           PRIMARY KEY (tenant_id, project_id, actor_id, idempotency_key),
+         CONSTRAINT project_webhook_create_subscription_fkey
+           FOREIGN KEY (tenant_id, project_id, subscription_id)
+           REFERENCES project_webhook_subscription (tenant_id, project_id, subscription_id)
+       )`,
+      `CREATE TABLE project_webhook_delivery (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         subscription_id TEXT NOT NULL,
+         delivery_id TEXT NOT NULL,
+         event_id TEXT NOT NULL,
+         event_sequence BIGINT NOT NULL,
+         event_type TEXT NOT NULL,
+         endpoint_url TEXT NOT NULL,
+         payload JSONB NOT NULL,
+         status TEXT NOT NULL,
+         attempt_count INTEGER NOT NULL DEFAULT 0,
+         next_attempt_at TIMESTAMPTZ NOT NULL,
+         last_attempt_at TIMESTAMPTZ,
+         delivered_at TIMESTAMPTZ,
+         last_status_code INTEGER,
+         last_error_code TEXT,
+         lease_token TEXT,
+         lease_until TIMESTAMPTZ,
+         created_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT project_webhook_delivery_pkey
+           PRIMARY KEY (tenant_id, project_id, delivery_id),
+         CONSTRAINT project_webhook_delivery_event_key
+           UNIQUE (tenant_id, project_id, subscription_id, event_id),
+         CONSTRAINT project_webhook_delivery_subscription_fkey
+           FOREIGN KEY (tenant_id, project_id, subscription_id)
+           REFERENCES project_webhook_subscription (tenant_id, project_id, subscription_id),
+         CONSTRAINT project_webhook_delivery_identity_check CHECK (
+           delivery_id <> '' AND event_id <> '' AND event_sequence >= 1
+           AND event_type <> '' AND endpoint_url <> ''
+           AND jsonb_typeof(payload) = 'object'
+           AND attempt_count BETWEEN 0 AND 8
+         ),
+         CONSTRAINT project_webhook_delivery_status_check CHECK (
+           status IN ('pending', 'retrying', 'delivered', 'failed')
+         ),
+         CONSTRAINT project_webhook_delivery_state_check CHECK (
+           (status IN ('pending', 'retrying') AND delivered_at IS NULL)
+           OR (status = 'delivered' AND delivered_at IS NOT NULL)
+           OR (status = 'failed' AND delivered_at IS NULL)
+         ),
+         CONSTRAINT project_webhook_delivery_lease_check CHECK (
+           (lease_token IS NULL AND lease_until IS NULL)
+           OR (lease_token IS NOT NULL AND lease_token <> '' AND lease_until IS NOT NULL)
+         )
+       )`,
+      `CREATE INDEX project_webhook_delivery_due_idx
+         ON project_webhook_delivery (next_attempt_at, event_sequence, delivery_id)
+         WHERE status IN ('pending', 'retrying')`,
+      `CREATE INDEX project_webhook_delivery_project_idx
+         ON project_webhook_delivery
+         (tenant_id, project_id, created_at DESC, delivery_id)`,
+      `CREATE TABLE project_webhook_delivery_attempt (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         delivery_id TEXT NOT NULL,
+         attempt_number INTEGER NOT NULL,
+         attempted_at TIMESTAMPTZ NOT NULL,
+         signed_at BIGINT NOT NULL,
+         outcome TEXT NOT NULL,
+         status_code INTEGER,
+         error_code TEXT,
+         CONSTRAINT project_webhook_delivery_attempt_pkey
+           PRIMARY KEY (tenant_id, project_id, delivery_id, attempt_number),
+         CONSTRAINT project_webhook_delivery_attempt_delivery_fkey
+           FOREIGN KEY (tenant_id, project_id, delivery_id)
+           REFERENCES project_webhook_delivery (tenant_id, project_id, delivery_id),
+         CONSTRAINT project_webhook_delivery_attempt_number_check CHECK (
+           attempt_number BETWEEN 1 AND 8 AND signed_at >= 0
+         ),
+         CONSTRAINT project_webhook_delivery_attempt_outcome_check CHECK (
+           outcome IN ('delivered', 'retrying', 'failed')
+         )
+       )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

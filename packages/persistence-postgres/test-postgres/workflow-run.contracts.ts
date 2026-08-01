@@ -130,7 +130,7 @@ export function registerWorkflowRunContracts(harness: PostgresContractHarness): 
       const graphStore = new PostgresWorkflowGraphStore(database.client);
       const document = graph();
       await saveGraph(graphStore, document);
-      const runStore = new PostgresWorkflowRunStore(database.client);
+      const runStore = new PostgresWorkflowRunStore(database.client, { tenantId: "tenant-1", boardId: "board-1" });
       await runStore.createRun({ run: run(), idempotencyKey: "start-1" });
       let eventId = 0;
       let time = Date.parse(NOW);
@@ -159,6 +159,21 @@ export function registerWorkflowRunContracts(harness: PostgresContractHarness): 
         (await runStore.listRunEvents("project-1", "run-1")).map((event) => event.sequence),
         [1, 2, 3, 4, 5, 6],
       );
+      const webhookEvents = await database.pool.query(
+        `SELECT event_type, payload FROM outbox_event
+         WHERE project_id = 'project-1' AND event_type LIKE 'workflow.%'
+         ORDER BY sequence ASC`,
+      );
+      assert.deepEqual(webhookEvents.rows.map((row) => row["event_type"]), [
+        "workflow.run.created.v1",
+        "workflow.run.started.v1",
+        "workflow.block.started.v1",
+        "workflow.block.succeeded.v1",
+        "workflow.block.started.v1",
+        "workflow.block.succeeded.v1",
+        "workflow.run.succeeded.v1",
+      ]);
+      assert.equal(webhookEvents.rows.at(-1)?.["payload"]?.status, "succeeded");
       assert.deepEqual(
         (await runStore.listRunEvents("project-1", "run-1", 4)).map((event) => event.sequence),
         [5, 6],

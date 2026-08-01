@@ -25,6 +25,7 @@ Provide these values before Bicep or Portal provisioning:
 | Budget amount | `75 USD/month` hard owner gate |
 | Initial allowlist | Exact normalized Google email addresses only |
 | Google OAuth client ID/secret | Created in Google Cloud Console for Entra External ID federation |
+| Webhook signing root key | 32 random bytes encoded as base64url and stored only in Key Vault |
 | Copilot proxy URL | Server-to-server endpoint; never exposed to browsers |
 | Copilot proxy credentials | Stored only in Key Vault |
 
@@ -149,6 +150,11 @@ pool isolated from interactive API/collaboration traffic. Do not set
 `minReplicas=0` while PostgreSQL is the only job queue because no external event
 source would reliably wake a scaled-to-zero consumer.
 
+Mount the Key Vault-backed webhook signing root key into the Product container
+only as a read-only file and set `WEBHOOK_SIGNING_KEY_FILE` to that path. Keep the
+default bounded poll/timeout values unless load tests justify a change; the Browser
+Runner must never receive this key.
+
 The same Container App revision also runs `Dockerfile.browser-runner` as a sidecar:
 
 - public ingress targets only the Product container on port `3000`;
@@ -265,6 +271,8 @@ Initial secret inventory:
 - Copilot reverse-proxy base URL and credential/signing material.
 - Session/cookie signing and encryption material.
 - Product-to-Browser-Runner bearer token, mounted as a shared secret file.
+- Canvas webhook signing root key, mounted read-only and exposed only through
+  `WEBHOOK_SIGNING_KEY_FILE`.
 - Any upload/export signing secrets not replaced by managed identity.
 
 Do not store Google or Copilot credentials in GitHub repository secrets if they are

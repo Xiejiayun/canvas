@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { Pool } from "pg";
@@ -8,6 +13,7 @@ import {
   createPostgresRuntimeComposition,
   hashProjectApiTokenSecret,
   ProductRuntime,
+  verifyProjectWebhookSignature,
   type PostgresRuntimeHttpFactory,
   type PostgresRuntimePool,
   type ProductRuntimeConfig,
@@ -157,6 +163,24 @@ async function waitForSucceededWorkflowRun(handler: LifecycleHandler, runId: str
 
 test("real PostgreSQL runtime completes the deterministic local lifecycle", { timeout: 120_000 }, async () => {
   const container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
+  const webhookSecretDirectory = await mkdtemp(join(tmpdir(), "canvas-webhook-runtime-"));
+  const webhookSigningKeyFile = join(webhookSecretDirectory, "signing-key");
+  await writeFile(webhookSigningKeyFile, Buffer.alloc(32, 11).toString("base64url"), "utf8");
+  const receivedWebhooks: Array<{ body: Buffer; headers: IncomingHttpHeaders }> = [];
+  const webhookReceiver = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      receivedWebhooks.push({ body: Buffer.concat(chunks), headers: request.headers });
+      response.writeHead(204);
+      response.end();
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    webhookReceiver.once("error", reject);
+    webhookReceiver.listen(0, "127.0.0.1", () => resolve());
+  });
+  const webhookReceiverPort = (webhookReceiver.address() as AddressInfo).port;
   let runtime: ProductRuntime<PostgresRuntimePool> | undefined;
   let verificationPool: Pool | undefined;
   try {
@@ -180,6 +204,9 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       workerHeartbeatMs: 500,
       workerIdleBackoffMs: 10,
       relayPollMs: 10,
+      webhookPollMs: 1_000,
+      webhookTimeoutMs: 10_000,
+      webhookSigningKeyFile,
       devAuthEnabled: true,
       googleAuthEnabled: false,
       authAllowedEmails: [],
@@ -333,6 +360,24 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       capabilities: { read: true, edit: true, comment: true, manageMembers: true },
     });
 
+    const webhookCreated = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/webhooks",
+      body: {
+        name: "Workflow completion",
+        endpointUrl: `http://127.0.0.1:${webhookReceiverPort}/canvas`,
+        eventTypes: ["workflow.run.succeeded.v1"],
+        idempotencyKey: "runtime-webhook-create",
+      },
+    }, googlePrincipal);
+    assert.equal(webhookCreated.statusCode, 201);
+    const webhookBody = objectBody(webhookCreated) as {
+      webhook: { subscriptionId: string; status: string };
+      secret: string;
+    };
+    assert.match(webhookBody.secret, /^whsec_[A-Za-z0-9_-]{43}$/u);
+    assert.equal(webhookBody.webhook.status, "active");
+
     const tokenExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1_000).toISOString();
     const tokenCreated = await workspaceHandler({
       method: "POST",
@@ -371,6 +416,18 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     }, tokenIdentity);
     assert.equal(readWriteDenied.statusCode, 403);
     assert.equal((objectBody(readWriteDenied)["rejection"] as { code: string }).code, "insufficient_api_token_scope");
+    const readWebhookWriteDenied = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/webhooks",
+      body: {
+        name: "Read token cannot create",
+        endpointUrl: "https://hooks.example.test/denied",
+        eventTypes: ["workflow.run.failed.v1"],
+        idempotencyKey: "read-token-webhook-denied",
+      },
+    }, tokenIdentity);
+    assert.equal(readWebhookWriteDenied.statusCode, 403);
+    assert.equal((objectBody(readWebhookWriteDenied)["rejection"] as { code: string }).code, "insufficient_api_token_scope");
     const tokenRevoked = await workspaceHandler({
       method: "POST",
       path: `/api/projects/project-demo/api-tokens/${encodeURIComponent(tokenBody.apiToken.tokenId)}/revoke`,
@@ -896,6 +953,39 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     const completedWorkflowRun = await waitForSucceededWorkflowRun(workflowRunHandler, workflowRunId);
     assert.equal(completedWorkflowRun.run.graphVersion, 2);
     assert.equal(completedWorkflowRun.highWaterSequence, 14);
+    const webhookDeadline = Date.now() + 10_000;
+    while (receivedWebhooks.length === 0 && Date.now() < webhookDeadline) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+    const deliveredWebhook = receivedWebhooks[0];
+    assert.ok(deliveredWebhook);
+    const signedAt = Number(deliveredWebhook.headers["x-canvas-webhook-timestamp"]);
+    const signature = String(deliveredWebhook.headers["x-canvas-webhook-signature"]);
+    assert.equal(verifyProjectWebhookSignature(webhookBody.secret, signedAt, deliveredWebhook.body, signature), true);
+    const deliveredPayload = JSON.parse(deliveredWebhook.body.toString("utf8")) as { type: string; data: { runId: string } };
+    assert.equal(deliveredPayload.type, "workflow.run.succeeded.v1");
+    assert.equal(deliveredPayload.data.runId, workflowRunId);
+    const deliveryAuditDeadline = Date.now() + 5_000;
+    let auditedDelivery: { status: string; attemptCount: number } | undefined;
+    while (auditedDelivery === undefined && Date.now() < deliveryAuditDeadline) {
+      const webhookDeliveries = await workspaceHandler({
+        method: "GET",
+        path: `/api/projects/project-demo/webhooks/${encodeURIComponent(webhookBody.webhook.subscriptionId)}/deliveries`,
+      }, googlePrincipal);
+      assert.equal(webhookDeliveries.statusCode, 200);
+      auditedDelivery = (objectBody(webhookDeliveries)["deliveries"] as Array<{ status: string; attemptCount: number }>).find(
+        (delivery) => delivery.status === "delivered" && delivery.attemptCount === 1,
+      );
+      if (auditedDelivery === undefined) await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(auditedDelivery);
+    const webhookDisabled = await workspaceHandler({
+      method: "POST",
+      path: `/api/projects/project-demo/webhooks/${encodeURIComponent(webhookBody.webhook.subscriptionId)}/disable`,
+      body: { expectedStatus: "active" },
+    }, googlePrincipal);
+    assert.equal(webhookDisabled.statusCode, 200);
+    assert.equal((objectBody(webhookDisabled)["webhook"] as { status: string }).status, "disabled");
     const completedBlock = (blockId: string) => {
       const block = completedWorkflowRun.blocks.find((candidate) => candidate.blockId === blockId);
       assert.ok(block, `missing completed workflow block ${blockId}`);
@@ -2669,5 +2759,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     await runtime?.stop();
     await verificationPool?.end();
     await container.stop();
+    await new Promise<void>((resolve) => webhookReceiver.close(() => resolve()));
+    await rm(webhookSecretDirectory, { recursive: true, force: true });
   }
 });

@@ -658,6 +658,11 @@ describe("product server", () => {
     ["task events", "GET", "/api/v1/boards/board-1/tasks/task-1/events?afterSequence=2", "agentLifecycle", "/api/boards/board-1/agent-tasks/task-1/events?afterSequence=2", undefined],
     ["candidate preview", "GET", "/api/v1/boards/board-1/candidate-sets/candidate-1/preview", "candidateApply", "/api/boards/board-1/candidate-sets/candidate-1/preview", undefined],
     ["candidate apply", "POST", "/api/v1/boards/board-1/candidate-sets/candidate-1/apply", "candidateApply", "/api/boards/board-1/candidate-sets/candidate-1/apply", { idempotencyKey: "apply-1", expectedBaseBoardSequence: 4 }],
+    ["webhook list", "GET", "/api/v1/projects/project-1/webhooks", "workspace", "/api/projects/project-1/webhooks", undefined],
+    ["webhook create", "POST", "/api/v1/projects/project-1/webhooks", "workspace", "/api/projects/project-1/webhooks", { name: "Runs", endpointUrl: "https://hooks.example/canvas", eventTypes: ["workflow.run.succeeded.v1"], idempotencyKey: "hook-1" }],
+    ["webhook disable", "POST", "/api/v1/projects/project-1/webhooks/webhook-1/disable", "workspace", "/api/projects/project-1/webhooks/webhook-1/disable", { expectedStatus: "active" }],
+    ["webhook deliveries", "GET", "/api/v1/projects/project-1/webhooks/webhook-1/deliveries", "workspace", "/api/projects/project-1/webhooks/webhook-1/deliveries", undefined],
+    ["all webhook deliveries", "GET", "/api/v1/projects/project-1/webhook-deliveries", "workspace", "/api/projects/project-1/webhook-deliveries", undefined],
     ["artifact export", "GET", "/api/v1/projects/project-1/artifacts/artifact-1/revisions/revision-1/exports/pdf", "workspace", "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pdf", undefined],
   ] as const)("authenticates and maps versioned API %s", async (_name, method, url, handlerName, internalPath, body) => {
     const selectedHandler = vi.fn(async () => ({

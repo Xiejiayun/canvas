@@ -73,6 +73,7 @@ test("maps the complete versioned route family without putting ids in raw path s
       ...(init?.body === undefined ? {} : { body: JSON.parse(String(init.body)) as unknown }),
     });
     const url = String(input);
+    if (url.includes("/webhooks") || url.endsWith("/webhook-deliveries")) return json({ webhooks: [], deliveries: [] });
     if (url.endsWith("/exports/svg")) return json({ schemaVersion: 1, format: "svg", filename: "diagram.svg", content: "<svg/>" });
     if (url.includes("/artifacts/") && url.endsWith("/revisions")) return json({ schemaVersion: 1, artifact: {}, revisions: [] });
     if (url.includes("/artifacts/")) return json({ schemaVersion: 1, artifact: {}, revision: {} });
@@ -90,6 +91,16 @@ test("maps the complete versioned route family without putting ids in raw path s
   };
   const client = new CanvasClient({ baseUrl: "https://canvas.example", token: TOKEN, fetch: fetchImpl });
   const block: CanvasWorkflowBlock = { blockId: "input", kind: "input", label: "Brief", position: { x: 0, y: 0 }, config: { text: "Build" } };
+  await client.listWebhooks("project one");
+  await client.createWebhook("project one", {
+    name: "Run completion",
+    endpointUrl: "https://hooks.example/canvas",
+    eventTypes: ["workflow.run.succeeded.v1"],
+    idempotencyKey: "webhook-create",
+  });
+  await client.disableWebhook("project one", "webhook:one");
+  await client.listWebhookDeliveries("project one");
+  await client.listWebhookDeliveries("project one", "webhook:one");
   await client.listGraphs("project one");
   await client.getGraph("project one", "graph:one");
   await client.createGraph("project one", { blocks: [block], edges: [], idempotencyKey: "graph-create" });
@@ -117,9 +128,10 @@ test("maps the complete versioned route family without putting ids in raw path s
   await client.getArtifactRevision("project one", "artifact:one", "revision:one");
   const exported = await client.getArtifactExport("project one", "artifact:one", "revision:one", "svg");
   assert.equal(exported.kind, "inline");
-  assert.equal(calls.length, 18);
+  assert.equal(calls.length, 23);
   assert.ok(calls.every((call) => call.url.startsWith("https://canvas.example/api/v1/")));
   assert.ok(calls.some((call) => call.url.includes("board%20one/tasks/task%3Aone/events?afterSequence=3")));
+  assert.ok(calls.some((call) => call.url.includes("project%20one/webhooks/webhook%3Aone/deliveries")));
   await assert.rejects(
     client.getArtifactExport("project one", "artifact:one", "revision:one", "../secret" as never),
     /supported/u,

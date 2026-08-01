@@ -63,7 +63,7 @@ export type {
 } from "./canvas-comment-store.js";
 export { migratePostgresPersistence, PostgresMigrationError } from "./migrate.js";
 export { createPgSqlClient } from "./sql-client.js";
-export { listOutboxEventsAfter } from "./outbox-operations.js";
+export { listOutboxEventsAfter, listProjectOutboxEventsAfter } from "./outbox-operations.js";
 export {
   PostgresPrototypeArtifactStore,
   PrototypeArtifactStoreError,
@@ -104,6 +104,23 @@ export type {
   ProjectApiTokenStoreErrorCode,
   RevokeProjectApiTokenInput,
 } from "./project-api-token-store.js";
+export {
+  PostgresProjectWebhookStore,
+  ProjectWebhookStoreError,
+  PROJECT_WEBHOOK_EVENT_TYPES,
+} from "./project-webhook-store.js";
+export type {
+  ClaimedProjectWebhookDelivery,
+  CreateProjectWebhookSubscriptionInput,
+  DisableProjectWebhookSubscriptionInput,
+  ProjectWebhookDelivery,
+  ProjectWebhookDeliveryStatus,
+  ProjectWebhookEventType,
+  ProjectWebhookStoreErrorCode,
+  ProjectWebhookSubscription,
+  ProjectWebhookSubscriptionStatus,
+  RecordProjectWebhookDeliveryAttemptInput,
+} from "./project-webhook-store.js";
 export {
   PostgresProjectShareLinkStore,
   ProjectShareLinkStoreError,
@@ -174,7 +191,7 @@ export {
   PostgresWorkflowRunStore,
   WorkflowRunStoreError,
 } from "./workflow-run-store.js";
-export type { WorkflowRunStoreErrorCode } from "./workflow-run-store.js";
+export type { WorkflowRunOutboxContext, WorkflowRunStoreErrorCode } from "./workflow-run-store.js";
 export {
   PostgresUndoLineageStore,
   recoverUndoLineageProjection,

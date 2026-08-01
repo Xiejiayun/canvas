@@ -41,6 +41,7 @@ import {
   PostgresProjectContextStore,
   PostgresProjectMembershipStore,
   PostgresProjectShareLinkStore,
+  PostgresProjectWebhookStore,
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
   PostgresResearchSourceStore,
@@ -144,6 +145,15 @@ import {
   createProjectApiTokenHandler,
   isProjectApiTokenRequest,
 } from "./project-api-token-handler.js";
+import {
+  createProjectWebhookHandler,
+  isProjectWebhookRequest,
+} from "./project-webhook-handler.js";
+import {
+  ProjectWebhookWorker,
+  SafeProjectWebhookDeliveryClient,
+} from "./project-webhook-delivery.js";
+import { readProjectWebhookSigningKey } from "./project-webhook.js";
 import { mintProjectApiTokenSecret } from "./project-api-token.js";
 import type { ProjectApiTokenAuthenticationPort } from "./project-api-token.js";
 import {
@@ -164,6 +174,7 @@ export interface PostgresRuntimePool extends RuntimePool {
 export interface PostgresRuntimeCompositionOptions {
   researchUrlImporter?: ResearchUrlImporter;
   youtubeTranscriptImporter?: YouTubeTranscriptImporter;
+  webhookDeliveryClient?: Pick<SafeProjectWebhookDeliveryClient, "deliver">;
 }
 
 export interface PostgresRuntimeHttpFactory {
@@ -1021,7 +1032,10 @@ export function createPostgresRuntimeComposition(
       const adapter = new PostgresPersistenceAdapter(resource.sql);
       const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
       const workflowGraphStore = new PostgresWorkflowGraphStore(resource.sql);
-      const workflowRunStore = new PostgresWorkflowRunStore(resource.sql);
+      const workflowRunStore = new PostgresWorkflowRunStore(resource.sql, {
+        tenantId: config.tenantId,
+        boardId: config.boardId,
+      });
       const workflowBranchDecisions = new PostgresWorkflowBranchDecisionStore(resource.sql);
       const agentOrchestrationStore = new PostgresAgentOrchestrationStore(resource.sql);
       const projectContextStore = new PostgresProjectContextStore(resource.sql);
@@ -1031,6 +1045,7 @@ export function createPostgresRuntimeComposition(
       const projectMembershipStore = new PostgresProjectMembershipStore(resource.sql);
       const projectShareLinkStore = new PostgresProjectShareLinkStore(resource.sql);
       const projectApiTokenStore = new PostgresProjectApiTokenStore(resource.sql);
+      const projectWebhookStore = new PostgresProjectWebhookStore(resource.sql);
       const canvasCommentStore = new PostgresCanvasCommentStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
@@ -1040,6 +1055,9 @@ export function createPostgresRuntimeComposition(
       const initialDrain = await pump.drain();
       if (initialDrain.status === "failed") throw initialDrain.error;
       const blobStore = new PostgresA26BlobStore(resource.sql);
+      const webhookSigningKey = config.webhookSigningKeyFile === undefined
+        ? undefined
+        : await readProjectWebhookSigningKey(config.webhookSigningKeyFile);
       const aerialOptions = {
         baseUrl: config.aerialBaseUrl,
         apiKeyFile: config.aerialApiKeyFile!,
@@ -1100,6 +1118,16 @@ export function createPostgresRuntimeComposition(
         projectApiTokenStore,
         { tenantId: config.tenantId, projectId: config.projectId },
         { now, newId: randomUUID, newSecret: mintProjectApiTokenSecret },
+      );
+      const projectWebhookHandler = createProjectWebhookHandler(
+        projectWebhookStore,
+        {
+          tenantId: config.tenantId,
+          projectId: config.projectId,
+          production: config.nodeEnv === "production",
+          ...(webhookSigningKey === undefined ? {} : { signingKey: webhookSigningKey }),
+        },
+        { now, newId: randomUUID },
       );
       const projectShareLinkHandler = createProjectShareLinkHandler(
         projectShareLinkStore,
@@ -1251,6 +1279,14 @@ export function createPostgresRuntimeComposition(
         };
       };
       const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        if (isProjectWebhookRequest(raw)) {
+          const identity = requestIdentity(config, suppliedIdentity);
+          if (identity === undefined) return unauthenticatedRuntimeResponse();
+          const authorization = await projectAccess.authorize(raw, identity);
+          return authorization.status === "allowed"
+            ? projectWebhookHandler(raw, identity, authorization.access)
+            : projectAccessDeniedResponse(authorization);
+        }
         if (isProjectApiTokenRequest(raw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
@@ -1363,6 +1399,23 @@ export function createPostgresRuntimeComposition(
         clock: new RealWorkerClock(),
         mintLeaseToken: randomUUID,
       });
+      const webhookWorker = webhookSigningKey === undefined
+        ? undefined
+        : new ProjectWebhookWorker({
+          store: projectWebhookStore,
+          client: options.webhookDeliveryClient ?? new SafeProjectWebhookDeliveryClient({
+            production: config.nodeEnv === "production",
+            timeoutMs: config.webhookTimeoutMs,
+          }),
+          tenantId: config.tenantId,
+          projectId: config.projectId,
+          signingKey: webhookSigningKey,
+          owner: `${config.workerOwner}:webhooks`,
+          pollMs: config.webhookPollMs,
+          leaseMs: Math.max(config.webhookTimeoutMs + 5_000, 15_000),
+          now,
+          newId: randomUUID,
+        });
       const workflowGraphHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
@@ -1456,7 +1509,11 @@ export function createPostgresRuntimeComposition(
         presenceHandler,
         authStore: new PostgresGoogleAuthStore(resource.sql, config.tenantId),
         apiTokenStore: projectApiTokenStore,
-        worker: new CompositeRuntimeWorker([agentWorker, workflowWorker]),
+        worker: new CompositeRuntimeWorker([
+          agentWorker,
+          workflowWorker,
+          ...(webhookWorker === undefined ? [] : [webhookWorker]),
+        ]),
         relay: new RelayLoop(pump, config.relayPollMs),
       };
     },

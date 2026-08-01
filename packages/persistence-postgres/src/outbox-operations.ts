@@ -123,6 +123,22 @@ export async function listOutboxEventsAfter(
   return result.rows.map((row) => rowToOutbox(row as never));
 }
 
+export async function listProjectOutboxEventsAfter(
+  tx: SqlExecutor,
+  projectId: string,
+  afterSequence: number,
+  limit: number,
+): Promise<OutboxEvent[]> {
+  const result = await tx.query(
+    `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+     WHERE project_id = $1 AND sequence > $2
+     ORDER BY sequence ASC, event_id ASC
+     LIMIT $3`,
+    [projectId, afterSequence, limit],
+  );
+  return result.rows.map((row) => rowToOutbox(row as never));
+}
+
 export async function insertOutboxEvent(
   tx: SqlExecutor,
   event: OutboxEvent,

@@ -51,6 +51,8 @@ class CanvasClientTests(unittest.TestCase):
 
         def transport(request: TransportRequest) -> TransportResponse:
             calls.append(request)
+            if "/webhooks" in request.url or request.url.endswith("/webhook-deliveries"):
+                return response({"webhooks": [], "deliveries": []})
             if request.url.endswith("/exports/svg"):
                 return response({"schemaVersion": 1, "format": "svg", "content": "<svg/>"})
             if "/artifacts/" in request.url and request.url.endswith("/revisions"):
@@ -76,6 +78,17 @@ class CanvasClientTests(unittest.TestCase):
             return response({"schemaVersion": 1, "graph": {}})
 
         client = CanvasClient(base_url="https://canvas.example", token=TOKEN, transport=transport)
+        client.list_webhooks("project one")
+        client.create_webhook(
+            "project one",
+            name="Run completion",
+            endpoint_url="https://hooks.example/canvas",
+            event_types=["workflow.run.succeeded.v1"],
+            idempotency_key="webhook-create",
+        )
+        client.disable_webhook("project one", "webhook:one")
+        client.list_webhook_deliveries("project one")
+        client.list_webhook_deliveries("project one", "webhook:one")
         client.list_graphs("project one")
         client.get_graph("project one", "graph:one")
         client.create_graph("project one", {"blocks": [], "edges": [], "idempotencyKey": "create"})
@@ -96,9 +109,10 @@ class CanvasClientTests(unittest.TestCase):
         exported = client.get_artifact_export("project one", "artifact:one", "revision:one", "svg")
 
         self.assertIsInstance(exported, InlineArtifactExport)
-        self.assertEqual(len(calls), 18)
+        self.assertEqual(len(calls), 23)
         self.assertTrue(all(call.url.startswith("https://canvas.example/api/v1/") for call in calls))
         self.assertTrue(any("board%20one/tasks/task%3Aone/events?afterSequence=3" in call.url for call in calls))
+        self.assertTrue(any("project%20one/webhooks/webhook%3Aone/deliveries" in call.url for call in calls))
         with self.assertRaisesRegex(TypeError, "supported"):
             client.get_artifact_export("project one", "artifact:one", "revision:one", "../secret")  # type: ignore[arg-type]
 

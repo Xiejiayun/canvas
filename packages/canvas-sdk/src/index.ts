@@ -136,6 +136,21 @@ export interface CanvasArtifactRevision {
 
 export type CanvasArtifactExportFormat = "svg" | "png" | "html" | "zip" | "pdf" | "pptx" | "docx" | "xlsx";
 
+export type CanvasWebhookEventType =
+  | "workflow.run.created.v1"
+  | "workflow.run.started.v1"
+  | "workflow.run.cancel_requested.v1"
+  | "workflow.run.succeeded.v1"
+  | "workflow.run.failed.v1"
+  | "workflow.run.cancelled.v1"
+  | "workflow.block.started.v1"
+  | "workflow.block.succeeded.v1"
+  | "workflow.block.failed.v1"
+  | "agent.task.queued.v1"
+  | "agent.attempt.completed.v1"
+  | "agent.attempt.terminal.v1"
+  | "board.transaction.accepted.v1";
+
 export type CanvasArtifactExport =
   | {
       kind: "binary";
@@ -423,6 +438,25 @@ export class CanvasClient {
     const mediaType = result.response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
     if (mediaType !== "application/json") throw new CanvasProtocolError("Canvas API JSON route returned an unsupported media type.");
     return jsonFromBytes(result.bytes) as T;
+  }
+
+  listWebhooks(projectId: string, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/webhooks`, undefined, options);
+  }
+
+  createWebhook(projectId: string, input: { name: string; endpointUrl: string; eventTypes: CanvasWebhookEventType[]; idempotencyKey: string }, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/webhooks`, input as unknown as CanvasJsonObject, options);
+  }
+
+  disableWebhook(projectId: string, subscriptionId: string, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/webhooks/${segment(subscriptionId, "subscriptionId")}/disable`, { expectedStatus: "active" }, options);
+  }
+
+  listWebhookDeliveries(projectId: string, subscriptionId?: string, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    const target = subscriptionId === undefined
+      ? `/api/v1/projects/${segment(projectId, "projectId")}/webhook-deliveries`
+      : `/api/v1/projects/${segment(projectId, "projectId")}/webhooks/${segment(subscriptionId, "subscriptionId")}/deliveries`;
+    return this.#json("GET", target, undefined, options);
   }
 
   listGraphs(projectId: string, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; projectId: string; boardId: string; graphs: CanvasWorkflowGraph[] } & CanvasJsonObject> {

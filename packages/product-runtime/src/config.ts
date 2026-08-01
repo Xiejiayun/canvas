@@ -18,6 +18,9 @@ export interface ProductRuntimeConfig {
   workerHeartbeatMs: number;
   workerIdleBackoffMs: number;
   relayPollMs: number;
+  webhookSigningKeyFile?: string;
+  webhookPollMs: number;
+  webhookTimeoutMs: number;
   devAuthEnabled: boolean;
   googleAuthEnabled: boolean;
   googleClientId?: string;
@@ -202,6 +205,10 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   if (rawNodeEnv === "production" && workspaceOwnerEmails.length === 0) {
     throw new Error("ProductRuntime config: WORKSPACE_OWNER_EMAILS is required in production");
   }
+  const webhookSigningKeyFile = optional(env, "WEBHOOK_SIGNING_KEY_FILE");
+  if (rawNodeEnv === "production" && webhookSigningKeyFile === undefined) {
+    throw new Error("ProductRuntime config: WEBHOOK_SIGNING_KEY_FILE is required in production");
+  }
   const accessRestricted = authAllowedEmails.length > 0 || authAllowedDomains.length > 0;
   if (accessRestricted && workspaceOwnerEmails.some((email) => {
     const domain = email.slice(email.lastIndexOf("@") + 1);
@@ -253,6 +260,9 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     workerHeartbeatMs,
     workerIdleBackoffMs: positiveInteger(env, "WORKER_IDLE_BACKOFF_MS", 100),
     relayPollMs: positiveInteger(env, "RELAY_POLL_MS", 100),
+    ...(webhookSigningKeyFile === undefined ? {} : { webhookSigningKeyFile }),
+    webhookPollMs: positiveIntegerAtMost(env, "WEBHOOK_POLL_MS", 1_000, 60_000),
+    webhookTimeoutMs: positiveIntegerAtMost(env, "WEBHOOK_TIMEOUT_MS", 10_000, 30_000),
     devAuthEnabled,
     googleAuthEnabled,
     ...(googleClientId === undefined ? {} : { googleClientId }),

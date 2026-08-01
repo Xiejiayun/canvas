@@ -40,6 +40,8 @@ const CONFIG: ProductRuntimeConfig = {
   workerHeartbeatMs: 5_000,
   workerIdleBackoffMs: 100,
   relayPollMs: 100,
+  webhookPollMs: 1_000,
+  webhookTimeoutMs: 10_000,
   devAuthEnabled: true,
   googleAuthEnabled: false,
   authAllowedEmails: [],

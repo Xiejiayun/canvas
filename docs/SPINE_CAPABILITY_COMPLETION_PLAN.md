@@ -1012,3 +1012,30 @@ depends on durable revision, graph, and Agent truth established earlier.
   is healthy. Webhooks and scheduled automation, real Google OAuth-client
   acceptance, and the final Azure deployment audit remain; Phase 6 is not
   complete.
+- Phase 6 batch 27 is complete: PostgreSQL v30 now persists Project webhook
+  subscriptions with create idempotency, 25-active/100-retained quotas, an
+  independent Outbox cursor, unique event fan-out, expiring delivery leases,
+  bounded next-attempt scheduling, terminal delivery state, and append-only
+  attempt audit. Workflow Run creation plus Run/block lifecycle changes now
+  append closed versioned Outbox events atomically with their source state;
+  existing Agent and Board events join the advertised 13-event subscription
+  surface. Project Owners manage subscriptions and bounded delivery history
+  through cookie-authenticated routes or `/api/v1` Project tokens; read tokens
+  cannot mutate, creation returns the per-subscription `whsec_` secret only in
+  its idempotent mutation response, and disable preserves history while stopping
+  pending claims. Every request body is canonical JSON signed as
+  `HMAC-SHA256(secret, timestamp + "." + body)` with stable delivery/event IDs.
+  The production transport requires HTTPS on the standard port, resolves all
+  addresses as public, pins one resolved address, follows no redirects, bounds
+  response bytes and timeout, and records only credential-free error codes.
+  Non-2xx and transport failures retry durably up to eight attempts. TypeScript
+  and Python SDKs expose create/list/disable/history methods, and the Azure
+  checklist now requires a Key Vault-backed signing key file. Product Runtime
+  tests pass 167/167, Product tests pass 314/314, Persistence unit tests pass
+  106/106, the complete 175-case real PostgreSQL contract suite and Product
+  Runtime PostgreSQL E2E pass. The E2E created a real subscription, completed a
+  Workflow Run, delivered `workflow.run.succeeded.v1` to a real loopback HTTP
+  receiver, verified the exact HMAC bytes, observed the durable delivered audit,
+  proved read-token mutation denial, and disabled the subscription. Scheduled
+  automation, real Google OAuth-client acceptance, and the final Azure
+  deployment audit remain; Phase 6 is not complete.

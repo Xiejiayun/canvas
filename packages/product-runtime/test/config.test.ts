@@ -26,6 +26,9 @@ test("parses deterministic local Demo defaults", () => {
   assert.equal(config.aerialTimeoutMs, 180_000);
   assert.equal(config.browserRunnerTimeoutMs, 300_000);
   assert.equal(config.browserRunnerUrl, undefined);
+  assert.equal(config.webhookSigningKeyFile, undefined);
+  assert.equal(config.webhookPollMs, 1_000);
+  assert.equal(config.webhookTimeoutMs, 10_000);
   assert.equal(config.imageGenerationEnabled, true);
   assert.equal(config.imageModelId, "deterministic-image-v1");
   assert.ok(config.workerHeartbeatMs < config.workerLeaseMs);
@@ -70,6 +73,8 @@ test("rejects invalid fail-closed configuration", () => {
     ["invalid pool size", { ...BASE_ENV, DATABASE_POOL_SIZE: "0" }],
     ["invalid port", { ...BASE_ENV, PORT: "65536" }],
     ["invalid relay interval", { ...BASE_ENV, RELAY_POLL_MS: "1.5" }],
+    ["invalid webhook interval", { ...BASE_ENV, WEBHOOK_POLL_MS: "60001" }],
+    ["invalid webhook timeout", { ...BASE_ENV, WEBHOOK_TIMEOUT_MS: "30001" }],
     ["partial Google auth", { ...BASE_ENV, GOOGLE_CLIENT_ID: "client.apps.googleusercontent.com" }],
     ["conflicting Google secrets", { ...BASE_ENV, GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret", GOOGLE_CLIENT_SECRET_FILE: "secret.txt", GOOGLE_REDIRECT_URI: "http://127.0.0.1:3000/api/auth/google/callback" }],
     ["invalid allowed email", { ...BASE_ENV, AUTH_ALLOWED_EMAILS: "not-an-email" }],
@@ -130,6 +135,7 @@ test("forbids development authentication in production", () => {
     AUTH_ALLOWED_EMAILS: "Owner@Example.com",
     AUTH_ALLOWED_DOMAINS: "team.example.com",
     WORKSPACE_OWNER_EMAILS: "Owner@Example.com",
+    WEBHOOK_SIGNING_KEY_FILE: "/run/secrets/webhook-signing-key",
   });
   assert.equal(config.devAuthEnabled, false);
   assert.equal(config.googleAuthEnabled, true);
@@ -137,4 +143,5 @@ test("forbids development authentication in production", () => {
   assert.deepEqual(config.authAllowedEmails, ["owner@example.com"]);
   assert.deepEqual(config.authAllowedDomains, ["team.example.com"]);
   assert.deepEqual(config.workspaceOwnerEmails, ["owner@example.com"]);
+  assert.equal(config.webhookSigningKeyFile, "/run/secrets/webhook-signing-key");
 });

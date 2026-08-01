@@ -294,6 +294,40 @@ class CanvasClient:
             raise CanvasProtocolError("Canvas API JSON route returned an unsupported media type.")
         return _json_object(response.body)
 
+    def list_webhooks(self, project_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/webhooks")
+
+    def create_webhook(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        endpoint_url: str,
+        event_types: list[str],
+        idempotency_key: str,
+    ) -> JsonObject:
+        return self._json(
+            "POST",
+            f"/api/v1/projects/{_segment(project_id, 'project_id')}/webhooks",
+            {"name": name, "endpointUrl": endpoint_url, "eventTypes": event_types, "idempotencyKey": idempotency_key},
+        )
+
+    def disable_webhook(self, project_id: str, subscription_id: str) -> JsonObject:
+        return self._json(
+            "POST",
+            f"/api/v1/projects/{_segment(project_id, 'project_id')}/webhooks/{_segment(subscription_id, 'subscription_id')}/disable",
+            {"expectedStatus": "active"},
+        )
+
+    def list_webhook_deliveries(self, project_id: str, subscription_id: str | None = None) -> JsonObject:
+        project = _segment(project_id, "project_id")
+        path = (
+            f"/api/v1/projects/{project}/webhook-deliveries"
+            if subscription_id is None
+            else f"/api/v1/projects/{project}/webhooks/{_segment(subscription_id, 'subscription_id')}/deliveries"
+        )
+        return self._json("GET", path)
+
     def list_graphs(self, project_id: str) -> JsonObject:
         return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/graphs")
 

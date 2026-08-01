@@ -133,6 +133,8 @@ function versionedInternalPath(rawPath: string): string | undefined {
     return `/api/projects/${artifactExport[1]}/artifacts/${artifactExport[2]}/revisions/${artifactExport[3]}/export.${artifactExport[4]}${query}`;
   }
   const rules: ReadonlyArray<readonly [RegExp, string]> = [
+    [/^\/api\/v1\/projects\/([^/]+)\/webhooks(\/.*)?$/u, "/api/projects/$1/webhooks$2"],
+    [/^\/api\/v1\/projects\/([^/]+)\/webhook-deliveries$/u, "/api/projects/$1/webhook-deliveries"],
     [/^\/api\/v1\/projects\/([^/]+)\/graphs(\/.*)?$/u, "/api/projects/$1/workflows$2"],
     [/^\/api\/v1\/projects\/([^/]+)\/runs(\/.*)?$/u, "/api/projects/$1/workflow-runs$2"],
     [/^\/api\/v1\/projects\/([^/]+)\/artifacts(\/.*)?$/u, "/api/projects/$1/artifacts$2"],
@@ -176,6 +178,11 @@ function registerVersionedRoute(
 }
 
 function registerVersionedApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, auth?: ProductAuthService): void {
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/webhooks", handlers.workspace, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/webhooks", handlers.workspace, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/webhooks/:subscriptionId/disable", handlers.workspace, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/webhooks/:subscriptionId/deliveries", handlers.workspace, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/webhook-deliveries", handlers.workspace, auth);
   registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/graphs", handlers.workflowGraph, auth);
   registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs", handlers.workflowGraph, auth);
   registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/graphs/:graphId", handlers.workflowGraph, auth);
@@ -240,6 +247,11 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   registerGetRoute(app, "/api/projects/:projectId/api-tokens", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/api-tokens", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/api-tokens/:tokenId/revoke", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/webhooks", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/webhooks", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/webhooks/:subscriptionId/disable", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/webhooks/:subscriptionId/deliveries", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/webhook-deliveries", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/comments", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/comments", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/comments/:threadId/replies", handlers.workspace, auth);
