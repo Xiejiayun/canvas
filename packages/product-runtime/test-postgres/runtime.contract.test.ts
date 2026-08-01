@@ -10,11 +10,13 @@ import {
   type PostgresRuntimeHttpFactory,
   type PostgresRuntimePool,
   type ProductRuntimeConfig,
+  type GoogleAuthStore,
+  type ProductRequestIdentity,
 } from "../src/index.js";
 
 const POSTGRES_IMAGE = "postgres:16.14-alpine3.24";
 
-type LifecycleHandler = (raw: unknown) => Promise<ApiHandlerResponse>;
+type LifecycleHandler = (raw: unknown, identity?: ProductRequestIdentity) => Promise<ApiHandlerResponse>;
 interface ApiHandlerResponse {
   statusCode: number;
   body: unknown;
@@ -177,6 +179,11 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       workerIdleBackoffMs: 10,
       relayPollMs: 10,
       devAuthEnabled: true,
+      googleAuthEnabled: false,
+      authAllowedEmails: [],
+      authAllowedDomains: [],
+      authSessionTtlMs: 7 * 24 * 60 * 60 * 1_000,
+      authCookieSecure: false,
       providerMode: "fake",
       aerialBaseUrl: "http://127.0.0.1:18181/v1",
       aerialTimeoutMs: 180_000,
@@ -186,6 +193,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     let workspaceHandler: LifecycleHandler | undefined;
     let workflowGraphHandler: LifecycleHandler | undefined;
     let workflowRunHandler: LifecycleHandler | undefined;
+    let authStore: GoogleAuthStore | undefined;
     let readiness: (() => boolean) | undefined;
     let listening = false;
     const httpFactory: PostgresRuntimeHttpFactory = {
@@ -193,6 +201,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         workspaceHandler = input.workspaceHandler;
         workflowGraphHandler = input.workflowGraphHandler;
         workflowRunHandler = input.workflowRunHandler;
+        authStore = input.authStore;
         handler = input.handler;
         candidateHandler = input.candidateHandler;
         readiness = input.isReady;
@@ -238,6 +247,62 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(workspaceHandler);
     assert.ok(workflowGraphHandler);
     assert.ok(workflowRunHandler);
+    assert.ok(authStore);
+
+    const googlePrincipal: ProductRequestIdentity = {
+      actorId: "google:runtime-owner",
+      email: "owner@example.com",
+      displayName: "Runtime Owner",
+      authMethod: "google",
+    };
+    const loginAttempt = {
+      stateHash: `sha256:${"1".repeat(64)}`,
+      pkceVerifier: "runtime-pkce-verifier",
+      nonce: "runtime-nonce",
+      returnTo: "/",
+      createdAt: "2026-08-01T00:00:00.000Z",
+      expiresAt: "2026-08-01T00:10:00.000Z",
+    };
+    await authStore.createLoginAttempt(loginAttempt);
+    assert.deepEqual(
+      await authStore.consumeLoginAttempt(loginAttempt.stateHash, "2026-08-01T00:01:00.000Z"),
+      loginAttempt,
+    );
+    assert.equal(
+      await authStore.consumeLoginAttempt(loginAttempt.stateHash, "2026-08-01T00:01:00.000Z"),
+      undefined,
+    );
+    const storedGoogleIdentity = await authStore.upsertIdentity({
+      actorId: googlePrincipal.actorId,
+      googleSubject: "runtime-google-subject",
+      email: googlePrincipal.email,
+      displayName: googlePrincipal.displayName,
+      loginAt: "2026-08-01T00:01:00.000Z",
+    });
+    assert.equal(storedGoogleIdentity.actorId, googlePrincipal.actorId);
+    const sessionHash = `sha256:${"2".repeat(64)}`;
+    await authStore.createSession({
+      tokenHash: sessionHash,
+      actorId: storedGoogleIdentity.actorId,
+      createdAt: "2026-08-01T00:01:00.000Z",
+      expiresAt: "2026-08-08T00:01:00.000Z",
+    });
+    assert.deepEqual(
+      await authStore.getSession(sessionHash, "2026-08-01T00:02:00.000Z"),
+      { ...storedGoogleIdentity, expiresAt: "2026-08-08T00:01:00.000Z" },
+    );
+    const googleNote = await workspaceHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/research-sources",
+      body: {
+        kind: "note",
+        title: "Google identity audit",
+        text: "This source proves request-scoped Google identity attribution.",
+        idempotencyKey: "runtime-google-identity-note",
+      },
+    }, googlePrincipal);
+    assert.equal(googleNote.statusCode, 201);
+    assert.equal((objectBody(googleNote)["revision"] as { createdBy: string }).createdBy, googlePrincipal.actorId);
 
     const workspace = await workspaceHandler({
       method: "GET",
@@ -1890,6 +1955,13 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     runtime = new ProductRuntime(createPostgresRuntimeComposition(config, httpFactory, runtimeOptions));
     await runtime.start();
     assert.ok(workspaceHandler);
+    assert.ok(authStore);
+    assert.equal(
+      (await authStore.getSession(sessionHash, "2026-08-02T00:00:00.000Z"))?.actorId,
+      googlePrincipal.actorId,
+    );
+    await authStore.revokeSession(sessionHash);
+    assert.equal(await authStore.getSession(sessionHash, "2026-08-02T00:00:00.000Z"), undefined);
     assert.deepEqual(
       objectBody(await workspaceHandler({ method: "GET", path: contextPath }))["context"],
       objectBody(contextSaved)["context"],

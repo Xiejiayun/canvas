@@ -1,0 +1,241 @@
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  GoogleAuthIdentity,
+  GoogleAuthLoginAttempt,
+  GoogleAuthSession,
+  GoogleAuthStore,
+} from "@societas/product-runtime";
+
+import { createProductServer, type ProductApiHandlers } from "./app";
+import { createGoogleAuthService } from "./google-auth";
+
+const NOW = new Date("2026-08-01T02:00:00.000Z");
+
+function digest(value: string): string {
+  return `sha256:${createHash("sha256").update(value).digest("hex")}`;
+}
+
+function cookieValue(header: string, name: string): string {
+  const match = new RegExp(`(?:^|; )${name}=([^;]+)`, "u").exec(header);
+  if (match?.[1] === undefined) throw new Error(`Missing ${name} cookie`);
+  return match[1];
+}
+
+class MemoryGoogleAuthStore implements GoogleAuthStore {
+  readonly attempts = new Map<string, GoogleAuthLoginAttempt>();
+  readonly identities = new Map<string, GoogleAuthIdentity>();
+  readonly sessions = new Map<string, { actorId: string; expiresAt: string }>();
+  lastConsumed?: GoogleAuthLoginAttempt;
+
+  async createLoginAttempt(attempt: GoogleAuthLoginAttempt) {
+    this.attempts.set(attempt.stateHash, structuredClone(attempt));
+  }
+
+  async consumeLoginAttempt(stateHash: string, now: string) {
+    const attempt = this.attempts.get(stateHash);
+    if (attempt === undefined || attempt.expiresAt <= now) return undefined;
+    this.attempts.delete(stateHash);
+    this.lastConsumed = structuredClone(attempt);
+    return structuredClone(attempt);
+  }
+
+  async upsertIdentity(input: GoogleAuthIdentity) {
+    const existing = this.identities.get(input.googleSubject);
+    const identity = { ...input, actorId: existing?.actorId ?? input.actorId };
+    this.identities.set(input.googleSubject, identity);
+    return structuredClone(identity);
+  }
+
+  async createSession(input: { tokenHash: string; actorId: string; expiresAt: string }) {
+    this.sessions.set(input.tokenHash, { actorId: input.actorId, expiresAt: input.expiresAt });
+  }
+
+  async getSession(tokenHash: string, now: string): Promise<GoogleAuthSession | undefined> {
+    const session = this.sessions.get(tokenHash);
+    if (session === undefined || session.expiresAt <= now) return undefined;
+    const identity = [...this.identities.values()].find((candidate) => candidate.actorId === session.actorId);
+    return identity === undefined ? undefined : { ...structuredClone(identity), expiresAt: session.expiresAt };
+  }
+
+  async revokeSession(tokenHash: string) {
+    this.sessions.delete(tokenHash);
+  }
+}
+
+function service(store: MemoryGoogleAuthStore, overrides: Partial<Parameters<typeof createGoogleAuthService>[0]> = {}) {
+  return createGoogleAuthService({
+    store,
+    googleEnabled: true,
+    clientId: "canvas.apps.googleusercontent.com",
+    clientSecret: "google-secret",
+    redirectUri: "https://canvas.example.com/api/auth/google/callback",
+    allowedEmails: ["owner@example.com"],
+    allowedDomains: [],
+    sessionTtlMs: 7 * 24 * 60 * 60 * 1_000,
+    cookieSecure: true,
+    developmentAuth: false,
+    developmentActorId: "human-demo",
+    now: () => new Date(NOW),
+    exchangeCode: async () => ({ idToken: "id-token" }),
+    verifyIdToken: async () => ({
+      googleSubject: "google-subject-1",
+      email: "owner@example.com",
+      displayName: "Canvas Owner",
+    }),
+    ...overrides,
+  });
+}
+
+function beginState(started: Awaited<ReturnType<ReturnType<typeof service>["beginGoogleLogin"]>>) {
+  const state = cookieValue(started.stateCookie, "canvas_oauth_state");
+  return { state, cookie: `canvas_oauth_state=${state}` };
+}
+
+const servers: Awaited<ReturnType<typeof createProductServer>>[] = [];
+
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map(async (server) => server.close()));
+});
+
+describe("Google authentication", () => {
+  it("creates one-time state, nonce, and PKCE before redirecting to Google", async () => {
+    const store = new MemoryGoogleAuthStore();
+    const auth = service(store);
+    const started = await auth.beginGoogleLogin("/workflows");
+    const { state } = beginState(started);
+    const url = new URL(started.authorizationUrl);
+
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(url.searchParams.get("state")).toBe(state);
+    expect(url.searchParams.get("nonce")).toBeTruthy();
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("scope")).toBe("openid email profile");
+    expect(store.attempts.get(digest(state))?.returnTo).toBe("/workflows");
+    expect(started.stateCookie).toContain("HttpOnly");
+    expect(started.stateCookie).toContain("SameSite=Lax");
+    expect(started.stateCookie).toContain("Secure");
+  });
+
+  it("exchanges the code once, persists a stable actor, authenticates the session, and revokes logout", async () => {
+    const store = new MemoryGoogleAuthStore();
+    const exchangeCode = vi.fn(async () => ({ idToken: "id-token" }));
+    const auth = service(store, { exchangeCode });
+    const started = await auth.beginGoogleLogin("//evil.example/path");
+    const { state, cookie } = beginState(started);
+    const completed = await auth.completeGoogleLogin({ code: "google-code", state }, cookie);
+
+    expect(completed.returnTo).toBe("/");
+    expect(exchangeCode).toHaveBeenCalledWith(expect.objectContaining({
+      code: "google-code",
+      clientId: "canvas.apps.googleusercontent.com",
+      clientSecret: "google-secret",
+      codeVerifier: store.lastConsumed?.pkceVerifier,
+    }));
+    const sessionToken = cookieValue(completed.sessionCookie, "canvas_session");
+    expect(store.sessions.has(digest(sessionToken))).toBe(true);
+    expect(await auth.authenticate(`canvas_session=${sessionToken}`)).toEqual(completed.identity);
+    await expect(auth.completeGoogleLogin({ code: "google-code", state }, cookie)).rejects.toThrow(/already used/u);
+
+    const secondStarted = await auth.beginGoogleLogin();
+    const second = beginState(secondStarted);
+    const secondCompleted = await auth.completeGoogleLogin({ code: "second-code", state: second.state }, second.cookie);
+    expect(secondCompleted.identity.actorId).toBe(completed.identity.actorId);
+
+    const expired = await auth.logout(`canvas_session=${sessionToken}`);
+    expect(expired).toContain("Max-Age=0");
+    expect(await auth.authenticate(`canvas_session=${sessionToken}`)).toBeUndefined();
+  });
+
+  it("rejects state mismatch and accounts outside the configured access policy", async () => {
+    const store = new MemoryGoogleAuthStore();
+    const exchangeCode = vi.fn(async () => ({ idToken: "id-token" }));
+    const auth = service(store, {
+      exchangeCode,
+      verifyIdToken: async () => ({
+        googleSubject: "google-subject-2",
+        email: "outsider@example.net",
+        displayName: "Outsider",
+      }),
+    });
+    const started = await auth.beginGoogleLogin();
+    const { state, cookie } = beginState(started);
+    await expect(auth.completeGoogleLogin({ code: "code", state }, "canvas_oauth_state=different-state-token-1234567890")).rejects.toThrow(/did not match/u);
+    expect(exchangeCode).not.toHaveBeenCalled();
+    await expect(auth.completeGoogleLogin({ code: "code", state }, cookie)).rejects.toThrow(/not allowed/u);
+    expect(store.sessions.size).toBe(0);
+  });
+
+  it("verifies a Google RS256 ID token before accepting its claims", async () => {
+    const store = new MemoryGoogleAuthStore();
+    const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const jwk = publicKey.export({ format: "jwk" });
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      keys: [{ ...jwk, kid: "google-key-1", alg: "RS256", use: "sig" }],
+    })));
+    const auth = service(store, {
+      allowedEmails: [],
+      allowedDomains: ["example.com"],
+      fetchImpl,
+      exchangeCode: async () => {
+        const nonce = store.lastConsumed?.nonce;
+        if (nonce === undefined) throw new Error("missing nonce");
+        const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "google-key-1" })).toString("base64url");
+        const claims = Buffer.from(JSON.stringify({
+          iss: "https://accounts.google.com",
+          aud: "canvas.apps.googleusercontent.com",
+          sub: "google-subject-signed",
+          email: "verified@example.com",
+          email_verified: true,
+          name: "Verified User",
+          nonce,
+          iat: Math.floor(NOW.getTime() / 1_000),
+          exp: Math.floor(NOW.getTime() / 1_000) + 3_600,
+        })).toString("base64url");
+        const signature = sign("RSA-SHA256", Buffer.from(`${header}.${claims}`), privateKey).toString("base64url");
+        return { idToken: `${header}.${claims}.${signature}` };
+      },
+      verifyIdToken: undefined,
+    });
+    const started = await auth.beginGoogleLogin();
+    const callback = beginState(started);
+    const completed = await auth.completeGoogleLogin({ code: "signed-code", state: callback.state }, callback.cookie);
+    expect(completed.identity.email).toBe("verified@example.com");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("protects product APIs and passes the authenticated principal to runtime handlers", async () => {
+    const store = new MemoryGoogleAuthStore();
+    const auth = service(store);
+    const handler = vi.fn(async () => ({ statusCode: 200, body: { ok: true } }));
+    const handlers: ProductApiHandlers = {
+      workspace: handler,
+      workflowGraph: handler,
+      workflowRun: handler,
+      boardCommand: handler,
+      candidateApply: handler,
+      undoRedo: handler,
+      presence: handler,
+      agentLifecycle: handler,
+    };
+    const server = await createProductServer({ apiHandlers: handlers, auth, serveStatic: false });
+    servers.push(server);
+
+    expect((await server.inject({ method: "GET", url: "/api/projects/project-1/workspace" })).statusCode).toBe(401);
+    const started = await auth.beginGoogleLogin();
+    const callback = beginState(started);
+    const completed = await auth.completeGoogleLogin({ code: "code", state: callback.state }, callback.cookie);
+    const sessionToken = cookieValue(completed.sessionCookie, "canvas_session");
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: { cookie: `canvas_session=${sessionToken}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(handler).toHaveBeenLastCalledWith(
+      { method: "GET", path: "/api/projects/project-1/workspace" },
+      completed.identity,
+    );
+  });
+});

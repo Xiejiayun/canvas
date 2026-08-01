@@ -248,6 +248,19 @@ describe("A25 product client", () => {
     expect(markup).not.toContain("Start with a signal");
   });
 
+  it("shows the authenticated Google account and a sign-out control", () => {
+    const markup = renderToStaticMarkup(<App authUser={{
+      actorId: "google:actor-1",
+      email: "owner@example.com",
+      displayName: "Canvas Owner",
+      authMethod: "google",
+    }} onSignOut={async () => undefined} />);
+
+    expect(markup).toContain("Canvas Owner");
+    expect(markup).toContain("owner@example.com");
+    expect(markup).toContain('aria-label="Sign out"');
+  });
+
   it("renders the deterministic renderer workspace from the query switch", () => {
     const originalWindow = globalThis.window;
     Object.defineProperty(globalThis, "window", {

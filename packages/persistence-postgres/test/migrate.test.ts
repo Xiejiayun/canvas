@@ -460,3 +460,30 @@ test("v21 persists Folder Synthesis provenance and per-member processing evidenc
   assert.match(members, /processed_characters/);
   assert.match(members, /truncated = \(processed_characters < input_characters\)/);
 });
+
+test("v22 persists Google identities, one-time login attempts, and revocable sessions", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+  const identity = queries.find((query) => query.startsWith("CREATE TABLE google_auth_identity ("));
+  const attempt = queries.find((query) => query.startsWith("CREATE TABLE google_auth_login_attempt ("));
+  const session = queries.find((query) => query.startsWith("CREATE TABLE google_auth_session ("));
+  assert.ok(identity);
+  assert.ok(attempt);
+  assert.ok(session);
+  assert.match(identity, /UNIQUE \(tenant_id, google_subject\)/);
+  assert.match(identity, /UNIQUE \(tenant_id, normalized_email\)/);
+  assert.match(attempt, /expires_at > created_at/);
+  assert.match(session, /REFERENCES google_auth_identity/);
+});

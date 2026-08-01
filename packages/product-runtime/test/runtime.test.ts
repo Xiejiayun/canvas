@@ -8,6 +8,7 @@ import {
   type RuntimePool,
   type RuntimeRelay,
   type RuntimeWorker,
+  type GoogleAuthStore,
 } from "../src/index.js";
 
 interface Deferred {
@@ -80,6 +81,14 @@ function createComposition(input?: {
       await input?.closeGate?.promise;
     },
   };
+  const authStore: GoogleAuthStore = {
+    async createLoginAttempt() {},
+    async consumeLoginAttempt() { return undefined; },
+    async upsertIdentity(input) { return input; },
+    async createSession() {},
+    async getSession() { return undefined; },
+    async revokeSession() {},
+  };
   const composition: RuntimeComposition<FakePool> = {
     async openPool() {
       log.push("openPool");
@@ -102,6 +111,7 @@ function createComposition(input?: {
         workflowRunHandler: async () => ({ statusCode: 200, body: {} }),
         handler: async () => ({ statusCode: 200, body: {} }),
         candidateHandler: async () => ({ statusCode: 200, body: {} }),
+        authStore,
         worker,
         relay,
       };

@@ -5,8 +5,10 @@ import {
   type PostgresRuntimeHttpFactory,
   type ProductRuntimeConfig,
 } from "@societas/product-runtime";
+import { readFile } from "node:fs/promises";
 
 import { createProductServer, type ApiHandler } from "./app.js";
+import { createGoogleAuthService } from "./google-auth.js";
 
 const unavailableHandler: ApiHandler = async () => ({
   statusCode: 501,
@@ -21,9 +23,30 @@ const unavailableHandler: ApiHandler = async () => ({
 function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFactory {
   return {
     async build(input) {
+      const googleClientSecret = config.googleClientSecret
+        ?? (config.googleClientSecretFile === undefined
+          ? undefined
+          : (await readFile(config.googleClientSecretFile, "utf8")).trim());
+      if (config.googleAuthEnabled && (googleClientSecret === undefined || googleClientSecret.length === 0)) {
+        throw new Error("Google client secret is empty");
+      }
+      const auth = createGoogleAuthService({
+        store: input.authStore,
+        googleEnabled: config.googleAuthEnabled,
+        clientId: config.googleClientId,
+        clientSecret: googleClientSecret,
+        redirectUri: config.googleRedirectUri,
+        allowedEmails: config.authAllowedEmails,
+        allowedDomains: config.authAllowedDomains,
+        sessionTtlMs: config.authSessionTtlMs,
+        cookieSecure: config.authCookieSecure,
+        developmentAuth: config.devAuthEnabled,
+        developmentActorId: config.callerActorId,
+      });
       const app = await createProductServer({
         logger: true,
         runtime: { isReady: input.isReady },
+        auth,
         apiHandlers: {
           workspace: input.workspaceHandler,
           workflowGraph: input.workflowGraphHandler,

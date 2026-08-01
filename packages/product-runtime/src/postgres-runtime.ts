@@ -100,6 +100,11 @@ import {
 } from "./research-folder-synthesis-provider.js";
 import type { ResearchUrlImporter } from "./research-url-importer.js";
 import type { YouTubeTranscriptImporter } from "./youtube-transcript-importer.js";
+import {
+  PostgresGoogleAuthStore,
+  type GoogleAuthStore,
+  type ProductRequestIdentity,
+} from "./google-auth-store.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -113,14 +118,20 @@ export interface PostgresRuntimeCompositionOptions {
 
 export interface PostgresRuntimeHttpFactory {
   build(input: {
-    workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    workflowGraphHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    workflowRunHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
+    workspaceHandler: ProductRuntimeApiHandler;
+    workflowGraphHandler: ProductRuntimeApiHandler;
+    workflowRunHandler: ProductRuntimeApiHandler;
+    handler: ProductRuntimeApiHandler;
+    candidateHandler: ProductRuntimeApiHandler;
+    authStore: GoogleAuthStore;
     isReady(): boolean;
   }): Promise<RuntimeHttpServer>;
 }
+
+export type ProductRuntimeApiHandler = (
+  raw: unknown,
+  identity?: ProductRequestIdentity,
+) => Promise<{ statusCode: number; body: unknown }>;
 
 function now(): ISODateTime {
   return new Date().toISOString() as ISODateTime;
@@ -821,6 +832,33 @@ function requestMethod(raw: unknown): string | undefined {
     : undefined;
 }
 
+function requestActorId(
+  config: ProductRuntimeConfig,
+  identity: ProductRequestIdentity | undefined,
+): string | undefined {
+  if (identity === undefined) {
+    return config.devAuthEnabled && config.nodeEnv !== "production"
+      ? config.callerActorId
+      : undefined;
+  }
+  return typeof identity.actorId === "string"
+    && identity.actorId.length > 0
+    && identity.actorId.length <= 240
+    ? identity.actorId
+    : undefined;
+}
+
+function unauthenticatedRuntimeResponse() {
+  return Promise.resolve({
+    statusCode: 404,
+    body: { rejection: { code: "resource_not_found", message: "Resource not found." } },
+  });
+}
+
+function authenticatedConfig(config: ProductRuntimeConfig, actorId: string): ProductRuntimeConfig {
+  return { ...config, callerActorId: actorId, devAuthEnabled: true };
+}
+
 export function createPostgresCandidateHandler(
   sql: SqlClient,
   config: ProductRuntimeConfig,
@@ -942,7 +980,7 @@ export function createPostgresRuntimeComposition(
         heartbeatMs: config.workerHeartbeatMs,
         idleBackoffMs: config.workerIdleBackoffMs,
       });
-      const workspaceLifecycleHandler = createWorkspaceReadHandler({
+      const workspacePort: Parameters<typeof createWorkspaceReadHandler>[0] = {
         getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
         getProjectContextRevision: (projectId, revisionId) => projectContextStore.getRevision(projectId, revisionId),
         getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
@@ -952,72 +990,87 @@ export function createPostgresRuntimeComposition(
         markRevisionKept: (artifactId, revisionId) => artifactStore.markRevisionKept(artifactId, revisionId),
         discardDraft: (artifactId, revisionId, deletedAt) => artifactStore.discardDraft(artifactId, revisionId, deletedAt),
         applyCommand: (command, context) => boardService.applyCommand(command, context),
-      }, {
-        projectId: config.projectId,
-        boardId: config.boardId,
-        tenantId: config.tenantId,
-        actorId: config.callerActorId,
-        enabledModelIds: config.enabledModelIds,
-      }, undefined, generationProvider);
-      const projectContextHandler = createProjectContextHandler(
-        projectContextStore,
-        projectContextSaveFacade,
-        {
-          tenantId: config.tenantId,
-          projectId: config.projectId,
-          boardId: config.boardId,
-          actorId: config.callerActorId,
-          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
-          now,
-          newId: randomUUID,
-        },
-      );
-      const researchSourceHandler = createResearchSourceHandler(researchSourceStore, {
-        projectId: config.projectId,
-        actorId: config.callerActorId,
-        authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
-        now,
-        newId: randomUUID,
-      }, options.researchUrlImporter, options.youtubeTranscriptImporter);
-      const researchFolderHandler = createResearchFolderHandler(
-        researchFolderStore,
-        researchSourceHandler,
-        {
-          projectId: config.projectId,
-          actorId: config.callerActorId,
-          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
-          now,
-          newId: randomUUID,
-        },
-      );
+      };
       const folderSynthesisProvider = config.providerMode === "aerial"
         ? new AerialResearchFolderSynthesisProvider(aerialOptions)
         : deterministicResearchFolderSynthesisProvider;
-      const researchFolderSynthesisHandler = createResearchFolderSynthesisHandler(
-        researchFolderStore,
-        researchSourceStore,
-        folderSynthesisProvider,
-        {
+      const workspaceHandlerFor = (actorId: string) => {
+        const authorizeProject = (projectId: string) => projectId === config.projectId;
+        const workspaceLifecycleHandler = createWorkspaceReadHandler(workspacePort, {
           projectId: config.projectId,
-          actorId: config.callerActorId,
-          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
-          allowedModelIds: config.enabledModelIds,
-          defaultModelId: config.modelOrAgentId,
-          timeoutMs: config.aerialTimeoutMs,
+          boardId: config.boardId,
+          tenantId: config.tenantId,
+          actorId,
+          enabledModelIds: config.enabledModelIds,
+        }, undefined, generationProvider);
+        const projectContextHandler = createProjectContextHandler(
+          projectContextStore,
+          projectContextSaveFacade,
+          {
+            tenantId: config.tenantId,
+            projectId: config.projectId,
+            boardId: config.boardId,
+            actorId,
+            authorizeProject,
+            now,
+            newId: randomUUID,
+          },
+        );
+        const researchSourceHandler = createResearchSourceHandler(researchSourceStore, {
+          projectId: config.projectId,
+          actorId,
+          authorizeProject,
           now,
           newId: randomUUID,
-        },
-      );
-      const workspaceHandler = (raw: unknown) => {
-        const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
-          ? (raw as Record<string, unknown>)["path"]
-          : undefined;
-        if (typeof path === "string" && /^\/api\/projects\/[^/]+\/context(?:\?|$)/u.test(path)) return projectContextHandler(raw);
-        if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-sources(?:\/|\?|$)/u.test(path)) return researchSourceHandler(raw);
-        if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders\/[^/]+\/syntheses(?:\/|\?|$)/u.test(path)) return researchFolderSynthesisHandler(raw);
-        if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
-        return workspaceLifecycleHandler(raw);
+        }, options.researchUrlImporter, options.youtubeTranscriptImporter);
+        const researchFolderHandler = createResearchFolderHandler(
+          researchFolderStore,
+          researchSourceHandler,
+          {
+            projectId: config.projectId,
+            actorId,
+            authorizeProject,
+            now,
+            newId: randomUUID,
+          },
+        );
+        const researchFolderSynthesisHandler = createResearchFolderSynthesisHandler(
+          researchFolderStore,
+          researchSourceStore,
+          folderSynthesisProvider,
+          {
+            projectId: config.projectId,
+            actorId,
+            authorizeProject,
+            allowedModelIds: config.enabledModelIds,
+            defaultModelId: config.modelOrAgentId,
+            timeoutMs: config.aerialTimeoutMs,
+            now,
+            newId: randomUUID,
+          },
+        );
+        return (raw: unknown) => {
+          const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
+            ? (raw as Record<string, unknown>)["path"]
+            : undefined;
+          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/context(?:\?|$)/u.test(path)) return projectContextHandler(raw);
+          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-sources(?:\/|\?|$)/u.test(path)) return researchSourceHandler(raw);
+          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders\/[^/]+\/syntheses(?:\/|\?|$)/u.test(path)) return researchFolderSynthesisHandler(raw);
+          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
+          return workspaceLifecycleHandler(raw);
+        };
       };
+      const workspaceHandler: ProductRuntimeApiHandler = (raw, identity) => {
+        const actorId = requestActorId(config, identity);
+        return actorId === undefined ? unauthenticatedRuntimeResponse() : workspaceHandlerFor(actorId)(raw);
+      };
+      const serviceIdentity: ProductRequestIdentity = {
+        actorId: config.agentActorId,
+        email: `${config.agentActorId}@service.invalid`,
+        displayName: "Canvas Agent",
+        authMethod: "service",
+      };
+      const internalWorkspaceHandler = (raw: unknown) => workspaceHandler(raw, serviceIdentity);
       const researchProvider = config.providerMode === "aerial"
         ? new AerialWorkflowResearchProvider(aerialOptions)
         : deterministicWorkflowResearchProvider;
@@ -1032,7 +1085,7 @@ export function createPostgresRuntimeComposition(
         runStore: workflowRunStore,
         executor: new ProductWorkflowBlockExecutor(
           { projectId: config.projectId },
-          { workspaceHandler, researchProvider, listProvider, tableProvider },
+          { workspaceHandler: internalWorkspaceHandler, researchProvider, listProvider, tableProvider },
         ),
         clock: { now },
         mintEventId: randomUUID,
@@ -1046,53 +1099,74 @@ export function createPostgresRuntimeComposition(
         clock: new RealWorkerClock(),
         mintLeaseToken: randomUUID,
       });
-      const lifecycleHandler = createPostgresLifecycleHandler(facade, config);
-      const orchestrationHandler = createAgentOrchestrationHandler(
-        agentOrchestrationStore,
-        facade,
-        blobStore,
-        {
+      const workflowGraphHandler: ProductRuntimeApiHandler = (raw, identity) => {
+        const actorId = requestActorId(config, identity);
+        if (actorId === undefined) return unauthenticatedRuntimeResponse();
+        return createWorkflowGraphHandler(workflowGraphStore, {
           projectId: config.projectId,
           boardId: config.boardId,
-          callerActorId: config.callerActorId,
-          agentActorId: config.agentActorId,
-          authorizeBoard: (boardId) => config.devAuthEnabled && boardId === config.boardId,
-          now,
-        },
-      );
-      return {
-        workspaceHandler,
-        workflowGraphHandler: createWorkflowGraphHandler(workflowGraphStore, {
-          projectId: config.projectId,
-          boardId: config.boardId,
-          actorId: config.callerActorId,
-          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
-        }),
-        workflowRunHandler: createWorkflowRunHandler({
+          actorId,
+          authorizeProject: (projectId) => projectId === config.projectId,
+        })(raw);
+      };
+      const workflowRunHandler: ProductRuntimeApiHandler = (raw, identity) => {
+        const actorId = requestActorId(config, identity);
+        if (actorId === undefined) return unauthenticatedRuntimeResponse();
+        return createWorkflowRunHandler({
           graphReader: workflowGraphStore,
           runStore: workflowRunStore,
           branchDecisions: workflowBranchDecisions,
           engine: workflowEngine,
         }, {
           projectId: config.projectId,
-          actorId: config.callerActorId,
-          authorizeProject: (projectId) => config.devAuthEnabled && projectId === config.projectId,
+          actorId,
+          authorizeProject: (projectId) => projectId === config.projectId,
           modelRoutes: config.enabledModelIds.map((modelId) => ({
             providerId: config.providerId,
             modelId,
             displayName: modelId,
           })),
-        }),
-        handler: (raw) => {
-          const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
-            ? (raw as Record<string, unknown>)["path"]
-            : undefined;
-          const pathname = typeof path === "string" ? path.split("?", 1)[0] ?? "" : "";
-          return /^\/api\/boards\/[^/]+\/agent-tasks\/[^/]+\/orchestration-runs(?:\/|$)/u.test(pathname)
-            ? orchestrationHandler(raw)
-            : lifecycleHandler(raw);
-        },
-        candidateHandler: createPostgresCandidateHandler(resource.sql, config),
+        })(raw);
+      };
+      const lifecycleApiHandler: ProductRuntimeApiHandler = (raw, identity) => {
+        const actorId = requestActorId(config, identity);
+        if (actorId === undefined) return unauthenticatedRuntimeResponse();
+        const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
+          ? (raw as Record<string, unknown>)["path"]
+          : undefined;
+        const pathname = typeof path === "string" ? path.split("?", 1)[0] ?? "" : "";
+        if (/^\/api\/boards\/[^/]+\/agent-tasks\/[^/]+\/orchestration-runs(?:\/|$)/u.test(pathname)) {
+          return createAgentOrchestrationHandler(
+            agentOrchestrationStore,
+            facade,
+            blobStore,
+            {
+              projectId: config.projectId,
+              boardId: config.boardId,
+              callerActorId: actorId,
+              agentActorId: config.agentActorId,
+              authorizeBoard: (boardId) => boardId === config.boardId,
+              now,
+            },
+          )(raw);
+        }
+        return createPostgresLifecycleHandler(
+          facade,
+          authenticatedConfig(config, actorId),
+        )(raw);
+      };
+      const candidate = createPostgresCandidateHandler(resource.sql, config);
+      const candidateHandler: ProductRuntimeApiHandler = (raw, identity) => {
+        const actorId = requestActorId(config, identity);
+        return actorId === undefined ? unauthenticatedRuntimeResponse() : candidate(raw);
+      };
+      return {
+        workspaceHandler,
+        workflowGraphHandler,
+        workflowRunHandler,
+        handler: lifecycleApiHandler,
+        candidateHandler,
+        authStore: new PostgresGoogleAuthStore(resource.sql, config.tenantId),
         worker: new CompositeRuntimeWorker([agentWorker, workflowWorker]),
         relay: new RelayLoop(pump, config.relayPollMs),
       };

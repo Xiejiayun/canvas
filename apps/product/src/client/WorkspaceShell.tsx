@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowLeft, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Command, Cpu, Download, FolderPlus, GitBranch, Image, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Shapes, Sparkles, Trash2, Type, Undo2, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Command, Cpu, Download, FolderPlus, GitBranch, Image, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Shapes, Sparkles, Trash2, Type, Undo2, UserRound, X } from "lucide-react";
 import {
   MAX_ARTIFACT_REFERENCE_PINS,
   buildPromptContextProjection,
@@ -13,6 +13,7 @@ import "@xyflow/react/dist/style.css";
 import "konsta/react/theme.css";
 import "./workspace.css";
 import { buildCanvasSearchIndex, searchCanvas, type CanvasSearchResult } from "./canvas-search";
+import type { AuthUser } from "./auth-client";
 import { nextClientId } from "./client-id";
 import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
 import { InfiniteCanvas } from "./InfiniteCanvas";
@@ -45,6 +46,8 @@ interface WorkspaceShellProps {
   projectMemoryStatus?: ProjectMemoryStatus;
   projectMemoryMessage?: string;
   workflowApi?: WorkflowApi;
+  authUser?: AuthUser;
+  onSignOut?(): Promise<void>;
   canvasOrganizationPending?: boolean;
   canvasOrganizationMessage?: string;
   dispatch: Dispatch<WorkspaceAction>;
@@ -470,7 +473,7 @@ function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose():
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
-export function WorkspaceShell({ state, operator, view, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, view, authUser, onSignOut, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
@@ -540,12 +543,13 @@ export function WorkspaceShell({ state, operator, view, projectContext, projectM
         {selected?.kind === "diagram" ? <><RailButton label="Export SVG" onClick={() => downloadDiagramSvg(selected)}><Download size={18} /></RailButton><RailButton label="Export PNG" onClick={() => void downloadDiagramPng(selected)}><Image size={18} /></RailButton></> : null}
         {selected?.status === "draft" ? <><RailButton label="Keep draft" disabled={draftActionPending} onClick={onKeep}><Save size={18} /></RailButton><RailButton label="Discard draft" disabled={draftActionPending} onClick={onRevert}><RotateCcw size={18} /></RailButton></> : null}
       </> : null}
+      {authUser === undefined ? null : <RailButton label={`Sign out ${authUser.email}`} onClick={() => void onSignOut?.()}><LogOut size={18} /></RailButton>}
     </nav></Tooltip.Provider>
     <main className="session-canvas">
       {view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} /> : <><section className="canvas-workspace">
         <header className="workspace-topbar">
           <div className="session-meta"><span className="workspace-symbol"><Command size={15} /></span><div><small>Canvas / editable workspace</small><strong>{state.projectName}</strong></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
-          <div className="workspace-telemetry"><span><Cpu size={13} />Canvas runtime</span><span><Layers3 size={13} />{state.prototypes.length} surfaces</span><button type="button" onClick={focusPrompt}><Sparkles size={14} />Ask Canvas<kbd>{modifierLabel} K</kbd></button></div>
+          <div className="workspace-telemetry"><span><Cpu size={13} />Canvas runtime</span><span><Layers3 size={13} />{state.prototypes.length} surfaces</span>{authUser === undefined ? null : <span title={authUser.email}><UserRound size={13} />{authUser.displayName}</span>}<button type="button" onClick={focusPrompt}><Sparkles size={14} />Ask Canvas<kbd>{modifierLabel} K</kbd></button></div>
         </header>
         <InfiniteCanvas state={state} dispatch={dispatch} navigationTarget={navigationTarget} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
           const base = organizationBase("move-frame");

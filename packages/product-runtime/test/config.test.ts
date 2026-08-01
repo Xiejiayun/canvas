@@ -16,6 +16,9 @@ test("parses deterministic local Demo defaults", () => {
   assert.equal(config.databasePoolSize, 10);
   assert.equal(config.boardId, "board-demo");
   assert.equal(config.devAuthEnabled, true);
+  assert.equal(config.googleAuthEnabled, false);
+  assert.equal(config.authCookieSecure, false);
+  assert.equal(config.authSessionTtlMs, 7 * 24 * 60 * 60 * 1_000);
   assert.equal(config.providerMode, "fake");
   assert.deepEqual(config.enabledModelIds, ["deterministic-fake-v1", "deterministic-fake-v2"]);
   assert.equal(config.aerialBaseUrl, "http://127.0.0.1:18181/v1");
@@ -46,6 +49,11 @@ test("rejects invalid fail-closed configuration", () => {
     ["invalid pool size", { ...BASE_ENV, DATABASE_POOL_SIZE: "0" }],
     ["invalid port", { ...BASE_ENV, PORT: "65536" }],
     ["invalid relay interval", { ...BASE_ENV, RELAY_POLL_MS: "1.5" }],
+    ["partial Google auth", { ...BASE_ENV, GOOGLE_CLIENT_ID: "client.apps.googleusercontent.com" }],
+    ["conflicting Google secrets", { ...BASE_ENV, GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret", GOOGLE_CLIENT_SECRET_FILE: "secret.txt", GOOGLE_REDIRECT_URI: "http://127.0.0.1:3000/api/auth/google/callback" }],
+    ["invalid allowed email", { ...BASE_ENV, AUTH_ALLOWED_EMAILS: "not-an-email" }],
+    ["invalid allowed domain", { ...BASE_ENV, AUTH_ALLOWED_DOMAINS: "https://example.com" }],
+    ["long session", { ...BASE_ENV, AUTH_SESSION_TTL_HOURS: "721" }],
     ["unsupported provider", { ...BASE_ENV, PROVIDER_MODE: "remote" }],
     ["missing aerial key file", { ...BASE_ENV, PROVIDER_MODE: "aerial" }],
     ["too many models", { ...BASE_ENV, ENABLED_MODEL_IDS: "a,b,c,d,e,f,g,h,i" }],
@@ -70,6 +78,23 @@ test("forbids development authentication in production", () => {
     /dev auth is forbidden in production/,
   );
 
-  const config = parseProductRuntimeConfig({ ...BASE_ENV, NODE_ENV: "production" });
+  assert.throws(
+    () => parseProductRuntimeConfig({ ...BASE_ENV, NODE_ENV: "production" }),
+    /Google auth is required in production/,
+  );
+
+  const config = parseProductRuntimeConfig({
+    ...BASE_ENV,
+    NODE_ENV: "production",
+    GOOGLE_CLIENT_ID: "client.apps.googleusercontent.com",
+    GOOGLE_CLIENT_SECRET_FILE: "/run/secrets/google-client-secret",
+    GOOGLE_REDIRECT_URI: "https://canvas.example.com/api/auth/google/callback",
+    AUTH_ALLOWED_EMAILS: "Owner@Example.com",
+    AUTH_ALLOWED_DOMAINS: "team.example.com",
+  });
   assert.equal(config.devAuthEnabled, false);
+  assert.equal(config.googleAuthEnabled, true);
+  assert.equal(config.authCookieSecure, true);
+  assert.deepEqual(config.authAllowedEmails, ["owner@example.com"]);
+  assert.deepEqual(config.authAllowedDomains, ["team.example.com"]);
 });

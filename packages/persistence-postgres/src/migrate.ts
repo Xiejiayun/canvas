@@ -1285,6 +1285,41 @@ const MIGRATIONS: readonly Migration[] = [
          WHERE kind = 'folder_synthesis'`,
     ],
   },
+  {
+    version: 22,
+    name: "google_auth_sessions",
+    statements: [
+      `CREATE TABLE google_auth_identity (
+         tenant_id TEXT NOT NULL, actor_id TEXT NOT NULL, google_subject TEXT NOT NULL,
+         email TEXT NOT NULL, normalized_email TEXT NOT NULL, display_name TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL, last_login_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, actor_id), UNIQUE (tenant_id, google_subject),
+         UNIQUE (tenant_id, normalized_email),
+         CONSTRAINT google_auth_identity_email_check CHECK (
+           email <> '' AND normalized_email = lower(email) AND normalized_email = btrim(normalized_email)
+         ),
+         CONSTRAINT google_auth_identity_subject_check CHECK (google_subject <> ''),
+         CONSTRAINT google_auth_identity_name_check CHECK (display_name <> ''))`,
+      `CREATE TABLE google_auth_login_attempt (
+         tenant_id TEXT NOT NULL, state_hash TEXT NOT NULL, pkce_verifier TEXT NOT NULL,
+         nonce TEXT NOT NULL, return_to TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL,
+         expires_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, state_hash),
+         CONSTRAINT google_auth_login_attempt_expiry_check CHECK (expires_at > created_at),
+         CONSTRAINT google_auth_login_attempt_return_check CHECK (
+           return_to LIKE '/%' AND return_to NOT LIKE '//%'
+         ))`,
+      `CREATE TABLE google_auth_session (
+         tenant_id TEXT NOT NULL, token_hash TEXT NOT NULL, actor_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, token_hash),
+         FOREIGN KEY (tenant_id, actor_id) REFERENCES google_auth_identity (tenant_id, actor_id),
+         CONSTRAINT google_auth_session_expiry_check CHECK (expires_at > created_at))`,
+      `CREATE INDEX google_auth_session_expiry_idx ON google_auth_session (expires_at)`,
+      `CREATE INDEX google_auth_session_actor_idx ON google_auth_session (tenant_id, actor_id, expires_at DESC)`,
+      `CREATE INDEX google_auth_login_attempt_expiry_idx ON google_auth_login_attempt (expires_at)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

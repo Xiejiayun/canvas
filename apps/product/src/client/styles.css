@@ -30,6 +30,26 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 ::selection { background: rgb(37 99 235 / 18%); color: #172033; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
+.auth-shell { display: grid; width: 100%; min-height: 100%; place-items: center; padding: 28px; background: radial-gradient(circle at 50% 0%, #edf3ff 0, #f7f9fc 38%, #eef2f7 100%); }
+.auth-card { display: grid; width: min(420px, 100%); gap: 26px; padding: 30px; border: 1px solid rgb(198 211 230 / 85%); border-radius: 22px; background: rgb(255 255 255 / 94%); box-shadow: 0 24px 70px rgb(30 51 82 / 14%); }
+.auth-card > header { display: flex; align-items: center; gap: 11px; }
+.auth-card > header > span { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; background: #e9f0ff; color: #2f67bd; }
+.auth-card > header > div { display: grid; gap: 2px; }
+.auth-card > header strong { color: #1e2d44; font-size: 16px; }
+.auth-card > header small { color: #7d899a; font-size: 11px; }
+.auth-intro { display: grid; gap: 8px; }
+.auth-intro h1, .auth-intro p { margin: 0; }
+.auth-intro h1 { color: #19283d; font-size: 30px; letter-spacing: -.035em; }
+.auth-intro p { color: #66758a; font-size: 13px; line-height: 1.65; }
+.google-sign-in { display: grid; min-height: 52px; grid-template-columns: 28px 1fr auto; align-items: center; gap: 10px; padding: 0 14px; border: 1px solid #cfd9e8; border-radius: 12px; background: #fff; color: #2a3c56; box-shadow: 0 5px 16px rgb(26 46 76 / 7%); text-decoration: none; transition: border-color .16s, box-shadow .16s, transform .16s; }
+.google-sign-in:hover { border-color: #9eb4d2; box-shadow: 0 9px 24px rgb(26 46 76 / 11%); transform: translateY(-1px); }
+.google-sign-in > span { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 8px; background: #f2f5fa; color: #4285f4; font-size: 15px; font-weight: 800; }
+.google-sign-in strong { font-size: 13px; text-align: left; }
+.auth-policy { color: #8290a2; font-size: 10px; line-height: 1.5; text-align: center; }
+.auth-error { padding: 10px 12px; border: 1px solid #fecaca; border-radius: 10px; margin: 0; background: #fff5f5; color: #b42318; font-size: 11px; line-height: 1.5; }
+.auth-loading { display: grid; min-height: 180px; place-items: center; gap: 10px; color: #5d6d83; }
+.auth-loading svg { animation: authSpin 1s linear infinite; }
+
 .brand-symbol { display: grid; width: 38px; height: 38px; flex: none; place-items: center; border: 1px solid #bfdbfe; border-radius: 12px; background: #eff6ff; color: #2563eb; box-shadow: 0 5px 16px rgb(37 99 235 / 8%); }
 
 /* Entry shell */
@@ -48,6 +68,14 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 .session-card:hover { border-color: #bfdbfe; background: #f8fbff; box-shadow: var(--shadow-sm); transform: translateY(-1px); }
 .session-card strong { overflow: hidden; font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .session-card span { color: #94a3b8; font-size: 9px; text-transform: uppercase; }
+.session-account { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 10px; border: 1px solid #dbe3ef; border-radius: 12px; margin-top: 12px; background: #f8fafc; }
+.session-account > span { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 10px; background: #e8eef9; color: #315f9a; font-size: 12px; font-weight: 800; text-transform: uppercase; }
+.session-account > div { display: grid; min-width: 0; gap: 2px; }
+.session-account strong, .session-account small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-account strong { color: #27364d; font-size: 11px; }
+.session-account small { color: #7a8799; font-size: 9px; }
+.session-account button { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid #d8e1ed; border-radius: 8px; background: #fff; color: #637188; cursor: pointer; }
+.session-account button:hover { border-color: #b9c8dc; color: #334155; }
 
 .home-main { position: relative; display: grid; place-content: center; padding: 54px clamp(36px, 7vw, 112px); overflow: hidden; background-color: #f8fafc; background-image: radial-gradient(circle at 72% 10%, rgb(219 234 254 / 75%), transparent 34%), linear-gradient(rgb(37 99 235 / 4%) 1px, transparent 1px), linear-gradient(90deg, rgb(37 99 235 / 4%) 1px, transparent 1px); background-size: auto, 40px 40px, 40px 40px; }
 .home-intro, .home-composer, .prompt-starters, .home-workflow-entry { position: relative; width: min(790px, calc(100vw - 410px)); animation: homeReveal .42s cubic-bezier(.2, .75, .2, 1) both; }
@@ -78,6 +106,7 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 .prompt-examples button:hover svg { opacity: 1; transform: translateX(0); }
 
 @keyframes homeReveal { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes authSpin { to { transform: rotate(360deg); } }
 
 @media (max-width: 980px) {
   .home-shell { grid-template-columns: 244px 1fr; }
@@ -93,6 +122,7 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
   .session-sidebar { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; padding: 10px 12px; border-right: 0; border-bottom: 1px solid #dbe3ef; }
   .brand-lockup { padding: 0; }
   .session-heading, .session-list { display: none; }
+  .session-account { display: none; }
   .new-session { min-height: 40px; }
   .home-main { padding: 30px 18px; }
   .home-intro, .home-composer, .prompt-starters, .home-workflow-entry { width: calc(100vw - 36px); }

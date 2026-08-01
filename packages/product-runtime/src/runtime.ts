@@ -1,3 +1,5 @@
+import type { GoogleAuthStore, ProductRequestIdentity } from "./google-auth-store.js";
+
 export interface RuntimePool {
   close(): Promise<void>;
 }
@@ -17,25 +19,32 @@ export interface RuntimeHttpServer {
   close(): Promise<void>;
 }
 
+export type RuntimeApiHandler = (
+  raw: unknown,
+  identity?: ProductRequestIdentity,
+) => Promise<{ statusCode: number; body: unknown }>;
+
 export interface RuntimeComposition<TPool extends RuntimePool> {
   openPool(): Promise<TPool>;
   migrate(pool: TPool): Promise<void>;
   recover(pool: TPool): Promise<void>;
   buildLifecycle(pool: TPool): Promise<{
-    workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    workflowGraphHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    workflowRunHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
+    workspaceHandler: RuntimeApiHandler;
+    workflowGraphHandler: RuntimeApiHandler;
+    workflowRunHandler: RuntimeApiHandler;
+    handler: RuntimeApiHandler;
+    candidateHandler: RuntimeApiHandler;
+    authStore: GoogleAuthStore;
     worker: RuntimeWorker;
     relay: RuntimeRelay;
   }>;
   buildHttp(input: {
-    workspaceHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    workflowGraphHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    workflowRunHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    handler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
-    candidateHandler: (raw: unknown) => Promise<{ statusCode: number; body: unknown }>;
+    workspaceHandler: RuntimeApiHandler;
+    workflowGraphHandler: RuntimeApiHandler;
+    workflowRunHandler: RuntimeApiHandler;
+    handler: RuntimeApiHandler;
+    candidateHandler: RuntimeApiHandler;
+    authStore: GoogleAuthStore;
     isReady(): boolean;
   }): Promise<RuntimeHttpServer>;
 }
@@ -80,6 +89,7 @@ export class ProductRuntime<TPool extends RuntimePool> {
         workflowRunHandler: lifecycle.workflowRunHandler,
         handler: lifecycle.handler,
         candidateHandler: lifecycle.candidateHandler,
+        authStore: lifecycle.authStore,
         isReady: () => this.isReady(),
       });
       this.#relayRun = this.#observe(lifecycle.relay.run());

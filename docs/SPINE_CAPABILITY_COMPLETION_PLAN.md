@@ -576,3 +576,17 @@ depends on durable revision, graph, and Agent truth established earlier.
   persisted Table after runtime restart, rendered correct singular row/column
   labels, and downloaded byte-verified BOM/CRLF CSV. Deep Research is the next
   Workflow capability batch.
+- The cross-cutting Google Auth implementation is complete locally: Google OIDC
+  Authorization Code + PKCE uses one-time state and nonce, locally verifies the
+  RS256 ID token and verified email, applies optional email/domain access policy,
+  persists stable actor identity and revocable SHA-256-hashed sessions in
+  PostgreSQL v22, and exposes only HttpOnly same-site cookies to the browser.
+  Every Project, Workflow, Board, and Agent API is authenticated before runtime
+  dispatch, and the Google actor reaches server-owned audit fields. Product tests
+  pass 195/195, Product Runtime tests 93/93, the complete 151-case real PostgreSQL
+  suite and runtime PostgreSQL E2E pass, repository-wide verification succeeds,
+  and production-build browser acceptance proves an unconfigured environment
+  exposes no Google redirect link. Real Google account acceptance remains an
+  external release-owner action until an existing Google Cloud OAuth Web client,
+  secret, and exact production callback URI are supplied; a placeholder client
+  correctly fails at Google with `Error 401: invalid_client`.

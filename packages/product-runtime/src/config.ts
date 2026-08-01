@@ -19,6 +19,15 @@ export interface ProductRuntimeConfig {
   workerIdleBackoffMs: number;
   relayPollMs: number;
   devAuthEnabled: boolean;
+  googleAuthEnabled: boolean;
+  googleClientId?: string;
+  googleClientSecret?: string;
+  googleClientSecretFile?: string;
+  googleRedirectUri?: string;
+  authAllowedEmails: string[];
+  authAllowedDomains: string[];
+  authSessionTtlMs: number;
+  authCookieSecure: boolean;
   providerMode: "fake" | "aerial";
   aerialBaseUrl: string;
   aerialApiKeyFile?: string;
@@ -60,6 +69,44 @@ function boolean(env: Env, key: string, fallback: boolean): boolean {
   throw new Error(`ProductRuntime config: ${key} must be true or false`);
 }
 
+function optional(env: Env, key: string): string | undefined {
+  const value = env[key]?.trim();
+  return value === undefined || value.length === 0 ? undefined : value;
+}
+
+function normalizedList(env: Env, key: string, maximum: number): string[] {
+  const values = [...new Set((env[key] ?? "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean))];
+  if (values.length > maximum || values.some((value) => value.length > 320)) {
+    throw new Error(`ProductRuntime config: ${key} must contain at most ${maximum} bounded values`);
+  }
+  return values;
+}
+
+function googleRedirectUri(value: string | undefined, production: boolean): string | undefined {
+  if (value === undefined) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("ProductRuntime config: GOOGLE_REDIRECT_URI must be an absolute URL");
+  }
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+    || parsed.username !== ""
+    || parsed.password !== ""
+    || parsed.hash !== ""
+    || parsed.search !== ""
+    || parsed.pathname !== "/api/auth/google/callback"
+    || (production && parsed.protocol !== "https:")
+  ) {
+    throw new Error("ProductRuntime config: GOOGLE_REDIRECT_URI must use the Google callback path and production HTTPS");
+  }
+  return parsed.toString();
+}
+
 function enabledModelIds(env: Env, primaryModelId: string, providerMode: "fake" | "aerial"): string[] {
   const raw = env["ENABLED_MODEL_IDS"]
     ?? (providerMode === "fake" ? `${primaryModelId},deterministic-fake-v2` : primaryModelId);
@@ -78,6 +125,41 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   const devAuthEnabled = boolean(env, "DEV_AUTH_ENABLED", rawNodeEnv !== "production");
   if (rawNodeEnv === "production" && devAuthEnabled) {
     throw new Error("ProductRuntime config: dev auth is forbidden in production");
+  }
+  const googleClientId = optional(env, "GOOGLE_CLIENT_ID");
+  const googleClientSecret = optional(env, "GOOGLE_CLIENT_SECRET");
+  const googleClientSecretFile = optional(env, "GOOGLE_CLIENT_SECRET_FILE");
+  const redirectUri = googleRedirectUri(optional(env, "GOOGLE_REDIRECT_URI"), rawNodeEnv === "production");
+  if (googleClientSecret !== undefined && googleClientSecretFile !== undefined) {
+    throw new Error("ProductRuntime config: configure only one Google client secret source");
+  }
+  const googleParts = [
+    googleClientId !== undefined,
+    googleClientSecret !== undefined || googleClientSecretFile !== undefined,
+    redirectUri !== undefined,
+  ];
+  if (googleParts.some(Boolean) && !googleParts.every(Boolean)) {
+    throw new Error("ProductRuntime config: Google auth requires client id, secret, and redirect URI");
+  }
+  const googleAuthEnabled = googleParts.every(Boolean);
+  if (rawNodeEnv === "production" && !googleAuthEnabled) {
+    throw new Error("ProductRuntime config: Google auth is required in production");
+  }
+  const authCookieSecure = boolean(env, "AUTH_COOKIE_SECURE", rawNodeEnv === "production");
+  if (rawNodeEnv === "production" && !authCookieSecure) {
+    throw new Error("ProductRuntime config: secure auth cookies are required in production");
+  }
+  const authSessionTtlHours = positiveInteger(env, "AUTH_SESSION_TTL_HOURS", 168);
+  if (authSessionTtlHours > 720) {
+    throw new Error("ProductRuntime config: AUTH_SESSION_TTL_HOURS must be at most 720");
+  }
+  const authAllowedEmails = normalizedList(env, "AUTH_ALLOWED_EMAILS", 500);
+  if (authAllowedEmails.some((email) => !/^[^@\s]+@[^@\s]+$/u.test(email))) {
+    throw new Error("ProductRuntime config: AUTH_ALLOWED_EMAILS contains an invalid email");
+  }
+  const authAllowedDomains = normalizedList(env, "AUTH_ALLOWED_DOMAINS", 100);
+  if (authAllowedDomains.some((domain) => !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(domain))) {
+    throw new Error("ProductRuntime config: AUTH_ALLOWED_DOMAINS contains an invalid domain");
   }
   const providerMode = env["PROVIDER_MODE"] ?? "fake";
   if (providerMode !== "fake" && providerMode !== "aerial") {
@@ -115,6 +197,15 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     workerIdleBackoffMs: positiveInteger(env, "WORKER_IDLE_BACKOFF_MS", 100),
     relayPollMs: positiveInteger(env, "RELAY_POLL_MS", 100),
     devAuthEnabled,
+    googleAuthEnabled,
+    ...(googleClientId === undefined ? {} : { googleClientId }),
+    ...(googleClientSecret === undefined ? {} : { googleClientSecret }),
+    ...(googleClientSecretFile === undefined ? {} : { googleClientSecretFile }),
+    ...(redirectUri === undefined ? {} : { googleRedirectUri: redirectUri }),
+    authAllowedEmails,
+    authAllowedDomains,
+    authSessionTtlMs: authSessionTtlHours * 60 * 60 * 1_000,
+    authCookieSecure,
     providerMode,
     aerialBaseUrl: nonEmpty(env, "AERIAL_BASE_URL", "http://127.0.0.1:18181/v1"),
     ...(aerialApiKeyFile === undefined ? {} : { aerialApiKeyFile }),

@@ -4,12 +4,21 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  registerGoogleAuthRoutes,
+  type ProductAuthService,
+  type ProductRequestIdentity,
+} from "./google-auth.js";
+
 export interface ApiHandlerResponse {
   statusCode: number;
   body: unknown;
 }
 
-export type ApiHandler = (raw: unknown) => Promise<ApiHandlerResponse>;
+export type ApiHandler = (
+  raw: unknown,
+  identity?: ProductRequestIdentity,
+) => Promise<ApiHandlerResponse>;
 
 export interface ProductApiHandlers {
   workspace: ApiHandler;
@@ -31,6 +40,7 @@ export interface ProductServerOptions {
   logger?: boolean;
   runtime?: ProductRuntimeReadiness;
   serveStatic?: boolean;
+  auth?: ProductAuthService;
 }
 
 const apiHandlerKeys = [
@@ -68,193 +78,248 @@ function validateApiHandlers(apiHandlers: unknown): ProductApiHandlers {
   return apiHandlers as ProductApiHandlers;
 }
 
-function registerPostRoute(app: FastifyInstance, path: string, handler: ApiHandler, bodyLimit?: number): void {
+async function callApiHandler(
+  handler: ApiHandler,
+  raw: unknown,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  auth: ProductAuthService | undefined,
+): Promise<unknown> {
+  if (auth === undefined) {
+    const response = await handler(raw);
+    return reply.code(response.statusCode).send(response.body);
+  }
+  const identity = await auth.authenticate(request.headers.cookie);
+  if (identity === undefined) {
+    return reply
+      .header("cache-control", "no-store")
+      .code(401)
+      .send({ error: "authentication_required" });
+  }
+  const response = await handler(raw, identity);
+  return reply.code(response.statusCode).send(response.body);
+}
+
+function registerPostRoute(
+  app: FastifyInstance,
+  path: string,
+  handler: ApiHandler,
+  auth: ProductAuthService | undefined,
+  bodyLimit?: number,
+): void {
   const routeHandler = async (request: FastifyRequest, reply: FastifyReply) => {
-    const response = await handler({
+    return callApiHandler(handler, {
       method: request.method,
       path: request.raw.url,
       body: request.body,
-    });
-
-    return reply.code(response.statusCode).send(response.body);
+    }, request, reply, auth);
   };
   if (bodyLimit === undefined) app.post(path, routeHandler);
   else app.post(path, { bodyLimit }, routeHandler);
 }
 
-function registerGetRoute(app: FastifyInstance, path: string, handler: ApiHandler): void {
+function registerGetRoute(
+  app: FastifyInstance,
+  path: string,
+  handler: ApiHandler,
+  auth: ProductAuthService | undefined,
+): void {
   app.get(path, async (request, reply) => {
-    const response = await handler({
+    return callApiHandler(handler, {
       method: request.method,
       path: request.raw.url,
-    });
-
-    return reply.code(response.statusCode).send(response.body);
+    }, request, reply, auth);
   });
 }
 
-function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers): void {
-  registerGetRoute(app, "/api/projects/:projectId/workspace", handlers.workspace);
-  registerGetRoute(app, "/api/projects/:projectId/context", handlers.workspace);
-  registerPostRoute(app, "/api/projects/:projectId/context", handlers.workspace);
-  registerGetRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace);
-  registerPostRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace, 8 * 1_024 * 1_024);
-  registerGetRoute(app, "/api/projects/:projectId/research-sources/:sourceId", handlers.workspace);
-  registerGetRoute(app, "/api/projects/:projectId/research-folders", handlers.workspace);
-  registerPostRoute(app, "/api/projects/:projectId/research-folders", handlers.workspace, 72 * 1_024 * 1_024);
-  registerGetRoute(app, "/api/projects/:projectId/research-folders/:folderId", handlers.workspace);
-  registerGetRoute(app, "/api/projects/:projectId/research-folders/:folderId/syntheses", handlers.workspace);
-  registerPostRoute(app, "/api/projects/:projectId/research-folders/:folderId/syntheses", handlers.workspace);
-  registerGetRoute(app, "/api/projects/:projectId/research-folders/:folderId/syntheses/:synthesisId", handlers.workspace);
-  registerGetRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph);
-  registerPostRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph);
+function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, auth?: ProductAuthService): void {
+  registerGetRoute(app, "/api/projects/:projectId/workspace", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace, auth, 8 * 1_024 * 1_024);
+  registerGetRoute(app, "/api/projects/:projectId/research-sources/:sourceId", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/research-folders", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/research-folders", handlers.workspace, auth, 72 * 1_024 * 1_024);
+  registerGetRoute(app, "/api/projects/:projectId/research-folders/:folderId", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/research-folders/:folderId/syntheses", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/research-folders/:folderId/syntheses", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/research-folders/:folderId/syntheses/:synthesisId", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph, auth);
+  registerPostRoute(app, "/api/projects/:projectId/workflows", handlers.workflowGraph, auth);
   registerGetRoute(
     app,
     "/api/projects/:projectId/workflows/:graphId",
     handlers.workflowGraph,
+    auth,
   );
   registerPostRoute(
     app,
     "/api/projects/:projectId/workflows/:graphId/save",
     handlers.workflowGraph,
+    auth,
   );
   registerPostRoute(
     app,
     "/api/projects/:projectId/workflows/:graphId/runs",
     handlers.workflowRun,
+    auth,
   );
-  registerGetRoute(app, "/api/projects/:projectId/workflow-models", handlers.workflowRun);
+  registerGetRoute(app, "/api/projects/:projectId/workflow-models", handlers.workflowRun, auth);
   registerGetRoute(
     app,
     "/api/projects/:projectId/workflow-runs/:runId",
     handlers.workflowRun,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/projects/:projectId/workflow-runs/:runId/events",
     handlers.workflowRun,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/projects/:projectId/workflow-runs/:runId/branches",
     handlers.workflowRun,
+    auth,
   );
   registerPostRoute(
     app,
     "/api/projects/:projectId/workflow-runs/:runId/cancel",
     handlers.workflowRun,
+    auth,
   );
   registerPostRoute(
     app,
     "/api/projects/:projectId/workflow-runs/:runId/retry",
     handlers.workflowRun,
+    auth,
   );
-  registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/rerun", handlers.workflowRun);
-  registerGetRoute(app, "/api/projects/:projectId/workflow-runs/:runId/compare", handlers.workflowRun);
-  registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/promote", handlers.workflowRun);
-  registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/discard", handlers.workflowRun);
-  registerPostRoute(app, "/api/projects/:projectId/generations", handlers.workspace);
-  registerPostRoute(app, "/api/projects/:projectId/canvas-organization", handlers.workspace);
+  registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/rerun", handlers.workflowRun, auth);
+  registerGetRoute(app, "/api/projects/:projectId/workflow-runs/:runId/compare", handlers.workflowRun, auth);
+  registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/promote", handlers.workflowRun, auth);
+  registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/discard", handlers.workflowRun, auth);
+  registerPostRoute(app, "/api/projects/:projectId/generations", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/canvas-organization", handlers.workspace, auth);
   registerGetRoute(
     app,
     "/api/projects/:projectId/generations/:generationId",
     handlers.workspace,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/projects/:projectId/generations/:generationId/drafts",
     handlers.workspace,
+    auth,
   );
   registerPostRoute(
     app,
     "/api/projects/:projectId/drafts/:draftId/save",
     handlers.workspace,
+    auth,
   );
   registerPostRoute(
     app,
     "/api/projects/:projectId/drafts/:draftId/keep",
     handlers.workspace,
+    auth,
   );
   registerPostRoute(
     app,
     "/api/projects/:projectId/drafts/:draftId/discard",
     handlers.workspace,
+    auth,
   );
-  registerPostRoute(app, "/api/projects/:projectId/commands", handlers.workspace);
-  registerPostRoute(app, "/api/projects/:projectId/undo", handlers.workspace);
-  registerPostRoute(app, "/api/projects/:projectId/redo", handlers.workspace);
+  registerPostRoute(app, "/api/projects/:projectId/commands", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/undo", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/redo", handlers.workspace, auth);
   registerGetRoute(
     app,
     "/api/projects/:projectId/artifacts/:artifactId/revisions/:revisionId",
     handlers.workspace,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/projects/:projectId/artifacts/:artifactId/revisions",
     handlers.workspace,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/export.svg",
     handlers.workspace,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/export.png",
     handlers.workspace,
+    auth,
   );
-  registerPostRoute(app, "/api/boards/:boardId/commands", handlers.boardCommand);
+  registerPostRoute(app, "/api/boards/:boardId/commands", handlers.boardCommand, auth);
   registerPostRoute(
     app,
     "/api/boards/:boardId/candidate-sets/:candidateSetId/apply",
     handlers.candidateApply,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/boards/:boardId/candidate-sets/:candidateSetId/preview",
     handlers.candidateApply,
+    auth,
   );
-  registerPostRoute(app, "/api/boards/:boardId/undo", handlers.undoRedo);
-  registerPostRoute(app, "/api/boards/:boardId/redo", handlers.undoRedo);
-  registerGetRoute(app, "/api/boards/:boardId/presence/jobs", handlers.presence);
-  registerGetRoute(app, "/api/boards/:boardId/presence/jobs/:jobId", handlers.presence);
-  registerGetRoute(app, "/api/boards/:boardId/presence/members/:memberId", handlers.presence);
-  registerPostRoute(app, "/api/boards/:boardId/agent-tasks", handlers.agentLifecycle);
-  registerGetRoute(app, "/api/boards/:boardId/agent-tasks/:taskId", handlers.agentLifecycle);
+  registerPostRoute(app, "/api/boards/:boardId/undo", handlers.undoRedo, auth);
+  registerPostRoute(app, "/api/boards/:boardId/redo", handlers.undoRedo, auth);
+  registerGetRoute(app, "/api/boards/:boardId/presence/jobs", handlers.presence, auth);
+  registerGetRoute(app, "/api/boards/:boardId/presence/jobs/:jobId", handlers.presence, auth);
+  registerGetRoute(app, "/api/boards/:boardId/presence/members/:memberId", handlers.presence, auth);
+  registerPostRoute(app, "/api/boards/:boardId/agent-tasks", handlers.agentLifecycle, auth);
+  registerGetRoute(app, "/api/boards/:boardId/agent-tasks/:taskId", handlers.agentLifecycle, auth);
   registerGetRoute(
     app,
     "/api/boards/:boardId/agent-tasks/:taskId/events",
     handlers.agentLifecycle,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/boards/:boardId/agent-tasks/:taskId/candidate-sets",
     handlers.agentLifecycle,
+    auth,
   );
   registerPostRoute(
     app,
     "/api/boards/:boardId/agent-tasks/:taskId/retry",
     handlers.agentLifecycle,
+    auth,
   );
   registerPostRoute(
     app,
     "/api/boards/:boardId/agent-tasks/:taskId/cancel",
     handlers.agentLifecycle,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/boards/:boardId/agent-tasks/:taskId/orchestration-runs",
     handlers.agentLifecycle,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/boards/:boardId/agent-tasks/:taskId/orchestration-runs/:runId",
     handlers.agentLifecycle,
+    auth,
   );
   registerGetRoute(
     app,
     "/api/boards/:boardId/agent-tasks/:taskId/orchestration-runs/:runId/artifacts/:artifactRef",
     handlers.agentLifecycle,
+    auth,
   );
 }
 
@@ -275,7 +340,8 @@ export async function createProductServer(
   });
 
   if (apiHandlers !== undefined) {
-    registerApiRoutes(app, apiHandlers);
+    if (options.auth !== undefined) registerGoogleAuthRoutes(app, options.auth);
+    registerApiRoutes(app, apiHandlers, options.auth);
   }
 
   if (options.serveStatic ?? true) {

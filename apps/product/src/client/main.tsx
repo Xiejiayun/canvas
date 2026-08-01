@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import "@fontsource-variable/inter";
 import { App } from "./App";
+import { AuthGate } from "./auth-client";
 import "./styles.css";
 
 const root = document.getElementById("root");
@@ -13,6 +14,8 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    {import.meta.env.DEV
+      ? <App />
+      : <AuthGate>{(user, signOut) => <App authUser={user} onSignOut={signOut} />}</AuthGate>}
   </StrictMode>,
 );

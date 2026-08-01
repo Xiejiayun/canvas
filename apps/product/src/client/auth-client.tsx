@@ -1,0 +1,130 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowRight, LoaderCircle, LockKeyhole } from "lucide-react";
+
+export interface AuthUser {
+  actorId: string;
+  email: string;
+  displayName: string;
+  authMethod: "google" | "development";
+}
+
+interface AuthConfig {
+  googleEnabled: boolean;
+  developmentAuth: boolean;
+  accessRestricted: boolean;
+}
+
+type AuthState =
+  | { status: "loading" }
+  | { status: "authenticated"; user: AuthUser }
+  | { status: "anonymous"; config: AuthConfig; message?: string }
+  | { status: "error"; message: string };
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function authConfig(value: unknown): AuthConfig | undefined {
+  const item = record(value);
+  return item !== undefined
+    && typeof item["googleEnabled"] === "boolean"
+    && typeof item["developmentAuth"] === "boolean"
+    && typeof item["accessRestricted"] === "boolean"
+    ? {
+      googleEnabled: item["googleEnabled"],
+      developmentAuth: item["developmentAuth"],
+      accessRestricted: item["accessRestricted"],
+    }
+    : undefined;
+}
+
+function authUser(value: unknown): AuthUser | undefined {
+  const item = record(record(value)?.["user"]);
+  if (
+    item === undefined
+    || typeof item["actorId"] !== "string"
+    || typeof item["email"] !== "string"
+    || typeof item["displayName"] !== "string"
+    || (item["authMethod"] !== "google" && item["authMethod"] !== "development")
+  ) return undefined;
+  return {
+    actorId: item["actorId"],
+    email: item["email"],
+    displayName: item["displayName"],
+    authMethod: item["authMethod"],
+  };
+}
+
+async function json(response: Response): Promise<unknown> {
+  const body = await response.json() as unknown;
+  if (!response.ok) throw new Error(`Authentication request failed with HTTP ${response.status}`);
+  return body;
+}
+
+function callbackMessage(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("authError") !== "google_login_failed") return undefined;
+  url.searchParams.delete("authError");
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  return "Google sign-in could not be completed. Please try again or ask an administrator to check access policy.";
+}
+
+export function AuthGate({ children }: {
+  children(user: AuthUser, signOut: () => Promise<void>): ReactNode;
+}) {
+  const [state, setState] = useState<AuthState>({ status: "loading" });
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      fetch("/api/auth/config", { cache: "no-store", credentials: "same-origin" }),
+      fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" }),
+    ]).then(async ([configResponse, meResponse]) => {
+      const config = authConfig(await json(configResponse));
+      if (config === undefined) throw new Error("Authentication configuration is invalid");
+      const user = meResponse.status === 401 ? undefined : authUser(await json(meResponse));
+      if (meResponse.status !== 401 && user === undefined) throw new Error("Authenticated user response is invalid");
+      if (!active) return;
+      setState(user === undefined
+        ? { status: "anonymous", config, message: callbackMessage() }
+        : { status: "authenticated", user });
+    }).catch((error: unknown) => {
+      if (active) setState({
+        status: "error",
+        message: error instanceof Error ? error.message : "Authentication is unavailable.",
+      });
+    });
+    return () => { active = false; };
+  }, []);
+
+  const signOut = async () => {
+    const response = await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok && response.status !== 204) throw new Error("Sign out failed");
+    const configResponse = await fetch("/api/auth/config", { cache: "no-store", credentials: "same-origin" });
+    const config = authConfig(await json(configResponse));
+    if (config === undefined) throw new Error("Authentication configuration is invalid");
+    setState({ status: "anonymous", config });
+  };
+
+  if (state.status === "authenticated") return children(state.user, signOut);
+
+  return <main className="auth-shell">
+    <section className="auth-card" aria-live="polite">
+      <header><span><LockKeyhole size={20} /></span><div><strong>Canvas</strong><small>Secure AI workspace</small></div></header>
+      {state.status === "loading" ? <div className="auth-loading"><LoaderCircle size={22} /><strong>Checking your session…</strong></div> : <>
+        <div className="auth-intro"><h1>Welcome back</h1><p>Sign in with your verified Google account to open projects, workflows, and Agent runs.</p></div>
+        {state.status === "error" ? <p className="auth-error" role="alert">{state.message}</p> : <>
+          {state.message === undefined ? null : <p className="auth-error" role="alert">{state.message}</p>}
+          {state.config.googleEnabled ? <><a className="google-sign-in" href="/api/auth/google/start"><span>G</span><strong>Continue with Google</strong><ArrowRight size={16} /></a><small className="auth-policy">{state.config.accessRestricted ? "Access is limited to approved Google accounts." : "Any verified Google account may sign in."}</small></> : <p className="auth-error" role="alert">Google sign-in is not configured. Ask an administrator to configure a Google Cloud OAuth Web client.</p>}
+        </>}
+      </>}
+    </section>
+  </main>;
+}
