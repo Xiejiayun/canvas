@@ -4,14 +4,17 @@ import {
   BrowserProtocolError,
   parseBrowserActionBatchRequest,
   parseBrowserSessionCreateRequest,
+  parseUiRenderRequest,
 } from "@societas/browser-protocol";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import type { BrowserSessionManager } from "./session-manager.js";
+import type { UiRenderer } from "./ui-renderer.js";
 
 export interface BrowserRunnerServerOptions {
   token: string;
   manager: BrowserSessionManager;
+  renderer: UiRenderer;
   logger?: boolean;
 }
 
@@ -66,6 +69,21 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
     const closed = await options.manager.close(request.params.sessionId);
     return reply.code(closed ? 204 : 404).send();
   });
-  app.addHook("onClose", async () => options.manager.closeAll());
+  app.post("/v1/ui-renders", { bodyLimit: 7_000_000 }, async (request, reply) => {
+    try {
+      return await options.renderer.render(parseUiRenderRequest(request.body));
+    } catch (error) {
+      const clientError = error instanceof BrowserProtocolError;
+      return reply.code(clientError ? 400 : 422).send({
+        error: {
+          code: clientError ? "invalid_ui_render" : "ui_render_failed",
+          message: errorMessage(error, "UI render failed."),
+        },
+      });
+    }
+  });
+  app.addHook("onClose", async () => {
+    await Promise.all([options.manager.closeAll(), options.renderer.close()]);
+  });
   return app;
 }

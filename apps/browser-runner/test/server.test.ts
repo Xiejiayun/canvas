@@ -5,10 +5,13 @@ import type {
   BrowserActionBatchRequest,
   BrowserSessionCreateRequest,
   BrowserSessionSnapshot,
+  UiRenderRequest,
+  UiRenderResponse,
 } from "@societas/browser-protocol";
 
 import { createBrowserRunnerServer } from "../src/server.js";
 import type { BrowserSessionManager } from "../src/session-manager.js";
+import type { UiRenderer } from "../src/ui-renderer.js";
 
 const snapshot: BrowserSessionSnapshot = {
   sessionId: "session-1",
@@ -22,14 +25,36 @@ const snapshot: BrowserSessionSnapshot = {
 };
 
 test("Browser runner authenticates and validates every boundary request", async () => {
-  const seen: Array<BrowserSessionCreateRequest | BrowserActionBatchRequest> = [];
+  const seen: Array<BrowserSessionCreateRequest | BrowserActionBatchRequest | UiRenderRequest> = [];
   const manager: BrowserSessionManager = {
     create: async (input) => { seen.push(input); return snapshot; },
     execute: async (_sessionId, input) => { seen.push(input); return snapshot; },
     close: async () => true,
     closeAll: async () => undefined,
   };
-  const app = createBrowserRunnerServer({ token: "runner-token-with-24-characters", manager });
+  let rendererClosed = false;
+  const renderer: UiRenderer = {
+    render: async (input): Promise<UiRenderResponse> => {
+      seen.push(input);
+      const bytes = Buffer.from([137, 80, 78, 71]);
+      return {
+        schemaVersion: 1,
+        renderId: input.renderId,
+        format: input.format,
+        mediaType: "image/png",
+        base64: bytes.toString("base64"),
+        bytes: bytes.length,
+        sha256: `sha256:${"b".repeat(64)}`,
+        htmlSha256: input.htmlSha256,
+        pageCount: input.pageCount,
+        widthPx: 400,
+        heightPx: 300,
+        rendererVersion: "canvas-playwright-renderer@1",
+      };
+    },
+    close: async () => { rendererClosed = true; },
+  };
+  const app = createBrowserRunnerServer({ token: "runner-token-with-24-characters", manager, renderer });
   const unauthorized = await app.inject({ method: "POST", url: "/v1/browser-sessions", payload: {} });
   assert.equal(unauthorized.statusCode, 401);
   const headers = { authorization: "Bearer runner-token-with-24-characters" };
@@ -53,5 +78,21 @@ test("Browser runner authenticates and validates every boundary request", async 
   assert.equal(seen.length, 2);
   const deleted = await app.inject({ method: "DELETE", url: "/v1/browser-sessions/session-1", headers });
   assert.equal(deleted.statusCode, 204);
+  const html = Buffer.from("<!doctype html><main class=\"canvas-render-document\"></main>");
+  const rendered = await app.inject({ method: "POST", url: "/v1/ui-renders", headers, payload: {
+    schemaVersion: 1,
+    renderId: "render-1",
+    format: "png",
+    htmlBase64: html.toString("base64"),
+    htmlBytes: html.length,
+    htmlSha256: `sha256:${"a".repeat(64)}`,
+    pageCount: 1,
+    viewportWidth: 800,
+    maxOutputBytes: 2_000_000,
+  } });
+  assert.equal(rendered.statusCode, 200);
+  assert.equal(rendered.json().rendererVersion, "canvas-playwright-renderer@1");
+  assert.equal(seen.length, 3);
   await app.close();
+  assert.equal(rendererClosed, true);
 });

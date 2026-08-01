@@ -79,6 +79,36 @@ export interface BrowserSessionSnapshot {
   pendingAction?: BrowserPendingAction;
 }
 
+export const UI_RENDER_FORMATS = ["png", "pdf"] as const;
+export type UiRenderFormat = typeof UI_RENDER_FORMATS[number];
+
+export interface UiRenderRequest {
+  schemaVersion: 1;
+  renderId: string;
+  format: UiRenderFormat;
+  htmlBase64: string;
+  htmlBytes: number;
+  htmlSha256: string;
+  pageCount: number;
+  viewportWidth: number;
+  maxOutputBytes: number;
+}
+
+export interface UiRenderResponse {
+  schemaVersion: 1;
+  renderId: string;
+  format: UiRenderFormat;
+  mediaType: "image/png" | "application/pdf";
+  base64: string;
+  bytes: number;
+  sha256: string;
+  htmlSha256: string;
+  pageCount: number;
+  widthPx: number;
+  heightPx: number;
+  rendererVersion: string;
+}
+
 export class BrowserProtocolError extends Error {
   constructor(readonly path: string, message: string) {
     super(`${path} ${message}`);
@@ -285,6 +315,69 @@ function base64Bytes(value: unknown, path: string): { value: string; bytes: numb
   }
   const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
   return { value, bytes: (value.length / 4) * 3 - padding };
+}
+
+function digest(value: JsonRecord, field: string, path: string): string {
+  const item = text(value, field, path, 80);
+  if (!/^sha256:[a-f0-9]{64}$/u.test(item)) fail(`${path}.${field}`, "must be a canonical SHA-256 digest");
+  return item;
+}
+
+export function parseUiRenderRequest(value: unknown): UiRenderRequest {
+  const input = record(value, "$");
+  closed(input, [
+    "schemaVersion", "renderId", "format", "htmlBase64", "htmlBytes", "htmlSha256",
+    "pageCount", "viewportWidth", "maxOutputBytes",
+  ], "$");
+  if (input["schemaVersion"] !== 1) fail("$.schemaVersion", "must be 1");
+  const format = text(input, "format", "$", 12);
+  if (!UI_RENDER_FORMATS.includes(format as UiRenderFormat)) fail("$.format", "is unsupported");
+  const encoded = base64Bytes(input["htmlBase64"], "$.htmlBase64");
+  const htmlBytes = integer(input, "htmlBytes", "$", 1, 5_000_000);
+  if (encoded.bytes !== htmlBytes) fail("$.htmlBytes", "must match the decoded HTML size");
+  return {
+    schemaVersion: 1,
+    renderId: text(input, "renderId", "$", 200),
+    format: format as UiRenderFormat,
+    htmlBase64: encoded.value,
+    htmlBytes,
+    htmlSha256: digest(input, "htmlSha256", "$"),
+    pageCount: integer(input, "pageCount", "$", 1, 12),
+    viewportWidth: integer(input, "viewportWidth", "$", 320, 4_096),
+    maxOutputBytes: integer(input, "maxOutputBytes", "$", 100_000, 25_000_000),
+  };
+}
+
+export function parseUiRenderResponse(value: unknown): UiRenderResponse {
+  const output = record(value, "$");
+  closed(output, [
+    "schemaVersion", "renderId", "format", "mediaType", "base64", "bytes", "sha256",
+    "htmlSha256", "pageCount", "widthPx", "heightPx", "rendererVersion",
+  ], "$");
+  if (output["schemaVersion"] !== 1) fail("$.schemaVersion", "must be 1");
+  const format = text(output, "format", "$", 12);
+  if (!UI_RENDER_FORMATS.includes(format as UiRenderFormat)) fail("$.format", "is unsupported");
+  const mediaType = text(output, "mediaType", "$", 40);
+  if (mediaType !== (format === "png" ? "image/png" : "application/pdf")) {
+    fail("$.mediaType", "does not match the render format");
+  }
+  const encoded = base64Bytes(output["base64"], "$.base64");
+  const bytes = integer(output, "bytes", "$", 1, 25_000_000);
+  if (encoded.bytes !== bytes) fail("$.bytes", "must match the decoded output size");
+  return {
+    schemaVersion: 1,
+    renderId: text(output, "renderId", "$", 200),
+    format: format as UiRenderFormat,
+    mediaType: mediaType as UiRenderResponse["mediaType"],
+    base64: encoded.value,
+    bytes,
+    sha256: digest(output, "sha256", "$"),
+    htmlSha256: digest(output, "htmlSha256", "$"),
+    pageCount: integer(output, "pageCount", "$", 1, 12),
+    widthPx: integer(output, "widthPx", "$", 1, 16_384),
+    heightPx: integer(output, "heightPx", "$", 1, 65_535),
+    rendererVersion: text(output, "rendererVersion", "$", 120),
+  };
 }
 
 export function parseBrowserSessionSnapshot(value: unknown): BrowserSessionSnapshot {

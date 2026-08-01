@@ -13,7 +13,7 @@ import {
   type PrototypeArtifactRevisionRecord,
 } from "@societas/prototype-artifacts";
 
-import { buildUiDeliverable, UI_DELIVERABLE_BUILDER_VERSION } from "../src/index.js";
+import { buildUiDeliverable, buildUiRenderDocument, UI_DELIVERABLE_BUILDER_VERSION } from "../src/index.js";
 
 const run = promisify(execFile);
 const NOW = "2026-08-01T03:00:00.000Z";
@@ -118,6 +118,18 @@ test("generated React/Vite TypeScript project builds with its pinned dependency 
   }
 });
 
+test("UI render document contains every page without scripts or external resources", () => {
+  const rendered = buildUiRenderDocument(revision());
+  assert.equal(rendered.pageCount, 3);
+  assert.equal(rendered.viewportWidth, 1_504);
+  assert.match(rendered.htmlContentHash, /^sha256:[a-f0-9]{64}$/u);
+  assert.equal((rendered.html.match(/class="deliverable-page canvas-render-page"/gu) ?? []).length, 3);
+  assert.match(rendered.html, /Content-Security-Policy/u);
+  assert.doesNotMatch(rendered.html, /<script/iu);
+  assert.doesNotMatch(rendered.html, /https?:\/\//u);
+});
+
 test("UI deliverable builder fails closed for non-UI revisions", () => {
   assert.throws(() => buildUiDeliverable(revision("diagram")), /Only UI Prototype revisions/u);
+  assert.throws(() => buildUiRenderDocument(revision("diagram")), /Only UI Prototype revisions/u);
 });

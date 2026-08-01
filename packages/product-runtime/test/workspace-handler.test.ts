@@ -16,6 +16,7 @@ import type { PromptContextProjection } from "@societas/project-context";
 
 import {
   createWorkspaceReadHandler,
+  type UiDeliverableRenderer,
   type WorkspaceProductPort,
   type WorkspaceReadPort,
 } from "../src/index.js";
@@ -665,6 +666,62 @@ test("UI HTML and React ZIP exports are deterministic protected bytes with exact
   assert.equal(zip.headers?.["content-type"], "application/zip");
   assert.equal(zip.headers?.["content-disposition"], "attachment; filename=\"durable-workspace-react.zip\"");
   assert.equal(zip.headers?.["cache-control"], "private, no-store");
+});
+
+test("UI PNG contact sheet and multi-page PDF use the isolated renderer with exact metadata", async () => {
+  const setup = await durablePort();
+  const calls: string[] = [];
+  const renderer: UiDeliverableRenderer = {
+    async render(input) {
+      calls.push(`${input.format}:${input.document.pageCount}:${input.document.htmlContentHash}`);
+      const bytes = input.format === "png"
+        ? Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0])
+        : Buffer.from("%PDF-1.7\n%%EOF\n");
+      return {
+        bytes,
+        contentHash: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+        mediaType: input.format === "png" ? "image/png" : "application/pdf",
+        rendererVersion: "canvas-playwright-renderer@1",
+        pageCount: input.document.pageCount,
+        widthPx: 1_504,
+        heightPx: 3_326,
+      };
+    },
+  };
+  const handler = createWorkspaceReadHandler(
+    setup.product,
+    { projectId: "project-demo", boardId: "board-demo" },
+    undefined,
+    undefined,
+    renderer,
+  );
+  const basePath = "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/export";
+  const png = await handler({ method: "GET", path: `${basePath}.png` });
+  const pdf = await handler({ method: "GET", path: `${basePath}.pdf` });
+
+  assert.equal(png.statusCode, 200);
+  assert.equal(png.headers?.["content-type"], "image/png");
+  assert.equal(png.headers?.["content-disposition"], "attachment; filename=\"durable-workspace.png\"");
+  assert.equal(png.headers?.["x-canvas-page-count"], "1");
+  assert.equal(png.headers?.["x-canvas-builder-version"], "canvas-playwright-renderer@1");
+  assert.match(png.headers?.["x-canvas-render-document-hash"] ?? "", /^sha256:[a-f0-9]{64}$/u);
+  assert.equal(pdf.statusCode, 200);
+  assert.equal(pdf.headers?.["content-type"], "application/pdf");
+  assert.equal(pdf.headers?.["content-disposition"], "attachment; filename=\"durable-workspace.pdf\"");
+  assert.equal(calls.length, 2);
+  assert.match(calls[0] ?? "", /^png:1:sha256:/u);
+  assert.match(calls[1] ?? "", /^pdf:1:sha256:/u);
+});
+
+test("UI rendered exports fail visibly when the isolated renderer is unavailable", async () => {
+  const setup = await durablePort();
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" });
+  const response = await handler({
+    method: "GET",
+    path: "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/export.pdf",
+  });
+  assert.equal(response.statusCode, 503);
+  assert.equal((response.body as { rejection: { code: string } }).rejection.code, "ui_renderer_unavailable");
 });
 
 test("HTML and ZIP export fail closed for non-UI revisions", async () => {

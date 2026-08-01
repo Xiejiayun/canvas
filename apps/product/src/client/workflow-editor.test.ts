@@ -253,6 +253,21 @@ describe("workflow editor semantics", () => {
     expect(readWorkflowDeliverable({ ...value, previewUrl: "https://attacker.example/preview.html" })).toBeUndefined();
     expect(readWorkflowDeliverable({ ...value, filename: "../workspace.zip" })).toBeUndefined();
     expect(readWorkflowDeliverable({ ...value, contentHash: `sha256:${"z".repeat(64)}` })).toBeUndefined();
+    const pdf = {
+      ...value,
+      format: "pdf",
+      url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pdf",
+      downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pdf",
+      filename: "workspace.pdf",
+      mediaType: "application/pdf",
+      builderVersion: "canvas-playwright-renderer@1",
+      pageCount: 3,
+      widthPx: 1_504,
+      heightPx: 3_326,
+    };
+    expect(readWorkflowDeliverable(pdf)).toMatchObject({ format: "pdf", pageCount: 3, widthPx: 1_504 });
+    expect(readWorkflowDeliverable({ ...pdf, pageCount: undefined })).toBeUndefined();
+    expect(readWorkflowDeliverable({ ...value, pageCount: 3 })).toBeUndefined();
   });
 
   it("decodes closed Image result envelopes without accepting inline binary payloads", () => {

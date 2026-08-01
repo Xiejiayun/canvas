@@ -100,6 +100,7 @@ describe("Workflow deliverable inspector", () => {
     expect(html).not.toContain("allow-same-origin");
     expect(html).toContain("Preview");
     expect(html).toContain("Download");
+    expect(html).toContain("PDF · all pages");
     expect(html).toContain("Provenance");
     expect(html).toContain("revision-1");
   });

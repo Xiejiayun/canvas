@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { createBrowserRunnerServer } from "./server.js";
 import { PlaywrightBrowserSessionManager } from "./session-manager.js";
+import { PlaywrightUiRenderer } from "./ui-renderer.js";
 
 function positiveInteger(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -22,7 +23,11 @@ async function start(): Promise<void> {
     allowPrivateNetwork,
     ...(process.env["BROWSER_EXECUTABLE_PATH"] === undefined ? {} : { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] }),
   });
-  const app = createBrowserRunnerServer({ token, manager, logger: true });
+  const renderer = new PlaywrightUiRenderer({
+    maximumConcurrentRenders: positiveInteger("BROWSER_RUNNER_MAX_RENDERS", 2),
+    ...(process.env["BROWSER_EXECUTABLE_PATH"] === undefined ? {} : { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] }),
+  });
+  const app = createBrowserRunnerServer({ token, manager, renderer, logger: true });
   const host = process.env["HOST"]?.trim() || "0.0.0.0";
   const port = positiveInteger("PORT", 3200);
   if (port > 65_535) throw new Error("PORT must be at most 65535.");

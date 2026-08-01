@@ -24,6 +24,14 @@ export interface UiDeliverable {
   zip: UiDeliverableFile & { entries: string[] };
 }
 
+export interface UiRenderDocument {
+  html: string;
+  htmlContentHash: string;
+  filenameBase: string;
+  pageCount: number;
+  viewportWidth: number;
+}
+
 interface ZipEntry {
   path: string;
   bytes: Buffer;
@@ -275,6 +283,64 @@ function standaloneHtml(document: UiPrototypeDocument, revision: PrototypeArtifa
 `;
 }
 
+function orderedUiNodes(page: UiPrototypeDocument["pages"][string]) {
+  const rank = { container: 0, image: 1, input: 2, text: 3, button: 4 } as const;
+  return Object.values(page.nodes).sort((left, right) => {
+    const difference = rank[left.type] - rank[right.type];
+    if (difference !== 0) return difference;
+    if (left.type === "container" && right.type === "container") {
+      return right.width * right.height - left.width * left.height;
+    }
+    return left.id.localeCompare(right.id);
+  });
+}
+
+function staticNodeHtml(node: ReturnType<typeof orderedUiNodes>[number]): string {
+  const className = `deliverable-node ${node.type}${node.type === "container" && node.parentId === undefined ? " root" : ""}`;
+  const styles = [
+    `left:${node.x}px`,
+    `top:${node.y}px`,
+    `width:${node.width}px`,
+    `height:${node.height}px`,
+  ];
+  if (node.type === "container" && node.fill !== undefined) styles.push(`background:${escapeHtml(node.fill)}`);
+  if (node.type === "text") {
+    styles.push(`font-size:${node.fontSize}px`);
+    if (node.color !== undefined) styles.push(`color:${escapeHtml(node.color)}`);
+  }
+  const content = node.type === "text"
+    ? escapeHtml(node.text)
+    : node.type === "button"
+      ? escapeHtml(node.label)
+      : node.type === "input"
+        ? escapeHtml(node.placeholder)
+        : node.type === "image"
+          ? `<span>${escapeHtml(node.alt)}</span>`
+          : "";
+  return `<div class="${className}" style="${styles.join(";")}" data-node-id="${escapeHtml(node.id)}">${content}</div>`;
+}
+
+function renderDocumentHtml(document: UiPrototypeDocument, revision: PrototypeArtifactRevisionRecord): string {
+  const pages = document.pageOrder.map((pageId, index) => {
+    const page = document.pages[pageId]!;
+    return `<section class="canvas-render-sheet"><header><strong>${escapeHtml(page.name)}</strong><span>${index + 1} / ${document.pageOrder.length}</span></header><div class="deliverable-page canvas-render-page" data-page-id="${escapeHtml(page.id)}" style="width:${page.width}px;height:${page.height}px" aria-label="${escapeHtml(page.name)}">${orderedUiNodes(page).map(staticNodeHtml).join("")}</div></section>`;
+  }).join("");
+  return `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="color-scheme" content="light"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'"><meta name="canvas:builder" content="${escapeHtml(UI_DELIVERABLE_BUILDER_VERSION)}"><meta name="canvas:source-revision" content="${escapeHtml(revision.revisionId)}"><title>${escapeHtml(document.name)}</title><style>${DELIVERABLE_CSS}
+.canvas-render-body { width: max-content; margin: 0; color: #172033; background: #e9edf5; }
+.canvas-render-document { display: grid; width: max-content; gap: 28px; padding: 32px; }
+.canvas-render-sheet { display: grid; width: max-content; gap: 10px; }
+.canvas-render-sheet > header { display: flex; align-items: center; justify-content: space-between; color: #4b5870; font-size: 12px; }
+.canvas-render-sheet > header span { color: #7a879e; font-size: 10px; }
+.canvas-render-page { flex: none; transform: none; }
+.canvas-render-page .deliverable-node.button { cursor: default; }
+.canvas-render-page .deliverable-node.input { display: flex; align-items: center; }
+.canvas-render-page .deliverable-node.input { color: #718096; }
+@media (prefers-reduced-motion: no-preference) { .canvas-render-page .deliverable-node { transition: none; } }
+</style></head><body class="canvas-render-body"><main class="canvas-render-document" data-page-count="${document.pageOrder.length}">${pages}</main></body></html>
+`;
+}
+
 function projectFiles(document: UiPrototypeDocument, revision: PrototypeArtifactRevisionRecord): ZipEntry[] {
   const packageName = `canvas-${slug(document.name)}`;
   const metadata = {
@@ -430,5 +496,39 @@ export function buildUiDeliverable(revision: PrototypeArtifactRevisionRecord): U
       mediaType: "application/zip",
       entries: archive.entries,
     },
+  };
+}
+
+export function buildUiRenderDocument(revision: PrototypeArtifactRevisionRecord): UiRenderDocument {
+  validatePrototypeArtifactDocument(revision.document);
+  if (revision.document.kind !== "ui") throw new Error("Only UI Prototype revisions support rendered deliverables");
+  if (revision.document.pageOrder.length > 12) throw new Error("UI render supports at most 12 pages");
+  let totalPixels = 0;
+  let totalHeight = 64;
+  let maximumWidth = 0;
+  for (const pageId of revision.document.pageOrder) {
+    const page = revision.document.pages[pageId]!;
+    if (
+      !Number.isSafeInteger(page.width)
+      || !Number.isSafeInteger(page.height)
+      || page.width < 240
+      || page.width > 4_032
+      || page.height < 240
+      || page.height > 4_096
+    ) throw new Error("UI render page dimensions are outside the supported bounds");
+    totalPixels += page.width * page.height;
+    totalHeight += page.height + 66;
+    maximumWidth = Math.max(maximumWidth, page.width);
+  }
+  if (totalPixels > 100_000_000 || totalHeight > 65_535) throw new Error("UI render exceeds the total document bounds");
+  const html = renderDocumentHtml(revision.document, revision);
+  const htmlBytes = Buffer.from(html);
+  if (htmlBytes.length > 5_000_000) throw new Error("UI render HTML exceeds 5 MB");
+  return {
+    html,
+    htmlContentHash: digest(htmlBytes),
+    filenameBase: slug(revision.document.name),
+    pageCount: revision.document.pageOrder.length,
+    viewportWidth: maximumWidth + 64,
   };
 }

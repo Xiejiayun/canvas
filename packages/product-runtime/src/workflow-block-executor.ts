@@ -1331,7 +1331,12 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
     if (response.statusCode !== 200) {
       providerFailure("artifact_export_failed", `Artifact export failed with status ${response.statusCode}.`);
     }
-    if (block.config.format === "html" || block.config.format === "zip") {
+    const renderedUi = block.config.format === "png" || block.config.format === "pdf";
+    const uiDeliverable = block.config.format === "html"
+      || block.config.format === "zip"
+      || block.config.format === "pdf"
+      || (block.config.format === "png" && response.headers?.["x-canvas-builder-version"] !== undefined);
+    if (uiDeliverable) {
       const headers = response.headers ?? {};
       const bytes = Buffer.isBuffer(response.body) ? response.body : undefined;
       const contentHash = headers["x-canvas-content-hash"];
@@ -1339,7 +1344,17 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       const builderVersion = headers["x-canvas-builder-version"];
       const mediaType = headers["content-type"];
       const sizeBytes = Number(headers["x-canvas-size-bytes"]);
+      const pageCount = Number(headers["x-canvas-page-count"]);
+      const widthPx = Number(headers["x-canvas-width-px"]);
+      const heightPx = Number(headers["x-canvas-height-px"]);
       const filename = /^\s*(?:inline|attachment); filename="([A-Za-z0-9._-]+)"\s*$/u.exec(headers["content-disposition"] ?? "")?.[1];
+      const expectedMediaType = block.config.format === "html"
+        ? "text/html; charset=utf-8"
+        : block.config.format === "zip"
+          ? "application/zip"
+          : block.config.format === "png"
+            ? "image/png"
+            : "application/pdf";
       if (
         bytes === undefined
         || !/^sha256:[a-f0-9]{64}$/u.test(contentHash ?? "")
@@ -1348,10 +1363,21 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         || typeof builderVersion !== "string"
         || builderVersion.length === 0
         || builderVersion.length > 120
-        || mediaType !== (block.config.format === "html" ? "text/html; charset=utf-8" : "application/zip")
+        || mediaType !== expectedMediaType
         || !Number.isSafeInteger(sizeBytes)
         || sizeBytes !== bytes.length
         || filename === undefined
+        || (renderedUi && (
+          !Number.isSafeInteger(pageCount)
+          || pageCount < 1
+          || pageCount > 12
+          || !Number.isSafeInteger(widthPx)
+          || widthPx < 1
+          || widthPx > 16_384
+          || !Number.isSafeInteger(heightPx)
+          || heightPx < 1
+          || heightPx > 65_535
+        ))
       ) {
         providerFailure("artifact_export_invalid", "Artifact export metadata or bytes were invalid.", false);
       }
@@ -1369,6 +1395,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         contentHash,
         sourceContentHash: sourceContentHash as string,
         builderVersion,
+        ...(renderedUi ? { pageCount, widthPx, heightPx } : {}),
       });
     }
     return output("export", "export-artifact", { ...artifact, format: block.config.format, url });

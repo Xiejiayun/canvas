@@ -28,7 +28,8 @@ import {
 } from "@societas/project-context";
 
 import { diagramToPng, diagramToSvg } from "./diagram-export.js";
-import { buildUiDeliverable } from "./ui-deliverable.js";
+import { buildUiDeliverable, buildUiRenderDocument } from "./ui-deliverable.js";
+import type { UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import {
   deterministicPrototypeGenerationProvider,
   type PrototypeGenerationProvider,
@@ -854,6 +855,7 @@ export function createWorkspaceReadHandler(
   config: WorkspaceReadConfig,
   identity: WorkspaceIdentitySource = DEFAULT_IDENTITY,
   generationProvider: PrototypeGenerationProvider = deterministicPrototypeGenerationProvider,
+  uiRenderer?: UiDeliverableRenderer,
 ) {
   return async (raw: unknown): Promise<HandlerResponse> => {
     const request = requestEnvelope(raw);
@@ -1366,7 +1368,7 @@ export function createWorkspaceReadHandler(
       };
     }
 
-    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png|html|zip)$/.exec(suffix);
+    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png|html|zip|pdf)$/.exec(suffix);
     if (request.method === "GET" && exportMatch !== null) {
       const artifactId = decodePathSegment(exportMatch[1]);
       const revisionId = decodePathSegment(exportMatch[2]);
@@ -1411,6 +1413,45 @@ export function createWorkspaceReadHandler(
             "x-canvas-size-bytes": String(file.bytes.length),
           },
         };
+      }
+      if ((format === "png" || format === "pdf") && revision.document.kind === "ui") {
+        if (uiRenderer === undefined) {
+          return rejection(503, "ui_renderer_unavailable", "Rendered UI export requires the isolated Browser runner.");
+        }
+        try {
+          const renderDocument = buildUiRenderDocument(revision);
+          const rendered = await uiRenderer.render({
+            renderId: `ui-render:${revision.revisionId}:${format}`,
+            format,
+            document: renderDocument,
+          });
+          return {
+            statusCode: 200,
+            body: rendered.bytes,
+            headers: {
+              "cache-control": "private, no-store",
+              "content-type": rendered.mediaType,
+              "content-disposition": `attachment; filename="${renderDocument.filenameBase}.${format}"`,
+              "content-security-policy": "default-src 'none'; sandbox",
+              "cross-origin-resource-policy": "same-origin",
+              "referrer-policy": "no-referrer",
+              "x-content-type-options": "nosniff",
+              "x-canvas-builder-version": rendered.rendererVersion,
+              "x-canvas-content-hash": rendered.contentHash,
+              "x-canvas-source-content-hash": `sha256:${revision.contentHash.replace(/^sha256:/u, "")}`,
+              "x-canvas-render-document-hash": renderDocument.htmlContentHash,
+              "x-canvas-size-bytes": String(rendered.bytes.length),
+              "x-canvas-page-count": String(rendered.pageCount),
+              "x-canvas-width-px": String(rendered.widthPx),
+              "x-canvas-height-px": String(rendered.heightPx),
+            },
+          };
+        } catch {
+          return rejection(422, "artifact_render_failed", "The UI Prototype revision could not be rendered safely.");
+        }
+      }
+      if (format === "pdf") {
+        return rejection(422, "artifact_not_exportable", "Only UI Prototype revisions support PDF export.");
       }
       if (revision.document.kind !== "diagram") {
         return rejection(422, "artifact_not_exportable", "Only Diagram revisions support SVG and PNG export.");

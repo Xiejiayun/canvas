@@ -108,15 +108,18 @@ export interface WorkflowImageView {
 export interface WorkflowDeliverableView {
   artifactId: string;
   revisionId: string;
-  format: "html" | "zip";
+  format: "html" | "zip" | "png" | "pdf";
   previewUrl: string;
   downloadUrl: string;
   filename: string;
-  mediaType: "text/html; charset=utf-8" | "application/zip";
+  mediaType: "text/html; charset=utf-8" | "application/zip" | "image/png" | "application/pdf";
   sizeBytes: number;
   contentHash: string;
   sourceContentHash: string;
   builderVersion: string;
+  pageCount?: number;
+  widthPx?: number;
+  heightPx?: number;
 }
 
 export function workflowBlockLabel(kind: WorkflowBlockKind): string {
@@ -428,13 +431,13 @@ export function readWorkflowImages(value: unknown): WorkflowImageView[] {
   return images.every((image) => image !== undefined) ? images as WorkflowImageView[] : [];
 }
 
-function protectedDeliverableUrl(value: unknown, extension: "html" | "zip"): value is string {
+function protectedDeliverableUrl(value: unknown, extension: "html" | "zip" | "png" | "pdf"): value is string {
   return typeof value === "string"
     && value.length <= 2_048
     && !value.includes("\\")
     && !value.includes("?")
     && !value.includes("#")
-    && /^\/api\/projects\/[^/]+\/artifacts\/[^/]+\/revisions\/[^/]+\/export\.(?:html|zip)$/u.test(value)
+    && /^\/api\/projects\/[^/]+\/artifacts\/[^/]+\/revisions\/[^/]+\/export\.(?:html|zip|png|pdf)$/u.test(value)
     && value.endsWith(`.${extension}`);
 }
 
@@ -443,9 +446,11 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
   const format = item?.["format"];
   const mediaType = item?.["mediaType"];
   const sizeBytes = item?.["sizeBytes"];
+  const rendered = format === "png" || format === "pdf";
   const allowed = new Set([
     "schemaVersion", "artifactId", "revisionId", "format", "url", "previewUrl", "downloadUrl",
     "filename", "mediaType", "sizeBytes", "contentHash", "sourceContentHash", "builderVersion",
+    "pageCount", "widthPx", "heightPx",
   ]);
   if (
     item === undefined
@@ -457,7 +462,7 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
     || typeof item["revisionId"] !== "string"
     || item["revisionId"].length === 0
     || item["revisionId"].length > 512
-    || (format !== "html" && format !== "zip")
+    || (format !== "html" && format !== "zip" && format !== "png" && format !== "pdf")
     || !protectedDeliverableUrl(item["previewUrl"], "html")
     || !protectedDeliverableUrl(item["downloadUrl"], format)
     || item["url"] !== item["downloadUrl"]
@@ -467,7 +472,13 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
     || item["filename"].includes("/")
     || item["filename"].includes("\\")
     || !item["filename"].endsWith(`.${format}`)
-    || mediaType !== (format === "html" ? "text/html; charset=utf-8" : "application/zip")
+    || mediaType !== (format === "html"
+      ? "text/html; charset=utf-8"
+      : format === "zip"
+        ? "application/zip"
+        : format === "png"
+          ? "image/png"
+          : "application/pdf")
     || !Number.isSafeInteger(sizeBytes)
     || (sizeBytes as number) < 1
     || !/^sha256:[a-f0-9]{64}$/u.test(String(item["contentHash"] ?? ""))
@@ -475,6 +486,22 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
     || typeof item["builderVersion"] !== "string"
     || item["builderVersion"].length === 0
     || item["builderVersion"].length > 120
+    || (!rendered && (
+      item["pageCount"] !== undefined
+      || item["widthPx"] !== undefined
+      || item["heightPx"] !== undefined
+    ))
+    || (rendered && (
+      !Number.isSafeInteger(item["pageCount"])
+      || (item["pageCount"] as number) < 1
+      || (item["pageCount"] as number) > 12
+      || !Number.isSafeInteger(item["widthPx"])
+      || (item["widthPx"] as number) < 1
+      || (item["widthPx"] as number) > 16_384
+      || !Number.isSafeInteger(item["heightPx"])
+      || (item["heightPx"] as number) < 1
+      || (item["heightPx"] as number) > 65_535
+    ))
   ) return undefined;
   const expectedSuffix = `/artifacts/${encodeURIComponent(item["artifactId"])}/revisions/${encodeURIComponent(item["revisionId"])}/export`;
   if (
@@ -493,6 +520,11 @@ export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView
     contentHash: item["contentHash"] as string,
     sourceContentHash: item["sourceContentHash"] as string,
     builderVersion: item["builderVersion"],
+    ...(rendered ? {
+      pageCount: item["pageCount"] as number,
+      widthPx: item["widthPx"] as number,
+      heightPx: item["heightPx"] as number,
+    } : {}),
   };
 }
 

@@ -6,6 +6,8 @@ import {
   parseBrowserActionBatchRequest,
   parseBrowserSessionSnapshot,
   parseBrowserSessionCreateRequest,
+  parseUiRenderRequest,
+  parseUiRenderResponse,
 } from "../src/index.js";
 
 test("browser session policy is closed, bounded, and domain scoped", () => {
@@ -83,4 +85,41 @@ test("browser action batches accept the complete controlled action surface", () 
     () => parseBrowserActionBatchRequest({ actions: [{ type: "type", text: "" }] }),
     /non-empty/u,
   );
+});
+
+test("UI render protocol binds bounded HTML to exact PNG and PDF responses", () => {
+  const html = Buffer.from("<!doctype html><main class=\"canvas-render-document\">Ready</main>");
+  const request = {
+    schemaVersion: 1,
+    renderId: "render-1",
+    format: "png",
+    htmlBase64: html.toString("base64"),
+    htmlBytes: html.length,
+    htmlSha256: `sha256:${"a".repeat(64)}`,
+    pageCount: 3,
+    viewportWidth: 1_504,
+    maxOutputBytes: 20_000_000,
+  };
+  assert.equal(parseUiRenderRequest(request).htmlBytes, html.length);
+  assert.throws(() => parseUiRenderRequest({ ...request, htmlBytes: html.length + 1 }), /decoded HTML size/u);
+  assert.throws(() => parseUiRenderRequest({ ...request, pageCount: 13 }), /1 through 12/u);
+
+  const png = Buffer.from([137, 80, 78, 71]);
+  const response = {
+    schemaVersion: 1,
+    renderId: "render-1",
+    format: "png",
+    mediaType: "image/png",
+    base64: png.toString("base64"),
+    bytes: png.length,
+    sha256: `sha256:${"b".repeat(64)}`,
+    htmlSha256: request.htmlSha256,
+    pageCount: 3,
+    widthPx: 1_504,
+    heightPx: 3_260,
+    rendererVersion: "canvas-playwright-renderer@1",
+  };
+  assert.equal(parseUiRenderResponse(response).mediaType, "image/png");
+  assert.throws(() => parseUiRenderResponse({ ...response, format: "pdf" }), /render format/u);
+  assert.throws(() => parseUiRenderResponse({ ...response, base64: "!!!!" }), /canonical base64/u);
 });

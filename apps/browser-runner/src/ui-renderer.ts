@@ -1,0 +1,230 @@
+import { createHash } from "node:crypto";
+
+import type { UiRenderRequest, UiRenderResponse } from "@societas/browser-protocol";
+import { PDFDocument } from "pdf-lib";
+import { chromium, type Browser } from "playwright";
+
+export const UI_RENDERER_VERSION = "canvas-playwright-renderer@1";
+
+export interface UiRenderer {
+  render(input: UiRenderRequest): Promise<UiRenderResponse>;
+  close(): Promise<void>;
+}
+
+export interface PlaywrightUiRendererOptions {
+  maximumConcurrentRenders: number;
+  executablePath?: string;
+}
+
+interface RenderedPages {
+  png: Buffer;
+  pages: Buffer[];
+  widthPx: number;
+  heightPx: number;
+}
+
+const FIXED_PDF_DATE = new Date("2000-01-01T00:00:00.000Z");
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+function sha256(bytes: Buffer): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+function pngDimensions(bytes: Buffer): { width: number; height: number } {
+  if (bytes.length < 24 || !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+    throw new Error("UI renderer produced an invalid PNG signature.");
+  }
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  if (width < 1 || height < 1 || width > 16_384 || height > 65_535) {
+    throw new Error("UI renderer produced invalid PNG dimensions.");
+  }
+  return { width, height };
+}
+
+async function pdfFromPages(pages: readonly Buffer[]): Promise<Buffer> {
+  const document = await PDFDocument.create({ updateMetadata: false });
+  document.setTitle("Canvas UI deliverable", { showInWindowTitleBar: true });
+  document.setAuthor("Canvas");
+  document.setSubject("Rendered UI Prototype pages");
+  document.setKeywords(["Canvas", "UI Prototype", "rendered deliverable"]);
+  document.setCreator(UI_RENDERER_VERSION);
+  document.setProducer(UI_RENDERER_VERSION);
+  document.setCreationDate(FIXED_PDF_DATE);
+  document.setModificationDate(FIXED_PDF_DATE);
+  for (const bytes of pages) {
+    const dimensions = pngDimensions(bytes);
+    const image = await document.embedPng(bytes);
+    const width = dimensions.width * 0.75;
+    const height = dimensions.height * 0.75;
+    const page = document.addPage([width, height]);
+    page.drawImage(image, { x: 0, y: 0, width, height });
+  }
+  return Buffer.from(await document.save({
+    useObjectStreams: false,
+    addDefaultPage: false,
+    objectsPerTick: Number.POSITIVE_INFINITY,
+    updateFieldAppearances: false,
+  }));
+}
+
+export class PlaywrightUiRenderer implements UiRenderer {
+  readonly #options: PlaywrightUiRendererOptions;
+  #browserPromise?: Promise<Browser>;
+  #active = 0;
+  #waiters: Array<() => void> = [];
+  #closed = false;
+
+  constructor(options: PlaywrightUiRendererOptions) {
+    if (!Number.isSafeInteger(options.maximumConcurrentRenders) || options.maximumConcurrentRenders < 1) {
+      throw new Error("maximumConcurrentRenders must be a positive safe integer.");
+    }
+    this.#options = options;
+  }
+
+  async #acquire(): Promise<() => void> {
+    if (this.#closed) throw new Error("UI renderer is closed.");
+    if (this.#active >= this.#options.maximumConcurrentRenders) {
+      await new Promise<void>((resolve) => this.#waiters.push(resolve));
+    }
+    if (this.#closed) throw new Error("UI renderer is closed.");
+    this.#active += 1;
+    return () => {
+      this.#active -= 1;
+      this.#waiters.shift()?.();
+    };
+  }
+
+  async #browser(): Promise<Browser> {
+    if (this.#browserPromise === undefined) {
+      this.#browserPromise = chromium.launch({
+        headless: true,
+        chromiumSandbox: true,
+        env: {},
+        args: ["--disable-extensions", "--disable-file-system", "--disable-background-networking"],
+        ...(this.#options.executablePath === undefined ? {} : { executablePath: this.#options.executablePath }),
+      }).catch((error: unknown) => {
+        this.#browserPromise = undefined;
+        throw error;
+      });
+    }
+    return this.#browserPromise;
+  }
+
+  async #renderPages(input: UiRenderRequest, html: string): Promise<RenderedPages> {
+    const browser = await this.#browser();
+    const context = await browser.newContext({
+      viewport: { width: input.viewportWidth, height: 720 },
+      deviceScaleFactor: 1,
+      colorScheme: "light",
+      reducedMotion: "reduce",
+      acceptDownloads: false,
+      serviceWorkers: "block",
+      permissions: [],
+    });
+    try {
+      await context.route("**/*", async (route) => route.abort("blockedbyclient"));
+      await context.routeWebSocket("**/*", () => undefined);
+      const page = await context.newPage();
+      page.setDefaultTimeout(30_000);
+      page.on("dialog", (dialog) => void dialog.dismiss());
+      page.on("download", (download) => void download.cancel());
+      context.on("page", (popup) => {
+        if (popup !== page) void popup.close();
+      });
+      await page.setContent(html, { waitUntil: "load" });
+      await page.evaluate(async () => document.fonts.ready);
+      const documentLocator = page.locator(".canvas-render-document");
+      if (await documentLocator.count() !== 1) throw new Error("UI render document root was not found.");
+      const pageLocator = page.locator(".canvas-render-page");
+      if (await pageLocator.count() !== input.pageCount) throw new Error("UI render page count did not match the request.");
+      const pageBounds = await pageLocator.evaluateAll((elements) => elements.map((element) => {
+        const bounds = element.getBoundingClientRect();
+        return { width: bounds.width, height: bounds.height };
+      }));
+      let totalPixels = 0;
+      for (const bounds of pageBounds) {
+        if (
+          !Number.isFinite(bounds.width)
+          || !Number.isFinite(bounds.height)
+          || bounds.width < 1
+          || bounds.height < 1
+          || bounds.width > 4_096
+          || bounds.height > 4_096
+        ) throw new Error("UI render page dimensions exceeded the supported bounds.");
+        totalPixels += Math.ceil(bounds.width) * Math.ceil(bounds.height);
+      }
+      const documentBounds = await documentLocator.evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        return { width: bounds.width, height: bounds.height };
+      });
+      if (
+        totalPixels > 100_000_000
+        || !Number.isFinite(documentBounds.width)
+        || !Number.isFinite(documentBounds.height)
+        || documentBounds.width < 1
+        || documentBounds.height < 1
+        || documentBounds.width > 16_384
+        || documentBounds.height > 65_535
+        || Math.ceil(documentBounds.width) * Math.ceil(documentBounds.height) > 100_000_000
+      ) throw new Error("UI render exceeded the total pixel budget.");
+      const contactSheet = Buffer.from(await documentLocator.screenshot({ type: "png", animations: "disabled", caret: "hide" }));
+      const contactDimensions = pngDimensions(contactSheet);
+      const pages: Buffer[] = [];
+      for (let index = 0; index < input.pageCount; index += 1) {
+        const bytes = Buffer.from(await pageLocator.nth(index).screenshot({ type: "png", animations: "disabled", caret: "hide" }));
+        pngDimensions(bytes);
+        pages.push(bytes);
+      }
+      return {
+        png: contactSheet,
+        pages,
+        widthPx: contactDimensions.width,
+        heightPx: contactDimensions.height,
+      };
+    } finally {
+      await context.close();
+    }
+  }
+
+  async render(input: UiRenderRequest): Promise<UiRenderResponse> {
+    const release = await this.#acquire();
+    try {
+      const htmlBytes = Buffer.from(input.htmlBase64, "base64");
+      if (
+        htmlBytes.length !== input.htmlBytes
+        || htmlBytes.toString("base64") !== input.htmlBase64
+        || sha256(htmlBytes) !== input.htmlSha256
+      ) throw new Error("UI render HTML bytes or digest were invalid.");
+      const html = new TextDecoder("utf-8", { fatal: true }).decode(htmlBytes);
+      if (!html.startsWith("<!doctype html>")) throw new Error("UI render HTML must be a complete document.");
+      const rendered = await this.#renderPages(input, html);
+      const bytes = input.format === "png" ? rendered.png : await pdfFromPages(rendered.pages);
+      if (bytes.length > input.maxOutputBytes) throw new Error("UI render exceeded maxOutputBytes.");
+      return {
+        schemaVersion: 1,
+        renderId: input.renderId,
+        format: input.format,
+        mediaType: input.format === "png" ? "image/png" : "application/pdf",
+        base64: bytes.toString("base64"),
+        bytes: bytes.length,
+        sha256: sha256(bytes),
+        htmlSha256: input.htmlSha256,
+        pageCount: input.pageCount,
+        widthPx: rendered.widthPx,
+        heightPx: rendered.heightPx,
+        rendererVersion: UI_RENDERER_VERSION,
+      };
+    } finally {
+      release();
+    }
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+    for (const waiter of this.#waiters.splice(0)) waiter();
+    const browser = await this.#browserPromise?.catch(() => undefined);
+    this.#browserPromise = undefined;
+    await browser?.close();
+  }
+}

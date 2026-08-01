@@ -219,8 +219,8 @@ test("Deep Research closes models, search scopes, documents, and bounded loop de
   );
 });
 
-test("Export closes self-contained HTML and React ZIP alongside native formats", () => {
-  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip"]);
+test("Export closes rendered PDF alongside self-contained HTML, React ZIP, and native formats", () => {
+  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip", "pdf"]);
   const exportBlock = block("export", "export", 0);
   assert.ok(exportBlock.kind === "export");
   for (const format of WORKFLOW_EXPORT_FORMATS) {
@@ -230,7 +230,7 @@ test("Export closes self-contained HTML and React ZIP alongside native formats",
     })));
   }
   assert.throws(() => validateWorkflowGraphDocument(graph({
-    blocks: [{ ...exportBlock, config: { format: "pdf" } } as unknown as WorkflowBlock],
+    blocks: [{ ...exportBlock, config: { format: "pptx" } } as unknown as WorkflowBlock],
     edges: [],
   })), (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".format"));
 });

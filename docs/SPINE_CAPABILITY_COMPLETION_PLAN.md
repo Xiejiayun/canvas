@@ -658,8 +658,35 @@ depends on durable revision, graph, and Agent truth established earlier.
   three preview pages, downloaded the exact 49,928-byte durable ZIP, matched its
   SHA-256 after runtime restart, verified response security headers, found no
   browser errors or warnings, and visually cleared the 1034 x 780 layout without
-  overlap or preview scrollbars. PDF/PNG, PPTX, DOCX, XLSX, broader artifact
-  history, and their rendered visual verification remain later Phase 5 batches.
+  overlap or preview scrollbars. PPTX, DOCX, XLSX, broader artifact history, and
+  their rendered visual verification remain later Phase 5 batches.
+- Phase 5 batch 13 is complete: native UI revisions now also export a rendered
+  all-pages PNG contact sheet and a multi-page PDF through the authenticated
+  isolated Browser Runner. The Runner accepts only bounded hash-bound HTML,
+  blocks all page network access, renders every declared page, enforces page and
+  byte budgets, and returns exact output hashes; an unavailable Runner fails
+  explicitly with `ui_renderer_unavailable`. PDF pages embed the same rendered
+  PNG bytes with fixed metadata and timestamps, so identical inputs rebuild
+  byte-for-byte. Browser Protocol tests pass 4/4, Browser Runner tests 5/5,
+  Workflow Graph tests 25/25, Product Runtime tests 121/121, Product tests
+  216/216, all affected typechecks pass, frozen offline install succeeds, the
+  complete 153-case real PostgreSQL suite and runtime PostgreSQL E2E pass, and
+  repository-wide verification succeeds. Production-build Playwright acceptance
+  on a clean PostgreSQL database completed `Input -> Prototype -> Export` for
+  both formats: the 3-page PDF is exactly 282,840 bytes with SHA-256
+  `2d6758769f666ec2eaca4083c23e9a3deb0c0ee95db3f9ce8104eaae0ab02385`, and the
+  1504 x 3270 contact sheet is exactly 502,880 bytes with SHA-256
+  `889a50d5c2558e44c04a5fb0232db4775677bf467c0154b7c89fb1e2b7586746`.
+  `pdfinfo`, `pypdf`, and 144-DPI Poppler rendering confirmed three 1080 x 768
+  pages with fixed metadata and no clipping, overlap, or unreadable text; visual
+  inspection confirmed all three contact-sheet panels. After restarting both
+  Runner and Product, the saved graph and durable Runs recovered and both files
+  regenerated with the exact same bytes. Protected downloads returned correct
+  media/disposition headers plus `private, no-store`, `nosniff`, same-origin
+  resource policy, and no-referrer policy. The 1034 x 780 Workflow layout passed
+  visual review after Fit View with zero browser errors or warnings. PPTX, DOCX,
+  XLSX, broader artifact history, and their rendered verification remain later
+  Phase 5 batches.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

@@ -67,6 +67,7 @@ import {
   type PrototypeSemanticEditProvider,
 } from "./prototype-semantic-edit-provider.js";
 import { createWorkspaceReadHandler } from "./workspace-handler.js";
+import { HttpUiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import { createWorkflowGraphHandler } from "./workflow-graph-handler.js";
 import { ProductWorkflowBlockExecutor } from "./workflow-block-executor.js";
 import {
@@ -1010,6 +1011,13 @@ export function createPostgresRuntimeComposition(
       const folderSynthesisProvider = config.providerMode === "aerial"
         ? new AerialResearchFolderSynthesisProvider(aerialOptions)
         : deterministicResearchFolderSynthesisProvider;
+      const uiRenderer = config.browserRunnerUrl === undefined || config.browserRunnerTokenFile === undefined
+        ? undefined
+        : new HttpUiDeliverableRenderer({
+          baseUrl: config.browserRunnerUrl,
+          tokenFile: config.browserRunnerTokenFile,
+          timeoutMs: config.browserRunnerTimeoutMs,
+        });
       const workspaceHandlerFor = (actorId: string) => {
         const authorizeProject = (projectId: string) => projectId === config.projectId;
         const workspaceLifecycleHandler = createWorkspaceReadHandler(workspacePort, {
@@ -1018,7 +1026,7 @@ export function createPostgresRuntimeComposition(
           tenantId: config.tenantId,
           actorId,
           enabledModelIds: config.enabledModelIds,
-        }, undefined, generationProvider);
+        }, undefined, generationProvider, uiRenderer);
         const projectContextHandler = createProjectContextHandler(
           projectContextStore,
           projectContextSaveFacade,
