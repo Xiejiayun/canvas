@@ -487,3 +487,30 @@ test("v22 persists Google identities, one-time login attempts, and revocable ses
   assert.match(attempt, /expires_at > created_at/);
   assert.match(session, /REFERENCES google_auth_identity/);
 });
+
+test("v23 persists immutable Image revisions, content blobs, lineage, and idempotency", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+  const artifact = queries.find((query) => query.startsWith("CREATE TABLE image_artifact ("));
+  const revision = queries.find((query) => query.startsWith("CREATE TABLE image_artifact_revision ("));
+  const idempotency = queries.find((query) => query.startsWith("CREATE TABLE image_artifact_write_idempotency ("));
+  assert.ok(artifact);
+  assert.ok(revision);
+  assert.ok(idempotency);
+  assert.match(revision, /UNIQUE \(project_id, artifact_id, revision_id\)/);
+  assert.match(revision, /REFERENCES image_artifact_revision \(project_id, artifact_id, revision_id\)/);
+  assert.match(revision, /REFERENCES content_blob \(project_id, content_hash, blob_class\)/);
+  assert.match(idempotency, /PRIMARY KEY \(project_id, actor_id, idempotency_key\)/);
+});

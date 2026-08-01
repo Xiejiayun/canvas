@@ -183,10 +183,12 @@ test("creates a model-routed branch, compares it, and records one terminal decis
   await engine.execute("project-1", baseRunId);
 
   const models = await handle({ method: "GET", path: "/api/projects/project-1/workflow-models" });
+  assert.equal((models.body as { schemaVersion: number }).schemaVersion, 2);
   assert.deepEqual((models.body as { models: unknown[] }).models, [
     { providerId: "provider-1", modelId: "model-1", displayName: "Model One" },
     { providerId: "provider-2", modelId: "model-2", displayName: "Model Two" },
   ]);
+  assert.deepEqual((models.body as { capabilities: unknown }).capabilities, { imageGeneration: { enabled: false } });
   const branched = await handle({
     method: "POST",
     path: `/api/projects/project-1/workflow-runs/${encodeURIComponent(baseRunId)}/rerun`,

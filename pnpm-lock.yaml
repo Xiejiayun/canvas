@@ -519,6 +519,9 @@ importers:
       '@societas/agent-lifecycle-contracts':
         specifier: workspace:*
         version: link:../agent-lifecycle-contracts
+      '@societas/artifacts':
+        specifier: workspace:*
+        version: link:../artifacts
       '@societas/blob-store-contracts':
         specifier: workspace:*
         version: link:../blob-store-contracts
@@ -619,6 +622,9 @@ importers:
       '@societas/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
+      '@societas/artifacts':
+        specifier: workspace:*
+        version: link:../artifacts
       '@societas/blob-store-contracts':
         specifier: workspace:*
         version: link:../blob-store-contracts

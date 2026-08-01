@@ -34,7 +34,12 @@ export interface WorkflowApi {
   listBranchRuns(projectId: string, baseRunId: string): Promise<WorkflowRunSnapshot[]>;
   cancelRun(projectId: string, runId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
   retryRun(projectId: string, runId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
-  listModels(projectId: string): Promise<WorkflowModelRoute[]>;
+  listModels(projectId: string): Promise<WorkflowRuntimeConfiguration>;
+  uploadImage(
+    projectId: string,
+    file: Pick<File, "name" | "type" | "arrayBuffer">,
+    idempotencyKey: string,
+  ): Promise<WorkflowImageAsset>;
   listResearchSources(projectId: string): Promise<WorkflowResearchSourceOption[]>;
   rerun(
     projectId: string,
@@ -50,6 +55,25 @@ export interface WorkflowResearchSourceOption {
   revisionId: string;
   kind: "note" | "file" | "web_page" | "youtube_transcript" | "folder_synthesis";
   title: string;
+}
+
+export interface WorkflowRuntimeConfiguration {
+  models: WorkflowModelRoute[];
+  capabilities: {
+    imageGeneration: { enabled: boolean; modelId?: string };
+  };
+}
+
+export interface WorkflowImageAsset {
+  artifactId: string;
+  revisionId: string;
+  revisionNumber: number;
+  contentUrl: string;
+  mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/svg+xml";
+  width: number;
+  height: number;
+  sizeBytes: number;
+  contentHash: string;
 }
 
 export interface WorkflowBranchBlockComparison {
@@ -138,6 +162,40 @@ function outputs(value: unknown, path: string): void {
     enumValue(context["kind"], WORKFLOW_CONTEXT_KINDS, `${path}[${index}].context.kind`);
     jsonValue(context["value"], `${path}[${index}].context.value`);
   });
+}
+
+function imageAsset(value: unknown, path: string): WorkflowImageAsset {
+  const item = record(value, path);
+  const allowed = ["schemaVersion", "artifactId", "revisionId", "revisionNumber", "contentUrl", "mediaType", "width", "height", "sizeBytes", "contentHash", "recipe", "provenance", "createdAt"];
+  exact(item, allowed, path);
+  if (item["schemaVersion"] !== 1) throw new Error(`${path}.schemaVersion is unsupported`);
+  const mediaType = enumValue(item["mediaType"], ["image/png", "image/jpeg", "image/webp", "image/svg+xml"] as const, `${path}.mediaType`);
+  const contentUrl = string(item["contentUrl"], `${path}.contentUrl`);
+  if (!contentUrl.startsWith("/api/projects/")) throw new Error(`${path}.contentUrl is invalid`);
+  const contentHash = string(item["contentHash"], `${path}.contentHash`);
+  if (!/^sha256:[a-f0-9]{64}$/u.test(contentHash)) throw new Error(`${path}.contentHash is invalid`);
+  jsonValue(item["recipe"], `${path}.recipe`);
+  jsonValue(item["provenance"], `${path}.provenance`);
+  timestamp(item["createdAt"], `${path}.createdAt`);
+  return {
+    artifactId: string(item["artifactId"], `${path}.artifactId`),
+    revisionId: string(item["revisionId"], `${path}.revisionId`),
+    revisionNumber: safeInteger(item["revisionNumber"], `${path}.revisionNumber`, 1),
+    contentUrl,
+    mediaType,
+    width: safeInteger(item["width"], `${path}.width`, 1),
+    height: safeInteger(item["height"], `${path}.height`, 1),
+    sizeBytes: safeInteger(item["sizeBytes"], `${path}.sizeBytes`, 1),
+    contentHash,
+  };
+}
+
+function base64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 32_768) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 32_768)));
+  }
+  return btoa(binary);
 }
 
 function runError(value: unknown, path: string): void {
@@ -402,9 +460,31 @@ export function createWorkflowApi(fetcher: Fetcher = fetch): WorkflowApi {
     },
     async listModels(projectId) {
       const body = record(await request(`${projectPath(projectId)}/workflow-models`), "response");
-      exact(body, ["schemaVersion", "projectId", "models"], "response");
-      if (body["schemaVersion"] !== 1 || !Array.isArray(body["models"])) throw new Error("response.models is invalid");
-      return body["models"].map((value, index) => modelRoute(value, `response.models[${index}]`));
+      exact(body, ["schemaVersion", "projectId", "models", "capabilities"], "response");
+      if (body["schemaVersion"] !== 2 || !Array.isArray(body["models"])) throw new Error("response.models is invalid");
+      const capabilities = record(body["capabilities"], "response.capabilities");
+      exact(capabilities, ["imageGeneration"], "response.capabilities");
+      const imageGeneration = record(capabilities["imageGeneration"], "response.capabilities.imageGeneration");
+      exact(imageGeneration, ["enabled", "modelId"], "response.capabilities.imageGeneration");
+      if (typeof imageGeneration["enabled"] !== "boolean") throw new Error("response.capabilities.imageGeneration.enabled is invalid");
+      const modelId = imageGeneration["modelId"] === undefined ? undefined : string(imageGeneration["modelId"], "response.capabilities.imageGeneration.modelId");
+      return {
+        models: body["models"].map((value, index) => modelRoute(value, `response.models[${index}]`)),
+        capabilities: { imageGeneration: { enabled: imageGeneration["enabled"], ...(modelId === undefined ? {} : { modelId }) } },
+      };
+    },
+    async uploadImage(projectId, file, idempotencyKey) {
+      if (file.name.length < 1 || file.name.length > 240 || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+        throw new Error("Only named PNG, JPEG, and WebP files can be uploaded");
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.length < 1 || bytes.length > 20_000_000) throw new Error("Image upload must be between 1 byte and 20 MB");
+      return imageAsset(await request(`${projectPath(projectId)}/image-assets/uploads`, post({
+        idempotencyKey,
+        fileName: file.name,
+        mediaType: file.type,
+        bytesBase64: base64(bytes),
+      })), "response");
     },
     async listResearchSources(projectId) {
       const body = record(await request(`${projectPath(projectId)}/research-sources?limit=100`), "response");

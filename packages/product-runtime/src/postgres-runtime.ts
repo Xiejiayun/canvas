@@ -32,6 +32,7 @@ import {
   PostgresA26BlobStore,
   PostgresCandidateApplyFacade,
   PostgresCandidatePreviewFacade,
+  PostgresImageArtifactStore,
   PostgresPersistenceAdapter,
   PostgresProjectContextSaveFacade,
   PostgresProjectContextStore,
@@ -89,6 +90,11 @@ import {
   deterministicWorkflowBrowserProvider,
   HttpWorkflowBrowserRunner,
 } from "./workflow-browser-provider.js";
+import { createImageAssetHandler } from "./image-asset-handler.js";
+import {
+  AerialWorkflowImageProvider,
+  deterministicWorkflowImageProvider,
+} from "./workflow-image-provider.js";
 import { createWorkflowRunHandler } from "./workflow-run-handler.js";
 import type {
   RuntimeComposition,
@@ -140,7 +146,7 @@ export interface PostgresRuntimeHttpFactory {
 export type ProductRuntimeApiHandler = (
   raw: unknown,
   identity?: ProductRequestIdentity,
-) => Promise<{ statusCode: number; body: unknown }>;
+) => Promise<{ statusCode: number; body: unknown; headers?: Record<string, string> }>;
 
 function now(): ISODateTime {
   return new Date().toISOString() as ISODateTime;
@@ -947,6 +953,7 @@ export function createPostgresRuntimeComposition(
       const projectContextStore = new PostgresProjectContextStore(resource.sql);
       const researchSourceStore = new PostgresResearchSourceStore(resource.sql);
       const researchFolderStore = new PostgresResearchFolderStore(resource.sql);
+      const imageArtifactStore = new PostgresImageArtifactStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
@@ -1058,6 +1065,11 @@ export function createPostgresRuntimeComposition(
             newId: randomUUID,
           },
         );
+        const imageAssetHandler = createImageAssetHandler(imageArtifactStore, {
+          projectId: config.projectId,
+          actorId,
+          authorizeProject,
+        });
         return (raw: unknown) => {
           const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
             ? (raw as Record<string, unknown>)["path"]
@@ -1066,6 +1078,7 @@ export function createPostgresRuntimeComposition(
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-sources(?:\/|\?|$)/u.test(path)) return researchSourceHandler(raw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders\/[^/]+\/syntheses(?:\/|\?|$)/u.test(path)) return researchFolderSynthesisHandler(raw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
+          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/image-assets(?:\/|\?|$)/u.test(path)) return imageAssetHandler(raw);
           return workspaceLifecycleHandler(raw);
         };
       };
@@ -1102,12 +1115,18 @@ export function createPostgresRuntimeComposition(
           }),
         })
         : deterministicWorkflowBrowserProvider;
+      const imageProvider = !config.imageGenerationEnabled
+        ? undefined
+        : config.providerMode === "aerial"
+          ? new AerialWorkflowImageProvider({ ...aerialOptions, model: config.imageModelId! })
+          : deterministicWorkflowImageProvider;
       const workflowEngine = new WorkflowRunEngine({
         graphReader: workflowGraphStore,
         runStore: workflowRunStore,
         executor: new ProductWorkflowBlockExecutor(
           {
             projectId: config.projectId,
+            actorId: config.agentActorId,
             defaultModelId: config.modelOrAgentId,
             allowedModelIds: config.enabledModelIds,
           },
@@ -1118,6 +1137,8 @@ export function createPostgresRuntimeComposition(
             tableProvider,
             deepResearchProvider,
             browserProvider,
+            ...(imageProvider === undefined ? {} : { imageProvider }),
+            imageAssets: imageArtifactStore,
           },
         ),
         clock: { now },
@@ -1159,6 +1180,12 @@ export function createPostgresRuntimeComposition(
             modelId,
             displayName: modelId,
           })),
+          capabilities: {
+            imageGeneration: {
+              enabled: config.imageGenerationEnabled,
+              ...(config.imageModelId === undefined ? {} : { modelId: config.imageModelId }),
+            },
+          },
         })(raw);
       };
       const lifecycleApiHandler: ProductRuntimeApiHandler = (raw, identity) => {

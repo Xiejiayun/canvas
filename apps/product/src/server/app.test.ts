@@ -183,6 +183,25 @@ const routeCases = [
     url: "/api/projects/project-1/research-sources/source-1",
   },
   {
+    name: "image upload",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/image-assets/uploads",
+    body: { idempotencyKey: "image-1", fileName: "pixel.png", mediaType: "image/png", bytesBase64: "iVBORw==" },
+  },
+  {
+    name: "image metadata",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/image-assets/revision-1",
+  },
+  {
+    name: "image content",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/image-assets/revision-1/content",
+  },
+  {
     name: "research folder collection",
     handler: "workspace",
     method: "POST",
@@ -464,6 +483,42 @@ describe("product server", () => {
       path: "/api/projects/project-1/research-sources",
       body,
     });
+  });
+
+  it("accepts bounded Image uploads above Fastify's default body limit", async () => {
+    const workspace = vi.fn(async () => ({ statusCode: 201, body: { accepted: true } }));
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+    servers.push(server);
+    const body = {
+      idempotencyKey: "large-image-1",
+      fileName: "large.png",
+      mediaType: "image/png",
+      bytesBase64: "YQ==".repeat(300_000),
+    };
+    const response = await server.inject({ method: "POST", url: "/api/projects/project-1/image-assets/uploads", payload: body });
+    expect(response.statusCode).toBe(201);
+    expect(workspace).toHaveBeenCalledWith({ method: "POST", path: "/api/projects/project-1/image-assets/uploads", body });
+  });
+
+  it("preserves Image binary response headers without JSON encoding the bytes", async () => {
+    const bytes = Buffer.from([137, 80, 78, 71]);
+    const workspace = vi.fn(async () => ({
+      statusCode: 200,
+      body: bytes,
+      headers: {
+        "content-type": "image/png",
+        "cache-control": "private, no-store",
+        "content-security-policy": "default-src 'none'; img-src data:; sandbox",
+        "x-content-type-options": "nosniff",
+      },
+    }));
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+    servers.push(server);
+    const response = await server.inject({ method: "GET", url: "/api/projects/project-1/image-assets/revision-1/content" });
+    expect(response.statusCode).toBe(200);
+    expect(response.rawPayload).toEqual(bytes);
+    expect(response.headers["content-type"]).toBe("image/png");
+    expect(response.headers["content-security-policy"]).toBe("default-src 'none'; img-src data:; sandbox");
   });
 
   it("preserves the encoded raw URL without rebuilding it", async () => {

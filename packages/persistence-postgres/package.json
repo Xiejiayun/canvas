@@ -17,6 +17,7 @@
     "@societas/agent-contracts": "workspace:*",
     "@societas/agent-lifecycle": "workspace:*",
     "@societas/agent-lifecycle-contracts": "workspace:*",
+    "@societas/artifacts": "workspace:*",
     "@societas/board-schema": "workspace:*",
     "@societas/board-read-model": "workspace:*",
     "@societas/board-service": "workspace:*",

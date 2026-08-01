@@ -333,7 +333,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     let preferredAnchor = { x: selected.x + size.width + 96, y: selected.y };
     void (async () => {
       try {
-        const models = await workflows.listModels(state.projectId!);
+        const { models } = await workflows.listModels(state.projectId!);
         if (models.length < 2) throw new Error("Cross-model variants require at least two enabled models.");
         const variants = models.slice(0, 2).map((model) => {
           const placeholderId = nextClientId("variant");

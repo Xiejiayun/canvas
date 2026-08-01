@@ -2,6 +2,9 @@ import {
   WORKFLOW_BLOCK_KINDS,
   WORKFLOW_BLOCK_PORTS,
   WORKFLOW_EXPORT_FORMATS,
+  WORKFLOW_IMAGE_FORMATS,
+  WORKFLOW_IMAGE_QUALITIES,
+  WORKFLOW_IMAGE_SIZES,
   type WorkflowBlock,
   type WorkflowBlockKind,
   type WorkflowEdge,
@@ -121,6 +124,20 @@ function validIsoDate(value: string): boolean {
   if (!ISO_DATE.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function boundedNumber(
+  value: JsonRecord,
+  field: string,
+  path: string,
+  minimum: number,
+  maximum: number,
+): number {
+  const item = finite(value, field, path);
+  if (item < minimum || item > maximum) {
+    fail("invalid_value", `${path}.${field}`, `must be between ${minimum} and ${maximum}`);
+  }
+  return item;
 }
 
 function timestamp(value: JsonRecord, field: string, path: string): string {
@@ -301,6 +318,53 @@ function validateConfig(kind: WorkflowBlockKind, value: unknown, path: string): 
     }
     const modelId = string(config, "modelId", path, true);
     if (modelId.length > 160) fail("invalid_value", `${path}.modelId`, "must be at most 160 characters");
+  } else if (kind === "image") {
+    closed(config, ["mode", "prompt", "sourceRevisionId", "maskRevisionId", "size", "quality", "format", "crop", "adjustments", "expand"], path);
+    const mode = enumValue(config, "mode", ["generate", "edit"] as const, path);
+    const prompt = string(config, "prompt", path, true);
+    const sourceRevisionId = string(config, "sourceRevisionId", path, true);
+    const maskRevisionId = string(config, "maskRevisionId", path, true);
+    if (prompt.length > 8_000 || sourceRevisionId.length > 240 || maskRevisionId.length > 240) {
+      fail("invalid_value", path, "image prompts and revision references must be bounded");
+    }
+    if (mode === "generate" && (sourceRevisionId.length > 0 || maskRevisionId.length > 0)) {
+      fail("invalid_value", path, "generate mode cannot pin source or mask revisions");
+    }
+    if (maskRevisionId.length > 0 && prompt.trim().length === 0) {
+      fail("invalid_value", `${path}.prompt`, "a mask requires an edit prompt");
+    }
+    enumValue(config, "size", WORKFLOW_IMAGE_SIZES, path);
+    enumValue(config, "quality", WORKFLOW_IMAGE_QUALITIES, path);
+    enumValue(config, "format", WORKFLOW_IMAGE_FORMATS, path);
+    const crop = object(config["crop"], `${path}.crop`);
+    closed(crop, ["enabled", "x", "y", "width", "height"], `${path}.crop`);
+    if (typeof crop["enabled"] !== "boolean") fail("invalid_type", `${path}.crop.enabled`, "must be a boolean");
+    boundedNumber(crop, "x", `${path}.crop`, 0, 3_840);
+    boundedNumber(crop, "y", `${path}.crop`, 0, 3_840);
+    const cropWidth = boundedNumber(crop, "width", `${path}.crop`, 0, 3_840);
+    const cropHeight = boundedNumber(crop, "height", `${path}.crop`, 0, 3_840);
+    if (crop["enabled"] && (cropWidth < 1 || cropHeight < 1)) {
+      fail("invalid_value", `${path}.crop`, "enabled crop dimensions must be positive");
+    }
+    const adjustments = object(config["adjustments"], `${path}.adjustments`);
+    closed(adjustments, ["brightness", "contrast", "saturation", "blur"], `${path}.adjustments`);
+    boundedNumber(adjustments, "brightness", `${path}.adjustments`, -1, 1);
+    boundedNumber(adjustments, "contrast", `${path}.adjustments`, -1, 1);
+    boundedNumber(adjustments, "saturation", `${path}.adjustments`, -1, 1);
+    boundedNumber(adjustments, "blur", `${path}.adjustments`, 0, 50);
+    const expand = object(config["expand"], `${path}.expand`);
+    closed(expand, ["enabled", "top", "right", "bottom", "left", "fillMode", "prompt"], `${path}.expand`);
+    if (typeof expand["enabled"] !== "boolean") fail("invalid_type", `${path}.expand.enabled`, "must be a boolean");
+    const expansion = ["top", "right", "bottom", "left"].map((field) => boundedNumber(expand, field, `${path}.expand`, 0, 2_048));
+    const fillMode = enumValue(expand, "fillMode", ["transparent", "edge", "generate"] as const, `${path}.expand`);
+    const expandPrompt = string(expand, "prompt", `${path}.expand`, true);
+    if (expandPrompt.length > 4_000) fail("invalid_value", `${path}.expand.prompt`, "must be at most 4000 characters");
+    if (expand["enabled"] && expansion.every((value) => value === 0)) {
+      fail("invalid_value", `${path}.expand`, "enabled expansion requires a non-zero edge");
+    }
+    if (expand["enabled"] && fillMode === "generate" && expandPrompt.trim().length === 0) {
+      fail("invalid_value", `${path}.expand.prompt`, "generated expansion requires a prompt");
+    }
   } else if (kind === "prototype" || kind === "diagram") {
     closed(config, ["intent"], path);
     string(config, "intent", path, true);

@@ -115,3 +115,11 @@ export {
   recoverUndoLineageProjection,
 } from "./undo-lineage-adapter.js";
 export type { UndoLineageRecoveryResult } from "./undo-lineage-adapter.js";
+export {
+  ImageArtifactStoreError,
+  PostgresImageArtifactStore,
+} from "./image-artifact-store.js";
+export type {
+  StoredImageArtifactRevision,
+  WriteImageArtifactRevisionInput,
+} from "./image-artifact-store.js";

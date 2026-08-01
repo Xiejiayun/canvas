@@ -618,8 +618,26 @@ depends on durable revision, graph, and Agent truth established earlier.
   non-root read-only container with bounded `/tmp` and Chromium sandbox enabled.
   Production-build Playwright acceptance completed a two-block Run with six
   durable events and restored the exact Browser result after refresh and runtime
-  restart with zero browser errors or warnings. Image generation/editing is the
-  next Phase 5 capability batch.
+  restart with zero browser errors or warnings.
+- Phase 5 batch 11 is complete: Image is a typed durable Workflow block with
+  generate/edit modes, provider size/quality/format controls, PNG/JPEG/WebP
+  uploads up to 20 MB, crop, brightness/contrast/saturation/blur, transparent or
+  edge expansion, generative fill, and same-size PNG masks for live inpainting.
+  Capability schema v2 truthfully gates generation with `IMAGE_MODEL_ID`; the
+  deterministic provider produces explicit simulated SVGs, while live Aerial
+  mode calls `/images/generations` and multipart `/images/edits` without exposing
+  provider keys to the browser. PostgreSQL v23 persists Image artifacts,
+  immutable revisions, exact recipe/provenance, source lineage, content hashes,
+  protected no-store binary responses, and cross-pool idempotent writes; edits
+  can extend only the current revision and late Run-event failure reuses already
+  persisted output. Workflow Graph tests pass 24/24, Persistence unit tests
+  99/99, Product Runtime tests 111/111, Product tests 208/208, the complete
+  153-case real PostgreSQL suite and runtime PostgreSQL E2E pass, and
+  repository-wide verification succeeds. Production-build Playwright acceptance
+  completed a two-block Image Run with six durable events, loaded and downloaded
+  the protected 1024 x 1024 result, restored the same revision after a runtime
+  restart, and verified the 1034 px layout without MiniMap overlap or browser
+  errors. Reproducible React/HTML/ZIP deliverables are the next Phase 5 batch.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

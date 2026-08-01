@@ -188,6 +188,8 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       aerialBaseUrl: "http://127.0.0.1:18181/v1",
       aerialTimeoutMs: 180_000,
       browserRunnerTimeoutMs: 300_000,
+      imageGenerationEnabled: true,
+      imageModelId: "deterministic-image-v1",
     };
     let handler: LifecycleHandler | undefined;
     let candidateHandler: LifecycleHandler | undefined;
@@ -658,6 +660,9 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       "deterministic-fake-v1",
       "deterministic-fake-v2",
     ]);
+    assert.deepEqual(objectBody(workflowModels)["capabilities"], {
+      imageGeneration: { enabled: true, modelId: "deterministic-image-v1" },
+    });
     const workflowBranchCreated = await workflowRunHandler({
       method: "POST",
       path: `${workflowRunPath}/rerun`,
@@ -943,6 +948,53 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       node_output_blobs: 9,
     });
 
+    const imageGraphCreated = await workflowGraphHandler({
+      method: "POST",
+      path: "/api/projects/project-demo/workflows",
+      body: {
+        blocks: [{
+          blockId: "image-generate",
+          kind: "image",
+          label: "Editorial image",
+          position: { x: 80, y: 80 },
+          config: {
+            mode: "generate",
+            prompt: "A polished editorial AI workspace with calm blue lighting",
+            sourceRevisionId: "",
+            maskRevisionId: "",
+            size: "1024x1024",
+            quality: "medium",
+            format: "png",
+            crop: { enabled: false, x: 0, y: 0, width: 1024, height: 1024 },
+            adjustments: { brightness: 0, contrast: 0, saturation: 0, blur: 0 },
+            expand: { enabled: false, top: 0, right: 0, bottom: 0, left: 0, fillMode: "edge", prompt: "" },
+          },
+        }],
+        edges: [],
+        idempotencyKey: "runtime-image-workflow-create",
+      },
+    });
+    assert.equal(imageGraphCreated.statusCode, 201);
+    const imageGraphId = (objectBody(imageGraphCreated)["graph"] as { graphId: string }).graphId;
+    const imageRunCreated = await workflowRunHandler({
+      method: "POST",
+      path: `/api/projects/project-demo/workflows/${encodeURIComponent(imageGraphId)}/runs`,
+      body: { idempotencyKey: "runtime-image-run" },
+    });
+    const completedImageRun = await waitForSucceededWorkflowRun(workflowRunHandler, workflowRunSnapshot(imageRunCreated).run.runId);
+    const imageRunOutput = completedImageRun.blocks[0]?.attempts[0]?.outputs?.[0];
+    assert.equal(imageRunOutput?.context.kind, "image-result");
+    const durableImage = imageRunOutput?.context.value as { revisionId: string; contentUrl: string; mediaType: string; width: number; height: number };
+    assert.equal(durableImage.mediaType, "image/svg+xml");
+    assert.equal(durableImage.width, 1024);
+    assert.equal(durableImage.height, 1024);
+    const imageMetadataPath = `/api/projects/project-demo/image-assets/${encodeURIComponent(durableImage.revisionId)}`;
+    const imageMetadataBeforeRestart = await workspaceHandler({ method: "GET", path: imageMetadataPath });
+    const imageContentBeforeRestart = await workspaceHandler({ method: "GET", path: durableImage.contentUrl });
+    assert.equal(imageMetadataBeforeRestart.statusCode, 200);
+    assert.equal(imageContentBeforeRestart.statusCode, 200);
+    assert.ok(Buffer.isBuffer(imageContentBeforeRestart.body));
+
     let shutdownStarted = Date.now();
     await runtime.stop();
     assert.ok(Date.now() - shutdownStarted < 5_000);
@@ -979,6 +1031,8 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       ...workflowBranchComparison,
       body: { ...objectBody(workflowBranchComparison), decision: objectBody(workflowBranchPromotion)["decision"] },
     });
+    assert.deepEqual(await workspaceHandler({ method: "GET", path: imageMetadataPath }), imageMetadataBeforeRestart);
+    assert.deepEqual(await workspaceHandler({ method: "GET", path: durableImage.contentUrl }), imageContentBeforeRestart);
     assert.deepEqual(await handler({ method: "GET", path: orchestrationListPath }), orchestrationList);
     assert.deepEqual(await handler({ method: "GET", path: orchestrationRunPath }), orchestrationSnapshot);
     assert.deepEqual(await handler({ method: "GET", path: repairArtifactPath }), repairArtifactResponse);

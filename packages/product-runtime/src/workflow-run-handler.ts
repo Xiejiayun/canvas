@@ -25,6 +25,9 @@ export interface WorkflowRunHandlerConfig {
   actorId: string;
   authorizeProject(projectId: string): boolean;
   modelRoutes?: WorkflowModelRoute[];
+  capabilities?: {
+    imageGeneration: { enabled: boolean; modelId?: string };
+  };
 }
 
 export interface WorkflowRunHandlerIdentity {
@@ -313,7 +316,12 @@ export function createWorkflowRunHandler(
       }
       return {
         statusCode: 200,
-        body: { schemaVersion: 1, projectId, models: structuredClone(config.modelRoutes ?? []) },
+        body: {
+          schemaVersion: 2,
+          projectId,
+          models: structuredClone(config.modelRoutes ?? []),
+          capabilities: structuredClone(config.capabilities ?? { imageGeneration: { enabled: false } }),
+        },
       };
     }
     if (identityValue === undefined) {

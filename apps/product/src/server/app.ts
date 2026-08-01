@@ -13,6 +13,7 @@ import {
 export interface ApiHandlerResponse {
   statusCode: number;
   body: unknown;
+  headers?: Record<string, string>;
 }
 
 export type ApiHandler = (
@@ -87,6 +88,7 @@ async function callApiHandler(
 ): Promise<unknown> {
   if (auth === undefined) {
     const response = await handler(raw);
+    for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
     return reply.code(response.statusCode).send(response.body);
   }
   const identity = await auth.authenticate(request.headers.cookie);
@@ -97,6 +99,7 @@ async function callApiHandler(
       .send({ error: "authentication_required" });
   }
   const response = await handler(raw, identity);
+  for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
   return reply.code(response.statusCode).send(response.body);
 }
 
@@ -138,6 +141,9 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   registerPostRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/research-sources", handlers.workspace, auth, 8 * 1_024 * 1_024);
+  registerPostRoute(app, "/api/projects/:projectId/image-assets/uploads", handlers.workspace, auth, 28 * 1_024 * 1_024);
+  registerGetRoute(app, "/api/projects/:projectId/image-assets/:revisionId", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/image-assets/:revisionId/content", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/research-sources/:sourceId", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/research-folders", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/research-folders", handlers.workspace, auth, 72 * 1_024 * 1_024);

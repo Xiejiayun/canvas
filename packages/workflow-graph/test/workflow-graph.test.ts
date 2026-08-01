@@ -58,6 +58,22 @@ function block(blockId: string, kind: WorkflowBlock["kind"], x: number): Workflo
       modelId: "",
     },
   };
+  if (kind === "image") return {
+    ...base,
+    kind,
+    config: {
+      mode: "generate",
+      prompt: "Create a product image",
+      sourceRevisionId: "",
+      maskRevisionId: "",
+      size: "1024x1024",
+      quality: "medium",
+      format: "png",
+      crop: { enabled: false, x: 0, y: 0, width: 0, height: 0 },
+      adjustments: { brightness: 0, contrast: 0, saturation: 0, blur: 0 },
+      expand: { enabled: false, top: 0, right: 0, bottom: 0, left: 0, fillMode: "transparent", prompt: "" },
+    },
+  };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Create a UI" } };
   if (kind === "diagram") return { ...base, kind, config: { intent: "Create a diagram" } };
   if (kind === "review") return { ...base, kind, config: { rubric: "Check clarity" } };
@@ -110,7 +126,7 @@ test("validates the initial block vocabulary and returns a deterministic topolog
     ["input", "research", "prototype", "review", "export"],
   );
   const allKinds: WorkflowBlock["kind"][] = [
-    "input", "source", "list", "table", "prompt", "research", "deep-research", "browser", "prototype", "diagram", "review", "export",
+    "input", "source", "list", "table", "prompt", "research", "deep-research", "browser", "image", "prototype", "diagram", "review", "export",
   ];
   assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({
     blocks: allKinds.map((kind, index) => block(kind, kind, index * 160)),
@@ -233,6 +249,35 @@ test("Browser requires an allowed HTTPS origin and bounded controlled actions", 
       blocks: [browserGraph.blocks[0]!, { ...browser, config: { ...browser.config, maxTotalBytes: 50_000 } }, browserGraph.blocks[2]!],
     }),
     (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".maxTotalBytes"),
+  );
+});
+
+test("Image closes generation, edit, crop, adjustment, expansion, and typed artifact flow", () => {
+  const imageGraph = graph({
+    blocks: [block("prompt", "input", 0), block("image", "image", 240), block("edit", "image", 480), block("review", "review", 720)],
+    edges: [
+      edge("prompt-image", "prompt", "value", "image", "instructions"),
+      edge("image-edit", "image", "image", "edit", "image"),
+      edge("edit-review", "edit", "image", "review", "artifact"),
+    ],
+  });
+  const edit = imageGraph.blocks[2];
+  assert.ok(edit?.kind === "image");
+  imageGraph.blocks[2] = { ...edit, config: { ...edit.config, mode: "edit", prompt: "", sourceRevisionId: "" } };
+  assert.doesNotThrow(() => validateWorkflowGraphDocument(imageGraph));
+  const generated = imageGraph.blocks[1];
+  assert.ok(generated?.kind === "image");
+  assert.throws(
+    () => validateWorkflowGraphDocument({ ...imageGraph, blocks: [imageGraph.blocks[0]!, { ...generated, config: { ...generated.config, sourceRevisionId: "revision-1" } }, ...imageGraph.blocks.slice(2)] }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && /generate mode/u.test(error.message),
+  );
+  assert.throws(
+    () => validateWorkflowGraphDocument({ ...imageGraph, blocks: [imageGraph.blocks[0]!, { ...generated, config: { ...generated.config, crop: { enabled: true, x: 0, y: 0, width: 0, height: 100 } } }, ...imageGraph.blocks.slice(2)] }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".crop"),
+  );
+  assert.throws(
+    () => validateWorkflowGraphDocument({ ...imageGraph, blocks: [imageGraph.blocks[0]!, { ...generated, config: { ...generated.config, expand: { enabled: true, top: 0, right: 128, bottom: 0, left: 0, fillMode: "generate", prompt: "" } } }, ...imageGraph.blocks.slice(2)] }),
+    (error: unknown) => error instanceof WorkflowGraphValidationError && error.path.endsWith(".expand.prompt"),
   );
 });
 

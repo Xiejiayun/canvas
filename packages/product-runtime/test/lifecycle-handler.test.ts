@@ -50,6 +50,7 @@ const CONFIG: ProductRuntimeConfig = {
   aerialBaseUrl: "http://127.0.0.1:18181/v1",
   aerialTimeoutMs: 180_000,
   browserRunnerTimeoutMs: 300_000,
+  imageGenerationEnabled: false,
 };
 
 function taskAttempt(): DurableTaskAttempt {

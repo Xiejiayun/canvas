@@ -20,6 +20,7 @@
     "@societas/agent-lifecycle-transport": "workspace:*",
     "@societas/agent-lifecycle-worker": "workspace:*",
     "@societas/agent-runtime": "workspace:*",
+    "@societas/artifacts": "workspace:*",
     "@societas/blob-store-contracts": "workspace:*",
     "@societas/browser-protocol": "workspace:*",
     "@societas/board-service": "workspace:*",

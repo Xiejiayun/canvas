@@ -35,6 +35,8 @@ export interface ProductRuntimeConfig {
   browserRunnerUrl?: string;
   browserRunnerTokenFile?: string;
   browserRunnerTimeoutMs: number;
+  imageGenerationEnabled: boolean;
+  imageModelId?: string;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -215,6 +217,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     throw new Error("ProductRuntime config: WORKER_HEARTBEAT_MS must be less than WORKER_LEASE_MS");
   }
   const modelOrAgentId = nonEmpty(env, "MODEL_OR_AGENT_ID", providerMode === "aerial" ? "gpt-5.6-sol" : "deterministic-fake-v1");
+  const imageModelId = optional(env, "IMAGE_MODEL_ID") ?? (providerMode === "fake" ? "deterministic-image-v1" : undefined);
   return {
     nodeEnv: rawNodeEnv,
     host: nonEmpty(env, "HOST", "0.0.0.0"),
@@ -252,5 +255,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     ...(runnerUrl === undefined ? {} : { browserRunnerUrl: runnerUrl }),
     ...(browserRunnerTokenFile === undefined ? {} : { browserRunnerTokenFile }),
     browserRunnerTimeoutMs: positiveIntegerAtMost(env, "BROWSER_RUNNER_TIMEOUT_MS", 300_000, 300_000),
+    imageGenerationEnabled: imageModelId !== undefined,
+    ...(imageModelId === undefined ? {} : { imageModelId }),
   };
 }

@@ -17,11 +17,14 @@ const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   research: "Research",
   "deep-research": "Deep Research",
   browser: "Browser",
+  image: "Image",
   prototype: "Prototype",
   diagram: "Diagram",
   review: "Review",
   export: "Export",
 };
+
+export const DEFAULT_WORKFLOW_IMAGE_PROMPT = "Create a polished editorial image that fits the supplied context.";
 
 export interface WorkflowConnection {
   edgeId: string;
@@ -79,6 +82,27 @@ export interface WorkflowDeepResearchView {
       truncated: boolean;
     }>;
   };
+}
+
+export interface WorkflowImageView {
+  artifactId: string;
+  revisionId: string;
+  revisionNumber: number;
+  contentUrl: string;
+  mediaType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  contentHash: string;
+  providerId: string;
+  modelId: string;
+  mode: "simulated" | "live";
+  prompt: string;
+  recipe: Record<string, unknown>;
+  provenance: Record<string, unknown>;
+  createdAt: string;
+  requestId?: string;
+  revisedPrompt?: string;
 }
 
 export function workflowBlockLabel(kind: WorkflowBlockKind): string {
@@ -142,6 +166,22 @@ export function createWorkflowBlock(
       maxScreenshotBytes: 1_000_000,
       maxTotalBytes: 8_000_000,
       modelId: "",
+    },
+  };
+  if (kind === "image") return {
+    ...base,
+    kind,
+    config: {
+      mode: "generate",
+      prompt: DEFAULT_WORKFLOW_IMAGE_PROMPT,
+      sourceRevisionId: "",
+      maskRevisionId: "",
+      size: "1024x1024",
+      quality: "medium",
+      format: "png",
+      crop: { enabled: false, x: 0, y: 0, width: 1024, height: 1024 },
+      adjustments: { brightness: 0, contrast: 0, saturation: 0, blur: 0 },
+      expand: { enabled: false, top: 0, right: 0, bottom: 0, left: 0, fillMode: "edge", prompt: "" },
     },
   };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Build a polished web experience." } };
@@ -301,6 +341,77 @@ export function readWorkflowTable(value: unknown): WorkflowTableView | undefined
     rows: rows as WorkflowTableView["rows"],
     sources: sources as WorkflowTableView["sources"],
   };
+}
+
+function readWorkflowImage(value: unknown): WorkflowImageView | undefined {
+  const item = record(value);
+  if (item === undefined) return undefined;
+  const allowed = new Set([
+    "schemaVersion", "artifactId", "revisionId", "revisionNumber", "contentUrl", "mediaType", "width", "height",
+    "sizeBytes", "contentHash", "recipe", "provenance", "createdAt", "providerId", "modelId", "mode", "prompt",
+    "requestId", "revisedPrompt",
+  ]);
+  const recipe = record(item["recipe"]);
+  const provenance = record(item["provenance"]);
+  const mediaType = item["mediaType"];
+  const width = item["width"];
+  const height = item["height"];
+  const sizeBytes = item["sizeBytes"];
+  if (
+    Reflect.ownKeys(item).some((key) => typeof key !== "string" || !allowed.has(key))
+    || item["schemaVersion"] !== 1
+    || typeof item["artifactId"] !== "string"
+    || typeof item["revisionId"] !== "string"
+    || !Number.isSafeInteger(item["revisionNumber"])
+    || (item["revisionNumber"] as number) < 1
+    || typeof item["contentUrl"] !== "string"
+    || !item["contentUrl"].startsWith("/api/projects/")
+    || (mediaType !== "image/png" && mediaType !== "image/jpeg" && mediaType !== "image/webp" && mediaType !== "image/svg+xml")
+    || !Number.isSafeInteger(width)
+    || !Number.isSafeInteger(height)
+    || !Number.isSafeInteger(sizeBytes)
+    || (width as number) < 1
+    || (height as number) < 1
+    || (width as number) > 6_144
+    || (height as number) > 6_144
+    || (width as number) * (height as number) > 16_777_216
+    || (sizeBytes as number) < 1
+    || (sizeBytes as number) > 30_000_000
+    || typeof item["contentHash"] !== "string"
+    || !/^sha256:[a-f0-9]{64}$/u.test(item["contentHash"])
+    || typeof item["providerId"] !== "string"
+    || typeof item["modelId"] !== "string"
+    || (item["mode"] !== "simulated" && item["mode"] !== "live")
+    || typeof item["prompt"] !== "string"
+    || recipe === undefined
+    || provenance === undefined
+    || typeof item["createdAt"] !== "string"
+    || Number.isNaN(Date.parse(item["createdAt"]))
+    || (item["requestId"] !== undefined && typeof item["requestId"] !== "string")
+    || (item["revisedPrompt"] !== undefined && typeof item["revisedPrompt"] !== "string")
+  ) return undefined;
+  return {
+    artifactId: item["artifactId"], revisionId: item["revisionId"], revisionNumber: item["revisionNumber"] as number,
+    contentUrl: item["contentUrl"], mediaType, width: width as number,
+    height: height as number, sizeBytes: sizeBytes as number, contentHash: item["contentHash"],
+    providerId: item["providerId"], modelId: item["modelId"], mode: item["mode"], prompt: item["prompt"],
+    recipe, provenance, createdAt: item["createdAt"],
+    ...(item["requestId"] === undefined ? {} : { requestId: item["requestId"] as string }),
+    ...(item["revisedPrompt"] === undefined ? {} : { revisedPrompt: item["revisedPrompt"] as string }),
+  };
+}
+
+export function readWorkflowImages(value: unknown): WorkflowImageView[] {
+  const direct = readWorkflowImage(value);
+  if (direct !== undefined) return [direct];
+  const batch = record(value);
+  if (!Array.isArray(batch?.["items"]) || batch["items"].length > 50) return [];
+  const images = batch["items"].map((raw) => {
+    const item = record(raw);
+    const context = record(item?.["context"]);
+    return context?.["kind"] === "image-result" ? readWorkflowImage(context["value"]) : undefined;
+  });
+  return images.every((image) => image !== undefined) ? images as WorkflowImageView[] : [];
 }
 
 function boundedViewText(value: unknown, maximum: number): value is string {
@@ -733,6 +844,14 @@ export function workflowConfigSummary(block: WorkflowBlock): string {
   }
   if (block.kind === "browser") {
     return `${block.config.readOnly ? "Read-only" : "Interactive"} · ${block.config.maxSteps} step${block.config.maxSteps === 1 ? "" : "s"} · ${block.config.allowedDomains.length} domain${block.config.allowedDomains.length === 1 ? "" : "s"}`;
+  }
+  if (block.kind === "image") {
+    const operation = block.config.mode === "generate"
+      ? "Generate"
+      : block.config.prompt.trim().length > 0
+        ? "AI edit"
+        : "Local edit";
+    return `${operation} · ${block.config.size} · ${block.config.quality} · ${block.config.format.toUpperCase()}`;
   }
   if (block.kind === "prototype" || block.kind === "diagram") return block.config.intent || "No generation intent";
   if (block.kind === "review") return block.config.rubric || "No review rubric";

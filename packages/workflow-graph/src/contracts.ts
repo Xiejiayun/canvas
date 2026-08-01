@@ -10,6 +10,7 @@ export const WORKFLOW_BLOCK_KINDS = [
   "research",
   "deep-research",
   "browser",
+  "image",
   "prototype",
   "diagram",
   "review",
@@ -25,6 +26,7 @@ export const WORKFLOW_CONTEXT_KINDS = [
   "table-data",
   "research-result",
   "browser-result",
+  "image-result",
   "artifact-revision",
   "review-result",
   "export-artifact",
@@ -117,6 +119,37 @@ export interface BrowserWorkflowBlock extends WorkflowBlockBase {
   };
 }
 
+export const WORKFLOW_IMAGE_SIZES = ["1024x1024", "1536x1024", "1024x1536"] as const;
+export type WorkflowImageSize = typeof WORKFLOW_IMAGE_SIZES[number];
+export const WORKFLOW_IMAGE_QUALITIES = ["low", "medium", "high"] as const;
+export type WorkflowImageQuality = typeof WORKFLOW_IMAGE_QUALITIES[number];
+export const WORKFLOW_IMAGE_FORMATS = ["png", "jpeg", "webp"] as const;
+export type WorkflowImageFormat = typeof WORKFLOW_IMAGE_FORMATS[number];
+
+export interface ImageWorkflowBlock extends WorkflowBlockBase {
+  kind: "image";
+  config: {
+    mode: "generate" | "edit";
+    prompt: string;
+    sourceRevisionId: ID | "";
+    maskRevisionId: ID | "";
+    size: WorkflowImageSize;
+    quality: WorkflowImageQuality;
+    format: WorkflowImageFormat;
+    crop: { enabled: boolean; x: number; y: number; width: number; height: number };
+    adjustments: { brightness: number; contrast: number; saturation: number; blur: number };
+    expand: {
+      enabled: boolean;
+      top: number;
+      right: number;
+      bottom: number;
+      left: number;
+      fillMode: "transparent" | "edge" | "generate";
+      prompt: string;
+    };
+  };
+}
+
 export interface PrototypeWorkflowBlock extends WorkflowBlockBase {
   kind: "prototype";
   config: { intent: string };
@@ -149,6 +182,7 @@ export type WorkflowBlock =
   | ResearchWorkflowBlock
   | DeepResearchWorkflowBlock
   | BrowserWorkflowBlock
+  | ImageWorkflowBlock
   | PrototypeWorkflowBlock
   | DiagramWorkflowBlock
   | ReviewWorkflowBlock
@@ -270,11 +304,28 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     ],
     outputs: [{ portId: "browser", provides: "browser-result" }],
   },
+  image: {
+    inputs: [
+      {
+        portId: "instructions",
+        accepts: ["text", "item-list", "table-data", "research-result", "browser-result"],
+        required: false,
+        allowMultiple: false,
+      },
+      {
+        portId: "image",
+        accepts: ["image-result"],
+        required: false,
+        allowMultiple: false,
+      },
+    ],
+    outputs: [{ portId: "image", provides: "image-result" }],
+  },
   prototype: {
     inputs: [
       {
         portId: "instructions",
-        accepts: ["text", "research-result", "browser-result", "item-list", "table-data"],
+        accepts: ["text", "research-result", "browser-result", "image-result", "item-list", "table-data"],
         required: true,
         allowMultiple: false,
       },
@@ -286,7 +337,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     inputs: [
       {
         portId: "instructions",
-        accepts: ["text", "research-result", "browser-result", "item-list", "table-data"],
+        accepts: ["text", "research-result", "browser-result", "image-result", "item-list", "table-data"],
         required: true,
         allowMultiple: false,
       },
@@ -297,7 +348,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
   review: {
     inputs: [{
       portId: "artifact",
-      accepts: ["artifact-revision"],
+      accepts: ["artifact-revision", "image-result"],
       required: true,
       allowMultiple: false,
     }],

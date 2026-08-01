@@ -122,7 +122,12 @@ describe("workflow API client", () => {
     };
     const api = createWorkflowApi(async (input) => {
       const path = String(input);
-      if (path.endsWith("/workflow-models")) return json({ schemaVersion: 1, projectId: "project-1", models: [branchRun.branch!.modelRoute] });
+      if (path.endsWith("/workflow-models")) return json({
+        schemaVersion: 2,
+        projectId: "project-1",
+        models: [branchRun.branch!.modelRoute],
+        capabilities: { imageGeneration: { enabled: true, modelId: "image-model-1" } },
+      });
       if (path.endsWith("/research-sources?limit=100")) return json({
         sources: [{
           source: {
@@ -155,7 +160,10 @@ describe("workflow API client", () => {
       return json({ schemaVersion: 1, snapshot: branch });
     });
 
-    expect(await api.listModels("project-1")).toEqual([branchRun.branch!.modelRoute]);
+    expect(await api.listModels("project-1")).toEqual({
+      models: [branchRun.branch!.modelRoute],
+      capabilities: { imageGeneration: { enabled: true, modelId: "image-model-1" } },
+    });
     expect(await api.listResearchSources("project-1")).toEqual([{
       sourceId: "source-1",
       revisionId: "revision-1",
@@ -171,6 +179,40 @@ describe("workflow API client", () => {
     })).run.branch).toEqual(branchRun.branch);
     expect((await api.compareRun("project-1", "run-branch")).blocks[0]?.outcome).toBe("changed");
     expect((await api.decideBranch("project-1", "run-branch", "promote", "decision-1")).decision).toBe("promoted");
+  });
+
+  it("uploads bounded image bytes and decodes the protected durable asset URL", async () => {
+    let requestBody: Record<string, unknown> | undefined;
+    const api = createWorkflowApi(async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return json({
+        schemaVersion: 1,
+        artifactId: "image-1",
+        revisionId: "image-revision-1",
+        revisionNumber: 1,
+        contentUrl: "/api/projects/project-1/image-assets/image-revision-1/content",
+        mediaType: "image/png",
+        width: 1,
+        height: 1,
+        sizeBytes: 4,
+        contentHash: `sha256:${"a".repeat(64)}`,
+        recipe: { kind: "image", schemaVersion: 1, sourceBlobId: `sha256:${"a".repeat(64)}`, steps: [] },
+        provenance: { schemaVersion: 1, source: "upload" },
+        createdAt: NOW,
+      });
+    });
+    const uploaded = await api.uploadImage("project-1", {
+      name: "pixel.png",
+      type: "image/png",
+      arrayBuffer: async () => Uint8Array.of(137, 80, 78, 71).buffer,
+    }, "upload-1");
+    expect(uploaded.revisionId).toBe("image-revision-1");
+    expect(requestBody).toEqual({
+      idempotencyKey: "upload-1",
+      fileName: "pixel.png",
+      mediaType: "image/png",
+      bytesBase64: "iVBORw==",
+    });
   });
 
   it("preserves actionable server rejection codes and fails closed on malformed graphs", async () => {

@@ -1,5 +1,6 @@
 export * from "./config.js";
 export * from "./google-auth-store.js";
+export * from "./image-asset-handler.js";
 export * from "./agent-node-executor.js";
 export * from "./agent-orchestration-handler.js";
 export * from "./diagram-export.js";
@@ -22,4 +23,5 @@ export * from "./workflow-list-provider.js";
 export * from "./workflow-table-provider.js";
 export * from "./workflow-deep-research-provider.js";
 export * from "./workflow-browser-provider.js";
+export * from "./workflow-image-provider.js";
 export * from "./workflow-run-handler.js";

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -14,6 +15,7 @@ import {
   AerialWorkflowResearchProvider,
   deterministicWorkflowBrowserProvider,
   deterministicWorkflowDeepResearchProvider,
+  deterministicWorkflowImageProvider,
   deterministicWorkflowListProvider,
   deterministicWorkflowResearchProvider,
   deterministicWorkflowTableProvider,
@@ -21,6 +23,7 @@ import {
   type WorkflowBrowserInput,
   type WorkflowDeepResearchInput,
 } from "../src/index.js";
+import type { StoredImageArtifactRevision, WriteImageArtifactRevisionInput } from "@societas/persistence-postgres";
 
 const NOW = "2026-07-31T13:00:00.000Z";
 
@@ -46,6 +49,19 @@ function executeInput(block: WorkflowBlock, inputs: WorkflowPortInput[] = []): W
     inputs,
     signal: new AbortController().signal,
   };
+}
+
+function imagePng(width = 100, height = 80): Uint8Array {
+  const bytes = new Uint8Array(24);
+  bytes.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+  bytes.set(new TextEncoder().encode("IHDR"), 12);
+  new DataView(bytes.buffer).setUint32(16, width);
+  new DataView(bytes.buffer).setUint32(20, height);
+  return bytes;
+}
+
+function imageHash(bytes: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
 test("executes Input, Source, Prompt, and simulated Research with typed context", async () => {
@@ -540,6 +556,130 @@ test("Browser passes the closed execution policy to its provider and returns typ
   assert.equal(output[0]?.portId, "browser");
   assert.equal(output[0]?.context.kind, "browser-result");
   assert.equal((output[0]?.context.value as { providerId: string }).providerId, "capturing-browser");
+});
+
+test("Image generation persists protected output and recovers a late-successful prior attempt", async () => {
+  const writes: WriteImageArtifactRevisionInput[] = [];
+  const imageAssets = {
+    async getRevision(_projectId: string, revisionId: string) {
+      const input = writes.find((candidate) => candidate.revision.id === revisionId);
+      return input === undefined ? undefined : { artifact: input.artifact, revision: input.revision, mediaType: input.mediaType, width: input.width, height: input.height, sizeBytes: input.sizeBytes };
+    },
+    async readContent() { return undefined; },
+    async writeRevision(input: WriteImageArtifactRevisionInput): Promise<StoredImageArtifactRevision> {
+      writes.push(input);
+      return { artifact: input.artifact, revision: input.revision, mediaType: input.mediaType, width: input.width, height: input.height, sizeBytes: input.sizeBytes };
+    },
+  };
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1", actorId: "agent-1" }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
+    browserProvider: deterministicWorkflowBrowserProvider,
+    imageProvider: deterministicWorkflowImageProvider,
+    imageAssets,
+  });
+  const block: WorkflowBlock = {
+    blockId: "image",
+    kind: "image",
+    label: "Hero image",
+    position: { x: 0, y: 0 },
+    config: {
+      mode: "generate",
+      prompt: "Editorial AI workspace",
+      sourceRevisionId: "",
+      maskRevisionId: "",
+      size: "1024x1024",
+      quality: "medium",
+      format: "png",
+      crop: { enabled: false, x: 0, y: 0, width: 1024, height: 1024 },
+      adjustments: { brightness: 0, contrast: 0, saturation: 0, blur: 0 },
+      expand: { enabled: false, top: 0, right: 0, bottom: 0, left: 0, fillMode: "edge", prompt: "" },
+    },
+  };
+  const first = await executor.executeBlock(executeInput(block));
+  const retryInput = executeInput(block);
+  retryInput.attemptNumber = 2;
+  const recovered = await executor.executeBlock(retryInput);
+
+  assert.equal(first[0]?.context.kind, "image-result");
+  const value = first[0]?.context.value as { contentUrl: string; contentHash: string; providerId: string; b64_json?: string };
+  assert.match(value.contentUrl, /^\/api\/projects\/project-1\/image-assets\/.+\/content$/u);
+  assert.equal(value.providerId, deterministicWorkflowImageProvider.id);
+  assert.equal(value.b64_json, undefined);
+  assert.equal(writes[0]?.revision.contentHash, value.contentHash);
+  assert.deepEqual(writes[0]?.additionalBlobs, []);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(recovered, first);
+});
+
+test("Image local edits work without a generation provider and do not duplicate the prior source blob", async () => {
+  const bytes = imagePng();
+  const sourceHash = imageHash(bytes);
+  const source: StoredImageArtifactRevision = {
+    artifact: { id: "image-1", projectId: "project-1", kind: "image", currentRevisionId: "revision-1", createdBy: "human-1", createdAt: NOW },
+    revision: {
+      id: "revision-1",
+      artifactId: "image-1",
+      revisionNumber: 1,
+      schemaVersion: 1,
+      recipe: { kind: "image", schemaVersion: 1, sourceBlobId: sourceHash, steps: [] },
+      sourceBlobIds: [sourceHash],
+      outputBlobIds: [sourceHash],
+      previewBlobIds: [sourceHash],
+      metadata: {},
+      contentHash: sourceHash,
+      provenance: { schemaVersion: 1, source: "upload", toolVersions: {}, inputRevisionIds: [], safetyResults: [], recipeSchemaVersion: 1 },
+      createdBy: "human-1",
+      createdAt: NOW,
+    },
+    mediaType: "image/png",
+    width: 100,
+    height: 80,
+    sizeBytes: bytes.length,
+  };
+  let write: WriteImageArtifactRevisionInput | undefined;
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1", actorId: "agent-1" }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
+    browserProvider: deterministicWorkflowBrowserProvider,
+    imageAssets: {
+      async getRevision(_projectId, revisionId) { return revisionId === source.revision.id ? source : undefined; },
+      async readContent() { return { record: source, bytes }; },
+      async writeRevision(input) {
+        write = input;
+        return { artifact: input.artifact, revision: input.revision, mediaType: input.mediaType, width: input.width, height: input.height, sizeBytes: input.sizeBytes };
+      },
+    },
+  });
+  const output = await executor.executeBlock(executeInput({
+    blockId: "image-edit",
+    kind: "image",
+    label: "Local edit",
+    position: { x: 0, y: 0 },
+    config: {
+      mode: "edit",
+      prompt: "",
+      sourceRevisionId: "revision-1",
+      maskRevisionId: "",
+      size: "1024x1024",
+      quality: "medium",
+      format: "png",
+      crop: { enabled: true, x: 10, y: 5, width: 70, height: 60 },
+      adjustments: { brightness: .1, contrast: 0, saturation: 0, blur: 0 },
+      expand: { enabled: true, top: 0, right: 4, bottom: 0, left: 0, fillMode: "edge", prompt: "" },
+    },
+  }));
+  assert.equal((output[0]?.context.value as { providerId: string }).providerId, "canvas-image-recipe");
+  assert.equal(write?.revision.parentRevisionId, "revision-1");
+  assert.deepEqual(write?.revision.sourceBlobIds, [sourceHash]);
+  assert.deepEqual(write?.additionalBlobs, []);
+  assert.equal(write?.mediaType, "image/svg+xml");
 });
 
 test("List fan-out fails closed without starting later items after an item failure", async () => {

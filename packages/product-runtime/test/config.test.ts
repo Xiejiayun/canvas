@@ -25,6 +25,8 @@ test("parses deterministic local Demo defaults", () => {
   assert.equal(config.aerialTimeoutMs, 180_000);
   assert.equal(config.browserRunnerTimeoutMs, 300_000);
   assert.equal(config.browserRunnerUrl, undefined);
+  assert.equal(config.imageGenerationEnabled, true);
+  assert.equal(config.imageModelId, "deterministic-image-v1");
   assert.ok(config.workerHeartbeatMs < config.workerLeaseMs);
 });
 
@@ -43,6 +45,19 @@ test("parses the local Aerial provider without putting the API key in environmen
   assert.deepEqual(config.enabledModelIds, ["gpt-5.6-sol"]);
   assert.equal(config.aerialApiKeyFile, "C:\\Users\\demo\\AppData\\Roaming\\aerial\\api_key");
   assert.equal(config.browserRunnerUrl, "http://127.0.0.1:3200");
+  assert.equal(config.imageGenerationEnabled, false);
+  assert.equal(config.imageModelId, undefined);
+
+  const imageEnabled = parseProductRuntimeConfig({
+    ...BASE_ENV,
+    PROVIDER_MODE: "aerial",
+    APPDATA: "C:\\Users\\demo\\AppData\\Roaming",
+    BROWSER_RUNNER_URL: "http://127.0.0.1:3200",
+    BROWSER_RUNNER_TOKEN_FILE: "C:\\run\\secrets\\browser-runner-token",
+    IMAGE_MODEL_ID: "gpt-image-1",
+  });
+  assert.equal(imageEnabled.imageGenerationEnabled, true);
+  assert.equal(imageEnabled.imageModelId, "gpt-image-1");
 });
 
 test("rejects invalid fail-closed configuration", () => {

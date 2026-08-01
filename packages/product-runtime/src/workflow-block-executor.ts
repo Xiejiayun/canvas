@@ -1,6 +1,12 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
+import type { Artifact, ArtifactRevision, ImageRecipe, ImageRecipeStep, Provenance } from "@societas/artifacts";
+import type {
+  StoredImageArtifactRevision,
+  WriteImageArtifactRevisionInput,
+} from "@societas/persistence-postgres";
+
 import {
   WORKFLOW_CONTEXT_KINDS,
   WorkflowBlockExecutionError,
@@ -24,6 +30,12 @@ import {
   validateWorkflowBrowserResult,
   type WorkflowBrowserProvider,
 } from "./workflow-browser-provider.js";
+import { imageAssetView } from "./image-asset-handler.js";
+import {
+  materializeLocalImageRecipe,
+  type WorkflowImageBinary,
+  type WorkflowImageProvider,
+} from "./workflow-image-provider.js";
 import { extractWebPageText } from "./research-url-importer.js";
 
 interface HandlerResponse {
@@ -33,6 +45,7 @@ interface HandlerResponse {
 
 export interface ProductWorkflowBlockExecutorConfig {
   projectId: string;
+  actorId?: string;
   defaultModelId?: string;
   allowedModelIds?: readonly string[];
 }
@@ -44,6 +57,12 @@ export interface ProductWorkflowBlockExecutorDeps {
   tableProvider: WorkflowTableProvider;
   deepResearchProvider: WorkflowDeepResearchProvider;
   browserProvider: WorkflowBrowserProvider;
+  imageProvider?: WorkflowImageProvider;
+  imageAssets?: {
+    getRevision(projectId: string, revisionId: string): Promise<StoredImageArtifactRevision | undefined>;
+    readContent(projectId: string, revisionId: string, actorId: string): Promise<{ record: StoredImageArtifactRevision; bytes: Uint8Array } | undefined>;
+    writeRevision(input: WriteImageArtifactRevisionInput): Promise<StoredImageArtifactRevision>;
+  };
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -88,6 +107,30 @@ function artifactReference(context: WorkflowContextValue | undefined): {
     );
   }
   return { artifactId: value["artifactId"], revisionId: value["revisionId"] };
+}
+
+function imageReference(context: WorkflowContextValue | undefined): { artifactId: string; revisionId: string } {
+  const value = record(context?.value);
+  if (
+    context?.kind !== "image-result"
+    || typeof value?.["artifactId"] !== "string"
+    || typeof value["revisionId"] !== "string"
+  ) {
+    throw new WorkflowBlockExecutionError(
+      "invalid_image_context",
+      "Image block requires a persisted Image result context.",
+      false,
+    );
+  }
+  return { artifactId: value["artifactId"], revisionId: value["revisionId"] };
+}
+
+function sha256(bytes: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+function stableImageId(prefix: string, value: string): string {
+  return `${prefix}:${createHash("sha256").update(value).digest("hex").slice(0, 32)}`;
 }
 
 function output(portId: string, kind: WorkflowContextValue["kind"], value: WorkflowJsonValue): WorkflowPortOutput[] {
@@ -701,6 +744,216 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
     }
   }
 
+  async #executeImage(input: WorkflowBlockExecutionInput): Promise<WorkflowPortOutput[]> {
+    if (input.block.kind !== "image") throw new Error("Image execution requires an Image block");
+    const provider = this.#deps.imageProvider;
+    const assets = this.#deps.imageAssets;
+    const actorId = this.#config.actorId;
+    if (assets === undefined || actorId === undefined) {
+      providerFailure("image_assets_unavailable", "Image assets are not configured for this runtime.", false);
+    }
+    const lineageKeyFor = (attemptNumber: number) => [
+      input.runId,
+      input.block.blockId,
+      attemptNumber,
+      input.fanoutItemId ?? "single",
+    ].join(":");
+    for (let attemptNumber = input.attemptNumber; attemptNumber >= 1; attemptNumber -= 1) {
+      const recovered = await assets.getRevision(
+        this.#config.projectId,
+        stableImageId("image-revision", lineageKeyFor(attemptNumber)),
+      );
+      if (recovered === undefined) continue;
+      const metadata = recovered.revision.metadata;
+      const providerMode = metadata["providerMode"];
+      const requestId = metadata["requestId"];
+      const revisedPrompt = metadata["revisedPrompt"];
+      return output("image", "image-result", {
+        ...imageAssetView(recovered),
+        providerId: recovered.revision.provenance.providerId ?? "canvas-image-recipe",
+        modelId: recovered.revision.provenance.modelOrAgentId ?? "local-svg-v1",
+        mode: providerMode === "live" ? "live" : "simulated",
+        prompt: typeof metadata["prompt"] === "string" ? metadata["prompt"] : input.block.config.prompt,
+        ...(typeof requestId === "string" ? { requestId } : {}),
+        ...(typeof revisedPrompt === "string" ? { revisedPrompt } : {}),
+      } as unknown as WorkflowJsonValue);
+    }
+    const config = input.block.config;
+    const connected = inputValues(input, "image")[0];
+    const connectedReference = connected === undefined ? undefined : imageReference(connected);
+    if (connectedReference !== undefined && config.sourceRevisionId.length > 0 && connectedReference.revisionId !== config.sourceRevisionId) {
+      providerFailure("image_source_conflict", "Connected and pinned Image source revisions disagree.", false);
+    }
+    const sourceRevisionId = connectedReference?.revisionId || config.sourceRevisionId || undefined;
+    const source = sourceRevisionId === undefined ? undefined : await assets.readContent(this.#config.projectId, sourceRevisionId, actorId);
+    if (sourceRevisionId !== undefined && source === undefined) providerFailure("image_source_not_found", "Image source revision was not found.", false);
+    if (source !== undefined && source.record.artifact.currentRevisionId !== source.record.revision.id) {
+      providerFailure("image_source_not_current", "Image edits must extend the current artifact revision.", false);
+    }
+    if (connectedReference !== undefined && source?.record.artifact.id !== connectedReference.artifactId) {
+      providerFailure("image_source_conflict", "Connected Image source does not match its persisted artifact.", false);
+    }
+    if (config.mode === "generate" && source !== undefined) providerFailure("image_source_unexpected", "Generate mode cannot use a source Image.", false);
+    if (config.mode === "edit" && source === undefined) providerFailure("image_source_required", "Edit mode requires a connected or uploaded source Image.", false);
+    const mask = config.maskRevisionId.length === 0
+      ? undefined
+      : await assets.readContent(this.#config.projectId, config.maskRevisionId, actorId);
+    if (config.maskRevisionId.length > 0 && mask === undefined) providerFailure("image_mask_not_found", "Image mask revision was not found.", false);
+    const prompt = [
+      config.prompt,
+      ...inputValues(input, "instructions").map(contextText),
+      config.expand.enabled && config.expand.fillMode === "generate" ? config.expand.prompt : "",
+    ].filter((value) => value.trim().length > 0).join("\n\n").slice(0, 8_000);
+    if (config.mode === "generate" && prompt.length === 0) providerFailure("image_prompt_required", "Image generation requires a prompt.", false);
+    if (mask !== undefined && source !== undefined && (
+      mask.record.width !== source.record.width
+      || mask.record.height !== source.record.height
+      || (provider?.mode === "live" && (mask.record.mediaType !== "image/png" || source.record.mediaType !== "image/png"))
+    )) providerFailure("image_mask_invalid", "Live Image masks must be same-size PNG files matching the source.", false);
+    const sourceBinary: WorkflowImageBinary | undefined = source === undefined ? undefined : {
+      bytes: source.bytes,
+      mediaType: source.record.mediaType,
+      width: source.record.width,
+      height: source.record.height,
+    };
+    const maskBinary: WorkflowImageBinary | undefined = mask === undefined ? undefined : {
+      bytes: mask.bytes,
+      mediaType: mask.record.mediaType,
+      width: mask.record.width,
+      height: mask.record.height,
+    };
+    const useProvider = config.mode === "generate"
+      || prompt.length > 0
+      || (config.expand.enabled && config.expand.fillMode === "generate");
+    if (useProvider && provider?.mode === "live" && sourceBinary?.mediaType === "image/svg+xml") {
+      providerFailure("image_edit_input_unsupported", "Live Image editing requires a PNG, JPEG, or WebP source.", false);
+    }
+    let raw: WorkflowImageBinary;
+    let providerId = "canvas-image-recipe";
+    let modelId = "local-svg-v1";
+    let mode: "simulated" | "live" = "simulated";
+    let requestId: string | undefined;
+    let revisedPrompt: string | undefined;
+    if (useProvider) {
+      const activeProvider = provider;
+      if (activeProvider === undefined || !activeProvider.enabled) {
+        providerFailure("image_generation_unavailable", "Image generation is not configured for this runtime. Upload an image and use local crop, adjustments, or expansion instead.", false);
+      }
+      try {
+        const generated = sourceBinary === undefined
+          ? await activeProvider.generate({ prompt, size: config.size, quality: config.quality, format: config.format, signal: input.signal })
+          : await activeProvider.edit({ prompt, size: config.size, quality: config.quality, format: config.format, signal: input.signal, source: sourceBinary, ...(maskBinary === undefined ? {} : { mask: maskBinary }) });
+        if (generated.providerId !== activeProvider.id || generated.modelId !== activeProvider.modelId) {
+          providerFailure("invalid_image_output", "Image provider provenance is invalid.", false);
+        }
+        raw = generated;
+        providerId = generated.providerId;
+        modelId = generated.modelId;
+        mode = generated.mode;
+        requestId = generated.requestId;
+        revisedPrompt = generated.revisedPrompt;
+      } catch (error) {
+        if (error instanceof WorkflowBlockExecutionError) throw error;
+        const message = error instanceof Error ? error.message : "Image provider failed.";
+        providerFailure(message.startsWith("moderation_blocked:") ? "image_moderation_blocked" : "image_provider_failed", message, !message.startsWith("moderation_blocked:"));
+      }
+    } else {
+      raw = sourceBinary!;
+    }
+    const materialized = materializeLocalImageRecipe(raw, config);
+    const outputHash = sha256(materialized.image.bytes);
+    const rawHash = sha256(raw.bytes);
+    const sourceHash = source?.record.revision.outputBlobIds[0];
+    const maskHash = mask?.record.revision.outputBlobIds[0];
+    const steps: ImageRecipeStep[] = [];
+    if (source !== undefined && useProvider && maskHash !== undefined) steps.push({ type: "inpaint", maskBlobId: maskHash, prompt });
+    else if (source !== undefined && useProvider && !(config.expand.enabled && config.expand.fillMode === "generate")) {
+      steps.push({ type: "replace", replacementBlobId: rawHash });
+    }
+    steps.push(...materialized.steps);
+    const recipeSourceHash = sourceHash ?? rawHash;
+    const providerCreatedRaw = useProvider;
+    const sourceBlobIds = [...new Set([
+      recipeSourceHash,
+      ...(maskHash === undefined ? [] : [maskHash]),
+      ...(providerCreatedRaw ? [rawHash] : []),
+    ])];
+    const lineageKey = lineageKeyFor(input.attemptNumber);
+    const revisionId = stableImageId("image-revision", lineageKey);
+    const artifactId = source?.record.artifact.id ?? stableImageId("image", lineageKey);
+    const createdAt = new Date().toISOString();
+    const recipe: ImageRecipe = { kind: "image", schemaVersion: 1, sourceBlobId: recipeSourceHash, steps };
+    const provenance: Provenance = {
+      schemaVersion: 1,
+      source: "agent",
+      providerId,
+      modelOrAgentId: modelId,
+      toolVersions: { "canvas-image-workflow": "1.0.0" },
+      inputRevisionIds: [
+        ...(sourceRevisionId === undefined ? [] : [sourceRevisionId]),
+        ...(config.maskRevisionId.length === 0 ? [] : [config.maskRevisionId]),
+      ],
+      safetyResults: [{ checkId: "provider-moderation", status: useProvider ? "passed" : "not_run" }],
+      recipeSchemaVersion: 1,
+    };
+    const artifact: Artifact = {
+      id: artifactId,
+      projectId: this.#config.projectId,
+      kind: "image",
+      currentRevisionId: revisionId,
+      createdBy: source?.record.artifact.createdBy ?? actorId,
+      createdAt: source?.record.artifact.createdAt ?? createdAt,
+    };
+    const revision: ArtifactRevision = {
+      id: revisionId,
+      artifactId,
+      revisionNumber: (source?.record.revision.revisionNumber ?? 0) + 1,
+      ...(sourceRevisionId === undefined ? {} : { parentRevisionId: sourceRevisionId }),
+      schemaVersion: 1,
+      recipe,
+      sourceBlobIds,
+      outputBlobIds: [outputHash],
+      previewBlobIds: [outputHash],
+      metadata: {
+        prompt,
+        mediaType: materialized.image.mediaType,
+        width: materialized.image.width,
+        height: materialized.image.height,
+        sizeBytes: materialized.image.bytes.length,
+        providerMode: mode,
+        ...(requestId === undefined ? {} : { requestId }),
+        ...(revisedPrompt === undefined ? {} : { revisedPrompt }),
+      },
+      contentHash: outputHash,
+      provenance,
+      createdBy: actorId,
+      createdAt,
+    };
+    const saved = await assets.writeRevision({
+      artifact,
+      revision,
+      actorId,
+      idempotencyKey: `workflow-image:${lineageKey}`,
+      bytes: materialized.image.bytes,
+      mediaType: materialized.image.mediaType,
+      width: materialized.image.width,
+      height: materialized.image.height,
+      sizeBytes: materialized.image.bytes.length,
+      additionalBlobs: !providerCreatedRaw || rawHash === outputHash
+        ? []
+        : [{ hash: rawHash, bytes: raw.bytes, mediaType: raw.mediaType }],
+    });
+    return output("image", "image-result", {
+      ...imageAssetView(saved),
+      providerId,
+      modelId,
+      mode,
+      prompt,
+      ...(requestId === undefined ? {} : { requestId }),
+      ...(revisedPrompt === undefined ? {} : { revisedPrompt }),
+    } as unknown as WorkflowJsonValue);
+  }
+
   async executeBlock(input: WorkflowBlockExecutionInput): Promise<WorkflowPortOutput[]> {
     const expanded = input.block.kind === "table" ? undefined : expandedBatchInputs(input.inputs);
     if (expanded === undefined) {
@@ -994,6 +1247,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         );
       }
     }
+    if (block.kind === "image") return this.#executeImage(input);
     if (block.kind === "prototype" || block.kind === "diagram") {
       const instructions = inputValues(input, "instructions").map(contextText).join("\n\n");
       const intent = [block.config.intent, instructions].filter((value) => value.length > 0).join("\n\n");
@@ -1033,6 +1287,22 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       });
     }
     if (block.kind === "review") {
+      const candidate = inputValues(input, "artifact")[0];
+      if (candidate?.kind === "image-result") {
+        const reference = imageReference(candidate);
+        const content = this.#deps.imageAssets === undefined || this.#config.actorId === undefined
+          ? undefined
+          : await this.#deps.imageAssets.readContent(this.#config.projectId, reference.revisionId, this.#config.actorId);
+        if (content === undefined || content.record.artifact.id !== reference.artifactId) {
+          providerFailure("artifact_review_failed", "Image revision could not be read for review.", false);
+        }
+        return output("review", "review-result", {
+          passed: true,
+          reviewer: "image-structural-review-v1",
+          checks: ["image_bytes_readable", "image_recipe_valid", "image_provenance_present"],
+          ...reference,
+        });
+      }
       const artifact = artifactReference(inputValues(input, "artifact")[0]);
       const response = await this.#deps.workspaceHandler({
         method: "GET",

@@ -37,12 +37,15 @@ import {
   Braces,
   Check,
   CircleStop,
+  Crop,
   Database,
   Download,
+  Expand,
   FileCheck2,
   GitBranch,
   GitCompareArrows,
   Globe2,
+  Image as ImageIcon,
   LoaderCircle,
   ListChecks,
   MessageSquareText,
@@ -53,19 +56,23 @@ import {
   RefreshCcw,
   Save,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Table2,
   Trash2,
+  Upload,
 } from "lucide-react";
 
 import "./workflow.css";
 import { nextClientId } from "./client-id";
 import {
+  DEFAULT_WORKFLOW_IMAGE_PROMPT,
   connectWorkflowGraph,
   createWorkflowBlock,
   expandWorkflowListItems,
   readWorkflowDeepResearch,
   readWorkflowBrowser,
+  readWorkflowImages,
   readWorkflowListItems,
   readWorkflowTable,
   removeWorkflowBlocks,
@@ -82,9 +89,10 @@ import {
   type WorkflowApi,
   type WorkflowBranchComparison,
   type WorkflowResearchSourceOption,
+  type WorkflowRuntimeConfiguration,
 } from "./workflow-api";
 
-type WorkflowBusy = "create" | "save" | "run" | "expand" | "cancel" | "retry" | "branch" | "compare" | "decision";
+type WorkflowBusy = "create" | "save" | "run" | "expand" | "upload" | "cancel" | "retry" | "branch" | "compare" | "decision";
 type WorkflowNodeData = {
   block: WorkflowBlock;
   status: WorkflowBlockRunStatus;
@@ -100,6 +108,7 @@ const BLOCK_ICONS: Readonly<Record<WorkflowBlockKind, typeof Braces>> = {
   research: Search,
   "deep-research": Sparkles,
   browser: Globe2,
+  image: ImageIcon,
   prototype: PanelTop,
   diagram: Network,
   review: FileCheck2,
@@ -256,24 +265,80 @@ function downloadDeepResearch(block: WorkflowBlock, value: unknown): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+function boundedInput(value: string, minimum: number, maximum: number, fallback = 0): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.max(minimum, Math.min(maximum, parsed)) : fallback;
+}
+
+function imageSize(size: "1024x1024" | "1536x1024" | "1024x1536"): { width: number; height: number } {
+  const [width, height] = size.split("x").map(Number);
+  return { width: width!, height: height! };
+}
+
+function imageContentUrl(projectId: string, revisionId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/image-assets/${encodeURIComponent(revisionId)}/content`;
+}
+
+function imageDownloadName(block: WorkflowBlock, mediaType: string, index: number): string {
+  const stem = block.label.trim().replace(/[^a-z0-9]+/giu, "-").replace(/^-|-$/gu, "").toLowerCase() || "workflow-image";
+  const extension = mediaType === "image/jpeg" ? "jpg" : mediaType === "image/svg+xml" ? "svg" : mediaType.split("/")[1] ?? "png";
+  return `${stem}${index === 0 ? "" : `-${index + 1}`}.${extension}`;
+}
+
+function ImageUploadControl({
+  label,
+  projectId,
+  revisionId,
+  disabled,
+  busy,
+  onUpload,
+  onClear,
+}: {
+  label: string;
+  projectId: string;
+  revisionId: string;
+  disabled: boolean;
+  busy: boolean;
+  onUpload(file: File): void;
+  onClear(): void;
+}) {
+  return <div className="workflow-image-upload">
+    <header><div><strong>{label}</strong><small>{revisionId.length === 0 ? "PNG, JPEG, or WebP · up to 20 MB" : `Revision ${revisionId.slice(-12)}`}</small></div>{revisionId.length === 0 ? null : <button type="button" disabled={disabled} onClick={onClear}>Clear</button>}</header>
+    {revisionId.length === 0 ? <div className="workflow-image-upload-empty"><ImageIcon size={18} /><span>No uploaded revision</span></div> : <img src={imageContentUrl(projectId, revisionId)} alt={`${label} preview`} loading="lazy" decoding="async" />}
+    <label className="workflow-image-file"><Upload size={13} /><span>{busy ? "Uploading…" : revisionId.length === 0 ? "Choose image" : "Replace image"}</span><input disabled={disabled} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (file !== undefined) onUpload(file);
+    }} /></label>
+  </div>;
+}
+
 export function WorkflowBlockInspector({
   block,
   disabled,
   run,
   models,
+  projectId,
+  imageCapability,
+  uploadingImage,
   researchSources,
   onChange,
   onDelete,
   onExpandList,
+  onUploadImage,
 }: {
   block: WorkflowBlock;
   disabled: boolean;
   run?: WorkflowRunSnapshot;
   models: WorkflowModelRoute[];
+  projectId: string;
+  imageCapability: WorkflowRuntimeConfiguration["capabilities"]["imageGeneration"];
+  uploadingImage: boolean;
   researchSources: WorkflowResearchSourceOption[];
   onChange(block: WorkflowBlock): void;
   onDelete(): void;
   onExpandList(target: WorkflowListExpansionTarget): void;
+  onUploadImage(role: "source" | "mask", file: File): void;
 }) {
   const field = configField(block);
   const blockRun = run?.blocks.find((candidate) => candidate.blockId === block.blockId);
@@ -294,6 +359,10 @@ export function WorkflowBlockInspector({
     ? visibleOutputs?.find((output) => output.portId === "browser")?.context.value
     : undefined;
   const browser = readWorkflowBrowser(browserOutput);
+  const imageOutput = block.kind === "image"
+    ? visibleOutputs?.find((output) => output.portId === "image")?.context.value
+    : undefined;
+  const images = readWorkflowImages(imageOutput);
   return <section className="workflow-inspector-section block-editor" aria-label="Selected workflow block">
     <header><div><small>Selected block</small><strong>{workflowBlockLabel(block.kind)}</strong></div><button type="button" disabled={disabled} onClick={onDelete} aria-label="Delete selected block"><Trash2 size={14} /></button></header>
     <label>Label<input disabled={disabled} value={block.label} onChange={(event) => onChange({ ...block, label: event.target.value })} /></label>
@@ -387,6 +456,27 @@ export function WorkflowBlockInspector({
         const maxScreenshotBytes = Math.max(50_000, Math.min(5_000_000, Math.round((Number(event.target.value) || 0.05) * 1_000_000)));
         onChange({ ...block, config: { ...block.config, maxScreenshotBytes, maxTotalBytes: Math.max(block.config.maxTotalBytes, maxScreenshotBytes) } });
       }} /></label><label>Total image budget (MB)<input disabled={disabled} type="number" min={Math.max(0.1, block.config.maxScreenshotBytes / 1_000_000)} max={50} step={0.1} value={block.config.maxTotalBytes / 1_000_000} onChange={(event) => onChange({ ...block, config: { ...block.config, maxTotalBytes: Math.max(block.config.maxScreenshotBytes, Math.min(50_000_000, Math.round((Number(event.target.value) || 0.1) * 1_000_000))) } })} /></label></div>
+    </> : block.kind === "image" ? <>
+      <div className={`workflow-image-capability${imageCapability.enabled ? " enabled" : ""}`}><ImageIcon size={14} /><div><strong>{imageCapability.enabled ? "Image generation ready" : "Local image editing"}</strong><small>{imageCapability.enabled ? imageCapability.modelId ?? "Configured provider" : "Generation is unavailable; uploads, crop, adjustments, and local expansion still work."}</small></div></div>
+      <div className="workflow-image-mode" role="group" aria-label="Image operation mode"><button type="button" className={block.config.mode === "generate" ? "active" : ""} disabled={disabled || !imageCapability.enabled} onClick={() => onChange({ ...block, config: { ...block.config, mode: "generate", sourceRevisionId: "", maskRevisionId: "" } })}><Sparkles size={13} />Generate</button><button type="button" className={block.config.mode === "edit" ? "active" : ""} disabled={disabled} onClick={() => onChange({ ...block, config: { ...block.config, mode: "edit", prompt: block.config.prompt === DEFAULT_WORKFLOW_IMAGE_PROMPT ? "" : block.config.prompt } })}><SlidersHorizontal size={13} />Edit</button></div>
+      <label>{block.config.mode === "generate" ? "Generation prompt" : "Edit prompt (optional)"}<textarea disabled={disabled} rows={5} placeholder={block.config.mode === "generate" ? "Describe the image, composition, lighting, and visual style." : "Leave blank for deterministic local edits, or describe a model-powered replacement/inpaint."} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value.slice(0, 8_000) } })} /></label>
+      {block.config.mode === "edit" ? <>
+        <ImageUploadControl label="Source image" projectId={projectId} revisionId={block.config.sourceRevisionId} disabled={disabled} busy={uploadingImage} onUpload={(file) => onUploadImage("source", file)} onClear={() => onChange({ ...block, config: { ...block.config, sourceRevisionId: "", maskRevisionId: "" } })} />
+        {block.config.sourceRevisionId.length === 0 ? <p className="workflow-image-hint">Upload a source revision or connect another Image block to the image input.</p> : null}
+        <ImageUploadControl label="Inpaint mask" projectId={projectId} revisionId={block.config.maskRevisionId} disabled={disabled} busy={uploadingImage} onUpload={(file) => onUploadImage("mask", file)} onClear={() => onChange({ ...block, config: { ...block.config, maskRevisionId: "" } })} />
+      </> : null}
+      <fieldset className="workflow-image-section"><legend>Provider output</legend><div className="workflow-image-options"><label>Canvas size<select disabled={disabled || (block.config.mode === "edit" && block.config.prompt.trim().length === 0)} value={block.config.size} onChange={(event) => onChange({ ...block, config: { ...block.config, size: event.target.value as typeof block.config.size } })}><option value="1024x1024">Square · 1024</option><option value="1536x1024">Landscape · 1536 × 1024</option><option value="1024x1536">Portrait · 1024 × 1536</option></select></label><label>Quality<select disabled={disabled || (block.config.mode === "edit" && block.config.prompt.trim().length === 0)} value={block.config.quality} onChange={(event) => onChange({ ...block, config: { ...block.config, quality: event.target.value as typeof block.config.quality } })}><option value="low">Low · fastest</option><option value="medium">Medium</option><option value="high">High · detailed</option></select></label><label>Format<select disabled={disabled || (block.config.mode === "edit" && block.config.prompt.trim().length === 0)} value={block.config.format} onChange={(event) => onChange({ ...block, config: { ...block.config, format: event.target.value as typeof block.config.format } })}><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label></div></fieldset>
+      <fieldset className="workflow-image-section"><legend><Crop size={12} />Crop</legend><label className="workflow-table-toggle"><span><strong>Crop source</strong><small>Pixel coordinates are checked against the materialized source.</small></span><input disabled={disabled} type="checkbox" checked={block.config.crop.enabled} onChange={(event) => {
+        const dimensions = imageSize(block.config.size);
+        onChange({ ...block, config: { ...block.config, crop: { ...block.config.crop, enabled: event.target.checked, width: block.config.crop.width || dimensions.width, height: block.config.crop.height || dimensions.height } } });
+      }} /></label>{block.config.crop.enabled ? <div className="workflow-image-grid">{(["x", "y", "width", "height"] as const).map((fieldName) => <label key={fieldName}>{fieldName}<input disabled={disabled} type="number" min={fieldName === "width" || fieldName === "height" ? 1 : 0} max={3840} value={block.config.crop[fieldName]} onChange={(event) => onChange({ ...block, config: { ...block.config, crop: { ...block.config.crop, [fieldName]: boundedInput(event.target.value, fieldName === "width" || fieldName === "height" ? 1 : 0, 3840) } } })} /></label>)}</div> : null}</fieldset>
+      <fieldset className="workflow-image-section"><legend><SlidersHorizontal size={12} />Adjustments</legend><div className="workflow-image-sliders">{(["brightness", "contrast", "saturation", "blur"] as const).map((name) => {
+        const maximum = name === "blur" ? 50 : 1;
+        const minimum = name === "blur" ? 0 : -1;
+        const step = name === "blur" ? .5 : .05;
+        return <label key={name}><span><strong>{name}</strong><output>{block.config.adjustments[name].toFixed(name === "blur" ? 1 : 2)}</output></span><input disabled={disabled} type="range" min={minimum} max={maximum} step={step} value={block.config.adjustments[name]} onChange={(event) => onChange({ ...block, config: { ...block.config, adjustments: { ...block.config.adjustments, [name]: boundedInput(event.target.value, minimum, maximum) } } })} /></label>;
+      })}</div><button className="workflow-image-reset" type="button" disabled={disabled || Object.values(block.config.adjustments).every((value) => value === 0)} onClick={() => onChange({ ...block, config: { ...block.config, adjustments: { brightness: 0, contrast: 0, saturation: 0, blur: 0 } } })}>Reset adjustments</button></fieldset>
+      <fieldset className="workflow-image-section"><legend><Expand size={12} />Expand</legend><label className="workflow-table-toggle"><span><strong>Expand canvas</strong><small>Add space around the source without changing the board element.</small></span><input disabled={disabled} type="checkbox" checked={block.config.expand.enabled} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, enabled: event.target.checked, right: event.target.checked && block.config.expand.top + block.config.expand.right + block.config.expand.bottom + block.config.expand.left === 0 ? 256 : block.config.expand.right } } })} /></label>{block.config.expand.enabled ? <><div className="workflow-image-grid">{(["top", "right", "bottom", "left"] as const).map((edge) => <label key={edge}>{edge}<input disabled={disabled} type="number" min={0} max={2048} value={block.config.expand[edge]} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, [edge]: boundedInput(event.target.value, 0, 2048) } } })} /></label>)}</div><label>Fill mode<select disabled={disabled} value={block.config.expand.fillMode} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, fillMode: event.target.value as typeof block.config.expand.fillMode } } })}><option value="edge">Extend edge</option><option value="transparent">Transparent</option><option value="generate" disabled={!imageCapability.enabled}>Generative fill{imageCapability.enabled ? "" : " · unavailable"}</option></select></label>{block.config.expand.fillMode === "generate" ? <label>Generative fill prompt<textarea disabled={disabled} rows={3} value={block.config.expand.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, prompt: event.target.value.slice(0, 4_000) } } })} /></label> : null}</> : null}</fieldset>
     </> : field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "png"} onChange={(event) => {
       if (block.kind === "export") onChange({ ...block, config: { format: event.target.value as "json" | "svg" | "png" } });
     }}><option value="json">JSON</option><option value="svg">SVG</option><option value="png">PNG</option></select></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
@@ -395,6 +485,7 @@ export function WorkflowBlockInspector({
     {table === undefined ? null : <div className="workflow-table-output"><header><div><strong>{table.rows.length} row{table.rows.length === 1 ? "" : "s"}</strong><span>{table.columns.length} column{table.columns.length === 1 ? "" : "s"}{table.webSearchUsed ? " · Web enriched" : ""}</span></div><button type="button" onClick={() => downloadTable(block, tableOutput)}><Download size={13} />CSV</button></header><div className="workflow-table-scroll"><table><thead><tr>{table.columns.map((column) => <th key={column.columnId}>{column.label}</th>)}</tr></thead><tbody>{table.rows.map((row) => <tr key={row.rowId}>{row.values.map((value, index) => <td key={table.columns[index]!.columnId}>{value}</td>)}</tr>)}</tbody></table></div>{table.sources.length === 0 ? null : <ul>{table.sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul>}</div>}
     {deepResearch === undefined ? null : <div className="workflow-deep-output"><header><div><strong>{deepResearch.report.title}</strong><span>{deepResearch.plan.steps.length} step{deepResearch.plan.steps.length === 1 ? "" : "s"} · {deepResearch.mode}{deepResearch.webSearchUsed ? " · Web" : ""}{deepResearch.documentSearchUsed ? " · docs" : ""}</span></div><button type="button" onClick={() => downloadDeepResearch(block, deepResearchOutput)}><Download size={13} />Markdown</button></header><p>{deepResearch.report.executiveSummary}</p><details><summary>Research plan</summary><ol>{deepResearch.plan.steps.map((step, index) => <li key={step.stepId}><strong>{step.question}</strong><span>{deepResearch.steps[index]?.summary}</span></li>)}</ol></details>{deepResearch.report.sections.map((section, index) => <details key={`${index}:${section.heading}`} open={index === 0}><summary>{section.heading}</summary><p>{section.body}</p>{section.sourceUrls.length === 0 && section.sourceRefs.length === 0 ? null : <ul>{section.sourceUrls.map((url) => { const source = deepResearch.sources.web.find((candidate) => candidate.url === url); return <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source?.title ?? url}</a></li>; })}{section.sourceRefs.map((sourceId) => { const source = deepResearch.sources.documents.find((candidate) => candidate.sourceId === sourceId); return <li key={sourceId}><span>{source?.title ?? sourceId}</span></li>; })}</ul>}</details>)}{deepResearch.report.limitations.length === 0 ? null : <details><summary>Limitations</summary><ul>{deepResearch.report.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></details>}<footer>{deepResearch.sources.web.length} Web source{deepResearch.sources.web.length === 1 ? "" : "s"} · {deepResearch.sources.documents.length} document{deepResearch.sources.documents.length === 1 ? "" : "s"}<span>Planner {deepResearch.plannerModelId} · Writer {deepResearch.writerModelId}</span></footer></div>}
     {browser === undefined ? null : <div className={`workflow-browser-output status-${browser.status}`}><header><div><span><Globe2 size={14} /></span><div><strong>{browser.title || "Browser result"}</strong><a href={browser.finalUrl} target="_blank" rel="noopener noreferrer">{browser.finalUrl}</a></div></div><em>{browser.status.replaceAll("_", " ")}</em></header><p>{browser.summary}</p>{browser.pendingAction === undefined ? null : <div className="workflow-browser-confirmation" role="alert"><AlertTriangle size={14} /><div><strong>Action not executed</strong><span>{browser.pendingAction.reason}</span><small>{browser.pendingAction.type.replaceAll("_", " ")} · {browser.pendingAction.target}</small></div></div>}<div className="workflow-browser-stats"><span>{browser.stepsExecuted}/{browser.maxSteps} steps</span><span>{browser.audit.length} audit events</span><span>{(browser.totalBytes / 1_000_000).toFixed(2)} MB images</span><span>{browser.readOnly ? "Read-only" : "Interactive"}</span></div>{browser.visitedUrls.length === 0 ? null : <details><summary>Visited pages ({browser.visitedUrls.length})</summary><ul>{browser.visitedUrls.map((url) => <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{url}</a></li>)}</ul></details>}<details open={browser.status === "confirmation_required"}><summary>Execution audit ({browser.audit.length})</summary><ol>{browser.audit.slice(-50).reverse().map((event) => <li key={event.sequence} className={`status-${event.status}`}><i /><div><strong>{event.action.replaceAll("_", " ")} · {event.status.replaceAll("_", " ")}</strong><span>{event.detail}</span><small>#{event.sequence} · {event.durationMs} ms · {new Date(event.at).toLocaleTimeString()}</small></div></li>)}</ol></details><footer><span>{browser.mode} · {browser.modelId}</span><code title={browser.finalScreenshot.sha256}>{browser.finalScreenshot.sha256.slice(0, 22)}…</code></footer></div>}
+    {images.length === 0 ? null : <div className="workflow-image-results"><header><div><strong>{images.length} image{images.length === 1 ? "" : "s"} ready</strong><span>Durable revisions · protected content URLs</span></div></header><div>{images.map((image, index) => <article key={image.revisionId} className="workflow-image-result"><div className="workflow-image-preview"><img src={image.contentUrl} alt={`${block.label} result ${index + 1}`} loading="lazy" decoding="async" /><span>{image.mode}</span></div><header><div><strong>{image.width} × {image.height}</strong><small>{image.mediaType.replace("image/", "")} · {(image.sizeBytes / 1_000_000).toFixed(2)} MB · revision {image.revisionNumber}</small></div><a href={image.contentUrl} download={imageDownloadName(block, image.mediaType, index)}><Download size={13} />Download</a></header><p>{(image.revisedPrompt ?? image.prompt) || "Local image recipe"}</p><footer><span>{image.providerId}</span><code title={image.contentHash}>{image.contentHash.slice(0, 19)}…</code></footer><details><summary>Recipe and provenance</summary><pre>{JSON.stringify({ recipe: image.recipe, provenance: image.provenance, requestId: image.requestId }, null, 2)}</pre></details></article>)}</div></div>}
   </section>;
 }
 
@@ -481,6 +572,7 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
   const [run, setRun] = useState<WorkflowRunSnapshot>();
   const [events, setEvents] = useState<WorkflowRunEvent[]>([]);
   const [models, setModels] = useState<WorkflowModelRoute[]>([]);
+  const [imageCapability, setImageCapability] = useState<WorkflowRuntimeConfiguration["capabilities"]["imageGeneration"]>({ enabled: false });
   const [researchSources, setResearchSources] = useState<WorkflowResearchSourceOption[]>([]);
   const [runFamily, setRunFamily] = useState<WorkflowRunSnapshot[]>([]);
   const [comparison, setComparison] = useState<WorkflowBranchComparison>();
@@ -492,9 +584,10 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
       api.listGraphs(projectId),
       api.listModels(projectId),
       api.listResearchSources(projectId),
-    ]).then(([loaded, availableModels, availableResearchSources]) => {
+    ]).then(([loaded, runtimeConfiguration, availableResearchSources]) => {
       if (disposed) return;
-      setModels(availableModels);
+      setModels(runtimeConfiguration.models);
+      setImageCapability(runtimeConfiguration.capabilities.imageGeneration);
       setResearchSources(availableResearchSources);
       setGraphs(loaded);
       setGraph(loaded[0]);
@@ -574,7 +667,17 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
 
   const selectedBlock = graph?.blocks.find((block) => block.blockId === selectedBlockId);
   const editingDisabled = busy !== undefined || activeRun(run);
-  const runIssue = graph === undefined ? "Create a workflow first." : workflowRunIssue(graph);
+  const imageGenerationRequired = graph?.blocks.some((block) => block.kind === "image" && (
+    block.config.mode === "generate"
+    || block.config.prompt.trim().length > 0
+    || (block.config.expand.enabled && block.config.expand.fillMode === "generate")
+    || graph.edges.some((edge) => edge.targetBlockId === block.blockId && edge.targetPortId === "instructions")
+  )) ?? false;
+  const runIssue = graph === undefined
+    ? "Create a workflow first."
+    : imageGenerationRequired && !imageCapability.enabled
+      ? "Image generation is unavailable. Configure IMAGE_MODEL_ID, or switch Image blocks to Edit with a blank prompt and local-only adjustments."
+      : workflowRunIssue(graph);
 
   const changeGraph = useCallback((next: WorkflowGraphDocument) => {
     setGraph(next);
@@ -651,6 +754,36 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
       setEvents([]);
       setRunFamily([]);
       setComparison(undefined);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const uploadImage = async (blockId: string, role: "source" | "mask", file: File): Promise<void> => {
+    setBusy("upload");
+    setError(undefined);
+    try {
+      const uploaded = await api.uploadImage(projectId, file, nextClientId(`workflow-image-${role}`));
+      setGraph((current) => {
+        if (current === undefined) return current;
+        const block = current.blocks.find((candidate) => candidate.blockId === blockId);
+        if (block?.kind !== "image") return current;
+        const config = role === "source"
+          ? {
+            ...block.config,
+            mode: "edit" as const,
+            prompt: block.config.prompt === DEFAULT_WORKFLOW_IMAGE_PROMPT ? "" : block.config.prompt,
+            sourceRevisionId: uploaded.revisionId,
+            maskRevisionId: "",
+            crop: { ...block.config.crop, width: uploaded.width, height: uploaded.height },
+          }
+          : { ...block.config, maskRevisionId: uploaded.revisionId };
+        return replaceBlock(current, { ...block, config });
+      });
+      setDirty(true);
+      setSelectedBlockId(blockId);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -873,11 +1006,11 @@ export function WorkflowStudio({ projectId, api: injectedApi }: WorkflowStudioPr
       {error === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error}</span><button type="button" onClick={() => setError(undefined)} aria-label="Dismiss workflow error">×</button></div>}
     </main>
     <aside className="workflow-inspector" aria-label="Workflow inspector">
-      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} researchSources={researchSources} onChange={(block) => graph === undefined ? undefined : changeGraph(replaceBlock(graph, block))} onDelete={() => {
+      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} onChange={(block) => graph === undefined ? undefined : changeGraph(replaceBlock(graph, block))} onDelete={() => {
         if (graph === undefined) return;
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));
         setSelectedBlockId(undefined);
-      }} onExpandList={(target) => void expandList(target)} />}
+      }} onExpandList={(target) => void expandList(target)} onUploadImage={(role, file) => void uploadImage(selectedBlock.blockId, role, file)} />}
       <RunPanel run={run} events={events} blockLabels={blockLabels} busy={busy} selectedBlockId={selectedBlockId} models={models} runFamily={runFamily} comparison={comparison} onCancel={() => void cancel()} onRetry={() => void retry()} onRerun={(mode) => void rerunBranch(mode)} onVariants={() => void generateModelVariants()} onSelectBranch={(member) => {
         setRun(member); setComparison(undefined); rememberRun(projectId, member);
         void Promise.all([

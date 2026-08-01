@@ -12,7 +12,7 @@ export interface TrustedBlobAccessContext {
 
 export interface SourceBlobScope {
   class: "source";
-  ownerKind: "candidate_revision" | "code_project_revision" | "research_source_revision";
+  ownerKind: "candidate_revision" | "code_project_revision" | "research_source_revision" | "image_revision";
   ownerRevisionId: ID;
 }
 

@@ -10,6 +10,7 @@ import {
   expandWorkflowListItems,
   readWorkflowDeepResearch,
   readWorkflowBrowser,
+  readWorkflowImages,
   readWorkflowListItems,
   readWorkflowTable,
   removeWorkflowBlocks,
@@ -43,7 +44,7 @@ describe("workflow editor semantics", () => {
     validateWorkflowGraphDocument(starter);
     expect(workflowRunIssue(starter)).toBeUndefined();
 
-    const kinds = ["input", "source", "list", "table", "prompt", "research", "deep-research", "browser", "prototype", "diagram", "review", "export"] as const;
+    const kinds = ["input", "source", "list", "table", "prompt", "research", "deep-research", "browser", "image", "prototype", "diagram", "review", "export"] as const;
     const expanded = {
       ...starter,
       blocks: kinds.map((kind, index) => createWorkflowBlock(kind, `${kind}-1`, index)),
@@ -54,6 +55,8 @@ describe("workflow editor semantics", () => {
     expect(deepResearch?.kind === "deep-research" && deepResearch.config.webSearch).toBe(false);
     const browser = expanded.blocks.find((block) => block.kind === "browser");
     expect(browser?.kind === "browser" && browser.config.readOnly).toBe(true);
+    const image = expanded.blocks.find((block) => block.kind === "image");
+    expect(image?.kind === "image" && workflowConfigSummary(image)).toBe("Generate · 1024x1024 · medium · PNG");
   });
 
   it("connects compatible typed ports and rejects incompatible context", () => {
@@ -225,6 +228,35 @@ describe("workflow editor semantics", () => {
       ...value,
       sources: { ...value.sources, web: [{ url: "javascript:alert(1)", title: "Unsafe" }] },
     })).toBeUndefined();
+  });
+
+  it("decodes closed Image result envelopes without accepting inline binary payloads", () => {
+    const image = {
+      schemaVersion: 1,
+      artifactId: "image-1",
+      revisionId: "image-revision-1",
+      revisionNumber: 1,
+      contentUrl: "/api/projects/project-1/image-assets/image-revision-1/content",
+      mediaType: "image/png",
+      width: 1024,
+      height: 1024,
+      sizeBytes: 1024,
+      contentHash: `sha256:${"a".repeat(64)}`,
+      providerId: "image-provider",
+      modelId: "image-model",
+      mode: "live",
+      prompt: "Editorial workspace",
+      recipe: { kind: "image", schemaVersion: 1, sourceBlobId: `sha256:${"b".repeat(64)}`, steps: [] },
+      provenance: { schemaVersion: 1, source: "agent" },
+      createdAt: NOW,
+    };
+    const decoded = readWorkflowImages(image);
+    expect(decoded).toHaveLength(1);
+    expect(decoded[0]).toMatchObject({ artifactId: image.artifactId, revisionId: image.revisionId, contentUrl: image.contentUrl });
+    expect(decoded[0]).not.toHaveProperty("schemaVersion");
+    expect(readWorkflowImages({ ...image, b64_json: "inline-binary" })).toEqual([]);
+    expect(readWorkflowImages({ ...image, mediaType: "text/html" })).toEqual([]);
+    expect(readWorkflowImages({ ...image, width: 6_145 })).toEqual([]);
   });
 
   it("reads a durable Browser result and rejects unsafe audit URLs", () => {

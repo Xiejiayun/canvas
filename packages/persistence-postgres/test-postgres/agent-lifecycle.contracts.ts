@@ -384,7 +384,7 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
       const ledger = await pool.query("SELECT COUNT(*)::int AS count FROM schema_migrations WHERE version = 6");
       assert.equal(ledger.rows[0]?.["count"], 0);
       const preserved = await pool.query("SELECT version FROM schema_migrations ORDER BY version ASC");
-      assert.deepEqual(preserved.rows.map((row) => Number(row["version"])), [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+      assert.deepEqual(preserved.rows.map((row) => Number(row["version"])), [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
       const tables = await pool.query(
         "SELECT to_regclass('agent_task') AS task, to_regclass('agent_attempt') AS attempt",
       );

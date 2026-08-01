@@ -81,11 +81,16 @@ test("descriptor closes source, derived, and evidence class-specific scope and r
   invalid(() => validateBlobDescriptor(descriptor({ retention: { kind: "preview_cache", expiresAt: "2026-07-19T00:00:00Z" } })), "invariant_violation");
 });
 
-test("research source revisions own Project-scoped source blobs", () => {
+test("research and Image revisions own Project-scoped source blobs", () => {
   assert.doesNotThrow(() => validateBlobScope({
     class: "source",
     ownerKind: "research_source_revision",
     ownerRevisionId: "research-revision-1",
+  }));
+  assert.doesNotThrow(() => validateBlobScope({
+    class: "source",
+    ownerKind: "image_revision",
+    ownerRevisionId: "image-revision-1",
   }));
 });
 

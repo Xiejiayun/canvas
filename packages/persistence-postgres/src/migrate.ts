@@ -1320,6 +1320,73 @@ const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX google_auth_login_attempt_expiry_idx ON google_auth_login_attempt (expires_at)`,
     ],
   },
+  {
+    version: 23,
+    name: "image_artifact_revisions",
+    statements: [
+      `CREATE TABLE image_artifact (
+         project_id TEXT NOT NULL, artifact_id TEXT NOT NULL, current_revision_id TEXT NOT NULL,
+         created_by TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL,
+         deleted_at TIMESTAMPTZ,
+         PRIMARY KEY (project_id, artifact_id),
+         UNIQUE (project_id, artifact_id, current_revision_id),
+         CONSTRAINT image_artifact_identity_check
+           CHECK (project_id <> '' AND artifact_id <> '' AND current_revision_id <> '' AND created_by <> ''),
+         CONSTRAINT image_artifact_time_check
+           CHECK (created_at <= updated_at AND (deleted_at IS NULL OR deleted_at >= created_at))
+       )`,
+      `CREATE TABLE image_artifact_revision (
+         project_id TEXT NOT NULL, artifact_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+         revision_number BIGINT NOT NULL CHECK (revision_number >= 1), parent_revision_id TEXT,
+         document JSONB NOT NULL, output_blob_hash TEXT NOT NULL, blob_class TEXT NOT NULL DEFAULT 'source' CHECK (blob_class = 'source'),
+         media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/svg+xml')),
+         width BIGINT NOT NULL CHECK (width >= 1 AND width <= 6144),
+         height BIGINT NOT NULL CHECK (height >= 1 AND height <= 6144),
+         size_bytes BIGINT NOT NULL CHECK (size_bytes >= 1 AND size_bytes <= 30000000),
+         content_hash TEXT NOT NULL, created_by TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, revision_id),
+         UNIQUE (project_id, artifact_id, revision_number),
+         UNIQUE (project_id, artifact_id, revision_id),
+         UNIQUE (project_id, artifact_id, revision_id, revision_number),
+         CONSTRAINT image_artifact_revision_artifact_fkey
+           FOREIGN KEY (project_id, artifact_id) REFERENCES image_artifact (project_id, artifact_id)
+           DEFERRABLE INITIALLY DEFERRED,
+         CONSTRAINT image_artifact_revision_parent_fkey
+           FOREIGN KEY (project_id, artifact_id, parent_revision_id)
+           REFERENCES image_artifact_revision (project_id, artifact_id, revision_id),
+         CONSTRAINT image_artifact_revision_blob_fkey
+           FOREIGN KEY (project_id, output_blob_hash, blob_class)
+           REFERENCES content_blob (project_id, content_hash, blob_class),
+         CONSTRAINT image_artifact_revision_document_check CHECK (
+           jsonb_typeof(document) = 'object'
+           AND document->>'id' IS NOT DISTINCT FROM revision_id
+           AND document->>'artifactId' IS NOT DISTINCT FROM artifact_id
+           AND (document->>'revisionNumber')::bigint = revision_number
+           AND document->>'parentRevisionId' IS NOT DISTINCT FROM parent_revision_id
+           AND document->>'contentHash' IS NOT DISTINCT FROM content_hash
+           AND document->>'createdBy' IS NOT DISTINCT FROM created_by
+           AND (document->>'createdAt')::timestamptz = created_at
+         )
+       )`,
+      `ALTER TABLE image_artifact
+         ADD CONSTRAINT image_artifact_current_revision_fkey
+         FOREIGN KEY (project_id, artifact_id, current_revision_id)
+         REFERENCES image_artifact_revision (project_id, artifact_id, revision_id)
+         DEFERRABLE INITIALLY DEFERRED`,
+      `CREATE TABLE image_artifact_write_idempotency (
+         project_id TEXT NOT NULL, actor_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL, artifact_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (project_id, actor_id, idempotency_key),
+         CONSTRAINT image_artifact_write_artifact_fkey
+           FOREIGN KEY (project_id, artifact_id) REFERENCES image_artifact (project_id, artifact_id),
+         CONSTRAINT image_artifact_write_revision_fkey
+           FOREIGN KEY (project_id, revision_id) REFERENCES image_artifact_revision (project_id, revision_id)
+       )`,
+      `CREATE INDEX image_artifact_updated_idx ON image_artifact (project_id, updated_at DESC, artifact_id)`,
+      `CREATE INDEX image_artifact_revision_artifact_idx ON image_artifact_revision (project_id, artifact_id, revision_number DESC)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

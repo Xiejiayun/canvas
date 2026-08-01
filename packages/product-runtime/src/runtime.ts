@@ -22,7 +22,7 @@ export interface RuntimeHttpServer {
 export type RuntimeApiHandler = (
   raw: unknown,
   identity?: ProductRequestIdentity,
-) => Promise<{ statusCode: number; body: unknown }>;
+) => Promise<{ statusCode: number; body: unknown; headers?: Record<string, string> }>;
 
 export interface RuntimeComposition<TPool extends RuntimePool> {
   openPool(): Promise<TPool>;
