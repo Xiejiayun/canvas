@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowLeft, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Command, Cpu, Download, FolderPlus, GitBranch, Image, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Shapes, Sparkles, Trash2, Type, Undo2, UserRound, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Command, Cpu, Download, FolderPlus, GitBranch, History, Image, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Shapes, Sparkles, Trash2, Type, Undo2, UserRound, X } from "lucide-react";
 import {
   MAX_ARTIFACT_REFERENCE_PINS,
   buildPromptContextProjection,
@@ -21,7 +21,7 @@ import { prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type P
 import type { CandidateSet } from "./lifecycle-api";
 import type { OperatorState } from "./operator-state";
 import { prototypePreviewHtml } from "./preview-html";
-import { prototypeDocumentForContext } from "./product-adapter";
+import { prototypeDocumentForContext, type ArtifactHistory, type ArtifactHistoryRevision } from "./product-adapter";
 import { WorkflowStudio } from "./WorkflowStudio";
 import type { WorkflowApi } from "./workflow-api";
 import { currentPrototype, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
@@ -57,6 +57,7 @@ interface WorkspaceShellProps {
   onSaveProjectContext?(draft: ProjectMemoryDraft): void;
   onReloadProjectContext?(): void;
   onOrganizeCanvas(request: CanvasOrganizationRequest): void;
+  onLoadArtifactHistory(artifactId: string): Promise<ArtifactHistory>;
   onGenerateVariants(): void;
   onKeep(): void;
   onRevert(): void;
@@ -468,18 +469,81 @@ function CanvasOrganizerDrawer({ state, pending, message, dispatch, onClose, onO
   </aside>;
 }
 
+function historyMetrics(prototype: Prototype): { surfaces: number; objects: number } {
+  if (prototype.kind === "mobile" || prototype.kind === "web") {
+    return {
+      surfaces: prototype.pages.length,
+      objects: prototype.pages.reduce((total, page) => total + page.nodes.length, 0),
+    };
+  }
+  return { surfaces: 1, objects: prototype.nodes.length };
+}
+
+export function ArtifactHistoryDrawer({ projectId, history, status, message, selectedRevisionId, onSelect, onPreview, onReload, onClose }: {
+  projectId: string;
+  history?: ArtifactHistory;
+  status: "loading" | "ready" | "error";
+  message?: string;
+  selectedRevisionId?: string;
+  onSelect(revisionId: string): void;
+  onPreview(revision: ArtifactHistoryRevision): void;
+  onReload(): void;
+  onClose(): void;
+}) {
+  const revisions = history === undefined ? [] : [...history.revisions].reverse();
+  const selected = history?.revisions.find((revision) => revision.revisionId === selectedRevisionId)
+    ?? revisions[0];
+  const current = history?.revisions.find((revision) => revision.revisionId === history.currentRevisionId);
+  const selectedMetrics = selected === undefined ? undefined : historyMetrics(selected.prototype);
+  const currentMetrics = current === undefined ? undefined : historyMetrics(current.prototype);
+  const revisionBase = selected === undefined
+    ? undefined
+    : `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(history!.artifactId)}/revisions/${encodeURIComponent(selected.revisionId)}`;
+  const downloads = revisionBase === undefined ? [] : selected?.prototype.kind === "mobile" || selected?.prototype.kind === "web"
+    ? [
+        ["HTML", `${revisionBase}/export.html`],
+        ["React ZIP", `${revisionBase}/export.zip`],
+        ["PowerPoint", `${revisionBase}/export.pptx`],
+        ["Word", `${revisionBase}/export.docx`],
+        ["Excel", `${revisionBase}/export.xlsx`],
+        ["PDF", `${revisionBase}/export.pdf`],
+        ["PNG", `${revisionBase}/export.png`],
+      ] as const
+    : selected?.prototype.kind === "diagram"
+      ? [["SVG", `${revisionBase}/export.svg`], ["PNG", `${revisionBase}/export.png`]] as const
+      : [];
+  return <aside className="artifact-history-drawer" aria-label="Artifact version history">
+    <header><div><span><History size={16} /></span><div><strong>Version history</strong><small>{history === undefined ? "Immutable artifact revisions" : `${history.revisions.length} revisions · ${history.kind}`}</small></div></div><button type="button" onClick={onClose} aria-label="Close version history"><X size={16} /></button></header>
+    {status === "loading" ? <div className="history-loading"><LoaderCircle size={18} /><p>Loading immutable revisions…</p></div> : status === "error" ? <div className="history-loading"><p>{message ?? "Version history could not be loaded."}</p><button type="button" onClick={onReload}>Try again</button></div> : <>
+      <section className="artifact-revision-list"><header><strong>Revisions</strong><span>{revisions.length}</span></header>{revisions.map((revision) => <button type="button" key={revision.revisionId} className={revision.revisionId === selected?.revisionId ? "selected" : ""} aria-pressed={revision.revisionId === selected?.revisionId} onClick={() => onSelect(revision.revisionId)}><span>v{revision.revisionNumber}</span><div><strong>{revision.prototype.title}</strong><small>{revision.createdBy} · {new Date(revision.createdAt).toLocaleString()}</small></div><em className={revision.status}>{revision.revisionId === history?.currentRevisionId ? "current" : revision.status}</em></button>)}</section>
+      {selected === undefined || selectedMetrics === undefined ? <div className="history-loading"><p>No revision is available.</p></div> : <section className="artifact-revision-detail"><header><div><small>Selected revision</small><strong>Version {selected.revisionNumber}</strong></div><button type="button" onClick={() => onPreview(selected)}><Play size={13} />Preview</button></header><dl><div><dt>Status</dt><dd>{selected.revisionId === history?.currentRevisionId ? "Current head" : selected.status}</dd></div><div><dt>Created</dt><dd>{new Date(selected.createdAt).toLocaleString()}</dd></div><div><dt>Author</dt><dd>{selected.createdBy}</dd></div><div><dt>Content</dt><dd>{selectedMetrics.surfaces} surface{selectedMetrics.surfaces === 1 ? "" : "s"} · {selectedMetrics.objects} objects</dd></div><div><dt>Revision ID</dt><dd>{selected.revisionId}</dd></div><div><dt>Hash</dt><dd>{selected.contentHash}</dd></div></dl>{selected.revisionId === history?.currentRevisionId || currentMetrics === undefined ? <p className="history-comparison">This is the revision currently pinned on the Canvas.</p> : <p className="history-comparison">Compared with current v{current?.revisionNumber}: {selectedMetrics.surfaces} → {currentMetrics.surfaces} surfaces and {selectedMetrics.objects} → {currentMetrics.objects} objects.</p>}<div className="history-downloads"><a href={revisionBase} target="_blank" rel="noopener noreferrer"><ArrowUpRight size={12} />Revision JSON</a>{downloads.map(([label, href]) => <a key={label} href={href} download><Download size={12} />{label}</a>)}</div></section>}
+    </>}
+    <footer><span>Append-only · older revisions are never overwritten</span>{message === undefined ? null : <p>{message}</p>}</footer>
+  </aside>;
+}
+
 function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose(): void }) {
   const srcDoc = useMemo(() => prototypePreviewHtml(prototype), [prototype]);
   return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
 }
 
-export function WorkspaceShell({ state, operator, view, authUser, onSignOut, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, view, authUser, onSignOut, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyResult, setHistoryResult] = useState<
+    | { artifactId: string; status: "ready"; history: ArtifactHistory }
+    | { artifactId: string; status: "error"; message: string }
+  >();
+  const [selectedHistoryRevisionId, setSelectedHistoryRevisionId] = useState<string>();
+  const [historyPreview, setHistoryPreview] = useState<Prototype>();
+  const [historyReloadKey, setHistoryReloadKey] = useState(0);
   const [navigationTarget, setNavigationTarget] = useState<{ nodeId: string; requestId: number }>();
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
+  const historyArtifactId = selected?.artifactRevisionId === undefined ? undefined : selected.id;
+  const visibleHistoryResult = historyResult?.artifactId === historyArtifactId ? historyResult : undefined;
   const draftActionPending = state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0;
   const preview = state.prototypes.find((prototype) => prototype.id === state.previewPrototypeId);
   const addNode = (kind: "text" | "shape" | "image") => dispatch({ type: "addNode", node: nodeTemplate(kind) });
@@ -496,23 +560,41 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
   };
 
   useEffect(() => {
+    if (!historyOpen || historyArtifactId === undefined) return;
+    let current = true;
+    void onLoadArtifactHistory(historyArtifactId).then((history) => {
+      if (!current) return;
+      setHistoryResult({ artifactId: historyArtifactId, status: "ready", history });
+      setSelectedHistoryRevisionId(history.currentRevisionId);
+    }, (error: unknown) => {
+      if (!current) return;
+      setHistoryResult({
+        artifactId: historyArtifactId,
+        status: "error",
+        message: error instanceof Error ? error.message : "Version history could not be loaded.",
+      });
+    });
+    return () => { current = false; };
+  }, [historyArtifactId, historyOpen, historyReloadKey, onLoadArtifactHistory]);
+
+  useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (view !== "canvas") return;
       const target = event.target as HTMLElement | null;
       if (target?.matches("input,textarea,select,[contenteditable='true']")) return;
-      if (event.key === "Escape") { if (preview !== undefined) dispatch({ type: "closePreview" }); else if (organizerOpen) setOrganizerOpen(false); else dispatch({ type: "focusPrototype" }); }
+      if (event.key === "Escape") { if (historyPreview !== undefined) setHistoryPreview(undefined); else if (preview !== undefined) dispatch({ type: "closePreview" }); else if (historyOpen) setHistoryOpen(false); else if (organizerOpen) setOrganizerOpen(false); else if (memoryOpen) setMemoryOpen(false); else dispatch({ type: "focusPrototype" }); }
       if (event.key === "Enter" && state.selection.prototypeId !== undefined) dispatch({ type: "focusPrototype", prototypeId: state.selection.prototypeId });
       if (event.key === "Delete" || event.key === "Backspace") dispatch({ type: "deleteSelection" });
       if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "v") dispatch({ type: "setTool", tool: "select" });
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); focusPrompt(); }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") { event.preventDefault(); setOrganizerOpen(true); setMemoryOpen(false); }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") { event.preventDefault(); setOrganizerOpen(true); setMemoryOpen(false); setHistoryOpen(false); }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") { event.preventDefault(); dispatch({ type: event.shiftKey ? "redo" : "undo" }); }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") { event.preventDefault(); dispatch({ type: "redo" }); }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") { event.preventDefault(); dispatch({ type: "duplicateSelection", idSuffix: nextClientId("copy") }); }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [dispatch, focusPrompt, organizerOpen, preview, state.selection.prototypeId, view]);
+  }, [dispatch, focusPrompt, historyOpen, historyPreview, memoryOpen, organizerOpen, preview, state.selection.prototypeId, view]);
 
   return <div className="session-shell canvas-skill-shell antialiased">
     <Tooltip.Provider delayDuration={250}><nav className="session-rail" aria-label="Session tools">
@@ -522,8 +604,9 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
       <span className="rail-section-label">View</span>
       <RailButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={19} /></RailButton>
       <RailButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={19} /></RailButton>
-      <RailButton label="Project Memory" active={memoryOpen} disabled={state.projectId === undefined} onClick={() => { if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.(); setMemoryOpen((open) => !open); setOrganizerOpen(false); }}><BookOpen size={19} /></RailButton>
-      <RailButton label="Search & organize" shortcut={`${modifierLabel} F`} active={organizerOpen} disabled={state.projectId === undefined} onClick={() => { setOrganizerOpen((open) => !open); setMemoryOpen(false); }}><Search size={19} /></RailButton>
+      <RailButton label="Project Memory" active={memoryOpen} disabled={state.projectId === undefined} onClick={() => { if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.(); setMemoryOpen((open) => !open); setOrganizerOpen(false); setHistoryOpen(false); }}><BookOpen size={19} /></RailButton>
+      <RailButton label="Search & organize" shortcut={`${modifierLabel} F`} active={organizerOpen} disabled={state.projectId === undefined} onClick={() => { setOrganizerOpen((open) => !open); setMemoryOpen(false); setHistoryOpen(false); }}><Search size={19} /></RailButton>
+      <RailButton label="Version history" active={view === "canvas" && historyOpen} disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={() => { const nextOpen = !historyOpen; setHistoryOpen(nextOpen); if (nextOpen) setHistoryResult(undefined); setMemoryOpen(false); setOrganizerOpen(false); setHistoryPreview(undefined); }}><History size={19} /></RailButton>
       {view === "canvas" ? <>
         <span className="rail-divider" />
         <span className="rail-section-label">Create</span>
@@ -563,6 +646,9 @@ export function WorkspaceShell({ state, operator, view, authUser, onSignOut, pro
     </main>
     {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
     {organizerOpen ? <CanvasOrganizerDrawer state={state} pending={canvasOrganizationPending === true} message={canvasOrganizationMessage} dispatch={dispatch} onClose={() => setOrganizerOpen(false)} onOrganize={onOrganizeCanvas} onNavigate={navigateCanvas} /> : null}
-    {view !== "canvas" || preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}
+    {view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} onSelect={setSelectedHistoryRevisionId} onPreview={(revision) => setHistoryPreview(revision.prototype)} onReload={() => { setHistoryResult(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
+    {view !== "canvas" ? null : historyPreview !== undefined
+      ? <PreviewModal prototype={historyPreview} onClose={() => setHistoryPreview(undefined)} />
+      : preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}
   </div>;
 }

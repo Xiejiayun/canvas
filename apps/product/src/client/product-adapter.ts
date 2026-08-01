@@ -32,6 +32,7 @@ import {
 
 export interface ProductAdapter {
   loadWorkspace(): Promise<WorkspaceSnapshot>;
+  loadArtifactHistory(artifactId: string): Promise<ArtifactHistory>;
   loadProjectContext(): Promise<ProjectContextRevision>;
   saveProjectContext(request: ProjectContextSaveRequest): Promise<ProjectContextRevision>;
   createWorkspace(request: EntryRequest): Promise<WorkspaceSnapshot>;
@@ -40,6 +41,26 @@ export interface ProductAdapter {
   keep(prototype: Prototype): Promise<Prototype>;
   discard(prototype: Prototype): Promise<void>;
   organize(request: CanvasOrganizationRequest, current: WorkspaceSnapshot): Promise<WorkspaceSnapshot>;
+}
+
+export interface ArtifactHistoryRevision {
+  revisionId: string;
+  revisionNumber: number;
+  parentRevisionId?: string;
+  status: "draft" | "kept";
+  contentHash: string;
+  createdBy: string;
+  createdAt: string;
+  prototype: Prototype;
+}
+
+export interface ArtifactHistory {
+  artifactId: string;
+  currentRevisionId: string;
+  kind: "ui" | "diagram" | "blank";
+  createdBy: string;
+  createdAt: string;
+  revisions: ArtifactHistoryRevision[];
 }
 
 export type ProjectContextSaveRequest = Pick<
@@ -293,6 +314,7 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
       return finishFixtureGeneration(request, createBlankPrototype(request.placeholderId, request.prompt, request.anchor));
     },
     async saveDraft(prototype) { return { prototype: structuredClone(prototype) }; },
+    async loadArtifactHistory() { throw new Error("Artifact history requires the durable Product runtime."); },
     async keep(prototype) { return { ...structuredClone(prototype), status: "kept" }; },
     async discard() {},
     async organize(request, current) { return applyFixtureOrganization(request, current); },
@@ -345,6 +367,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
   const fixture = createFixtureProductAdapter({ delayMs: 0, now });
   return {
     loadWorkspace: fixture.loadWorkspace,
+    loadArtifactHistory: fixture.loadArtifactHistory,
     loadProjectContext: fixture.loadProjectContext,
     saveProjectContext: fixture.saveProjectContext,
     async createWorkspace(request) {
@@ -471,6 +494,91 @@ function revision(value: unknown): RevisionPayload {
     };
   }
   return { revisionId: string(record["revisionId"]), revisionNumber: number(record["revisionNumber"], 1), status, document, ...(variant === undefined ? {} : { variant }) };
+}
+
+function exactFields(record: Record<string, unknown>, allowed: readonly string[], label: string): void {
+  const fields = new Set(allowed);
+  if (Object.keys(record).some((key) => !fields.has(key))) throw new Error(`Product API returned an unsupported ${label} field.`);
+}
+
+function canonicalTimestamp(value: unknown): string {
+  const timestamp = string(value);
+  if (Number.isNaN(Date.parse(timestamp)) || new Date(timestamp).toISOString() !== timestamp) {
+    throw new Error("Product API returned a malformed timestamp.");
+  }
+  return timestamp;
+}
+
+function historyRevision(value: unknown, artifactId: string, projectId: string, kind: ArtifactHistory["kind"]): ArtifactHistoryRevision {
+  const record = object(value);
+  exactFields(record, [
+    "revisionId", "artifactId", "projectId", "revisionNumber", "parentRevisionId", "variant",
+    "status", "document", "contentHash", "createdBy", "createdAt",
+  ], "artifact revision");
+  if (record["artifactId"] !== artifactId || record["projectId"] !== projectId) {
+    throw new Error("Product API returned artifact history outside the requested scope.");
+  }
+  const document = record["document"];
+  validatePrototypeArtifactDocument(document);
+  if (document.kind !== kind) throw new Error("Product API returned mixed artifact kinds in one history.");
+  if (document.prototypeId !== artifactId) throw new Error("Product API returned artifact history outside the requested scope.");
+  const parsed = revision(record);
+  const revisionNumber = safeInteger(record["revisionNumber"]);
+  if (revisionNumber < 1) throw new Error("Product API returned a malformed revision number.");
+  const contentHash = string(record["contentHash"]);
+  if (!/^(?:sha256:)?[a-f0-9]{64}$/u.test(contentHash)) throw new Error("Product API returned a malformed artifact content hash.");
+  return {
+    revisionId: parsed.revisionId,
+    revisionNumber,
+    ...(record["parentRevisionId"] === undefined ? {} : { parentRevisionId: string(record["parentRevisionId"]) }),
+    status: parsed.status,
+    contentHash,
+    createdBy: string(record["createdBy"]),
+    createdAt: canonicalTimestamp(record["createdAt"]),
+    prototype: prototypeFromRevision({ ...parsed, document: document as ArtifactDocument }),
+  };
+}
+
+function artifactHistory(value: unknown, projectId: string): ArtifactHistory {
+  const body = object(value);
+  exactFields(body, ["schemaVersion", "artifact", "revisions"], "artifact history response");
+  if (body["schemaVersion"] !== 1) throw new Error("Product API returned an unsupported artifact history schema.");
+  const artifact = object(body["artifact"]);
+  exactFields(artifact, ["artifactId", "projectId", "kind", "currentRevisionId", "createdBy", "createdAt", "deletedAt"], "artifact");
+  const artifactId = string(artifact["artifactId"]);
+  if (artifact["projectId"] !== projectId || artifact["deletedAt"] !== undefined) {
+    throw new Error("Product API returned artifact history outside the requested Project.");
+  }
+  const kind = artifact["kind"];
+  if (kind !== "ui" && kind !== "diagram" && kind !== "blank") throw new Error("Product API returned an unsupported artifact kind.");
+  const revisionsValue = body["revisions"];
+  if (!Array.isArray(revisionsValue) || revisionsValue.length < 1 || revisionsValue.length > 1_000) {
+    throw new Error("Product API returned malformed artifact history.");
+  }
+  const revisions = revisionsValue.map((item) => historyRevision(item, artifactId, projectId, kind));
+  if (new Set(revisions.map((item) => item.revisionId)).size !== revisions.length) {
+    throw new Error("Product API returned duplicate artifact revisions.");
+  }
+  revisions.forEach((item, index) => {
+    if (index > 0 && item.revisionNumber !== revisions[index - 1]!.revisionNumber + 1) {
+      throw new Error("Product API returned non-contiguous artifact history.");
+    }
+    if (index === 0 ? item.parentRevisionId !== undefined : item.parentRevisionId !== revisions[index - 1]?.revisionId) {
+      throw new Error("Product API returned invalid artifact revision lineage.");
+    }
+  });
+  const currentRevisionId = string(artifact["currentRevisionId"]);
+  if (revisions.at(-1)?.revisionId !== currentRevisionId) {
+    throw new Error("Product API returned artifact history without its current head.");
+  }
+  return {
+    artifactId,
+    currentRevisionId,
+    kind,
+    createdBy: string(artifact["createdBy"]),
+    createdAt: canonicalTimestamp(artifact["createdAt"]),
+    revisions,
+  };
 }
 
 function placement(value: unknown): PlacementPayload {
@@ -729,6 +837,9 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
   const load = async (): Promise<WorkspaceSnapshot> => workspaceFromBody(await request("/workspace"));
   return {
     loadWorkspace: load,
+    async loadArtifactHistory(artifactId) {
+      return artifactHistory(await request(`/artifacts/${encodeURIComponent(artifactId)}/revisions`), projectId);
+    },
     async loadProjectContext() {
       return validateProjectContextRevision((await request("/context"))["context"]);
     },

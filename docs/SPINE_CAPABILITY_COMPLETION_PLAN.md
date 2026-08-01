@@ -764,6 +764,27 @@ depends on durable revision, graph, and Agent truth established earlier.
   unreadable text. The 1034 x 780 Workflow layout, hosted preview, protected
   download, and result metadata passed visual review with zero browser errors or
   warnings. Broader artifact history remains a later Phase 5 batch.
+- Phase 5 batch 17 is complete: every durable UI or Diagram surface now exposes
+  read-only, append-only Version history from the Canvas rail. The drawer shows
+  the exact immutable lineage newest-first with current-head, author, timestamp,
+  status, source hash, content metrics, and current-version comparison; selecting
+  an older revision drives an isolated historical preview and revision-pinned
+  JSON, HTML, React ZIP, PPTX, DOCX, XLSX, PDF, PNG, or Diagram SVG/PNG links
+  without mutating the Board. The client rejects cross-Project/artifact data,
+  mixed document kinds, unknown fields, malformed timestamps or hashes,
+  non-contiguous parentage, and a current head that is not the chain tip, while
+  remaining compatible with both legacy bare SHA-256 values and canonical
+  `sha256:` digests already present in PostgreSQL. Product Runtime tests pass
+  131/131, Product tests pass 224/224, repository-wide verification succeeds,
+  the complete 153-case real PostgreSQL suite passes, and Product Runtime
+  PostgreSQL E2E passes. Production-build Playwright acceptance at 1034 x 780
+  loaded a real two-revision artifact, selected and previewed v1 while v2 stayed
+  visibly current, proved only one preview modal can render, and downloaded the
+  exact historical 62,586-byte XLSX with SHA-256
+  `4e3df98261872772ea3226caa614e789a606d2abcacdcc691d764621a6f40632`;
+  its protected source hash matched v1. After a Product restart, the same two
+  revisions, current head, and session recovered with zero browser errors or
+  warnings. Append-only Restore remains the next artifact-history batch.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

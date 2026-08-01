@@ -168,6 +168,73 @@ describe("HTTP product adapter", () => {
     });
   });
 
+  it("decodes one closed immutable artifact history with exact lineage", async () => {
+    const calls: string[] = [];
+    const createdAt = "2026-07-17T08:00:00.000Z";
+    const firstDocument = structuredClone({ schemaVersion: 1, ...revision.document, createdAt, updatedAt: createdAt });
+    delete (firstDocument.pages["page-1"]!.nodes.next as { navigateToPageId?: string }).navigateToPageId;
+    const secondDocument = {
+      ...firstDocument,
+      name: "Mobile wellness refined",
+      updatedAt: "2026-07-17T09:00:00.000Z",
+    };
+    const first = {
+      ...revision,
+      revisionNumber: 2,
+      artifactId: "artifact-1",
+      projectId: "project-demo",
+      document: firstDocument,
+      contentHash: "a".repeat(64),
+      createdBy: "human-1",
+      createdAt,
+    };
+    const second = {
+      ...first,
+      revisionId: "revision-2",
+      revisionNumber: 3,
+      parentRevisionId: "revision-1",
+      status: "kept",
+      document: secondDocument,
+      contentHash: `sha256:${"b".repeat(64)}`,
+      createdAt: secondDocument.updatedAt,
+    };
+    const historyBody = {
+      schemaVersion: 1,
+      artifact: {
+        artifactId: "artifact-1",
+        projectId: "project-demo",
+        kind: "ui",
+        currentRevisionId: "revision-2",
+        createdBy: "human-1",
+        createdAt,
+      },
+      revisions: [first, second],
+    };
+    const adapter = createHttpProductAdapter({ fetch: async (input) => {
+      calls.push(input);
+      return response(historyBody);
+    } });
+
+    const history = await adapter.loadArtifactHistory("artifact-1");
+
+    expect(calls).toEqual(["/api/projects/project-demo/artifacts/artifact-1/revisions"]);
+    expect(history).toMatchObject({ artifactId: "artifact-1", currentRevisionId: "revision-2", kind: "ui" });
+    expect(history.revisions.map((item) => ({
+      revisionId: item.revisionId,
+      parentRevisionId: item.parentRevisionId,
+      title: item.prototype.title,
+    }))).toEqual([
+      { revisionId: "revision-1", parentRevisionId: undefined, title: "Mobile wellness" },
+      { revisionId: "revision-2", parentRevisionId: "revision-1", title: "Mobile wellness refined" },
+    ]);
+
+    historyBody.artifact.currentRevisionId = "revision-1";
+    await expect(adapter.loadArtifactHistory("artifact-1")).rejects.toThrow("current head");
+    historyBody.artifact.currentRevisionId = "revision-2";
+    historyBody.revisions[1]!.document.prototypeId = "artifact-outside-scope";
+    await expect(adapter.loadArtifactHistory("artifact-1")).rejects.toThrow("outside the requested scope");
+  });
+
   it("round-trips durable Frame organization and parent/bookmark placement metadata", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const organizedBody = {

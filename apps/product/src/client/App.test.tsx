@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
-import { CanvasAssistant } from "./WorkspaceShell";
+import { ArtifactHistoryDrawer, CanvasAssistant } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
+import { createWebPrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
 import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
@@ -341,5 +342,39 @@ describe("A25 product client", () => {
     expect(conflicted).toContain(">conflict<");
     expect(conflicted).toContain("Apply blocked by 1 conflict.");
     expect(conflicted).toContain('<button type="button" disabled="">Apply</button>');
+  });
+
+  it("renders immutable artifact history with exact revision preview and downloads", () => {
+    const first = createWebPrototype("artifact-1", "Incident workspace", { x: 0, y: 0 });
+    const current = structuredClone(first);
+    current.title = "Incident workspace refined";
+    const markup = renderToStaticMarkup(<ArtifactHistoryDrawer
+      projectId="project-1"
+      status="ready"
+      history={{
+        artifactId: "artifact-1",
+        currentRevisionId: "revision-2",
+        kind: "ui",
+        createdBy: "human-1",
+        createdAt: NOW,
+        revisions: [
+          { revisionId: "revision-1", revisionNumber: 1, status: "draft", contentHash: "a".repeat(64), createdBy: "human-1", createdAt: NOW, prototype: first },
+          { revisionId: "revision-2", revisionNumber: 2, parentRevisionId: "revision-1", status: "kept", contentHash: "b".repeat(64), createdBy: "agent-1", createdAt: "2026-07-31T09:00:00.000Z", prototype: current },
+        ],
+      }}
+      selectedRevisionId="revision-1"
+      onSelect={() => undefined}
+      onPreview={() => undefined}
+      onReload={() => undefined}
+      onClose={() => undefined}
+    />);
+
+    expect(markup).toContain("Version history");
+    expect(markup).toContain("2 revisions · ui");
+    expect(markup).toContain("Compared with current v2");
+    expect(markup).toContain("revision-1/export.xlsx");
+    expect(markup).toContain("revision-1/export.pptx");
+    expect(markup).toContain("Revision JSON");
+    expect(markup).toContain("Append-only · older revisions are never overwritten");
   });
 });

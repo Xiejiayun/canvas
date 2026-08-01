@@ -580,6 +580,42 @@ test("saving edited content creates a child revision and pins the board to it", 
   assert.equal((response.body as { draft: { revisionId: string } }).draft.revisionId, saved?.revisionId);
 });
 
+test("artifact history returns the immutable revision chain and exact current head", async () => {
+  const setup = await durablePort();
+  const handler = createWorkspaceReadHandler(setup.product, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+  }, { now: () => SAVED_AT });
+  const saved = await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/drafts/artifact-revision-2/save",
+    body: { document: { ...setup.document, name: "Edited durable workspace" } },
+  });
+  assert.equal(saved.statusCode, 200);
+  const savedRevisionId = (saved.body as { draft: { revisionId: string } }).draft.revisionId;
+
+  const history = await handler({
+    method: "GET",
+    path: "/api/projects/project-demo/artifacts/artifact-1/revisions",
+  });
+
+  assert.equal(history.statusCode, 200);
+  assert.equal((history.body as { schemaVersion: number }).schemaVersion, 1);
+  assert.equal((history.body as { artifact: { currentRevisionId: string } }).artifact.currentRevisionId, savedRevisionId);
+  assert.deepEqual((history.body as { revisions: PrototypeArtifactRevisionRecord[] }).revisions.map((item) => ({
+    revisionId: item.revisionId,
+    parentRevisionId: item.parentRevisionId,
+    revisionNumber: item.revisionNumber,
+  })), [
+    { revisionId: "artifact-revision-2", parentRevisionId: undefined, revisionNumber: 2 },
+    { revisionId: savedRevisionId, parentRevisionId: "artifact-revision-2", revisionNumber: 3 },
+  ]);
+  assert.equal((await handler({
+    method: "GET",
+    path: "/api/projects/project-demo/artifacts/missing/revisions",
+  })).statusCode, 404);
+});
+
 test("replaying an acknowledged content save returns the current revision without another write", async () => {
   const setup = await durablePort();
   const handler = createWorkspaceReadHandler(setup.product, {

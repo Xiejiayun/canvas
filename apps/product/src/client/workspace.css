@@ -442,6 +442,51 @@
 .memory-loading { display: grid; align-content: center; justify-items: center; gap: 10px; min-height: 0; padding: 24px; color: #64748b; text-align: center; }
 .memory-loading p { margin: 0; font-size: 10px; }
 
+.artifact-history-drawer { position: fixed; z-index: 77; top: 0; bottom: 0; left: 64px; display: grid; width: min(470px, calc(100vw - 64px)); grid-template-rows: auto minmax(170px, 1fr) minmax(245px, auto) auto; overflow: hidden; border-right: 1px solid #cbd5e1; background: #fff; box-shadow: 18px 0 52px rgb(15 23 42 / 18%); }
+.artifact-history-drawer > header { display: flex; min-height: 66px; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #dbe3f3; }
+.artifact-history-drawer > header > div { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.artifact-history-drawer > header > div > span { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border: 1px solid #bfdbfe; border-radius: 10px; background: #eff6ff; color: #2563eb; }
+.artifact-history-drawer > header > div > div { display: grid; min-width: 0; gap: 2px; }
+.artifact-history-drawer > header strong { color: #0f172a; font-size: 13px; }
+.artifact-history-drawer > header small { overflow: hidden; color: #64748b; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-history-drawer > header > button { display: grid; width: 32px; height: 32px; place-items: center; padding: 0; border: 1px solid #e2e8f0; border-radius: 9px; background: #fff; color: #64748b; cursor: pointer; }
+.artifact-revision-list { display: grid; min-height: 0; align-content: start; gap: 5px; overflow-y: auto; padding: 12px 14px; border-bottom: 1px solid #e2e8f0; }
+.artifact-revision-list > header { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 4px; }
+.artifact-revision-list > header strong { color: #334155; font-size: 9px; text-transform: uppercase; }
+.artifact-revision-list > header span { color: #94a3b8; font-size: 8px; }
+.artifact-revision-list > button { display: grid; min-height: 52px; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 7px 8px; border: 1px solid transparent; border-radius: 9px; background: #f8fafc; color: #64748b; text-align: left; cursor: pointer; }
+.artifact-revision-list > button:hover, .artifact-revision-list > button.selected { border-color: #bfdbfe; background: #eff6ff; }
+.artifact-revision-list > button > span { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 8px; background: #e2e8f0; color: #334155; font-size: 9px; font-weight: 780; }
+.artifact-revision-list > button.selected > span { background: #2563eb; color: #fff; }
+.artifact-revision-list > button > div { display: grid; min-width: 0; gap: 2px; }
+.artifact-revision-list > button strong, .artifact-revision-list > button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-revision-list > button strong { color: #1e293b; font-size: 9.5px; }
+.artifact-revision-list > button small { color: #64748b; font-size: 8px; }
+.artifact-revision-list em { padding: 3px 5px; border-radius: 999px; background: #e2e8f0; color: #475569; font-size: 7px; font-style: normal; font-weight: 760; text-transform: uppercase; }
+.artifact-revision-list em.kept { background: #dcfce7; color: #15803d; }
+.artifact-revision-detail { display: grid; align-content: start; gap: 10px; min-height: 0; overflow-y: auto; padding: 13px 14px; }
+.artifact-revision-detail > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.artifact-revision-detail > header > div { display: grid; gap: 2px; }
+.artifact-revision-detail > header small { color: #94a3b8; font-size: 8px; text-transform: uppercase; }
+.artifact-revision-detail > header strong { color: #0f172a; font-size: 13px; }
+.artifact-revision-detail > header button { display: inline-flex; min-height: 30px; align-items: center; gap: 5px; padding: 0 9px; border: 1px solid #bfdbfe; border-radius: 8px; background: #eff6ff; color: #1d4ed8; font-size: 8.5px; font-weight: 720; cursor: pointer; }
+.artifact-revision-detail dl { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 12px; margin: 0; }
+.artifact-revision-detail dl > div { display: grid; min-width: 0; gap: 2px; }
+.artifact-revision-detail dt { color: #94a3b8; font-size: 7.5px; text-transform: uppercase; }
+.artifact-revision-detail dd { overflow: hidden; margin: 0; color: #334155; font-size: 8.5px; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-revision-detail dl > div:nth-last-child(-n + 2) { grid-column: 1 / -1; }
+.history-comparison { margin: 0; padding: 8px 9px; border-left: 2px solid #60a5fa; background: #f8fafc; color: #475569; font-size: 8.5px; line-height: 1.45; }
+.history-downloads { display: flex; flex-wrap: wrap; gap: 5px; }
+.history-downloads a { display: inline-flex; min-height: 28px; align-items: center; gap: 4px; padding: 0 7px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #475569; font-size: 8px; font-weight: 700; text-decoration: none; }
+.history-downloads a:hover { border-color: #93c5fd; color: #1d4ed8; }
+.artifact-history-drawer > footer { display: grid; gap: 4px; padding: 10px 14px; border-top: 1px solid #dbe3f3; background: #f8fafc; }
+.artifact-history-drawer > footer span { color: #64748b; font-size: 8.5px; }
+.artifact-history-drawer > footer p { margin: 0; color: #b45309; font-size: 8.5px; }
+.history-loading { display: grid; grid-row: 2 / 4; align-content: center; justify-items: center; gap: 10px; min-height: 0; padding: 24px; color: #64748b; text-align: center; }
+.history-loading p { max-width: 280px; margin: 0; font-size: 9px; line-height: 1.5; }
+.history-loading > svg { animation: workspaceSpin .9s linear infinite; }
+.history-loading button { min-height: 30px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #475569; font-size: 8.5px; cursor: pointer; }
+
 .canvas-frame-node { overflow: hidden; border: 1px solid #93c5fd; border-radius: 18px; background: rgb(239 246 255 / 44%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 70%); }
 .canvas-frame-node.collapsed { background: rgb(239 246 255 / 92%); box-shadow: 0 12px 28px rgb(37 99 235 / 10%); }
 .canvas-frame-chrome { display: grid; height: 64px; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid rgb(147 197 253 / 65%); background: rgb(255 255 255 / 88%); cursor: grab; }
@@ -508,4 +553,5 @@
   .canvas-skill-shell .workspace-telemetry > span { display: none; }
   .project-memory-drawer { left: 54px; width: calc(100vw - 54px); }
   .canvas-organizer { left: 54px; width: calc(100vw - 54px); }
+  .artifact-history-drawer { left: 54px; width: calc(100vw - 54px); }
 }
