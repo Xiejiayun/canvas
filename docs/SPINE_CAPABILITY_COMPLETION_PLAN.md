@@ -864,3 +864,31 @@ depends on durable revision, graph, and Agent truth established earlier.
   browser warnings or errors. Links, comments, presence, the external API/SDK
   surface, automation, and real Google OAuth-client acceptance remain; Phase 6
   is not complete.
+- Phase 6 batch 21 is complete: PostgreSQL v27 now persists durable Canvas
+  comment threads, ordered messages, exact write-idempotency results, and a
+  separate append-only comment activity stream. Threads anchor to either a
+  durable Board element ID with an optional local point or a finite Canvas
+  coordinate. Create, reply, resolve, and reopen requests are closed and
+  Project-scoped; replies require an open-thread expectation, status changes use
+  optimistic current-status checks, and reused idempotency keys return the exact
+  original result or reject semantic drift. The Runtime resolves comments through
+  the dedicated `comment` capability so Owner, Editor, and Commenter may write
+  while Viewer remains read-only and nonmembers remain hidden. Reads reconcile
+  element anchors against the authoritative Board snapshot: a deleted element
+  permanently preserves its thread as resolved/orphaned history and records an
+  audit event instead of deleting discussion. The Canvas now renders numbered
+  element/coordinate markers, click-to-place mode and `C` shortcut, a responsive
+  Comments drawer, thread/reply/status controls, durable reload recovery, and a
+  truthful `commenter · comments` role badge. Comment nodes are memoized apart
+  from Prototype/Frame nodes so discussion changes do not rebuild the scene;
+  at widths up to 1200 px, opening Comments temporarily hides Canvas Chat to
+  preserve working-canvas space. Repository verification passes; Product tests
+  pass 266/266, Product Runtime tests 145/145, Persistence unit tests 103/103,
+  the complete 168-case real PostgreSQL suite and Product Runtime PostgreSQL E2E
+  pass. Production-build browser acceptance proved element and coordinate
+  anchors, post, reply, resolve/reopen, keyboard placement, two durable threads
+  and markers after reload, a 970 px working Canvas at 1034 x 780 with no
+  horizontal overflow, and zero browser console warnings, errors, failed
+  requests, or visible alerts. Sharing links, live presence, the external
+  API/SDK surface, automation, and real Google OAuth-client acceptance remain;
+  Phase 6 is not complete.

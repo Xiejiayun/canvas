@@ -4,13 +4,24 @@ import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
 import { AccessRequestScreen } from "./WorkspaceAccessGate";
-import { ArtifactHistoryDrawer, CanvasAssistant, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
+import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
 import { createWebPrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
 import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
 const NOW = "2026-07-31T08:00:00.000Z";
+
+const commentThread = {
+  threadId: "thread-1",
+  anchor: { kind: "element" as const, elementId: "element-1" },
+  status: "open" as const,
+  orphaned: false,
+  createdBy: { actorId: "commenter-1", displayName: "Commenter One" },
+  createdAt: NOW,
+  updatedAt: NOW,
+  messages: [{ messageId: "message-1", author: { actorId: "commenter-1", displayName: "Commenter One" }, body: "Please tighten the spacing.", createdAt: NOW }],
+};
 
 function agentUiFixture(): {
   state: WorkspaceState;
@@ -263,7 +274,7 @@ describe("A25 product client", () => {
     expect(markup).toContain('aria-label="Sign out"');
   });
 
-  it("shows authoritative read-only workspace role truth", () => {
+  it("shows authoritative workspace role capability truth", () => {
     const markup = renderToStaticMarkup(<WorkspaceRoleBadge access={{
       projectId: "project-1",
       actor: { actorId: "viewer-1", email: "viewer@example.com", displayName: "Viewer" },
@@ -272,6 +283,14 @@ describe("A25 product client", () => {
     }} />);
     expect(markup).toContain("viewer · read only");
     expect(markup).toContain("viewer@example.com · Read only");
+    const commenter = renderToStaticMarkup(<WorkspaceRoleBadge access={{
+      projectId: "project-1",
+      actor: { actorId: "commenter-1", email: "commenter@example.com", displayName: "Commenter" },
+      role: "commenter",
+      capabilities: { read: true, edit: false, comment: true, manageMembers: false },
+    }} />);
+    expect(commenter).toContain("commenter · comments");
+    expect(commenter).toContain("commenter@example.com · Can comment");
   });
 
   it("renders a clear pending-access screen without exposing the workspace", () => {
@@ -434,5 +453,50 @@ describe("A25 product client", () => {
     expect(markup).toContain("All later versions, including current v2, remain in history.");
     expect(markup).toContain("Restore as v3");
     expect(markup).toContain("Append-only · older revisions are never overwritten");
+  });
+
+  it("renders contextual comment threads with role-aware reply and orphan history states", () => {
+    const prototype = createWebPrototype("artifact-1", "Incident workspace", { x: 0, y: 0 });
+    prototype.boardElementId = "element-1";
+    const writable = renderToStaticMarkup(<CanvasCommentsDrawer
+      threads={[commentThread]}
+      activeThreadId="thread-1"
+      pendingAnchor={{ kind: "element", elementId: "element-1" }}
+      canComment
+      prototypes={[prototype]}
+      onSelect={() => undefined}
+      onStartPlacement={() => undefined}
+      onCancelPlacement={() => undefined}
+      onCreate={() => undefined}
+      onReply={() => undefined}
+      onChangeStatus={() => undefined}
+      onRefresh={() => undefined}
+      onClose={() => undefined}
+    />);
+    expect(writable).toContain("New comment");
+    expect(writable).toContain("Incident workspace");
+    expect(writable).toContain("Please tighten the spacing.");
+    expect(writable).toContain("Reply to this thread");
+    expect(writable).toContain("Resolve");
+
+    const orphaned = { ...commentThread, status: "resolved" as const, orphaned: true, resolvedBy: { actorId: "system:board", displayName: "Canvas" }, resolvedAt: NOW };
+    const viewer = renderToStaticMarkup(<CanvasCommentsDrawer
+      threads={[orphaned]}
+      activeThreadId="thread-1"
+      canComment={false}
+      prototypes={[]}
+      onSelect={() => undefined}
+      onStartPlacement={() => undefined}
+      onCancelPlacement={() => undefined}
+      onCreate={() => undefined}
+      onReply={() => undefined}
+      onChangeStatus={() => undefined}
+      onRefresh={() => undefined}
+      onClose={() => undefined}
+    />);
+    expect(viewer).toContain("Viewer role can read discussions but cannot write");
+    expect(viewer).toContain("Deleted element · history preserved");
+    expect(viewer).toContain("remains as resolved history");
+    expect(viewer).not.toContain("Place comment</button>");
   });
 });

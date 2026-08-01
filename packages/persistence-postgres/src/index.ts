@@ -44,6 +44,23 @@ export type {
 } from "./candidate-preview-facade.js";
 export * from "./candidate-apply-current-state.js";
 export { PostgresCodecError } from "./codec.js";
+export {
+  CanvasCommentStoreError,
+  PostgresCanvasCommentStore,
+} from "./canvas-comment-store.js";
+export type {
+  CanvasCommentAnchor,
+  CanvasCommentAuthor,
+  CanvasCommentMessage,
+  CanvasCommentMutationResult,
+  CanvasCommentStatus,
+  CanvasCommentStoreErrorCode,
+  CanvasCommentThread,
+  ChangeCanvasCommentStatusInput,
+  CreateCanvasCommentThreadInput,
+  MarkOrphanedCanvasCommentsInput,
+  ReplyCanvasCommentInput,
+} from "./canvas-comment-store.js";
 export { migratePostgresPersistence, PostgresMigrationError } from "./migrate.js";
 export { createPgSqlClient } from "./sql-client.js";
 export { listOutboxEventsAfter } from "./outbox-operations.js";

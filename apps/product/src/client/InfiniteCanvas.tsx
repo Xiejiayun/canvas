@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
-import { Bookmark, ChevronDown, ChevronRight } from "lucide-react";
+import { Bookmark, ChevronDown, ChevronRight, MessageSquareText } from "lucide-react";
 
+import type { CanvasCommentAnchor, CanvasCommentThread } from "./canvas-comments";
 import { prototypeSize, type CanvasFrame, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
 import { canonicalNodeChanges, exceedsNodeDragThreshold, shouldFitFocusedPrototype } from "./react-flow-adapter";
 import type { WorkspaceAction, WorkspaceState } from "./workspace-state";
@@ -16,6 +17,12 @@ interface CanvasProps {
   onToggleFrame(frame: CanvasFrame): void;
   onBookmarkFrame(frame: CanvasFrame): void;
   onMoveFrame(frame: CanvasFrame, x: number, y: number): void;
+  comments?: CanvasCommentThread[];
+  activeCommentId?: string;
+  commentPlacementActive?: boolean;
+  canComment?: boolean;
+  onPlaceComment?(anchor: CanvasCommentAnchor): void;
+  onSelectComment?(threadId: string): void;
 }
 interface PrototypeNodeData extends Record<string, unknown> {
   prototype: Prototype;
@@ -34,7 +41,14 @@ interface FrameNodeData extends Record<string, unknown> {
   onBookmark(frame: CanvasFrame): void;
 }
 type FrameFlowNode = Node<FrameNodeData, "frame">;
-type CanvasFlowNode = PrototypeFlowNode | FrameFlowNode;
+interface CommentNodeData extends Record<string, unknown> {
+  thread: CanvasCommentThread;
+  sequence: number;
+  active: boolean;
+  onSelect(threadId: string): void;
+}
+type CommentFlowNode = Node<CommentNodeData, "comment">;
+type CanvasFlowNode = PrototypeFlowNode | FrameFlowNode | CommentFlowNode;
 
 function isPrototypeFlowNode(node: CanvasFlowNode): node is PrototypeFlowNode {
   return node.type === "prototype";
@@ -240,9 +254,16 @@ function FrameNode({ data }: NodeProps<FrameFlowNode>) {
   </section>;
 }
 
-const nodeTypes = { prototype: PrototypeNode, frame: FrameNode };
+function CommentNode({ data }: NodeProps<CommentFlowNode>) {
+  const { thread } = data;
+  return <button type="button" className={`canvas-comment-marker${data.active ? " active" : ""}${thread.status === "resolved" ? " resolved" : ""}`} aria-label={`Open comment ${data.sequence}`} onClick={(event) => { event.stopPropagation(); data.onSelect(thread.threadId); }}>
+    <MessageSquareText size={14} /><span>{data.sequence}</span>
+  </button>;
+}
 
-export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame }: CanvasProps) {
+const nodeTypes = { prototype: PrototypeNode, frame: FrameNode, comment: CommentNode };
+
+export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame, comments = [], activeCommentId, commentPlacementActive = false, canComment = false, onPlaceComment, onSelectComment }: CanvasProps) {
   const [nodePreview, setNodePreview] = useState<Record<string, Point>>({});
   const zoom = useRef(state.viewport.zoom);
   const flow = useRef<ReactFlowInstance<CanvasFlowNode> | undefined>(undefined);
@@ -280,7 +301,7 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     window.addEventListener("pointerup", finish, { once: true });
     window.addEventListener("pointercancel", cancel, { once: true });
   }, [dispatch, readOnly]);
-  const mappedNodes = useMemo<CanvasFlowNode[]>(() => {
+  const baseNodes = useMemo<Array<FrameFlowNode | PrototypeFlowNode>>(() => {
     const frameById = new Map(state.frames.map((frame) => [frame.id, frame]));
     const frameNodes: FrameFlowNode[] = state.frames.map((frame) => ({
       id: frame.id,
@@ -315,6 +336,34 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
       });
     return [...frameNodes, ...prototypeNodes];
   }, [dispatch, nodePreview, onBookmarkFrame, onToggleFrame, readOnly, startNodeDrag, state.focusedPrototypeId, state.frames, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
+  const commentNodes = useMemo<CommentFlowNode[]>(() => {
+    const frameIds = new Set(state.frames.map((frame) => frame.id));
+    const prototypeByElementId = new Map(state.prototypes.flatMap((prototype) => prototype.boardElementId === undefined ? [] : [[prototype.boardElementId, prototype] as const]));
+    return comments.flatMap((thread, index) => {
+      if (thread.orphaned) return [];
+      if (thread.anchor.kind === "coordinate") {
+        return [{ id: `comment:${thread.threadId}`, type: "comment", position: { x: thread.anchor.x - 16, y: thread.anchor.y - 16 }, draggable: false, selectable: false, zIndex: 4, data: { thread, sequence: index + 1, active: thread.threadId === activeCommentId, onSelect: onSelectComment ?? (() => undefined) } }];
+      }
+      const prototype = prototypeByElementId.get(thread.anchor.elementId);
+      if (prototype === undefined) return [];
+      const size = prototypeSize(prototype);
+      const point = thread.anchor.localPoint ?? { x: size.width - 18, y: 18 };
+      const parentId = prototype.frameId !== undefined && frameIds.has(prototype.frameId) ? prototype.frameId : undefined;
+      return [{
+        id: `comment:${thread.threadId}`,
+        type: "comment",
+        position: { x: prototype.x + point.x - 16, y: prototype.y + point.y - 16 },
+        draggable: false,
+        selectable: false,
+        width: 32,
+        height: 32,
+        zIndex: 4,
+        ...(parentId === undefined ? {} : { parentId, extent: "parent" as const }),
+        data: { thread, sequence: index + 1, active: thread.threadId === activeCommentId, onSelect: onSelectComment ?? (() => undefined) },
+      }];
+    });
+  }, [activeCommentId, comments, onSelectComment, state.frames, state.prototypes]);
+  const mappedNodes = useMemo<CanvasFlowNode[]>(() => [...baseNodes, ...commentNodes], [baseNodes, commentNodes]);
   const [nodes, setNodes] = useNodesState<CanvasFlowNode>(mappedNodes);
   const onNodesChange = useCallback((changes: NodeChange<CanvasFlowNode>[]) => {
     setNodes((current) => applyNodeChanges(canonicalNodeChanges(changes), current));
@@ -358,11 +407,16 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     if (target !== undefined) void flow.current.fitView({ nodes: [target], padding: target.type === "frame" ? 0.12 : 0.2, maxZoom: target.type === "frame" ? 0.85 : 1 });
   }, [mappedNodes, navigationTarget]);
 
-  return <section className="infinite-canvas" aria-label="Infinite prototype canvas"><ReactFlow<CanvasFlowNode>
+  return <section className={`infinite-canvas${commentPlacementActive ? " placing-comment" : ""}`} aria-label="Infinite prototype canvas"><ReactFlow<CanvasFlowNode>
     nodes={nodes} nodeTypes={nodeTypes} onNodesChange={onNodesChange} minZoom={0.1} maxZoom={2.4} defaultViewport={state.viewport as FlowViewport}
     nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} elevateNodesOnSelect selectionOnDrag={false}
     onPaneClick={(event) => {
       if (event.target instanceof Element && event.target.closest("[data-render-object]") !== null) return;
+      if (commentPlacementActive && canComment && onPlaceComment !== undefined && flow.current !== undefined) {
+        const point = flow.current.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+        onPlaceComment({ kind: "coordinate", x: point.x, y: point.y });
+        return;
+      }
       dispatch({ type: "selectPrototype" });
     }}
     onInit={(instance) => {
@@ -374,6 +428,16 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
       }
     }}
     onNodeClick={(event, node) => {
+      if (node.type === "comment") { onSelectComment?.(node.data.thread.threadId); return; }
+      if (node.type === "prototype" && commentPlacementActive && canComment && onPlaceComment !== undefined) {
+        const elementId = node.data.prototype.boardElementId;
+        if (elementId !== undefined) onPlaceComment({ kind: "element", elementId });
+        else if (flow.current !== undefined) {
+          const point = flow.current.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+          onPlaceComment({ kind: "coordinate", x: point.x, y: point.y });
+        }
+        return;
+      }
       if (event.target instanceof Element && event.target.closest("[data-render-object]") !== null) return;
       if (node.type === "prototype") dispatch({ type: "selectPrototype", prototypeId: node.id });
     }}
@@ -382,7 +446,7 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
       if (node.type === "frame") {
         const frame = state.frames.find((candidate) => candidate.id === node.id);
         if (frame !== undefined) onMoveFrame(frame, node.position.x, node.position.y);
-      } else {
+      } else if (node.type === "prototype") {
         dispatch({ type: "movePrototype", prototypeId: node.id, x: node.position.x, y: node.position.y });
       }
     }}
@@ -390,6 +454,7 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
   ><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
     <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={(node) => {
       if (node.type === "frame") return "#dbeafe";
+      if (node.type === "comment") return (node as CommentFlowNode).data.thread.status === "open" ? "#4f46e5" : "#94a3b8";
       const prototype = (node as PrototypeFlowNode).data.prototype;
       return prototype.kind === "diagram" ? "#93c5fd" : prototype.kind === "mobile" ? "#c4b5fd" : "#86efac";
     }} maskColor="rgb(241 245 249 / 72%)" />

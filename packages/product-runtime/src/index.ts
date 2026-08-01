@@ -1,4 +1,5 @@
 export * from "./config.js";
+export * from "./canvas-comment-handler.js";
 export * from "./google-auth-store.js";
 export * from "./image-asset-handler.js";
 export * from "./agent-node-executor.js";

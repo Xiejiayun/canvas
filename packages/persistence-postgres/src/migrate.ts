@@ -1526,7 +1526,141 @@ const MIGRATIONS: readonly Migration[] = [
          CONSTRAINT project_membership_change_result_check CHECK (
            jsonb_typeof(result) = 'object'
          )
+      )`,
+    ],
+  },
+  {
+    version: 27,
+    name: "canvas_comment_threads",
+    statements: [
+      `CREATE TABLE canvas_comment_thread (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         thread_id TEXT NOT NULL,
+         anchor_kind TEXT NOT NULL,
+         anchor_element_id TEXT,
+         anchor_x DOUBLE PRECISION,
+         anchor_y DOUBLE PRECISION,
+         anchor_local_x DOUBLE PRECISION,
+         anchor_local_y DOUBLE PRECISION,
+         status TEXT NOT NULL,
+         orphaned BOOLEAN NOT NULL DEFAULT FALSE,
+         created_by TEXT NOT NULL,
+         created_by_display_name TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         resolved_by TEXT,
+         resolved_by_display_name TEXT,
+         resolved_at TIMESTAMPTZ,
+         CONSTRAINT canvas_comment_thread_pkey PRIMARY KEY (tenant_id, project_id, thread_id),
+         CONSTRAINT canvas_comment_thread_identity_check CHECK (
+           tenant_id <> '' AND project_id <> '' AND thread_id <> ''
+           AND created_by <> '' AND created_by_display_name <> ''
+         ),
+         CONSTRAINT canvas_comment_thread_anchor_kind_check CHECK (
+           anchor_kind IN ('element', 'coordinate')
+         ),
+         CONSTRAINT canvas_comment_thread_anchor_check CHECK (
+           (
+             anchor_kind = 'element'
+             AND anchor_element_id IS NOT NULL AND anchor_element_id <> ''
+             AND anchor_x IS NULL AND anchor_y IS NULL
+             AND ((anchor_local_x IS NULL AND anchor_local_y IS NULL)
+               OR (anchor_local_x IS NOT NULL AND anchor_local_y IS NOT NULL))
+           )
+           OR (
+             anchor_kind = 'coordinate'
+             AND anchor_element_id IS NULL
+             AND anchor_x IS NOT NULL AND anchor_y IS NOT NULL
+             AND anchor_local_x IS NULL AND anchor_local_y IS NULL
+           )
+         ),
+         CONSTRAINT canvas_comment_thread_anchor_finite_check CHECK (
+           (anchor_x IS NULL OR anchor_x BETWEEN -1000000 AND 1000000)
+           AND (anchor_y IS NULL OR anchor_y BETWEEN -1000000 AND 1000000)
+           AND (anchor_local_x IS NULL OR anchor_local_x BETWEEN -1000000 AND 1000000)
+           AND (anchor_local_y IS NULL OR anchor_local_y BETWEEN -1000000 AND 1000000)
+         ),
+         CONSTRAINT canvas_comment_thread_status_check CHECK (
+           status IN ('open', 'resolved')
+         ),
+         CONSTRAINT canvas_comment_thread_resolution_check CHECK (
+           (status = 'open' AND resolved_by IS NULL AND resolved_by_display_name IS NULL AND resolved_at IS NULL AND orphaned = FALSE)
+           OR (status = 'resolved' AND resolved_by IS NOT NULL AND resolved_by_display_name IS NOT NULL AND resolved_at IS NOT NULL)
+         ),
+         CONSTRAINT canvas_comment_thread_orphan_check CHECK (
+           orphaned = FALSE OR (anchor_kind = 'element' AND status = 'resolved')
+         ),
+         CONSTRAINT canvas_comment_thread_time_check CHECK (
+           created_at <= updated_at AND (resolved_at IS NULL OR created_at <= resolved_at)
+         )
        )`,
+      `CREATE INDEX canvas_comment_thread_project_status_idx
+         ON canvas_comment_thread (tenant_id, project_id, status, updated_at DESC, thread_id)`,
+      `CREATE INDEX canvas_comment_thread_element_idx
+         ON canvas_comment_thread (tenant_id, project_id, anchor_element_id)
+         WHERE anchor_kind = 'element'`,
+      `CREATE TABLE canvas_comment_message (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         thread_id TEXT NOT NULL,
+         message_id TEXT NOT NULL,
+         author_actor_id TEXT NOT NULL,
+         author_display_name TEXT NOT NULL,
+         body TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT canvas_comment_message_pkey PRIMARY KEY (tenant_id, project_id, thread_id, message_id),
+         CONSTRAINT canvas_comment_message_thread_fkey
+           FOREIGN KEY (tenant_id, project_id, thread_id)
+           REFERENCES canvas_comment_thread (tenant_id, project_id, thread_id),
+         CONSTRAINT canvas_comment_message_content_check CHECK (
+           message_id <> '' AND author_actor_id <> '' AND author_display_name <> ''
+           AND length(btrim(body)) BETWEEN 1 AND 4000
+         )
+       )`,
+      `CREATE INDEX canvas_comment_message_thread_time_idx
+         ON canvas_comment_message (tenant_id, project_id, thread_id, created_at, message_id)`,
+      `CREATE TABLE canvas_comment_write_idempotency (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         operation TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         result JSONB NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT canvas_comment_write_idempotency_pkey
+           PRIMARY KEY (tenant_id, project_id, actor_id, idempotency_key),
+         CONSTRAINT canvas_comment_write_operation_check CHECK (
+           operation IN ('create_thread', 'reply', 'change_status')
+         ),
+         CONSTRAINT canvas_comment_write_result_check CHECK (
+           jsonb_typeof(result) = 'object'
+         )
+       )`,
+      `CREATE TABLE canvas_comment_activity (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         event_id TEXT NOT NULL,
+         thread_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         actor_display_name TEXT NOT NULL,
+         event_type TEXT NOT NULL,
+         occurred_at TIMESTAMPTZ NOT NULL,
+         detail JSONB NOT NULL,
+         CONSTRAINT canvas_comment_activity_pkey PRIMARY KEY (tenant_id, project_id, event_id),
+         CONSTRAINT canvas_comment_activity_thread_fkey
+           FOREIGN KEY (tenant_id, project_id, thread_id)
+           REFERENCES canvas_comment_thread (tenant_id, project_id, thread_id),
+         CONSTRAINT canvas_comment_activity_event_check CHECK (
+           event_type IN ('thread_created', 'reply_created', 'thread_resolved', 'thread_reopened', 'thread_orphaned')
+         ),
+         CONSTRAINT canvas_comment_activity_detail_check CHECK (
+           actor_id <> '' AND actor_display_name <> '' AND jsonb_typeof(detail) = 'object'
+         )
+       )`,
+      `CREATE INDEX canvas_comment_activity_project_time_idx
+         ON canvas_comment_activity (tenant_id, project_id, occurred_at, event_id)`,
     ],
   },
 ];

@@ -30,6 +30,7 @@ import {
   PostgresAgentLifecycleFacade,
   PostgresAgentOrchestrationStore,
   PostgresA26BlobStore,
+  PostgresCanvasCommentStore,
   PostgresCandidateApplyFacade,
   PostgresCandidatePreviewFacade,
   PostgresImageArtifactStore,
@@ -132,6 +133,10 @@ import {
   createProjectMembershipHandler,
   isProjectMembershipManagementRequest,
 } from "./project-membership-handler.js";
+import {
+  createCanvasCommentHandler,
+  isCanvasCommentRequest,
+} from "./canvas-comment-handler.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -1004,6 +1009,7 @@ export function createPostgresRuntimeComposition(
       const researchFolderStore = new PostgresResearchFolderStore(resource.sql);
       const imageArtifactStore = new PostgresImageArtifactStore(resource.sql);
       const projectMembershipStore = new PostgresProjectMembershipStore(resource.sql);
+      const canvasCommentStore = new PostgresCanvasCommentStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
@@ -1072,6 +1078,18 @@ export function createPostgresRuntimeComposition(
         projectMembershipStore,
         projectAccess,
         { tenantId: config.tenantId, projectId: config.projectId },
+        { now, newId: randomUUID },
+      );
+      const canvasCommentHandler = createCanvasCommentHandler(
+        canvasCommentStore,
+        {
+          tenantId: config.tenantId,
+          projectId: config.projectId,
+          getLiveElementIds: async () => {
+            const snapshot = await adapter.getLatestBoardSnapshot(config.boardId);
+            return snapshot === undefined ? undefined : Object.keys(snapshot.document.elements);
+          },
+        },
         { now, newId: randomUUID },
       );
       const authorizeRequest = async (
@@ -1166,6 +1184,14 @@ export function createPostgresRuntimeComposition(
           return identity === undefined
             ? unauthenticatedRuntimeResponse()
             : projectMembershipHandler(raw, identity);
+        }
+        if (isCanvasCommentRequest(raw)) {
+          const identity = requestIdentity(config, suppliedIdentity);
+          if (identity === undefined) return unauthenticatedRuntimeResponse();
+          const access = await projectAccess.resolve(identity);
+          return access === undefined
+            ? projectAccessDeniedResponse({ status: "not_found" })
+            : canvasCommentHandler(raw, identity, access);
         }
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;

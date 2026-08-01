@@ -358,6 +358,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         displayName: "Runtime Editor",
         authMethod: "google",
       };
+      const commenter: ProductRequestIdentity = {
+        actorId: "google:runtime-commenter",
+        email: "commenter@example.com",
+        displayName: "Runtime Commenter",
+        authMethod: "google",
+      };
       const outsider: ProductRequestIdentity = {
         actorId: "google:runtime-outsider",
         email: "outsider@example.com",
@@ -366,6 +372,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       };
       await seedMembership(viewer, "viewer");
       await seedMembership(editor, "editor");
+      await seedMembership(commenter, "commenter");
 
       const viewerAccess = objectBody(await workspaceHandler({
         method: "GET",
@@ -388,7 +395,62 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         assert.equal(denied.statusCode, 403);
         assert.equal((objectBody(denied)["rejection"] as { code: string }).code, "insufficient_project_role");
       }
+      const emptyComments = await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/comments" }, viewer);
+      assert.equal(emptyComments.statusCode, 200);
+      assert.deepEqual(objectBody(emptyComments)["comments"], []);
+      const viewerCommentDenied = await workspaceHandler({
+        method: "POST",
+        path: "/api/projects/project-demo/comments",
+        body: { anchor: { kind: "coordinate", x: 240, y: 180 }, body: "Viewer cannot post", idempotencyKey: "runtime-viewer-comment" },
+      }, viewer);
+      assert.equal(viewerCommentDenied.statusCode, 403);
+
+      const commentRequest = {
+        method: "POST",
+        path: "/api/projects/project-demo/comments",
+        body: { anchor: { kind: "coordinate", x: 240, y: 180 }, body: "Review the hierarchy at this point.", idempotencyKey: "runtime-comment-create" },
+      };
+      const commentCreated = await workspaceHandler(commentRequest, commenter);
+      assert.equal(commentCreated.statusCode, 201);
+      const createdComment = objectBody(commentCreated)["comment"] as {
+        threadId: string;
+        status: string;
+        messages: Array<{ author: { actorId: string }; body: string }>;
+        tenantId?: string;
+      };
+      assert.equal(createdComment.status, "open");
+      assert.equal(createdComment.messages[0]?.author.actorId, commenter.actorId);
+      assert.equal(createdComment.messages[0]?.body, "Review the hierarchy at this point.");
+      assert.equal(createdComment.tenantId, undefined);
+      const commentReplay = await workspaceHandler(commentRequest, commenter);
+      assert.equal(commentReplay.statusCode, 200);
+      assert.equal(objectBody(commentReplay)["replayed"], true);
+      assert.deepEqual(objectBody(commentReplay)["comment"], createdComment);
+
+      const replyResponse = await workspaceHandler({
+        method: "POST",
+        path: `/api/projects/project-demo/comments/${encodeURIComponent(createdComment.threadId)}/replies`,
+        body: { body: "I agree with this review point.", expectedStatus: "open", idempotencyKey: "runtime-comment-reply" },
+      }, editor);
+      assert.equal(replyResponse.statusCode, 200);
+      assert.equal((objectBody(replyResponse)["comment"] as { messages: unknown[] }).messages.length, 2);
+      const resolvedComment = await workspaceHandler({
+        method: "POST",
+        path: `/api/projects/project-demo/comments/${encodeURIComponent(createdComment.threadId)}/status`,
+        body: { expectedStatus: "open", status: "resolved", idempotencyKey: "runtime-comment-resolve" },
+      }, commenter);
+      assert.equal((objectBody(resolvedComment)["comment"] as { status: string }).status, "resolved");
+      const staleResolve = await workspaceHandler({
+        method: "POST",
+        path: `/api/projects/project-demo/comments/${encodeURIComponent(createdComment.threadId)}/status`,
+        body: { expectedStatus: "open", status: "resolved", idempotencyKey: "runtime-comment-stale" },
+      }, commenter);
+      assert.equal(staleResolve.statusCode, 409);
+      assert.equal((objectBody(staleResolve)["rejection"] as { code: string }).code, "comment_status_conflict");
+      const viewerComments = objectBody(await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/comments" }, viewer))["comments"] as Array<{ threadId: string; status: string }>;
+      assert.deepEqual(viewerComments.map(({ threadId, status }) => ({ threadId, status })), [{ threadId: createdComment.threadId, status: "resolved" }]);
       assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" }, outsider)).statusCode, 404);
+      assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/comments" }, outsider)).statusCode, 404);
       assert.equal((await handler({ method: "GET", path: "/api/boards/board-demo/agent-tasks/task-1" }, outsider)).statusCode, 404);
 
       const initialWorkspaceAccess = objectBody(await workspaceHandler({

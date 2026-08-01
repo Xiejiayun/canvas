@@ -599,3 +599,37 @@ test("v26 persists access-request lifecycle and idempotent membership changes", 
   assert.match(resolveReplay, /REFERENCES project_access_request/);
   assert.match(membershipReplay, /jsonb_typeof\(result\) = 'object'/);
 });
+
+test("v27 persists durable anchored comment threads, messages, idempotency, and activity", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+
+  const thread = queries.find((query) => query.startsWith("CREATE TABLE canvas_comment_thread ("));
+  const message = queries.find((query) => query.startsWith("CREATE TABLE canvas_comment_message ("));
+  const replay = queries.find((query) => query.startsWith("CREATE TABLE canvas_comment_write_idempotency ("));
+  const activity = queries.find((query) => query.startsWith("CREATE TABLE canvas_comment_activity ("));
+  const elementIndex = queries.find((query) => query.startsWith("CREATE INDEX canvas_comment_thread_element_idx"));
+
+  assert.ok(thread);
+  assert.ok(message);
+  assert.ok(replay);
+  assert.ok(activity);
+  assert.ok(elementIndex);
+  assert.match(thread, /anchor_kind IN \('element', 'coordinate'\)/);
+  assert.match(thread, /orphaned = FALSE OR \(anchor_kind = 'element' AND status = 'resolved'\)/);
+  assert.match(message, /length\(btrim\(body\)\) BETWEEN 1 AND 4000/);
+  assert.match(replay, /operation IN \('create_thread', 'reply', 'change_status'\)/);
+  assert.match(activity, /'thread_orphaned'/);
+});

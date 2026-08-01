@@ -85,6 +85,33 @@ const routeCases = [
     body: { expectedRole: "viewer", idempotencyKey: "remove-1" },
   },
   {
+    name: "Canvas comments",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/comments",
+  },
+  {
+    name: "create Canvas comment",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/comments",
+    body: { anchor: { kind: "coordinate", x: 10, y: 20 }, body: "Review", idempotencyKey: "comment-1" },
+  },
+  {
+    name: "reply to Canvas comment",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/comments/thread-1/replies",
+    body: { body: "Reply", expectedStatus: "open", idempotencyKey: "reply-1" },
+  },
+  {
+    name: "change Canvas comment status",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/comments/thread-1/status",
+    body: { expectedStatus: "open", status: "resolved", idempotencyKey: "status-1" },
+  },
+  {
     name: "workflow list",
     handler: "workflowGraph",
     method: "GET",
