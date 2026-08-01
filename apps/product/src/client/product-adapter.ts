@@ -731,6 +731,38 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
   return { ...base, kind: "blank", width: placed.width || 720, height: placed.height || 480, nodes: [] };
 }
 
+export function prototypeFromRevisionResponse(value: unknown): Prototype {
+  return prototypeFromRevision(revision(value));
+}
+
+export function workspaceSnapshotFromBody(
+  value: unknown,
+  projectId: string,
+  current?: WorkspaceSnapshot,
+): WorkspaceSnapshot {
+  const body = object(value);
+  const values = body["prototypes"];
+  const prototypes = Array.isArray(values) ? values.map((item) => {
+    const placed = placement(item);
+    if (placed.revision === undefined) throw new Error("Workspace placement is missing its artifact revision.");
+    return prototypeFromRevision(placed.revision, placed);
+  }) : [];
+  const frameValues = body["frames"];
+  const frames = Array.isArray(frameValues) ? frameValues.map(canvasFrame) : [];
+  const board = object(body["board"]);
+  return {
+    projectId,
+    boardId: string(body["boardId"]),
+    boardRevision: safeInteger(board["boardRevision"]),
+    contextRevisionId: string(board["contextRevisionId"]),
+    projectName: current?.projectName ?? prototypes[0]?.title ?? "Untitled project",
+    intent: current?.intent ?? "",
+    prototypes,
+    frames,
+    conversations: current?.conversations ?? [],
+  };
+}
+
 function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocument & { schemaVersion: 1; createdAt: string; updatedAt: string } {
   const createdAt = prototype.artifactCreatedAt ?? timestamp;
   const updatedAt = prototype.artifactUpdatedAt ?? createdAt;
@@ -842,29 +874,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       contextRevisionId: string(body["contextRevisionId"]),
     };
   };
-  const workspaceFromBody = (body: Record<string, unknown>, current?: WorkspaceSnapshot): WorkspaceSnapshot => {
-    const values = body["prototypes"];
-    const prototypes = Array.isArray(values) ? values.map((value) => {
-      const placed = placement(value);
-      if (placed.revision === undefined) throw new Error("Workspace placement is missing its artifact revision.");
-      return prototypeFromRevision(placed.revision, placed);
-    }) : [];
-    const frameValues = body["frames"];
-    const frames = Array.isArray(frameValues) ? frameValues.map(canvasFrame) : [];
-    const board = object(body["board"]);
-    return {
-      projectId,
-      boardId: string(body["boardId"]),
-      boardRevision: safeInteger(board["boardRevision"]),
-      contextRevisionId: string(board["contextRevisionId"]),
-      projectName: current?.projectName ?? prototypes[0]?.title ?? "Untitled project",
-      intent: current?.intent ?? "",
-      prototypes,
-      frames,
-      conversations: current?.conversations ?? [],
-    };
-  };
-  const load = async (): Promise<WorkspaceSnapshot> => workspaceFromBody(await request("/workspace"));
+  const load = async (): Promise<WorkspaceSnapshot> => workspaceSnapshotFromBody(await request("/workspace"), projectId);
   return {
     loadWorkspace: load,
     async loadArtifactHistory(artifactId) {
@@ -891,7 +901,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       if (history.artifactId !== artifactId || history.currentRevisionId !== restored.revisionId) {
         throw new Error("Product API returned an inconsistent restored artifact head.");
       }
-      const workspace = workspaceFromBody(body, current);
+      const workspace = workspaceSnapshotFromBody(body, projectId, current);
       const placements = workspace.prototypes.filter((prototype) => prototype.id === artifactId);
       if (placements.length === 0 || placements.some((prototype) => prototype.artifactRevisionId !== restored.revisionId)) {
         throw new Error("Product API did not repin every restored Canvas placement.");
@@ -966,11 +976,11 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/discard`, { method: "POST" });
     },
     async organize(organization, current) {
-      return workspaceFromBody(await request("/canvas-organization", {
+      return workspaceSnapshotFromBody(await request("/canvas-organization", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(organization),
-      }), current);
+      }), projectId, current);
     },
   };
 }

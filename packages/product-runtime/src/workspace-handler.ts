@@ -518,7 +518,7 @@ async function placementWithRevision(
   return revision === undefined ? placement : { ...placement, revision };
 }
 
-async function workspaceBody(
+export async function buildWorkspaceProjection(
   port: WorkspaceReadPort,
   snapshot: BoardSnapshotRecord,
   projectId: ID,
@@ -899,7 +899,7 @@ export function createWorkspaceReadHandler(
       }
       return {
         statusCode: 200,
-        body: await workspaceBody(port, snapshot, projectId, config.boardId),
+        body: await buildWorkspaceProjection(port, snapshot, projectId, config.boardId),
       };
     }
 
@@ -951,7 +951,7 @@ export function createWorkspaceReadHandler(
       return {
         statusCode: 200,
         body: {
-          ...await workspaceBody(products, latest, projectId, config.boardId),
+          ...await buildWorkspaceProjection(products, latest, projectId, config.boardId),
           organization: {
             action: input.action,
             ...(planned.frameId === undefined ? {} : { frameId: planned.frameId }),
@@ -1495,7 +1495,7 @@ export function createWorkspaceReadHandler(
       return {
         statusCode: 200,
         body: {
-          ...await workspaceBody(products, latest, projectId, config.boardId),
+          ...await buildWorkspaceProjection(products, latest, projectId, config.boardId),
           artifact: restoredArtifact,
           revision: restoredRevision,
           revisions: await products.listArtifactRevisions(artifact.artifactId),

@@ -8,6 +8,7 @@ import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, ProjectMe
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
 import { createWebPrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
+import { ShareLinksDrawer, SharedLinkPage } from "./share-links";
 import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
 const NOW = "2026-07-31T08:00:00.000Z";
@@ -329,6 +330,25 @@ describe("A25 product client", () => {
     expect(markup).toContain("Access requests");
     expect(markup).toContain("Workspace members");
     expect(markup).toContain("Every membership change is durable and idempotent.");
+  });
+
+  it("makes share audience, capability, expiry, and immutable target explicit before creation", () => {
+    const selected = { ...createWebPrototype("artifact-1", "Checkout", { x: 0, y: 0 }), artifactRevisionId: "revision-2" };
+    const markup = renderToStaticMarkup(<ShareLinksDrawer projectId="project-1" boardId="board-1" boardRevision={7} selected={selected} canManage onClose={() => undefined} />);
+    expect(markup).toContain("Authenticated, revision-pinned, read only");
+    expect(markup).toContain("Selected revision");
+    expect(markup).toContain("Canvas snapshot");
+    expect(markup).toContain("Project members");
+    expect(markup).toContain("View only");
+    expect(markup).toContain("7 days");
+  });
+
+  it("opens shared links in a dedicated shell without editor controls", () => {
+    const markup = renderToStaticMarkup(<SharedLinkPage linkId="link-1" user={{ actorId: "viewer-1", email: "viewer@example.com", displayName: "Viewer One", authMethod: "google" }} onSignOut={async () => undefined} />);
+    expect(markup).toContain("Canvas / secure shared view");
+    expect(markup).toContain("Opening pinned revision");
+    expect(markup).not.toContain("Ask Canvas");
+    expect(markup).not.toContain("Workflow builder");
   });
 
   it("renders the deterministic renderer workspace from the query switch", () => {

@@ -90,6 +90,21 @@ export {
   ProjectMembershipStoreError,
   PROJECT_MEMBERSHIP_ROLES,
 } from "./project-membership-store.js";
+export {
+  PostgresProjectShareLinkStore,
+  ProjectShareLinkStoreError,
+} from "./project-share-link-store.js";
+export type {
+  CreateProjectShareLinkInput,
+  CreateProjectShareLinkTarget,
+  ProjectShareLink,
+  ProjectShareLinkActor,
+  ProjectShareLinkMutationResult,
+  ProjectShareLinkStatus,
+  ProjectShareLinkStoreErrorCode,
+  ProjectShareLinkTarget,
+  RevokeProjectShareLinkInput,
+} from "./project-share-link-store.js";
 export type {
   BootstrapProjectOwnerInput,
   ChangeProjectMembershipInput,

@@ -633,3 +633,34 @@ test("v27 persists durable anchored comment threads, messages, idempotency, and 
   assert.match(replay, /operation IN \('create_thread', 'reply', 'change_status'\)/);
   assert.match(activity, /'thread_orphaned'/);
 });
+
+test("v28 persists revision-pinned Project-member share links with bounded expiry and replay", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+
+  const links = queries.find((query) => query.startsWith("CREATE TABLE project_share_link ("));
+  const replay = queries.find((query) => query.startsWith("CREATE TABLE project_share_link_write_idempotency ("));
+  const expiry = queries.find((query) => query.startsWith("CREATE INDEX project_share_link_expiry_idx"));
+
+  assert.ok(links);
+  assert.ok(replay);
+  assert.ok(expiry);
+  assert.match(links, /target_kind IN \('artifact_revision', 'board_snapshot'\)/);
+  assert.match(links, /audience = 'project_members'/);
+  assert.match(links, /expires_at <= created_at \+ INTERVAL '90 days'/);
+  assert.match(links, /REFERENCES prototype_artifact_revision/);
+  assert.match(links, /REFERENCES board_snapshot/);
+  assert.match(replay, /operation IN \('create', 'revoke'\)/);
+});

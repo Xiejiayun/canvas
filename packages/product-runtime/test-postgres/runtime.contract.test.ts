@@ -449,8 +449,58 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       assert.equal((objectBody(staleResolve)["rejection"] as { code: string }).code, "comment_status_conflict");
       const viewerComments = objectBody(await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/comments" }, viewer))["comments"] as Array<{ threadId: string; status: string }>;
       assert.deepEqual(viewerComments.map(({ threadId, status }) => ({ threadId, status })), [{ threadId: createdComment.threadId, status: "resolved" }]);
+
+      const emptyShareLinks = await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/share-links" }, viewer);
+      assert.equal(emptyShareLinks.statusCode, 200);
+      assert.deepEqual(objectBody(emptyShareLinks)["shareLinks"], []);
+      const viewerShareDenied = await workspaceHandler({
+        method: "POST",
+        path: "/api/projects/project-demo/share-links",
+        body: {
+          target: { kind: "board_snapshot", boardId: config.boardId, boardSequence: 0 },
+          audience: "project_members",
+          capabilities: ["view"],
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1_000).toISOString(),
+          idempotencyKey: "runtime-viewer-share",
+        },
+      }, viewer);
+      assert.equal(viewerShareDenied.statusCode, 403);
+      const shareRequest = {
+        method: "POST",
+        path: "/api/projects/project-demo/share-links",
+        body: {
+          target: { kind: "board_snapshot", boardId: config.boardId, boardSequence: 0 },
+          audience: "project_members",
+          capabilities: ["view"],
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1_000).toISOString(),
+          idempotencyKey: "runtime-editor-share",
+        },
+      };
+      const shareCreated = await workspaceHandler(shareRequest, editor);
+      assert.equal(shareCreated.statusCode, 201);
+      const createdShare = objectBody(shareCreated)["shareLink"] as { linkId: string; status: string; target: { snapshotId: string }; tenantId?: string };
+      assert.equal(createdShare.status, "active");
+      assert.equal(createdShare.tenantId, undefined);
+      assert.equal(objectBody(await workspaceHandler(shareRequest, editor))["replayed"], true);
+      const viewerSharedView = await workspaceHandler({ method: "GET", path: `/api/share-links/${encodeURIComponent(createdShare.linkId)}` }, viewer);
+      assert.equal(viewerSharedView.statusCode, 200);
+      const sharedPreview = objectBody(viewerSharedView)["preview"] as { kind: string; workspace: { board: { boardRevision: number } } };
+      assert.equal(sharedPreview.kind, "board_snapshot");
+      assert.equal(sharedPreview.workspace.board.boardRevision, 0);
+      assert.equal((await workspaceHandler({ method: "GET", path: `/api/share-links/${encodeURIComponent(createdShare.linkId)}` }, outsider)).statusCode, 404);
+      const shareRevoked = await workspaceHandler({
+        method: "POST",
+        path: `/api/projects/project-demo/share-links/${encodeURIComponent(createdShare.linkId)}/revoke`,
+        body: { expectedStatus: "active", idempotencyKey: "runtime-editor-revoke-share" },
+      }, editor);
+      assert.equal((objectBody(shareRevoked)["shareLink"] as { status: string }).status, "revoked");
+      const revokedView = objectBody(await workspaceHandler({ method: "GET", path: `/api/share-links/${encodeURIComponent(createdShare.linkId)}` }, viewer));
+      assert.equal((revokedView["shareLink"] as { status: string }).status, "revoked");
+      assert.equal(Object.hasOwn(revokedView, "preview"), false);
+
       assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" }, outsider)).statusCode, 404);
       assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/comments" }, outsider)).statusCode, 404);
+      assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/share-links" }, outsider)).statusCode, 404);
       assert.equal((await handler({ method: "GET", path: "/api/boards/board-demo/agent-tasks/task-1" }, outsider)).statusCode, 404);
 
       const initialWorkspaceAccess = objectBody(await workspaceHandler({

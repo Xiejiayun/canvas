@@ -38,6 +38,7 @@ import {
   PostgresProjectContextSaveFacade,
   PostgresProjectContextStore,
   PostgresProjectMembershipStore,
+  PostgresProjectShareLinkStore,
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
   PostgresResearchSourceStore,
@@ -68,7 +69,7 @@ import {
   deterministicPrototypeSemanticEditProvider,
   type PrototypeSemanticEditProvider,
 } from "./prototype-semantic-edit-provider.js";
-import { createWorkspaceReadHandler } from "./workspace-handler.js";
+import { buildWorkspaceProjection, createWorkspaceReadHandler } from "./workspace-handler.js";
 import { HttpUiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import { createWorkflowGraphHandler } from "./workflow-graph-handler.js";
 import { ProductWorkflowBlockExecutor } from "./workflow-block-executor.js";
@@ -94,6 +95,10 @@ import {
   HttpWorkflowBrowserRunner,
 } from "./workflow-browser-provider.js";
 import { createImageAssetHandler } from "./image-asset-handler.js";
+import {
+  createProjectShareLinkHandler,
+  isProjectShareLinkRequest,
+} from "./project-share-link-handler.js";
 import {
   AerialWorkflowImageProvider,
   deterministicWorkflowImageProvider,
@@ -1009,6 +1014,7 @@ export function createPostgresRuntimeComposition(
       const researchFolderStore = new PostgresResearchFolderStore(resource.sql);
       const imageArtifactStore = new PostgresImageArtifactStore(resource.sql);
       const projectMembershipStore = new PostgresProjectMembershipStore(resource.sql);
+      const projectShareLinkStore = new PostgresProjectShareLinkStore(resource.sql);
       const canvasCommentStore = new PostgresCanvasCommentStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
@@ -1074,6 +1080,46 @@ export function createPostgresRuntimeComposition(
           timeoutMs: config.browserRunnerTimeoutMs,
         });
       const projectAccess = new ProjectAccessAuthorizer(projectMembershipStore, config, now);
+      const projectShareLinkHandler = createProjectShareLinkHandler(
+        projectShareLinkStore,
+        {
+          readTarget: async (link) => {
+            if (link.target.kind === "artifact_revision") {
+              const [artifact, revision] = await Promise.all([
+                artifactStore.getArtifact(link.target.artifactId),
+                artifactStore.getRevision(link.target.revisionId),
+              ]);
+              if (
+                artifact === undefined
+                || revision === undefined
+                || artifact.deletedAt !== undefined
+                || artifact.projectId !== config.projectId
+                || revision.projectId !== config.projectId
+                || revision.artifactId !== link.target.artifactId
+              ) return undefined;
+              return { kind: "artifact_revision", artifact, revision };
+            }
+            const snapshot = await adapter.getBoardSnapshot(link.target.snapshotId);
+            if (
+              snapshot === undefined
+              || snapshot.boardId !== link.target.boardId
+              || snapshot.boardSequence !== link.target.boardSequence
+              || snapshot.document.projectId !== config.projectId
+            ) return undefined;
+            return {
+              kind: "board_snapshot",
+              workspace: await buildWorkspaceProjection(
+                workspacePort,
+                snapshot,
+                config.projectId,
+                link.target.boardId,
+              ),
+            };
+          },
+        },
+        { tenantId: config.tenantId, projectId: config.projectId },
+        { now, newId: randomUUID },
+      );
       const projectMembershipHandler = createProjectMembershipHandler(
         projectMembershipStore,
         projectAccess,
@@ -1184,6 +1230,14 @@ export function createPostgresRuntimeComposition(
           return identity === undefined
             ? unauthenticatedRuntimeResponse()
             : projectMembershipHandler(raw, identity);
+        }
+        if (isProjectShareLinkRequest(raw)) {
+          const identity = requestIdentity(config, suppliedIdentity);
+          if (identity === undefined) return unauthenticatedRuntimeResponse();
+          const access = await projectAccess.resolve(identity);
+          return access === undefined
+            ? projectAccessDeniedResponse({ status: "not_found" })
+            : projectShareLinkHandler(raw, identity, access);
         }
         if (isCanvasCommentRequest(raw)) {
           const identity = requestIdentity(config, suppliedIdentity);

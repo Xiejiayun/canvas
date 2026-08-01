@@ -1663,6 +1663,95 @@ const MIGRATIONS: readonly Migration[] = [
          ON canvas_comment_activity (tenant_id, project_id, occurred_at, event_id)`,
     ],
   },
+  {
+    version: 28,
+    name: "project_share_links",
+    statements: [
+      `CREATE TABLE project_share_link (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         link_id TEXT NOT NULL,
+         target_kind TEXT NOT NULL,
+         target_label TEXT NOT NULL,
+         target_artifact_id TEXT,
+         target_revision_id TEXT,
+         target_revision_number BIGINT,
+         target_board_id TEXT,
+         target_snapshot_id TEXT,
+         target_board_sequence BIGINT,
+         audience TEXT NOT NULL,
+         created_by TEXT NOT NULL,
+         created_by_display_name TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         expires_at TIMESTAMPTZ NOT NULL,
+         revoked_by TEXT,
+         revoked_by_display_name TEXT,
+         revoked_at TIMESTAMPTZ,
+         CONSTRAINT project_share_link_pkey PRIMARY KEY (tenant_id, project_id, link_id),
+         CONSTRAINT project_share_link_global_id_key UNIQUE (link_id),
+         CONSTRAINT project_share_link_identity_check CHECK (
+           tenant_id <> '' AND project_id <> '' AND link_id <> ''
+           AND target_label <> '' AND created_by <> '' AND created_by_display_name <> ''
+         ),
+         CONSTRAINT project_share_link_target_kind_check CHECK (
+           target_kind IN ('artifact_revision', 'board_snapshot')
+         ),
+         CONSTRAINT project_share_link_target_check CHECK (
+           (
+             target_kind = 'artifact_revision'
+             AND target_artifact_id IS NOT NULL AND target_artifact_id <> ''
+             AND target_revision_id IS NOT NULL AND target_revision_id <> ''
+             AND target_revision_number IS NOT NULL AND target_revision_number >= 1
+             AND target_board_id IS NULL AND target_snapshot_id IS NULL AND target_board_sequence IS NULL
+           )
+           OR (
+             target_kind = 'board_snapshot'
+             AND target_artifact_id IS NULL AND target_revision_id IS NULL AND target_revision_number IS NULL
+             AND target_board_id IS NOT NULL AND target_board_id <> ''
+             AND target_snapshot_id IS NOT NULL AND target_snapshot_id <> ''
+             AND target_board_sequence IS NOT NULL AND target_board_sequence >= 0
+           )
+         ),
+         CONSTRAINT project_share_link_audience_check CHECK (audience = 'project_members'),
+         CONSTRAINT project_share_link_expiry_check CHECK (
+           created_at < expires_at AND expires_at <= created_at + INTERVAL '90 days'
+         ),
+         CONSTRAINT project_share_link_revocation_check CHECK (
+           (revoked_at IS NULL AND revoked_by IS NULL AND revoked_by_display_name IS NULL)
+           OR (revoked_at IS NOT NULL AND revoked_by IS NOT NULL AND revoked_by <> ''
+             AND revoked_by_display_name IS NOT NULL AND revoked_by_display_name <> ''
+             AND created_at <= revoked_at)
+         ),
+         CONSTRAINT project_share_link_artifact_fkey
+           FOREIGN KEY (project_id, target_artifact_id, target_revision_id)
+           REFERENCES prototype_artifact_revision (project_id, artifact_id, revision_id),
+         CONSTRAINT project_share_link_snapshot_fkey
+           FOREIGN KEY (target_snapshot_id) REFERENCES board_snapshot (snapshot_id)
+       )`,
+      `CREATE INDEX project_share_link_project_status_idx
+         ON project_share_link (tenant_id, project_id, created_at DESC, link_id)`,
+      `CREATE INDEX project_share_link_expiry_idx
+         ON project_share_link (expires_at) WHERE revoked_at IS NULL`,
+      `CREATE TABLE project_share_link_write_idempotency (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         operation TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         link_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT project_share_link_write_idempotency_pkey
+           PRIMARY KEY (tenant_id, project_id, actor_id, idempotency_key),
+         CONSTRAINT project_share_link_write_operation_check CHECK (
+           operation IN ('create', 'revoke')
+         ),
+         CONSTRAINT project_share_link_write_link_fkey
+           FOREIGN KEY (tenant_id, project_id, link_id)
+           REFERENCES project_share_link (tenant_id, project_id, link_id)
+       )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

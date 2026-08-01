@@ -112,6 +112,32 @@ const routeCases = [
     body: { expectedStatus: "open", status: "resolved", idempotencyKey: "status-1" },
   },
   {
+    name: "Project share links",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/share-links",
+  },
+  {
+    name: "create Project share link",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/share-links",
+    body: { target: { kind: "board_snapshot", boardId: "board-1", boardSequence: 4 }, audience: "project_members", capabilities: ["view"], expiresAt: "2026-08-08T09:00:00.000Z", idempotencyKey: "share-1" },
+  },
+  {
+    name: "revoke Project share link",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/share-links/link-1/revoke",
+    body: { expectedStatus: "active", idempotencyKey: "revoke-share-1" },
+  },
+  {
+    name: "open Project share link",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/share-links/link-1",
+  },
+  {
     name: "workflow list",
     handler: "workflowGraph",
     method: "GET",

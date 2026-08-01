@@ -892,3 +892,24 @@ depends on durable revision, graph, and Agent truth established earlier.
   requests, or visible alerts. Sharing links, live presence, the external
   API/SDK surface, automation, and real Google OAuth-client acceptance remain;
   Phase 6 is not complete.
+- Phase 6 batch 22 is complete: PostgreSQL v28 now persists authenticated
+  Project-member share links pinned to either one immutable Artifact revision or
+  one exact Board snapshot, with explicit `project_members` audience, view-only
+  capability, bounded expiry, concurrent-safe create/revoke idempotency, active
+  status CAS, and source-preserving revocation. Owner and Editor roles can create
+  or revoke links; every Project member can list and open active links; unknown
+  actors remain hidden. The Product exposes a Share drawer that shows target,
+  audience, capability, expiry, status, copy/open actions, and a two-step revoke
+  explanation, plus a dedicated `/share/:linkId` shell with no editor or Agent
+  controls. Artifact previews now fit fixed-size revisions into the available
+  viewport without clipping, and the share route is code-split away from the
+  entry bundle. Product tests pass 281/281, Product Runtime tests pass 151/151,
+  Persistence unit tests pass 104/104, the complete 171-case real PostgreSQL
+  suite and Product Runtime PostgreSQL E2E pass, repository-wide verification
+  succeeds, and production-build browser acceptance proves Artifact v1 remains
+  pinned after the source advances to v2, Board snapshot sharing is read only,
+  revocation removes preview access without deleting the source, 1440 x 900 and
+  1034 x 780 layouts do not overflow, and browser warnings, errors, and failed
+  requests remain zero. Live presence, the external API/SDK and automation
+  surfaces, real Google OAuth-client acceptance, and the final Azure deployment
+  audit remain; Phase 6 is not complete.
