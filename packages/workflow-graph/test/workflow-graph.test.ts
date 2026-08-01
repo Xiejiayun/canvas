@@ -219,8 +219,8 @@ test("Deep Research closes models, search scopes, documents, and bounded loop de
   );
 });
 
-test("Export closes editable PPTX and rendered PDF alongside self-contained HTML, React ZIP, and native formats", () => {
-  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip", "pdf", "pptx"]);
+test("Export closes editable PPTX and DOCX alongside rendered PDF, self-contained HTML, React ZIP, and native formats", () => {
+  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx"]);
   const exportBlock = block("export", "export", 0);
   assert.ok(exportBlock.kind === "export");
   for (const format of WORKFLOW_EXPORT_FORMATS) {

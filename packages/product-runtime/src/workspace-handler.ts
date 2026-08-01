@@ -30,6 +30,7 @@ import {
 import { diagramToPng, diagramToSvg } from "./diagram-export.js";
 import { buildUiDeliverable, buildUiRenderDocument } from "./ui-deliverable.js";
 import type { UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
+import { buildUiDocument } from "./ui-document.js";
 import { buildUiPresentation } from "./ui-presentation.js";
 import {
   deterministicPrototypeGenerationProvider,
@@ -1369,7 +1370,7 @@ export function createWorkspaceReadHandler(
       };
     }
 
-    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png|html|zip|pdf|pptx)$/.exec(suffix);
+    const exportMatch = /^\/artifacts\/([^/]+)\/revisions\/([^/]+)\/export\.(svg|png|html|zip|pdf|pptx|docx)$/.exec(suffix);
     if (request.method === "GET" && exportMatch !== null) {
       const artifactId = decodePathSegment(exportMatch[1]);
       const revisionId = decodePathSegment(exportMatch[2]);
@@ -1443,6 +1444,36 @@ export function createWorkspaceReadHandler(
           };
         } catch {
           return rejection(422, "artifact_not_exportable", "The UI Prototype revision could not be built as an editable presentation safely.");
+        }
+      }
+      if (format === "docx") {
+        if (revision.document.kind !== "ui") {
+          return rejection(422, "artifact_not_exportable", "Only UI Prototype revisions support editable DOCX export.");
+        }
+        try {
+          const document = buildUiDocument(revision);
+          return {
+            statusCode: 200,
+            body: document.bytes,
+            headers: {
+              "cache-control": "private, no-store",
+              "content-type": document.mediaType,
+              "content-disposition": `attachment; filename="${document.filename}"`,
+              "content-security-policy": "default-src 'none'; sandbox",
+              "cross-origin-resource-policy": "same-origin",
+              "referrer-policy": "no-referrer",
+              "x-content-type-options": "nosniff",
+              "x-canvas-builder-version": document.builderVersion,
+              "x-canvas-content-hash": document.contentHash,
+              "x-canvas-source-content-hash": document.sourceContentHash,
+              "x-canvas-size-bytes": String(document.bytes.length),
+              "x-canvas-source-page-count": String(document.sourcePageCount),
+              "x-canvas-width-px": String(document.canvasWidthPx),
+              "x-canvas-height-px": String(document.canvasHeightPx),
+            },
+          };
+        } catch {
+          return rejection(422, "artifact_not_exportable", "The UI Prototype revision could not be built as an editable document safely.");
         }
       }
       if ((format === "png" || format === "pdf") && revision.document.kind === "ui") {

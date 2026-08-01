@@ -165,7 +165,7 @@ export interface ReviewWorkflowBlock extends WorkflowBlockBase {
   config: { rubric: string };
 }
 
-export const WORKFLOW_EXPORT_FORMATS = ["json", "svg", "png", "html", "zip", "pdf", "pptx"] as const;
+export const WORKFLOW_EXPORT_FORMATS = ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx"] as const;
 export type WorkflowExportFormat = typeof WORKFLOW_EXPORT_FORMATS[number];
 
 export interface ExportWorkflowBlock extends WorkflowBlockBase {

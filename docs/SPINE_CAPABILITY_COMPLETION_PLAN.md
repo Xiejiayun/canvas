@@ -712,6 +712,31 @@ depends on durable revision, graph, and Agent truth established earlier.
   browser interaction passed with zero console errors or warnings. DOCX, XLSX,
   broader artifact history, and rendered verification across those formats
   remain later Phase 5 batches.
+- Phase 5 batch 15 is complete: native UI revisions now also export
+  deterministic, editable OOXML Word specifications without desktop Office or
+  private runtime dependencies. The document preserves real headings, decimal
+  navigation, bookmarks and internal links, source-page sections, component
+  inventory tables with explicit DXA geometry, page-relative reconstructable
+  component IDs, and immutable artifact, revision, source-hash, canvas, and
+  source-page provenance; it deliberately keeps source-page count distinct from
+  the physical Word page count and never substitutes flattened screenshots.
+  Workflow Graph tests pass 25/25, Product Runtime tests 127/127, Product tests
+  220/220, repository-wide verification succeeds, the complete 153-case real
+  PostgreSQL suite passes, and Product Runtime PostgreSQL E2E passes. A
+  production-build Workflow completed `Input -> Prototype -> DOCX Export` with
+  eight durable events and produced an exact 66,224-byte, three-source-page,
+  1440 x 1024 document with
+  SHA-256 `8ae354ef42a06d21b57c41ad1c15d94368abe3833bdafe3d3bab1c1f9eef431e`.
+  Word opened it without repair as four physical pages and found three native
+  tables, four bookmarks, and eight internal hyperlinks; LibreOffice rendered
+  the same four clean pages with no clipped text, split rows, overlap, or sparse
+  overflow pages. OOXML inspection confirmed 42 non-splitting table rows and no
+  drawing or VML fallback objects, while accessibility and style audits found
+  zero issues and zero direct-formatting drift. The protected download metadata,
+  byte hash, hosted preview, 1034 x 780 Workflow interaction, and browser console
+  all passed after a Product rebuild and restart. XLSX, broader artifact history,
+  and rendered verification across those later formats remain subsequent Phase
+  5 batches.
 - The cross-cutting Google Auth implementation is complete locally: Google OIDC
   Authorization Code + PKCE uses one-time state and nonce, locally verifies the
   RS256 ID token and verified email, applies optional email/domain access policy,

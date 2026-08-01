@@ -101,8 +101,49 @@ describe("Workflow deliverable inspector", () => {
     expect(html).toContain("Preview");
     expect(html).toContain("Download");
     expect(html).toContain("PowerPoint · editable");
+    expect(html).toContain("Word · editable specification");
     expect(html).toContain("PDF · all pages");
     expect(html).toContain("Provenance");
     expect(html).toContain("revision-1");
+
+    const docxValue = {
+      ...value,
+      format: "docx",
+      url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.docx",
+      downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.docx",
+      filename: "incident-workspace.docx",
+      mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      builderVersion: "canvas-ui-docx@1",
+      sourcePageCount: 3,
+      widthPx: 1_440,
+      heightPx: 1_024,
+    };
+    const docxRun: WorkflowRunSnapshot = {
+      ...run,
+      blocks: [{
+        ...run.blocks[0]!,
+        attempts: [{
+          ...run.blocks[0]!.attempts[0]!,
+          outputs: [{ portId: "export", context: { kind: "export-artifact", value: docxValue } }],
+        }],
+      }],
+    };
+    const docxHtml = renderToStaticMarkup(<WorkflowBlockInspector
+      block={block}
+      disabled={false}
+      run={docxRun}
+      models={[]}
+      projectId="project-1"
+      imageCapability={{ enabled: false }}
+      uploadingImage={false}
+      researchSources={[]}
+      onChange={() => undefined}
+      onDelete={() => undefined}
+      onExpandList={() => undefined}
+      onUploadImage={() => undefined}
+    />);
+    expect(docxHtml).toContain("Editable Word specification ready");
+    expect(docxHtml).toContain("3 source pages");
+    expect(docxHtml).toContain("Source canvas");
   });
 });

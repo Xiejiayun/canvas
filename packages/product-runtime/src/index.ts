@@ -6,6 +6,7 @@ export * from "./agent-orchestration-handler.js";
 export * from "./diagram-export.js";
 export * from "./ui-deliverable.js";
 export * from "./ui-deliverable-renderer.js";
+export * from "./ui-document.js";
 export * from "./ui-presentation.js";
 export * from "./postgres-runtime.js";
 export * from "./project-context-handler.js";

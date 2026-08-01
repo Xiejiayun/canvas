@@ -805,6 +805,24 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
           },
         };
       }
+      if (request.path.endsWith("/export.docx")) {
+        const bytes = Buffer.from([80, 75, 3, 4, 20]);
+        return {
+          statusCode: 200,
+          body: bytes,
+          headers: {
+            "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "content-disposition": "attachment; filename=\"prototype.docx\"",
+            "x-canvas-builder-version": "canvas-ui-docx@1",
+            "x-canvas-content-hash": `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+            "x-canvas-source-content-hash": `sha256:${"b".repeat(64)}`,
+            "x-canvas-size-bytes": String(bytes.length),
+            "x-canvas-source-page-count": "3",
+            "x-canvas-width-px": "1440",
+            "x-canvas-height-px": "1024",
+          },
+        };
+      }
       return { statusCode: 200, body: { revision: { revisionId: "revision-1" } } };
     },
   });
@@ -930,6 +948,35 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
     sourceContentHash: `sha256:${"b".repeat(64)}`,
     builderVersion: "canvas-ui-pptx@1",
     pageCount: 3,
+    widthPx: 1440,
+    heightPx: 1024,
+  });
+
+  const docx = await executor.executeBlock(executeInput({
+    blockId: "docx-export",
+    kind: "export",
+    label: "Word Export",
+    position: { x: 0, y: 0 },
+    config: { format: "docx" },
+  }, [
+    { portId: "artifact", values: [artifact[0]!.context] },
+    { portId: "review", values: [review[0]!.context] },
+  ]));
+  assert.deepEqual(docx[0]?.context.value, {
+    schemaVersion: 1,
+    artifactId: "artifact-1",
+    revisionId: "revision-1",
+    format: "docx",
+    url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.docx",
+    previewUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.html",
+    downloadUrl: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.docx",
+    filename: "prototype.docx",
+    mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    sizeBytes: 5,
+    contentHash: `sha256:${createHash("sha256").update(Buffer.from([80, 75, 3, 4, 20])).digest("hex")}`,
+    sourceContentHash: `sha256:${"b".repeat(64)}`,
+    builderVersion: "canvas-ui-docx@1",
+    sourcePageCount: 3,
     widthPx: 1440,
     heightPx: 1024,
   });
