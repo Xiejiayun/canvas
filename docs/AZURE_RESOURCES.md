@@ -222,9 +222,11 @@ non-browser clients without Origin. Cookie and PAT identity is resolved in
 `onRequest`, before Fastify parses even the explicitly enlarged upload bodies.
 All responses carry no-sniff, no-referrer, frame-denial, and restrictive permissions
 headers; APIs are `no-store` and production adds HSTS. Header, request-body receipt,
-keep-alive, header-count, and requests-per-socket bounds are explicit. The isolated
-Runner keeps its independent 300-second downstream deadline; handler execution
-deadlines are a separate runtime reliability control.
+keep-alive, header-count, and requests-per-socket bounds are explicit. Product API
+Handlers have a separate 300-second execution deadline that aborts their cooperative
+signal and returns a closed `504 handler_execution_timeout`. This response does not
+assert transactional rollback; inspect idempotent operation status before retrying.
+The isolated Runner keeps its independent 300-second downstream deadline.
 
 `providerMode=aerial` also requires a non-placeholder HTTPS `aerialBaseUrl` and the
 `aerial-api-key` secret. Aerial image generation is enabled only when the workload

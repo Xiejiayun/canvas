@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createProductServer,
   type ApiHandler,
+  type ApiHandlerResponse,
   type ProductHttpBoundaryOptions,
   type ProductApiHandlers,
 } from "./app";
@@ -44,6 +45,7 @@ function httpBoundary(
     trustProxyHops: 0,
     headersTimeoutMs: 15_000,
     requestTimeoutMs: 330_000,
+    handlerExecutionTimeoutMs: 300_000,
     keepAliveTimeoutMs: 5_000,
     maxHeadersCount: 64,
     maxRequestsPerSocket: 100,
@@ -679,6 +681,7 @@ describe("product server", () => {
       trustProxyHops: 1,
       headersTimeoutMs: 12_000,
       requestTimeoutMs: 340_000,
+      handlerExecutionTimeoutMs: 280_000,
       keepAliveTimeoutMs: 4_000,
       maxHeadersCount: 48,
       maxRequestsPerSocket: 80,
@@ -706,6 +709,36 @@ describe("product server", () => {
     expect(server.server.keepAliveTimeout).toBe(4_000);
     expect(server.server.maxHeadersCount).toBe(48);
     expect(server.server.maxRequestsPerSocket).toBe(80);
+  });
+
+  it("aborts an over-budget API handler and returns a closed 504 response", async () => {
+    let observedSignal: AbortSignal | undefined;
+    const workspace: ApiHandler = vi.fn(async (_raw, _identity, signal) => {
+      if (signal === undefined) throw new Error("Expected handler AbortSignal");
+      observedSignal = signal;
+      return new Promise<ApiHandlerResponse>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace }),
+      serveStatic: false,
+      httpBoundary: httpBoundary({ handlerExecutionTimeoutMs: 20 }),
+    });
+    servers.push(server);
+
+    const response = await server.inject({ method: "GET", url: "/api/workspace-access" });
+
+    expect(response.statusCode).toBe(504);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.json()).toEqual({
+      error: {
+        code: "handler_execution_timeout",
+        message: "Request handling exceeded its execution deadline. Check the operation status before retrying.",
+      },
+    });
+    expect(observedSignal?.aborted).toBe(true);
+    expect(workspace).toHaveBeenCalledTimes(1);
   });
 
   it("does not emit HSTS in development", async () => {
@@ -956,6 +989,8 @@ describe("product server", () => {
         routeCase.method === "POST"
           ? { method: routeCase.method, path: routeCase.url, body: routeCase.body }
           : { method: routeCase.method, path: routeCase.url },
+        undefined,
+        expect.any(AbortSignal),
       );
     });
 
@@ -1039,7 +1074,7 @@ describe("product server", () => {
       method,
       path: internalPath,
       ...(body === undefined ? {} : { body }),
-    }, identity);
+    }, identity, expect.any(AbortSignal));
   });
 
   it("rejects versioned API requests without a valid Bearer token", async () => {
@@ -1130,7 +1165,7 @@ describe("product server", () => {
       method: "POST",
       path: "/api/projects/project-1/research-sources",
       body,
-    });
+    }, undefined, expect.any(AbortSignal));
   });
 
   it("accepts bounded Image uploads above Fastify's default body limit", async () => {
@@ -1145,7 +1180,11 @@ describe("product server", () => {
     };
     const response = await server.inject({ method: "POST", url: "/api/projects/project-1/image-assets/uploads", payload: body });
     expect(response.statusCode).toBe(201);
-    expect(workspace).toHaveBeenCalledWith({ method: "POST", path: "/api/projects/project-1/image-assets/uploads", body });
+    expect(workspace).toHaveBeenCalledWith(
+      { method: "POST", path: "/api/projects/project-1/image-assets/uploads", body },
+      undefined,
+      expect.any(AbortSignal),
+    );
   });
 
   it("preserves Image binary response headers without JSON encoding the bytes", async () => {
@@ -1189,7 +1228,7 @@ describe("product server", () => {
       method: "POST",
       path: encodedUrl,
       body: { operation: "create" },
-    });
+    }, undefined, expect.any(AbortSignal));
   });
 
   it("preserves a query string for transport rejection", async () => {
@@ -1212,7 +1251,7 @@ describe("product server", () => {
     expect(presence).toHaveBeenCalledWith({
       method: "GET",
       path: "/api/boards/board-1/presence/jobs?status=running",
-    });
+    }, undefined, expect.any(AbortSignal));
   });
 
   it("preserves the events cursor query for the lifecycle handler", async () => {
@@ -1236,7 +1275,7 @@ describe("product server", () => {
     expect(agentLifecycle).toHaveBeenCalledWith({
       method: "GET",
       path: "/api/boards/board-1/agent-tasks/task-1/events?afterSequence=7",
-    });
+    }, undefined, expect.any(AbortSignal));
   });
 
   it("routes bounded hash-addressed Agent artifact references longer than Fastify's default", async () => {
@@ -1253,7 +1292,11 @@ describe("product server", () => {
     const response = await server.inject({ method: "GET", url });
 
     expect(response.statusCode).toBe(200);
-    expect(agentLifecycle).toHaveBeenCalledWith({ method: "GET", path: url });
+    expect(agentLifecycle).toHaveBeenCalledWith(
+      { method: "GET", path: url },
+      undefined,
+      expect.any(AbortSignal),
+    );
   });
 
   it("lets unknown handler errors follow Fastify's 500 flow", async () => {

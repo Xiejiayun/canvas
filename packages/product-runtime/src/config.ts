@@ -37,6 +37,7 @@ export interface ProductRuntimeConfig {
   httpTrustProxyHops?: number;
   httpHeadersTimeoutMs?: number;
   httpRequestTimeoutMs?: number;
+  httpHandlerExecutionTimeoutMs?: number;
   httpKeepAliveTimeoutMs?: number;
   httpMaxHeadersCount?: number;
   httpMaxRequestsPerSocket?: number;
@@ -312,6 +313,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   const browserRunnerTimeoutMs = positiveIntegerAtMost(env, "BROWSER_RUNNER_TIMEOUT_MS", 300_000, 300_000);
   const httpHeadersTimeoutMs = integerBetween(env, "HTTP_HEADERS_TIMEOUT_MS", 15_000, 1_000, 60_000);
   const httpRequestTimeoutMs = integerBetween(env, "HTTP_REQUEST_TIMEOUT_MS", 330_000, 1_000, 600_000);
+  const httpHandlerExecutionTimeoutMs = integerBetween(env, "HTTP_HANDLER_EXECUTION_TIMEOUT_MS", 300_000, 10, 600_000);
   const httpKeepAliveTimeoutMs = integerBetween(env, "HTTP_KEEP_ALIVE_TIMEOUT_MS", 5_000, 1_000, 60_000);
   const httpMaxHeadersCount = integerBetween(env, "HTTP_MAX_HEADERS_COUNT", 64, 16, 256);
   const httpMaxRequestsPerSocket = integerBetween(env, "HTTP_MAX_REQUESTS_PER_SOCKET", 100, 1, 1_000);
@@ -361,6 +363,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     httpTrustProxyHops,
     httpHeadersTimeoutMs,
     httpRequestTimeoutMs,
+    httpHandlerExecutionTimeoutMs,
     httpKeepAliveTimeoutMs,
     httpMaxHeadersCount,
     httpMaxRequestsPerSocket,

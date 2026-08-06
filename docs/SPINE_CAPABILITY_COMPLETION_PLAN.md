@@ -1174,3 +1174,18 @@ depends on durable revision, graph, and Agent truth established earlier.
   remaining issue in these changed paths. Product tests pass 349/349, Product
   Runtime tests pass 177/177, and repository-wide lint, typecheck, tests, and
   production builds pass. This slice does not complete the rest of Phase 7.
+- Phase 7 batch 34 closes the separate Product API Handler execution-deadline
+  control left open by batch 30. All nine Handler families now receive one
+  request-scoped cooperative `AbortSignal` and share a bounded, independently
+  configurable deadline; expiry deterministically returns no-store
+  `504 handler_execution_timeout` with an operation-status-before-retry action.
+  The response deliberately does not claim that an in-flight idempotent
+  transaction rolled back. `HTTP_REQUEST_TIMEOUT_MS` remains the Node request-body
+  receipt bound, while `HTTP_HANDLER_EXECUTION_TIMEOUT_MS` defaults to 300 seconds
+  and is declared in the Azure workload. Tests prove the signal is aborted, the
+  closed response body and status, configuration bounds, normal Cookie/PAT routing,
+  and unchanged unknown-error handling. Product tests pass 350/350, Product Runtime
+  tests pass 177/177, Azure verification passes 4/4, both Bicep entry points compile,
+  and repository-wide lint, typecheck, tests, and production builds pass. This
+  slice does not complete the remaining restart, restore, journey, or external
+  release evidence in Phase 7.

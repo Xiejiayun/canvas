@@ -23,6 +23,7 @@ test("parses deterministic local Demo defaults", () => {
   assert.equal(config.httpTrustProxyHops, 0);
   assert.equal(config.httpHeadersTimeoutMs, 15_000);
   assert.equal(config.httpRequestTimeoutMs, 330_000);
+  assert.equal(config.httpHandlerExecutionTimeoutMs, 300_000);
   assert.ok(config.httpRequestTimeoutMs! > config.browserRunnerTimeoutMs);
   assert.equal(config.httpKeepAliveTimeoutMs, 5_000);
   assert.equal(config.httpMaxHeadersCount, 64);
@@ -93,6 +94,7 @@ test("rejects invalid fail-closed configuration", () => {
     ["invalid trust proxy hops", { ...BASE_ENV, HTTP_TRUST_PROXY_HOPS: "4" }],
     ["short header timeout", { ...BASE_ENV, HTTP_HEADERS_TIMEOUT_MS: "999" }],
     ["long request timeout", { ...BASE_ENV, HTTP_REQUEST_TIMEOUT_MS: "600001" }],
+    ["short handler execution timeout", { ...BASE_ENV, HTTP_HANDLER_EXECUTION_TIMEOUT_MS: "9" }],
     ["short keep-alive timeout", { ...BASE_ENV, HTTP_KEEP_ALIVE_TIMEOUT_MS: "999" }],
     ["too few headers", { ...BASE_ENV, HTTP_MAX_HEADERS_COUNT: "15" }],
     ["invalid max requests per socket", { ...BASE_ENV, HTTP_MAX_REQUESTS_PER_SOCKET: "0" }],
@@ -170,6 +172,7 @@ test("forbids development authentication in production", () => {
   assert.equal(config.publicOrigin, "https://canvas.example.com");
   assert.equal(config.httpTrustProxyHops, 1);
   assert.equal(config.httpRequestTimeoutMs, 330_000);
+  assert.equal(config.httpHandlerExecutionTimeoutMs, 300_000);
   assert.deepEqual(config.authAllowedEmails, ["owner@example.com"]);
   assert.deepEqual(config.authAllowedDomains, ["team.example.com"]);
   assert.deepEqual(config.workspaceOwnerEmails, ["owner@example.com"]);
@@ -185,6 +188,7 @@ test("parses an explicit matching Product origin and bounded HTTP policy", () =>
     GOOGLE_REDIRECT_URI: "http://localhost:3000/api/auth/google/callback",
     HTTP_HEADERS_TIMEOUT_MS: "20000",
     HTTP_REQUEST_TIMEOUT_MS: "450000",
+    HTTP_HANDLER_EXECUTION_TIMEOUT_MS: "240000",
     HTTP_KEEP_ALIVE_TIMEOUT_MS: "6000",
     HTTP_MAX_HEADERS_COUNT: "80",
     HTTP_MAX_REQUESTS_PER_SOCKET: "150",
@@ -198,6 +202,7 @@ test("parses an explicit matching Product origin and bounded HTTP policy", () =>
   assert.equal(config.publicOrigin, "http://localhost:3000");
   assert.equal(config.httpHeadersTimeoutMs, 20_000);
   assert.equal(config.httpRequestTimeoutMs, 450_000);
+  assert.equal(config.httpHandlerExecutionTimeoutMs, 240_000);
   assert.equal(config.httpKeepAliveTimeoutMs, 6_000);
   assert.equal(config.httpMaxHeadersCount, 80);
   assert.equal(config.httpMaxRequestsPerSocket, 150);

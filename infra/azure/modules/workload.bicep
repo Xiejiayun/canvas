@@ -221,6 +221,10 @@ var productEnvironment = concat([
     value: '330000'
   }
   {
+    name: 'HTTP_HANDLER_EXECUTION_TIMEOUT_MS'
+    value: '300000'
+  }
+  {
     name: 'HTTP_KEEP_ALIVE_TIMEOUT_MS'
     value: '5000'
   }

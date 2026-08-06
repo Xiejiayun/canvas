@@ -266,6 +266,7 @@ describe("Google authentication", () => {
     expect(handler).toHaveBeenLastCalledWith(
       { method: "GET", path: "/api/projects/project-1/workspace" },
       completed.identity,
+      expect.any(AbortSignal),
     );
   });
 });

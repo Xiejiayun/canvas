@@ -200,6 +200,7 @@ export interface PostgresRuntimeHttpFactory {
 export type ProductRuntimeApiHandler = (
   raw: unknown,
   identity?: ProductRequestIdentity,
+  signal?: AbortSignal,
 ) => Promise<{ statusCode: number; body: unknown; headers?: Record<string, string> }>;
 
 type ProductRuntimeApiResponse = Awaited<ReturnType<ProductRuntimeApiHandler>>;

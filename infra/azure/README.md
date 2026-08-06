@@ -271,8 +271,11 @@ Every Product response sends `nosniff`, `Referrer-Policy: no-referrer`, frame de
 and a restrictive Permissions Policy; every API response is `no-store`, and
 production adds one-year HSTS. Azure also sets a 15-second header timeout, a
 330-second request-body receipt timeout, a 5-second keep-alive timeout, at most 64
-headers, and at most 100 requests per socket. The Browser Runner keeps an independent
-300-second downstream deadline; this Node timeout does not bound handler execution.
+headers, at most 100 requests per socket, and an independent 300-second Product API
+Handler execution deadline. Expiry aborts the cooperative Handler signal and returns
+`504 handler_execution_timeout`; it does not claim that an in-flight idempotent
+transaction rolled back, so operators and clients inspect operation status before
+retrying. The Browser Runner keeps its separate 300-second downstream deadline.
 If another proxy is added or removed, change `HTTP_TRUST_PROXY_HOPS` to the exact
 bounded hop count and redeploy; an incorrect value changes the security identity
 used for rate limiting.

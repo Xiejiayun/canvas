@@ -19,6 +19,7 @@ export interface ApiHandlerResponse {
 export type ApiHandler = (
   raw: unknown,
   identity?: ProductRequestIdentity,
+  signal?: AbortSignal,
 ) => Promise<ApiHandlerResponse>;
 
 export interface ProductApiHandlers {
@@ -52,6 +53,7 @@ export interface ProductHttpBoundaryOptions {
   trustProxyHops: number;
   headersTimeoutMs: number;
   requestTimeoutMs: number;
+  handlerExecutionTimeoutMs: number;
   keepAliveTimeoutMs: number;
   maxHeadersCount: number;
   maxRequestsPerSocket: number;
@@ -72,6 +74,7 @@ const DEFAULT_HTTP_BOUNDARY: ProductHttpBoundaryOptions = {
   trustProxyHops: 0,
   headersTimeoutMs: 15_000,
   requestTimeoutMs: 330_000,
+  handlerExecutionTimeoutMs: 300_000,
   keepAliveTimeoutMs: 5_000,
   maxHeadersCount: 64,
   maxRequestsPerSocket: 100,
@@ -144,6 +147,7 @@ function normalizeHttpBoundary(value: ProductHttpBoundaryOptions | undefined): N
     trustProxyHops,
     headersTimeoutMs: boundedInteger(options.headersTimeoutMs, "httpBoundary.headersTimeoutMs", 1_000, 60_000),
     requestTimeoutMs: boundedInteger(options.requestTimeoutMs, "httpBoundary.requestTimeoutMs", 1_000, 600_000),
+    handlerExecutionTimeoutMs: boundedInteger(options.handlerExecutionTimeoutMs, "httpBoundary.handlerExecutionTimeoutMs", 10, 600_000),
     keepAliveTimeoutMs: boundedInteger(options.keepAliveTimeoutMs, "httpBoundary.keepAliveTimeoutMs", 1_000, 60_000),
     maxHeadersCount: boundedInteger(options.maxHeadersCount, "httpBoundary.maxHeadersCount", 16, 256),
     maxRequestsPerSocket: boundedInteger(options.maxRequestsPerSocket, "httpBoundary.maxRequestsPerSocket", 1, 1_000),
@@ -155,6 +159,73 @@ function normalizeHttpBoundary(value: ProductHttpBoundaryOptions | undefined): N
       maxEntries: boundedInteger(rateLimit.maxEntries, "httpBoundary.rateLimit.maxEntries", 128, 100_000),
       ...(rateLimit.now === undefined ? {} : { now: rateLimit.now }),
     },
+  };
+}
+
+class ApiHandlerExecutionTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`API handler exceeded its ${timeoutMs}ms execution deadline.`);
+    this.name = "ApiHandlerExecutionTimeoutError";
+  }
+}
+
+async function executeApiHandler(
+  handler: ApiHandler,
+  raw: unknown,
+  identity: ProductRequestIdentity | undefined,
+  timeoutMs: number,
+): Promise<ApiHandlerResponse> {
+  const controller = new AbortController();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => {
+      const error = new ApiHandlerExecutionTimeoutError(timeoutMs);
+      reject(error);
+      controller.abort(error);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([handler(raw, identity, controller.signal), deadline]);
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+  }
+}
+
+function handlerExecutionTimeoutResponse(): ApiHandlerResponse {
+  return {
+    statusCode: 504,
+    headers: { "cache-control": "no-store" },
+    body: {
+      error: {
+        code: "handler_execution_timeout",
+        message: "Request handling exceeded its execution deadline. Check the operation status before retrying.",
+      },
+    },
+  };
+}
+
+function withApiHandlerExecutionDeadline(handler: ApiHandler, timeoutMs: number): ApiHandler {
+  return async (raw, identity) => {
+    try {
+      return await executeApiHandler(handler, raw, identity, timeoutMs);
+    } catch (error) {
+      if (error instanceof ApiHandlerExecutionTimeoutError) return handlerExecutionTimeoutResponse();
+      throw error;
+    }
+  };
+}
+
+function withApiHandlerExecutionDeadlines(handlers: ProductApiHandlers, timeoutMs: number): ProductApiHandlers {
+  return {
+    workspace: withApiHandlerExecutionDeadline(handlers.workspace, timeoutMs),
+    workflowGraph: withApiHandlerExecutionDeadline(handlers.workflowGraph, timeoutMs),
+    workflowRun: withApiHandlerExecutionDeadline(handlers.workflowRun, timeoutMs),
+    workflowSchedule: withApiHandlerExecutionDeadline(handlers.workflowSchedule, timeoutMs),
+    boardCommand: withApiHandlerExecutionDeadline(handlers.boardCommand, timeoutMs),
+    candidateApply: withApiHandlerExecutionDeadline(handlers.candidateApply, timeoutMs),
+    undoRedo: withApiHandlerExecutionDeadline(handlers.undoRedo, timeoutMs),
+    presence: withApiHandlerExecutionDeadline(handlers.presence, timeoutMs),
+    agentLifecycle: withApiHandlerExecutionDeadline(handlers.agentLifecycle, timeoutMs),
   };
 }
 
@@ -289,13 +360,8 @@ async function callApiHandler(
   reply: FastifyReply,
   auth: ProductAuthService | undefined,
 ): Promise<unknown> {
-  if (auth === undefined) {
-    const response = await handler(raw);
-    for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
-    return reply.code(response.statusCode).send(response.body);
-  }
-  const identity = REQUEST_IDENTITIES.get(request);
-  if (identity === undefined) {
+  const identity = auth === undefined ? undefined : REQUEST_IDENTITIES.get(request);
+  if (auth !== undefined && identity === undefined) {
     return reply
       .header("cache-control", "no-store")
       .code(401)
@@ -757,9 +823,13 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
 export async function createProductServer(
   options: ProductServerOptions = {},
 ): Promise<FastifyInstance> {
-  const apiHandlers =
-    options.apiHandlers === undefined ? undefined : validateApiHandlers(options.apiHandlers);
   const httpBoundary = normalizeHttpBoundary(options.httpBoundary);
+  const apiHandlers = options.apiHandlers === undefined
+    ? undefined
+    : withApiHandlerExecutionDeadlines(
+        validateApiHandlers(options.apiHandlers),
+        httpBoundary.handlerExecutionTimeoutMs,
+      );
   const app = Fastify({
     logger: options.logger ?? false,
     routerOptions: { maxParamLength: 512 },
