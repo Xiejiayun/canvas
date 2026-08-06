@@ -319,6 +319,28 @@ describe("workspace reducer", () => {
     expect(deletedPage?.nodes[0]?.childIds).toEqual([]);
   });
 
+  it("preserves untouched prototype identity during an object move", () => {
+    const target = createMobilePrototype("mobile-1", "Target", { x: 0, y: 0 });
+    const untouched = createMobilePrototype("mobile-2", "Untouched", { x: 500, y: 0 });
+    const page = target.pages[0];
+    const node = page?.nodes[0];
+    if (page === undefined || node === undefined) throw new Error("Expected mobile fixture");
+    const initial = createInitialWorkspaceState({ ...snapshot(), prototypes: [target, untouched] });
+
+    const moved = workspaceReducer(initial, {
+      type: "moveNode",
+      prototypeId: target.id,
+      pageId: page.id,
+      nodeId: node.id,
+      x: node.x + 40,
+      y: node.y + 24,
+    });
+
+    expect(moved.prototypes[0]).not.toBe(initial.prototypes[0]);
+    expect(moved.prototypes[1]).toBe(initial.prototypes[1]);
+    expect(moved.past.at(-1)?.prototypes).toEqual(initial.prototypes);
+  });
+
   it("selects a newly added node for immediate editing", () => {
     const initial = createInitialWorkspaceState(snapshot());
     const prototype = initial.prototypes[0];
