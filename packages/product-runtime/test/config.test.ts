@@ -19,6 +19,19 @@ test("parses deterministic local Demo defaults", () => {
   assert.equal(config.googleAuthEnabled, false);
   assert.equal(config.authCookieSecure, false);
   assert.equal(config.authSessionTtlMs, 7 * 24 * 60 * 60 * 1_000);
+  assert.equal(config.publicOrigin, undefined);
+  assert.equal(config.httpTrustProxyHops, 0);
+  assert.equal(config.httpHeadersTimeoutMs, 15_000);
+  assert.equal(config.httpRequestTimeoutMs, 330_000);
+  assert.ok(config.httpRequestTimeoutMs! > config.browserRunnerTimeoutMs);
+  assert.equal(config.httpKeepAliveTimeoutMs, 5_000);
+  assert.equal(config.httpMaxHeadersCount, 64);
+  assert.equal(config.httpMaxRequestsPerSocket, 100);
+  assert.equal(config.httpRateLimitWindowMs, 60_000);
+  assert.equal(config.httpRateLimitAuthMax, 30);
+  assert.equal(config.httpRateLimitReadMax, 600);
+  assert.equal(config.httpRateLimitWriteMax, 120);
+  assert.equal(config.httpRateLimitMaxEntries, 10_000);
   assert.deepEqual(config.workspaceOwnerEmails, []);
   assert.equal(config.providerMode, "fake");
   assert.deepEqual(config.enabledModelIds, ["deterministic-fake-v1", "deterministic-fake-v2"]);
@@ -77,6 +90,18 @@ test("rejects invalid fail-closed configuration", () => {
     ["invalid webhook interval", { ...BASE_ENV, WEBHOOK_POLL_MS: "60001" }],
     ["invalid webhook timeout", { ...BASE_ENV, WEBHOOK_TIMEOUT_MS: "30001" }],
     ["invalid schedule interval", { ...BASE_ENV, WORKFLOW_SCHEDULE_POLL_MS: "60001" }],
+    ["invalid trust proxy hops", { ...BASE_ENV, HTTP_TRUST_PROXY_HOPS: "4" }],
+    ["short header timeout", { ...BASE_ENV, HTTP_HEADERS_TIMEOUT_MS: "999" }],
+    ["long request timeout", { ...BASE_ENV, HTTP_REQUEST_TIMEOUT_MS: "600001" }],
+    ["short keep-alive timeout", { ...BASE_ENV, HTTP_KEEP_ALIVE_TIMEOUT_MS: "999" }],
+    ["too few headers", { ...BASE_ENV, HTTP_MAX_HEADERS_COUNT: "15" }],
+    ["invalid max requests per socket", { ...BASE_ENV, HTTP_MAX_REQUESTS_PER_SOCKET: "0" }],
+    ["short rate window", { ...BASE_ENV, HTTP_RATE_LIMIT_WINDOW_MS: "999" }],
+    ["invalid auth rate", { ...BASE_ENV, HTTP_RATE_LIMIT_AUTH_MAX: "0" }],
+    ["invalid read rate", { ...BASE_ENV, HTTP_RATE_LIMIT_READ_MAX: "100001" }],
+    ["invalid write rate", { ...BASE_ENV, HTTP_RATE_LIMIT_WRITE_MAX: "0" }],
+    ["too few rate keys", { ...BASE_ENV, HTTP_RATE_LIMIT_MAX_ENTRIES: "127" }],
+    ["unsafe public origin", { ...BASE_ENV, PRODUCT_PUBLIC_ORIGIN: "https://canvas.example.com/path" }],
     ["partial Google auth", { ...BASE_ENV, GOOGLE_CLIENT_ID: "client.apps.googleusercontent.com" }],
     ["conflicting Google secrets", { ...BASE_ENV, GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret", GOOGLE_CLIENT_SECRET_FILE: "secret.txt", GOOGLE_REDIRECT_URI: "http://127.0.0.1:3000/api/auth/google/callback" }],
     ["invalid allowed email", { ...BASE_ENV, AUTH_ALLOWED_EMAILS: "not-an-email" }],
@@ -142,8 +167,51 @@ test("forbids development authentication in production", () => {
   assert.equal(config.devAuthEnabled, false);
   assert.equal(config.googleAuthEnabled, true);
   assert.equal(config.authCookieSecure, true);
+  assert.equal(config.publicOrigin, "https://canvas.example.com");
+  assert.equal(config.httpTrustProxyHops, 1);
+  assert.equal(config.httpRequestTimeoutMs, 330_000);
   assert.deepEqual(config.authAllowedEmails, ["owner@example.com"]);
   assert.deepEqual(config.authAllowedDomains, ["team.example.com"]);
   assert.deepEqual(config.workspaceOwnerEmails, ["owner@example.com"]);
   assert.equal(config.webhookSigningKeyFile, "/run/secrets/webhook-signing-key");
+});
+
+test("parses an explicit matching Product origin and bounded HTTP policy", () => {
+  const config = parseProductRuntimeConfig({
+    ...BASE_ENV,
+    PRODUCT_PUBLIC_ORIGIN: "http://localhost:3000",
+    GOOGLE_CLIENT_ID: "client.apps.googleusercontent.com",
+    GOOGLE_CLIENT_SECRET_FILE: "/run/secrets/google-client-secret",
+    GOOGLE_REDIRECT_URI: "http://localhost:3000/api/auth/google/callback",
+    HTTP_HEADERS_TIMEOUT_MS: "20000",
+    HTTP_REQUEST_TIMEOUT_MS: "450000",
+    HTTP_KEEP_ALIVE_TIMEOUT_MS: "6000",
+    HTTP_MAX_HEADERS_COUNT: "80",
+    HTTP_MAX_REQUESTS_PER_SOCKET: "150",
+    HTTP_RATE_LIMIT_WINDOW_MS: "120000",
+    HTTP_RATE_LIMIT_AUTH_MAX: "20",
+    HTTP_RATE_LIMIT_READ_MAX: "500",
+    HTTP_RATE_LIMIT_WRITE_MAX: "100",
+    HTTP_RATE_LIMIT_MAX_ENTRIES: "20000",
+  });
+
+  assert.equal(config.publicOrigin, "http://localhost:3000");
+  assert.equal(config.httpHeadersTimeoutMs, 20_000);
+  assert.equal(config.httpRequestTimeoutMs, 450_000);
+  assert.equal(config.httpKeepAliveTimeoutMs, 6_000);
+  assert.equal(config.httpMaxHeadersCount, 80);
+  assert.equal(config.httpMaxRequestsPerSocket, 150);
+  assert.equal(config.httpRateLimitWindowMs, 120_000);
+  assert.equal(config.httpRateLimitAuthMax, 20);
+  assert.equal(config.httpRateLimitReadMax, 500);
+  assert.equal(config.httpRateLimitWriteMax, 100);
+  assert.equal(config.httpRateLimitMaxEntries, 20_000);
+
+  assert.throws(() => parseProductRuntimeConfig({
+    ...BASE_ENV,
+    PRODUCT_PUBLIC_ORIGIN: "http://localhost:3001",
+    GOOGLE_CLIENT_ID: "client.apps.googleusercontent.com",
+    GOOGLE_CLIENT_SECRET_FILE: "/run/secrets/google-client-secret",
+    GOOGLE_REDIRECT_URI: "http://localhost:3000/api/auth/google/callback",
+  }), /must match GOOGLE_REDIRECT_URI origin/);
 });

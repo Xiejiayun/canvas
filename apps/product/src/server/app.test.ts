@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createProductServer,
   type ApiHandler,
+  type ProductHttpBoundaryOptions,
   type ProductApiHandlers,
 } from "./app";
 import type { ProductAuthService } from "./google-auth";
@@ -30,6 +31,46 @@ function createHandlers(overrides: Partial<ProductApiHandlers> = {}): ProductApi
     presence: defaultHandler,
     agentLifecycle: defaultHandler,
     ...overrides,
+  };
+}
+
+function httpBoundary(
+  overrides: Partial<Omit<ProductHttpBoundaryOptions, "rateLimit">> & {
+    rateLimit?: Partial<ProductHttpBoundaryOptions["rateLimit"]>;
+  } = {},
+): ProductHttpBoundaryOptions {
+  return {
+    production: false,
+    trustProxyHops: 0,
+    headersTimeoutMs: 15_000,
+    requestTimeoutMs: 330_000,
+    keepAliveTimeoutMs: 5_000,
+    maxHeadersCount: 64,
+    maxRequestsPerSocket: 100,
+    ...overrides,
+    rateLimit: {
+      windowMs: 60_000,
+      authMax: 30,
+      readMax: 600,
+      writeMax: 120,
+      maxEntries: 10_000,
+      ...overrides.rateLimit,
+    },
+  };
+}
+
+function authService(input: {
+  cookieIdentity?: Awaited<ReturnType<ProductAuthService["authenticate"]>>;
+  apiIdentity?: Awaited<ReturnType<ProductAuthService["authenticateApiToken"]>>;
+} = {}): ProductAuthService {
+  return {
+    publicConfig: () => ({ googleEnabled: true, developmentAuth: false, accessRestricted: true }),
+    authenticate: vi.fn(async () => input.cookieIdentity),
+    authenticateApiToken: vi.fn(async () => input.apiIdentity),
+    beginGoogleLogin: async () => { throw new Error("unused"); },
+    completeGoogleLogin: async () => { throw new Error("unused"); },
+    logout: async () => "",
+    clearStateCookie: () => "",
   };
 }
 
@@ -631,6 +672,267 @@ describe("product server", () => {
     expect(response.json()).toEqual({ status: "ok" });
   });
 
+  it("applies app security headers, API no-store, production HSTS, and bounded server settings", async () => {
+    const boundary = httpBoundary({
+      production: true,
+      publicOrigin: "https://canvas.example.test",
+      trustProxyHops: 1,
+      headersTimeoutMs: 12_000,
+      requestTimeoutMs: 340_000,
+      keepAliveTimeoutMs: 4_000,
+      maxHeadersCount: 48,
+      maxRequestsPerSocket: 80,
+    });
+    const server = await createProductServer({
+      apiHandlers: createHandlers(),
+      serveStatic: false,
+      httpBoundary: boundary,
+    });
+    servers.push(server);
+
+    const health = await server.inject({ method: "GET", url: "/health" });
+    const api = await server.inject({ method: "GET", url: "/api/workspace-access" });
+
+    for (const response of [health, api]) {
+      expect(response.headers["x-content-type-options"]).toBe("nosniff");
+      expect(response.headers["referrer-policy"]).toBe("no-referrer");
+      expect(response.headers["x-frame-options"]).toBe("DENY");
+      expect(response.headers["permissions-policy"]).toContain("camera=()");
+      expect(response.headers["strict-transport-security"]).toBe("max-age=31536000");
+    }
+    expect(api.headers["cache-control"]).toBe("no-store");
+    expect(server.server.headersTimeout).toBe(12_000);
+    expect(server.server.requestTimeout).toBe(340_000);
+    expect(server.server.keepAliveTimeout).toBe(4_000);
+    expect(server.server.maxHeadersCount).toBe(48);
+    expect(server.server.maxRequestsPerSocket).toBe(80);
+  });
+
+  it("does not emit HSTS in development", async () => {
+    const server = await createProductServer({ serveStatic: false });
+    servers.push(server);
+    const response = await server.inject({ method: "GET", url: "/health" });
+    expect(response.headers["strict-transport-security"]).toBeUndefined();
+  });
+
+  it.each([
+    ["cookie", "/api/projects/project-1/research-folders", { cookie: "canvas_session=invalid" }],
+    ["Project PAT", "/api/v1/projects/project-1/graphs", { authorization: "Bearer canvas_pat_invalid" }],
+  ])("rejects an unauthenticated huge declared %s body in onRequest before parsing", async (_kind, url, headers) => {
+    const workspace = vi.fn(async () => ({ statusCode: 200, body: {} }));
+    const workflowGraph = vi.fn(async () => ({ statusCode: 200, body: {} }));
+    const auth = authService();
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace, workflowGraph }),
+      auth,
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    const response = await server.inject({
+      method: "POST",
+      url,
+      headers: {
+        ...headers,
+        "content-type": "application/json",
+        "content-length": String(80 * 1_024 * 1_024),
+      },
+      payload: "{",
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(workspace).not.toHaveBeenCalled();
+    expect(workflowGraph).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits a huge rejected mutation before authentication or body parsing", async () => {
+    const workspace = vi.fn(async () => ({ statusCode: 200, body: {} }));
+    const auth = authService();
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace }),
+      auth,
+      serveStatic: false,
+      httpBoundary: httpBoundary({ rateLimit: { writeMax: 1, now: () => 1_000 } }),
+    });
+    servers.push(server);
+    const request = {
+      method: "POST" as const,
+      url: "/api/projects/project-1/research-folders",
+      headers: {
+        cookie: "canvas_session=invalid",
+        "content-type": "application/json",
+        "content-length": String(80 * 1_024 * 1_024),
+      },
+      payload: "{",
+    };
+
+    const unauthorized = await server.inject(request);
+    const limited = await server.inject(request);
+
+    expect(unauthorized.statusCode).toBe(401);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers["retry-after"]).toBe("59");
+    expect(limited.json()).toMatchObject({ error: { code: "rate_limit_exceeded" } });
+    expect(auth.authenticate).toHaveBeenCalledTimes(1);
+    expect(workspace).not.toHaveBeenCalled();
+  });
+
+  it("uses an independent auth bucket while exempting health and static requests", async () => {
+    const auth = authService();
+    const server = await createProductServer({
+      apiHandlers: createHandlers(),
+      auth,
+      serveStatic: false,
+      httpBoundary: httpBoundary({ rateLimit: { authMax: 1, readMax: 1, now: () => 0 } }),
+    });
+    servers.push(server);
+
+    expect((await server.inject({ method: "GET", url: "/api/auth/config" })).statusCode).toBe(200);
+    const limited = await server.inject({ method: "GET", url: "/api/auth/config" });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers["retry-after"]).toBe("60");
+    expect((await server.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+    expect((await server.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+    expect((await server.inject({ method: "GET", url: "/not-static" })).statusCode).toBe(404);
+    expect((await server.inject({ method: "GET", url: "/not-static" })).statusCode).toBe(404);
+  });
+
+  it("keys API admission by the client IP behind the configured proxy hop", async () => {
+    const identity = {
+      actorId: "owner-1",
+      email: "owner@example.test",
+      displayName: "Owner",
+      authMethod: "google" as const,
+    };
+    const server = await createProductServer({
+      apiHandlers: createHandlers(),
+      auth: authService({ cookieIdentity: identity }),
+      serveStatic: false,
+      httpBoundary: httpBoundary({ trustProxyHops: 1, rateLimit: { readMax: 1, now: () => 0 } }),
+    });
+    servers.push(server);
+    const requestFrom = (ip: string) => server.inject({
+      method: "GET",
+      url: "/api/workspace-access",
+      headers: { cookie: "canvas_session=valid", "x-forwarded-for": ip },
+    });
+
+    expect((await requestFrom("203.0.113.10")).statusCode).toBe(200);
+    expect((await requestFrom("203.0.113.10")).statusCode).toBe(429);
+    expect((await requestFrom("203.0.113.11")).statusCode).toBe(200);
+  });
+
+  it("fails closed at rate-limit capacity and recovers in constant time at the next window", async () => {
+    let now = 0;
+    const server = await createProductServer({
+      apiHandlers: createHandlers(),
+      serveStatic: false,
+      httpBoundary: httpBoundary({
+        trustProxyHops: 1,
+        rateLimit: { readMax: 1_000, maxEntries: 128, now: () => now },
+      }),
+    });
+    servers.push(server);
+    const requestFrom = (ip: string) => server.inject({
+      method: "GET",
+      url: "/api/workspace-access",
+      headers: { "x-forwarded-for": ip },
+    });
+
+    for (let index = 0; index < 128; index += 1) {
+      expect((await requestFrom(`203.0.113.${index}`)).statusCode).toBe(200);
+    }
+    const full = await requestFrom("198.51.100.1");
+    expect(full.statusCode).toBe(503);
+    expect(full.json()).toMatchObject({ error: { code: "rate_limit_capacity_exceeded" } });
+    expect((await requestFrom("203.0.113.0")).statusCode).toBe(200);
+
+    now = 60_000;
+    expect((await requestFrom("198.51.100.1")).statusCode).toBe(200);
+  });
+
+  it("requires the exact production origin for cookie mutations but keeps PAT mutations origin-independent", async () => {
+    const cookieIdentity = {
+      actorId: "owner-1",
+      email: "owner@example.test",
+      displayName: "Owner",
+      authMethod: "google" as const,
+    };
+    const apiIdentity = {
+      ...cookieIdentity,
+      authMethod: "api_token" as const,
+      apiTokenId: "token-1",
+      apiTokenProjectId: "project-1",
+      apiTokenScope: "write" as const,
+    };
+    const workspace = vi.fn(async () => ({ statusCode: 202, body: { accepted: true } }));
+    const workflowGraph = vi.fn(async () => ({ statusCode: 202, body: { accepted: true } }));
+    const auth = authService({ cookieIdentity, apiIdentity });
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace, workflowGraph }),
+      auth,
+      serveStatic: false,
+      httpBoundary: httpBoundary({
+        production: true,
+        publicOrigin: "https://canvas.example.test",
+        trustProxyHops: 1,
+      }),
+    });
+    servers.push(server);
+    const payload = { blocks: [], edges: [], idempotencyKey: "create-1" };
+
+    const missing = await server.inject({
+      method: "POST",
+      url: "/api/projects/project-1/workflows",
+      headers: { cookie: "canvas_session=valid" },
+      payload,
+    });
+    const crossSite = await server.inject({
+      method: "POST",
+      url: "/api/projects/project-1/workflows",
+      headers: { cookie: "canvas_session=valid", origin: "https://evil.example.test" },
+      payload,
+    });
+    const sameOrigin = await server.inject({
+      method: "POST",
+      url: "/api/projects/project-1/workflows",
+      headers: { cookie: "canvas_session=valid", origin: "https://canvas.example.test" },
+      payload,
+    });
+    const pat = await server.inject({
+      method: "POST",
+      url: "/api/v1/projects/project-1/graphs",
+      headers: { authorization: "Bearer canvas_pat_valid" },
+      payload,
+    });
+
+    expect(missing.statusCode).toBe(403);
+    expect(crossSite.statusCode).toBe(403);
+    expect(sameOrigin.statusCode).toBe(202);
+    expect(pat.statusCode).toBe(202);
+    expect(auth.authenticate).toHaveBeenCalledTimes(1);
+    expect(auth.authenticateApiToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed for incomplete or unsafe HTTP boundary configuration", async () => {
+    await expect(createProductServer({
+      serveStatic: false,
+      httpBoundary: httpBoundary({ production: true, publicOrigin: undefined, trustProxyHops: 1 }),
+    })).rejects.toThrow(/publicOrigin/u);
+    await expect(createProductServer({
+      serveStatic: false,
+      httpBoundary: httpBoundary({ production: true, publicOrigin: "https://canvas.example.test", trustProxyHops: 0 }),
+    })).rejects.toThrow(/trustProxyHops/u);
+    await expect(createProductServer({
+      serveStatic: false,
+      httpBoundary: httpBoundary({ rateLimit: { maxEntries: 127 } }),
+    })).rejects.toThrow(/maxEntries/u);
+    await expect(createProductServer({
+      serveStatic: false,
+      httpBoundary: httpBoundary({ rateLimit: { now: 1 as never } }),
+    })).rejects.toThrow(/rateLimit\.now/u);
+  });
+
   for (const routeCase of routeCases) {
     it(`forwards the exact ${routeCase.name} envelope once`, async () => {
       const selectedHandler = vi.fn(async () => ({
@@ -777,6 +1079,29 @@ describe("product server", () => {
     expect(response.statusCode).toBe(401);
     expect(response.headers["www-authenticate"]).toContain("invalid_token");
     expect(workflowRun).not.toHaveBeenCalled();
+  });
+
+  it("rejects a huge versioned API body in onRequest when authentication is not configured", async () => {
+    const workflowGraph = vi.fn(async () => ({ statusCode: 200, body: {} }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workflowGraph }),
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    const response = await server.inject({
+      method: "POST",
+      url: "/api/v1/projects/project-1/graphs",
+      headers: {
+        authorization: "Bearer canvas_pat_unconfigured",
+        "content-type": "application/json",
+        "content-length": String(80 * 1_024 * 1_024),
+      },
+      payload: "{",
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(workflowGraph).not.toHaveBeenCalled();
   });
 
   it("accepts bounded ResearchSource payloads above Fastify's default body limit", async () => {

@@ -1084,3 +1084,20 @@ depends on durable revision, graph, and Agent truth established earlier.
   real Google OAuth client/login, Browser/MCP acceptance, traffic rollback, and
   PostgreSQL restore drill remain external release evidence; Phases 6–8 are not
   yet complete.
+- Phase 7 batch 30 is complete: the public Product HTTP boundary now authenticates
+  cookie and Project PAT routes in `onRequest`, before Fastify parses even the
+  enlarged upload bodies. Bounded fixed-window admission uses separate auth,
+  read, and mutation buckets per trusted client IP, caps key cardinality, returns
+  constant-time `503` at capacity, and resets the complete map on the next window.
+  Production cookie mutations require the exact configured Product Origin while
+  `/api/v1` PAT clients remain Origin-independent. Every response receives
+  no-sniff, no-referrer, frame-denial, and restrictive Permissions headers; APIs
+  are `no-store`, production adds HSTS, and proxy hops, header receipt, request-body
+  receipt, keep-alive, header-count, and requests-per-socket bounds are explicit.
+  The Product and Azure configuration fail closed for unsafe or mismatched public
+  origins and invalid bounds. Product tests pass 338/338, Product Runtime tests
+  pass 177/177, Product and Runtime typecheck plus Product lint pass, both Bicep
+  entry points compile with zero diagnostics, and the repository-wide gate passes.
+  The 330-second Node request timeout is correctly documented as an ingress-body
+  receipt bound; a separate handler execution deadline remains a later Phase 7
+  runtime reliability control.

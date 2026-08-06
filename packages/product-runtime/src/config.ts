@@ -33,6 +33,18 @@ export interface ProductRuntimeConfig {
   workspaceOwnerEmails: string[];
   authSessionTtlMs: number;
   authCookieSecure: boolean;
+  publicOrigin?: string;
+  httpTrustProxyHops?: number;
+  httpHeadersTimeoutMs?: number;
+  httpRequestTimeoutMs?: number;
+  httpKeepAliveTimeoutMs?: number;
+  httpMaxHeadersCount?: number;
+  httpMaxRequestsPerSocket?: number;
+  httpRateLimitWindowMs?: number;
+  httpRateLimitAuthMax?: number;
+  httpRateLimitReadMax?: number;
+  httpRateLimitWriteMax?: number;
+  httpRateLimitMaxEntries?: number;
   providerMode: "fake" | "aerial";
   aerialBaseUrl: string;
   aerialApiKeyFile?: string;
@@ -67,6 +79,24 @@ function positiveIntegerAtMost(env: Env, key: string, fallback: number, maximum:
   const value = positiveInteger(env, key, fallback);
   if (value > maximum) {
     throw new Error(`ProductRuntime config: ${key} must be at most ${maximum}`);
+  }
+  return value;
+}
+
+function nonNegativeIntegerAtMost(env: Env, key: string, fallback: number, maximum: number): number {
+  const raw = env[key];
+  const value = raw === undefined ? fallback : Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0 || value > maximum) {
+    throw new Error(`ProductRuntime config: ${key} must be an integer from 0 through ${maximum}`);
+  }
+  return value;
+}
+
+function integerBetween(env: Env, key: string, fallback: number, minimum: number, maximum: number): number {
+  const raw = env[key];
+  const value = raw === undefined ? fallback : Number(raw);
+  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+    throw new Error(`ProductRuntime config: ${key} must be an integer from ${minimum} through ${maximum}`);
   }
   return value;
 }
@@ -123,6 +153,36 @@ function googleRedirectUri(value: string | undefined, production: boolean): stri
     throw new Error("ProductRuntime config: GOOGLE_REDIRECT_URI must use the Google callback path and production HTTPS");
   }
   return parsed.toString();
+}
+
+function productPublicOrigin(value: string | undefined, redirectUri: string | undefined, production: boolean): string | undefined {
+  const candidate = value ?? (redirectUri === undefined ? undefined : new URL(redirectUri).origin);
+  if (candidate === undefined) {
+    if (production) throw new Error("ProductRuntime config: PRODUCT_PUBLIC_ORIGIN is required in production");
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error("ProductRuntime config: PRODUCT_PUBLIC_ORIGIN must be an absolute HTTP or HTTPS origin");
+  }
+  const loopbackHttp = parsed.protocol === "http:"
+    && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]");
+  if (
+    (parsed.protocol !== "https:" && !loopbackHttp)
+    || (production && parsed.protocol !== "https:")
+    || parsed.username !== ""
+    || parsed.password !== ""
+    || (parsed.pathname !== "" && parsed.pathname !== "/")
+    || parsed.search !== ""
+    || parsed.hash !== ""
+  ) throw new Error("ProductRuntime config: PRODUCT_PUBLIC_ORIGIN must be production HTTPS or loopback HTTP without path, credentials, query, or fragment");
+  const origin = parsed.origin;
+  if (redirectUri !== undefined && new URL(redirectUri).origin !== origin) {
+    throw new Error("ProductRuntime config: PRODUCT_PUBLIC_ORIGIN must match GOOGLE_REDIRECT_URI origin");
+  }
+  return origin;
 }
 
 function browserRunnerUrl(value: string | undefined): string | undefined {
@@ -183,6 +243,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   if (rawNodeEnv === "production" && !googleAuthEnabled) {
     throw new Error("ProductRuntime config: Google auth is required in production");
   }
+  const publicOrigin = productPublicOrigin(optional(env, "PRODUCT_PUBLIC_ORIGIN"), redirectUri, rawNodeEnv === "production");
   const authCookieSecure = boolean(env, "AUTH_COOKIE_SECURE", rawNodeEnv === "production");
   if (rawNodeEnv === "production" && !authCookieSecure) {
     throw new Error("ProductRuntime config: secure auth cookies are required in production");
@@ -239,6 +300,26 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   if (workerHeartbeatMs >= workerLeaseMs) {
     throw new Error("ProductRuntime config: WORKER_HEARTBEAT_MS must be less than WORKER_LEASE_MS");
   }
+  const httpTrustProxyHops = nonNegativeIntegerAtMost(
+    env,
+    "HTTP_TRUST_PROXY_HOPS",
+    rawNodeEnv === "production" ? 1 : 0,
+    3,
+  );
+  if (rawNodeEnv === "production" && httpTrustProxyHops === 0) {
+    throw new Error("ProductRuntime config: HTTP_TRUST_PROXY_HOPS must be at least one in production");
+  }
+  const browserRunnerTimeoutMs = positiveIntegerAtMost(env, "BROWSER_RUNNER_TIMEOUT_MS", 300_000, 300_000);
+  const httpHeadersTimeoutMs = integerBetween(env, "HTTP_HEADERS_TIMEOUT_MS", 15_000, 1_000, 60_000);
+  const httpRequestTimeoutMs = integerBetween(env, "HTTP_REQUEST_TIMEOUT_MS", 330_000, 1_000, 600_000);
+  const httpKeepAliveTimeoutMs = integerBetween(env, "HTTP_KEEP_ALIVE_TIMEOUT_MS", 5_000, 1_000, 60_000);
+  const httpMaxHeadersCount = integerBetween(env, "HTTP_MAX_HEADERS_COUNT", 64, 16, 256);
+  const httpMaxRequestsPerSocket = integerBetween(env, "HTTP_MAX_REQUESTS_PER_SOCKET", 100, 1, 1_000);
+  const httpRateLimitWindowMs = integerBetween(env, "HTTP_RATE_LIMIT_WINDOW_MS", 60_000, 1_000, 3_600_000);
+  const httpRateLimitAuthMax = integerBetween(env, "HTTP_RATE_LIMIT_AUTH_MAX", 30, 1, 10_000);
+  const httpRateLimitReadMax = integerBetween(env, "HTTP_RATE_LIMIT_READ_MAX", 600, 1, 100_000);
+  const httpRateLimitWriteMax = integerBetween(env, "HTTP_RATE_LIMIT_WRITE_MAX", 120, 1, 100_000);
+  const httpRateLimitMaxEntries = integerBetween(env, "HTTP_RATE_LIMIT_MAX_ENTRIES", 10_000, 128, 100_000);
   const modelOrAgentId = nonEmpty(env, "MODEL_OR_AGENT_ID", providerMode === "aerial" ? "gpt-5.6-sol" : "deterministic-fake-v1");
   const imageModelId = optional(env, "IMAGE_MODEL_ID") ?? (providerMode === "fake" ? "deterministic-image-v1" : undefined);
   return {
@@ -276,13 +357,25 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     workspaceOwnerEmails,
     authSessionTtlMs: authSessionTtlHours * 60 * 60 * 1_000,
     authCookieSecure,
+    ...(publicOrigin === undefined ? {} : { publicOrigin }),
+    httpTrustProxyHops,
+    httpHeadersTimeoutMs,
+    httpRequestTimeoutMs,
+    httpKeepAliveTimeoutMs,
+    httpMaxHeadersCount,
+    httpMaxRequestsPerSocket,
+    httpRateLimitWindowMs,
+    httpRateLimitAuthMax,
+    httpRateLimitReadMax,
+    httpRateLimitWriteMax,
+    httpRateLimitMaxEntries,
     providerMode,
     aerialBaseUrl: nonEmpty(env, "AERIAL_BASE_URL", "http://127.0.0.1:18181/v1"),
     ...(aerialApiKeyFile === undefined ? {} : { aerialApiKeyFile }),
     aerialTimeoutMs: positiveInteger(env, "AERIAL_TIMEOUT_MS", 180_000),
     ...(runnerUrl === undefined ? {} : { browserRunnerUrl: runnerUrl }),
     ...(browserRunnerTokenFile === undefined ? {} : { browserRunnerTokenFile }),
-    browserRunnerTimeoutMs: positiveIntegerAtMost(env, "BROWSER_RUNNER_TIMEOUT_MS", 300_000, 300_000),
+    browserRunnerTimeoutMs,
     imageGenerationEnabled: imageModelId !== undefined,
     ...(imageModelId === undefined ? {} : { imageModelId }),
   };

@@ -37,12 +37,213 @@ export interface ProductRuntimeReadiness {
   isReady(): boolean;
 }
 
+export interface ProductRateLimitOptions {
+  windowMs: number;
+  authMax: number;
+  readMax: number;
+  writeMax: number;
+  maxEntries: number;
+  now?: () => number;
+}
+
+export interface ProductHttpBoundaryOptions {
+  production: boolean;
+  publicOrigin?: string;
+  trustProxyHops: number;
+  headersTimeoutMs: number;
+  requestTimeoutMs: number;
+  keepAliveTimeoutMs: number;
+  maxHeadersCount: number;
+  maxRequestsPerSocket: number;
+  rateLimit: ProductRateLimitOptions;
+}
+
 export interface ProductServerOptions {
   apiHandlers?: ProductApiHandlers;
   logger?: boolean;
   runtime?: ProductRuntimeReadiness;
   serveStatic?: boolean;
   auth?: ProductAuthService;
+  httpBoundary?: ProductHttpBoundaryOptions;
+}
+
+const DEFAULT_HTTP_BOUNDARY: ProductHttpBoundaryOptions = {
+  production: false,
+  trustProxyHops: 0,
+  headersTimeoutMs: 15_000,
+  requestTimeoutMs: 330_000,
+  keepAliveTimeoutMs: 5_000,
+  maxHeadersCount: 64,
+  maxRequestsPerSocket: 100,
+  rateLimit: {
+    windowMs: 60_000,
+    authMax: 30,
+    readMax: 600,
+    writeMax: 120,
+    maxEntries: 10_000,
+  },
+};
+
+type RateLimitBucket = "auth" | "read" | "write";
+type RequestIdentityCache = WeakMap<FastifyRequest, ProductRequestIdentity>;
+const REQUEST_IDENTITIES: RequestIdentityCache = new WeakMap();
+
+interface NormalizedHttpBoundary extends ProductHttpBoundaryOptions {
+  publicOrigin?: string;
+}
+
+function boundedInteger(value: number, label: string, minimum: number, maximum: number): number {
+  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+    throw new TypeError(`${label} must be an integer from ${minimum} through ${maximum}.`);
+  }
+  return value;
+}
+
+function normalizedOrigin(value: string | undefined, production: boolean): string | undefined {
+  if (value === undefined) {
+    if (production) throw new TypeError("httpBoundary.publicOrigin is required in production.");
+    return undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new TypeError("httpBoundary.publicOrigin must be an absolute HTTP or HTTPS origin.");
+  }
+  const loopbackHttp = url.protocol === "http:"
+    && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]");
+  if (
+    (url.protocol !== "https:" && !loopbackHttp)
+    || (production && url.protocol !== "https:")
+    || url.username !== ""
+    || url.password !== ""
+    || (url.pathname !== "" && url.pathname !== "/")
+    || url.search !== ""
+    || url.hash !== ""
+  ) throw new TypeError("httpBoundary.publicOrigin must be a production HTTPS or loopback HTTP origin.");
+  return url.origin;
+}
+
+function normalizeHttpBoundary(value: ProductHttpBoundaryOptions | undefined): NormalizedHttpBoundary {
+  const options = value ?? DEFAULT_HTTP_BOUNDARY;
+  const trustProxyHops = boundedInteger(options.trustProxyHops, "httpBoundary.trustProxyHops", 0, 3);
+  if (options.production && trustProxyHops === 0) {
+    throw new TypeError("httpBoundary.trustProxyHops must be at least one in production.");
+  }
+  const rateLimit = options.rateLimit;
+  if (typeof rateLimit !== "object" || rateLimit === null) {
+    throw new TypeError("httpBoundary.rateLimit is required.");
+  }
+  if (rateLimit.now !== undefined && typeof rateLimit.now !== "function") {
+    throw new TypeError("httpBoundary.rateLimit.now must be a function.");
+  }
+  const publicOrigin = normalizedOrigin(options.publicOrigin, options.production);
+  return {
+    production: options.production,
+    ...(publicOrigin === undefined ? {} : { publicOrigin }),
+    trustProxyHops,
+    headersTimeoutMs: boundedInteger(options.headersTimeoutMs, "httpBoundary.headersTimeoutMs", 1_000, 60_000),
+    requestTimeoutMs: boundedInteger(options.requestTimeoutMs, "httpBoundary.requestTimeoutMs", 1_000, 600_000),
+    keepAliveTimeoutMs: boundedInteger(options.keepAliveTimeoutMs, "httpBoundary.keepAliveTimeoutMs", 1_000, 60_000),
+    maxHeadersCount: boundedInteger(options.maxHeadersCount, "httpBoundary.maxHeadersCount", 16, 256),
+    maxRequestsPerSocket: boundedInteger(options.maxRequestsPerSocket, "httpBoundary.maxRequestsPerSocket", 1, 1_000),
+    rateLimit: {
+      windowMs: boundedInteger(rateLimit.windowMs, "httpBoundary.rateLimit.windowMs", 1_000, 3_600_000),
+      authMax: boundedInteger(rateLimit.authMax, "httpBoundary.rateLimit.authMax", 1, 10_000),
+      readMax: boundedInteger(rateLimit.readMax, "httpBoundary.rateLimit.readMax", 1, 100_000),
+      writeMax: boundedInteger(rateLimit.writeMax, "httpBoundary.rateLimit.writeMax", 1, 100_000),
+      maxEntries: boundedInteger(rateLimit.maxEntries, "httpBoundary.rateLimit.maxEntries", 128, 100_000),
+      ...(rateLimit.now === undefined ? {} : { now: rateLimit.now }),
+    },
+  };
+}
+
+function requestPath(request: FastifyRequest): string {
+  return (request.raw.url ?? request.url).split("?", 1)[0] ?? "";
+}
+
+function rateLimitBucket(request: FastifyRequest): RateLimitBucket | undefined {
+  const path = requestPath(request);
+  if (!path.startsWith("/api/")) return undefined;
+  if (path === "/api/auth" || path.startsWith("/api/auth/")) return "auth";
+  return request.method === "GET" || request.method === "HEAD" ? "read" : "write";
+}
+
+function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoundary): void {
+  const counters = new Map<string, number>();
+  const now = boundary.rateLimit.now ?? Date.now;
+  let activeWindowStart = -1;
+  let latestTime = 0;
+  const maximums: Readonly<Record<RateLimitBucket, number>> = {
+    auth: boundary.rateLimit.authMax,
+    read: boundary.rateLimit.readMax,
+    write: boundary.rateLimit.writeMax,
+  };
+
+  app.addHook("onRequest", async (request, reply) => {
+    const bucket = rateLimitBucket(request);
+    if (bucket !== undefined) {
+      const observedTime = now();
+      if (!Number.isFinite(observedTime) || observedTime < 0) throw new Error("HTTP rate-limit clock returned an invalid time.");
+      const at = Math.max(observedTime, latestTime);
+      latestTime = at;
+      const windowStart = Math.floor(at / boundary.rateLimit.windowMs) * boundary.rateLimit.windowMs;
+      if (windowStart !== activeWindowStart) {
+        counters.clear();
+        activeWindowStart = windowStart;
+      }
+      const key = `${bucket}\0${request.ip}`;
+      const previousCount = counters.get(key);
+      if (previousCount === undefined) {
+        if (counters.size >= boundary.rateLimit.maxEntries) {
+          return reply
+            .header("cache-control", "no-store")
+            .header("retry-after", "1")
+            .code(503)
+            .send({ error: { code: "rate_limit_capacity_exceeded", message: "Request admission is temporarily unavailable." } });
+        }
+      }
+      const nextCount = (previousCount ?? 0) + 1;
+      counters.set(key, nextCount);
+      if (nextCount > maximums[bucket]) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((windowStart + boundary.rateLimit.windowMs - at) / 1_000));
+        return reply
+          .header("cache-control", "no-store")
+          .header("retry-after", String(retryAfterSeconds))
+          .code(429)
+          .send({ error: { code: "rate_limit_exceeded", message: `Too many ${bucket} requests.` } });
+      }
+    }
+
+    const path = requestPath(request);
+    if (
+      boundary.production
+      && request.method !== "GET"
+      && request.method !== "HEAD"
+      && request.method !== "OPTIONS"
+      && path.startsWith("/api/")
+      && !path.startsWith("/api/v1/")
+      && request.headers.origin !== boundary.publicOrigin
+    ) {
+      return reply
+        .header("cache-control", "no-store")
+        .code(403)
+        .send({ error: { code: "origin_not_allowed", message: "Cookie-authenticated mutations require the Product origin." } });
+    }
+  });
+
+  app.addHook("onSend", async (request, reply, payload) => {
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("referrer-policy", "no-referrer");
+    reply.header("x-frame-options", "DENY");
+    reply.header(
+      "permissions-policy",
+      "accelerometer=(), autoplay=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
+    );
+    if (requestPath(request).startsWith("/api/")) reply.header("cache-control", "no-store");
+    if (boundary.production) reply.header("strict-transport-security", "max-age=31536000");
+    return payload;
+  });
 }
 
 const apiHandlerKeys = [
@@ -93,7 +294,7 @@ async function callApiHandler(
     for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
     return reply.code(response.statusCode).send(response.body);
   }
-  const identity = await auth.authenticate(request.headers.cookie);
+  const identity = REQUEST_IDENTITIES.get(request);
   if (identity === undefined) {
     return reply
       .header("cache-control", "no-store")
@@ -110,10 +311,9 @@ async function callVersionedApiHandler(
   raw: unknown,
   request: FastifyRequest,
   reply: FastifyReply,
-  auth: ProductAuthService | undefined,
 ): Promise<unknown> {
   reply.header("x-canvas-api-version", "1").header("cache-control", "no-store");
-  const identity = await auth?.authenticateApiToken(request.headers.authorization);
+  const identity = REQUEST_IDENTITIES.get(request);
   if (identity === undefined) {
     return reply
       .header("www-authenticate", 'Bearer realm="canvas-api", error="invalid_token"')
@@ -124,6 +324,34 @@ async function callVersionedApiHandler(
   for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
   reply.header("x-canvas-api-version", "1").header("cache-control", "no-store");
   return reply.code(response.statusCode).send(response.body);
+}
+
+function authenticateCookieOnRequest(auth: ProductAuthService) {
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    const identity = await auth.authenticate(request.headers.cookie);
+    if (identity === undefined) {
+      return reply
+        .header("cache-control", "no-store")
+        .code(401)
+        .send({ error: "authentication_required" });
+    }
+    REQUEST_IDENTITIES.set(request, identity);
+  };
+}
+
+function authenticateApiTokenOnRequest(auth: ProductAuthService | undefined) {
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    const identity = await auth?.authenticateApiToken(request.headers.authorization);
+    if (identity === undefined) {
+      return reply
+        .header("x-canvas-api-version", "1")
+        .header("cache-control", "no-store")
+        .header("www-authenticate", 'Bearer realm="canvas-api", error="invalid_token"')
+        .code(401)
+        .send({ error: { code: "invalid_api_token", message: "A valid Project API token is required." } });
+    }
+    REQUEST_IDENTITIES.set(request, identity);
+  };
 }
 
 function versionedInternalPath(rawPath: string): string | undefined {
@@ -162,6 +390,7 @@ function registerVersionedRoute(
     method,
     url: path,
     ...(bodyLimit === undefined ? {} : { bodyLimit }),
+    onRequest: authenticateApiTokenOnRequest(auth),
     handler: async (request, reply) => {
       const internalPath = versionedInternalPath(request.raw.url ?? "");
       if (internalPath === undefined) {
@@ -175,41 +404,44 @@ function registerVersionedRoute(
         method: request.method,
         path: internalPath,
         ...(request.body === undefined ? {} : { body: request.body }),
-      }, request, reply, auth);
+      }, request, reply);
     },
   });
 }
 
 function registerVersionedApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, auth?: ProductAuthService): void {
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/webhooks", handlers.workspace, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/webhooks", handlers.workspace, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/webhooks/:subscriptionId/disable", handlers.workspace, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/webhooks/:subscriptionId/deliveries", handlers.workspace, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/webhook-deliveries", handlers.workspace, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/graphs", handlers.workflowGraph, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs", handlers.workflowGraph, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/graphs/:graphId", handlers.workflowGraph, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs/:graphId/save", handlers.workflowGraph, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs/:graphId/runs", handlers.workflowRun, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs/:graphId/schedules", handlers.workflowSchedule, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/runs/:runId", handlers.workflowRun, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/runs/:runId/events", handlers.workflowRun, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/runs/:runId/cancel", handlers.workflowRun, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/runs/:runId/retry", handlers.workflowRun, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/schedules", handlers.workflowSchedule, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/schedules/:scheduleId", handlers.workflowSchedule, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/schedules/:scheduleId/triggers", handlers.workflowSchedule, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/schedules/:scheduleId/pause", handlers.workflowSchedule, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/schedules/:scheduleId/resume", handlers.workflowSchedule, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/boards/:boardId/tasks", handlers.agentLifecycle, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId", handlers.agentLifecycle, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId/events", handlers.agentLifecycle, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId/candidate-sets", handlers.agentLifecycle, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/candidate-sets/:candidateSetId/preview", handlers.candidateApply, auth);
-  registerVersionedRoute(app, "POST", "/api/v1/boards/:boardId/candidate-sets/:candidateSetId/apply", handlers.candidateApply, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions", handlers.workspace, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId", handlers.workspace, auth);
-  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/exports/:format", handlers.workspace, auth);
+  const route = (method: "GET" | "POST", path: string, handler: ApiHandler, bodyLimit?: number) => {
+    registerVersionedRoute(app, method, path, handler, auth, bodyLimit);
+  };
+  route("GET", "/api/v1/projects/:projectId/webhooks", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/webhooks", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/webhooks/:subscriptionId/disable", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/webhooks/:subscriptionId/deliveries", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/webhook-deliveries", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/graphs", handlers.workflowGraph);
+  route("POST", "/api/v1/projects/:projectId/graphs", handlers.workflowGraph);
+  route("GET", "/api/v1/projects/:projectId/graphs/:graphId", handlers.workflowGraph);
+  route("POST", "/api/v1/projects/:projectId/graphs/:graphId/save", handlers.workflowGraph);
+  route("POST", "/api/v1/projects/:projectId/graphs/:graphId/runs", handlers.workflowRun);
+  route("POST", "/api/v1/projects/:projectId/graphs/:graphId/schedules", handlers.workflowSchedule);
+  route("GET", "/api/v1/projects/:projectId/runs/:runId", handlers.workflowRun);
+  route("GET", "/api/v1/projects/:projectId/runs/:runId/events", handlers.workflowRun);
+  route("POST", "/api/v1/projects/:projectId/runs/:runId/cancel", handlers.workflowRun);
+  route("POST", "/api/v1/projects/:projectId/runs/:runId/retry", handlers.workflowRun);
+  route("GET", "/api/v1/projects/:projectId/schedules", handlers.workflowSchedule);
+  route("GET", "/api/v1/projects/:projectId/schedules/:scheduleId", handlers.workflowSchedule);
+  route("GET", "/api/v1/projects/:projectId/schedules/:scheduleId/triggers", handlers.workflowSchedule);
+  route("POST", "/api/v1/projects/:projectId/schedules/:scheduleId/pause", handlers.workflowSchedule);
+  route("POST", "/api/v1/projects/:projectId/schedules/:scheduleId/resume", handlers.workflowSchedule);
+  route("POST", "/api/v1/boards/:boardId/tasks", handlers.agentLifecycle);
+  route("GET", "/api/v1/boards/:boardId/tasks/:taskId", handlers.agentLifecycle);
+  route("GET", "/api/v1/boards/:boardId/tasks/:taskId/events", handlers.agentLifecycle);
+  route("GET", "/api/v1/boards/:boardId/tasks/:taskId/candidate-sets", handlers.agentLifecycle);
+  route("GET", "/api/v1/boards/:boardId/candidate-sets/:candidateSetId/preview", handlers.candidateApply);
+  route("POST", "/api/v1/boards/:boardId/candidate-sets/:candidateSetId/apply", handlers.candidateApply);
+  route("GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/exports/:format", handlers.workspace);
 }
 
 function registerPostRoute(
@@ -226,8 +458,11 @@ function registerPostRoute(
       body: request.body,
     }, request, reply, auth);
   };
-  if (bodyLimit === undefined) app.post(path, routeHandler);
-  else app.post(path, { bodyLimit }, routeHandler);
+  const routeOptions = {
+    ...(bodyLimit === undefined ? {} : { bodyLimit }),
+    ...(auth === undefined ? {} : { onRequest: authenticateCookieOnRequest(auth) }),
+  };
+  app.post(path, routeOptions, routeHandler);
 }
 
 function registerGetRoute(
@@ -236,7 +471,7 @@ function registerGetRoute(
   handler: ApiHandler,
   auth: ProductAuthService | undefined,
 ): void {
-  app.get(path, async (request, reply) => {
+  app.get(path, auth === undefined ? {} : { onRequest: authenticateCookieOnRequest(auth) }, async (request, reply) => {
     return callApiHandler(handler, {
       method: request.method,
       path: request.raw.url,
@@ -524,7 +759,18 @@ export async function createProductServer(
 ): Promise<FastifyInstance> {
   const apiHandlers =
     options.apiHandlers === undefined ? undefined : validateApiHandlers(options.apiHandlers);
-  const app = Fastify({ logger: options.logger ?? false, routerOptions: { maxParamLength: 512 } });
+  const httpBoundary = normalizeHttpBoundary(options.httpBoundary);
+  const app = Fastify({
+    logger: options.logger ?? false,
+    routerOptions: { maxParamLength: 512 },
+    trustProxy: httpBoundary.trustProxyHops === 0 ? false : httpBoundary.trustProxyHops,
+    requestTimeout: httpBoundary.requestTimeoutMs,
+    keepAliveTimeout: httpBoundary.keepAliveTimeoutMs,
+    maxRequestsPerSocket: httpBoundary.maxRequestsPerSocket,
+  });
+  app.server.headersTimeout = httpBoundary.headersTimeoutMs;
+  app.server.maxHeadersCount = httpBoundary.maxHeadersCount;
+  registerHttpBoundary(app, httpBoundary);
 
   app.get("/health", async () => ({ status: "ok" as const }));
   app.get("/ready", async (_request, reply) => {

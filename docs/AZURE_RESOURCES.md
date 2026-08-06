@@ -213,6 +213,19 @@ the selected Agent provider. Production refuses development auth and fails start
 when mandatory auth, owner, webhook, database, or paired Runner configuration is
 missing.
 
+The Product public HTTP boundary is fail-closed. Azure configures the exact public
+origin and one trusted ingress proxy hop; API admission uses bounded fixed-window
+per-client-IP buckets for authentication, reads, and mutations while health,
+readiness, and static assets remain probe/load-safe. Cookie mutations require the
+exact production Origin, whereas Project PAT `/api/v1` calls remain available to
+non-browser clients without Origin. Cookie and PAT identity is resolved in
+`onRequest`, before Fastify parses even the explicitly enlarged upload bodies.
+All responses carry no-sniff, no-referrer, frame-denial, and restrictive permissions
+headers; APIs are `no-store` and production adds HSTS. Header, request-body receipt,
+keep-alive, header-count, and requests-per-socket bounds are explicit. The isolated
+Runner keeps its independent 300-second downstream deadline; handler execution
+deadlines are a separate runtime reliability control.
+
 `providerMode=aerial` also requires a non-placeholder HTTPS `aerialBaseUrl` and the
 `aerial-api-key` secret. Aerial image generation is enabled only when the workload
 receives a non-empty `imageModelId` (maximum 160 characters), which becomes

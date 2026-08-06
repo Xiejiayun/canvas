@@ -251,6 +251,32 @@ disabled. The `aerial-api-key` Key Vault secret must exist before either
 startup opens PostgreSQL, runs checksum-verified migrations under a PostgreSQL
 advisory lock, performs recovery, and only then reports ready.
 
+### Product HTTP boundary
+
+The public Product process trusts exactly one Azure ingress proxy hop and derives
+the client IP used by its fixed-window admission policy from that boundary. Bicep
+sets a 60-second window with separate per-IP limits of 30 authentication, 600 read,
+and 120 mutation requests. The counter map is capped at 10,000 keys; when no expired
+entry can be reclaimed it fails closed instead of growing memory without bound.
+`/health`, `/ready`, and static assets do not consume these API buckets. A rejected
+request returns `429` plus `Retry-After` before route work starts.
+
+Cookie-authenticated API mutations require an `Origin` exactly equal to
+`PRODUCT_PUBLIC_ORIGIN` in production. Project PAT requests under `/api/v1` remain
+usable by non-browser SDK and MCP clients without an Origin header. Cookie and PAT
+authentication run in Fastify `onRequest`, before JSON parsing, so an unauthenticated
+request cannot force Product to parse the 8 MiB, 28 MiB, or 72 MiB upload routes.
+
+Every Product response sends `nosniff`, `Referrer-Policy: no-referrer`, frame denial,
+and a restrictive Permissions Policy; every API response is `no-store`, and
+production adds one-year HSTS. Azure also sets a 15-second header timeout, a
+330-second request-body receipt timeout, a 5-second keep-alive timeout, at most 64
+headers, and at most 100 requests per socket. The Browser Runner keeps an independent
+300-second downstream deadline; this Node timeout does not bound handler execution.
+If another proxy is added or removed, change `HTTP_TRUST_PROXY_HOPS` to the exact
+bounded hop count and redeploy; an incorrect value changes the security identity
+used for rate limiting.
+
 ### Custom domain and Google redirect
 
 The Bicep parameters `customDomain` plus `customDomainCertificateId` configure the

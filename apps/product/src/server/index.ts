@@ -48,6 +48,23 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
         logger: true,
         runtime: { isReady: input.isReady },
         auth,
+        httpBoundary: {
+          production: config.nodeEnv === "production",
+          ...(config.publicOrigin === undefined ? {} : { publicOrigin: config.publicOrigin }),
+          trustProxyHops: config.httpTrustProxyHops ?? (config.nodeEnv === "production" ? 1 : 0),
+          headersTimeoutMs: config.httpHeadersTimeoutMs ?? 15_000,
+          requestTimeoutMs: config.httpRequestTimeoutMs ?? 330_000,
+          keepAliveTimeoutMs: config.httpKeepAliveTimeoutMs ?? 5_000,
+          maxHeadersCount: config.httpMaxHeadersCount ?? 64,
+          maxRequestsPerSocket: config.httpMaxRequestsPerSocket ?? 100,
+          rateLimit: {
+            windowMs: config.httpRateLimitWindowMs ?? 60_000,
+            authMax: config.httpRateLimitAuthMax ?? 30,
+            readMax: config.httpRateLimitReadMax ?? 600,
+            writeMax: config.httpRateLimitWriteMax ?? 120,
+            maxEntries: config.httpRateLimitMaxEntries ?? 10_000,
+          },
+        },
         apiHandlers: {
           workspace: input.workspaceHandler,
           workflowGraph: input.workflowGraphHandler,

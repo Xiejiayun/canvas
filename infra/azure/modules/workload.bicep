@@ -205,6 +205,54 @@ var productEnvironment = concat([
     value: '3000'
   }
   {
+    name: 'PRODUCT_PUBLIC_ORIGIN'
+    value: productBaseUrl
+  }
+  {
+    name: 'HTTP_TRUST_PROXY_HOPS'
+    value: '1'
+  }
+  {
+    name: 'HTTP_HEADERS_TIMEOUT_MS'
+    value: '15000'
+  }
+  {
+    name: 'HTTP_REQUEST_TIMEOUT_MS'
+    value: '330000'
+  }
+  {
+    name: 'HTTP_KEEP_ALIVE_TIMEOUT_MS'
+    value: '5000'
+  }
+  {
+    name: 'HTTP_MAX_HEADERS_COUNT'
+    value: '64'
+  }
+  {
+    name: 'HTTP_MAX_REQUESTS_PER_SOCKET'
+    value: '100'
+  }
+  {
+    name: 'HTTP_RATE_LIMIT_WINDOW_MS'
+    value: '60000'
+  }
+  {
+    name: 'HTTP_RATE_LIMIT_AUTH_MAX'
+    value: '30'
+  }
+  {
+    name: 'HTTP_RATE_LIMIT_READ_MAX'
+    value: '600'
+  }
+  {
+    name: 'HTTP_RATE_LIMIT_WRITE_MAX'
+    value: '120'
+  }
+  {
+    name: 'HTTP_RATE_LIMIT_MAX_ENTRIES'
+    value: '10000'
+  }
+  {
     name: 'DATABASE_URL'
     secretRef: 'database-url'
   }
