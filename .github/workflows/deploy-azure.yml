@@ -130,75 +130,17 @@ jobs:
       - name: Validate deployment inputs
         env:
           AERIAL_BASE_URL: ${{ inputs.aerial_base_url }}
+          AZURE_LOCATION: ${{ inputs.azure_location }}
           BUDGET_ALERT_EMAILS_JSON: ${{ inputs.budget_alert_emails_json }}
           CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
           CUSTOM_DOMAIN_CERTIFICATE_ID: ${{ inputs.custom_domain_certificate_id }}
+          ENVIRONMENT_NAME: ${{ inputs.environment_name }}
           IMAGE_MODEL_ID: ${{ inputs.image_model_id }}
           MONTHLY_BUDGET_USD: ${{ inputs.monthly_budget_usd }}
           OWNER_TAG: ${{ inputs.owner_tag }}
           PROVIDER_MODE: ${{ inputs.provider_mode }}
           RESOURCE_PREFIX: ${{ inputs.resource_prefix }}
-        run: |
-          set -euo pipefail
-          [[ "$RESOURCE_PREFIX" =~ ^[a-z0-9]{3,12}$ ]] || {
-            echo "resource_prefix must contain 3-12 lowercase letters or numbers" >&2
-            exit 1
-          }
-          [[ "$MONTHLY_BUDGET_USD" =~ ^[0-9]+$ ]] && (( MONTHLY_BUDGET_USD >= 1 && MONTHLY_BUDGET_USD <= 1000 )) || {
-            echo "monthly_budget_usd must be an integer from 1 through 1000" >&2
-            exit 1
-          }
-          [[ ${#OWNER_TAG} -le 256 && "$OWNER_TAG" =~ [^[:space:]] ]] || {
-            echo "owner_tag must contain a non-whitespace value of at most 256 characters" >&2
-            exit 1
-          }
-          jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("^[^@\\s]+@[^@\\s]+$"))' \
-            <<<"$BUDGET_ALERT_EMAILS_JSON" >/dev/null || {
-              echo "budget_alert_emails_json must be a non-empty JSON email-address array" >&2
-              exit 1
-            }
-          [[ ${#IMAGE_MODEL_ID} -le 160 ]] || {
-            echo "image_model_id must be at most 160 characters" >&2
-            exit 1
-          }
-          if [[ -n "$CUSTOM_DOMAIN" ]]; then
-            CUSTOM_DOMAIN="$CUSTOM_DOMAIN" node --input-type=module -e '
-              const value = process.env.CUSTOM_DOMAIN;
-              const labels = value.split(".");
-              const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-              if (value.length > 253 || labels.length < 2 || labels.some((part) => !label.test(part))) process.exit(1);
-            ' || {
-              echo "custom_domain must be a lowercase DNS hostname without scheme, port, or path" >&2
-              exit 1
-            }
-          fi
-          if [[ -n "$CUSTOM_DOMAIN_CERTIFICATE_ID" ]]; then
-            CUSTOM_DOMAIN_CERTIFICATE_ID="$CUSTOM_DOMAIN_CERTIFICATE_ID" node --input-type=module -e '
-              const value = process.env.CUSTOM_DOMAIN_CERTIFICATE_ID;
-              const id = /^\/subscriptions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/resourceGroups\/[^/]+\/providers\/Microsoft\.App\/managedEnvironments\/[^/]+\/(?:certificates|managedCertificates)\/[^/]+$/iu;
-              if (!id.test(value)) process.exit(1);
-            ' || {
-              echo "custom_domain_certificate_id must be a complete Container Apps Environment certificate ARM id" >&2
-              exit 1
-            }
-          fi
-          if [[ ( -n "$CUSTOM_DOMAIN" && -z "$CUSTOM_DOMAIN_CERTIFICATE_ID" ) || ( -z "$CUSTOM_DOMAIN" && -n "$CUSTOM_DOMAIN_CERTIFICATE_ID" ) ]]; then
-            echo "custom_domain and custom_domain_certificate_id must be provided together on every deployment" >&2
-            exit 1
-          fi
-          if [[ "$PROVIDER_MODE" == "aerial" ]]; then
-            [[ -n "$AERIAL_BASE_URL" ]] || {
-              echo "aerial_base_url is required in aerial mode" >&2
-              exit 1
-            }
-            AERIAL_BASE_URL="$AERIAL_BASE_URL" node --input-type=module -e '
-              const url = new URL(process.env.AERIAL_BASE_URL);
-              if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.hostname.endsWith(".invalid")) process.exit(1);
-            ' || {
-              echo "aerial_base_url must be a usable HTTPS URL without credentials, query, or fragment" >&2
-              exit 1
-            }
-          fi
+        run: node scripts/validate_azure_inputs.mjs
 
       - name: Prepare foundation parameters
         env:

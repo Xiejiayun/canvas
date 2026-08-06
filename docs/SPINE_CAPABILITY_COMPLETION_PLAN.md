@@ -1238,3 +1238,18 @@ depends on durable revision, graph, and Agent truth established earlier.
   tests 177/177, Azure verification 4/4, performance contracts 10/10,
   repository-wide lint and typecheck, and all production builds. This slice does
   not complete the external Azure and Google OAuth release evidence.
+- Phase 8 deployment batch 38 replaces the untested inline GitHub Bash preflight
+  with one executable Node contract shared by local operators, tests, and the
+  Azure workflow. It validates the environment, region, resource prefix, owner
+  tag, monthly budget, notification recipients, provider mode, Aerial endpoint,
+  image model, and paired custom-domain certificate ARM ID before any Azure
+  `what-if`; leading or trailing whitespace is rejected because later deployment
+  steps consume the original workflow values. A workflow-wiring test prevents the
+  shared validator or its environment bindings from silently drifting back to an
+  inline copy, and the Azure runbook includes the same local PowerShell preflight.
+  The real command-line path accepts the documented safe staging values, Azure
+  tests pass 8/8, both Bicep entry points compile without diagnostics, and the
+  complete repository gate passes with Product tests 352/352, Product Runtime
+  tests 177/177, performance contracts 10/10, repository-wide lint and typecheck,
+  and all production builds. This batch creates no Azure resource or persistent
+  credential and does not complete the external Azure or Google OAuth acceptance.

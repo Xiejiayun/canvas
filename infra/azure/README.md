@@ -96,6 +96,22 @@ to Azure through OIDC; do not create a long-lived Azure client secret for CI.
 
 ## 1. Validate and deploy the foundation
 
+Run the same input preflight used by GitHub Actions from the repository root
+before creating parameter files or starting an Azure `what-if`:
+
+```powershell
+$env:ENVIRONMENT_NAME = 'staging'
+$env:AZURE_LOCATION = 'eastasia'
+$env:RESOURCE_PREFIX = 'canvas'
+$env:OWNER_TAG = 'example-owner'
+$env:MONTHLY_BUDGET_USD = '75'
+$env:BUDGET_ALERT_EMAILS_JSON = '["owner@example.com"]'
+$env:PROVIDER_MODE = 'fake'
+node scripts/validate_azure_inputs.mjs
+```
+
+For Aerial or a custom domain, also set the optional inputs documented below.
+
 Compile both entry points before an Azure deployment:
 
 ```powershell
