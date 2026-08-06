@@ -383,12 +383,30 @@ export function CanvasAssistant({ state, operator, projectContext, workspaceAcce
   const activeId = state.busyGenerationIds.at(-1);
   const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId);
   const messages = state.conversations.slice(-8);
+  const orchestration = operator.orchestrationRuns.at(-1);
+  const activityAt = messages[0]?.createdAt ?? operator.selected?.task.task.createdAt ?? orchestration?.run.createdAt ?? state.history.at(-1)?.createdAt;
+  const activityDate = activityAt === undefined ? undefined : new Date(activityAt);
+  const activityDay = activityDate === undefined
+    ? "Today"
+    : activityDate.toDateString() === new Date().toDateString() ? "Today" : UI_DATE_FORMATTER.format(activityDate);
+  const creator = workspaceAccess?.actor.displayName;
+  const reviewedStepCount = state.prototypes.at(-1)?.generationSteps?.length ?? Math.max(1, state.history.length);
+  const orchestrationStepCount = orchestration?.run.phaseDag.length ?? 1;
+  const agentWorking = ["created", "planning", "queued", "running"].includes(operator.selected?.task.task.status ?? "");
+  const agentFailed = ["failed", "timed_out", "cancelled"].includes(operator.selected?.task.task.status ?? "");
+  const hasActivity = messages.length > 0 || activeGeneration !== undefined || operator.selected !== undefined;
   return <aside className="canvas-assistant" aria-label="Canvas chat">
     <header className="assistant-header"><span><MessageSquareText size={16} /></span><div><h2>Canvas Chat</h2><small>Structured creation with Canvas Agent</small></div><i title="Canvas runtime available" />{onClose === undefined ? null : <button className="assistant-close" type="button" onClick={onClose} aria-label="Close Canvas Chat"><X size={16} /></button>}</header>
     <div className="assistant-thread" aria-live="polite">
-      {messages.length === 0 && activeGeneration === undefined && operator.selected === undefined ? <div className="assistant-empty"><Sparkles size={18} /><strong>Build with Canvas</strong><p>Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects.</p></div> : messages.map((message) => <article key={message.id} className={`assistant-message ${message.role}`}><small>{message.role === "user" ? "You" : "Canvas"}</small><p>{message.text}</p></article>)}
-      {activeGeneration === undefined ? null : <CodexProgress prototype={activeGeneration} />}
-      <AgentActivity operator={operator} mutationDisabled={workspaceAccess?.capabilities.edit !== true} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} />
+      {!hasActivity ? <div className="assistant-empty"><Sparkles size={18} /><strong>Build with Canvas</strong><p>Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects.</p></div> : <>
+        <div className="assistant-day"><span>{activityDay}</span></div>
+        {creator === undefined ? null : <div className="assistant-created"><span>{creator.slice(0, 1).toUpperCase()}</span><p>Canvas created by <strong>{creator}</strong>{activityAt === undefined ? null : <time dateTime={activityAt}>{UI_DATE_FORMATTER.format(new Date(activityAt))}</time>}</p></div>}
+        {messages.map((message) => message.role === "user"
+          ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
+          : <details className="assistant-review" key={message.id} open><summary><span><Check size={14} />Reviewed</span><span>{reviewedStepCount} step{reviewedStepCount === 1 ? "" : "s"}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article></details>)}
+        {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span><LoaderCircle size={14} />Working</span><span>{activeGeneration.generationSteps?.length ?? 0} steps<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
+        {operator.selected === undefined ? null : <details className={`assistant-review${agentWorking ? " working" : agentFailed ? " failed" : ""}`} open><summary><span>{agentWorking ? <LoaderCircle size={14} /> : agentFailed ? <X size={14} /> : <Check size={14} />}{agentWorking ? "Working" : agentFailed ? "Needs attention" : "Reviewed"}</span><span>{orchestrationStepCount} step{orchestrationStepCount === 1 ? "" : "s"}<ChevronDown size={13} /></span></summary><AgentActivity operator={operator} mutationDisabled={workspaceAccess?.capabilities.edit !== true} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} /></details>}
+      </>}
     </div>
     <CanvasChatbox state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} readOnly={workspaceAccess?.capabilities.edit !== true} />
   </aside>;

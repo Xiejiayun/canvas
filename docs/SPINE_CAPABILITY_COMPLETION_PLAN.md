@@ -1224,3 +1224,17 @@ depends on durable revision, graph, and Agent truth established earlier.
   of Phase 7 restart, Restore, and complete-journey evidence. Azure-managed
   backup restore, deployed realtime/worker chaos, staged rollback, and external
   Google OAuth acceptance remain release-owner evidence.
+- Product experience batch 37 completes the remaining Spine-style Agent activity
+  hierarchy. Canvas Chat now derives one truthful timeline from the durable UI
+  state: day, authenticated creator, user request, completed Canvas response,
+  generation progress, and full Agent/Candidate review each keep their existing
+  semantics while rendering under collapsible `Working`, `Reviewed`, or
+  `Needs attention` summaries. Step counts come only from recorded generation or
+  orchestration data; failed and cancelled tasks never receive a success label.
+  Chromium acceptance at 1440x1000 and 390x844 proves the creator and Reviewed
+  metadata, open/collapse behavior, mobile assistant overlay, zero horizontal
+  overflow, and zero console or page errors. Focused App tests pass 17/17 and the
+  complete repository gate passes with Product tests 352/352, Product Runtime
+  tests 177/177, Azure verification 4/4, performance contracts 10/10,
+  repository-wide lint and typecheck, and all production builds. This slice does
+  not complete the external Azure and Google OAuth release evidence.
