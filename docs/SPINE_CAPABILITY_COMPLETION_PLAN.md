@@ -1207,3 +1207,20 @@ depends on durable revision, graph, and Agent truth established earlier.
   Product Runtime tests 177/177, Azure verification 4/4, performance contracts
   10/10, repository-wide lint and typecheck, and all production builds. This
   slice does not complete the remaining Phase 7 or external release evidence.
+- Phase 7 batch 36 closes the reproducible local PostgreSQL/runtime restart and
+  recovery gate. The root `pnpm test:postgres` command now runs both the store
+  contracts and the Product Runtime lifecycle instead of silently stopping after
+  the persistence package. The real Docker-backed PostgreSQL store suite passes
+  177/177, including pool reconstruction, candidate/board atomicity, Restore
+  provenance, worker lease recovery, Agent and Workflow restart reads, share
+  links, comments, access control, schedules, webhooks, migration replay, and
+  rollback at every injected write boundary. The Product Runtime PostgreSQL
+  lifecycle passes 1/1: it exercises the same Project through Google identity,
+  membership, presence, comments, sharing, workflows, schedules, webhooks,
+  generation, candidate preview/apply, image and UI/Diagram export, context,
+  variants, append-only Restore, Frames, and Research; stops and reconstructs the
+  runtime twice; proves the durable projections byte-for-byte; and successfully
+  applies new work after restart. This closes the local database/runtime portion
+  of Phase 7 restart, Restore, and complete-journey evidence. Azure-managed
+  backup restore, deployed realtime/worker chaos, staged rollback, and external
+  Google OAuth acceptance remain release-owner evidence.
