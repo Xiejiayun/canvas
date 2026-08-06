@@ -61,6 +61,49 @@ export interface CanvasWorkflowRunSnapshot {
   failureReason?: string;
 }
 
+export type CanvasWorkflowScheduleCadence =
+  | { kind: "daily"; timeOfDay: string; timeZone: string }
+  | { kind: "weekly"; daysOfWeek: number[]; timeOfDay: string; timeZone: string }
+  | { kind: "custom"; intervalMinutes: number; startsAt: string };
+
+export interface CanvasWorkflowSchedule {
+  projectId: string;
+  scheduleId: string;
+  graphId: string;
+  name: string;
+  cadence: CanvasWorkflowScheduleCadence;
+  policy: { maxParallelism: number; maxAttemptsPerBlock: number };
+  status: "active" | "paused";
+  nextRunAt: string;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string;
+  updatedAt: string;
+  lastTriggeredAt?: string;
+  lastRunId?: string;
+  pausedBy?: string;
+  pausedAt?: string;
+}
+
+export interface CanvasWorkflowScheduleTrigger {
+  projectId: string;
+  scheduleId: string;
+  triggerId: string;
+  scheduledFor: string;
+  triggeredAt: string;
+  status: "run_created" | "failed";
+  graphVersion?: number;
+  runId?: string;
+  errorCode?: string;
+}
+
+export interface CreateCanvasWorkflowScheduleInput {
+  name: string;
+  cadence: CanvasWorkflowScheduleCadence;
+  policy?: { maxParallelism: number; maxAttemptsPerBlock: number };
+  idempotencyKey: string;
+}
+
 export interface CanvasSelectionProjection {
   selectedElementIds: string[];
   selectedArtifactRevisionId?: string;
@@ -477,6 +520,31 @@ export class CanvasClient {
 
   startRun(projectId: string, graphId: string, input: { idempotencyKey: string; maxParallelism?: number; maxAttemptsPerBlock?: number }, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; snapshot: CanvasWorkflowRunSnapshot } & CanvasJsonObject> {
     return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/graphs/${segment(graphId, "graphId")}/runs`, input as unknown as CanvasJsonObject, options);
+  }
+
+  listSchedules(projectId: string, graphId?: string, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; schedules: CanvasWorkflowSchedule[] } & CanvasJsonObject> {
+    const query = graphId === undefined ? "" : `?graphId=${segment(graphId, "graphId")}`;
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/schedules${query}`, undefined, options);
+  }
+
+  getSchedule(projectId: string, scheduleId: string, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; schedule: CanvasWorkflowSchedule } & CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/schedules/${segment(scheduleId, "scheduleId")}`, undefined, options);
+  }
+
+  createSchedule(projectId: string, graphId: string, input: CreateCanvasWorkflowScheduleInput, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; schedule: CanvasWorkflowSchedule } & CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/graphs/${segment(graphId, "graphId")}/schedules`, input as unknown as CanvasJsonObject, options);
+  }
+
+  pauseSchedule(projectId: string, scheduleId: string, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; schedule: CanvasWorkflowSchedule } & CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/schedules/${segment(scheduleId, "scheduleId")}/pause`, {}, options);
+  }
+
+  resumeSchedule(projectId: string, scheduleId: string, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; schedule: CanvasWorkflowSchedule } & CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/schedules/${segment(scheduleId, "scheduleId")}/resume`, {}, options);
+  }
+
+  listScheduleTriggers(projectId: string, scheduleId: string, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; schedule: CanvasWorkflowSchedule; triggers: CanvasWorkflowScheduleTrigger[] } & CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/schedules/${segment(scheduleId, "scheduleId")}/triggers`, undefined, options);
   }
 
   getRun(projectId: string, runId: string, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; snapshot: CanvasWorkflowRunSnapshot } & CanvasJsonObject> {

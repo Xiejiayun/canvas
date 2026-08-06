@@ -964,6 +964,32 @@ depends on durable revision, graph, and Agent truth established earlier.
   requests. TypeScript/Python SDKs, authenticated MCP, Webhooks and scheduled
   automation, real Google OAuth-client acceptance, and the final Azure
   deployment audit remain; Phase 6 is not complete.
+- Phase 6 batch 28 completes scheduled Workflow automation at the documented
+  Spine daily, weekly, and custom cadence boundary. PostgreSQL v31 persists
+  Project-owned schedules, create idempotency, active/retained quotas, expiring
+  worker leases, planned and actual trigger time, pinned Graph version, Run ID,
+  and visible closed failure history. Wall-clock recurrence is IANA-time-zone and
+  DST safe; runtime downtime produces one overdue Run and advances from recovery
+  instead of flooding historical intervals. Every occurrence creates a new
+  deterministic immutable Workflow Run pinned to the current Graph revision,
+  making a crash between Run creation and trigger acknowledgement replay-safe.
+  Owners and editors create, pause, and resume while every Project member may
+  inspect. Cookie routes, `/api/v1`, TypeScript/Python SDKs, and a compact
+  Workflow Studio panel expose creation, status, next/last occurrence, and
+  trigger history. The panel expresses the complete custom interval contract in
+  minutes, hours, or days and remains usable at 600 px. Product tests pass
+  327/327, Product Runtime tests pass 176/176, Persistence unit tests pass
+  107/107, TypeScript/Python SDK tests pass 5/5 and 4/4, the complete 177-case
+  real PostgreSQL contract suite and Product Runtime PostgreSQL E2E pass, and
+  repository-wide verification succeeds. The PostgreSQL suite explicitly proves
+  delayed create replay, live/expired lease handling, and concurrent create and
+  resume serialization at the 50-active quota. Fresh isolated PostgreSQL and
+  production-build browser acceptance created a real Graph and a 90-minute
+  schedule, rendered the exact `Every 90 minutes` result, kept the panel fully
+  visible without horizontal overflow at 1440 x 900 and 600 x 780, and produced
+  zero console warnings or errors. Azure guidance keeps one Product replica and
+  documents the bounded poll setting. Real Google OAuth-client acceptance and
+  the final Azure deployment audit remain; Phase 6 is not complete.
 - Phase 6 batch 25 is complete: `@societas/canvas-sdk` provides a dependency-free
   TypeScript client for Node.js 18+ and modern browsers, and
   `societas-canvas-sdk` provides a Python 3.11+ standard-library client. Both

@@ -29,7 +29,8 @@ The client keeps credentials in memory only, refuses redirects, verifies
 `x-canvas-api-version: 1`, bounds JSON and download sizes, and maps server
 failures to credential-free `CanvasApiError` values.
 
-Available methods cover Project Webhooks and delivery history, Workflow Graphs and
-Runs, Run polling and events, Agent Tasks, candidate preview and atomic apply,
-Artifact revision history, and binary or inline exports. See
+Available methods cover Project Webhooks and delivery history, Workflow Graphs,
+scheduled or immediate Runs, schedule pause/resume and trigger history, Run
+polling and events, Agent Tasks, candidate preview and atomic apply, Artifact
+revision history, and binary or inline exports. See
 [`examples/run_workflow.py`](./examples/run_workflow.py).

@@ -155,6 +155,11 @@ only as a read-only file and set `WEBHOOK_SIGNING_KEY_FILE` to that path. Keep t
 default bounded poll/timeout values unless load tests justify a change; the Browser
 Runner must never receive this key.
 
+Keep `WORKFLOW_SCHEDULE_POLL_MS=1000` unless measured database load justifies a
+slower bounded poll. Scheduled Runs share the Product worker's PostgreSQL lease
+and graceful-shutdown boundary, so keep `minReplicas=1`; deploys and rollbacks may
+delay an occurrence, but recovery coalesces downtime without a catch-up flood.
+
 The same Container App revision also runs `Dockerfile.browser-runner` as a sidecar:
 
 - public ingress targets only the Product container on port `3000`;

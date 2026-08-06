@@ -97,6 +97,60 @@ describe("workflow API client", () => {
     ]);
   });
 
+  it("maps and validates recurring schedule operations", async () => {
+    const calls: Array<{ path: string; method: string }> = [];
+    const schedule = {
+      projectId: "project-1",
+      scheduleId: "schedule-1",
+      graphId: "graph-1",
+      name: "Daily monitor",
+      cadence: { kind: "daily" as const, timeOfDay: "09:00", timeZone: "UTC" },
+      policy: { maxParallelism: 4, maxAttemptsPerBlock: 2 },
+      status: "active" as const,
+      nextRunAt: "2026-08-01T09:00:00.000Z",
+      createdBy: "human-1",
+      createdAt: NOW,
+      updatedBy: "human-1",
+      updatedAt: NOW,
+    };
+    const trigger = {
+      projectId: "project-1",
+      scheduleId: "schedule-1",
+      triggerId: "trigger-1",
+      scheduledFor: "2026-08-01T09:00:00.000Z",
+      triggeredAt: "2026-08-01T09:00:01.000Z",
+      status: "run_created",
+      graphVersion: 1,
+      runId: "run-1",
+    };
+    const api = createWorkflowApi(async (input, init) => {
+      const path = String(input);
+      calls.push({ path, method: init?.method ?? "GET" });
+      if (path.endsWith("/triggers")) return json({ schemaVersion: 1, schedule, triggers: [trigger] });
+      if (path.endsWith("/workflow-schedules?graphId=graph-1")) return json({ schemaVersion: 1, schedules: [schedule] });
+      return json({ schemaVersion: 1, schedule });
+    });
+
+    expect(await api.listSchedules("project-1", "graph-1")).toEqual([schedule]);
+    expect((await api.getSchedule("project-1", "schedule-1")).scheduleId).toBe("schedule-1");
+    await api.createSchedule("project-1", "graph-1", {
+      name: "Daily monitor",
+      cadence: { kind: "daily", timeOfDay: "09:00", timeZone: "UTC" },
+      idempotencyKey: "schedule-create-1",
+    });
+    await api.pauseSchedule("project-1", "schedule-1");
+    await api.resumeSchedule("project-1", "schedule-1");
+    expect((await api.listScheduleTriggers("project-1", "schedule-1")).triggers[0]).toEqual(trigger);
+    expect(calls).toEqual([
+      { method: "GET", path: "/api/projects/project-1/workflow-schedules?graphId=graph-1" },
+      { method: "GET", path: "/api/projects/project-1/workflow-schedules/schedule-1" },
+      { method: "POST", path: "/api/projects/project-1/workflows/graph-1/schedules" },
+      { method: "POST", path: "/api/projects/project-1/workflow-schedules/schedule-1/pause" },
+      { method: "POST", path: "/api/projects/project-1/workflow-schedules/schedule-1/resume" },
+      { method: "GET", path: "/api/projects/project-1/workflow-schedules/schedule-1/triggers" },
+    ]);
+  });
+
   it("decodes model routes, immutable branch lineage, comparison, and decisions", async () => {
     const branchRun: WorkflowRun = {
       ...run().run,

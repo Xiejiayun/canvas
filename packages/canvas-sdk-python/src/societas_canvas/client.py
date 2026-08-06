@@ -343,6 +343,25 @@ class CanvasClient:
     def start_run(self, project_id: str, graph_id: str, input: JsonObject) -> JsonObject:
         return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/graphs/{_segment(graph_id, 'graph_id')}/runs", input)
 
+    def list_schedules(self, project_id: str, graph_id: str | None = None) -> JsonObject:
+        query = "" if graph_id is None else f"?graphId={_segment(graph_id, 'graph_id')}"
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/schedules{query}")
+
+    def get_schedule(self, project_id: str, schedule_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/schedules/{_segment(schedule_id, 'schedule_id')}")
+
+    def create_schedule(self, project_id: str, graph_id: str, input: JsonObject) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/graphs/{_segment(graph_id, 'graph_id')}/schedules", input)
+
+    def pause_schedule(self, project_id: str, schedule_id: str) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/schedules/{_segment(schedule_id, 'schedule_id')}/pause", {})
+
+    def resume_schedule(self, project_id: str, schedule_id: str) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/schedules/{_segment(schedule_id, 'schedule_id')}/resume", {})
+
+    def list_schedule_triggers(self, project_id: str, schedule_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/schedules/{_segment(schedule_id, 'schedule_id')}/triggers")
+
     def get_run(self, project_id: str, run_id: str) -> JsonObject:
         return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/runs/{_segment(run_id, 'run_id')}")
 

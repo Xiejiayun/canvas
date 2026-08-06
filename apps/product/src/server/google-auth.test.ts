@@ -242,6 +242,7 @@ describe("Google authentication", () => {
       workspace: handler,
       workflowGraph: handler,
       workflowRun: handler,
+      workflowSchedule: handler,
       boardCommand: handler,
       candidateApply: handler,
       undoRedo: handler,

@@ -40,3 +40,6 @@ export * from "./workflow-deep-research-provider.js";
 export * from "./workflow-browser-provider.js";
 export * from "./workflow-image-provider.js";
 export * from "./workflow-run-handler.js";
+export * from "./workflow-schedule-handler.js";
+export * from "./workflow-schedule-recurrence.js";
+export * from "./workflow-schedule-worker.js";

@@ -29,6 +29,12 @@ export interface WorkflowApi {
     idempotencyKey: string,
   ): Promise<WorkflowGraphDocument>;
   startRun(projectId: string, graphId: string, idempotencyKey: string): Promise<WorkflowRunSnapshot>;
+  listSchedules(projectId: string, graphId?: string): Promise<WorkflowSchedule[]>;
+  getSchedule(projectId: string, scheduleId: string): Promise<WorkflowSchedule>;
+  createSchedule(projectId: string, graphId: string, input: CreateWorkflowScheduleInput): Promise<WorkflowSchedule>;
+  pauseSchedule(projectId: string, scheduleId: string): Promise<WorkflowSchedule>;
+  resumeSchedule(projectId: string, scheduleId: string): Promise<WorkflowSchedule>;
+  listScheduleTriggers(projectId: string, scheduleId: string): Promise<{ schedule: WorkflowSchedule; triggers: WorkflowScheduleTrigger[] }>;
   getRun(projectId: string, runId: string): Promise<WorkflowRunSnapshot>;
   listRunEvents(projectId: string, runId: string, afterSequence?: number): Promise<WorkflowRunEvent[]>;
   listBranchRuns(projectId: string, baseRunId: string): Promise<WorkflowRunSnapshot[]>;
@@ -55,6 +61,49 @@ export interface WorkflowResearchSourceOption {
   revisionId: string;
   kind: "note" | "file" | "web_page" | "youtube_transcript" | "folder_synthesis";
   title: string;
+}
+
+export type WorkflowScheduleCadence =
+  | { kind: "daily"; timeOfDay: string; timeZone: string }
+  | { kind: "weekly"; daysOfWeek: number[]; timeOfDay: string; timeZone: string }
+  | { kind: "custom"; intervalMinutes: number; startsAt: string };
+
+export interface CreateWorkflowScheduleInput {
+  name: string;
+  cadence: WorkflowScheduleCadence;
+  policy?: { maxParallelism: number; maxAttemptsPerBlock: number };
+  idempotencyKey: string;
+}
+
+export interface WorkflowSchedule {
+  projectId: string;
+  scheduleId: string;
+  graphId: string;
+  name: string;
+  cadence: WorkflowScheduleCadence;
+  policy: { maxParallelism: number; maxAttemptsPerBlock: number };
+  status: "active" | "paused";
+  nextRunAt: string;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string;
+  updatedAt: string;
+  lastTriggeredAt?: string;
+  lastRunId?: string;
+  pausedBy?: string;
+  pausedAt?: string;
+}
+
+export interface WorkflowScheduleTrigger {
+  projectId: string;
+  scheduleId: string;
+  triggerId: string;
+  scheduledFor: string;
+  triggeredAt: string;
+  status: "run_created" | "failed";
+  graphVersion?: number;
+  runId?: string;
+  errorCode?: string;
 }
 
 export interface WorkflowRuntimeConfiguration {
@@ -310,6 +359,93 @@ function snapshot(value: unknown): WorkflowRunSnapshot {
   return structuredClone(item) as unknown as WorkflowRunSnapshot;
 }
 
+function scheduleCadence(value: unknown, path: string): WorkflowScheduleCadence {
+  const item = record(value, path);
+  const kind = enumValue(item["kind"], ["daily", "weekly", "custom"] as const, `${path}.kind`);
+  if (kind === "daily") {
+    exact(item, ["kind", "timeOfDay", "timeZone"], path);
+    return { kind, timeOfDay: string(item["timeOfDay"], `${path}.timeOfDay`), timeZone: string(item["timeZone"], `${path}.timeZone`) };
+  }
+  if (kind === "weekly") {
+    exact(item, ["kind", "daysOfWeek", "timeOfDay", "timeZone"], path);
+    if (!Array.isArray(item["daysOfWeek"]) || item["daysOfWeek"].length === 0) throw new Error(`${path}.daysOfWeek must be a non-empty array`);
+    return {
+      kind,
+      daysOfWeek: item["daysOfWeek"].map((day, index) => safeInteger(day, `${path}.daysOfWeek[${index}]`, 1)),
+      timeOfDay: string(item["timeOfDay"], `${path}.timeOfDay`),
+      timeZone: string(item["timeZone"], `${path}.timeZone`),
+    };
+  }
+  exact(item, ["kind", "intervalMinutes", "startsAt"], path);
+  return {
+    kind,
+    intervalMinutes: safeInteger(item["intervalMinutes"], `${path}.intervalMinutes`, 60),
+    startsAt: timestamp(item["startsAt"], `${path}.startsAt`),
+  };
+}
+
+function schedule(value: unknown, path: string): WorkflowSchedule {
+  const item = record(value, path);
+  exact(item, [
+    "projectId", "scheduleId", "graphId", "name", "cadence", "policy", "status",
+    "nextRunAt", "lastTriggeredAt", "lastRunId", "createdBy", "createdAt", "updatedBy",
+    "updatedAt", "pausedBy", "pausedAt",
+  ], path);
+  const policy = record(item["policy"], `${path}.policy`);
+  exact(policy, ["maxParallelism", "maxAttemptsPerBlock"], `${path}.policy`);
+  const status = enumValue(item["status"], ["active", "paused"] as const, `${path}.status`);
+  const pausedBy = item["pausedBy"] === undefined ? undefined : string(item["pausedBy"], `${path}.pausedBy`);
+  const pausedAt = optionalTimestamp(item["pausedAt"], `${path}.pausedAt`);
+  if ((status === "active" && (pausedBy !== undefined || pausedAt !== undefined))
+    || (status === "paused" && (pausedBy === undefined || pausedAt === undefined))) {
+    throw new Error(`${path} has incoherent pause state`);
+  }
+  return {
+    projectId: string(item["projectId"], `${path}.projectId`),
+    scheduleId: string(item["scheduleId"], `${path}.scheduleId`),
+    graphId: string(item["graphId"], `${path}.graphId`),
+    name: string(item["name"], `${path}.name`),
+    cadence: scheduleCadence(item["cadence"], `${path}.cadence`),
+    policy: {
+      maxParallelism: safeInteger(policy["maxParallelism"], `${path}.policy.maxParallelism`, 1),
+      maxAttemptsPerBlock: safeInteger(policy["maxAttemptsPerBlock"], `${path}.policy.maxAttemptsPerBlock`, 1),
+    },
+    status,
+    nextRunAt: timestamp(item["nextRunAt"], `${path}.nextRunAt`),
+    createdBy: string(item["createdBy"], `${path}.createdBy`),
+    createdAt: timestamp(item["createdAt"], `${path}.createdAt`),
+    updatedBy: string(item["updatedBy"], `${path}.updatedBy`),
+    updatedAt: timestamp(item["updatedAt"], `${path}.updatedAt`),
+    ...(item["lastTriggeredAt"] === undefined ? {} : { lastTriggeredAt: timestamp(item["lastTriggeredAt"], `${path}.lastTriggeredAt`) }),
+    ...(item["lastRunId"] === undefined ? {} : { lastRunId: string(item["lastRunId"], `${path}.lastRunId`) }),
+    ...(pausedBy === undefined || pausedAt === undefined ? {} : { pausedBy, pausedAt }),
+  };
+}
+
+function scheduleTrigger(value: unknown, path: string): WorkflowScheduleTrigger {
+  const item = record(value, path);
+  exact(item, ["projectId", "scheduleId", "triggerId", "scheduledFor", "triggeredAt", "status", "graphVersion", "runId", "errorCode"], path);
+  const status = enumValue(item["status"], ["run_created", "failed"] as const, `${path}.status`);
+  const graphVersion = item["graphVersion"] === undefined ? undefined : safeInteger(item["graphVersion"], `${path}.graphVersion`, 1);
+  const runId = item["runId"] === undefined ? undefined : string(item["runId"], `${path}.runId`);
+  const errorCode = item["errorCode"] === undefined ? undefined : string(item["errorCode"], `${path}.errorCode`);
+  if ((status === "run_created" && (graphVersion === undefined || runId === undefined || errorCode !== undefined))
+    || (status === "failed" && (runId !== undefined || errorCode === undefined))) {
+    throw new Error(`${path} has an incoherent result`);
+  }
+  return {
+    projectId: string(item["projectId"], `${path}.projectId`),
+    scheduleId: string(item["scheduleId"], `${path}.scheduleId`),
+    triggerId: string(item["triggerId"], `${path}.triggerId`),
+    scheduledFor: timestamp(item["scheduledFor"], `${path}.scheduledFor`),
+    triggeredAt: timestamp(item["triggeredAt"], `${path}.triggeredAt`),
+    status,
+    ...(graphVersion === undefined ? {} : { graphVersion }),
+    ...(runId === undefined ? {} : { runId }),
+    ...(errorCode === undefined ? {} : { errorCode }),
+  };
+}
+
 const EVENT_TYPES = [
   "run_started", "block_started", "block_succeeded", "block_failed",
   "run_cancel_requested", "run_cancelled", "run_succeeded", "run_failed",
@@ -415,6 +551,46 @@ export function createWorkflowApi(fetcher: Fetcher = fetch): WorkflowApi {
         `${projectPath(projectId)}/workflows/${encodeURIComponent(graphId)}/runs`,
         post({ idempotencyKey, maxParallelism: 4, maxAttemptsPerBlock: 2 }),
       ));
+    },
+    async listSchedules(projectId, graphId) {
+      const query = graphId === undefined ? "" : `?graphId=${encodeURIComponent(graphId)}`;
+      const body = record(await request(`${projectPath(projectId)}/workflow-schedules${query}`), "response");
+      exact(body, ["schemaVersion", "schedules"], "response");
+      if (body["schemaVersion"] !== 1 || !Array.isArray(body["schedules"])) throw new Error("response.schedules is invalid");
+      return body["schedules"].map((value, index) => schedule(value, `response.schedules[${index}]`));
+    },
+    async getSchedule(projectId, scheduleId) {
+      const body = record(await request(`${projectPath(projectId)}/workflow-schedules/${encodeURIComponent(scheduleId)}`), "response");
+      exact(body, ["schemaVersion", "schedule"], "response");
+      if (body["schemaVersion"] !== 1) throw new Error("response.schemaVersion is unsupported");
+      return schedule(body["schedule"], "response.schedule");
+    },
+    async createSchedule(projectId, graphId, input) {
+      const body = record(await request(`${projectPath(projectId)}/workflows/${encodeURIComponent(graphId)}/schedules`, post(input)), "response");
+      exact(body, ["schemaVersion", "schedule"], "response");
+      if (body["schemaVersion"] !== 1) throw new Error("response.schemaVersion is unsupported");
+      return schedule(body["schedule"], "response.schedule");
+    },
+    async pauseSchedule(projectId, scheduleId) {
+      const body = record(await request(`${projectPath(projectId)}/workflow-schedules/${encodeURIComponent(scheduleId)}/pause`, post({})), "response");
+      exact(body, ["schemaVersion", "schedule"], "response");
+      if (body["schemaVersion"] !== 1) throw new Error("response.schemaVersion is unsupported");
+      return schedule(body["schedule"], "response.schedule");
+    },
+    async resumeSchedule(projectId, scheduleId) {
+      const body = record(await request(`${projectPath(projectId)}/workflow-schedules/${encodeURIComponent(scheduleId)}/resume`, post({})), "response");
+      exact(body, ["schemaVersion", "schedule"], "response");
+      if (body["schemaVersion"] !== 1) throw new Error("response.schemaVersion is unsupported");
+      return schedule(body["schedule"], "response.schedule");
+    },
+    async listScheduleTriggers(projectId, scheduleId) {
+      const body = record(await request(`${projectPath(projectId)}/workflow-schedules/${encodeURIComponent(scheduleId)}/triggers`), "response");
+      exact(body, ["schemaVersion", "schedule", "triggers"], "response");
+      if (body["schemaVersion"] !== 1 || !Array.isArray(body["triggers"])) throw new Error("response.triggers is invalid");
+      return {
+        schedule: schedule(body["schedule"], "response.schedule"),
+        triggers: body["triggers"].map((value, index) => scheduleTrigger(value, `response.triggers[${index}]`)),
+      };
     },
     async getRun(projectId, runId) {
       return runBody(await request(`${projectPath(projectId)}/workflow-runs/${encodeURIComponent(runId)}`));

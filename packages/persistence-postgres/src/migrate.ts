@@ -1924,7 +1924,125 @@ const MIGRATIONS: readonly Migration[] = [
          CONSTRAINT project_webhook_delivery_attempt_outcome_check CHECK (
            outcome IN ('delivered', 'retrying', 'failed')
          )
+      )`,
+    ],
+  },
+  {
+    version: 31,
+    name: "workflow_schedules",
+    statements: [
+      `CREATE TABLE workflow_schedule (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         schedule_id TEXT NOT NULL,
+         graph_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         cadence JSONB NOT NULL,
+         policy JSONB NOT NULL,
+         status TEXT NOT NULL,
+         next_run_at TIMESTAMPTZ NOT NULL,
+         last_triggered_at TIMESTAMPTZ,
+         last_run_id TEXT,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_by TEXT NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         paused_by TEXT,
+         paused_at TIMESTAMPTZ,
+         lease_token TEXT,
+         lease_until TIMESTAMPTZ,
+         CONSTRAINT workflow_schedule_pkey
+           PRIMARY KEY (tenant_id, project_id, schedule_id),
+         CONSTRAINT workflow_schedule_graph_fkey
+           FOREIGN KEY (project_id, graph_id)
+           REFERENCES workflow_graph (project_id, graph_id),
+         CONSTRAINT workflow_schedule_identity_check CHECK (
+           tenant_id <> '' AND project_id <> '' AND schedule_id <> '' AND graph_id <> ''
+           AND length(btrim(name)) BETWEEN 1 AND 80
+           AND created_by <> '' AND updated_by <> ''
+         ),
+         CONSTRAINT workflow_schedule_json_check CHECK (
+           jsonb_typeof(cadence) = 'object' AND jsonb_typeof(policy) = 'object'
+         ),
+         CONSTRAINT workflow_schedule_status_check CHECK (
+           status IN ('active', 'paused')
+         ),
+         CONSTRAINT workflow_schedule_pause_check CHECK (
+           (status = 'active' AND paused_by IS NULL AND paused_at IS NULL)
+           OR (status = 'paused' AND paused_by IS NOT NULL AND paused_by <> ''
+             AND paused_at IS NOT NULL AND paused_at >= created_at)
+         ),
+         CONSTRAINT workflow_schedule_time_check CHECK (
+           created_at <= updated_at
+           AND next_run_at > created_at
+           AND (last_triggered_at IS NULL OR last_triggered_at >= created_at)
+         ),
+         CONSTRAINT workflow_schedule_last_run_check CHECK (
+           (last_triggered_at IS NULL AND last_run_id IS NULL)
+           OR last_triggered_at IS NOT NULL
+         ),
+         CONSTRAINT workflow_schedule_lease_check CHECK (
+           (lease_token IS NULL AND lease_until IS NULL)
+           OR (lease_token IS NOT NULL AND lease_token <> '' AND lease_until IS NOT NULL)
+         )
        )`,
+      `CREATE INDEX workflow_schedule_due_idx
+         ON workflow_schedule (next_run_at, schedule_id)
+         WHERE status = 'active'`,
+      `CREATE INDEX workflow_schedule_graph_idx
+         ON workflow_schedule
+         (tenant_id, project_id, graph_id, status, created_at DESC, schedule_id)`,
+      `CREATE TABLE workflow_schedule_create_idempotency (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         idempotency_key TEXT NOT NULL,
+         request_hash TEXT NOT NULL,
+         schedule_id TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         CONSTRAINT workflow_schedule_create_idempotency_pkey
+           PRIMARY KEY (tenant_id, project_id, actor_id, idempotency_key),
+         CONSTRAINT workflow_schedule_create_schedule_fkey
+           FOREIGN KEY (tenant_id, project_id, schedule_id)
+           REFERENCES workflow_schedule (tenant_id, project_id, schedule_id)
+       )`,
+      `CREATE TABLE workflow_schedule_trigger (
+         tenant_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         schedule_id TEXT NOT NULL,
+         trigger_id TEXT NOT NULL,
+         scheduled_for TIMESTAMPTZ NOT NULL,
+         triggered_at TIMESTAMPTZ NOT NULL,
+         status TEXT NOT NULL,
+         graph_version BIGINT,
+         run_id TEXT,
+         error_code TEXT,
+         CONSTRAINT workflow_schedule_trigger_pkey
+           PRIMARY KEY (tenant_id, project_id, trigger_id),
+         CONSTRAINT workflow_schedule_trigger_occurrence_key
+           UNIQUE (tenant_id, project_id, schedule_id, scheduled_for),
+         CONSTRAINT workflow_schedule_trigger_schedule_fkey
+           FOREIGN KEY (tenant_id, project_id, schedule_id)
+           REFERENCES workflow_schedule (tenant_id, project_id, schedule_id),
+         CONSTRAINT workflow_schedule_trigger_run_fkey
+           FOREIGN KEY (project_id, run_id)
+           REFERENCES workflow_run (project_id, run_id),
+         CONSTRAINT workflow_schedule_trigger_identity_check CHECK (
+           trigger_id <> '' AND scheduled_for <= triggered_at
+         ),
+         CONSTRAINT workflow_schedule_trigger_status_check CHECK (
+           status IN ('run_created', 'failed')
+         ),
+         CONSTRAINT workflow_schedule_trigger_result_check CHECK (
+           (status = 'run_created' AND graph_version IS NOT NULL AND graph_version >= 1
+             AND run_id IS NOT NULL AND run_id <> '' AND error_code IS NULL)
+           OR (status = 'failed' AND run_id IS NULL
+             AND error_code IS NOT NULL AND error_code <> '')
+         )
+       )`,
+      `CREATE INDEX workflow_schedule_trigger_history_idx
+         ON workflow_schedule_trigger
+         (tenant_id, project_id, schedule_id, scheduled_for DESC, trigger_id)`,
     ],
   },
 ];

@@ -53,6 +53,8 @@ class CanvasClientTests(unittest.TestCase):
             calls.append(request)
             if "/webhooks" in request.url or request.url.endswith("/webhook-deliveries"):
                 return response({"webhooks": [], "deliveries": []})
+            if "/schedules" in request.url:
+                return response({"schemaVersion": 1, "schedule": {}, "schedules": [], "triggers": []})
             if request.url.endswith("/exports/svg"):
                 return response({"schemaVersion": 1, "format": "svg", "content": "<svg/>"})
             if "/artifacts/" in request.url and request.url.endswith("/revisions"):
@@ -94,6 +96,16 @@ class CanvasClientTests(unittest.TestCase):
         client.create_graph("project one", {"blocks": [], "edges": [], "idempotencyKey": "create"})
         client.save_graph("project one", "graph:one", {"expectedVersion": 1, "blocks": [], "edges": [], "idempotencyKey": "save"})
         client.start_run("project one", "graph:one", {"idempotencyKey": "start"})
+        client.list_schedules("project one", "graph:one")
+        client.get_schedule("project one", "schedule:one")
+        client.create_schedule("project one", "graph:one", {
+            "name": "Daily",
+            "cadence": {"kind": "daily", "timeOfDay": "09:00", "timeZone": "UTC"},
+            "idempotencyKey": "schedule-create",
+        })
+        client.pause_schedule("project one", "schedule:one")
+        client.resume_schedule("project one", "schedule:one")
+        client.list_schedule_triggers("project one", "schedule:one")
         client.get_run("project one", "run:one")
         client.list_run_events("project one", "run:one", 2)
         client.cancel_run("project one", "run:one", "cancel")
@@ -109,10 +121,12 @@ class CanvasClientTests(unittest.TestCase):
         exported = client.get_artifact_export("project one", "artifact:one", "revision:one", "svg")
 
         self.assertIsInstance(exported, InlineArtifactExport)
-        self.assertEqual(len(calls), 23)
+        self.assertEqual(len(calls), 29)
         self.assertTrue(all(call.url.startswith("https://canvas.example/api/v1/") for call in calls))
         self.assertTrue(any("board%20one/tasks/task%3Aone/events?afterSequence=3" in call.url for call in calls))
         self.assertTrue(any("project%20one/webhooks/webhook%3Aone/deliveries" in call.url for call in calls))
+        self.assertTrue(any("project%20one/schedules?graphId=graph%3Aone" in call.url for call in calls))
+        self.assertTrue(any("project%20one/schedules/schedule%3Aone/triggers" in call.url for call in calls))
         with self.assertRaisesRegex(TypeError, "supported"):
             client.get_artifact_export("project one", "artifact:one", "revision:one", "../secret")  # type: ignore[arg-type]
 

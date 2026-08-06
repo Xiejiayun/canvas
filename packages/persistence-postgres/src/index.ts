@@ -193,6 +193,23 @@ export {
 } from "./workflow-run-store.js";
 export type { WorkflowRunOutboxContext, WorkflowRunStoreErrorCode } from "./workflow-run-store.js";
 export {
+  PostgresWorkflowScheduleStore,
+  WorkflowScheduleStoreError,
+} from "./workflow-schedule-store.js";
+export type {
+  ChangeWorkflowScheduleStatusInput,
+  ClaimedWorkflowSchedule,
+  CompleteWorkflowScheduleTriggerInput,
+  CreateWorkflowScheduleInput,
+  WorkflowSchedule,
+  WorkflowScheduleCadence,
+  WorkflowSchedulePolicy,
+  WorkflowScheduleStatus,
+  WorkflowScheduleStoreErrorCode,
+  WorkflowScheduleTrigger,
+  WorkflowScheduleTriggerStatus,
+} from "./workflow-schedule-store.js";
+export {
   PostgresUndoLineageStore,
   recoverUndoLineageProjection,
 } from "./undo-lineage-adapter.js";

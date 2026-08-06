@@ -109,6 +109,7 @@ function createComposition(input?: {
         workspaceHandler: async () => ({ statusCode: 200, body: {} }),
         workflowGraphHandler: async () => ({ statusCode: 200, body: {} }),
         workflowRunHandler: async () => ({ statusCode: 200, body: {} }),
+        workflowScheduleHandler: async () => ({ statusCode: 200, body: {} }),
         handler: async () => ({ statusCode: 200, body: {} }),
         candidateHandler: async () => ({ statusCode: 200, body: {} }),
         presenceHandler: async () => ({ statusCode: 200, body: {} }),

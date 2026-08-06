@@ -33,6 +33,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
     workspaceHandler: RuntimeApiHandler;
     workflowGraphHandler: RuntimeApiHandler;
     workflowRunHandler: RuntimeApiHandler;
+    workflowScheduleHandler: RuntimeApiHandler;
     handler: RuntimeApiHandler;
     candidateHandler: RuntimeApiHandler;
     presenceHandler: RuntimeApiHandler;
@@ -45,6 +46,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
     workspaceHandler: RuntimeApiHandler;
     workflowGraphHandler: RuntimeApiHandler;
     workflowRunHandler: RuntimeApiHandler;
+    workflowScheduleHandler: RuntimeApiHandler;
     handler: RuntimeApiHandler;
     candidateHandler: RuntimeApiHandler;
     presenceHandler: RuntimeApiHandler;
@@ -92,6 +94,7 @@ export class ProductRuntime<TPool extends RuntimePool> {
         workspaceHandler: lifecycle.workspaceHandler,
         workflowGraphHandler: lifecycle.workflowGraphHandler,
         workflowRunHandler: lifecycle.workflowRunHandler,
+        workflowScheduleHandler: lifecycle.workflowScheduleHandler,
         handler: lifecycle.handler,
         candidateHandler: lifecycle.candidateHandler,
         presenceHandler: lifecycle.presenceHandler,

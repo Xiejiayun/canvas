@@ -34,6 +34,7 @@ interface WorkflowRunSnapshotView {
   run: {
     runId: string;
     graphVersion: number;
+    createdAt: string;
     branch?: {
       branchId: string;
       baseRunId: string;
@@ -203,6 +204,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       workerLeaseMs: 5_000,
       workerHeartbeatMs: 500,
       workerIdleBackoffMs: 10,
+      workflowSchedulePollMs: 50,
       relayPollMs: 10,
       webhookPollMs: 1_000,
       webhookTimeoutMs: 10_000,
@@ -226,6 +228,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     let workspaceHandler: LifecycleHandler | undefined;
     let workflowGraphHandler: LifecycleHandler | undefined;
     let workflowRunHandler: LifecycleHandler | undefined;
+    let workflowScheduleHandler: LifecycleHandler | undefined;
     let presenceHandler: LifecycleHandler | undefined;
     let authStore: GoogleAuthStore | undefined;
     let apiTokenStore: ProjectApiTokenAuthenticationPort | undefined;
@@ -236,6 +239,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         workspaceHandler = input.workspaceHandler;
         workflowGraphHandler = input.workflowGraphHandler;
         workflowRunHandler = input.workflowRunHandler;
+        workflowScheduleHandler = input.workflowScheduleHandler;
         authStore = input.authStore;
         handler = input.handler;
         candidateHandler = input.candidateHandler;
@@ -285,6 +289,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(workspaceHandler);
     assert.ok(workflowGraphHandler);
     assert.ok(workflowRunHandler);
+    assert.ok(workflowScheduleHandler);
     assert.ok(authStore);
     assert.ok(apiTokenStore);
 
@@ -986,6 +991,46 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     }, googlePrincipal);
     assert.equal(webhookDisabled.statusCode, 200);
     assert.equal((objectBody(webhookDisabled)["webhook"] as { status: string }).status, "disabled");
+
+    const scheduleStartsAt = new Date(Date.now() + 3_000).toISOString();
+    const scheduleCreated = await workflowScheduleHandler({
+      method: "POST",
+      path: `${workflowPath}/schedules`,
+      body: {
+        name: "Runtime scheduled refresh",
+        cadence: { kind: "custom", intervalMinutes: 60, startsAt: scheduleStartsAt },
+        policy: { maxParallelism: 2, maxAttemptsPerBlock: 2 },
+        idempotencyKey: "runtime-workflow-schedule",
+      },
+    });
+    assert.equal(scheduleCreated.statusCode, 201);
+    const scheduledWorkflow = objectBody(scheduleCreated)["schedule"] as { scheduleId: string; nextRunAt: string };
+    assert.equal(scheduledWorkflow.nextRunAt, scheduleStartsAt);
+    const scheduleHistoryPath = `/api/projects/project-demo/workflow-schedules/${encodeURIComponent(scheduledWorkflow.scheduleId)}/triggers`;
+    const scheduleDeadline = Date.now() + 20_000;
+    let scheduleHistory: ApiHandlerResponse | undefined;
+    let scheduledTrigger: { status: string; runId?: string; graphVersion?: number; scheduledFor: string; triggeredAt: string } | undefined;
+    while (scheduledTrigger === undefined && Date.now() < scheduleDeadline) {
+      scheduleHistory = await workflowScheduleHandler({ method: "GET", path: scheduleHistoryPath });
+      assert.equal(scheduleHistory.statusCode, 200);
+      scheduledTrigger = (objectBody(scheduleHistory)["triggers"] as Array<typeof scheduledTrigger>)[0];
+      if (scheduledTrigger === undefined) await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(scheduledTrigger?.status, "run_created");
+    assert.equal(scheduledTrigger?.graphVersion, 2);
+    assert.ok(scheduledTrigger?.runId);
+    assert.equal(scheduledTrigger.scheduledFor, scheduleStartsAt);
+    assert.ok(Date.parse(scheduledTrigger.triggeredAt) >= Date.parse(scheduleStartsAt));
+    const completedScheduledRun = await waitForSucceededWorkflowRun(workflowRunHandler, scheduledTrigger.runId);
+    assert.equal(completedScheduledRun.run.graphVersion, 2);
+    assert.equal(completedScheduledRun.run.createdAt, scheduleStartsAt);
+    const pausedSchedule = await workflowScheduleHandler({
+      method: "POST",
+      path: `/api/projects/project-demo/workflow-schedules/${encodeURIComponent(scheduledWorkflow.scheduleId)}/pause`,
+      body: {},
+    });
+    assert.equal(pausedSchedule.statusCode, 200);
+    assert.equal((objectBody(pausedSchedule)["schedule"] as { status: string }).status, "paused");
     const completedBlock = (blockId: string) => {
       const block = completedWorkflowRun.blocks.find((candidate) => candidate.blockId === blockId);
       assert.ok(block, `missing completed workflow block ${blockId}`);
@@ -1495,6 +1540,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(candidateHandler);
     assert.ok(workflowGraphHandler);
     assert.ok(workflowRunHandler);
+    assert.ok(workflowScheduleHandler);
 
     const recoveredWorkflow = await workflowGraphHandler({ method: "GET", path: workflowPath });
     assert.equal(recoveredWorkflow.statusCode, 200);
@@ -1517,6 +1563,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       ...workflowBranchComparison,
       body: { ...objectBody(workflowBranchComparison), decision: objectBody(workflowBranchPromotion)["decision"] },
     });
+    const recoveredScheduleHistory = await workflowScheduleHandler({ method: "GET", path: scheduleHistoryPath });
+    assert.equal((objectBody(recoveredScheduleHistory)["schedule"] as { status: string }).status, "paused");
+    assert.deepEqual(
+      objectBody(recoveredScheduleHistory)["triggers"],
+      objectBody(scheduleHistory!)["triggers"],
+    );
     assert.deepEqual(await workspaceHandler({ method: "GET", path: imageMetadataPath }), imageMetadataBeforeRestart);
     assert.deepEqual(await workspaceHandler({ method: "GET", path: durableImage.contentUrl }), imageContentBeforeRestart);
     assert.deepEqual(await handler({ method: "GET", path: orchestrationListPath }), orchestrationList);

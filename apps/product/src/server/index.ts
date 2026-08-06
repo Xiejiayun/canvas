@@ -52,6 +52,7 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
           workspace: input.workspaceHandler,
           workflowGraph: input.workflowGraphHandler,
           workflowRun: input.workflowRunHandler,
+          workflowSchedule: input.workflowScheduleHandler,
           boardCommand: unavailableHandler,
           candidateApply: input.candidateHandler,
           undoRedo: unavailableHandler,

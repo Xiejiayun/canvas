@@ -25,6 +25,7 @@ export interface ProductApiHandlers {
   workspace: ApiHandler;
   workflowGraph: ApiHandler;
   workflowRun: ApiHandler;
+  workflowSchedule: ApiHandler;
   boardCommand: ApiHandler;
   candidateApply: ApiHandler;
   undoRedo: ApiHandler;
@@ -48,6 +49,7 @@ const apiHandlerKeys = [
   "workspace",
   "workflowGraph",
   "workflowRun",
+  "workflowSchedule",
   "boardCommand",
   "candidateApply",
   "undoRedo",
@@ -57,7 +59,7 @@ const apiHandlerKeys = [
 
 function validateApiHandlers(apiHandlers: unknown): ProductApiHandlers {
   if (typeof apiHandlers !== "object" || apiHandlers === null || Array.isArray(apiHandlers)) {
-    throw new TypeError("apiHandlers must be an object with exactly eight handlers.");
+    throw new TypeError("apiHandlers must be an object with exactly nine handlers.");
   }
 
   const ownKeys = Reflect.ownKeys(apiHandlers);
@@ -137,6 +139,7 @@ function versionedInternalPath(rawPath: string): string | undefined {
     [/^\/api\/v1\/projects\/([^/]+)\/webhook-deliveries$/u, "/api/projects/$1/webhook-deliveries"],
     [/^\/api\/v1\/projects\/([^/]+)\/graphs(\/.*)?$/u, "/api/projects/$1/workflows$2"],
     [/^\/api\/v1\/projects\/([^/]+)\/runs(\/.*)?$/u, "/api/projects/$1/workflow-runs$2"],
+    [/^\/api\/v1\/projects\/([^/]+)\/schedules(\/.*)?$/u, "/api/projects/$1/workflow-schedules$2"],
     [/^\/api\/v1\/projects\/([^/]+)\/artifacts(\/.*)?$/u, "/api/projects/$1/artifacts$2"],
     [/^\/api\/v1\/boards\/([^/]+)\/tasks(\/.*)?$/u, "/api/boards/$1/agent-tasks$2"],
     [/^\/api\/v1\/boards\/([^/]+)\/candidate-sets(\/.*)?$/u, "/api/boards/$1/candidate-sets$2"],
@@ -188,10 +191,16 @@ function registerVersionedApiRoutes(app: FastifyInstance, handlers: ProductApiHa
   registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/graphs/:graphId", handlers.workflowGraph, auth);
   registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs/:graphId/save", handlers.workflowGraph, auth);
   registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs/:graphId/runs", handlers.workflowRun, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/graphs/:graphId/schedules", handlers.workflowSchedule, auth);
   registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/runs/:runId", handlers.workflowRun, auth);
   registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/runs/:runId/events", handlers.workflowRun, auth);
   registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/runs/:runId/cancel", handlers.workflowRun, auth);
   registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/runs/:runId/retry", handlers.workflowRun, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/schedules", handlers.workflowSchedule, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/schedules/:scheduleId", handlers.workflowSchedule, auth);
+  registerVersionedRoute(app, "GET", "/api/v1/projects/:projectId/schedules/:scheduleId/triggers", handlers.workflowSchedule, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/schedules/:scheduleId/pause", handlers.workflowSchedule, auth);
+  registerVersionedRoute(app, "POST", "/api/v1/projects/:projectId/schedules/:scheduleId/resume", handlers.workflowSchedule, auth);
   registerVersionedRoute(app, "POST", "/api/v1/boards/:boardId/tasks", handlers.agentLifecycle, auth);
   registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId", handlers.agentLifecycle, auth);
   registerVersionedRoute(app, "GET", "/api/v1/boards/:boardId/tasks/:taskId/events", handlers.agentLifecycle, auth);
@@ -299,6 +308,17 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
     handlers.workflowRun,
     auth,
   );
+  registerPostRoute(
+    app,
+    "/api/projects/:projectId/workflows/:graphId/schedules",
+    handlers.workflowSchedule,
+    auth,
+  );
+  registerGetRoute(app, "/api/projects/:projectId/workflow-schedules", handlers.workflowSchedule, auth);
+  registerGetRoute(app, "/api/projects/:projectId/workflow-schedules/:scheduleId", handlers.workflowSchedule, auth);
+  registerGetRoute(app, "/api/projects/:projectId/workflow-schedules/:scheduleId/triggers", handlers.workflowSchedule, auth);
+  registerPostRoute(app, "/api/projects/:projectId/workflow-schedules/:scheduleId/pause", handlers.workflowSchedule, auth);
+  registerPostRoute(app, "/api/projects/:projectId/workflow-schedules/:scheduleId/resume", handlers.workflowSchedule, auth);
   registerGetRoute(app, "/api/projects/:projectId/workflow-models", handlers.workflowRun, auth);
   registerGetRoute(
     app,

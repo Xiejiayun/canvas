@@ -39,6 +39,7 @@ const CONFIG: ProductRuntimeConfig = {
   workerLeaseMs: 30_000,
   workerHeartbeatMs: 5_000,
   workerIdleBackoffMs: 100,
+  workflowSchedulePollMs: 1_000,
   relayPollMs: 100,
   webhookPollMs: 1_000,
   webhookTimeoutMs: 10_000,

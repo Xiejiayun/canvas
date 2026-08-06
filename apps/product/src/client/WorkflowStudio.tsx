@@ -35,6 +35,7 @@ import { BROWSER_ACTION_TYPES } from "@societas/browser-protocol";
 import {
   AlertTriangle,
   Braces,
+  CalendarClock,
   Check,
   CircleStop,
   Crop,
@@ -51,6 +52,7 @@ import {
   MessageSquareText,
   Network,
   PanelTop,
+  Pause,
   Play,
   Plus,
   RefreshCcw,
@@ -61,6 +63,7 @@ import {
   Table2,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 
 import "./workflow.css";
@@ -91,9 +94,12 @@ import {
   type WorkflowBranchComparison,
   type WorkflowResearchSourceOption,
   type WorkflowRuntimeConfiguration,
+  type CreateWorkflowScheduleInput,
+  type WorkflowSchedule,
+  type WorkflowScheduleTrigger,
 } from "./workflow-api";
 
-type WorkflowBusy = "create" | "save" | "run" | "expand" | "upload" | "cancel" | "retry" | "branch" | "compare" | "decision";
+type WorkflowBusy = "create" | "save" | "run" | "schedule" | "expand" | "upload" | "cancel" | "retry" | "branch" | "compare" | "decision";
 type WorkflowNodeData = {
   block: WorkflowBlock;
   status: WorkflowBlockRunStatus;
@@ -119,7 +125,11 @@ const BLOCK_ICONS: Readonly<Record<WorkflowBlockKind, typeof Braces>> = {
 const ACTIVE_RUN_STATUSES = new Set(["queued", "running"]);
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Workflow operation failed.";
+  const message = error instanceof Error ? error.message : "Workflow operation failed.";
+  if (/Unexpected token.*doctype|not valid JSON/iu.test(message)) {
+    return "The workflow service returned an invalid response. Check that the product API is running, then try again.";
+  }
+  return message;
 }
 
 function activeRun(run: WorkflowRunSnapshot | undefined): boolean {
@@ -192,6 +202,8 @@ export function WorkflowBlockNode({ data, selected }: NodeProps<WorkflowFlowNode
     </span>)}
   </article>;
 }
+
+const WORKFLOW_NODE_TYPES = { workflowBlock: WorkflowBlockNode };
 
 function replaceBlock(graph: WorkflowGraphDocument, block: WorkflowBlock): WorkflowGraphDocument {
   return {
@@ -305,7 +317,7 @@ function ImageUploadControl({
 }) {
   return <div className="workflow-image-upload">
     <header><div><strong>{label}</strong><small>{revisionId.length === 0 ? "PNG, JPEG, or WebP · up to 20 MB" : `Revision ${revisionId.slice(-12)}`}</small></div>{revisionId.length === 0 ? null : <button type="button" disabled={disabled} onClick={onClear}>Clear</button>}</header>
-    {revisionId.length === 0 ? <div className="workflow-image-upload-empty"><ImageIcon size={18} /><span>No uploaded revision</span></div> : <img src={imageContentUrl(projectId, revisionId)} alt={`${label} preview`} loading="lazy" decoding="async" />}
+    {revisionId.length === 0 ? <div className="workflow-image-upload-empty"><ImageIcon size={18} /><span>No uploaded revision</span></div> : <img src={imageContentUrl(projectId, revisionId)} alt={`${label} preview`} width={320} height={180} loading="lazy" decoding="async" />}
     <label className="workflow-image-file"><Upload size={13} /><span>{busy ? "Uploading…" : revisionId.length === 0 ? "Choose image" : "Replace image"}</span><input disabled={disabled} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
       const file = event.target.files?.[0];
       event.target.value = "";
@@ -393,7 +405,7 @@ export function WorkflowBlockInspector({
     <label>Label<input disabled={disabled} value={block.label} onChange={(event) => onChange({ ...block, label: event.target.value })} /></label>
     {block.kind === "list" ? <>
       <label>Generation prompt<textarea disabled={disabled} rows={4} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value } })} /></label>
-      <label>Manual items<textarea disabled={disabled} rows={6} placeholder="One item per line; leave empty to generate" value={block.config.items.join("\n")} onChange={(event) => onChange({
+      <label>Manual items<textarea disabled={disabled} rows={6} placeholder="One item per line; leave empty to generate…" value={block.config.items.join("\n")} onChange={(event) => onChange({
         ...block,
         config: {
           ...block.config,
@@ -406,7 +418,7 @@ export function WorkflowBlockInspector({
       }} /></label>
     </> : block.kind === "table" ? <>
       <label>Table prompt<textarea disabled={disabled} rows={4} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value } })} /></label>
-      <label>Columns<textarea disabled={disabled} rows={4} placeholder="One column per line; leave empty to infer" value={block.config.columns.join("\n")} onChange={(event) => {
+      <label>Columns<textarea disabled={disabled} rows={4} placeholder="One column per line; leave empty to infer…" value={block.config.columns.join("\n")} onChange={(event) => {
         const columns = tableColumns(event.target.value);
         onChange({
           ...block,
@@ -417,7 +429,7 @@ export function WorkflowBlockInspector({
           },
         });
       }} /></label>
-      <label>Manual rows (tab-separated)<textarea disabled={disabled || block.config.columns.length === 0} rows={7} placeholder={block.config.columns.length === 0 ? "Define columns first" : "One row per line; separate cells with tabs"} value={block.config.rows.map((row) => row.join("\t")).join("\n")} onChange={(event) => onChange({
+      <label>Manual rows (tab-separated)<textarea disabled={disabled || block.config.columns.length === 0} rows={7} placeholder={block.config.columns.length === 0 ? "Define columns first…" : "One row per line; separate cells with tabs…"} value={block.config.rows.map((row) => row.join("\t")).join("\n")} onChange={(event) => onChange({
         ...block,
         config: {
           ...block.config,
@@ -444,15 +456,15 @@ export function WorkflowBlockInspector({
           : block.config.documentSourceIds.filter((sourceId) => sourceId !== source.sourceId);
         onChange({ ...block, config: { ...block.config, documentSourceIds } });
       }} /><span><strong>{source.title}</strong><small>{source.kind.replaceAll("_", " ")}</small></span></label>)}</div>}</fieldset> : null}
-      <label>Allowed Web domains<textarea disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line; empty allows any" value={block.config.allowedDomains.join("\n")} onChange={(event) => {
+      <label>Allowed Web domains<textarea disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line; empty allows any…" value={block.config.allowedDomains.join("\n")} onChange={(event) => {
         const allowedDomains = uniqueLines(event.target.value, 100, true);
         onChange({ ...block, config: { ...block.config, allowedDomains, blockedDomains: block.config.blockedDomains.filter((domain) => !allowedDomains.includes(domain)) } });
       }} /></label>
-      <label>Blocked Web domains<textarea disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line" value={block.config.blockedDomains.join("\n")} onChange={(event) => {
+      <label>Blocked Web domains<textarea disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line…" value={block.config.blockedDomains.join("\n")} onChange={(event) => {
         const blockedDomains = uniqueLines(event.target.value, 100, true);
         onChange({ ...block, config: { ...block.config, blockedDomains, allowedDomains: block.config.allowedDomains.filter((domain) => !blockedDomains.includes(domain)) } });
       }} /></label>
-      <label>Research categories<textarea disabled={disabled} rows={3} placeholder="One focus area per line" value={block.config.categories.join("\n")} onChange={(event) => onChange({ ...block, config: { ...block.config, categories: uniqueLines(event.target.value, 8) } })} /></label>
+      <label>Research categories<textarea disabled={disabled} rows={3} placeholder="One focus area per line…" value={block.config.categories.join("\n")} onChange={(event) => onChange({ ...block, config: { ...block.config, categories: uniqueLines(event.target.value, 8) } })} /></label>
       <div className="workflow-deep-dates"><label>From date<input disabled={disabled || !block.config.webSearch} type="date" value={block.config.startDate} onChange={(event) => onChange({ ...block, config: { ...block.config, startDate: event.target.value, endDate: block.config.endDate.length > 0 && block.config.endDate < event.target.value ? event.target.value : block.config.endDate } })} /></label><label>Through date<input disabled={disabled || !block.config.webSearch} type="date" min={block.config.startDate || undefined} value={block.config.endDate} onChange={(event) => onChange({ ...block, config: { ...block.config, endDate: event.target.value } })} /></label></div>
     </> : block.kind === "browser" ? <>
       <label>Browser instructions<textarea disabled={disabled} rows={5} value={block.config.instructions} onChange={(event) => onChange({ ...block, config: { ...block.config, instructions: event.target.value.slice(0, 8_000) } })} /></label>
@@ -468,7 +480,7 @@ export function WorkflowBlockInspector({
         }
         onChange({ ...block, config: { ...block.config, startUrl, allowedDomains } });
       }} /></label>
-      <label>Allowed domains<textarea disabled={disabled} rows={3} placeholder="One hostname per line; required" value={block.config.allowedDomains.join("\n")} onChange={(event) => onChange({ ...block, config: { ...block.config, allowedDomains: uniqueLines(event.target.value, 100, true) } })} /></label>
+      <label>Allowed domains<textarea disabled={disabled} rows={3} placeholder="One hostname per line; required…" value={block.config.allowedDomains.join("\n")} onChange={(event) => onChange({ ...block, config: { ...block.config, allowedDomains: uniqueLines(event.target.value, 100, true) } })} /></label>
       <label className="workflow-table-toggle"><span><strong>Read-only browsing</strong><small>Blocks form entry and non-GET/HEAD requests.</small></span><input disabled={disabled} type="checkbox" checked={block.config.readOnly} onChange={(event) => onChange({ ...block, config: { ...block.config, readOnly: event.target.checked } })} /></label>
       <fieldset className="workflow-browser-actions"><legend>Allowed UI actions</legend><div>{BROWSER_ACTION_TYPES.map((action) => <label key={action}><input disabled={disabled || action === "screenshot"} type="checkbox" checked={block.config.allowedActions.includes(action)} onChange={(event) => {
         const allowedActions = event.target.checked
@@ -484,7 +496,7 @@ export function WorkflowBlockInspector({
     </> : block.kind === "image" ? <>
       <div className={`workflow-image-capability${imageCapability.enabled ? " enabled" : ""}`}><ImageIcon size={14} /><div><strong>{imageCapability.enabled ? "Image generation ready" : "Local image editing"}</strong><small>{imageCapability.enabled ? imageCapability.modelId ?? "Configured provider" : "Generation is unavailable; uploads, crop, adjustments, and local expansion still work."}</small></div></div>
       <div className="workflow-image-mode" role="group" aria-label="Image operation mode"><button type="button" className={block.config.mode === "generate" ? "active" : ""} disabled={disabled || !imageCapability.enabled} onClick={() => onChange({ ...block, config: { ...block.config, mode: "generate", sourceRevisionId: "", maskRevisionId: "" } })}><Sparkles size={13} />Generate</button><button type="button" className={block.config.mode === "edit" ? "active" : ""} disabled={disabled} onClick={() => onChange({ ...block, config: { ...block.config, mode: "edit", prompt: block.config.prompt === DEFAULT_WORKFLOW_IMAGE_PROMPT ? "" : block.config.prompt } })}><SlidersHorizontal size={13} />Edit</button></div>
-      <label>{block.config.mode === "generate" ? "Generation prompt" : "Edit prompt (optional)"}<textarea disabled={disabled} rows={5} placeholder={block.config.mode === "generate" ? "Describe the image, composition, lighting, and visual style." : "Leave blank for deterministic local edits, or describe a model-powered replacement/inpaint."} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value.slice(0, 8_000) } })} /></label>
+      <label>{block.config.mode === "generate" ? "Generation prompt" : "Edit prompt (optional)"}<textarea disabled={disabled} rows={5} placeholder={block.config.mode === "generate" ? "Describe the image, composition, lighting, and visual style…" : "Leave blank for deterministic local edits, or describe a model-powered replacement/inpaint…"} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value.slice(0, 8_000) } })} /></label>
       {block.config.mode === "edit" ? <>
         <ImageUploadControl label="Source image" projectId={projectId} revisionId={block.config.sourceRevisionId} disabled={disabled} busy={uploadingImage} onUpload={(file) => onUploadImage("source", file)} onClear={() => onChange({ ...block, config: { ...block.config, sourceRevisionId: "", maskRevisionId: "" } })} />
         {block.config.sourceRevisionId.length === 0 ? <p className="workflow-image-hint">Upload a source revision or connect another Image block to the image input.</p> : null}
@@ -582,6 +594,182 @@ function RunPanel({
   </section>;
 }
 
+const WEEKDAYS = [
+  [1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [7, "Sun"],
+] as const;
+
+const INTERVAL_UNIT_MINUTES = { minutes: 1, hours: 60, days: 1_440 } as const;
+type IntervalUnit = keyof typeof INTERVAL_UNIT_MINUTES;
+
+function isIntervalUnit(value: string): value is IntervalUnit {
+  return value === "minutes" || value === "hours" || value === "days";
+}
+const OCCURRENCE_FORMATTER = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+function localDateTimeValue(value: Date): string {
+  const local = new Date(value.getTime() - value.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+function cadenceLabel(schedule: WorkflowSchedule): string {
+  if (schedule.cadence.kind === "daily") return `Daily at ${schedule.cadence.timeOfDay} · ${schedule.cadence.timeZone}`;
+  if (schedule.cadence.kind === "weekly") {
+    const days = schedule.cadence.daysOfWeek.map((day) => WEEKDAYS.find(([value]) => value === day)?.[1] ?? day).join(", ");
+    return `${days} at ${schedule.cadence.timeOfDay} · ${schedule.cadence.timeZone}`;
+  }
+  const minutes = schedule.cadence.intervalMinutes;
+  if (minutes % 1_440 === 0) return `Every ${minutes / 1_440} day${minutes === 1_440 ? "" : "s"}`;
+  if (minutes % 60 === 0) return `Every ${minutes / 60} hour${minutes === 60 ? "" : "s"}`;
+  return `Every ${minutes} minutes`;
+}
+
+function occurrenceLabel(value: string): string {
+  return OCCURRENCE_FORMATTER.format(new Date(value));
+}
+
+export function WorkflowSchedulePanel({
+  projectId,
+  graph,
+  api,
+  readOnly,
+  runIssue,
+  creating,
+  onCreate,
+  onClose,
+}: {
+  projectId: string;
+  graph?: WorkflowGraphDocument;
+  api: WorkflowApi;
+  readOnly: boolean;
+  runIssue?: string;
+  creating: boolean;
+  onCreate(input: CreateWorkflowScheduleInput): Promise<WorkflowSchedule>;
+  onClose(): void;
+}) {
+  const [schedules, setSchedules] = useState<WorkflowSchedule[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [operation, setOperation] = useState<string>();
+  const [panelError, setPanelError] = useState<string>();
+  const [history, setHistory] = useState<{ scheduleId: string; triggers: WorkflowScheduleTrigger[] }>();
+  const [name, setName] = useState("Recurring workflow");
+  const [kind, setKind] = useState<"daily" | "weekly" | "custom">("daily");
+  const [timeOfDay, setTimeOfDay] = useState("09:00");
+  const [timeZone, setTimeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [daysOfWeek, setDaysOfWeek] = useState<number[]>([1]);
+  const [intervalValue, setIntervalValue] = useState(24);
+  const [intervalUnit, setIntervalUnit] = useState<IntervalUnit>("hours");
+  const [startsAt, setStartsAt] = useState(() => localDateTimeValue(new Date(Date.now() + 60 * 60 * 1_000)));
+  const graphId = graph?.graphId;
+
+  useEffect(() => {
+    let disposed = false;
+    const load = async (): Promise<void> => {
+      if (graphId === undefined) {
+        if (!disposed) { setSchedules([]); setLoading(false); }
+        return;
+      }
+      try {
+        const loaded = await api.listSchedules(projectId, graphId);
+        if (!disposed) { setSchedules(loaded); setPanelError(undefined); }
+      } catch (reason) {
+        if (!disposed) setPanelError(errorMessage(reason));
+      } finally {
+        if (!disposed) setLoading(false);
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 15_000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [api, graphId, projectId]);
+
+  const create = async (): Promise<void> => {
+    if (graph === undefined) return;
+    setOperation("create");
+    setPanelError(undefined);
+    try {
+      const cadence = kind === "custom"
+        ? { kind, intervalMinutes: intervalValue * INTERVAL_UNIT_MINUTES[intervalUnit], startsAt: new Date(startsAt).toISOString() } as const
+        : kind === "weekly"
+          ? { kind, daysOfWeek: [...daysOfWeek].sort((left, right) => left - right), timeOfDay, timeZone } as const
+          : { kind, timeOfDay, timeZone } as const;
+      const created = await onCreate({
+        name: name.trim(),
+        cadence,
+        idempotencyKey: nextClientId("workflow-schedule"),
+      });
+      setSchedules((current) => [created, ...current.filter((item) => item.scheduleId !== created.scheduleId)]);
+      setName("Recurring workflow");
+    } catch (reason) {
+      setPanelError(errorMessage(reason));
+    } finally {
+      setOperation(undefined);
+    }
+  };
+
+  const changeStatus = async (schedule: WorkflowSchedule): Promise<void> => {
+    setOperation(schedule.scheduleId);
+    setPanelError(undefined);
+    try {
+      const updated = schedule.status === "active"
+        ? await api.pauseSchedule(projectId, schedule.scheduleId)
+        : await api.resumeSchedule(projectId, schedule.scheduleId);
+      setSchedules((current) => current.map((item) => item.scheduleId === updated.scheduleId ? updated : item));
+    } catch (reason) {
+      setPanelError(errorMessage(reason));
+    } finally {
+      setOperation(undefined);
+    }
+  };
+
+  const showHistory = async (schedule: WorkflowSchedule): Promise<void> => {
+    setOperation(`history:${schedule.scheduleId}`);
+    setPanelError(undefined);
+    try {
+      const loaded = await api.listScheduleTriggers(projectId, schedule.scheduleId);
+      setHistory({ scheduleId: schedule.scheduleId, triggers: loaded.triggers });
+      setSchedules((current) => current.map((item) => item.scheduleId === loaded.schedule.scheduleId ? loaded.schedule : item));
+    } catch (reason) {
+      setPanelError(errorMessage(reason));
+    } finally {
+      setOperation(undefined);
+    }
+  };
+
+  const intervalMinutes = intervalValue * INTERVAL_UNIT_MINUTES[intervalUnit];
+  const invalidCustom = !Number.isSafeInteger(intervalValue) || intervalValue < 1
+    || !Number.isSafeInteger(intervalMinutes) || intervalMinutes < 60 || intervalMinutes > 43_200
+    || !Number.isFinite(Date.parse(startsAt));
+  const createDisabled = readOnly || graph === undefined || runIssue !== undefined || creating || operation !== undefined
+    || name.trim().length === 0 || (kind === "weekly" && daysOfWeek.length === 0) || (kind === "custom" && invalidCustom);
+
+  return <aside className="workflow-schedule-panel" role="dialog" aria-labelledby="workflow-schedule-title" aria-modal="false">
+    <header><div><small>Automation</small><h2 id="workflow-schedule-title">Scheduled Runs</h2></div><button type="button" onClick={onClose} aria-label="Close schedules"><X size={15} /></button></header>
+    <section className="workflow-schedule-create">
+      <label>Name<input name="schedule-name" autoComplete="off" value={name} maxLength={80} disabled={readOnly || operation !== undefined} onChange={(event) => setName(event.target.value)} /></label>
+      <div className="workflow-schedule-kinds" role="group" aria-label="Schedule cadence">
+        {(["daily", "weekly", "custom"] as const).map((value) => <button type="button" key={value} className={kind === value ? "active" : ""} disabled={readOnly || operation !== undefined} aria-pressed={kind === value} onClick={() => setKind(value)}>{value.charAt(0).toUpperCase() + value.slice(1)}</button>)}
+      </div>
+      {kind === "custom" ? <div className="workflow-schedule-fields custom"><label>Every<div className="workflow-schedule-interval"><input name="schedule-interval" autoComplete="off" inputMode="numeric" type="number" min={intervalUnit === "minutes" ? 60 : 1} max={intervalUnit === "minutes" ? 43_200 : intervalUnit === "hours" ? 720 : 30} value={intervalValue} disabled={readOnly || operation !== undefined} onChange={(event) => setIntervalValue(Number(event.target.value))} /><select name="schedule-interval-unit" aria-label="Custom interval unit" value={intervalUnit} disabled={readOnly || operation !== undefined} onChange={(event) => { if (isIntervalUnit(event.target.value)) setIntervalUnit(event.target.value); }}><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days">Days</option></select></div></label><label>Starts At<input name="schedule-start" autoComplete="off" type="datetime-local" value={startsAt} disabled={readOnly || operation !== undefined} onChange={(event) => setStartsAt(event.target.value)} /></label></div> : <>
+        {kind === "weekly" ? <div className="workflow-schedule-days">{WEEKDAYS.map(([day, label]) => <button type="button" key={day} className={daysOfWeek.includes(day) ? "active" : ""} disabled={readOnly || operation !== undefined} aria-label={label} aria-pressed={daysOfWeek.includes(day)} onClick={() => setDaysOfWeek((current) => current.includes(day) ? current.filter((value) => value !== day) : [...current, day])}>{label.slice(0, 1)}</button>)}</div> : null}
+        <div className="workflow-schedule-fields"><label>Time<input name="schedule-time" autoComplete="off" type="time" value={timeOfDay} disabled={readOnly || operation !== undefined} onChange={(event) => setTimeOfDay(event.target.value)} /></label><label>Time Zone<input name="schedule-time-zone" autoComplete="off" value={timeZone} maxLength={120} disabled={readOnly || operation !== undefined} onChange={(event) => setTimeZone(event.target.value)} /></label></div>
+      </>}
+      {runIssue === undefined ? <p>Each occurrence pins the latest saved graph version into a new durable Run.</p> : <p className="schedule-warning"><AlertTriangle size={12} />{runIssue}</p>}
+      <button className="workflow-schedule-submit" type="button" disabled={createDisabled} onClick={() => void create()}>{creating || operation === "create" ? <LoaderCircle className="spin" size={13} /> : <CalendarClock size={13} />}Create schedule</button>
+    </section>
+    <section className="workflow-schedule-list" aria-live="polite">
+      <header><strong>{schedules.length} schedule{schedules.length === 1 ? "" : "s"}</strong><span>{loading ? "Refreshing…" : "Project-owned"}</span></header>
+      {panelError === undefined ? null : <p className="schedule-error" role="alert">{panelError}</p>}
+      {loading && schedules.length === 0 ? <div className="workflow-schedule-empty"><LoaderCircle className="spin" size={16} />Loading schedules…</div> : schedules.length === 0 ? <div className="workflow-schedule-empty">No schedules for this workflow yet.</div> : schedules.map((schedule) => <article key={schedule.scheduleId} className={`status-${schedule.status}`}>
+        <header><div><strong>{schedule.name}</strong><small>{cadenceLabel(schedule)}</small></div><em>{schedule.status}</em></header>
+        <p><span>Next</span><strong>{occurrenceLabel(schedule.nextRunAt)}</strong></p>
+        {schedule.lastTriggeredAt === undefined ? null : <p><span>Last</span><strong>{occurrenceLabel(schedule.lastTriggeredAt)}</strong></p>}
+        <footer><button type="button" disabled={operation !== undefined} onClick={() => void showHistory(schedule)}>History</button><button type="button" disabled={readOnly || operation !== undefined} onClick={() => void changeStatus(schedule)}>{schedule.status === "active" ? <><Pause size={11} />Pause</> : <><Play size={11} />Resume</>}</button></footer>
+        {history?.scheduleId !== schedule.scheduleId ? null : <ol className="workflow-schedule-history">{history.triggers.length === 0 ? <li>No occurrences yet.</li> : history.triggers.slice(0, 5).map((trigger) => <li key={trigger.triggerId}><i className={`status-${trigger.status}`} /><div><strong>{trigger.status === "run_created" ? `Run #${trigger.runId?.slice(-6)}` : trigger.errorCode}</strong><small>Planned {occurrenceLabel(trigger.scheduledFor)} · triggered {occurrenceLabel(trigger.triggeredAt)}</small></div></li>)}</ol>}
+      </article>)}
+    </section>
+  </aside>;
+}
+
 export interface WorkflowStudioProps {
   projectId: string;
   api?: WorkflowApi;
@@ -605,7 +793,27 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false }
   const [researchSources, setResearchSources] = useState<WorkflowResearchSourceOption[]>([]);
   const [runFamily, setRunFamily] = useState<WorkflowRunSnapshot[]>([]);
   const [comparison, setComparison] = useState<WorkflowBranchComparison>();
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const graphBlockCount = graph?.blocks.length ?? 0;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [dirty]);
+
+  useEffect(() => {
+    if (!scheduleOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setScheduleOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [scheduleOpen]);
 
   useEffect(() => {
     let disposed = false;
@@ -840,6 +1048,22 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false }
     }
   };
 
+  const createSchedule = async (input: CreateWorkflowScheduleInput): Promise<WorkflowSchedule> => {
+    if (graph === undefined) throw new Error("Create a workflow before scheduling it.");
+    setBusy("schedule");
+    setError(undefined);
+    try {
+      const persisted = await save();
+      if (persisted === undefined) throw new Error("Create a workflow before scheduling it.");
+      return await api.createSchedule(projectId, persisted.graphId, input);
+    } catch (reason) {
+      setError(errorMessage(reason));
+      throw reason;
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
   const refreshEvents = async (nextRun: WorkflowRunSnapshot): Promise<void> => {
     setRun(nextRun);
     setEvents(await api.listRunEvents(projectId, nextRun.run.runId));
@@ -967,10 +1191,10 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false }
     }
   };
 
-  return <section className="workflow-studio" aria-label="Workflow builder">
+  return <section className="workflow-studio" aria-labelledby="workflow-title">
     <header className="workflow-toolbar">
-      <div><span><GitBranch size={16} /></span><div><small>Durable workflow graph</small><strong>Workflow builder</strong></div></div>
-      <label>Graph<select disabled={dirty || busy !== undefined || graphs.length === 0} value={graph?.graphId ?? ""} onChange={(event) => {
+      <div><span><GitBranch size={16} /></span><div><small>Durable workflow graph</small><h1 id="workflow-title">Workflow Builder</h1></div></div>
+      <label>Graph<select name="workflow-graph" disabled={dirty || busy !== undefined || graphs.length === 0} value={graph?.graphId ?? ""} onChange={(event) => {
         const selected = graphs.find((candidate) => candidate.graphId === event.target.value);
         setGraph(selected);
         setSelectedBlockId(selected?.blocks[0]?.blockId);
@@ -989,9 +1213,10 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false }
           }, (reason: unknown) => setError(errorMessage(reason)));
         }
       }}>{graphs.map((candidate, index) => <option key={candidate.graphId} value={candidate.graphId}>Workflow {index + 1} · v{candidate.version}</option>)}</select></label>
-      <div className="workflow-toolbar-actions"><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />New</button><button type="button" disabled={!dirty || editingDisabled} onClick={() => void saveOnly()}><Save size={14} />Save</button><button className="run" type="button" title={runIssue} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Run</button></div>
+      <div className="workflow-toolbar-actions"><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />New</button><button type="button" disabled={!dirty || editingDisabled} onClick={() => void saveOnly()}><Save size={14} />Save</button><button type="button" aria-expanded={scheduleOpen} disabled={graph === undefined || (busy !== undefined && busy !== "schedule")} onClick={() => setScheduleOpen((current) => !current)}><CalendarClock size={14} />Schedule</button><button className="run" type="button" title={runIssue} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Run</button></div>
     </header>
-    <aside className="workflow-palette" aria-label="Workflow block palette"><header><small>Block library</small><strong>Add to graph</strong></header><div>{WORKFLOW_BLOCK_KINDS.map((kind) => {
+    {scheduleOpen ? <WorkflowSchedulePanel projectId={projectId} graph={graph} api={api} readOnly={readOnly} runIssue={runIssue} creating={busy === "schedule"} onCreate={createSchedule} onClose={() => setScheduleOpen(false)} /> : null}
+    <aside className="workflow-palette" aria-label="Workflow block palette"><header><small>Block library</small><h2>Add to Graph</h2></header><div>{WORKFLOW_BLOCK_KINDS.map((kind) => {
       const Icon = BLOCK_ICONS[kind];
       return <button type="button" key={kind} disabled={graph === undefined || editingDisabled} onClick={() => {
         if (graph === undefined) return;
@@ -1000,11 +1225,11 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false }
         setSelectedBlockId(block.blockId);
       }}><span><Icon size={15} /></span><div><strong>{workflowBlockLabel(kind)}</strong><small>{WORKFLOW_BLOCK_PORTS[kind].inputs.length} in · {WORKFLOW_BLOCK_PORTS[kind].outputs.length} out</small></div><Plus size={13} /></button>;
     })}</div><footer><GitBranch size={13} /><span>Connect compatible ports. Cycles and invalid context are blocked before save.</span></footer></aside>
-    <main className="workflow-canvas">
+    <section className="workflow-canvas" aria-label="Workflow graph canvas">
       {loading ? <div className="workflow-empty"><LoaderCircle className="spin" size={22} /><strong>Loading workflows</strong></div> : graph === undefined ? <div className="workflow-empty"><GitBranch size={28} /><strong>No workflow yet</strong><p>Create a durable graph with a starter Input block.</p><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />Create workflow</button></div> : <ReactFlow<WorkflowFlowNode, Edge>
         nodes={nodes}
         edges={flowEdges}
-        nodeTypes={{ workflowBlock: WorkflowBlockNode }}
+        nodeTypes={WORKFLOW_NODE_TYPES}
         fitView
         fitViewOptions={{ padding: 0.28, maxZoom: 1.15 }}
         onInit={setFlow}
@@ -1033,8 +1258,8 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false }
       ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} /><MiniMap pannable zoomable maskColor="rgb(226 232 240 / 55%)" nodeColor={(node) => blockStatuses.get(node.id) === "succeeded" ? "#34d399" : blockStatuses.get(node.id) === "failed" ? "#f87171" : blockStatuses.get(node.id) === "running" ? "#60a5fa" : "#94a3b8"} /><Controls showInteractive={false} /></ReactFlow>}
       <div className={`workflow-save-state${dirty ? " dirty" : ""}`}><i />{dirty ? "Unsaved changes" : graph === undefined ? "No graph" : `Saved · v${graph.version}`}</div>
       {error === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error}</span><button type="button" onClick={() => setError(undefined)} aria-label="Dismiss workflow error">×</button></div>}
-    </main>
-    <aside className="workflow-inspector" aria-label="Workflow inspector">
+    </section>
+    <aside className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} aria-label="Workflow inspector">
       {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} onChange={(block) => graph === undefined ? undefined : changeGraph(replaceBlock(graph, block))} onDelete={() => {
         if (graph === undefined) return;
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));

@@ -74,6 +74,7 @@ test("maps the complete versioned route family without putting ids in raw path s
     });
     const url = String(input);
     if (url.includes("/webhooks") || url.endsWith("/webhook-deliveries")) return json({ webhooks: [], deliveries: [] });
+    if (url.includes("/schedules")) return json({ schemaVersion: 1, schedule: {}, schedules: [], triggers: [] });
     if (url.endsWith("/exports/svg")) return json({ schemaVersion: 1, format: "svg", filename: "diagram.svg", content: "<svg/>" });
     if (url.includes("/artifacts/") && url.endsWith("/revisions")) return json({ schemaVersion: 1, artifact: {}, revisions: [] });
     if (url.includes("/artifacts/")) return json({ schemaVersion: 1, artifact: {}, revision: {} });
@@ -106,6 +107,16 @@ test("maps the complete versioned route family without putting ids in raw path s
   await client.createGraph("project one", { blocks: [block], edges: [], idempotencyKey: "graph-create" });
   await client.saveGraph("project one", "graph:one", { expectedVersion: 1, blocks: [block], edges: [], idempotencyKey: "graph-save" });
   await client.startRun("project one", "graph:one", { idempotencyKey: "run-start" });
+  await client.listSchedules("project one", "graph:one");
+  await client.getSchedule("project one", "schedule:one");
+  await client.createSchedule("project one", "graph:one", {
+    name: "Daily",
+    cadence: { kind: "daily", timeOfDay: "09:00", timeZone: "UTC" },
+    idempotencyKey: "schedule-create",
+  });
+  await client.pauseSchedule("project one", "schedule:one");
+  await client.resumeSchedule("project one", "schedule:one");
+  await client.listScheduleTriggers("project one", "schedule:one");
   await client.getRun("project one", "run:one");
   await client.listRunEvents("project one", "run:one", 2);
   await client.cancelRun("project one", "run:one", "run-cancel");
@@ -128,10 +139,12 @@ test("maps the complete versioned route family without putting ids in raw path s
   await client.getArtifactRevision("project one", "artifact:one", "revision:one");
   const exported = await client.getArtifactExport("project one", "artifact:one", "revision:one", "svg");
   assert.equal(exported.kind, "inline");
-  assert.equal(calls.length, 23);
+  assert.equal(calls.length, 29);
   assert.ok(calls.every((call) => call.url.startsWith("https://canvas.example/api/v1/")));
   assert.ok(calls.some((call) => call.url.includes("board%20one/tasks/task%3Aone/events?afterSequence=3")));
   assert.ok(calls.some((call) => call.url.includes("project%20one/webhooks/webhook%3Aone/deliveries")));
+  assert.ok(calls.some((call) => call.url.includes("project%20one/schedules?graphId=graph%3Aone")));
+  assert.ok(calls.some((call) => call.url.includes("project%20one/schedules/schedule%3Aone/triggers")));
   await assert.rejects(
     client.getArtifactExport("project one", "artifact:one", "revision:one", "../secret" as never),
     /supported/u,

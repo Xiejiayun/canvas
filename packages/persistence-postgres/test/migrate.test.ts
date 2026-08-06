@@ -722,3 +722,35 @@ test("v30 persists webhook subscriptions, unique deliveries, leases, and append-
   assert.match(attempt, /outcome IN \('delivered', 'retrying', 'failed'\)/);
   assert.match(due, /WHERE status IN \('pending', 'retrying'\)/);
 });
+
+test("v31 persists recurring Workflow schedules, fenced occurrences, and trigger history", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+  await migratePostgresPersistence(client);
+
+  const schedule = queries.find((query) => query.startsWith("CREATE TABLE workflow_schedule ("));
+  const replay = queries.find((query) => query.startsWith("CREATE TABLE workflow_schedule_create_idempotency ("));
+  const trigger = queries.find((query) => query.startsWith("CREATE TABLE workflow_schedule_trigger ("));
+  const due = queries.find((query) => query.startsWith("CREATE INDEX workflow_schedule_due_idx"));
+  assert.ok(schedule);
+  assert.ok(replay);
+  assert.ok(trigger);
+  assert.ok(due);
+  assert.match(schedule, /status IN \('active', 'paused'\)/);
+  assert.match(schedule, /lease_token IS NULL AND lease_until IS NULL/);
+  assert.match(replay, /PRIMARY KEY \(tenant_id, project_id, actor_id, idempotency_key\)/);
+  assert.match(trigger, /UNIQUE \(tenant_id, project_id, schedule_id, scheduled_for\)/);
+  assert.match(trigger, /status IN \('run_created', 'failed'\)/);
+  assert.match(due, /WHERE status = 'active'/);
+});

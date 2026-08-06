@@ -17,6 +17,7 @@ export interface ProductRuntimeConfig {
   workerLeaseMs: number;
   workerHeartbeatMs: number;
   workerIdleBackoffMs: number;
+  workflowSchedulePollMs: number;
   relayPollMs: number;
   webhookSigningKeyFile?: string;
   webhookPollMs: number;
@@ -259,6 +260,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     workerLeaseMs,
     workerHeartbeatMs,
     workerIdleBackoffMs: positiveInteger(env, "WORKER_IDLE_BACKOFF_MS", 100),
+    workflowSchedulePollMs: positiveIntegerAtMost(env, "WORKFLOW_SCHEDULE_POLL_MS", 1_000, 60_000),
     relayPollMs: positiveInteger(env, "RELAY_POLL_MS", 100),
     ...(webhookSigningKeyFile === undefined ? {} : { webhookSigningKeyFile }),
     webhookPollMs: positiveIntegerAtMost(env, "WEBHOOK_POLL_MS", 1_000, 60_000),

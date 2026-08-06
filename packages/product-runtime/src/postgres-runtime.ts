@@ -49,6 +49,7 @@ import {
   PostgresWorkflowGraphStore,
   PostgresWorkflowBranchDecisionStore,
   PostgresWorkflowRunStore,
+  PostgresWorkflowScheduleStore,
   recoverUndoLineageProjection,
   type SqlClient,
 } from "@societas/persistence-postgres";
@@ -107,6 +108,10 @@ import {
   deterministicWorkflowImageProvider,
 } from "./workflow-image-provider.js";
 import { createWorkflowRunHandler } from "./workflow-run-handler.js";
+import {
+  createWorkflowScheduleHandler,
+} from "./workflow-schedule-handler.js";
+import { WorkflowScheduleWorker } from "./workflow-schedule-worker.js";
 import type {
   RuntimeComposition,
   RuntimeHttpServer,
@@ -182,6 +187,7 @@ export interface PostgresRuntimeHttpFactory {
     workspaceHandler: ProductRuntimeApiHandler;
     workflowGraphHandler: ProductRuntimeApiHandler;
     workflowRunHandler: ProductRuntimeApiHandler;
+    workflowScheduleHandler: ProductRuntimeApiHandler;
     handler: ProductRuntimeApiHandler;
     candidateHandler: ProductRuntimeApiHandler;
     presenceHandler: ProductRuntimeApiHandler;
@@ -1036,6 +1042,7 @@ export function createPostgresRuntimeComposition(
         tenantId: config.tenantId,
         boardId: config.boardId,
       });
+      const workflowScheduleStore = new PostgresWorkflowScheduleStore(resource.sql);
       const workflowBranchDecisions = new PostgresWorkflowBranchDecisionStore(resource.sql);
       const agentOrchestrationStore = new PostgresAgentOrchestrationStore(resource.sql);
       const projectContextStore = new PostgresProjectContextStore(resource.sql);
@@ -1399,6 +1406,19 @@ export function createPostgresRuntimeComposition(
         clock: new RealWorkerClock(),
         mintLeaseToken: randomUUID,
       });
+      const workflowScheduleWorker = new WorkflowScheduleWorker({
+        schedules: workflowScheduleStore,
+        graphs: workflowGraphStore,
+        runs: workflowRunStore,
+        tenantId: config.tenantId,
+        projectId: config.projectId,
+        actorId: config.agentActorId,
+        owner: `${config.workerOwner}:workflow-schedules`,
+        pollMs: config.workflowSchedulePollMs,
+        leaseMs: config.workerLeaseMs,
+        now,
+        newId: randomUUID,
+      });
       const webhookWorker = webhookSigningKey === undefined
         ? undefined
         : new ProjectWebhookWorker({
@@ -1450,6 +1470,17 @@ export function createPostgresRuntimeComposition(
             },
           },
         })(raw));
+      };
+      const workflowScheduleHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        const authorized = await authorizeRequest(raw, suppliedIdentity);
+        if (authorized.status === "denied") return authorized.response;
+        return createWorkflowScheduleHandler({
+          schedules: workflowScheduleStore,
+          graphs: workflowGraphStore,
+        }, {
+          tenantId: config.tenantId,
+          projectId: config.projectId,
+        })(raw, authorized.identity, authorized.access);
       };
       const lifecycleApiHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
@@ -1504,6 +1535,7 @@ export function createPostgresRuntimeComposition(
         workspaceHandler,
         workflowGraphHandler,
         workflowRunHandler,
+        workflowScheduleHandler,
         handler: lifecycleApiHandler,
         candidateHandler,
         presenceHandler,
@@ -1511,6 +1543,7 @@ export function createPostgresRuntimeComposition(
         apiTokenStore: projectApiTokenStore,
         worker: new CompositeRuntimeWorker([
           agentWorker,
+          workflowScheduleWorker,
           workflowWorker,
           ...(webhookWorker === undefined ? [] : [webhookWorker]),
         ]),

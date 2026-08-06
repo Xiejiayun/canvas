@@ -2,8 +2,47 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { createWorkflowBlock } from "./workflow-editor";
-import { WorkflowBlockInspector } from "./WorkflowStudio";
-import type { WorkflowRunSnapshot } from "@societas/workflow-graph/client";
+import { WorkflowBlockInspector, WorkflowSchedulePanel } from "./WorkflowStudio";
+import type { WorkflowGraphDocument, WorkflowRunSnapshot } from "@societas/workflow-graph/client";
+import type { WorkflowApi } from "./workflow-api";
+
+describe("Workflow schedule panel", () => {
+  it("renders compact daily, weekly, custom, timezone, and read-only controls", () => {
+    const now = "2026-08-02T00:00:00.000Z";
+    const graph: WorkflowGraphDocument = {
+      graphId: "graph-1",
+      projectId: "project-1",
+      boardId: "board-1",
+      version: 1,
+      blocks: [{ blockId: "input-1", kind: "input", label: "Brief", position: { x: 0, y: 0 }, config: { text: "Monitor" } }],
+      edges: [],
+      createdBy: "owner-1",
+      updatedBy: "owner-1",
+      createdAt: now,
+      updatedAt: now,
+    };
+    const api = { listSchedules: async () => [] } as unknown as WorkflowApi;
+    const html = renderToStaticMarkup(<WorkflowSchedulePanel
+      projectId="project-1"
+      graph={graph}
+      api={api}
+      readOnly
+      runIssue="Save a runnable workflow first."
+      creating={false}
+      onCreate={async () => { throw new Error("unused"); }}
+      onClose={() => undefined}
+    />);
+
+    expect(html).toContain("Scheduled Runs");
+    expect(html).toContain("Daily");
+    expect(html).toContain("Weekly");
+    expect(html).toContain("Custom");
+    expect(html).toContain("Time Zone");
+    expect(html).toContain("Save a runnable workflow first.");
+    expect(html).toMatch(/Create schedule<\/button>/u);
+    expect(html).toContain("disabled");
+  });
+});
 
 describe("Workflow Image inspector", () => {
   it("renders capability, upload, local edit, output, crop, adjustment, and expansion controls", () => {
