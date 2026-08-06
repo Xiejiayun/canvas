@@ -1253,3 +1253,18 @@ depends on durable revision, graph, and Agent truth established earlier.
   tests 177/177, performance contracts 10/10, repository-wide lint and typecheck,
   and all production builds. This batch creates no Azure resource or persistent
   credential and does not complete the external Azure or Google OAuth acceptance.
+- Phase 8 deployment batch 39 makes the manual release workflow fail closed before
+  dependency installation, repository verification, Azure tooling, or Azure login.
+  The shared preflight now has a closed `--require-oidc` mode that validates the
+  configured Azure client, tenant, and subscription IDs as exact UUIDs without
+  printing their values; absent, malformed, padded, or unknown CLI configuration
+  fails with the responsible setting name. Static workflow coverage proves every
+  deployment input and all three GitHub OIDC secret bindings remain in that early
+  step and that it precedes both dependency installation and login. The real CLI
+  success path and empty-client failure path pass, with the failure output naming
+  only `AZURE_CLIENT_ID`; Azure tests pass 10/10, both Bicep entry points compile
+  without diagnostics, and the complete repository gate passes with Product tests
+  352/352, Product Runtime tests 177/177, performance contracts 10/10,
+  repository-wide lint and typecheck, and all production builds. No cloud resource,
+  GitHub configuration, or credential is created by this batch; external staging,
+  Google OAuth, rollback, and managed backup-restore evidence remain outstanding.

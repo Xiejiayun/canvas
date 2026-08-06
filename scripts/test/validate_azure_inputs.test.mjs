@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { azureDeploymentInputsFromEnv, validateAzureDeploymentInputs } from "../validate_azure_inputs.mjs";
+import {
+  azureDeploymentInputsFromEnv,
+  azureOidcConfigurationFromEnv,
+  parseAzureInputValidationArgs,
+  validateAzureDeploymentInputs,
+  validateAzureOidcConfiguration,
+} from "../validate_azure_inputs.mjs";
 
 const BASE = {
   environmentName: "staging",
@@ -16,6 +22,12 @@ const BASE = {
   imageModelId: "",
   customDomain: "",
   customDomainCertificateId: "",
+};
+
+const OIDC_ENV = {
+  AZURE_CLIENT_ID: "b4f47c42-7a09-4605-855b-37df49634bf6",
+  AZURE_TENANT_ID: "72f988bf-86f1-41af-91ab-2d7cd011db47",
+  AZURE_SUBSCRIPTION_ID: "39675fbf-5b47-472e-9bb9-5570c6edbd4f",
 };
 
 function input(overrides = {}) {
@@ -61,9 +73,36 @@ test("accepts paired custom-domain and Aerial inputs", () => {
   assert.equal(result.customDomainCertificateId, certificateId);
 });
 
+test("accepts the three non-secret Azure OIDC identifiers", () => {
+  assert.deepEqual(validateAzureOidcConfiguration(azureOidcConfigurationFromEnv(OIDC_ENV)), {
+    clientId: OIDC_ENV.AZURE_CLIENT_ID,
+    tenantId: OIDC_ENV.AZURE_TENANT_ID,
+    subscriptionId: OIDC_ENV.AZURE_SUBSCRIPTION_ID,
+  });
+  assert.deepEqual(parseAzureInputValidationArgs([]), { requireOidc: false });
+  assert.deepEqual(parseAzureInputValidationArgs(["--require-oidc"]), { requireOidc: true });
+  assert.throws(() => parseAzureInputValidationArgs(["--unknown"]), /Usage/u);
+});
+
+test("rejects missing, malformed, or padded Azure OIDC identifiers", () => {
+  for (const [overrides, expected] of [
+    [{ clientId: undefined }, /AZURE_CLIENT_ID/u],
+    [{ clientId: "not-a-uuid" }, /AZURE_CLIENT_ID/u],
+    [{ tenantId: " 72f988bf-86f1-41af-91ab-2d7cd011db47" }, /AZURE_TENANT_ID/u],
+    [{ subscriptionId: "" }, /AZURE_SUBSCRIPTION_ID/u],
+  ]) {
+    assert.throws(() => validateAzureOidcConfiguration({
+      clientId: OIDC_ENV.AZURE_CLIENT_ID,
+      tenantId: OIDC_ENV.AZURE_TENANT_ID,
+      subscriptionId: OIDC_ENV.AZURE_SUBSCRIPTION_ID,
+      ...overrides,
+    }), expected, JSON.stringify(overrides));
+  }
+});
+
 test("keeps the GitHub deployment workflow on the shared validator", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/deploy-azure.yml", import.meta.url), "utf8");
-  const start = workflow.indexOf("      - name: Validate deployment inputs");
+  const start = workflow.indexOf("      - name: Validate deployment request");
   const end = workflow.indexOf("\n      - name:", start + 1);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
@@ -80,11 +119,16 @@ test("keeps the GitHub deployment workflow on the shared validator", () => {
     "OWNER_TAG: ${{ inputs.owner_tag }}",
     "PROVIDER_MODE: ${{ inputs.provider_mode }}",
     "RESOURCE_PREFIX: ${{ inputs.resource_prefix }}",
-    "run: node scripts/validate_azure_inputs.mjs",
+    "AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}",
+    "AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}",
+    "AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}",
+    "run: node scripts/validate_azure_inputs.mjs --require-oidc",
   ]) {
     assert.ok(validationStep.includes(binding), `missing workflow binding: ${binding}`);
   }
   assert.doesNotMatch(validationStep, /\[\[ "\$RESOURCE_PREFIX"/u);
+  assert.ok(start < workflow.indexOf("      - name: Install dependencies"));
+  assert.ok(start < workflow.indexOf("      - name: Log in to Azure with GitHub OIDC"));
 });
 
 test("rejects every unsafe or incomplete deployment-input family", () => {

@@ -106,6 +106,24 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - name: Validate deployment request
+        env:
+          AERIAL_BASE_URL: ${{ inputs.aerial_base_url }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_LOCATION: ${{ inputs.azure_location }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          BUDGET_ALERT_EMAILS_JSON: ${{ inputs.budget_alert_emails_json }}
+          CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
+          CUSTOM_DOMAIN_CERTIFICATE_ID: ${{ inputs.custom_domain_certificate_id }}
+          ENVIRONMENT_NAME: ${{ inputs.environment_name }}
+          IMAGE_MODEL_ID: ${{ inputs.image_model_id }}
+          MONTHLY_BUDGET_USD: ${{ inputs.monthly_budget_usd }}
+          OWNER_TAG: ${{ inputs.owner_tag }}
+          PROVIDER_MODE: ${{ inputs.provider_mode }}
+          RESOURCE_PREFIX: ${{ inputs.resource_prefix }}
+        run: node scripts/validate_azure_inputs.mjs --require-oidc
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -126,21 +144,6 @@ jobs:
           az extension add --name containerapp --upgrade --yes
           az bicep build --file infra/azure/main.bicep --stdout >/dev/null
           az bicep build --file infra/azure/workload.bicep --stdout >/dev/null
-
-      - name: Validate deployment inputs
-        env:
-          AERIAL_BASE_URL: ${{ inputs.aerial_base_url }}
-          AZURE_LOCATION: ${{ inputs.azure_location }}
-          BUDGET_ALERT_EMAILS_JSON: ${{ inputs.budget_alert_emails_json }}
-          CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
-          CUSTOM_DOMAIN_CERTIFICATE_ID: ${{ inputs.custom_domain_certificate_id }}
-          ENVIRONMENT_NAME: ${{ inputs.environment_name }}
-          IMAGE_MODEL_ID: ${{ inputs.image_model_id }}
-          MONTHLY_BUDGET_USD: ${{ inputs.monthly_budget_usd }}
-          OWNER_TAG: ${{ inputs.owner_tag }}
-          PROVIDER_MODE: ${{ inputs.provider_mode }}
-          RESOURCE_PREFIX: ${{ inputs.resource_prefix }}
-        run: node scripts/validate_azure_inputs.mjs
 
       - name: Prepare foundation parameters
         env:

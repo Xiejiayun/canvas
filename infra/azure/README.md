@@ -393,6 +393,11 @@ Workflow inputs remain owner-supplied:
 The workflow does not look up or select values from the owner's unrelated Azure
 resources.
 
+Before dependency installation, repository verification, or Azure login, the
+workflow runs the shared deployment-input preflight with `--require-oidc`. The
+three OIDC identifiers must be canonical UUIDs; missing or malformed GitHub
+secrets fail by configuration name without printing their values.
+
 ## Owner completion checklist
 
 - Confirm the selected subscription, tenant, region, prefix, environment, domain,

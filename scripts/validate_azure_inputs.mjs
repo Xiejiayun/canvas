@@ -4,6 +4,7 @@ const ENVIRONMENTS = new Set(["demo", "staging", "production"]);
 const PROVIDER_MODES = new Set(["fake", "aerial"]);
 const EMAIL = /^[^@\s]+@[^@\s]+$/u;
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+const AZURE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const CERTIFICATE_ID = /^\/subscriptions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/resourceGroups\/[^/]+\/providers\/Microsoft\.App\/managedEnvironments\/[^/]+\/(?:certificates|managedCertificates)\/[^/]+$/iu;
 
 function text(value, name, { allowEmpty = false, maxLength } = {}) {
@@ -61,6 +62,12 @@ function aerialBaseUrl(value, providerMode) {
   return normalized;
 }
 
+function azureUuid(value, name) {
+  const normalized = text(value, name);
+  if (!AZURE_UUID.test(normalized)) throw new Error(`${name} must be a UUID`);
+  return normalized;
+}
+
 export function validateAzureDeploymentInputs(raw) {
   const environmentName = text(raw.environmentName, "environment_name");
   if (!ENVIRONMENTS.has(environmentName)) throw new Error("environment_name must be demo, staging, or production");
@@ -114,10 +121,34 @@ export function azureDeploymentInputsFromEnv(env) {
   };
 }
 
+export function validateAzureOidcConfiguration(raw) {
+  return {
+    clientId: azureUuid(raw.clientId, "AZURE_CLIENT_ID"),
+    tenantId: azureUuid(raw.tenantId, "AZURE_TENANT_ID"),
+    subscriptionId: azureUuid(raw.subscriptionId, "AZURE_SUBSCRIPTION_ID"),
+  };
+}
+
+export function azureOidcConfigurationFromEnv(env) {
+  return {
+    clientId: env.AZURE_CLIENT_ID,
+    tenantId: env.AZURE_TENANT_ID,
+    subscriptionId: env.AZURE_SUBSCRIPTION_ID,
+  };
+}
+
+export function parseAzureInputValidationArgs(args) {
+  if (args.length === 0) return { requireOidc: false };
+  if (args.length === 1 && args[0] === "--require-oidc") return { requireOidc: true };
+  throw new Error("Usage: node scripts/validate_azure_inputs.mjs [--require-oidc]");
+}
+
 if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
+    const options = parseAzureInputValidationArgs(process.argv.slice(2));
     validateAzureDeploymentInputs(azureDeploymentInputsFromEnv(process.env));
-    console.info("Azure deployment inputs are valid.");
+    if (options.requireOidc) validateAzureOidcConfiguration(azureOidcConfigurationFromEnv(process.env));
+    console.info(`Azure deployment inputs${options.requireOidc ? " and OIDC configuration" : ""} are valid.`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
