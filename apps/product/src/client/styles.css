@@ -25,7 +25,7 @@ body { background: #f6f8fb; }
 button, input, textarea, select { font: inherit; }
 button { color: inherit; }
 button:disabled { cursor: not-allowed; opacity: .42; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, [contenteditable="true"]:focus-visible { outline: 2px solid rgb(37 99 235 / 58%); outline-offset: 3px; }
+button:focus-visible, summary:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, [contenteditable="true"]:focus-visible { outline: 2px solid rgb(37 99 235 / 58%); outline-offset: 3px; }
 button, .session-card, .prompt-examples button { transition: border-color .16s ease, background-color .16s ease, color .16s ease, box-shadow .16s ease, transform .16s ease; }
 ::selection { background: rgb(37 99 235 / 18%); color: #172033; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -128,27 +128,17 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 .session-account button:hover { border-color: #b9c8dc; color: #334155; }
 
 .home-main { position: relative; display: grid; place-content: center; padding: 54px clamp(36px, 7vw, 112px); overflow: hidden; background-color: #f8fafc; background-image: radial-gradient(circle at 72% 10%, rgb(219 234 254 / 75%), transparent 34%), linear-gradient(rgb(37 99 235 / 4%) 1px, transparent 1px), linear-gradient(90deg, rgb(37 99 235 / 4%) 1px, transparent 1px); background-size: auto, 40px 40px, 40px 40px; }
-.home-intro, .home-composer, .prompt-starters, .home-workflow-entry { position: relative; width: min(790px, calc(100vw - 410px)); animation: homeReveal .42s cubic-bezier(.2, .75, .2, 1) both; }
+.home-intro, .home-composer, .prompt-starters { position: relative; width: min(790px, calc(100vw - 410px)); animation: homeReveal .42s cubic-bezier(.2, .75, .2, 1) both; }
 .home-intro { margin-bottom: 28px; }
 .home-intro h1 { max-width: 720px; margin: 0; color: #172033; font-size: clamp(44px, 5vw, 68px); font-weight: 690; letter-spacing: -.055em; line-height: .98; text-wrap: balance; }
 .home-intro p { max-width: 620px; margin: 18px 0 0; color: #64748b; font-size: 15px; line-height: 1.6; }
 .home-composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border: 1px solid #cbd5e1; border-radius: 16px; background: rgb(255 255 255 / 96%); box-shadow: 0 20px 54px rgb(15 23 42 / 10%); animation-delay: .05s; }
 .home-composer:focus-within { border-color: #60a5fa; box-shadow: 0 0 0 3px rgb(37 99 235 / 10%), 0 22px 60px rgb(15 23 42 / 12%); }
-.composer-command { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid #dbeafe; border-radius: 9px; background: #eff6ff; color: #2563eb; }
 .home-composer textarea { align-self: center; min-height: 34px; max-height: 120px; resize: none; padding: 7px 0; border: 0; background: transparent; color: #172033; font-size: 14px; line-height: 1.45; outline: 0; }
 .home-composer textarea::placeholder { color: #94a3b8; }
-.composer-hint { color: #94a3b8; font-size: 8px; white-space: nowrap; }
 .home-composer button { display: flex; min-width: 104px; min-height: 42px; align-items: center; justify-content: center; gap: 7px; border: 1px solid #2563eb; border-radius: 10px; background: #2563eb; color: #fff; box-shadow: 0 8px 20px rgb(37 99 235 / 18%); cursor: pointer; font-size: 11px; font-weight: 730; }
 .home-composer button:not(:disabled):hover { background: #1d4ed8; border-color: #1d4ed8; box-shadow: 0 10px 26px rgb(37 99 235 / 24%); transform: translateY(-1px); }
 .prompt-starters { margin-top: 16px; animation-delay: .1s; }
-.prompt-starters > span { display: block; margin: 0 0 9px 3px; color: #94a3b8; font-size: 8px; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
-.home-workflow-entry { display: grid; min-height: 58px; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-top: 14px; padding: 10px 12px; border: 1px solid #d5dfec; border-radius: 14px; background: rgb(255 255 255 / 86%); color: #475569; text-align: left; cursor: pointer; box-shadow: 0 12px 32px rgb(15 23 42 / 6%); animation-delay: .14s; }
-.home-workflow-entry:hover:not(:disabled) { border-color: #93b7ee; background: #fff; color: #1d4ed8; transform: translateY(-1px); }
-.home-workflow-entry:disabled { cursor: wait; opacity: .55; }
-.home-workflow-entry > span { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #c8d9f2; border-radius: 10px; background: #eff6ff; color: #2563eb; }
-.home-workflow-entry > div { display: grid; min-width: 0; gap: 2px; }
-.home-workflow-entry strong { color: #253044; font-size: 10.5px; }
-.home-workflow-entry small { overflow: hidden; color: #8795a9; font-size: 8.5px; text-overflow: ellipsis; white-space: nowrap; }
 .prompt-examples { display: flex; max-height: 104px; flex-wrap: wrap; gap: 7px; overflow: hidden; }
 .prompt-examples button { display: inline-flex; align-items: center; gap: 5px; padding: 7px 10px; border: 1px solid #dbe3ef; border-radius: 8px; background: rgb(255 255 255 / 82%); color: #64748b; cursor: pointer; font-size: 9px; box-shadow: 0 3px 10px rgb(15 23 42 / 3%); }
 .prompt-examples button svg { opacity: 0; transform: translateX(-3px); transition: opacity .16s, transform .16s; }
@@ -162,8 +152,7 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
   .home-shell { grid-template-columns: 244px 1fr; }
   .session-sidebar { padding-inline: 15px; }
   .home-main { padding: 42px; }
-  .home-intro, .home-composer, .prompt-starters, .home-workflow-entry { width: calc(100vw - 320px); }
-  .composer-hint { display: none; }
+  .home-intro, .home-composer, .prompt-starters { width: calc(100vw - 320px); }
   .home-composer { grid-template-columns: auto minmax(0, 1fr) auto; }
 }
 
@@ -184,7 +173,7 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
   .session-account { display: none; }
   .new-session { min-height: 40px; }
   .home-main { padding: 30px 18px; }
-  .home-intro, .home-composer, .prompt-starters, .home-workflow-entry { width: calc(100vw - 36px); }
+  .home-intro, .home-composer, .prompt-starters { width: calc(100vw - 36px); }
   .home-intro h1 { font-size: clamp(40px, 12vw, 56px); }
   .home-intro p { font-size: 13px; }
   .home-composer { grid-template-columns: auto minmax(0, 1fr) 46px; padding-left: 12px; }
@@ -215,8 +204,8 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 
 html { color-scheme: light; }
 body { background: var(--canvas); -webkit-tap-highlight-color: rgb(37 99 235 / 12%); }
-button, a, input, textarea, select { touch-action: manipulation; }
-button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, [contenteditable="true"]:focus-visible {
+button, summary, a, input, textarea, select { touch-action: manipulation; }
+button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, [contenteditable="true"]:focus-visible {
   outline: 3px solid rgb(37 99 235 / 28%);
   outline-offset: 2px;
 }
@@ -265,10 +254,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 
 .home-shell { grid-template-columns: 276px minmax(0, 1fr); gap: 8px; padding: 8px; background: #fff; }
 .session-sidebar { padding: 22px 16px 16px; border: 1px solid #e5e7eb; border-radius: 20px; background: #f7f7f8; box-shadow: 0 2px 8px rgb(15 23 42 / 4%); }
-.brand-lockup { padding: 0 5px 26px; }
+.brand-lockup { padding: 0 5px 14px; }
 .brand-lockup .brand-symbol { width: 36px; height: 36px; border: 0; border-radius: 10px; background: #171717; color: #fff; box-shadow: none; }
 .brand-lockup strong { color: #16181d; font-size: 18px; }
 .brand-lockup small { color: #8b919b; font-size: 10px; }
+.workspace-switcher { display: grid; min-height: 38px; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0 0 12px; padding: 5px 7px; border-radius: 10px; color: #2f3540; }
+.workspace-switcher > span { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 8px; background: #7c3aed; color: #fff; font-size: 11px; font-weight: 760; }
+.workspace-switcher strong { overflow: hidden; font-size: 11px; font-weight: 670; text-overflow: ellipsis; white-space: nowrap; }
 .session-actions { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 8px; }
 .session-search { display: grid; min-width: 0; min-height: 40px; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px; padding: 0 10px; border: 1px solid #e1e3e7; border-radius: 11px; background: #fff; color: #6b7280; }
 .session-search:focus-within { border-color: #b7bac1; box-shadow: 0 0 0 3px rgb(17 24 39 / 5%); }
@@ -276,18 +268,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .session-search input::placeholder { color: #9297a0; }
 .new-session { width: 44px; min-height: 40px; grid-template-columns: 1fr; place-items: center; padding: 0; border-color: #171717; border-radius: 11px; background: #171717; font-size: 12px; box-shadow: none; }
 .new-session:hover { border-color: #000; background: #000; box-shadow: none; }
-.session-heading { margin-top: 30px; color: #8a9099; font-size: 10px; letter-spacing: .04em; text-transform: none; }
+.session-heading { margin-top: 24px; color: #8a9099; font-size: 10px; letter-spacing: .04em; text-transform: none; }
 .session-list > p { font-size: 11px; }
+.session-sidebar .session-list { flex: 0 1 auto; max-height: 300px; }
 .session-card { padding: 12px; border-color: transparent; background: transparent; box-shadow: none; }
 .session-card:hover { border-color: #e1e3e7; background: #fff; box-shadow: none; transform: none; }
 .session-card strong { font-size: 12px; }
 .session-card span { color: #8a9099; font-size: 9px; text-transform: none; }
-.session-sidebar .home-workflow-entry { width: 100%; min-height: 48px; margin: 10px 0 0; padding: 8px 9px; border-color: transparent; border-radius: 10px; background: transparent; box-shadow: none; }
-.session-sidebar .home-workflow-entry:hover:not(:disabled) { border-color: #e1e3e7; background: #fff; color: #171717; transform: none; }
-.session-sidebar .home-workflow-entry > span { width: 30px; height: 30px; border: 0; background: #eceef1; color: #555e6d; }
-.session-sidebar .home-workflow-entry strong { font-size: 11px; }
-.session-sidebar .home-workflow-entry small { font-size: 9px; }
-.session-account { border-color: transparent; background: transparent; }
+.home-navigation { display: grid; gap: 2px; margin-top: 12px; }
+.home-navigation button { display: grid; width: 100%; min-height: 34px; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: #535b68; font-size: 11px; text-align: left; cursor: pointer; }
+.home-navigation button:hover:not(:disabled) { background: #fff; color: #171717; }
+.home-navigation button:disabled { cursor: default; opacity: .48; }
+.home-navigation button svg { color: #7b838f; }
+.session-account { margin-top: auto; border-color: transparent; background: transparent; }
 .session-account > span { background: #6f9f3d; color: #fff; }
 .session-account strong { font-size: 11px; }
 .session-account small { font-size: 9px; }
@@ -306,28 +299,28 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .home-composer { position: relative; display: block; min-height: 164px; padding: 22px 24px 58px; border-color: #d3d5da; border-radius: 18px; background: #fff; box-shadow: 0 1px 2px rgb(15 23 42 / 4%); }
 .home-composer:focus-within { border-color: #8b8f98; box-shadow: 0 0 0 3px rgb(17 24 39 / 7%); }
 .home-composer textarea { width: 100%; min-height: 80px; max-height: 96px; resize: vertical; padding: 0; font-size: 16px; line-height: 1.55; }
-.home-composer .composer-command { position: absolute; bottom: 16px; left: 16px; width: 38px; height: 38px; border-color: #e4e5e8; background: #fff; color: #4b5563; }
-.composer-hint { position: absolute; bottom: 25px; left: 64px; color: #8b919b; font-size: 10px; }
-.composer-hint kbd { font-family: inherit; font-weight: 700; }
 .home-composer button { position: absolute; right: 16px; bottom: 16px; width: 40px; min-width: 40px; min-height: 40px; padding: 0; border-color: #171717; border-radius: 11px; background: #171717; box-shadow: none; font-size: 0; }
 .home-composer button span { display: none; }
 .home-composer button:not(:disabled):hover { border-color: #000; background: #000; box-shadow: none; transform: none; }
 .home-composer button:disabled { border-color: #c5c7cb; background: #c5c7cb; }
 .prompt-starters { margin-top: 20px; }
-.prompt-starters > span { margin-bottom: 10px; color: #8b919b; font-size: 10px; letter-spacing: .04em; text-align: center; text-transform: none; }
-.prompt-examples { justify-content: center; max-height: none; }
-.prompt-examples button { min-height: 36px; padding-inline: 13px; border-color: #e1e3e7; border-radius: 10px; background: #fff; color: #3f4651; font-size: 11px; box-shadow: none; }
+.prompt-examples { justify-content: center; max-width: 760px; max-height: none; margin-inline: auto; }
+.prompt-examples button { min-height: 36px; gap: 7px; padding-inline: 13px; border-color: #e1e3e7; border-radius: 10px; background: #fff; color: #3f4651; font-size: 11px; box-shadow: none; }
+.prompt-examples button svg { flex: 0 0 auto; color: #747b87; opacity: 1; transform: none; }
 .prompt-examples button:hover { border-color: #c9ccd2; background: #f8f8f9; color: #171717; transform: none; }
 .home-recent { display: grid; gap: 16px; margin-top: 52px; padding-bottom: 36px; }
 .home-recent > header { display: flex; align-items: baseline; justify-content: space-between; }
 .home-recent h2 { margin: 0; color: #111827; font-size: 20px; letter-spacing: -.02em; }
 .home-recent > header span, .home-recent > p { color: #8b919b; font-size: 11px; }
 .home-recent > p { margin: 0; }
-.home-recent-card { display: grid; width: min(340px, 100%); grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 0; border: 0; background: transparent; color: #111827; text-align: left; cursor: pointer; }
-.home-recent-card > svg { align-self: end; margin-bottom: 4px; color: #8b919b; }
-.home-recent-card > span:nth-child(2) { display: grid; gap: 3px; }
+.home-recent-card { display: grid; width: min(340px, 100%); gap: 12px; padding: 0; border: 0; background: transparent; color: #111827; text-align: left; cursor: pointer; }
+.recent-card-copy { display: grid; gap: 3px; }
 .home-recent-card strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .home-recent-card small { color: #747b87; font-size: 10px; }
+.recent-card-owner { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 7px; margin-top: 4px; color: #6c7480; font-size: 10px; }
+.recent-card-owner > i { display: grid; width: 22px; height: 22px; place-items: center; border-radius: 50%; background: #6f9f3d; color: #fff; font-size: 9px; font-style: normal; font-weight: 760; }
+.recent-card-owner > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-card-owner time { color: #8b919b; }
 .recent-card-preview { position: relative; display: grid; height: 132px; grid-column: 1 / -1; grid-template-columns: 28% 1fr; grid-template-rows: repeat(3, 1fr); gap: 7px; overflow: hidden; padding: 16px; border: 1px solid #e1e3e7; border-radius: 13px; background-color: #fafafa; background-image: radial-gradient(#d8dbe0 1px, transparent 1px); background-size: 12px 12px; }
 .recent-card-preview i { display: block; border-radius: 6px; background: #fff; box-shadow: 0 0 0 1px #e5e7eb; }
 .recent-card-preview i:first-child { grid-row: 1 / -1; }
@@ -347,7 +340,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .access-role-picker > button { min-height: 88px; }
   .home-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0; padding: 0; }
   .session-sidebar { min-height: 68px; border-width: 0 0 1px; border-radius: 0; padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); }
-  .brand-lockup small, .session-sidebar .home-workflow-entry { display: none; }
+  .brand-lockup small, .workspace-switcher, .home-navigation { display: none; }
   .session-actions { justify-self: end; grid-template-columns: 44px; }
   .session-search { display: none; }
   .home-main { place-content: start; padding: 40px max(18px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
@@ -356,6 +349,5 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .home-intro p { display: block; font-size: 13px; }
   .home-composer { min-height: 154px; padding-inline: 18px; }
   .home-composer textarea { min-height: 72px; font-size: 15px; }
-  .composer-hint { display: none; }
   .home-recent { margin-top: 38px; }
 }

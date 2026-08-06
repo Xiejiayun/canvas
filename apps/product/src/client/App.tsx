@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type Dispatch, type FormEvent } from "react";
-import { ArrowUpRight, Command, GitBranch, History, LogOut, Plus, Search, Sparkles } from "lucide-react";
+import { ArrowUpRight, GitBranch, History, LayoutDashboard, LogOut, Package, Plus, Search, Sparkles, Users } from "lucide-react";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
 import type { ArtifactReferencePin, ProjectContextRevision } from "@societas/project-context";
 
@@ -16,6 +16,7 @@ import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
 const DRAFT_AUTOSAVE_DELAY_MS = 600;
+const HOME_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 interface AppProps {
   adapter?: ProductAdapter;
@@ -95,6 +96,9 @@ export function IntentEntry({
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [sessionQuery, setSessionQuery] = useState("");
   const sessionMatches = hasSession && state.projectName.toLowerCase().includes(sessionQuery.trim().toLowerCase());
+  const workspaceOwner = authUser?.displayName ?? "Personal";
+  const workspaceLabel = authUser === undefined ? "Personal workspace" : `${workspaceOwner}'s workspace`;
+  const recentCreatedAt = state.history.at(-1)?.createdAt;
   return (
     <main className="home-shell antialiased">
       <a className="skip-link" href="#home-main">Skip to main content</a>
@@ -103,15 +107,23 @@ export function IntentEntry({
           <span className="brand-symbol"><Sparkles size={16} /></span>
           <span><strong>Canvas</strong><small>Agent workspace</small></span>
         </header>
+        <div className="workspace-switcher" aria-label={workspaceLabel}>
+          <span>{workspaceOwner.slice(0, 1).toUpperCase()}</span><strong>{workspaceLabel}</strong>
+        </div>
         <div className="session-actions">
           <label className="session-search"><Search size={15} /><input type="search" name="session-search" autoComplete="off" value={sessionQuery} onChange={(event) => setSessionQuery(event.target.value)} placeholder="Search…" aria-label="Search sessions" /></label>
           <button className="new-session" type="button" aria-label="New session" title="New session" onClick={() => { dispatch({ type: "setIntent", value: "" }); window.requestAnimationFrame(() => composerRef.current?.focus()); }}><Plus size={17} /></button>
         </div>
-        <div className="session-heading"><History size={14} /><span>History</span></div>
+        <div className="session-heading"><History size={14} /><span>Recent canvases</span></div>
         <div className="session-list">
           {sessionMatches ? <button className="session-card" type="button" onClick={onOpenSession}><strong>{state.projectName}</strong><span>{state.prototypes.length} prototypes</span></button> : <p>{hasSession ? "No sessions match this search." : "No sessions yet. Start with a prompt."}</p>}
         </div>
-        <button className="home-workflow-entry" type="button" disabled={state.projectId === undefined} onClick={onOpenWorkflow}><span><GitBranch size={16} /></span><div><strong>Open Workflow Builder</strong><small>Automations & durable graphs</small></div><ArrowUpRight size={15} /></button>
+        <nav className="home-navigation" aria-label="Workspace sections">
+          <button type="button" disabled title="No shared canvases yet"><Users size={15} /><span>Shared with me</span></button>
+          <button type="button" disabled={!hasSession} onClick={onOpenSession}><LayoutDashboard size={15} /><span>All canvases</span></button>
+          <button type="button" disabled={!hasSession} onClick={onOpenSession}><Package size={15} /><span>Deliverables</span></button>
+          <button type="button" disabled={state.projectId === undefined} onClick={onOpenWorkflow}><GitBranch size={15} /><span>Automations</span></button>
+        </nav>
         {authUser === undefined ? null : <div className="session-account"><span>{authUser.displayName.slice(0, 1)}</span><div><strong>{authUser.displayName}</strong><small>{authUser.email}</small></div><button type="button" onClick={() => void onSignOut?.()} aria-label="Sign out"><LogOut size={14} /></button></div>}
       </aside>
       <section className="home-main" id="home-main">
@@ -120,23 +132,19 @@ export function IntentEntry({
           <p>Describe the outcome. Canvas coordinates the work and turns the result into an editable workspace.</p>
         </div>
         <form className="home-composer" onSubmit={onCreate}>
-          <span className="composer-command" aria-hidden="true"><Command size={17} /></span>
           <textarea ref={composerRef} required name="creation-prompt" autoComplete="off" rows={1} value={state.intent} onChange={(event) => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Tell Canvas what you need to get done…" aria-label="Creation prompt" />
-          <span className="composer-hint"><kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
           <button type="submit" disabled={state.intent.trim() === ""} aria-label="Create session"><span>Enter</span><ArrowUpRight size={17} /></button>
         </form>
         <div className="prompt-starters">
-          <span>Examples</span>
           <div className="prompt-examples">
-            {["Create a mobile finance app", "Design an analytics dashboard", "Map a payment architecture diagram", "Draw an order flowchart"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}>{example}<ArrowUpRight size={12} /></button>)}
+            {["Compare AI coding agents", "Visualize multi-agent orchestration", "Explain ReAct loop failure modes", "Design an MCP server integration", "Map permission trust tiers"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}><Sparkles size={13} />{example}</button>)}
           </div>
         </div>
         <section className="home-recent" aria-labelledby="home-recent-title">
           <header><h2 id="home-recent-title">Recent</h2><span>{hasSession ? "1 canvas" : "No canvases"}</span></header>
           {hasSession ? <button className="home-recent-card" type="button" onClick={onOpenSession}>
             <span className="recent-card-preview" aria-hidden="true"><i /><i /><i /><i /></span>
-            <span><strong>{state.projectName}</strong><small>{state.prototypes.length} editable surface{state.prototypes.length === 1 ? "" : "s"}</small></span>
-            <ArrowUpRight size={15} />
+            <span className="recent-card-copy"><strong>{state.projectName}</strong><small>{state.prototypes.length} editable surface{state.prototypes.length === 1 ? "" : "s"}</small><span className="recent-card-owner"><i>{workspaceOwner.slice(0, 1).toUpperCase()}</i><span>{workspaceOwner}</span>{recentCreatedAt === undefined ? null : <time dateTime={recentCreatedAt}>{HOME_DATE_FORMATTER.format(new Date(recentCreatedAt))}</time>}</span></span>
           </button> : <p>New canvases will appear here after your first agent run.</p>}
         </section>
       </section>

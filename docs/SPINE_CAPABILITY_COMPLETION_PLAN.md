@@ -1189,3 +1189,21 @@ depends on durable revision, graph, and Agent truth established earlier.
   and repository-wide lint, typecheck, tests, and production builds pass. This
   slice does not complete the remaining restart, restore, journey, or external
   release evidence in Phase 7.
+- Product experience batch 35 aligns the entry and editing shells with the
+  supplied Spine references without exposing unavailable actions. Entry now
+  presents the current workspace, search plus create controls, truthful Canvas
+  navigation, five compact agent starters, and richer Recent ownership metadata.
+  The editor removes the 58 px vertical rail and moves every route into a compact
+  four-action top bar plus a responsive overflow menu; the Canvas dock keeps its
+  complete action surface behind a stable 302 px set of core controls and grouped
+  menus. Idle collaboration no longer covers the Canvas with a redundant
+  `Connecting` chip, while retry, collaborator, and Agent job states remain
+  visible. Real Chromium checks at 1440x1000, 900x900, and 390x844 prove no
+  horizontal overflow, no browser errors, no remaining rail, and no idle
+  connection overlay. Browser interaction checks prove Insert adds an editable
+  object and closes its menu, More exposes the valid Draft actions, and the mobile
+  overflow opens Project Memory then closes. Focused App/InfiniteCanvas tests pass
+  30/30; complete repository verification passes with Product tests 351/351,
+  Product Runtime tests 177/177, Azure verification 4/4, performance contracts
+  10/10, repository-wide lint and typecheck, and all production builds. This
+  slice does not complete the remaining Phase 7 or external release evidence.

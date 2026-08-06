@@ -116,8 +116,8 @@ function nodeTemplate(kind: UiNode["kind"]): UiNode {
   };
 }
 
-function RailButton({ label, shortcut, active, disabled, onClick, children }: { label: string; shortcut?: string; active?: boolean; disabled?: boolean; onClick(): void; children: ReactNode }) {
-  return <Tooltip.Root><Tooltip.Trigger asChild><button type="button" className={active ? "active" : ""} disabled={disabled} onClick={onClick} aria-label={label} aria-pressed={active === undefined ? undefined : active}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="rail-tooltip" side="right" sideOffset={12}><span>{label}</span>{shortcut === undefined ? null : <kbd>{shortcut}</kbd>}<Tooltip.Arrow className="rail-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
+function WorkspaceNavButton({ label, active, disabled, onClick, children }: { label: string; active?: boolean; disabled?: boolean; onClick(): void; children: ReactNode }) {
+  return <Tooltip.Root><Tooltip.Trigger asChild><button type="button" className={active ? "active" : ""} disabled={disabled} onClick={onClick} aria-label={label} aria-pressed={active === undefined ? undefined : active}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="rail-tooltip" side="bottom" sideOffset={9}><span>{label}</span><Tooltip.Arrow className="rail-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
 }
 
 export function CanvasToolDock({ state, selected, readOnly, draftActionPending, modifierLabel, dispatch, onFocusPrompt, onAddNode, onKeep, onRevert }: {
@@ -136,17 +136,21 @@ export function CanvasToolDock({ state, selected, readOnly, draftActionPending, 
     <button className={state.tool === "select" ? "active" : ""} type="button" title="Select · V" aria-label="Select" aria-pressed={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={17} /></button>
     <button type="button" title={`Ask Canvas · ${modifierLabel} K`} aria-label="Ask Canvas" disabled={readOnly} onClick={onFocusPrompt}><Sparkles size={17} /></button>
     <span className="dock-divider" aria-hidden="true" />
-    <button type="button" title="Add text" aria-label="Add text" disabled={readOnly} onClick={() => onAddNode("text")}><Type size={17} /></button>
-    <button type="button" title="Add shape" aria-label="Add shape" disabled={readOnly} onClick={() => onAddNode("shape")}><Shapes size={17} /></button>
-    <button type="button" title="Add image" aria-label="Add image" disabled={readOnly} onClick={() => onAddNode("image")}><Image size={17} /></button>
-    <button type="button" title="Connect selected" aria-label="Connect selected" disabled={readOnly || state.selection.nodeIds.length < 2} onClick={() => dispatch({ type: "connectSelection", edgeId: nextClientId("edge") })}><Link2 size={17} /></button>
-    <span className="dock-divider" aria-hidden="true" />
+    <details className="dock-menu"><summary aria-label="Insert objects" title="Insert objects"><Plus size={17} /><ChevronDown size={11} /></summary><div className="dock-menu-panel">
+      <button type="button" aria-label="Add text" disabled={readOnly} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onAddNode("text"); }}><Type size={16} /><span>Add text</span></button>
+      <button type="button" aria-label="Add shape" disabled={readOnly} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onAddNode("shape"); }}><Shapes size={16} /><span>Add shape</span></button>
+      <button type="button" aria-label="Add image" disabled={readOnly} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onAddNode("image"); }}><Image size={16} /><span>Add image</span></button>
+      <button type="button" aria-label="Connect selected" disabled={readOnly || state.selection.nodeIds.length < 2} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); dispatch({ type: "connectSelection", edgeId: nextClientId("edge") }); }}><Link2 size={16} /><span>Connect selected</span></button>
+    </div></details>
     <button type="button" title={`Undo · ${modifierLabel} Z`} aria-label="Undo" disabled={readOnly || state.past.length === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 size={17} /></button>
     <button type="button" title={`Redo · Shift ${modifierLabel} Z`} aria-label="Redo" disabled={readOnly || state.future.length === 0} onClick={() => dispatch({ type: "redo" })}><Redo2 size={17} /></button>
+    <span className="dock-divider" aria-hidden="true" />
     <button type="button" title="Preview" aria-label="Preview" disabled={selected === undefined} onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })}><Play size={17} /></button>
-    {selected?.kind === "diagram" ? <><button type="button" title="Export SVG" aria-label="Export SVG" onClick={() => downloadDiagramSvg(selected)}><Download size={17} /></button><button type="button" title="Export PNG" aria-label="Export PNG" onClick={() => void downloadDiagramPng(selected)}><Image size={17} /></button></> : null}
-    {selected?.status === "draft" ? <><button type="button" title="Keep draft" aria-label="Keep draft" disabled={readOnly || draftActionPending} onClick={onKeep}><Save size={17} /></button><button type="button" title="Discard draft" aria-label="Discard draft" disabled={readOnly || draftActionPending} onClick={onRevert}><RotateCcw size={17} /></button></> : null}
-    <button className="danger" type="button" title="Delete selection" aria-label="Delete selection" disabled={readOnly || state.selection.prototypeId === undefined} onClick={() => dispatch({ type: "deleteSelection" })}><Trash2 size={17} /></button>
+    <details className="dock-menu dock-actions"><summary aria-label="More canvas actions" title="More canvas actions"><ChevronDown size={17} /></summary><div className="dock-menu-panel">
+      {selected?.kind === "diagram" ? <><button type="button" aria-label="Export SVG" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); downloadDiagramSvg(selected); }}><Download size={16} /><span>Export SVG</span></button><button type="button" aria-label="Export PNG" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); void downloadDiagramPng(selected); }}><Image size={16} /><span>Export PNG</span></button></> : null}
+      {selected?.status === "draft" ? <><button type="button" aria-label="Keep draft" disabled={readOnly || draftActionPending} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onKeep(); }}><Save size={16} /><span>Keep draft</span></button><button type="button" aria-label="Discard draft" disabled={readOnly || draftActionPending} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onRevert(); }}><RotateCcw size={16} /><span>Discard draft</span></button></> : null}
+      <button className="danger" type="button" aria-label="Delete selection" disabled={readOnly || state.selection.prototypeId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); dispatch({ type: "deleteSelection" }); }}><Trash2 size={16} /><span>Delete selection</span></button>
+    </div></details>
   </div>;
 }
 
@@ -834,6 +838,29 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
     setAssistantOpen(true);
     window.requestAnimationFrame(() => promptRef.current?.focus());
   }, []);
+  const toggleMemory = () => {
+    if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.();
+    setMemoryOpen((open) => !open);
+    setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setOrganizerOpen(false); setHistoryOpen(false);
+  };
+  const toggleComments = () => {
+    setCommentsOpen((open) => !open);
+    setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false);
+  };
+  const toggleMembers = () => {
+    setMembersOpen((open) => !open);
+    setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false);
+  };
+  const toggleOrganizer = () => {
+    setOrganizerOpen((open) => !open);
+    setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setHistoryOpen(false);
+  };
+  const toggleHistory = () => {
+    const nextOpen = !historyOpen;
+    setHistoryOpen(nextOpen);
+    if (nextOpen) setHistoryResult(undefined);
+    setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryPreview(undefined);
+  };
   const navigateCanvas = (nodeId: string) => setNavigationTarget((current) => ({ nodeId, requestId: (current?.requestId ?? 0) + 1 }));
   const organizationBase = (scope: string) => state.boardRevision === undefined ? undefined : {
     idempotencyKey: nextClientId(`canvas-${scope}`),
@@ -942,21 +969,22 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       <div className="workspace-titlebar">
         <button className="workspace-brand-button" type="button" onClick={onHome} aria-label="Back to sessions"><Sparkles size={16} /></button>
         <div className="session-meta"><div><small>Editable workspace</small><h1>{state.projectName}</h1></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
+        <Tooltip.Provider delayDuration={250}><nav className="workspace-topnav" aria-label="Workspace navigation">
+          <WorkspaceNavButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={17} /></WorkspaceNavButton>
+          <WorkspaceNavButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={17} /></WorkspaceNavButton>
+          <WorkspaceNavButton label="Comments" active={commentsOpen} disabled={view !== "canvas" || state.projectId === undefined} onClick={toggleComments}><MessageSquareText size={17} /></WorkspaceNavButton>
+          <WorkspaceNavButton label="Version history" active={view === "canvas" && historyOpen} disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={toggleHistory}><History size={17} /></WorkspaceNavButton>
+          <details className="workspace-more-menu"><summary aria-label="More workspace tools"><ChevronDown size={17} /></summary><div>
+            <button type="button" disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleHistory(); }}><History size={16} /><span>Version history</span></button>
+            <button type="button" disabled={state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleMemory(); }}><BookOpen size={16} /><span>Project Memory</span></button>
+            {workspaceAccess?.capabilities.manageMembers === true ? <button type="button" disabled={state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleMembers(); }}><UserRound size={16} /><span>Members & access</span></button> : null}
+            <button type="button" disabled={state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleOrganizer(); }}><Search size={16} /><span>Search & organize</span></button>
+            {authUser === undefined ? null : <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); void onSignOut?.(); }}><LogOut size={16} /><span>Sign out</span></button>}
+          </div></details>
+        </nav></Tooltip.Provider>
       </div>
-      <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />Ready</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{livePresence.members.length === 0 ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>}{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <span className="telemetry-user" title={authUser.email}>{authUser.displayName.slice(0, 1)}</span>}<button className="workspace-share" type="button" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button></div>
+      <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />Ready</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{livePresence.members.length === 0 ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>}{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <button className="workspace-account-button" type="button" title={authUser.email} aria-label={`Sign out ${authUser.email}`} onClick={() => void onSignOut?.()}>{authUser.displayName.slice(0, 1)}</button>}<button className="workspace-share" type="button" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button></div>
     </header>
-    <Tooltip.Provider delayDuration={250}><nav className="session-rail" aria-label="Workspace navigation">
-      <span className="rail-section-label">View</span>
-      <RailButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={19} /></RailButton>
-      <RailButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={19} /></RailButton>
-      <RailButton label="Project Memory" active={memoryOpen} disabled={state.projectId === undefined} onClick={() => { if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.(); setMemoryOpen((open) => !open); setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><BookOpen size={19} /></RailButton>
-      <RailButton label="Comments" active={commentsOpen} disabled={view !== "canvas" || state.projectId === undefined} onClick={() => { setCommentsOpen((open) => !open); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><MessageSquareText size={19} /></RailButton>
-      {workspaceAccess?.capabilities.manageMembers === true ? <RailButton label="Members & access" active={membersOpen} disabled={state.projectId === undefined} onClick={() => { setMembersOpen((open) => !open); setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><UserRound size={19} /></RailButton> : null}
-      <RailButton label="Search & organize" shortcut={`${modifierLabel} F`} active={organizerOpen} disabled={state.projectId === undefined} onClick={() => { setOrganizerOpen((open) => !open); setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setHistoryOpen(false); }}><Search size={19} /></RailButton>
-      <RailButton label="Version history" active={view === "canvas" && historyOpen} disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={() => { const nextOpen = !historyOpen; setHistoryOpen(nextOpen); if (nextOpen) setHistoryResult(undefined); setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryPreview(undefined); }}><History size={19} /></RailButton>
-      <span className="rail-spacer" />
-      {authUser === undefined ? null : <RailButton label={`Sign out ${authUser.email}`} onClick={() => void onSignOut?.()}><LogOut size={18} /></RailButton>}
-    </nav></Tooltip.Provider>
     <main className="session-canvas" id="workspace-main">
       {view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} /> : <><section className="canvas-workspace">
         <InfiniteCanvas state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? []} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={(anchor) => { setPendingCommentAnchor(anchor); setCommentPlacementActive(false); setCommentsOpen(true); setShareLinksOpen(false); setCommentMessage(undefined); }} onSelectComment={(threadId) => { setActiveCommentId(threadId); setCommentsOpen(true); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {

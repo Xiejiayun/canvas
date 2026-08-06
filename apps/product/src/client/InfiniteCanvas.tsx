@@ -347,6 +347,11 @@ export function canvasMiniMapNodeColor(node: Pick<Node, "type" | "data">): strin
   return prototype.kind === "diagram" ? "#93c5fd" : prototype.kind === "mobile" ? "#c4b5fd" : "#86efac";
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- visible collaboration chrome has a focused regression test
+export function shouldShowPresenceTray(status: NonNullable<CanvasProps["presenceStatus"]>, collaboratorCount: number, agentJobCount: number): boolean {
+  return status === "retrying" || collaboratorCount > 0 || agentJobCount > 0;
+}
+
 const nodeTypes = { prototype: PrototypeNode, frame: FrameNode, comment: CommentNode, presence: PresenceCursorNode };
 const EMPTY_NODE_PREVIEW: Record<string, Point> = {};
 
@@ -597,9 +602,9 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
   ><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
     <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(241 245 249 / 72%)" />
     <Controls showInteractive={false} position="bottom-right" />
-  </ReactFlow><aside className="canvas-presence-tray" aria-label="Live collaboration">
-    <div className={`presence-connection ${presenceStatus}`}><i /><span>{presenceStatus === "live" ? `${presence.length} online` : presenceStatus === "retrying" ? "Reconnecting" : "Connecting"}</span></div>
+  </ReactFlow>{shouldShowPresenceTray(presenceStatus, collaborators.length, agentJobs.length) ? <aside className="canvas-presence-tray" aria-label="Live collaboration">
+    {presenceStatus === "disabled" ? null : <div className={`presence-connection ${presenceStatus}`}><i /><span>{presenceStatus === "live" ? `${presence.length} online` : presenceStatus === "retrying" ? "Reconnecting" : "Connecting"}</span></div>}
     {collaborators.length === 0 ? null : <div className="presence-members">{collaborators.slice(0, 5).map((member) => <button key={member.actorId} type="button" style={{ "--presence-color": presenceColor(member.actorId) } as CSSProperties} title={`Follow ${member.displayName}'s viewport`} onClick={() => void flow.current?.setViewport(member.viewport, { duration: 400 })}><span>{member.displayName.slice(0, 1).toUpperCase()}</span><small>{member.displayName}</small></button>)}</div>}
     {agentJobs.length === 0 ? null : <div className="presence-agent-jobs">{agentJobs.slice(0, 3).map((job) => <span key={job.jobId} title={`${job.type} · ${job.status}`}><Bot size={13} /><strong>{job.type}</strong><small>{job.status}</small></span>)}</div>}
-  </aside></section>;
+  </aside> : null}</section>;
 }

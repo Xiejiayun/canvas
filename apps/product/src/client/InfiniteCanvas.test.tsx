@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Node } from "@xyflow/react";
 
 import { clampZoom, fitViewport } from "./canvas-viewport";
-import { BlankView, canvasMiniMapNodeColor, uiNodeViewPropsEqual } from "./InfiniteCanvas";
+import { BlankView, canvasMiniMapNodeColor, shouldShowPresenceTray, uiNodeViewPropsEqual } from "./InfiniteCanvas";
 import { createBlankPrototype, createMobilePrototype, createPlaceholder, generationProgressForPhase } from "./model";
 import { canonicalNodeChanges, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype } from "./react-flow-adapter";
 
@@ -171,5 +171,14 @@ describe("infinite canvas viewport", () => {
 
   it("renders Presence cursors in the minimap without treating them as prototypes", () => {
     expect(canvasMiniMapNodeColor({ type: "presence", data: { color: "#0284c7" } })).toBe("#0284c7");
+  });
+
+  it("keeps idle collaboration chrome off the canvas until it carries useful state", () => {
+    expect(shouldShowPresenceTray("disabled", 0, 0)).toBe(false);
+    expect(shouldShowPresenceTray("connecting", 0, 0)).toBe(false);
+    expect(shouldShowPresenceTray("live", 0, 0)).toBe(false);
+    expect(shouldShowPresenceTray("retrying", 0, 0)).toBe(true);
+    expect(shouldShowPresenceTray("live", 1, 0)).toBe(true);
+    expect(shouldShowPresenceTray("disabled", 0, 1)).toBe(true);
   });
 });

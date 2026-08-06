@@ -271,15 +271,20 @@ describe("A25 product client", () => {
   it("renders session history beside the search-style prompt", () => {
     const markup = renderToStaticMarkup(<App />);
 
-    expect(markup).toContain("History");
+    expect(markup).toContain("Personal workspace");
+    expect(markup).toContain("Recent canvases");
     expect(markup).toContain("Start your Canvas workspace");
     expect(markup).toContain('name="session-search"');
     expect(markup).toContain('autoComplete="off"');
     expect(markup).toContain('aria-label="Creation prompt"');
     expect(markup).toContain("Enter");
-    expect(markup).toContain("Examples");
-    expect(markup).toContain("Map a payment architecture diagram");
-    expect(markup).toContain("Open Workflow Builder");
+    expect(markup).toContain("Shared with me");
+    expect(markup).toContain("All canvases");
+    expect(markup).toContain("Deliverables");
+    expect(markup).toContain("Automations");
+    expect(markup).toContain("Visualize multi-agent orchestration");
+    expect(markup).toContain("Design an MCP server integration");
+    expect(markup).not.toContain("Examples");
     expect(markup).not.toContain("Creative intelligence online");
     expect(markup).not.toContain("Start with a signal");
   });
@@ -370,6 +375,8 @@ describe("A25 product client", () => {
     />);
 
     expect(markup).toContain('role="group"');
+    expect(markup).toContain('aria-label="Insert objects"');
+    expect(markup).toContain('aria-label="More canvas actions"');
     for (const label of ["Select", "Ask Canvas", "Add text", "Add shape", "Add image", "Connect selected", "Undo", "Redo", "Preview", "Keep draft", "Discard draft", "Delete selection"]) {
       expect(markup.match(new RegExp(`aria-label="${label}"`, "gu"))).toHaveLength(1);
     }
