@@ -385,9 +385,9 @@
 
 .canvas-chatbox { display: grid; gap: 9px; padding: 14px; border-top: 1px solid #dbe3f3; background: #fff; }
 .chatbox-input { position: relative; display: grid; }
-.canvas-chatbox textarea { width: 100%; min-height: 76px; max-height: 160px; resize: vertical; padding: 11px 42px 11px 12px; border: 1px solid #cbd5e1; border-radius: 13px; background: #fff; color: #0f172a; font-size: 11.5px; line-height: 1.45; outline: none; box-shadow: inset 0 1px 2px rgb(15 23 42 / 3%); }
+.canvas-chatbox textarea { width: 100%; min-height: 76px; max-height: 160px; resize: vertical; padding: 11px 42px 11px 12px; border: 1px solid #cbd5e1; border-radius: 13px; background: #fff; color: #0f172a; font-size: 11.5px; line-height: 1.45; box-shadow: inset 0 1px 2px rgb(15 23 42 / 3%); }
 .canvas-chatbox textarea::placeholder { color: #94a3b8; }
-.canvas-chatbox textarea:focus { border-color: #60a5fa; box-shadow: 0 0 0 3px rgb(37 99 235 / 10%); }
+.canvas-chatbox textarea:focus-visible { border-color: #60a5fa; box-shadow: 0 0 0 3px rgb(37 99 235 / 10%); }
 .canvas-chatbox .prompt-submit { position: absolute; right: 8px; bottom: 8px; display: grid; width: 30px; height: 30px; min-width: 0; min-height: 0; place-items: center; padding: 0; border: 0; border-radius: 9px; background: #2563eb; color: #fff; box-shadow: 0 6px 14px rgb(37 99 235 / 22%); cursor: pointer; }
 .reference-suggestions { position: absolute; right: 0; bottom: calc(100% + 7px); left: 0; z-index: 4; display: grid; gap: 3px; padding: 5px; border: 1px solid #cbd5e1; border-radius: 11px; background: #fff; box-shadow: 0 14px 34px rgb(15 23 42 / 16%); }
 .reference-suggestions button { display: grid; gap: 2px; justify-items: start; padding: 8px 9px; border: 0; border-radius: 8px; background: transparent; color: #334155; text-align: left; cursor: pointer; }
@@ -550,9 +550,9 @@
 .comment-new-thread > header strong { color: #312e81; font-size: 10px; }
 .comment-new-thread > header small { overflow: hidden; color: #6366f1; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .comment-new-thread > header > button { display: grid; width: 26px; height: 26px; place-items: center; padding: 0; border: 0; background: transparent; color: #6366f1; cursor: pointer; }
-.comment-new-thread textarea, .comment-reply textarea { width: 100%; resize: none; border: 1px solid #cbd5e1; border-radius: 9px; background: #fff; color: #0f172a; font: 9.5px/1.5 Inter, "Segoe UI", sans-serif; outline: none; }
+.comment-new-thread textarea, .comment-reply textarea { width: 100%; resize: none; border: 1px solid #cbd5e1; border-radius: 9px; background: #fff; color: #0f172a; font: 9.5px/1.5 Inter, "Segoe UI", sans-serif; }
 .comment-new-thread textarea { min-height: 70px; padding: 8px 9px; }
-.comment-new-thread textarea:focus, .comment-reply textarea:focus { border-color: #818cf8; box-shadow: 0 0 0 3px rgb(99 102 241 / 10%); }
+.comment-new-thread textarea:focus-visible, .comment-reply textarea:focus-visible { border-color: #818cf8; box-shadow: 0 0 0 3px rgb(99 102 241 / 10%); }
 .comment-new-thread > footer, .comment-reply > footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .comment-new-thread > footer span, .comment-reply > footer span { color: #94a3b8; font-size: 7.5px; }
 .comment-new-thread > footer button, .comment-reply > footer button { display: inline-flex; min-height: 29px; align-items: center; justify-content: center; gap: 5px; padding: 0 9px; border: 1px solid #4f46e5; border-radius: 8px; background: #4f46e5; color: #fff; font-size: 8.5px; font-weight: 760; cursor: pointer; }
@@ -953,8 +953,7 @@
 
 .canvas-chatbox { gap: 10px; padding: 12px 12px max(12px, env(safe-area-inset-bottom)); border-color: #e5e7eb; }
 .canvas-chatbox textarea { min-height: 88px; padding: 12px 46px 12px 13px; border-color: #d3d5da; border-radius: 13px; font-size: 12px; }
-.canvas-chatbox textarea:focus { border-color: #8b8f98; box-shadow: 0 0 0 3px rgb(17 24 39 / 7%); }
-.canvas-chatbox textarea:focus-visible { outline: 0; }
+.canvas-chatbox textarea:focus-visible { border-color: #8b8f98; box-shadow: 0 0 0 3px rgb(17 24 39 / 7%); }
 .canvas-chatbox .prompt-submit { right: 9px; bottom: 9px; width: 34px; height: 34px; border-radius: 9px; background: #171717; box-shadow: none; }
 .canvas-chatbox .prompt-scope select, .canvas-chatbox .variants-button { min-height: 34px; font-size: 10px; }
 .canvas-chatbox footer small { color: #6b788b; font-size: 9px; }
@@ -986,7 +985,7 @@
 .comment-place-callout small, .comment-new-thread > header small, .comment-thread-list > button small, .comment-thread-detail > header small { font-size: 10px; }
 .comment-place-callout > button, .comment-thread-detail > header > button, .comment-new-thread > footer button, .comment-reply > footer button { min-height: 36px; font-size: 10px; }
 .comment-new-thread textarea, .comment-reply textarea { font-size: 12px; }
-.comment-new-thread textarea:focus-visible, .comment-reply textarea:focus-visible { outline: 0; }
+.comment-new-thread textarea:focus-visible, .comment-reply textarea:focus-visible { border-color: #818cf8; box-shadow: 0 0 0 3px rgb(99 102 241 / 10%); }
 .comment-thread-list > button { min-height: 58px; }
 .comment-thread-list > button em { font-size: 9px; }
 .comment-message-list article strong, .comment-message-list article time { font-size: 10px; }

@@ -1154,3 +1154,23 @@ depends on durable revision, graph, and Agent truth established earlier.
   `pnpm verify`, a clean dedicated-profile run, and required branch protection
   remain final release-owner gates. This slice does not complete the rest of
   Phase 7.
+- Phase 7 batch 32 release evidence is complete: object-move state updates now
+  preserve every untouched Prototype identity, so the existing exact memo
+  boundary prevents unrelated Object renders during the final drag commit. The
+  clean dedicated-profile run `2026-08-06T14-51-18-121Z` is bound to commit
+  `5236c1d37fa4f751709f395c4a24f051ab4ae82a`, records `dirty: false`, and passes
+  all 27 blocking checks. Both cohorts report 16.7 ms drag frame p95, 0% drag
+  drops, 16.8 ms pan frame p95, 1.14-2.28% pan drops, and no measured Long Task.
+  Repository verification passes with Product tests 348/348 and Product Runtime
+  tests 177/177; commits `699298a` and `5236c1d` are published on `main`.
+- Phase 7 batch 33 completes the core Canvas navigation-safety and keyboard-focus
+  slice. Workspace state now installs a browser leave warning whenever its
+  server-facing sync truth is local, saving, offline, or failed, while entry and
+  fully saved work remain interruption free. The session search control exposes
+  a stable form name and disables unrelated credential autocomplete, and Canvas
+  Chat plus comment composers use `:focus-visible` without removing the global
+  high-contrast outline. Unit coverage closes every warning state and the entry
+  markup contract; the refreshed Web Interface Guidelines review finds no
+  remaining issue in these changed paths. Product tests pass 349/349, Product
+  Runtime tests pass 177/177, and repository-wide lint, typecheck, tests, and
+  production builds pass. This slice does not complete the rest of Phase 7.

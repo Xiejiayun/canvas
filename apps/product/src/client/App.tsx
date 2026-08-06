@@ -11,7 +11,7 @@ import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
-import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
+import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
 import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
@@ -69,6 +69,11 @@ function afterNextPaint(callback: () => void): void {
   else window.requestAnimationFrame(() => callback());
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- navigation safety is unit-tested independently from the browser hook
+export function shouldWarnBeforeWorkspaceUnload(state: Pick<WorkspaceState, "stage" | "syncStatus">): boolean {
+  return state.stage === "workspace" && state.syncStatus !== "saved";
+}
+
 export function IntentEntry({
   state,
   dispatch,
@@ -99,7 +104,7 @@ export function IntentEntry({
           <span><strong>Canvas</strong><small>Agent workspace</small></span>
         </header>
         <div className="session-actions">
-          <label className="session-search"><Search size={15} /><input type="search" value={sessionQuery} onChange={(event) => setSessionQuery(event.target.value)} placeholder="Search…" aria-label="Search sessions" /></label>
+          <label className="session-search"><Search size={15} /><input type="search" name="session-search" autoComplete="off" value={sessionQuery} onChange={(event) => setSessionQuery(event.target.value)} placeholder="Search…" aria-label="Search sessions" /></label>
           <button className="new-session" type="button" aria-label="New session" title="New session" onClick={() => { dispatch({ type: "setIntent", value: "" }); window.requestAnimationFrame(() => composerRef.current?.focus()); }}><Plus size={17} /></button>
         </div>
         <div className="session-heading"><History size={14} /><span>History</span></div>
@@ -158,6 +163,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const [canvasOrganizationMessage, setCanvasOrganizationMessage] = useState<string>();
   const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess | undefined>(initialWorkspaceAccess);
   const [workspaceAccessMessage, setWorkspaceAccessMessage] = useState<string>();
+  const warnBeforeWorkspaceUnload = shouldWarnBeforeWorkspaceUnload(state);
   const effectiveWorkspaceAccess = useMemo<WorkspaceAccess | undefined>(() => (
     workspaceAccess?.projectId === state.projectId ? workspaceAccess : undefined
   ) ?? (
@@ -178,6 +184,16 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     url.searchParams.set("view", workspaceView);
     window.history.replaceState(window.history.state, "", url);
   }, [state.stage, workspaceView]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !warnBeforeWorkspaceUnload) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [warnBeforeWorkspaceUnload]);
 
   useEffect(() => {
     if (typeof window === "undefined" || state.stage !== "entry" || state.prototypes.length === 0) return;

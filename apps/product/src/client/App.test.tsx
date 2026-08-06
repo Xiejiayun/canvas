@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess } from "./App";
+import { App, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, shouldWarnBeforeWorkspaceUnload } from "./App";
 import { AccessRequestScreen } from "./WorkspaceAccessGate";
 import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
@@ -273,6 +273,8 @@ describe("A25 product client", () => {
 
     expect(markup).toContain("History");
     expect(markup).toContain("Start your Canvas workspace");
+    expect(markup).toContain('name="session-search"');
+    expect(markup).toContain('autoComplete="off"');
     expect(markup).toContain('aria-label="Creation prompt"');
     expect(markup).toContain("Enter");
     expect(markup).toContain("Examples");
@@ -280,6 +282,14 @@ describe("A25 product client", () => {
     expect(markup).toContain("Open Workflow Builder");
     expect(markup).not.toContain("Creative intelligence online");
     expect(markup).not.toContain("Start with a signal");
+  });
+
+  it("warns before leaving only while workspace truth is not persisted", () => {
+    expect(shouldWarnBeforeWorkspaceUnload({ stage: "entry", syncStatus: "local" })).toBe(false);
+    expect(shouldWarnBeforeWorkspaceUnload({ stage: "workspace", syncStatus: "saved" })).toBe(false);
+    for (const syncStatus of ["local", "saving", "offline", "error"] as const) {
+      expect(shouldWarnBeforeWorkspaceUnload({ stage: "workspace", syncStatus })).toBe(true);
+    }
   });
 
   it("shows the authenticated Google account and a sign-out control", () => {
