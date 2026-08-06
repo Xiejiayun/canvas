@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowLeft, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Command, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Shapes, Share2, Sparkles, Trash2, Type, Undo2, UserRound, X } from "lucide-react";
+import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Shapes, Share2, Sparkles, Trash2, Type, Undo2, UserRound, X } from "lucide-react";
 import {
   MAX_ARTIFACT_REFERENCE_PINS,
   buildPromptContextProjection,
@@ -938,10 +938,14 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
 
   return <div className={`session-shell canvas-skill-shell antialiased${commentsOpen ? " comments-open" : ""}${assistantOpen ? " assistant-open" : ""}`}>
     <a className="skip-link" href="#workspace-main">Skip to main content</a>
+    <header className="workspace-topbar">
+      <div className="workspace-titlebar">
+        <button className="workspace-brand-button" type="button" onClick={onHome} aria-label="Back to sessions"><Sparkles size={16} /></button>
+        <div className="session-meta"><div><small>Editable workspace</small><h1>{state.projectName}</h1></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
+      </div>
+      <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />Ready</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{livePresence.members.length === 0 ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>}{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <span className="telemetry-user" title={authUser.email}>{authUser.displayName.slice(0, 1)}</span>}<button className="workspace-share" type="button" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button></div>
+    </header>
     <Tooltip.Provider delayDuration={250}><nav className="session-rail" aria-label="Workspace navigation">
-      <span className="rail-brand"><Sparkles size={17} /></span>
-      <RailButton label="Back to sessions" onClick={onHome}><ArrowLeft size={18} /></RailButton>
-      <span className="rail-divider" />
       <span className="rail-section-label">View</span>
       <RailButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={19} /></RailButton>
       <RailButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={19} /></RailButton>
@@ -955,16 +959,12 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
     </nav></Tooltip.Provider>
     <main className="session-canvas" id="workspace-main">
       {view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} /> : <><section className="canvas-workspace">
-        <header className="workspace-topbar">
-          <div className="session-meta"><span className="workspace-symbol"><Command size={15} /></span><div><small>Editable workspace</small><h1>{state.projectName}</h1></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
-          <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />Ready</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span><span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <span className="telemetry-user" title={authUser.email}>{authUser.displayName}</span>}<button className="workspace-share" type="button" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button></div>
-        </header>
         <InfiniteCanvas state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? []} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={(anchor) => { setPendingCommentAnchor(anchor); setCommentPlacementActive(false); setCommentsOpen(true); setShareLinksOpen(false); setCommentMessage(undefined); }} onSelectComment={(threadId) => { setActiveCommentId(threadId); setCommentsOpen(true); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
           const base = organizationBase("move-frame");
           if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "move_frame", frameId: frame.id, x, y });
         }} />
         <CanvasToolDock state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} />
-        <aside className={`selection-hud${selected === undefined ? " empty" : ""}`} aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>{selected === undefined ? "No active surface" : "Active surface"}</small><strong>{selected?.title ?? "Select an object to inspect"}</strong></div>{selected === undefined ? null : <kbd>↵ Focus</kbd>}</aside>
+        {selected === undefined ? null : <aside className="selection-hud" aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>Active surface</small><strong>{selected.title}</strong></div><kbd>↵ Focus</kbd></aside>}
       </section>
       <CanvasAssistant state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />
       {canvasOrganizationMessage === undefined ? null : <div className="canvas-organization-error" role="alert">{canvasOrganizationMessage}</div>}

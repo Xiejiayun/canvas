@@ -14,36 +14,68 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-const CHROMIUM_CANDIDATES = [
-  join(
-    process.env.LOCALAPPDATA ?? join(process.env.USERPROFILE ?? "", "AppData", "Local"),
-    "ms-playwright",
-  ),
-];
+const PLAYWRIGHT_CACHE_ROOTS = [
+  process.env.PLAYWRIGHT_BROWSERS_PATH,
+  process.platform === "win32"
+    ? join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "ms-playwright")
+    : process.platform === "darwin"
+      ? join(homedir(), "Library", "Caches", "ms-playwright")
+      : join(homedir(), ".cache", "ms-playwright"),
+].filter((value): value is string => value !== undefined && value !== "0");
 
-/** Pick the newest cached chromium-<rev>/chrome-win64/chrome.exe. */
+function cachedExecutable(root: string, revision: string): string | undefined {
+  const candidates = process.platform === "win32"
+    ? [join(root, revision, "chrome-win64", "chrome.exe"), join(root, revision, "chrome-headless-shell-win64", "chrome-headless-shell.exe")]
+    : process.platform === "darwin"
+      ? [join(root, revision, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"), join(root, revision, "chrome-headless-shell-mac", "chrome-headless-shell")]
+      : [join(root, revision, "chrome-linux64", "chrome"), join(root, revision, "chrome-linux", "chrome"), join(root, revision, "chrome-headless-shell-linux64", "chrome-headless-shell")];
+  return candidates.find((candidate) => existsSync(candidate));
+}
+
+/** Pick the newest pinned Playwright Chromium cache on the current platform. */
 export function resolveChromium(): string {
   const override = process.env.A26_CHROMIUM_PATH;
   if (override && existsSync(override)) return override;
-  for (const root of CHROMIUM_CANDIDATES) {
+  for (const root of PLAYWRIGHT_CACHE_ROOTS) {
     if (!existsSync(root)) continue;
     const revs = readdirSync(root)
-      .filter((d: string) => /^chromium-\d+$/.test(d))
-      .sort((a: string, b: string) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
+      .filter((directory: string) => /^(?:chromium|chromium_headless_shell)-\d+$/.test(directory))
+      .sort((left: string, right: string) => Number(right.split("-")[1]) - Number(left.split("-")[1]));
     for (const rev of revs) {
-      const exe = join(root, rev, "chrome-win64", "chrome.exe");
-      if (existsSync(exe)) return exe;
+      const executable = cachedExecutable(root, rev);
+      if (executable !== undefined) return executable;
     }
   }
-  throw new Error("No cached Chromium found under ms-playwright; set A26_CHROMIUM_PATH");
+  const systemCandidates = process.platform === "win32"
+    ? [join(process.env.PROGRAMFILES ?? "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"), join(process.env["PROGRAMFILES(X86)"] ?? "C:\\Program Files (x86)", "Microsoft", "Edge", "Application", "msedge.exe")]
+    : process.platform === "darwin"
+      ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+      : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
+  const systemExecutable = systemCandidates.find((candidate) => existsSync(candidate));
+  if (systemExecutable !== undefined) return systemExecutable;
+  throw new Error("No Chromium executable found; install the pinned Playwright Chromium or set A26_CHROMIUM_PATH");
 }
 
 interface PendingCommand {
   resolve: (value: any) => void;
   reject: (err: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
+interface PendingEvent {
+  method: string;
+  sessionId?: string;
+  resolve: (value: any) => void;
+  reject: (err: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
+export interface EventWaitOptions {
+  sessionId?: string | null;
+  timeoutMs?: number;
 }
 
 export interface LaunchOptions {
@@ -58,10 +90,12 @@ export class CdpBrowser {
   private userDataDir?: string;
   private nextId = 1;
   private pending = new Map<number, PendingCommand>();
+  private pendingEvents = new Set<PendingEvent>();
   private sessionId?: string;
   readonly executablePath: string;
   readonly headless: boolean;
   readonly viewport: { width: number; height: number };
+  launchArgs: string[] = [];
   browserVersion = "unknown";
 
   constructor(private readonly opts: LaunchOptions = {}) {
@@ -80,10 +114,10 @@ export class CdpBrowser {
       "--no-default-browser-check",
       "--disable-background-networking",
       "--disable-extensions",
-      "--disable-gpu",
       `--window-size=${this.viewport.width},${this.viewport.height}`,
     ];
     if (this.headless) args.push("--headless=new");
+    this.launchArgs = [...args];
     this.proc = spawn(this.executablePath, args, { stdio: ["ignore", "ignore", "pipe"] });
 
     const wsUrl = await this.discoverWsUrl(port);
@@ -105,6 +139,12 @@ export class CdpBrowser {
     this.sessionId = attached.sessionId;
     await this.send("Page.enable", {}, this.sessionId);
     await this.send("Runtime.enable", {}, this.sessionId);
+    await this.send("Emulation.setDeviceMetricsOverride", {
+      width: this.viewport.width,
+      height: this.viewport.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    }, this.sessionId);
   }
 
   private async discoverWsUrl(port: number, retries = 40): Promise<string> {
@@ -129,13 +169,23 @@ export class CdpBrowser {
       this.ws = ws;
       ws.addEventListener("open", () => resolve());
       ws.addEventListener("error", () => reject(new Error("CDP websocket error")));
+      ws.addEventListener("close", () => this.rejectOutstanding(new Error("CDP browser closed")));
       ws.addEventListener("message", (ev) => {
         const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "");
         if (msg.id && this.pending.has(msg.id)) {
           const p = this.pending.get(msg.id)!;
           this.pending.delete(msg.id);
+          clearTimeout(p.timeout);
           if (msg.error) p.reject(new Error(`${msg.error.message} (${msg.method ?? ""})`));
           else p.resolve(msg.result);
+        }
+        if (msg.method) {
+          for (const event of this.pendingEvents) {
+            if (event.method !== msg.method || (event.sessionId !== undefined && event.sessionId !== msg.sessionId)) continue;
+            this.pendingEvents.delete(event);
+            clearTimeout(event.timeout);
+            event.resolve(msg.params);
+          }
         }
       });
     });
@@ -147,15 +197,69 @@ export class CdpBrowser {
     const payload: Record<string, unknown> = { id, method, params };
     if (sessionId) payload.sessionId = sessionId;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.ws!.send(JSON.stringify(payload));
-      setTimeout(() => {
+      const timeout = setTimeout(() => {
         if (this.pending.has(id)) {
           this.pending.delete(id);
           reject(new Error(`CDP timeout: ${method}`));
         }
       }, 60_000);
+      this.pending.set(id, { resolve, reject, timeout });
+      this.ws!.send(JSON.stringify(payload));
     });
+  }
+
+  waitForEvent<T = unknown>(method: string, options: EventWaitOptions = {}): Promise<T> {
+    const sessionId = options.sessionId === null ? undefined : options.sessionId ?? this.sessionId;
+    const timeoutMs = options.timeoutMs ?? 60_000;
+    return new Promise((resolve, reject) => {
+      const event: PendingEvent = {
+        method,
+        sessionId,
+        resolve,
+        reject,
+        timeout: setTimeout(() => {
+          this.pendingEvents.delete(event);
+          reject(new Error(`CDP event timeout: ${method}`));
+        }, timeoutMs),
+      };
+      this.pendingEvents.add(event);
+    });
+  }
+
+  async startTracing(categories: string[] = []): Promise<void> {
+    await this.send(
+      "Tracing.start",
+      {
+        transferMode: "ReturnAsStream",
+        ...(categories.length > 0 ? { categories: categories.join(",") } : {}),
+      },
+    );
+  }
+
+  async stopTracing(timeoutMs = 60_000): Promise<Buffer> {
+    const completed = this.waitForEvent<{ stream?: string }>("Tracing.tracingComplete", { timeoutMs, sessionId: null });
+    await this.send("Tracing.end");
+    const { stream } = await completed;
+    if (stream === undefined) throw new Error("Tracing.tracingComplete did not include a stream handle");
+    return await this.readIoStream(stream);
+  }
+
+  async readIoStream(handle: string): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    try {
+      while (true) {
+        const result = await this.send(
+          "IO.read",
+          { handle },
+        ) as { data?: string; base64Encoded?: boolean; eof?: boolean };
+        if (result.data !== undefined && result.data.length > 0) {
+          chunks.push(Buffer.from(result.data, result.base64Encoded ? "base64" : "utf8"));
+        }
+        if (result.eof === true) return Buffer.concat(chunks);
+      }
+    } finally {
+      await this.send("IO.close", { handle }).catch(() => undefined);
+    }
   }
 
   async navigate(url: string): Promise<void> {
@@ -183,9 +287,30 @@ export class CdpBrowser {
   ): Promise<void> {
     await this.send(
       "Input.dispatchMouseEvent",
-      { type, x, y, button: "left", buttons: type === "mouseMoved" ? 1 : 1, clickCount: 1, ...extra },
+      {
+        type,
+        x,
+        y,
+        button: type === "mouseWheel" ? "none" : "left",
+        buttons: type === "mouseReleased" || type === "mouseWheel" ? 0 : 1,
+        clickCount: 1,
+        ...extra,
+      },
       this.sessionId,
     );
+  }
+
+  private rejectOutstanding(error: Error): void {
+    for (const command of this.pending.values()) {
+      clearTimeout(command.timeout);
+      command.reject(error);
+    }
+    this.pending.clear();
+    for (const event of this.pendingEvents) {
+      clearTimeout(event.timeout);
+      event.reject(error);
+    }
+    this.pendingEvents.clear();
   }
 
   async close(): Promise<void> {
@@ -194,6 +319,7 @@ export class CdpBrowser {
     } catch {
       /* ignore */
     }
+    this.rejectOutstanding(new Error("CDP browser closed"));
     if (this.proc && !this.proc.killed) {
       const exited = new Promise<void>((resolve) => {
         this.proc!.once("exit", () => resolve());

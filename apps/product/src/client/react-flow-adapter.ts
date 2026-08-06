@@ -2,6 +2,101 @@ import type { Node, NodeChange } from "@xyflow/react";
 
 const NODE_DRAG_THRESHOLD_PX = 3;
 
+export function shouldDispatchNodeSelection(selectedNodeIds: string[], nodeId: string, additive: boolean): boolean {
+  return additive || selectedNodeIds.length !== 1 || selectedNodeIds[0] !== nodeId;
+}
+
+export interface NodePreviewProjection {
+  prototypeId: string;
+  positions: Record<string, { x: number; y: number }>;
+}
+
+interface TransformStyle {
+  transform: string;
+  willChange: string;
+}
+
+export interface TransformDragPreview {
+  move(position: { x: number; y: number }): void;
+  restore(): void;
+}
+
+export function createTransformDragPreview(
+  style: TransformStyle,
+  origin: { x: number; y: number },
+): TransformDragPreview {
+  const initialTransform = style.transform;
+  const initialWillChange = style.willChange;
+  style.willChange = "transform";
+  return {
+    move(position) {
+      style.transform = `translate3d(${position.x - origin.x}px, ${position.y - origin.y}px, 0)`;
+    },
+    restore() {
+      style.transform = initialTransform;
+      style.willChange = initialWillChange;
+    },
+  };
+}
+
+interface LatestFrameScheduler<T> {
+  schedule(value: T): void;
+  cancel(): void;
+}
+
+export function createLatestFrameScheduler<T>(
+  apply: (value: T) => void,
+  requestFrame: (callback: () => void) => number,
+  cancelFrame: (frameId: number) => void,
+): LatestFrameScheduler<T> {
+  let frameId: number | undefined;
+  let pending: T | undefined;
+  let hasPending = false;
+  let scheduledRevision = 0;
+
+  return {
+    schedule(value) {
+      pending = value;
+      hasPending = true;
+      if (frameId !== undefined) return;
+      const revision = ++scheduledRevision;
+      frameId = requestFrame(() => {
+        if (revision !== scheduledRevision) return;
+        frameId = undefined;
+        const latest = pending;
+        pending = undefined;
+        const shouldApply = hasPending;
+        hasPending = false;
+        if (shouldApply) apply(latest as T);
+      });
+    },
+    cancel() {
+      scheduledRevision += 1;
+      pending = undefined;
+      hasPending = false;
+      if (frameId === undefined) return;
+      cancelFrame(frameId);
+      frameId = undefined;
+    },
+  };
+}
+
+export function projectNodePreview<NodeType extends Node>(
+  nodes: NodeType[],
+  preview: NodePreviewProjection | undefined,
+): NodeType[] {
+  if (preview === undefined) return nodes;
+  const index = nodes.findIndex((node) => node.id === preview.prototypeId);
+  if (index === -1) return nodes;
+  const node = nodes[index]!;
+  const projected = nodes.slice();
+  projected[index] = {
+    ...node,
+    data: { ...node.data, nodePreview: preview.positions },
+  } as NodeType;
+  return projected;
+}
+
 export function exceedsNodeDragThreshold(
   start: { x: number; y: number },
   current: { x: number; y: number },

@@ -1,10 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { Node } from "@xyflow/react";
 
 import { clampZoom, fitViewport } from "./canvas-viewport";
-import { BlankView, canvasMiniMapNodeColor } from "./InfiniteCanvas";
-import { createBlankPrototype, createPlaceholder, generationProgressForPhase } from "./model";
-import { canonicalNodeChanges, exceedsNodeDragThreshold, shouldFitFocusedPrototype } from "./react-flow-adapter";
+import { BlankView, canvasMiniMapNodeColor, uiNodeViewPropsEqual } from "./InfiniteCanvas";
+import { createBlankPrototype, createMobilePrototype, createPlaceholder, generationProgressForPhase } from "./model";
+import { canonicalNodeChanges, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype } from "./react-flow-adapter";
 
 describe("infinite canvas viewport", () => {
   it("clamps zoom to the supported range", () => {
@@ -37,6 +38,115 @@ describe("infinite canvas viewport", () => {
   it("does not treat click jitter as an object drag", () => {
     expect(exceedsNodeDragThreshold({ x: 100, y: 100 }, { x: 102, y: 101 })).toBe(false);
     expect(exceedsNodeDragThreshold({ x: 100, y: 100 }, { x: 103, y: 100 })).toBe(true);
+  });
+
+  it("skips only an idempotent single-node selection dispatch", () => {
+    expect(shouldDispatchNodeSelection(["node-1"], "node-1", false)).toBe(false);
+    expect(shouldDispatchNodeSelection(["node-1", "node-2"], "node-1", false)).toBe(true);
+    expect(shouldDispatchNodeSelection(["node-2"], "node-1", false)).toBe(true);
+    expect(shouldDispatchNodeSelection(["node-1"], "node-1", true)).toBe(true);
+  });
+
+  it("coalesces object drag previews to the latest value in one animation frame", () => {
+    const applied: number[] = [];
+    let nextFrameId = 0;
+    const callbacks = new Map<number, () => void>();
+    const scheduler = createLatestFrameScheduler<number>(
+      (value) => applied.push(value),
+      (callback) => {
+        const frameId = ++nextFrameId;
+        callbacks.set(frameId, callback);
+        return frameId;
+      },
+      (frameId) => callbacks.delete(frameId),
+    );
+
+    scheduler.schedule(1);
+    scheduler.schedule(2);
+    scheduler.schedule(3);
+
+    expect(callbacks.size).toBe(1);
+    expect(applied).toEqual([]);
+    callbacks.get(1)?.();
+    expect(applied).toEqual([3]);
+  });
+
+  it("cancels a pending object drag preview without a late update", () => {
+    const applied: number[] = [];
+    let queued: (() => void) | undefined;
+    const scheduler = createLatestFrameScheduler<number>(
+      (value) => applied.push(value),
+      (callback) => { queued = callback; return 1; },
+      () => undefined,
+    );
+
+    scheduler.schedule(1);
+    const staleCallback = queued;
+    scheduler.cancel();
+    staleCallback?.();
+
+    expect(applied).toEqual([]);
+    scheduler.schedule(2);
+    queued?.();
+    expect(applied).toEqual([2]);
+  });
+
+  it("previews HTML object drag with a reversible compositor transform", () => {
+    const style = { transform: "scale(1)", willChange: "opacity" };
+    const preview = createTransformDragPreview(style, { x: 10, y: 20 });
+
+    expect(style.willChange).toBe("transform");
+    preview.move({ x: 34, y: 52 });
+    expect(style.transform).toBe("translate3d(24px, 32px, 0)");
+    preview.restore();
+    expect(style).toEqual({ transform: "scale(1)", willChange: "opacity" });
+  });
+
+  it("projects a preview onto only the affected prototype node", () => {
+    const nodes: Node[] = [
+      { id: "prototype-1", type: "prototype", position: { x: 0, y: 0 }, data: { nodePreview: {} } },
+      { id: "prototype-2", type: "prototype", position: { x: 100, y: 0 }, data: { nodePreview: {} } },
+    ];
+    const positions = { "node-1": { x: 24, y: 36 } };
+
+    const projected = projectNodePreview(nodes, { prototypeId: "prototype-1", positions });
+
+    expect(projected).not.toBe(nodes);
+    expect(projected[0]).not.toBe(nodes[0]);
+    expect(projected[0]?.data).not.toBe(nodes[0]?.data);
+    expect(projected[0]?.data["nodePreview"]).toBe(positions);
+    expect(projected[1]).toBe(nodes[1]);
+    expect(projected[1]?.data).toBe(nodes[1]?.data);
+    expect(projectNodePreview(nodes, undefined)).toBe(nodes);
+    expect(projectNodePreview(nodes, { prototypeId: "missing", positions })).toBe(nodes);
+  });
+
+  it("keeps untouched UI node render props equal across drag previews", () => {
+    const prototype = createMobilePrototype("mobile-1", "Test", { x: 0, y: 0 });
+    const node = prototype.pages[0]!.nodes[0]!;
+    const onPointerDown = () => undefined;
+    const dispatch = () => undefined;
+    const beforePreview: Record<string, { x: number; y: number }> = { dragged: { x: 10, y: 20 } };
+    const afterPreview: Record<string, { x: number; y: number }> = { dragged: { x: 20, y: 30 } };
+    const untouchedBefore = {
+      node,
+      prototypeId: prototype.id,
+      pageId: prototype.pages[0]!.id,
+      selected: false,
+      preview: beforePreview["untouched"],
+      readOnly: false,
+      onPointerDown,
+      dispatch,
+    };
+    const untouchedAfter = {
+      ...untouchedBefore,
+      preview: afterPreview["untouched"],
+    };
+
+    expect(uiNodeViewPropsEqual(untouchedBefore, untouchedAfter)).toBe(true);
+    expect(uiNodeViewPropsEqual(untouchedBefore, { ...untouchedAfter, preview: { x: 1, y: 2 } })).toBe(false);
+    expect(uiNodeViewPropsEqual(untouchedBefore, { ...untouchedAfter, onPointerDown: () => undefined })).toBe(false);
+    expect(uiNodeViewPropsEqual(untouchedBefore, { ...untouchedAfter, node: { ...node } })).toBe(false);
   });
 
   it("fits a focused prototype only once until focus identity changes", () => {

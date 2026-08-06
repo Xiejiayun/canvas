@@ -435,6 +435,25 @@ excluded from latency. Canvas animation uses frame-interval and dropped-frame
 metrics, not a single action wall clock. The same fixture is measured twice and
 the trace must permit recalculation.
 
+The repository Canvas gate uses a loopback-only optimized acceptance build and
+records two independent cohorts, verified visual feedback, raw equal-weight
+samples, and a lightweight `blink.user_timing` trace covering every measured
+sample. Separate main-thread/Paint traces replay two samples per interaction for
+diagnosis only and MUST NOT be substituted into the measured percentiles.
+Every diagnostic replay trace MUST independently contain its unique interaction
+and iteration input/feedback pair plus RunTask and Paint evidence; aggregate event
+counts cannot substitute for per-trace completeness. External target overrides
+are rejected, and evidence records the freshly built local acceptance bundle as
+its `targetSource`. All artifacts are hash-bound.
+
+Local and GitHub-hosted runs default to `hosted-report`; GitHub-hosted runners
+MUST NOT claim authority for the absolute frame budget. `dedicated-hard-gate`
+must be explicitly requested from a clean worktree and is accepted only when the
+observed hardware profile matches
+`canvas-performance-win-epyc7763-16c`: Windows `win32`/`x64`, AMD EPYC 7763,
+16 logical cores; an arbitrary environment-provided runner name is insufficient.
+Branch protection remains an operator-owned release control.
+
 - Home input and primary feedback: p95 <= 50 ms.
 - Canvas select/zoom/pan response: p95 <= 100 ms.
 - Drag/pan animation: frame interval p95 <= 20 ms, dropped-frame ratio < 5%, and

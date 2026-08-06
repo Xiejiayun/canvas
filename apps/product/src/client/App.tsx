@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type Dispatch, type FormEvent } from "react";
-import { ArrowUpRight, Command, GitBranch, History, LogOut, Plus, Sparkles } from "lucide-react";
+import { ArrowUpRight, Command, GitBranch, History, LogOut, Plus, Search, Sparkles } from "lucide-react";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
 import type { ArtifactReferencePin, ProjectContextRevision } from "@societas/project-context";
 
@@ -27,9 +27,28 @@ interface AppProps {
   onSignOut?(): Promise<void>;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- acceptance boundary is unit-tested without rendering the app entrypoint
+export function rendererAcceptanceSnapshot(mode: string, url: URL): WorkspaceSnapshot | undefined {
+  if (mode !== "renderer-acceptance") return undefined;
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return undefined;
+  return url.searchParams.has("rendererSpike") ? createRendererSpikeSnapshot() : undefined;
+}
+
 function rendererSpikeSnapshot(): WorkspaceSnapshot | undefined {
   if (typeof window === "undefined") return undefined;
-  return new URLSearchParams(window.location.search).has("rendererSpike") ? createRendererSpikeSnapshot() : undefined;
+  return rendererAcceptanceSnapshot(import.meta.env.MODE, new URL(window.location.href));
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- acceptance boundary is unit-tested without rendering the app entrypoint
+export function rendererAcceptanceWorkspaceAccess(mode: string, url: URL): WorkspaceAccess | undefined {
+  const snapshot = rendererAcceptanceSnapshot(mode, url);
+  if (snapshot === undefined) return undefined;
+  return {
+    projectId: snapshot.projectId,
+    actor: { actorId: "renderer-acceptance", email: "renderer-acceptance@loopback.invalid", displayName: "Renderer Acceptance" },
+    role: "owner",
+    capabilities: { read: true, edit: true, comment: true, manageMembers: true },
+  };
 }
 
 function initialWorkspaceView(): WorkspaceView {
@@ -69,6 +88,8 @@ export function IntentEntry({
 }) {
   const hasSession = state.prototypes.length > 0;
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const [sessionQuery, setSessionQuery] = useState("");
+  const sessionMatches = hasSession && state.projectName.toLowerCase().includes(sessionQuery.trim().toLowerCase());
   return (
     <main className="home-shell antialiased">
       <a className="skip-link" href="#home-main">Skip to main content</a>
@@ -77,10 +98,13 @@ export function IntentEntry({
           <span className="brand-symbol"><Sparkles size={16} /></span>
           <span><strong>Canvas</strong><small>Agent workspace</small></span>
         </header>
-        <button className="new-session" type="button" onClick={() => { dispatch({ type: "setIntent", value: "" }); window.requestAnimationFrame(() => composerRef.current?.focus()); }}><Plus size={16} /><span>New session</span><ArrowUpRight size={14} /></button>
+        <div className="session-actions">
+          <label className="session-search"><Search size={15} /><input type="search" value={sessionQuery} onChange={(event) => setSessionQuery(event.target.value)} placeholder="Search…" aria-label="Search sessions" /></label>
+          <button className="new-session" type="button" aria-label="New session" title="New session" onClick={() => { dispatch({ type: "setIntent", value: "" }); window.requestAnimationFrame(() => composerRef.current?.focus()); }}><Plus size={17} /></button>
+        </div>
         <div className="session-heading"><History size={14} /><span>History</span></div>
         <div className="session-list">
-          {hasSession ? <button className="session-card" type="button" onClick={onOpenSession}><strong>{state.projectName}</strong><span>{state.prototypes.length} prototypes</span></button> : <p>No sessions yet. Start with a prompt.</p>}
+          {sessionMatches ? <button className="session-card" type="button" onClick={onOpenSession}><strong>{state.projectName}</strong><span>{state.prototypes.length} prototypes</span></button> : <p>{hasSession ? "No sessions match this search." : "No sessions yet. Start with a prompt."}</p>}
         </div>
         <button className="home-workflow-entry" type="button" disabled={state.projectId === undefined} onClick={onOpenWorkflow}><span><GitBranch size={16} /></span><div><strong>Open Workflow Builder</strong><small>Automations & durable graphs</small></div><ArrowUpRight size={15} /></button>
         {authUser === undefined ? null : <div className="session-account"><span>{authUser.displayName.slice(0, 1)}</span><div><strong>{authUser.displayName}</strong><small>{authUser.email}</small></div><button type="button" onClick={() => void onSignOut?.()} aria-label="Sign out"><LogOut size={14} /></button></div>}

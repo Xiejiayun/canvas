@@ -11,9 +11,11 @@
     "build": "pnpm --recursive --if-present run build",
     "dev": "pnpm --filter @societas/product dev",
     "lint": "pnpm --recursive --if-present run lint",
+    "performance:canvas": "tsx scripts/a24-acceptance/run-renderer.ts",
     "start": "pnpm --filter @societas/product start",
-    "test": "pnpm test:azure && pnpm --recursive --if-present run test",
+    "test": "pnpm test:azure && pnpm test:performance && pnpm --recursive --if-present run test",
     "test:azure": "node --test scripts/test/verify_azure_deployment.test.mjs",
+    "test:performance": "tsx --test scripts/a24-acceptance/renderer-evidence.test.ts",
     "test:postgres": "pnpm --filter @societas/persistence-postgres test:postgres",
     "typecheck": "pnpm --recursive --if-present run typecheck",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"

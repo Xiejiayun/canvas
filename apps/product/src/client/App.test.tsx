@@ -2,16 +2,36 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App } from "./App";
+import { App, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess } from "./App";
 import { AccessRequestScreen } from "./WorkspaceAccessGate";
 import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
-import { createDiagramPrototype, createWebPrototype } from "./model";
+import { createDiagramPrototype, createRendererSpikeSnapshot, createWebPrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
 import { ShareLinksDrawer, SharedLinkPage } from "./share-links";
 import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
 const NOW = "2026-07-31T08:00:00.000Z";
+
+describe("renderer acceptance access boundary", () => {
+  it("grants fixture edit access only for the loopback acceptance route", () => {
+    const access = rendererAcceptanceWorkspaceAccess("renderer-acceptance", new URL("http://127.0.0.1:4190/?rendererSpike=1"));
+    expect(access?.projectId).toBe(createRendererSpikeSnapshot().projectId);
+    expect(access?.capabilities.edit).toBe(true);
+    expect(rendererAcceptanceWorkspaceAccess("production", new URL("http://127.0.0.1:4190/?rendererSpike=1"))).toBeUndefined();
+    expect(rendererAcceptanceWorkspaceAccess("renderer-acceptance", new URL("https://canvas.example.com/?rendererSpike=1"))).toBeUndefined();
+    expect(rendererAcceptanceWorkspaceAccess("renderer-acceptance", new URL("http://localhost:4190/"))).toBeUndefined();
+    expect(rendererAcceptanceSnapshot("production", new URL("http://127.0.0.1:4190/?rendererSpike=1"))).toBeUndefined();
+    expect(rendererAcceptanceSnapshot("renderer-acceptance", new URL("https://canvas.example.com/?rendererSpike=1"))).toBeUndefined();
+    expect(rendererAcceptanceSnapshot("renderer-acceptance", new URL("http://localhost:4190/"))).toBeUndefined();
+  });
+
+  it("accepts every supported loopback hostname", () => {
+    for (const hostname of ["localhost", "127.0.0.1", "[::1]"]) {
+      expect(rendererAcceptanceWorkspaceAccess("renderer-acceptance", new URL(`http://${hostname}:4190/?rendererSpike=1`))).toBeDefined();
+    }
+  });
+});
 
 const commentThread = {
   threadId: "thread-1",
@@ -388,16 +408,17 @@ describe("A25 product client", () => {
     expect(markup).not.toContain("Workflow builder");
   });
 
-  it("renders the deterministic renderer workspace from the query switch", () => {
+  it("does not load the renderer fixture from a query switch outside acceptance mode", () => {
     const originalWindow = globalThis.window;
     Object.defineProperty(globalThis, "window", {
       configurable: true,
-      value: { location: { search: "?rendererSpike=1" } },
+      value: { location: { href: "https://canvas.example.com/?rendererSpike=1" } },
     });
 
     try {
       const markup = renderToStaticMarkup(<App />);
-      expect(markup).toContain("Opening Canvas");
+      expect(markup).toContain("Start your Canvas workspace");
+      expect(markup).not.toContain("Opening Canvas");
     } finally {
       Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
     }

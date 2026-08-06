@@ -16,7 +16,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -38,6 +38,23 @@ jobs:
 
       - name: Verify workspace
         run: pnpm verify
+
+      - name: Install pinned Chromium
+        run: pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium
+
+      - name: Capture hosted renderer performance evidence
+        env:
+          A26_PERFORMANCE_AUTHORITY: hosted-report
+        run: pnpm performance:canvas
+
+      - name: Upload renderer performance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canvas-performance-${{ github.sha }}-${{ github.run_attempt }}
+          path: output/performance/canvas/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Build container image
         run: docker build --tag societas-canvas:${{ github.sha }} .

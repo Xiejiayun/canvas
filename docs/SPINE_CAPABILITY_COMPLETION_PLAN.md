@@ -1117,3 +1117,40 @@ depends on durable revision, graph, and Agent truth established earlier.
   acceptance at 1440 x 1000, 1100 x 800, 1024 x 800, 800 x 900, 600 x 780, and
   390 x 844 confirms the entry, Canvas, Dock, and controls remain usable without
   overlap. Independent UI review found no remaining P0, P1, or P2 in this batch.
+- Phase 7 batch 32 implementation is complete for the Canvas 10/500 performance
+  slice: the old single wall-clock `<2s` checks and unconditional Long Task pass
+  were replaced
+  by two independent cohorts with five warmups and 25 equal-weight samples per
+  select, zoom, drag, and pan interaction. Every response must now produce a
+  verified selection, viewport, or object-position change; frame intervals are
+  measured only during active animation. The gate records actual pointermove
+  cadence p50/p95, a lightweight User Timing trace across all 100 measured
+  samples per cohort, and separate two-sample-per-interaction main-thread/Paint
+  replays that are explicitly excluded from metric calculation; raw samples and
+  gzip traces are hash-bound for recalculation. The acceptance build is isolated in
+  `dist/renderer-acceptance`, is usable only from loopback, and cannot replace
+  the normal authenticated production bundle. External target overrides are
+  rejected and evidence identifies the freshly built local acceptance bundle as
+  its target source. Each of the eight diagnostic replay traces is independently
+  required to carry its unique interaction/iteration input and feedback markers,
+  RunTask, and Paint evidence. Internal HTML object previews are
+  rAF coalesced onto the dragged element's compositor transform; Diagram previews
+  update only the affected Prototype node, untouched UI node render props remain
+  stable, and React Flow culls known offscreen Prototypes while protecting focused
+  content-editable state. The pre-commit validation run
+  `2026-08-06T13-57-58-046Z` passed all 27 numeric and artifact checks in both
+  cohorts: response p95
+  remained between 30.3 and 62.6 ms, drag/pan frame p95 was 16.7-16.8 ms,
+  dropped-frame ratios were 0-0.23%, all 16 move dispatches produced recorded
+  pointermove events, both measured traces covered 100/100 samples, and no
+  measured Long Task exceeded 50 ms. That run records `dirty: true` and
+  `runnerId: local`, so it is explicitly non-authoritative and cannot satisfy the
+  release hard gate. Local and GitHub-hosted runs now default to
+  `hosted-report`; `dedicated-hard-gate` requires an explicit request, a clean
+  worktree, and the verified `canvas-performance-win-epyc7763-16c` profile
+  (`win32`/`x64`, AMD EPYC 7763, 16 logical cores). Targeted
+  App/InfiniteCanvas tests pass 28/28, Product typecheck and lint pass, and all
+  ten metric/authority/trace contract tests pass; complete repository
+  `pnpm verify`, a clean dedicated-profile run, and required branch protection
+  remain final release-owner gates. This slice does not complete the rest of
+  Phase 7.

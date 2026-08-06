@@ -3,7 +3,7 @@ import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 
 import "@fontsource-variable/inter";
-import { App } from "./App";
+import { App, rendererAcceptanceWorkspaceAccess } from "./App";
 import { AuthGate } from "./auth-client";
 import { WorkspaceAccessGate } from "./WorkspaceAccessGate";
 import "./styles.css";
@@ -20,10 +20,13 @@ const sharedLinkId = (() => {
   if (sharedPath?.[1] === undefined) return undefined;
   try { return decodeURIComponent(sharedPath[1]); } catch { return undefined; }
 })();
+const rendererAcceptanceAccess = rendererAcceptanceWorkspaceAccess(import.meta.env.MODE, new URL(window.location.href));
 
 createRoot(root).render(
   <StrictMode>
-    {sharedLinkId === undefined
+    {rendererAcceptanceAccess !== undefined
+      ? <App initialWorkspaceAccess={rendererAcceptanceAccess} />
+      : sharedLinkId === undefined
       ? import.meta.env.DEV
         ? <App />
         : <AuthGate>{(user, signOut) => <WorkspaceAccessGate user={user} onSignOut={signOut}>{(access) => <App authUser={user} initialWorkspaceAccess={access} onSignOut={signOut} />}</WorkspaceAccessGate>}</AuthGate>
