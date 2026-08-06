@@ -30,6 +30,7 @@ const ROLE_OPTIONS: Array<{
   { role: "commenter", title: "Commenter", description: "Review the workspace and participate in discussions." },
   { role: "viewer", title: "Viewer", description: "Inspect the workspace without changing its content." },
 ];
+const ACCESS_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 export function AccessRequestScreen({
   user,
@@ -55,12 +56,13 @@ export function AccessRequestScreen({
   const pending = access.accessRequests.find((request) => request.status === "pending");
   const latest = access.accessRequests[0];
   return <main className="access-shell">
+    <a className="skip-link" href="#access-content">Skip to main content</a>
     <header className="access-header"><div><span><ShieldCheck size={17} /></span><strong>Canvas</strong></div><div className="access-account"><span>{user.displayName.slice(0, 1)}</span><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button type="button" onClick={onSignOut} aria-label="Sign out"><LogOut size={15} /></button></div></header>
-    <section className="access-card" aria-live="polite">
+    <section className="access-card" id="access-content" aria-live="polite">
       <div className="access-intro"><span><LockKeyhole size={22} /></span><small>Protected workspace</small><h1>Request access to Canvas</h1><p>You are signed in, but this Google account is not a member of the workspace yet. Choose the role you need and an Owner can approve it.</p></div>
       {latest === undefined ? null : <div className={`access-status ${latest.status}`}>
         {latest.status === "pending" ? <Clock3 size={18} /> : latest.status === "approved" ? <CheckCircle2 size={18} /> : <XCircle size={18} />}
-        <div><strong>{latest.status === "pending" ? "Waiting for an Owner" : latest.status === "approved" ? "Previously approved" : "Previous request declined"}</strong><span>{latest.status === "approved" ? `Approved as ${latest.resolvedRole}` : latest.status === "denied" ? "You can submit a new request with a different role." : `Requested ${latest.requestedRole} · ${new Date(latest.createdAt).toLocaleString()}`}</span></div>
+        <div><strong>{latest.status === "pending" ? "Waiting for an Owner" : latest.status === "approved" ? "Previously approved" : "Previous request declined"}</strong><span>{latest.status === "approved" ? `Approved as ${latest.resolvedRole}` : latest.status === "denied" ? "You can submit a new request with a different role." : `Requested ${latest.requestedRole} · ${ACCESS_DATE_FORMATTER.format(new Date(latest.createdAt))}`}</span></div>
       </div>}
       <fieldset className="access-role-picker" disabled={busy || pending !== undefined}>
         <legend>Requested role</legend>

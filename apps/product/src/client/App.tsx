@@ -32,6 +32,11 @@ function rendererSpikeSnapshot(): WorkspaceSnapshot | undefined {
   return new URLSearchParams(window.location.search).has("rendererSpike") ? createRendererSpikeSnapshot() : undefined;
 }
 
+function initialWorkspaceView(): WorkspaceView {
+  if (typeof window === "undefined") return "canvas";
+  return new URLSearchParams(window.location.search).get("view") === "workflow" ? "workflow" : "canvas";
+}
+
 function recommendedPreset(intent: string): EntryPreset | undefined {
   const normalized = intent.toLowerCase();
   if (normalized.includes("mobile") || normalized.includes("ios") || normalized.includes("android")) return "mobile";
@@ -65,27 +70,29 @@ export function IntentEntry({
   const hasSession = state.prototypes.length > 0;
   return (
     <main className="home-shell antialiased">
+      <a className="skip-link" href="#home-main">Skip to main content</a>
       <aside className="session-sidebar">
         <header className="brand-lockup">
           <span className="brand-symbol"><Sparkles size={16} /></span>
-          <span><strong>Canvas</strong></span>
+          <span><strong>Canvas</strong><small>Agent workspace</small></span>
         </header>
         <button className="new-session" type="button" onClick={() => dispatch({ type: "setIntent", value: "" })}><Plus size={16} /><span>New session</span><ArrowUpRight size={14} /></button>
         <div className="session-heading"><History size={14} /><span>History</span></div>
         <div className="session-list">
           {hasSession ? <button className="session-card" type="button" onClick={onOpenSession}><strong>{state.projectName}</strong><span>{state.prototypes.length} prototypes</span></button> : <p>No sessions yet. Start with a prompt.</p>}
         </div>
+        <button className="home-workflow-entry" type="button" disabled={state.projectId === undefined} onClick={onOpenWorkflow}><span><GitBranch size={16} /></span><div><strong>Open Workflow Builder</strong><small>Automations & durable graphs</small></div><ArrowUpRight size={15} /></button>
         {authUser === undefined ? null : <div className="session-account"><span>{authUser.displayName.slice(0, 1)}</span><div><strong>{authUser.displayName}</strong><small>{authUser.email}</small></div><button type="button" onClick={() => void onSignOut?.()} aria-label="Sign out"><LogOut size={14} /></button></div>}
       </aside>
-      <section className="home-main">
+      <section className="home-main" id="home-main">
         <div className="home-intro">
           <h1>What do you want to make?</h1>
           <p>Turn a raw idea into an editable interface, experience, or system map.</p>
         </div>
         <form className="home-composer" onSubmit={onCreate}>
           <span className="composer-command" aria-hidden="true"><Command size={17} /></span>
-          <textarea autoFocus required rows={1} value={state.intent} onChange={(event) => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Describe a product, experience, or system…" aria-label="Creation prompt" />
-          <span className="composer-hint">Shift ↵ for line break</span>
+          <textarea required name="creation-prompt" autoComplete="off" rows={1} value={state.intent} onChange={(event) => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Describe a product, experience, or system…" aria-label="Creation prompt" />
+          <span className="composer-hint"><kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
           <button type="submit" disabled={state.intent.trim() === ""} aria-label="Create session"><span>Enter</span><ArrowUpRight size={17} /></button>
         </form>
         <div className="prompt-starters">
@@ -94,7 +101,14 @@ export function IntentEntry({
             {["Mobile finance app", "Analytics workspace", "Payment architecture", "Order flowchart"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}>{example}<ArrowUpRight size={12} /></button>)}
           </div>
         </div>
-        <button className="home-workflow-entry" type="button" disabled={state.projectId === undefined} onClick={onOpenWorkflow}><span><GitBranch size={16} /></span><div><strong>Open Workflow Builder</strong><small>Compose typed blocks and run a durable graph</small></div><ArrowUpRight size={15} /></button>
+        <section className="home-recent" aria-labelledby="home-recent-title">
+          <header><h2 id="home-recent-title">Recent</h2><span>{hasSession ? "1 canvas" : "No canvases"}</span></header>
+          {hasSession ? <button className="home-recent-card" type="button" onClick={onOpenSession}>
+            <span className="recent-card-preview" aria-hidden="true"><i /><i /><i /><i /></span>
+            <span><strong>{state.projectName}</strong><small>{state.prototypes.length} editable surface{state.prototypes.length === 1 ? "" : "s"}</small></span>
+            <ArrowUpRight size={15} />
+          </button> : <p>New canvases will appear here after your first agent run.</p>}
+        </section>
       </section>
     </main>
   );
@@ -111,7 +125,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const initial = initialSnapshot ?? rendererSnapshot;
   const [state, dispatch] = useReducer(workspaceReducer, initial, createInitialWorkspaceState);
   const [operator, dispatchOperator] = useReducer(operatorReducer, initialOperatorState);
-  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("canvas");
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(initialWorkspaceView);
   const [projectContext, setProjectContext] = useState<ProjectContextRevision>();
   const [projectMemoryStatus, setProjectMemoryStatus] = useState<ProjectMemoryStatus>("idle");
   const [projectMemoryMessage, setProjectMemoryMessage] = useState<string>();
@@ -131,6 +145,20 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
         }
       : undefined
   ), [authUser, state.projectId, workspaceAccess]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (state.stage !== "workspace") return;
+    url.searchParams.set("view", workspaceView);
+    window.history.replaceState(window.history.state, "", url);
+  }, [state.stage, workspaceView]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || state.stage !== "entry" || state.prototypes.length === 0) return;
+    const requestedView = new URLSearchParams(window.location.search).get("view");
+    if (requestedView === "canvas" || requestedView === "workflow") dispatch({ type: "openSession" });
+  }, [state.prototypes.length, state.stage]);
 
   useEffect(() => {
     if (
@@ -597,5 +625,5 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   };
 
   if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} authUser={authUser} onSignOut={onSignOut} onCreate={createWorkspace} onOpenSession={() => { setWorkspaceView("canvas"); dispatch({ type: "openSession" }); }} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />;
-  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={authUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={onSignOut} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => dispatch({ type: "returnHome" })} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
+  return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={authUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={onSignOut} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => { if (typeof window !== "undefined") { const url = new URL(window.location.href); url.searchParams.delete("view"); window.history.replaceState(window.history.state, "", url); } setWorkspaceView("canvas"); dispatch({ type: "returnHome" }); }} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
 }
