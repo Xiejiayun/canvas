@@ -1065,3 +1065,22 @@ depends on durable revision, graph, and Agent truth established earlier.
   proved read-token mutation denial, and disabled the subscription. Scheduled
   automation, real Google OAuth-client acceptance, and the final Azure
   deployment audit remain; Phase 6 is not complete.
+- Phase 8 deployment batch 29 is code-complete: subscription- and
+  resource-group-scoped Bicep now create the parameterized foundation and
+  digest-only Product, Browser Runner, MCP, and private PostgreSQL workload in
+  two stages. The `main`-only GitHub Environment workflow uses Azure OIDC,
+  SHA-pinned actions, required-secret checks, three immutable image builds,
+  SBOM artifacts, a Critical-vulnerability gate, what-if/create deployments,
+  Product/MCP/Google configuration smoke checks, and exact prior revision
+  traffic restoration on failure. User-assigned identity Key Vault references,
+  file-mounted Google/Runner/webhook/provider secrets, platform-reachable
+  sidecar probes, declared custom-domain certificate binding, and optional
+  Aerial image routing match the runtime contracts. Both Bicep entry points
+  compile with zero diagnostics; Actionlint, the four Azure verifier tests,
+  `git diff --check`, and repository-wide `pnpm verify` pass. A local clean
+  Docker build reached the pinned Node base but this machine's TLS handshake to
+  `registry.npmjs.org` failed while Corepack fetched pnpm, so the hosted workflow
+  must still prove all three image builds. An owner-supplied staging deployment,
+  real Google OAuth client/login, Browser/MCP acceptance, traffic rollback, and
+  PostgreSQL restore drill remain external release evidence; Phases 6–8 are not
+  yet complete.

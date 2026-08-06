@@ -16,8 +16,8 @@ only its SHA-256 hash.
    https://<your-domain>/api/auth/google/callback
    ```
 
-4. Keep the client secret out of git. Use an Azure Key Vault reference in App
-   Service settings, or mount it as a secret file.
+4. Keep the client secret out of git. The Azure deployment mounts its Key Vault
+   reference as a Container Apps secret file.
 
 ## Runtime settings
 
@@ -52,8 +52,8 @@ must match. Session lifetime is bounded to 1–720 hours.
 `WORKSPACE_OWNER_EMAILS` is mandatory in production. A matching authenticated
 Google identity is atomically persisted as a Project `owner`; other signed-in
 accounts remain unable to discover the Project without a persisted membership.
-Owner-driven member management is delivered by the following collaboration
-batch. In non-production environments with no configured owner, the first
+Owners manage membership and access requests through the persisted collaboration
+surface. In non-production environments with no configured owner, the first
 authenticated human becomes the initial owner. Current access is available at
 `GET /api/projects/:projectId/membership` with server-derived `owner`, `editor`,
 `commenter`, or `viewer` role and capability flags.

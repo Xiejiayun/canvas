@@ -1,0 +1,615 @@
+name: Deploy Azure
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment_name:
+        description: GitHub environment and Azure resource suffix
+        required: true
+        type: choice
+        options:
+          - demo
+          - staging
+          - production
+        default: demo
+      azure_location:
+        description: Azure region for the deployment
+        required: true
+        type: string
+        default: eastasia
+      resource_prefix:
+        description: Lowercase letters and numbers, 3-12 characters
+        required: true
+        type: string
+        default: canvas
+      owner_tag:
+        description: Owner tag applied to Azure resources
+        required: true
+        type: string
+      monthly_budget_usd:
+        description: Monthly Azure budget in USD
+        required: true
+        type: number
+        default: 75
+      budget_alert_emails_json:
+        description: JSON array of Azure budget notification email addresses
+        required: true
+        type: string
+      provider_mode:
+        description: Agent provider used by the Product runtime
+        required: true
+        type: choice
+        options:
+          - fake
+          - aerial
+        default: fake
+      aerial_base_url:
+        description: Required HTTPS Aerial/Copilot-compatible endpoint when provider_mode is aerial
+        required: false
+        type: string
+        default: ""
+      image_model_id:
+        description: Optional Aerial image model; empty disables generated images in aerial mode
+        required: false
+        type: string
+        default: ""
+      custom_domain:
+        description: Optional Product custom domain already configured in Azure
+        required: false
+        type: string
+        default: ""
+      custom_domain_certificate_id:
+        description: Managed Environment certificate ARM id paired with custom_domain on every deployment
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: azure-${{ inputs.environment_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, scan, deploy, and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment:
+      name: ${{ inputs.environment_name }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Require the main branch
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
+            echo "Azure deployments are allowed only from refs/heads/main" >&2
+            exit 1
+          }
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify workspace
+        run: pnpm verify
+
+      - name: Log in to Azure with GitHub OIDC
+        uses: azure/login@f5d393ae46f8fde4be8b75f32e3fc50e654ad0ca # v3.0.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install Azure deployment tooling
+        run: |
+          set -euo pipefail
+          az bicep install --version v0.46.1
+          az extension add --name containerapp --upgrade --yes
+          az bicep build --file infra/azure/main.bicep --stdout >/dev/null
+          az bicep build --file infra/azure/workload.bicep --stdout >/dev/null
+
+      - name: Validate deployment inputs
+        env:
+          AERIAL_BASE_URL: ${{ inputs.aerial_base_url }}
+          BUDGET_ALERT_EMAILS_JSON: ${{ inputs.budget_alert_emails_json }}
+          CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
+          CUSTOM_DOMAIN_CERTIFICATE_ID: ${{ inputs.custom_domain_certificate_id }}
+          IMAGE_MODEL_ID: ${{ inputs.image_model_id }}
+          MONTHLY_BUDGET_USD: ${{ inputs.monthly_budget_usd }}
+          OWNER_TAG: ${{ inputs.owner_tag }}
+          PROVIDER_MODE: ${{ inputs.provider_mode }}
+          RESOURCE_PREFIX: ${{ inputs.resource_prefix }}
+        run: |
+          set -euo pipefail
+          [[ "$RESOURCE_PREFIX" =~ ^[a-z0-9]{3,12}$ ]] || {
+            echo "resource_prefix must contain 3-12 lowercase letters or numbers" >&2
+            exit 1
+          }
+          [[ "$MONTHLY_BUDGET_USD" =~ ^[0-9]+$ ]] && (( MONTHLY_BUDGET_USD >= 1 && MONTHLY_BUDGET_USD <= 1000 )) || {
+            echo "monthly_budget_usd must be an integer from 1 through 1000" >&2
+            exit 1
+          }
+          [[ ${#OWNER_TAG} -le 256 && "$OWNER_TAG" =~ [^[:space:]] ]] || {
+            echo "owner_tag must contain a non-whitespace value of at most 256 characters" >&2
+            exit 1
+          }
+          jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("^[^@\\s]+@[^@\\s]+$"))' \
+            <<<"$BUDGET_ALERT_EMAILS_JSON" >/dev/null || {
+              echo "budget_alert_emails_json must be a non-empty JSON email-address array" >&2
+              exit 1
+            }
+          [[ ${#IMAGE_MODEL_ID} -le 160 ]] || {
+            echo "image_model_id must be at most 160 characters" >&2
+            exit 1
+          }
+          if [[ -n "$CUSTOM_DOMAIN" ]]; then
+            CUSTOM_DOMAIN="$CUSTOM_DOMAIN" node --input-type=module -e '
+              const value = process.env.CUSTOM_DOMAIN;
+              const labels = value.split(".");
+              const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+              if (value.length > 253 || labels.length < 2 || labels.some((part) => !label.test(part))) process.exit(1);
+            ' || {
+              echo "custom_domain must be a lowercase DNS hostname without scheme, port, or path" >&2
+              exit 1
+            }
+          fi
+          if [[ -n "$CUSTOM_DOMAIN_CERTIFICATE_ID" ]]; then
+            CUSTOM_DOMAIN_CERTIFICATE_ID="$CUSTOM_DOMAIN_CERTIFICATE_ID" node --input-type=module -e '
+              const value = process.env.CUSTOM_DOMAIN_CERTIFICATE_ID;
+              const id = /^\/subscriptions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/resourceGroups\/[^/]+\/providers\/Microsoft\.App\/managedEnvironments\/[^/]+\/(?:certificates|managedCertificates)\/[^/]+$/iu;
+              if (!id.test(value)) process.exit(1);
+            ' || {
+              echo "custom_domain_certificate_id must be a complete Container Apps Environment certificate ARM id" >&2
+              exit 1
+            }
+          fi
+          if [[ ( -n "$CUSTOM_DOMAIN" && -z "$CUSTOM_DOMAIN_CERTIFICATE_ID" ) || ( -z "$CUSTOM_DOMAIN" && -n "$CUSTOM_DOMAIN_CERTIFICATE_ID" ) ]]; then
+            echo "custom_domain and custom_domain_certificate_id must be provided together on every deployment" >&2
+            exit 1
+          fi
+          if [[ "$PROVIDER_MODE" == "aerial" ]]; then
+            [[ -n "$AERIAL_BASE_URL" ]] || {
+              echo "aerial_base_url is required in aerial mode" >&2
+              exit 1
+            }
+            AERIAL_BASE_URL="$AERIAL_BASE_URL" node --input-type=module -e '
+              const url = new URL(process.env.AERIAL_BASE_URL);
+              if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.hostname.endsWith(".invalid")) process.exit(1);
+            ' || {
+              echo "aerial_base_url must be a usable HTTPS URL without credentials, query, or fragment" >&2
+              exit 1
+            }
+          fi
+
+      - name: Prepare foundation parameters
+        env:
+          AZURE_LOCATION: ${{ inputs.azure_location }}
+          BUDGET_ALERT_EMAILS_JSON: ${{ inputs.budget_alert_emails_json }}
+          ENVIRONMENT_NAME: ${{ inputs.environment_name }}
+          MONTHLY_BUDGET_USD: ${{ inputs.monthly_budget_usd }}
+          OWNER_TAG: ${{ inputs.owner_tag }}
+          RESOURCE_PREFIX: ${{ inputs.resource_prefix }}
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg location "$AZURE_LOCATION" \
+            --arg resourcePrefix "$RESOURCE_PREFIX" \
+            --arg environmentName "$ENVIRONMENT_NAME" \
+            --arg ownerTag "$OWNER_TAG" \
+            --argjson monthlyBudgetUsd "$MONTHLY_BUDGET_USD" \
+            --argjson budgetAlertEmails "$BUDGET_ALERT_EMAILS_JSON" \
+            '{
+              "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+              contentVersion: "1.0.0.0",
+              parameters: {
+                location: { value: $location },
+                resourcePrefix: { value: $resourcePrefix },
+                environmentName: { value: $environmentName },
+                ownerTag: { value: $ownerTag },
+                monthlyBudgetUsd: { value: $monthlyBudgetUsd },
+                budgetAlertEmails: { value: $budgetAlertEmails }
+              }
+            }' >"$RUNNER_TEMP/foundation.parameters.json"
+
+      - name: Preview foundation changes
+        env:
+          AZURE_LOCATION: ${{ inputs.azure_location }}
+        run: |
+          set -euo pipefail
+          az deployment sub what-if \
+            --name "canvas-foundation-${{ inputs.environment_name }}-${{ github.run_id }}-${{ github.run_attempt }}" \
+            --location "$AZURE_LOCATION" \
+            --template-file infra/azure/main.bicep \
+            --parameters "@$RUNNER_TEMP/foundation.parameters.json" \
+            --no-pretty-print
+
+      - name: Deploy foundation
+        id: foundation
+        env:
+          AZURE_LOCATION: ${{ inputs.azure_location }}
+        run: |
+          set -euo pipefail
+          az deployment sub create \
+            --name "canvas-foundation-${{ inputs.environment_name }}-${{ github.run_id }}-${{ github.run_attempt }}" \
+            --location "$AZURE_LOCATION" \
+            --template-file infra/azure/main.bicep \
+            --parameters "@$RUNNER_TEMP/foundation.parameters.json" \
+            --query properties.outputs \
+            --output json >"$RUNNER_TEMP/foundation.outputs.json"
+
+          resource_group="$(jq -er '.resourceGroupName.value' "$RUNNER_TEMP/foundation.outputs.json")"
+          registry_name="$(jq -er '.containerRegistryName.value' "$RUNNER_TEMP/foundation.outputs.json")"
+          key_vault_name="$(jq -er '.keyVaultName.value' "$RUNNER_TEMP/foundation.outputs.json")"
+          login_server="$(az acr show --name "$registry_name" --query loginServer --output tsv)"
+          {
+            echo "resource_group=$resource_group"
+            echo "registry_name=$registry_name"
+            echo "key_vault_name=$key_vault_name"
+            echo "login_server=$login_server"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Require enabled workload secrets
+        env:
+          KEY_VAULT_NAME: ${{ steps.foundation.outputs.key_vault_name }}
+          PROVIDER_MODE: ${{ inputs.provider_mode }}
+        run: |
+          set -euo pipefail
+          required_secrets=(
+            postgres-admin-password
+            postgres-connection-string
+            google-client-id
+            google-client-secret
+            workspace-owner-emails
+            auth-allowed-emails
+            webhook-signing-root
+            browser-runner-token
+          )
+          if [[ "$PROVIDER_MODE" == "aerial" ]]; then required_secrets+=(aerial-api-key); fi
+          missing_secrets=()
+          for secret_name in "${required_secrets[@]}"; do
+            enabled="$(az keyvault secret show \
+              --vault-name "$KEY_VAULT_NAME" \
+              --name "$secret_name" \
+              --query attributes.enabled \
+              --output tsv 2>/dev/null || true)"
+            if [[ "${enabled,,}" != "true" ]]; then missing_secrets+=("$secret_name"); fi
+          done
+          if (( ${#missing_secrets[@]} > 0 )); then
+            printf 'Missing or disabled Key Vault secrets in %s: %s\n' \
+              "$KEY_VAULT_NAME" "${missing_secrets[*]}" >&2
+            exit 1
+          fi
+
+      - name: Log in to Azure Container Registry
+        run: az acr login --name "${{ steps.foundation.outputs.registry_name }}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build and push Product image
+        id: build_product
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          pull: true
+          tags: ${{ steps.foundation.outputs.login_server }}/canvas-product:${{ github.sha }}-${{ github.run_attempt }}
+          cache-from: type=gha,scope=canvas-product
+          cache-to: type=gha,mode=max,scope=canvas-product
+          provenance: mode=max
+          sbom: true
+
+      - name: Build and push Browser Runner image
+        id: build_browser_runner
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile.browser-runner
+          platforms: linux/amd64
+          push: true
+          pull: true
+          tags: ${{ steps.foundation.outputs.login_server }}/canvas-browser-runner:${{ github.sha }}-${{ github.run_attempt }}
+          cache-from: type=gha,scope=canvas-browser-runner
+          cache-to: type=gha,mode=max,scope=canvas-browser-runner
+          provenance: mode=max
+          sbom: true
+
+      - name: Build and push MCP image
+        id: build_mcp
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile.mcp
+          platforms: linux/amd64
+          push: true
+          pull: true
+          tags: ${{ steps.foundation.outputs.login_server }}/canvas-mcp:${{ github.sha }}-${{ github.run_attempt }}
+          cache-from: type=gha,scope=canvas-mcp
+          cache-to: type=gha,mode=max,scope=canvas-mcp
+          provenance: mode=max
+          sbom: true
+
+      - name: Generate Product SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          image: ${{ steps.foundation.outputs.login_server }}/canvas-product@${{ steps.build_product.outputs.digest }}
+          format: spdx-json
+          output-file: sbom-product.spdx.json
+          artifact-name: sbom-product-${{ github.sha }}-${{ github.run_attempt }}
+          upload-artifact: true
+          upload-artifact-retention: 30
+
+      - name: Generate Browser Runner SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          image: ${{ steps.foundation.outputs.login_server }}/canvas-browser-runner@${{ steps.build_browser_runner.outputs.digest }}
+          format: spdx-json
+          output-file: sbom-browser-runner.spdx.json
+          artifact-name: sbom-browser-runner-${{ github.sha }}-${{ github.run_attempt }}
+          upload-artifact: true
+          upload-artifact-retention: 30
+
+      - name: Generate MCP SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          image: ${{ steps.foundation.outputs.login_server }}/canvas-mcp@${{ steps.build_mcp.outputs.digest }}
+          format: spdx-json
+          output-file: sbom-mcp.spdx.json
+          artifact-name: sbom-mcp-${{ github.sha }}-${{ github.run_attempt }}
+          upload-artifact: true
+          upload-artifact-retention: 30
+
+      - name: Reject critical Product vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.foundation.outputs.login_server }}/canvas-product@${{ steps.build_product.outputs.digest }}
+          scanners: vuln
+          severity: CRITICAL
+          exit-code: 1
+          ignore-unfixed: false
+          format: table
+          timeout: 10m
+
+      - name: Reject critical Browser Runner vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.foundation.outputs.login_server }}/canvas-browser-runner@${{ steps.build_browser_runner.outputs.digest }}
+          scanners: vuln
+          severity: CRITICAL
+          exit-code: 1
+          ignore-unfixed: false
+          format: table
+          timeout: 10m
+
+      - name: Reject critical MCP vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.foundation.outputs.login_server }}/canvas-mcp@${{ steps.build_mcp.outputs.digest }}
+          scanners: vuln
+          severity: CRITICAL
+          exit-code: 1
+          ignore-unfixed: false
+          format: table
+          timeout: 10m
+
+      - name: Capture current revision traffic
+        id: previous
+        env:
+          ENVIRONMENT_NAME: ${{ inputs.environment_name }}
+          RESOURCE_GROUP: ${{ steps.foundation.outputs.resource_group }}
+          RESOURCE_PREFIX: ${{ inputs.resource_prefix }}
+        run: |
+          set -euo pipefail
+          product_app="${RESOURCE_PREFIX}-app-${ENVIRONMENT_NAME}"
+          mcp_app="${RESOURCE_PREFIX}-mcp-${ENVIRONMENT_NAME}"
+          app_list="$(az containerapp list --resource-group "$RESOURCE_GROUP" --output json)"
+          capture_traffic() {
+            local app_name="$1"
+            if ! jq -e --arg name "$app_name" 'any(.[]; .name == $name)' <<<"$app_list" >/dev/null; then
+              return 0
+            fi
+            local latest_revision traffic_json
+            latest_revision="$(az containerapp show \
+              --name "$app_name" \
+              --resource-group "$RESOURCE_GROUP" \
+              --query properties.latestRevisionName \
+              --output tsv)"
+            traffic_json="$(az containerapp ingress traffic show \
+              --name "$app_name" \
+              --resource-group "$RESOURCE_GROUP" \
+              --output json)"
+            jq -er --arg latest "$latest_revision" '
+              [
+                .[]
+                | select(.weight > 0)
+                | {
+                    revision: (if .latestRevision == true then $latest else .revisionName end),
+                    weight: .weight
+                  }
+              ]
+              | if length == 0 or any(.[]; .revision == null or .revision == "") or (map(.weight) | add) != 100
+                then error("active revision traffic must resolve to a complete 100-percent mapping")
+                else map("\(.revision)=\(.weight)") | join(" ")
+                end
+            ' <<<"$traffic_json"
+          }
+          product_traffic="$(capture_traffic "$product_app")"
+          mcp_traffic="$(capture_traffic "$mcp_app")"
+          {
+            echo "product_app=$product_app"
+            echo "product_traffic=$product_traffic"
+            echo "mcp_app=$mcp_app"
+            echo "mcp_traffic=$mcp_traffic"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Prepare workload parameters
+        id: release
+        env:
+          AERIAL_BASE_URL: ${{ inputs.aerial_base_url }}
+          AZURE_LOCATION: ${{ inputs.azure_location }}
+          BROWSER_RUNNER_DIGEST: ${{ steps.build_browser_runner.outputs.digest }}
+          CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
+          CUSTOM_DOMAIN_CERTIFICATE_ID: ${{ inputs.custom_domain_certificate_id }}
+          ENVIRONMENT_NAME: ${{ inputs.environment_name }}
+          LOGIN_SERVER: ${{ steps.foundation.outputs.login_server }}
+          MCP_DIGEST: ${{ steps.build_mcp.outputs.digest }}
+          IMAGE_MODEL_ID: ${{ inputs.image_model_id }}
+          PRODUCT_DIGEST: ${{ steps.build_product.outputs.digest }}
+          PROVIDER_MODE: ${{ inputs.provider_mode }}
+          RESOURCE_PREFIX: ${{ inputs.resource_prefix }}
+        run: |
+          set -euo pipefail
+          revision_suffix="${GITHUB_SHA:0:12}-${GITHUB_RUN_ATTEMPT}"
+          product_image="${LOGIN_SERVER}/canvas-product@${PRODUCT_DIGEST}"
+          browser_runner_image="${LOGIN_SERVER}/canvas-browser-runner@${BROWSER_RUNNER_DIGEST}"
+          mcp_image="${LOGIN_SERVER}/canvas-mcp@${MCP_DIGEST}"
+          for image in "$product_image" "$browser_runner_image" "$mcp_image"; do
+            [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]] || {
+              echo "Build did not return an immutable SHA-256 image digest: $image" >&2
+              exit 1
+            }
+          done
+
+          jq -n \
+            --arg location "$AZURE_LOCATION" \
+            --arg resourcePrefix "$RESOURCE_PREFIX" \
+            --arg environmentName "$ENVIRONMENT_NAME" \
+            --arg productImage "$product_image" \
+            --arg browserRunnerImage "$browser_runner_image" \
+            --arg mcpImage "$mcp_image" \
+            --arg revisionSuffix "$revision_suffix" \
+            --arg providerMode "$PROVIDER_MODE" \
+            --arg aerialBaseUrl "$AERIAL_BASE_URL" \
+            --arg imageModelId "$IMAGE_MODEL_ID" \
+            --arg customDomain "$CUSTOM_DOMAIN" \
+            --arg customDomainCertificateId "$CUSTOM_DOMAIN_CERTIFICATE_ID" \
+            '{
+              "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+              contentVersion: "1.0.0.0",
+              parameters: {
+                location: { value: $location },
+                resourcePrefix: { value: $resourcePrefix },
+                environmentName: { value: $environmentName },
+                productImage: { value: $productImage },
+                browserRunnerImage: { value: $browserRunnerImage },
+                mcpImage: { value: $mcpImage },
+                revisionSuffix: { value: $revisionSuffix },
+                providerMode: { value: $providerMode },
+                imageModelId: { value: $imageModelId },
+                customDomain: { value: $customDomain },
+                customDomainCertificateId: { value: $customDomainCertificateId }
+              }
+            }
+            | if $aerialBaseUrl == "" then . else .parameters.aerialBaseUrl = { value: $aerialBaseUrl } end
+            ' >"$RUNNER_TEMP/workload.parameters.json"
+          echo "revision_suffix=$revision_suffix" >>"$GITHUB_OUTPUT"
+
+      - name: Preview workload changes
+        run: |
+          set -euo pipefail
+          az deployment group what-if \
+            --name "canvas-workload-${{ steps.release.outputs.revision_suffix }}" \
+            --resource-group "${{ steps.foundation.outputs.resource_group }}" \
+            --template-file infra/azure/workload.bicep \
+            --parameters "@$RUNNER_TEMP/workload.parameters.json" \
+            --no-pretty-print
+
+      - name: Deploy digest-pinned workload
+        id: workload
+        run: |
+          set -euo pipefail
+          az deployment group create \
+            --name "canvas-workload-${{ steps.release.outputs.revision_suffix }}" \
+            --resource-group "${{ steps.foundation.outputs.resource_group }}" \
+            --template-file infra/azure/workload.bicep \
+            --parameters "@$RUNNER_TEMP/workload.parameters.json" \
+            --query properties.outputs \
+            --output json >"$RUNNER_TEMP/workload.outputs.json"
+
+          product_url="$(jq -er '.productUrl.value' "$RUNNER_TEMP/workload.outputs.json")"
+          mcp_url="$(jq -er '.mcpUrl.value' "$RUNNER_TEMP/workload.outputs.json")"
+          {
+            echo "product_url=$product_url"
+            echo "mcp_url=$mcp_url"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Verify Product, Google auth, and MCP
+        run: >-
+          node scripts/verify_azure_deployment.mjs
+          --product-url "${{ steps.workload.outputs.product_url }}"
+          --mcp-url "${{ steps.workload.outputs.mcp_url }}"
+          --timeout-ms 300000
+          --interval-ms 5000
+          --request-timeout-ms 15000
+
+      - name: Restore previous revision traffic after failure
+        if: ${{ failure() && (steps.previous.outputs.product_traffic != '' || steps.previous.outputs.mcp_traffic != '') }}
+        env:
+          MCP_APP: ${{ steps.previous.outputs.mcp_app }}
+          MCP_TRAFFIC: ${{ steps.previous.outputs.mcp_traffic }}
+          PRODUCT_APP: ${{ steps.previous.outputs.product_app }}
+          PRODUCT_TRAFFIC: ${{ steps.previous.outputs.product_traffic }}
+          RESOURCE_GROUP: ${{ steps.foundation.outputs.resource_group }}
+        run: |
+          set -euo pipefail
+          restore_traffic() {
+            local app_name="$1"
+            local traffic="$2"
+            [[ -n "$traffic" ]] || return 0
+            local weights revision_weight revision_name
+            read -r -a weights <<<"$traffic"
+            for revision_weight in "${weights[@]}"; do
+              revision_name="${revision_weight%%=*}"
+              az containerapp revision activate \
+                --name "$app_name" \
+                --resource-group "$RESOURCE_GROUP" \
+                --revision "$revision_name" \
+                --output none
+            done
+            az containerapp ingress traffic set \
+              --name "$app_name" \
+              --resource-group "$RESOURCE_GROUP" \
+              --revision-weight "${weights[@]}" \
+              --output none
+          }
+          restore_traffic "$PRODUCT_APP" "$PRODUCT_TRAFFIC"
+          restore_traffic "$MCP_APP" "$MCP_TRAFFIC"
+
+      - name: Write deployment summary
+        if: ${{ success() }}
+        run: |
+          {
+            echo "## Azure deployment"
+            echo
+            echo "- Environment: ${{ inputs.environment_name }}"
+            echo "- Product: ${{ steps.workload.outputs.product_url }}"
+            echo "- MCP: ${{ steps.workload.outputs.mcp_url }}"
+            echo "- Revision: ${{ steps.release.outputs.revision_suffix }}"
+            echo "- Product digest: ${{ steps.build_product.outputs.digest }}"
+            echo "- Browser Runner digest: ${{ steps.build_browser_runner.outputs.digest }}"
+            echo "- MCP digest: ${{ steps.build_mcp.outputs.digest }}"
+          } >>"$GITHUB_STEP_SUMMARY"

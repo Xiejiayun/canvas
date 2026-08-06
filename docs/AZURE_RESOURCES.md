@@ -1,462 +1,356 @@
-# Azure Demo Resource List
+# Azure resources and owner responsibilities
 
-> Status: Owner provisioning checklist
-> Date: 2026-07-16
-> Budget: no more than USD 75/month of new Azure spend
-> Scope: private Demo; Google authentication first; no VM
+> Status: repository deployment contract
+>
+> Scope: single-region private Canvas deployment, Google login, no VM
 
-This list translates `DESIGN.md` into the Azure resources and external identity
-configuration that the owner needs to create or approve. Do not create optional or
-deferred resources until their trigger is met.
+This document describes the resources currently declared by
+`infra/azure/main.bicep` and `infra/azure/workload.bicep`. It is not an inventory
+of the owner's subscription. No deployment step should search for, reuse, or
+guess an existing subscription, region, resource, domain, or naming prefix; the
+owner supplies those values explicitly.
 
-## 1. Inputs required from the owner
+The executable commands and secret bootstrap procedure are in
+`infra/azure/README.md`.
 
-Provide these values before Bicep or Portal provisioning:
+## Architecture
 
-| Input | Example/constraint |
-| --- | --- |
-| Azure subscription ID | Subscription that owns all Demo resources |
-| Azure tenant ID | Tenant used for deployment identities |
-| Primary region | One region where Container Apps, PostgreSQL, Storage, ACR, and Key Vault are available |
-| Resource prefix | Lowercase short prefix, for example `canvasdemo` |
-| Environment name | `demo` |
-| Custom domain | For example `canvas.example.com` |
-| Alert recipients | Owner email(s) for cost and service alerts |
-| Budget amount | `75 USD/month` hard owner gate |
-| Initial allowlist | Exact normalized Google email addresses only |
-| Google OAuth client ID/secret | Created in Google Cloud Console for Entra External ID federation |
-| Webhook signing root key | 32 random bytes encoded as base64url and stored only in Key Vault |
-| Copilot proxy URL | Server-to-server endpoint; never exposed to browsers |
-| Copilot proxy credentials | Stored only in Key Vault |
+```mermaid
+flowchart LR
+  User["Browser user"] -->|"HTTPS + Google session"| Product
+  Client["MCP client + Project PAT"] -->|"HTTPS"| MCP
+  Google["Google OIDC"] <--> Product
 
-Recommended resource name pattern:
+  subgraph ACA["Azure Container Apps environment"]
+    subgraph ProductApp["Product Container App · multiple revisions · 1 replica"]
+      Product["Product :3000"] -->|"loopback + bearer token"| Runner["Browser Runner :3200"]
+    end
+    MCP["MCP Container App :3100 · multiple revisions"] -->|"Product API + forwarded PAT"| Product
+  end
 
-```text
-<prefix>-<resource>-demo
+  Product -->|"private TLS"| PostgreSQL["PostgreSQL Flexible Server 16"]
+  Product -.->|"user-assigned identity secret refs"| KeyVault["Key Vault"]
+  ProductApp -.->|"user-assigned identity ACR pull"| ACR["ACR"]
+  MCP -.->|"user-assigned identity ACR pull"| ACR
 ```
 
-Examples: `canvasdemo-rg-demo`, `canvasdemo-aca-demo`, `canvasdemopg`,
-`canvasdemost`, `canvasdemo-kv-demo`, `canvasdemoacr`.
+Google authentication is direct OpenID Connect using Authorization Code + PKCE.
+Microsoft Entra External ID is not an intermediary in the current implementation.
+Entra is used only for Azure control-plane identities such as GitHub Actions OIDC
+and the user-assigned runtime identity.
 
-## 2. Required Azure resources
+## Parameterized owner inputs
 
-### 2.1 Resource group
+The owner must choose and approve:
 
-| Setting | Decision |
+| Value | Deployment use |
 | --- | --- |
-| Resource | Azure Resource Group |
-| Name | `<prefix>-rg-demo` |
-| Region metadata | Primary region |
-| Tags | `project=canvas`, `environment=demo`, `owner=<owner>`, `costCenter=personal`, `managedBy=bicep` |
+| Azure subscription and tenant IDs | GitHub OIDC trust and Azure CLI target |
+| Region | Resource group and all regional resources |
+| Resource prefix | Deterministic resource names; 3–12 lowercase letters/numbers |
+| Environment | `demo`, `staging`, or `production` |
+| Owner tag | Azure resource metadata |
+| Monthly USD budget and recipient emails | Resource-group Cost Management budget |
+| VNet/subnet prefixes | Private Container Apps/PostgreSQL network |
+| Optional Product domain | Google callback and MCP origin configuration |
+| Google OAuth Web client | Direct Google login |
+| Exact owner/allowlist emails | Product authorization bootstrap |
+| Provider mode and endpoint | `fake` by default; approved `aerial` endpoint only |
+| Image model ID | Required non-empty ID only when Aerial image generation is enabled |
 
-All Demo resources belong to this resource group unless an identity resource is
-tenant-scoped and cannot live in a resource group.
+Default resource names are derived from the prefix and environment. Globally
+unique names still need owner confirmation during deployment; Bicep does not
+discover or borrow existing resources.
 
-### 2.2 Cost Management budget
+## Stage 1 — foundation resources
 
-| Setting | Decision |
+`infra/azure/main.bicep` is deployed at subscription scope. It creates the
+resource group and the following foundation.
+
+### Resource group and budget
+
+| Resource | Current contract |
 | --- | --- |
-| Scope | Prefer Demo resource group; subscription scope if RG budgets are unavailable |
-| Monthly limit | USD 75 |
-| Alerts | 50%, 70%, 90%, and 100% actual/forecast thresholds |
-| Owner action | 90% disables premium/nonessential Agent tasks; 100% blocks new Agent tasks |
+| Resource group | `<prefix>-rg-<environment>` in the supplied region |
+| Tags | `project=canvas`, environment, owner, `costCenter=personal`, `managedBy=bicep` |
+| Monthly budget | Owner-supplied, default USD 75 |
+| Notifications | 50%, 70%, and 90% actual; 100% forecast |
 
-Cost alerts are delayed signals. Application-level quotas and Container Apps replica
-limits remain required even after this budget is configured.
+Azure budget alerts do not stop spend. Owner review and the workload replica
+limits remain the cost-control gates.
 
-### 2.3 Azure Container Registry
+### Registry, logs, network, and environment
 
-| Setting | Decision |
+| Resource | Current contract |
 | --- | --- |
-| Resource | Azure Container Registry |
-| SKU | Basic |
-| Name | `<prefix>acr` (globally unique, alphanumeric) |
-| Public access | Enabled for GitHub Actions push unless a later private-network design replaces it |
-| Admin user | Disabled |
-| Pull identity | Container App managed identity with `AcrPull` |
-| Images | Deploy by digest, not mutable `latest` tags |
+| Azure Container Registry | Basic; public push endpoint enabled; admin disabled; runtime pulls through managed identity |
+| Log Analytics | Default 30-day retention and 1 GB/day cap, both parameterized |
+| VNet | Default `/24`, parameterized |
+| Container Apps subnet | Dedicated infrastructure subnet, default `/26` |
+| PostgreSQL subnet | Dedicated delegated subnet, default `/28` |
+| PostgreSQL private DNS | Parameterized zone, linked to the VNet |
+| Container Apps environment | Workload-profile environment, Consumption profile, external environment, VNet injected, no zone redundancy |
 
-CI generates an SBOM and blocks critical image vulnerabilities before promotion.
+The Container Apps and PostgreSQL subnets are separate. PostgreSQL has no public
+endpoint; Product reaches it through the VNet and private DNS zone. NAT Gateway,
+Front Door, Redis, Service Bus, private endpoints, HA, read replicas, and
+multi-region resources are not declared.
 
-### 2.4 Log Analytics workspace
+### Storage
 
-| Setting | Decision |
+The Standard StorageV2 account requires HTTPS/TLS 1.2, disables public blob access
+and shared-key access, and defaults to OAuth authentication. Bicep creates these
+private blob containers:
+
+- `assets`
+- `quarantine`
+- `snapshots`
+- `exports`
+- `backups`
+- `agent-private`
+
+The current foundation leaves the Storage public network endpoint enabled and
+does not enable versioning or blob soft delete. Any move to private endpoints or
+longer retention is a separate owner-approved cost/security change.
+
+### Key Vault and runtime identity
+
+The Standard Key Vault uses Azure RBAC, seven-day soft delete, and no purge
+protection. Its public network endpoint is enabled in the current foundation.
+
+One user-assigned runtime identity receives:
+
+- `AcrPull` on the registry;
+- `Key Vault Secrets User` on the vault; and
+- `Storage Blob Data Contributor` on the storage account.
+
+The identity is attached to both Container Apps. ACR image pulls and Product
+Key Vault secret references name this identity explicitly. No subscription-level
+Contributor role is granted to the runtime identity.
+
+Container Apps identities are app-scoped. Because Product and Browser Runner are
+containers in the same app, they share that identity boundary. The Runner receives
+only its bearer-token file through the Container App template, but the current
+topology cannot truthfully promise per-container managed-identity isolation. If
+that isolation is required, the Runner must move to a separate internal app.
+
+## Secret bootstrap boundary
+
+Foundation deployment must complete before the owner writes runtime secrets. The
+workload stage must not run until every required secret exists.
+
+| Key Vault secret | Used by | Delivery |
+| --- | --- | --- |
+| `postgres-admin-password` | PostgreSQL resource deployment | Azure-compatible high-entropy password; URL-encode it in `DATABASE_URL` |
+| `postgres-connection-string` | Product | Container Apps secret reference as `DATABASE_URL` |
+| `google-client-id` | Product | Non-empty Web client ID ending in `.apps.googleusercontent.com` |
+| `google-client-secret` | Product | Secret volume file; issued for that same Web client |
+| `workspace-owner-emails` | Product | 1–50 exact valid emails; every owner must pass the allowlist |
+| `auth-allowed-emails` | Product | 1–500 exact valid Google emails; no wildcard/domain shorthand |
+| `webhook-signing-root` | Product | Exactly 32 random bytes as canonical unpadded base64url (43 characters) |
+| `browser-runner-token` | Product and Runner | At least 24 unpredictable characters; 32 random bytes as base64url is recommended |
+| `aerial-api-key` | Product | Non-empty file mount only when `providerMode=aerial` |
+
+Secret names can be overridden by workload parameters. Values must never enter
+git, image layers, Bicep parameter files committed to the repository, or GitHub
+logs. The MCP app has no database, Google, or provider secret; clients present a
+revocable Canvas Project PAT on every MCP request.
+
+The foundation enables Key Vault template deployment because the workload reads
+`postgres-admin-password` through Bicep `getSecret`. The OIDC deployment principal
+must therefore have `Microsoft.KeyVault/vaults/deploy/action`. This deployment-time
+permission is separate from the runtime identity's `Key Vault Secrets User` role.
+
+## Stage 2 — workload resources
+
+`infra/azure/workload.bicep` is deployed to the foundation resource group and
+creates PostgreSQL, Product, and MCP.
+
+### PostgreSQL Flexible Server
+
+| Setting | Current default |
 | --- | --- |
-| Resource | Log Analytics workspace |
-| Name | `<prefix>-law-demo` |
-| Retention | Lowest supported operational retention that satisfies Portal diagnostics |
-| Daily cap | Set a conservative cap after one load-test day |
-| Data policy | No raw prompts, emails, OAuth parameters, tokens, or asset bytes |
+| Version/database | PostgreSQL 16, database `canvas` |
+| Compute | Burstable `Standard_B1ms`, parameterized |
+| Storage | 32 GB with auto-grow, parameterized |
+| Backup | Seven days, geo-redundant backup off |
+| Availability | HA disabled |
+| Authentication | Password enabled; Entra database auth disabled |
+| Network | Delegated subnet and private DNS; public access disabled |
+| TLS | Connection string must include `sslmode=require` |
 
-This is the only queryable operational log store for the Demo. Do not add paid
-Application Insights features in the first release. If the target Container Apps
-logging mode can route structured logs without a dedicated workspace, compare the
-regional price and keep the cheaper diagnosable option.
+Product startup runs the repository's checksum-verified schema migrations under
+a PostgreSQL advisory lock before it reports ready. A failed or drifted migration
+keeps Product out of readiness. Rollback changes app traffic only and does not
+reverse a database migration, so migrations must remain backward compatible with
+the previous app revision.
 
-### 2.5 Container Apps environment
+### Product and Browser Runner
 
-| Setting | Decision |
-| --- | --- |
-| Resource | Azure Container Apps managed environment |
-| Name | `<prefix>-cae-demo` |
-| Environment type | Workload profiles v2 |
-| Workload profile | Consumption |
-| Region | Primary region |
-| Logging | Connect to the capped Log Analytics workspace |
-| VNet | Inject into the dedicated Container Apps infrastructure subnet |
+The Product Container App uses multiple active revisions and is intentionally
+fixed at `minReplicas=1` and `maxReplicas=1` while PostgreSQL is the durable work
+queue and multi-replica collaboration has not been introduced.
 
-Use Workload profiles v2 even though the app runs on the Consumption profile. Current
-Azure guidance recommends v2 for new environments, and it provides the networking
-model needed for private PostgreSQL connectivity. Avoid NAT Gateway, dedicated
-compute profiles, and zone redundancy in the Demo because private database traffic
-does not require predictable public egress.
+The revision contains:
 
-### 2.5.1 Virtual network and private DNS
+- Product on port `3000`, the only external ingress target;
+- Browser Runner listening on replica-internal `0.0.0.0:3200` for platform
+  probes, with no ingress; Product calls it through `127.0.0.1:3200`;
+- `BROWSER_RUNNER_ALLOW_PRIVATE_NETWORK=false`;
+- an `EmptyDir` `/tmp` for Browser Runner profiles/caches;
+- a shared high-entropy bearer token delivered as secret files;
+- Product startup/liveness probes on `/health` and readiness on `/ready`; and
+- Browser Runner startup/liveness probes on internal port `3200` at `/health`.
 
-Create these network resources before the Container Apps environment or PostgreSQL:
+All three Docker build/runtime bases are pinned by OCI digest. Product runs as the
+non-root Node user; Browser Runner runs as Playwright's non-root `pwuser`; MCP runs
+as the non-root Node user. The Bicep template does not currently declare a
+read-only root filesystem, so operations must not claim that control exists.
 
-| Resource | Decision |
-| --- | --- |
-| Virtual Network | `<prefix>-vnet-demo`; one private address space sized for both subnets and growth |
-| Container Apps subnet | Dedicated infrastructure subnet; size at or above the current documented minimum for workload-profile environments; no unrelated resources |
-| PostgreSQL subnet | Dedicated subnet delegated to `Microsoft.DBforPostgreSQL/flexibleServers` |
-| Private DNS zone | PostgreSQL private DNS zone ending in `.postgres.database.azure.com` |
-| VNet link | Link the PostgreSQL private DNS zone to the Demo VNet |
+Product production configuration includes direct Google OIDC, secure auth cookies,
+exact owner/allowlist data, PostgreSQL, webhook signing, the loopback Runner, and
+the selected Agent provider. Production refuses development auth and fails startup
+when mandatory auth, owner, webhook, database, or paired Runner configuration is
+missing.
 
-Suggested starting address plan (confirm against current regional requirements before
-creation): VNet `/24`, Container Apps `/26`, PostgreSQL `/28`, leaving unused address
-space for later services. VNet and subnet choices are creation-time architecture;
-do not plan to retrofit them after a public environment/server has been deployed.
+`providerMode=aerial` also requires a non-placeholder HTTPS `aerialBaseUrl` and the
+`aerial-api-key` secret. Aerial image generation is enabled only when the workload
+receives a non-empty `imageModelId` (maximum 160 characters), which becomes
+`IMAGE_MODEL_ID`. Leaving it empty preserves Aerial text/agent behavior while
+keeping image generation disabled.
 
-### 2.6 Container App
+### MCP Container App
 
-| Setting | Decision |
-| --- | --- |
-| Resource | Azure Container App with Product and isolated Browser Runner containers |
-| Name | `<prefix>-app-demo` |
-| Image | Digest from ACR Basic |
-| Ingress | External HTTPS; WebSocket enabled |
-| Minimum replicas | `1` |
-| Maximum replicas | `1` initially |
-| Revision mode | Multiple revisions for zero/low-risk rollback |
-| Identity | System-assigned managed identity |
-| Health | Liveness, readiness, and startup probes |
-| Secret source | Key Vault references where supported; never image/environment plaintext in source |
+MCP is a separate, externally reachable Container App with multiple revisions,
+port `3100`, and default scale `0..1`. It has its own startup, liveness, and
+readiness probes.
 
-The Product image initially hosts the React application, API, Hocuspocus
-collaboration service, operation service, and a bounded background worker. The worker must use
-PostgreSQL leases, heartbeat, graceful shutdown, idempotent retry, and a connection
-pool isolated from interactive API/collaboration traffic. Do not set
-`minReplicas=0` while PostgreSQL is the only job queue because no external event
-source would reliably wake a scaled-to-zero consumer.
-
-Mount the Key Vault-backed webhook signing root key into the Product container
-only as a read-only file and set `WEBHOOK_SIGNING_KEY_FILE` to that path. Keep the
-default bounded poll/timeout values unless load tests justify a change; the Browser
-Runner must never receive this key.
-
-Keep `WORKFLOW_SCHEDULE_POLL_MS=1000` unless measured database load justifies a
-slower bounded poll. Scheduled Runs share the Product worker's PostgreSQL lease
-and graceful-shutdown boundary, so keep `minReplicas=1`; deploys and rollbacks may
-delay an occurrence, but recovery coalesces downtime without a catch-up flood.
-
-The same Container App revision also runs `Dockerfile.browser-runner` as a sidecar:
-
-- public ingress targets only the Product container on port `3000`;
-- the Browser Runner listens only on `127.0.0.1:3200`, has no ingress, and the
-  Product calls it through `BROWSER_RUNNER_URL=http://127.0.0.1:3200`;
-- mount one generated high-entropy token as a read-only secret file into both
-  containers and set `BROWSER_RUNNER_TOKEN_FILE` to that path; never put the token
-  in an environment variable or image layer;
-- run the sidecar as the image's non-root `pwuser`, make its root filesystem
-  read-only, and mount a size-bounded ephemeral `/tmp` volume for Chromium profiles
-  and caches; no durable volume, managed identity, database credential, provider
-  key, or application session secret is available to this container;
-- keep `BROWSER_RUNNER_ALLOW_PRIVATE_NETWORK=false` in every deployed revision.
-  The runner independently enforces HTTPS port `443`, per-Workflow domain policy,
-  DNS-to-public-address pinning, and rejects loopback, private, metadata, reserved,
-  popup, download, service-worker, and extension paths;
-- require a Container Apps runtime profile where Playwright can start Chromium with
-  `chromiumSandbox=true`; make a real session launch part of the startup/staging
-  smoke gate. Do not deploy with `--no-sandbox`. If the selected Container Apps
-  profile cannot provide the required user-namespace/seccomp behavior, place the
-  Runner on an internal AKS/other isolated workload that can, rather than weakening
-  the browser boundary;
-- use the same immutable revision/digest and one-replica lifecycle for Product and
-  Runner so rollback cannot pair incompatible protocol versions.
-
-Container Apps networking is shared by containers in a replica, so the runner's
-application-layer proxy remains the final per-request egress boundary. Restrict the
-environment's outbound path to approved public HTTPS/DNS infrastructure; if a later
-release needs a stricter per-container firewall, move the Runner to a separate
-internal-only Container App instead of weakening its policy.
-
-Grant the managed identity only:
-
-- `AcrPull` on the registry.
-- `Key Vault Secrets User` on the Demo vault.
-- `Storage Blob Data Contributor` on the required storage containers/account.
-
-Do not grant subscription Contributor to the runtime identity.
-
-### 2.7 Azure Database for PostgreSQL Flexible Server
-
-| Setting | Decision |
-| --- | --- |
-| Resource | Azure Database for PostgreSQL Flexible Server |
-| Name | `<prefix>-pg-demo` |
-| Compute | Target Burstable `Standard_B1ms`; confirm regional availability and current price |
-| HA | Disabled |
-| Read replicas | None |
-| Storage | Smallest supported allocation that leaves safe headroom; no unnecessary provisioned IOPS |
-| Backup retention | 7 days initially |
-| Geo-redundant backup | Off unless the price still leaves the agreed buffer |
-| TLS | Required |
-| Database | `canvas` |
-| Runtime credential | Stored in Key Vault; rotate after provisioning |
-| Networking | Private access in the delegated PostgreSQL subnet; public access disabled |
-
-Stopping compute is a manual maintenance action, not a permanent savings strategy:
-storage continues to be billed and Flexible Server automatically restarts after the
-service's maximum stop period. Keep the server running for normal Demo use.
-
-Container Apps public outbound IP addresses can change over time and are not a safe
-PostgreSQL firewall contract. The Demo therefore uses VNet-integrated Container Apps
-plus PostgreSQL private access/private DNS from the start. NAT Gateway is not required
-for this private service-to-service path; add predictable internet egress only if a
-future provider explicitly requires source-IP allowlisting and the owner approves
-the added resource cost.
-
-The database hosts canonical board state, transactions, outbox, snapshots metadata,
-identity/allowlist data, comments, Agent tasks/attempts, candidate metadata, and the
-initial durable job queue.
-
-### 2.8 Storage account
-
-| Setting | Decision |
-| --- | --- |
-| Resource | General-purpose v2 Storage Account |
-| Name | `<prefix>st` (globally unique, lowercase alphanumeric) |
-| Performance | Standard |
-| Redundancy | LRS |
-| Secure transfer | Required |
-| Public blob access | Disabled |
-| Authentication | Managed identity; disable shared-key use where the toolchain permits |
-| Lifecycle | Hot active data; transition eligible backups/exports to Cool; delete expired temporary uploads |
-
-Required private containers:
-
-- `assets`: validated user images and generated previews.
-- `quarantine`: unvalidated uploads with short TTL.
-- `snapshots`: board snapshots/checkpoints.
-- `exports`: PNG/JSON outputs with retention policy.
-- `backups`: logical database backups and restore-drill artifacts.
-- `agent-private`: restricted raw prompt/trace data with short retention, if enabled.
-
-Enable soft delete/versioning only after checking the retention cost against the
-budget. Use short-lived, path-scoped user-delegation SAS URLs for browser upload and
-download; never issue account-wide or list-capable SAS URLs.
-
-### 2.9 Azure Key Vault
-
-| Setting | Decision |
-| --- | --- |
-| Resource | Azure Key Vault |
-| Name | `<prefix>-kv-demo` |
-| SKU | Standard |
-| Authorization | Azure RBAC |
-| Soft delete | Enabled (service default) |
-| Purge protection | Enable if its operational implications are accepted |
-| Runtime access | Container App managed identity, secrets get/list only as required |
-
-Initial secret inventory:
-
-- PostgreSQL connection secret/password.
-- Entra application/OIDC confidential-client secret, if required by the chosen flow.
-- Copilot reverse-proxy base URL and credential/signing material.
-- Session/cookie signing and encryption material.
-- Product-to-Browser-Runner bearer token, mounted as a shared secret file.
-- Canvas webhook signing root key, mounted read-only and exposed only through
-  `WEBHOOK_SIGNING_KEY_FILE`.
-- Any upload/export signing secrets not replaced by managed identity.
-
-Do not store Google or Copilot credentials in GitHub repository secrets if they are
-runtime secrets. GitHub Actions should use Azure OIDC federation for deployments.
-If Key Vault is temporarily unavailable, secret-dependent login and Agent operations
-fail closed/degrade, while already authenticated canonical board operations should
-not be coupled to a fresh provider/OIDC secret read on every request.
-
-### 2.10 Custom domain and managed certificate
-
-This is configuration on Container Apps plus DNS, not a separate always-on Azure
-compute resource.
-
-| Setting | Decision |
-| --- | --- |
-| Host | `canvas.<owner-domain>` |
-| DNS | CNAME/A record required by Container Apps plus TXT verification record |
-| TLS | Container Apps managed certificate |
-| Routes | Web/API/WebSocket on the same host |
-| Preview host | Do not create executable preview origin until UIArtifact milestone |
-
-## 3. Required identity and deployment configuration
-
-These actions are required but are not ordinary resource-group resources.
-
-### 3.1 Microsoft Entra External ID — Google first
-
-Owner actions:
-
-1. Create or select an External ID external tenant.
-2. Register the Canvas web application and exact redirect/logout URIs.
-3. Configure Google as the only first-release social identity provider.
-4. Add the Google client ID and secret from Google Cloud Console.
-5. Create the sign-up/sign-in user flow and return verified email plus stable
-   issuer/subject claims.
-6. Do not enable self-service product access: the application checks its exact
-   normalized email allowlist before issuing the application session.
-7. Leave Microsoft personal account/MSA disabled until a later milestone.
-
-Initial allowlist rules are exact `(issuer, normalized verified email)` entries.
-Do not add wildcard/domain rules in the first release.
-
-### 3.2 GitHub Actions OIDC deployment identity
-
-Owner actions:
-
-1. Create an Entra application/service principal or user-assigned deployment identity.
-2. Add a federated credential restricted to `Xiejiayun/canvas`, the intended branch,
-   and the GitHub Actions environment.
-3. Grant only the resource-group deployment role needed by the Bicep workflow and
-   `AcrPush` on the registry.
-4. Require owner approval for production-like GitHub environment deployments.
-
-Do not create a long-lived Azure client secret for CI.
-
-### 3.3 Copilot reverse-proxy provider
-
-Owner actions:
-
-1. Provide the HTTPS proxy endpoint and its authentication mechanism privately.
-2. Confirm request quotas, concurrency, timeout, and any IP/network allowlist.
-3. Store credentials in Key Vault.
-4. Allow only the Container App/worker to call it.
-5. Keep the provider feature flag disabled until fake-provider integration, candidate
-   validation, quota, circuit-breaker, and audit tests pass.
-
-The proxy receives capability-scoped projections and returns schema-validated
-candidates. It never receives Azure control-plane credentials, browser sessions, or
-canonical board write authority.
-
-## 4. Resources explicitly deferred
-
-Do not create these for the private Demo:
-
-| Resource | Trigger to add later |
-| --- | --- |
-| Azure Cache for Redis | More than one collaboration replica or measured pub/sub need |
-| Azure Service Bus | PostgreSQL queue wait/fairness becomes a measured bottleneck |
-| Container Apps Jobs / separate worker app | Agent tasks need stronger isolation or starve interactive traffic |
-| Azure Front Door / WAF | Public beta, guest sharing, global routing, or explicit security requirement |
-| PostgreSQL HA/read replica | Availability target or load requires it and owner approves cost |
-| NAT Gateway / static public egress | An external provider requires source-IP allowlisting after price review |
-| Blob/Key Vault private endpoints | Threat model or public-network policy requires them after price review |
-| Application Insights paid features | Free/capped logging is insufficient for diagnosis |
-| Defender for Storage | Broader file formats or public upload risk justifies cost |
-| Azure AI media resources | Image/video/3D generation is approved and separately budgeted |
-| Multi-region resources | RTO/RPO and user demand justify more than a single-region Demo |
-| Executable preview subdomain | UIArtifact/HTML sandbox milestone begins |
-
-## 5. Provisioning order
-
-1. Confirm subscription, tenant, region, prefix, domain, and USD 75 budget.
-2. Create the resource group, tags, and budget alerts.
-3. Create ACR Basic, Key Vault, Storage, and Log Analytics.
-4. Generate the PostgreSQL administrator/runtime credential and store its initial
-   version in Key Vault; do not create the server yet.
-5. Create the VNet, dedicated Container Apps subnet, delegated PostgreSQL subnet,
-   PostgreSQL private DNS zone, and VNet link.
-6. Create PostgreSQL with private access in its delegated subnet and public access disabled.
-7. Create the Workload profiles v2 Container Apps environment with a Consumption
-   profile injected into its dedicated infrastructure subnet.
-8. Create the two-container Container App with managed identity,
-   `minReplicas=1`, `maxReplicas=1`, Product-only ingress, Product and Browser
-   Runner ACR digests, probes, read-only secret mounts, a bounded ephemeral `/tmp`
-   mount for the non-root Runner, and Blob/Key Vault/ACR roles only on Product.
-9. Configure the custom domain, TXT verification, and managed TLS certificate.
-10. Configure Entra External ID with Google and exact redirect URLs.
-11. Configure GitHub Actions OIDC and deploy a non-secret health-check image.
-12. Run backup/restore, rollback, WebSocket, auth allowlist, Blob SAS, private DNS,
-    and budget tests.
-13. Enable the real Copilot proxy only after fake-provider gates pass.
-
-## 6. Owner approval gates
-
-Do not proceed without explicit owner approval when:
-
-- Pricing Calculator forecast exceeds USD 50/month before usage, leaving less than
-  USD 25 for load, storage, logs, and price variation.
-- Any resource change raises the forecast above USD 75/month.
-- Container App `maxReplicas` would exceed `1` before Redis/collaboration scaling is designed.
-- PostgreSQL changes from B1ms, adds HA, or materially increases storage/IOPS.
-- A resource with fixed hourly cost is added.
-- Data or Agent requests are routed to a new provider or region.
-- Public/guest access, executable HTML, or broader upload formats are enabled.
-
-## 7. Bicep parameter checklist
-
-The future `infra/azure` Bicep entrypoint should accept at least:
+MCP forwards each Project PAT to Product and revalidates access for every request.
+It does not accept browser cookies, persist tokens, duplicate Product permissions,
+or connect directly to PostgreSQL. Production allowlists the exact MCP hostname and
+Product origin. Startup, liveness, and readiness probes send the default MCP FQDN
+as their `Host` header so the same host allowlist is enforced. The protocol
+endpoint is:
 
 ```text
-subscriptionId
-tenantId
-location
-resourcePrefix
-environmentName
-ownerTag
-monthlyBudgetUsd
-budgetAlertEmails[]
-customDomain
-containerImageDigest
-containerCpu
-containerMemory
-containerMinReplicas
-containerMaxReplicas
-vnetAddressPrefix
-containerAppsSubnetPrefix
-postgresSubnetPrefix
-postgresPrivateDnsZoneName
-postgresSkuName
-postgresStorageGb
-postgresBackupRetentionDays
-storageSkuName
-logDailyCapGb
-logRetentionDays
-googleAuthEnabled
-entraExternalTenantId
-entraClientId
-copilotProxyEnabled
+POST /mcp/projects/{projectId}
+Authorization: Bearer canvas_pat_...
 ```
 
-Secrets are referenced from Key Vault or configured after provisioning; they are not
-plain Bicep parameters or committed parameter-file values.
+## Immutable images and revisions
 
-## 8. Official references
+Every workload deployment supplies three ACR image references:
 
-- Azure Container Apps overview: <https://learn.microsoft.com/azure/container-apps/overview>
-- Container Apps scaling: <https://learn.microsoft.com/azure/container-apps/scale-app>
-- Container Apps custom domains and certificates: <https://learn.microsoft.com/azure/container-apps/custom-domains-managed-certificates>
-- Container Apps logging: <https://learn.microsoft.com/azure/container-apps/log-options>
-- Container Apps networking: <https://learn.microsoft.com/azure/container-apps/networking>
-- Container Apps custom virtual networks: <https://learn.microsoft.com/azure/container-apps/custom-virtual-networks>
-- PostgreSQL Flexible Server compute: <https://learn.microsoft.com/azure/postgresql/flexible-server/concepts-compute>
-- PostgreSQL Flexible Server private networking: <https://learn.microsoft.com/azure/postgresql/flexible-server/concepts-networking-private>
-- PostgreSQL stop/start: <https://learn.microsoft.com/azure/postgresql/flexible-server/how-to-stop-start-server-portal>
-- Azure Container Registry tiers: <https://learn.microsoft.com/azure/container-registry/container-registry-skus>
-- Azure Storage redundancy: <https://learn.microsoft.com/azure/storage/common/storage-redundancy>
-- Blob lifecycle management: <https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-overview>
-- Azure Key Vault overview: <https://learn.microsoft.com/azure/key-vault/general/overview>
-- Entra External ID Google federation: <https://learn.microsoft.com/entra/external-id/customers/how-to-google-federation-customers>
-- GitHub Actions Azure OIDC: <https://learn.microsoft.com/azure/developer/github/connect-from-azure-openid-connect>
-- Azure budgets: <https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets>
-- Azure Pricing Calculator: <https://azure.microsoft.com/pricing/calculator/>
+- Product;
+- Browser Runner; and
+- MCP.
+
+The release contract requires all three to contain `@sha256:`. Mutable tags such
+as `latest` are not deployment identities. Build automation must create an SBOM,
+fail on critical vulnerabilities, push images, resolve their registry digests,
+and pass only digest-qualified references to Bicep.
+
+Product and Browser Runner share one revision suffix and always roll back together.
+MCP is a separate revision. Before deployment, automation records the Product and
+MCP revisions receiving traffic and their exact weights; failed deployment or
+smoke verification reactivates those revisions and restores the complete prior
+traffic maps.
+
+## Health and release gates
+
+| Gate | Expected evidence |
+| --- | --- |
+| Product liveness | `GET /health` → `200 {"status":"ok"}` |
+| Product readiness | `GET /ready` → `200 {"status":"ready"}`; `503` while runtime is not usable |
+| MCP liveness | `GET /health` → `200 {"status":"ok"}` |
+| MCP readiness | `GET /ready` → `200 {"status":"ready"}` |
+| Auth configuration | `GET /api/auth/config` → `200`, Google enabled, development auth off, restricted access, no secret exposed |
+| Browser Runner | Product-mediated real Chromium session; no public Runner URL exists |
+| MCP authorization | Project PAT can call its allowed tools and revoked/invalid PAT fails |
+| Rollback | Product and MCP restore every recorded revision and exact prior traffic weight |
+
+A green `/health` does not prove database readiness, Google login, Browser Runner,
+or MCP authorization. Release approval requires all relevant gates, including one
+real Google sign-in after the owner supplies a valid OAuth client.
+
+## Direct Google OIDC owner actions
+
+1. Configure the OAuth consent screen in Google Cloud.
+2. Create an OAuth 2.0 Client ID with application type **Web application**.
+3. Register the exact callback URI used by Product:
+
+   ```text
+   https://<product-host>/api/auth/google/callback
+   ```
+
+4. Store the client ID and secret in the foundation Key Vault.
+5. Ensure every workspace owner email also passes the exact email allowlist.
+6. Complete a real login and verify the server-issued HttpOnly secure session.
+
+The callback uses the custom domain only when the workload receives both a
+non-empty `customDomain` and full `customDomainCertificateId`; otherwise it uses
+the Container Apps default Product host. Bicep does not create DNS or the
+certificate. First deploy on the default host, complete DNS validation, create a
+Container Apps certificate or managed certificate, record its ARM resource ID,
+and add the exact custom callback at Google. A second deployment with both values
+adds the SNI ingress binding and switches Product URLs. Continue passing both on
+every later deployment; empty values declaratively remove the binding.
+
+The certificate ID must be a complete resource ID under the selected managed
+environment:
+
+```text
+/subscriptions/<subscription>/resourceGroups/<resource-group>/providers/Microsoft.App/managedEnvironments/<environment>/(certificates|managedCertificates)/<certificate>
+```
+
+Google's `401 invalid_client` means the configured client ID does not identify a
+current OAuth client. It is an external credential/configuration failure, not a
+Canvas UI or callback implementation fallback. Placeholder IDs are invalid.
+
+## GitHub Actions OIDC owner actions
+
+The owner must create or approve an Entra application/service principal or
+user-assigned deployment identity with a federated credential restricted to the
+repository and selected GitHub environment. Configure that environment's
+deployment-branch rule for `main` and require owner approval; the manually
+dispatched workflow also rejects non-`main` releases as defense in depth.
+Configure the environment with `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
+`AZURE_SUBSCRIPTION_ID`.
+
+Grant only the control-plane permissions needed for subscription/resource-group
+deployments and declared role assignments, `AcrPush` on the foundation registry,
+and `Microsoft.KeyVault/vaults/deploy/action` for the workload's deployment-time
+secret read. The workflow also needs Key Vault secret `get` data access to verify
+that required secret versions are enabled before any image build. The first
+bootstrap normally deploys the foundation, grants ACR push and the two Key Vault
+read contracts, then runs the complete workflow. Require owner approval for the
+production-like GitHub environment. Do not store a long-lived Azure client secret
+in GitHub.
+
+## Owner deployment checklist
+
+1. Choose the subscription, tenant, region, prefix, environment, domain, budget,
+   alerts, and network ranges.
+2. Review Bicep compilation and the subscription-scoped foundation `what-if`.
+3. Deploy foundation and capture its outputs directly from the deployment.
+4. Bootstrap all required Key Vault secrets through a secure process.
+5. Build, scan, push, and resolve the three immutable image digests.
+6. Review the resource-group workload `what-if` and deploy the workload.
+7. If using a custom domain, validate DNS, create the Container Apps certificate,
+   capture its full ARM ID, and register the exact Google callback; then redeploy
+   with both the domain and certificate ID.
+8. Complete a real Google login against the active host.
+9. Verify Product/MCP health and readiness, auth config, real Runner execution,
+   PAT-authenticated MCP, private PostgreSQL connectivity, and rollback.
+10. Run a PostgreSQL backup/restore drill and confirm budget alerts reach the
+    owner.
+11. Keep `providerMode=fake` until the Aerial endpoint, credentials, data handling,
+    quotas, and failure behavior are separately approved.
+
+## Explicitly not provisioned
+
+The current templates do not provision Azure Front Door/WAF, Redis, Service Bus,
+Container Apps Jobs, separate worker compute, NAT Gateway, PostgreSQL HA/read
+replicas, Application Insights, Defender for Storage, Azure AI resources, private
+endpoints, or multi-region failover. Additions require an explicit owner decision,
+updated budget review, Bicep changes, and their own verification evidence.
