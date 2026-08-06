@@ -120,6 +120,36 @@ function RailButton({ label, shortcut, active, disabled, onClick, children }: { 
   return <Tooltip.Root><Tooltip.Trigger asChild><button type="button" className={active ? "active" : ""} disabled={disabled} onClick={onClick} aria-label={label} aria-pressed={active === undefined ? undefined : active}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="rail-tooltip" side="right" sideOffset={12}><span>{label}</span>{shortcut === undefined ? null : <kbd>{shortcut}</kbd>}<Tooltip.Arrow className="rail-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
 }
 
+export function CanvasToolDock({ state, selected, readOnly, draftActionPending, modifierLabel, dispatch, onFocusPrompt, onAddNode, onKeep, onRevert }: {
+  state: WorkspaceState;
+  selected?: Prototype;
+  readOnly: boolean;
+  draftActionPending: boolean;
+  modifierLabel: string;
+  dispatch: Dispatch<WorkspaceAction>;
+  onFocusPrompt(): void;
+  onAddNode(kind: "text" | "shape" | "image"): void;
+  onKeep(): void;
+  onRevert(): void;
+}) {
+  return <div className="canvas-tool-dock" role="group" aria-label="Canvas tools">
+    <button className={state.tool === "select" ? "active" : ""} type="button" title="Select · V" aria-label="Select" aria-pressed={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={17} /></button>
+    <button type="button" title={`Ask Canvas · ${modifierLabel} K`} aria-label="Ask Canvas" disabled={readOnly} onClick={onFocusPrompt}><Sparkles size={17} /></button>
+    <span className="dock-divider" aria-hidden="true" />
+    <button type="button" title="Add text" aria-label="Add text" disabled={readOnly} onClick={() => onAddNode("text")}><Type size={17} /></button>
+    <button type="button" title="Add shape" aria-label="Add shape" disabled={readOnly} onClick={() => onAddNode("shape")}><Shapes size={17} /></button>
+    <button type="button" title="Add image" aria-label="Add image" disabled={readOnly} onClick={() => onAddNode("image")}><Image size={17} /></button>
+    <button type="button" title="Connect selected" aria-label="Connect selected" disabled={readOnly || state.selection.nodeIds.length < 2} onClick={() => dispatch({ type: "connectSelection", edgeId: nextClientId("edge") })}><Link2 size={17} /></button>
+    <span className="dock-divider" aria-hidden="true" />
+    <button type="button" title={`Undo · ${modifierLabel} Z`} aria-label="Undo" disabled={readOnly || state.past.length === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 size={17} /></button>
+    <button type="button" title={`Redo · Shift ${modifierLabel} Z`} aria-label="Redo" disabled={readOnly || state.future.length === 0} onClick={() => dispatch({ type: "redo" })}><Redo2 size={17} /></button>
+    <button type="button" title="Preview" aria-label="Preview" disabled={selected === undefined} onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })}><Play size={17} /></button>
+    {selected?.kind === "diagram" ? <><button type="button" title="Export SVG" aria-label="Export SVG" onClick={() => downloadDiagramSvg(selected)}><Download size={17} /></button><button type="button" title="Export PNG" aria-label="Export PNG" onClick={() => void downloadDiagramPng(selected)}><Image size={17} /></button></> : null}
+    {selected?.status === "draft" ? <><button type="button" title="Keep draft" aria-label="Keep draft" disabled={readOnly || draftActionPending} onClick={onKeep}><Save size={17} /></button><button type="button" title="Discard draft" aria-label="Discard draft" disabled={readOnly || draftActionPending} onClick={onRevert}><RotateCcw size={17} /></button></> : null}
+    <button className="danger" type="button" title="Delete selection" aria-label="Delete selection" disabled={readOnly || state.selection.prototypeId === undefined} onClick={() => dispatch({ type: "deleteSelection" })}><Trash2 size={17} /></button>
+  </div>;
+}
+
 export function WorkspaceRoleBadge({ access }: { access: WorkspaceAccess }) {
   const capabilityLabel = access.capabilities.edit ? "Can edit" : access.capabilities.comment ? "Can comment" : "Read only";
   return <span className={`workspace-role ${access.role}`} title={`${access.actor.email} · ${capabilityLabel}`}><UserRound size={13} />{access.role}{access.capabilities.edit ? "" : access.capabilities.comment ? " · comments" : " · read only"}</span>;
@@ -917,41 +947,23 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       <RailButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={19} /></RailButton>
       <RailButton label="Project Memory" active={memoryOpen} disabled={state.projectId === undefined} onClick={() => { if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.(); setMemoryOpen((open) => !open); setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><BookOpen size={19} /></RailButton>
       <RailButton label="Comments" active={commentsOpen} disabled={view !== "canvas" || state.projectId === undefined} onClick={() => { setCommentsOpen((open) => !open); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><MessageSquareText size={19} /></RailButton>
-      <RailButton label="Share links" active={shareLinksOpen} disabled={view !== "canvas" || state.projectId === undefined} onClick={() => { setShareLinksOpen((open) => !open); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={19} /></RailButton>
       {workspaceAccess?.capabilities.manageMembers === true ? <RailButton label="Members & access" active={membersOpen} disabled={state.projectId === undefined} onClick={() => { setMembersOpen((open) => !open); setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><UserRound size={19} /></RailButton> : null}
       <RailButton label="Search & organize" shortcut={`${modifierLabel} F`} active={organizerOpen} disabled={state.projectId === undefined} onClick={() => { setOrganizerOpen((open) => !open); setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setHistoryOpen(false); }}><Search size={19} /></RailButton>
       <RailButton label="Version history" active={view === "canvas" && historyOpen} disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={() => { const nextOpen = !historyOpen; setHistoryOpen(nextOpen); if (nextOpen) setHistoryResult(undefined); setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryPreview(undefined); }}><History size={19} /></RailButton>
-      {view === "canvas" ? <>
-        <span className="rail-divider" />
-        <span className="rail-section-label">Create</span>
-        <RailButton label="Select" shortcut="V" active={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={19} /></RailButton>
-        <RailButton label="Ask Canvas" shortcut={`${modifierLabel} K`} disabled={readOnly} onClick={focusPrompt}><Sparkles size={19} /></RailButton>
-        <RailButton label="Add text" disabled={readOnly} onClick={() => addNode("text")}><Type size={19} /></RailButton>
-        <RailButton label="Add shape" disabled={readOnly} onClick={() => addNode("shape")}><Shapes size={19} /></RailButton>
-        <RailButton label="Add image" disabled={readOnly} onClick={() => addNode("image")}><Image size={19} /></RailButton>
-        <RailButton label="Connect selected" disabled={readOnly || state.selection.nodeIds.length < 2} onClick={() => dispatch({ type: "connectSelection", edgeId: nextClientId("edge") })}><Link2 size={19} /></RailButton>
-        <RailButton label="Delete selection" disabled={readOnly || state.selection.prototypeId === undefined} onClick={() => dispatch({ type: "deleteSelection" })}><Trash2 size={19} /></RailButton>
-      </> : null}
       <span className="rail-spacer" />
-      {view === "canvas" ? <>
-        <RailButton label="Undo" shortcut={`${modifierLabel} Z`} disabled={readOnly || state.past.length === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 size={18} /></RailButton>
-        <RailButton label="Redo" shortcut={`Shift ${modifierLabel} Z`} disabled={readOnly || state.future.length === 0} onClick={() => dispatch({ type: "redo" })}><Redo2 size={18} /></RailButton>
-        <RailButton label="Preview" disabled={selected === undefined} onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })}><Play size={18} /></RailButton>
-        {selected?.kind === "diagram" ? <><RailButton label="Export SVG" onClick={() => downloadDiagramSvg(selected)}><Download size={18} /></RailButton><RailButton label="Export PNG" onClick={() => void downloadDiagramPng(selected)}><Image size={18} /></RailButton></> : null}
-        {selected?.status === "draft" ? <><RailButton label="Keep draft" disabled={readOnly || draftActionPending} onClick={onKeep}><Save size={18} /></RailButton><RailButton label="Discard draft" disabled={readOnly || draftActionPending} onClick={onRevert}><RotateCcw size={18} /></RailButton></> : null}
-      </> : null}
       {authUser === undefined ? null : <RailButton label={`Sign out ${authUser.email}`} onClick={() => void onSignOut?.()}><LogOut size={18} /></RailButton>}
     </nav></Tooltip.Provider>
     <main className="session-canvas" id="workspace-main">
       {view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} /> : <><section className="canvas-workspace">
         <header className="workspace-topbar">
           <div className="session-meta"><span className="workspace-symbol"><Command size={15} /></span><div><small>Editable workspace</small><h1>{state.projectName}</h1></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
-          <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />Ready</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span><span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <span className="telemetry-user" title={authUser.email}>{authUser.displayName}</span>}<button type="button" disabled={readOnly} onClick={focusPrompt}><Sparkles size={14} />Ask Canvas<kbd>{modifierLabel} K</kbd></button><button className="workspace-share" type="button" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button></div>
+          <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />Ready</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span><span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <span className="telemetry-user" title={authUser.email}>{authUser.displayName}</span>}<button className="workspace-share" type="button" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button></div>
         </header>
         <InfiniteCanvas state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? []} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={(anchor) => { setPendingCommentAnchor(anchor); setCommentPlacementActive(false); setCommentsOpen(true); setShareLinksOpen(false); setCommentMessage(undefined); }} onSelectComment={(threadId) => { setActiveCommentId(threadId); setCommentsOpen(true); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
           const base = organizationBase("move-frame");
           if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "move_frame", frameId: frame.id, x, y });
         }} />
+        <CanvasToolDock state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} />
         <aside className={`selection-hud${selected === undefined ? " empty" : ""}`} aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>{selected === undefined ? "No active surface" : "Active surface"}</small><strong>{selected?.title ?? "Select an object to inspect"}</strong></div>{selected === undefined ? null : <kbd>↵ Focus</kbd>}</aside>
       </section>
       <CanvasAssistant state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />

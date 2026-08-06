@@ -1101,3 +1101,19 @@ depends on durable revision, graph, and Agent truth established earlier.
   The 330-second Node request timeout is correctly documented as an ingress-body
   receipt bound; a separate handler execution deadline remains a later Phase 7
   runtime reliability control.
+- Phase 7 batch 31 is complete: the Product shell now follows the verified Spine
+  interaction hierarchy without copying its brand or inventing unavailable
+  features. The entry surface uses a focused outcome composer, truthful mobile,
+  web, architecture, and flowchart starters, recent-work continuity, and the
+  existing durable Workflow entry. The workspace keeps Agent activity beside the
+  large Canvas, moves all creation, connection, undo/redo, preview, Diagram export,
+  Keep/Discard, and delete actions into one accessible bottom tool group, and
+  retains one clear Share entry. At 1080 px and below the Canvas becomes primary
+  while Chat opens as a bounded overlay; the 44 px horizontally scrollable tool
+  targets, elevated React Flow controls, hidden compact minimap, safe-area padding,
+  and responsive header prevent overlap from desktop through mobile. Tool presence
+  and conditional Diagram exports have static coverage. Product tests pass 339/339,
+  the repository-wide gate and `git diff --check` pass, and Playwright visual
+  acceptance at 1440 x 1000, 1100 x 800, 1024 x 800, 800 x 900, 600 x 780, and
+  390 x 844 confirms the entry, Canvas, Dock, and controls remain usable without
+  overlap. Independent UI review found no remaining P0, P1, or P2 in this batch.

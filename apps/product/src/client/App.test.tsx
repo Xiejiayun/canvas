@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
 import { AccessRequestScreen } from "./WorkspaceAccessGate";
-import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
+import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
-import { createWebPrototype } from "./model";
+import { createDiagramPrototype, createWebPrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
 import { ShareLinksDrawer, SharedLinkPage } from "./share-links";
 import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
@@ -252,11 +252,11 @@ describe("A25 product client", () => {
     const markup = renderToStaticMarkup(<App />);
 
     expect(markup).toContain("History");
-    expect(markup).toContain("What do you want to make?");
+    expect(markup).toContain("Start your Canvas workspace");
     expect(markup).toContain('aria-label="Creation prompt"');
     expect(markup).toContain("Enter");
     expect(markup).toContain("Examples");
-    expect(markup).toContain("Payment architecture");
+    expect(markup).toContain("Map a payment architecture diagram");
     expect(markup).toContain("Open Workflow Builder");
     expect(markup).not.toContain("Creative intelligence online");
     expect(markup).not.toContain("Start with a signal");
@@ -321,7 +321,44 @@ describe("A25 product client", () => {
     expect(markup).toContain("Waiting for an Owner");
     expect(markup).toContain("Request pending");
     expect(markup).toContain("member@example.com");
-    expect(markup).not.toContain("What do you want to make?");
+    expect(markup).not.toContain("Start your Canvas workspace");
+  });
+
+  it("keeps every primary Canvas action in one accessible tool dock", () => {
+    const selected = { ...createWebPrototype("artifact-1", "Checkout", { x: 0, y: 0 }), status: "draft" as const };
+    const markup = renderToStaticMarkup(<CanvasToolDock
+      state={createInitialWorkspaceState()}
+      selected={selected}
+      readOnly={false}
+      draftActionPending={false}
+      modifierLabel="Ctrl"
+      dispatch={() => undefined}
+      onFocusPrompt={() => undefined}
+      onAddNode={() => undefined}
+      onKeep={() => undefined}
+      onRevert={() => undefined}
+    />);
+
+    expect(markup).toContain('role="group"');
+    for (const label of ["Select", "Ask Canvas", "Add text", "Add shape", "Add image", "Connect selected", "Undo", "Redo", "Preview", "Keep draft", "Discard draft", "Delete selection"]) {
+      expect(markup.match(new RegExp(`aria-label="${label}"`, "gu"))).toHaveLength(1);
+    }
+
+    const diagram = { ...createDiagramPrototype("diagram-1", "Architecture", { x: 0, y: 0 }), status: "draft" as const };
+    const diagramMarkup = renderToStaticMarkup(<CanvasToolDock
+      state={createInitialWorkspaceState()}
+      selected={diagram}
+      readOnly={false}
+      draftActionPending={false}
+      modifierLabel="Ctrl"
+      dispatch={() => undefined}
+      onFocusPrompt={() => undefined}
+      onAddNode={() => undefined}
+      onKeep={() => undefined}
+      onRevert={() => undefined}
+    />);
+    expect(diagramMarkup.match(/aria-label="Export SVG"/gu)).toHaveLength(1);
+    expect(diagramMarkup.match(/aria-label="Export PNG"/gu)).toHaveLength(1);
   });
 
   it("gives Owners a dedicated members and access-management surface", () => {

@@ -921,7 +921,16 @@
 .presence-agent-jobs strong { font-size: 10px; }
 .presence-agent-jobs small { font-size: 9px; }
 
-.canvas-skill-shell .selection-hud { bottom: 16px; left: 50%; min-height: 46px; max-width: min(420px, calc(100% - 36px)); gap: 10px; padding: 7px 10px; border-color: #e1e3e7; border-radius: 999px; background: rgb(255 255 255 / 96%); box-shadow: 0 8px 24px rgb(15 23 42 / 10%); transform: translateX(-50%); }
+.canvas-tool-dock { position: absolute; z-index: 31; bottom: 16px; left: 50%; display: flex; max-width: calc(100% - 32px); align-items: center; gap: 3px; overflow-x: auto; padding: 5px; border: 1px solid #e1e3e7; border-radius: 15px; background: rgb(255 255 255 / 96%); box-shadow: 0 10px 30px rgb(15 23 42 / 12%); backdrop-filter: blur(16px); scrollbar-width: none; transform: translateX(-50%); }
+.canvas-tool-dock::-webkit-scrollbar { display: none; }
+.canvas-tool-dock button { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #626a76; cursor: pointer; }
+.canvas-tool-dock button:hover:not(:disabled) { border-color: #e1e3e7; background: #f5f5f6; color: #171717; }
+.canvas-tool-dock button.active { border-color: #171717; background: #171717; color: #fff; }
+.canvas-tool-dock button.danger:hover:not(:disabled) { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+.canvas-tool-dock button:disabled { opacity: .34; }
+.dock-divider { width: 1px; height: 24px; flex: 0 0 1px; margin: 0 3px; background: #e5e7eb; }
+
+.canvas-skill-shell .selection-hud { right: auto; bottom: 76px; left: 16px; min-height: 46px; max-width: min(280px, calc(100% - 32px)); gap: 10px; padding: 7px 10px; border-color: #e1e3e7; border-radius: 999px; background: rgb(255 255 255 / 96%); box-shadow: 0 8px 24px rgb(15 23 42 / 10%); transform: none; }
 .canvas-skill-shell .selection-signal { width: 32px; height: 32px; }
 .canvas-skill-shell .selection-hud small { font-family: inherit; font-size: 9px; font-weight: 700; }
 .canvas-skill-shell .selection-hud strong { font-size: 11px; font-weight: 650; }
@@ -1003,9 +1012,18 @@
   .canvas-skill-shell .workspace-telemetry > .telemetry-user { display: none; }
 }
 
-@media (max-width: 980px) {
-  .canvas-skill-shell .session-canvas { grid-template-columns: 340px minmax(0, 1fr); }
+@media (max-width: 1080px) {
+  .canvas-skill-shell .session-canvas { grid-template-columns: minmax(0, 1fr); }
+  .canvas-workspace { grid-column: 1; }
   .canvas-skill-shell .workspace-telemetry > .telemetry-surfaces { display: none; }
+  .canvas-assistant { position: absolute; right: 8px; bottom: 8px; display: none; width: min(380px, calc(100% - 16px)); height: min(620px, calc(100% - 16px)); border: 1px solid #e5e7eb; border-radius: 14px; box-shadow: 0 22px 60px rgb(15 23 42 / 20%); overscroll-behavior: contain; }
+  .canvas-skill-shell.assistant-open .canvas-assistant { display: grid; }
+  .canvas-skill-shell.comments-open .canvas-assistant { display: none; }
+  .assistant-close { display: grid; }
+  .canvas-tool-dock { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); left: 10px; max-width: none; transform: none; }
+  .canvas-tool-dock button { width: 44px; height: 44px; flex-basis: 44px; }
+  .canvas-skill-shell .react-flow__controls { right: 10px !important; bottom: 74px !important; }
+  .canvas-skill-shell .react-flow__minimap { display: none; }
 }
 
 @media (max-width: 720px) {
@@ -1022,10 +1040,7 @@
   .canvas-skill-shell .workspace-telemetry button { min-height: 38px; padding-inline: 10px; font-size: 0; }
   .canvas-skill-shell .workspace-telemetry button svg { width: 18px; height: 18px; }
   .canvas-skill-shell .workspace-telemetry kbd { display: none; }
-  .canvas-assistant { display: none; right: 6px; bottom: 6px; left: 6px; width: auto; height: min(620px, calc(100% - 12px)); border: 1px solid #e5e7eb; border-radius: 14px; box-shadow: 0 22px 60px rgb(15 23 42 / 20%); overscroll-behavior: contain; }
-  .canvas-skill-shell.assistant-open .canvas-assistant { display: grid; }
-  .assistant-close { display: grid; }
   :is(.project-memory-drawer, .project-members-drawer, .canvas-comments-drawer, .share-links-drawer, .canvas-organizer, .artifact-history-drawer) { left: 58px; width: calc(100vw - 58px); max-width: calc(100vw - 58px); }
-  .canvas-skill-shell .selection-hud { bottom: 12px; left: 50%; max-width: calc(100% - 24px); }
+  .canvas-skill-shell .selection-hud { display: none; }
   .canvas-skill-shell .selection-hud kbd { display: none; }
 }

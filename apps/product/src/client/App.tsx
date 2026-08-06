@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useState, type Dispatch, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type Dispatch, type FormEvent } from "react";
 import { ArrowUpRight, Command, GitBranch, History, LogOut, Plus, Sparkles } from "lucide-react";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
 import type { ArtifactReferencePin, ProjectContextRevision } from "@societas/project-context";
@@ -68,6 +68,7 @@ export function IntentEntry({
   onSignOut?(): Promise<void>;
 }) {
   const hasSession = state.prototypes.length > 0;
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   return (
     <main className="home-shell antialiased">
       <a className="skip-link" href="#home-main">Skip to main content</a>
@@ -76,7 +77,7 @@ export function IntentEntry({
           <span className="brand-symbol"><Sparkles size={16} /></span>
           <span><strong>Canvas</strong><small>Agent workspace</small></span>
         </header>
-        <button className="new-session" type="button" onClick={() => dispatch({ type: "setIntent", value: "" })}><Plus size={16} /><span>New session</span><ArrowUpRight size={14} /></button>
+        <button className="new-session" type="button" onClick={() => { dispatch({ type: "setIntent", value: "" }); window.requestAnimationFrame(() => composerRef.current?.focus()); }}><Plus size={16} /><span>New session</span><ArrowUpRight size={14} /></button>
         <div className="session-heading"><History size={14} /><span>History</span></div>
         <div className="session-list">
           {hasSession ? <button className="session-card" type="button" onClick={onOpenSession}><strong>{state.projectName}</strong><span>{state.prototypes.length} prototypes</span></button> : <p>No sessions yet. Start with a prompt.</p>}
@@ -86,19 +87,19 @@ export function IntentEntry({
       </aside>
       <section className="home-main" id="home-main">
         <div className="home-intro">
-          <h1>What do you want to make?</h1>
-          <p>Turn a raw idea into an editable interface, experience, or system map.</p>
+          <h1>Start your Canvas workspace</h1>
+          <p>Describe the outcome. Canvas coordinates the work and turns the result into an editable workspace.</p>
         </div>
         <form className="home-composer" onSubmit={onCreate}>
           <span className="composer-command" aria-hidden="true"><Command size={17} /></span>
-          <textarea required name="creation-prompt" autoComplete="off" rows={1} value={state.intent} onChange={(event) => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Describe a product, experience, or system…" aria-label="Creation prompt" />
+          <textarea ref={composerRef} required name="creation-prompt" autoComplete="off" rows={1} value={state.intent} onChange={(event) => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder="Tell Canvas what you need to get done…" aria-label="Creation prompt" />
           <span className="composer-hint"><kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
           <button type="submit" disabled={state.intent.trim() === ""} aria-label="Create session"><span>Enter</span><ArrowUpRight size={17} /></button>
         </form>
         <div className="prompt-starters">
           <span>Examples</span>
           <div className="prompt-examples">
-            {["Mobile finance app", "Analytics workspace", "Payment architecture", "Order flowchart"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}>{example}<ArrowUpRight size={12} /></button>)}
+            {["Create a mobile finance app", "Design an analytics dashboard", "Map a payment architecture diagram", "Draw an order flowchart"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}>{example}<ArrowUpRight size={12} /></button>)}
           </div>
         </div>
         <section className="home-recent" aria-labelledby="home-recent-title">
