@@ -47,6 +47,13 @@ async function clickMenu(menuLabel, itemLabel) {
   }, { menuLabel, itemLabel });
 }
 
+async function closeCurrentWindow() {
+  await withTimeout(application.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    globalThis.setTimeout(() => window?.close(), 0);
+  }), 5_000, "Scheduling window close");
+}
+
 try {
   application = await electron.launch({
     executablePath,
@@ -75,7 +82,7 @@ try {
   await initialSettings.waitFor({ state: "hidden" });
   log("Smoke: native Settings action reached the renderer.");
 
-  await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+  await closeCurrentWindow();
   await waitForWindowCount(0);
   log("Smoke: closing the final window keeps the application alive.");
 
@@ -87,7 +94,7 @@ try {
   await waitForWindowCount(1);
   log("Smoke: zero-window Settings action was delivered after renderer-ready.");
   await settingsWindow.keyboard.press("Escape");
-  await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+  await closeCurrentWindow();
   await waitForWindowCount(0);
 
   const reopenedWindowPromise = application.waitForEvent("window", { timeout: 30_000 });
@@ -103,7 +110,9 @@ try {
   log("Smoke: native Account action reached the renderer.");
 
   const closed = application.waitForEvent("close", { timeout: 30_000 });
-  await application.evaluate(({ app }) => app.quit()).catch(() => undefined);
+  await withTimeout(application.evaluate(({ app }) => {
+    globalThis.setTimeout(() => app.quit(), 0);
+  }), 5_000, "Scheduling application quit");
   await closed;
   log("Smoke: application quit completed after renderer flush.");
   log("Packaged macOS lifecycle smoke passed.");
