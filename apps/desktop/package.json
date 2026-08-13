@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "package:macos": "pnpm build && electron-builder --mac dmg zip --universal",
     "package:windows": "pnpm build && electron-builder --win portable nsis",
+    "smoke:macos": "node scripts/macos-smoke.mjs",
     "start": "electron .",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

@@ -43,6 +43,10 @@ The command builds the shared product and emits universal DMG and ZIP artifacts
 under `apps/desktop/release/`, named
 `Canvas-<version>-macOS-universal.<ext>`.
 
+The macOS release workflow also launches the packaged application and verifies
+the native menu, close-without-quit behavior, zero-window New Canvas recovery,
+Settings and Account routing, and a clean application quit.
+
 ## First-release signing status
 
 The first release uses ad-hoc application signing (`identity: "-"`). Hardened

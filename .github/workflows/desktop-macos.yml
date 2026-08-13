@@ -93,6 +93,12 @@ jobs:
             cd "${release}"
             shasum -a 256 "$(basename "${dmg}")" "$(basename "${zip}")" > SHA256SUMS-macOS.txt
           )
+      - name: Smoke packaged macOS lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --filter @societas/desktop run smoke:macos -- \
+            "${PWD}/apps/desktop/release/mac-universal/Canvas.app/Contents/MacOS/Canvas"
       - uses: actions/upload-artifact@v4
         with:
           name: canvas-macos-${{ github.run_id }}
