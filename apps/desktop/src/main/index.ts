@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, Menu, safeStorage, session, shell } from "electron";
 import { dirname, join } from "node:path";
+import { setImmediate } from "node:timers";
 import { fileURLToPath } from "node:url";
 
 import { LocalSessionStore } from "./local-session-store.js";
@@ -133,8 +134,9 @@ function createWindow(): BrowserWindow {
       webSecurity: true,
     },
   });
+  const webContentsId = window.webContents.id;
   const state: ApplicationWindowState = { rendererReady: false, pendingChannels: [] };
-  applicationWindows.set(window.webContents.id, state);
+  applicationWindows.set(webContentsId, state);
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalUrl(url)) void shell.openExternal(url);
@@ -149,12 +151,21 @@ function createWindow(): BrowserWindow {
   window.webContents.on("did-start-loading", () => { state.rendererReady = false; });
   let closeApproved = false;
   let closeFallback: NodeJS.Timeout | undefined;
+  const completeClose = () => {
+    if (closeApproved) return;
+    closeApproved = true;
+    if (closeFallback !== undefined) {
+      clearTimeout(closeFallback);
+      closeFallback = undefined;
+    }
+    setImmediate(() => {
+      if (quitRequested) app.quit();
+      else if (!window.isDestroyed()) window.close();
+    });
+  };
   const closeReady = (event: Electron.IpcMainEvent) => {
     if (event.sender !== window.webContents) return;
-    closeApproved = true;
-    if (closeFallback !== undefined) clearTimeout(closeFallback);
-    if (quitRequested) app.quit();
-    else window.close();
+    completeClose();
   };
   ipcMain.on("app:close-ready", closeReady);
   window.on("close", (event) => {
@@ -162,14 +173,10 @@ function createWindow(): BrowserWindow {
     event.preventDefault();
     if (closeFallback !== undefined) return;
     window.webContents.send("app:before-close");
-    closeFallback = setTimeout(() => {
-      closeApproved = true;
-      if (quitRequested) app.quit();
-      else window.close();
-    }, 4_000);
+    closeFallback = setTimeout(completeClose, 4_000);
   });
   window.on("closed", () => {
-    applicationWindows.delete(window.webContents.id);
+    applicationWindows.delete(webContentsId);
     ipcMain.removeListener("app:close-ready", closeReady);
     if (closeFallback !== undefined) clearTimeout(closeFallback);
   });
