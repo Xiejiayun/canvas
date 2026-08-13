@@ -29,6 +29,8 @@ jobs:
           node-version: 24.14.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium for repository tests
+        run: pnpm --filter @societas/browser-runner exec playwright install chromium
       - name: Verify source belongs to main
         shell: bash
         run: |
