@@ -61,7 +61,7 @@ export class DesktopAccountStore {
     mkdirSync(directory, { recursive: true });
     this.#settingsPath = join(directory, "account-settings.json");
     this.#sessionPath = join(directory, "google-session.bin");
-    this.#defaultClientId = defaultClientId.trim();
+    this.#defaultClientId = defaultClientId.trim() === "" ? "" : validateGoogleClientId(defaultClientId);
     this.#cipher = cipher;
   }
 
@@ -72,7 +72,7 @@ export class DesktopAccountStore {
   }
 
   clientId(): string {
-    if (!existsSync(this.#settingsPath)) return this.#defaultClientId === "" ? "" : validateGoogleClientId(this.#defaultClientId);
+    if (!existsSync(this.#settingsPath)) return this.#defaultClientId;
     const settings = record(JSON.parse(readFileSync(this.#settingsPath, "utf8")) as unknown);
     return settings?.["googleClientId"] === "" ? "" : validateGoogleClientId(settings?.["googleClientId"]);
   }

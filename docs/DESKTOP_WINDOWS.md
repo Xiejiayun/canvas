@@ -44,7 +44,9 @@ never forwards an existing key. The renderer receives only `hasApiKey`.
 
 Desktop sign-in requires a Google OAuth client whose application type is
 **Desktop app**. The client ID can be entered in Canvas or supplied as
-`CANVAS_GOOGLE_CLIENT_ID` by a managed installation. No client secret is used.
+`CANVAS_GOOGLE_CLIENT_ID` when the desktop package is built. The public client ID
+is embedded in managed builds, while the Account dialog remains an explicit user
+override. No client secret is used.
 
 Canvas opens the system browser, listens on a random `127.0.0.1` callback port,
 and verifies state plus PKCE before exchanging the authorization code. The Google

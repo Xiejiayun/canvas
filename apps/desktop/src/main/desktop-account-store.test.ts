@@ -16,6 +16,14 @@ const cipher: CredentialCipher = {
 afterEach(() => directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true })));
 
 describe("DesktopAccountStore", () => {
+  it("validates and exposes an embedded default Google client", () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-account-"));
+    directories.push(directory);
+
+    expect(new DesktopAccountStore(directory, cipher, "default.apps.googleusercontent.com").clientId()).toBe("default.apps.googleusercontent.com");
+    expect(() => new DesktopAccountStore(directory, cipher, "not-a-google-client")).toThrow(/valid Google OAuth Desktop client ID/u);
+  });
+
   it("persists a public Google profile and encrypts the refresh credential", () => {
     const directory = mkdtempSync(join(tmpdir(), "canvas-account-"));
     directories.push(directory);

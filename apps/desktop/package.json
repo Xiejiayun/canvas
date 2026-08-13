@@ -11,6 +11,7 @@
     "build": "pnpm --filter @societas/product build:desktop && tsup",
     "dev": "pnpm build && electron .",
     "lint": "eslint .",
+    "package:macos": "pnpm build && electron-builder --mac dmg zip --universal",
     "package:windows": "pnpm build && electron-builder --win portable nsis",
     "start": "electron .",
     "test": "vitest run",
@@ -40,6 +41,17 @@
         "to": "renderer"
       }
     ],
+    "mac": {
+      "icon": "assets/icon.icns",
+      "category": "public.app-category.graphics-design",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "artifactName": "Canvas-${version}-macOS-${arch}.${ext}"
+    },
+    "dmg": {
+      "sign": false
+    },
     "win": {
       "icon": "assets/icon.ico",
       "executableName": "Canvas",

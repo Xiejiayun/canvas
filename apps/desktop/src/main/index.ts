@@ -10,6 +10,8 @@ import { applicationMenuTemplate } from "./application-menu.js";
 import { ModelSettingsStore, type CredentialCipher, type ModelSettingsDraft } from "./model-settings.js";
 import { isExternalUrl } from "./navigation.js";
 
+declare const CANVAS_GOOGLE_CLIENT_ID: string;
+
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const developmentRenderer = join(moduleDirectory, "../../../product/dist/desktop/index.html");
 const packagedRenderer = join(process.resourcesPath, "renderer/index.html");
@@ -253,7 +255,7 @@ if (!ownsInstance) {
       decrypt: (value) => safeStorage.decryptString(value),
     };
     desktopModels = new DesktopModelService(new ModelSettingsStore(join(userData, "settings"), cipher));
-    desktopAccounts = new DesktopAccountStore(join(userData, "account"), cipher, process.env["CANVAS_GOOGLE_CLIENT_ID"] ?? "");
+    desktopAccounts = new DesktopAccountStore(join(userData, "account"), cipher, CANVAS_GOOGLE_CLIENT_ID);
     googleOAuth = new DesktopGoogleOAuthService({ openExternal: async (url) => { await shell.openExternal(url); } });
     localSessions.setActiveAccount(desktopAccounts.state().account?.actorId);
     installApplicationMenu();
