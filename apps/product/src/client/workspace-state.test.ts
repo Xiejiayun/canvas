@@ -39,6 +39,16 @@ describe("workspace reducer", () => {
     expect(home.prototypes).toHaveLength(1);
   });
 
+  it("starts a new local session without mutating the previous snapshot", () => {
+    const previous = createInitialWorkspaceState(snapshot());
+    const fresh = workspaceReducer(previous, { type: "newSession" });
+
+    expect(fresh.stage).toBe("entry");
+    expect(fresh.projectId).toBeUndefined();
+    expect(fresh.prototypes).toEqual([]);
+    expect(previous.prototypes).toHaveLength(1);
+  });
+
   it("ignores a late workspace load after creation has entered the active workspace", () => {
     const active = workspaceReducer(createInitialWorkspaceState(), {
       type: "enterWorkspace",

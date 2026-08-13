@@ -9,7 +9,7 @@ import { createLifecycleApi, LifecycleApiError, type CandidateSet, type Lifecycl
 import { createRendererSpikeSnapshot, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationPhase, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createFixtureProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
-import { isCanvasDesktop } from "./desktop-runtime";
+import { isCanvasDesktop, type DesktopSessionSummary } from "./desktop-runtime";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
@@ -27,6 +27,13 @@ interface AppProps {
   authUser?: AuthUser;
   initialWorkspaceAccess?: WorkspaceAccess;
   onSignOut?(): Promise<void>;
+}
+
+interface DesktopSaveCandidate {
+  sessionId: string;
+  projectId: string;
+  serialized: string;
+  snapshot: WorkspaceSnapshot;
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- acceptance boundary is unit-tested without rendering the app entrypoint
@@ -84,22 +91,42 @@ export function IntentEntry({
   onOpenWorkflow,
   authUser,
   onSignOut,
+  sessions,
+  activeSessionId,
+  onNewSession,
 }: {
   state: ReturnType<typeof createInitialWorkspaceState>;
   dispatch: Dispatch<Parameters<typeof workspaceReducer>[1]>;
   onCreate(event: FormEvent<HTMLFormElement>): void;
-  onOpenSession(): void;
+  onOpenSession(sessionId?: string): void;
   onOpenWorkflow(): void;
   authUser?: AuthUser;
   onSignOut?(): Promise<void>;
+  sessions?: DesktopSessionSummary[];
+  activeSessionId?: string;
+  onNewSession?(): void;
 }) {
   const hasSession = state.prototypes.length > 0;
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [sessionQuery, setSessionQuery] = useState("");
-  const sessionMatches = hasSession && state.projectName.toLowerCase().includes(sessionQuery.trim().toLowerCase());
   const workspaceOwner = authUser?.displayName ?? "Personal";
   const workspaceLabel = authUser === undefined ? "Personal workspace" : `${workspaceOwner}'s workspace`;
   const recentCreatedAt = state.history.at(-1)?.createdAt;
+  const availableSessions = sessions ?? (hasSession && state.projectId !== undefined ? [{
+    sessionId: state.projectId,
+    projectId: state.projectId,
+    title: state.projectName,
+    updatedAt: recentCreatedAt ?? "",
+    prototypeCount: state.prototypes.length,
+    conversationCount: state.conversations.length,
+    localRevision: 0,
+  }] : []);
+  const normalizedQuery = sessionQuery.trim().toLowerCase();
+  const matchingSessions = availableSessions.filter((session) => session.title.toLowerCase().includes(normalizedQuery));
+  const newSession = () => {
+    onNewSession?.();
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  };
   return (
     <main className="home-shell antialiased">
       <a className="skip-link" href="#home-main">Skip to main content</a>
@@ -113,16 +140,17 @@ export function IntentEntry({
         </div>
         <div className="session-actions">
           <label className="session-search"><Search size={15} /><input type="search" name="session-search" autoComplete="off" value={sessionQuery} onChange={(event) => setSessionQuery(event.target.value)} placeholder="Search…" aria-label="Search sessions" /></label>
-          <button className="new-session" type="button" aria-label="New session" title="New session" onClick={() => { dispatch({ type: "setIntent", value: "" }); window.requestAnimationFrame(() => composerRef.current?.focus()); }}><Plus size={17} /></button>
+          <button className="new-session" type="button" aria-label="New session" title="New session" onClick={newSession}><Plus size={17} /></button>
         </div>
         <div className="session-heading"><History size={14} /><span>Recent canvases</span></div>
         <div className="session-list">
-          {sessionMatches ? <button className="session-card" type="button" onClick={onOpenSession}><strong>{state.projectName}</strong><span>{state.prototypes.length} prototypes</span></button> : <p>{hasSession ? "No sessions match this search." : "No sessions yet. Start with a prompt."}</p>}
+          {matchingSessions.map((session) => <button className="session-card" type="button" key={session.sessionId} aria-current={session.sessionId === activeSessionId ? "page" : undefined} onClick={() => onOpenSession(session.sessionId)}><strong>{session.title}</strong><span>{session.prototypeCount} prototype{session.prototypeCount === 1 ? "" : "s"}</span></button>)}
+          {matchingSessions.length === 0 ? <p>{availableSessions.length > 0 ? "No sessions match this search." : "No sessions yet. Start with a prompt."}</p> : null}
         </div>
         <nav className="home-navigation" aria-label="Workspace sections">
           <button type="button" disabled title="No shared canvases yet"><Users size={15} /><span>Shared with me</span></button>
-          <button type="button" disabled={!hasSession} onClick={onOpenSession}><LayoutDashboard size={15} /><span>All canvases</span></button>
-          <button type="button" disabled={!hasSession} onClick={onOpenSession}><Package size={15} /><span>Deliverables</span></button>
+          <button type="button" disabled={!hasSession} onClick={() => onOpenSession(activeSessionId)}><LayoutDashboard size={15} /><span>All canvases</span></button>
+          <button type="button" disabled={!hasSession} onClick={() => onOpenSession(activeSessionId)}><Package size={15} /><span>Deliverables</span></button>
           <button type="button" disabled={state.projectId === undefined} onClick={onOpenWorkflow}><GitBranch size={15} /><span>Automations</span></button>
         </nav>
         {authUser === undefined ? null : <div className="session-account"><span>{authUser.displayName.slice(0, 1)}</span><div><strong>{authUser.displayName}</strong><small>{authUser.email}</small></div><button type="button" onClick={() => void onSignOut?.()} aria-label="Sign out"><LogOut size={14} /></button></div>}
@@ -142,11 +170,11 @@ export function IntentEntry({
           </div>
         </div>
         <section className="home-recent" aria-labelledby="home-recent-title">
-          <header><h2 id="home-recent-title">Recent</h2><span>{hasSession ? "1 canvas" : "No canvases"}</span></header>
-          {hasSession ? <button className="home-recent-card" type="button" onClick={onOpenSession}>
+          <header><h2 id="home-recent-title">Recent</h2><span>{availableSessions.length === 0 ? "No canvases" : `${availableSessions.length} canvas${availableSessions.length === 1 ? "" : "es"}`}</span></header>
+          {availableSessions.length > 0 ? <div className="home-recent-grid">{availableSessions.slice(0, 6).map((session) => <button className="home-recent-card" type="button" key={session.sessionId} onClick={() => onOpenSession(session.sessionId)}>
             <span className="recent-card-preview" aria-hidden="true"><i /><i /><i /><i /></span>
-            <span className="recent-card-copy"><strong>{state.projectName}</strong><small>{state.prototypes.length} editable surface{state.prototypes.length === 1 ? "" : "s"}</small><span className="recent-card-owner"><i>{workspaceOwner.slice(0, 1).toUpperCase()}</i><span>{workspaceOwner}</span>{recentCreatedAt === undefined ? null : <time dateTime={recentCreatedAt}>{HOME_DATE_FORMATTER.format(new Date(recentCreatedAt))}</time>}</span></span>
-          </button> : <p>New canvases will appear here after your first agent run.</p>}
+            <span className="recent-card-copy"><strong>{session.title}</strong><small>{session.prototypeCount} editable surface{session.prototypeCount === 1 ? "" : "s"}</small><span className="recent-card-owner"><i>{workspaceOwner.slice(0, 1).toUpperCase()}</i><span>{workspaceOwner}</span>{session.updatedAt === "" ? null : <time dateTime={session.updatedAt}>{HOME_DATE_FORMATTER.format(new Date(session.updatedAt))}</time>}</span></span>
+          </button>)}</div> : <p>New canvases will appear here after your first agent run.</p>}
         </section>
       </section>
     </main>
@@ -176,7 +204,15 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const [canvasOrganizationMessage, setCanvasOrganizationMessage] = useState<string>();
   const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess | undefined>(initialWorkspaceAccess);
   const [workspaceAccessMessage, setWorkspaceAccessMessage] = useState<string>();
-  const warnBeforeWorkspaceUnload = shouldWarnBeforeWorkspaceUnload(state);
+  const [desktopSessions, setDesktopSessions] = useState<DesktopSessionSummary[]>([]);
+  const [activeDesktopSessionId, setActiveDesktopSessionId] = useState<string>();
+  const activeDesktopProjectId = useRef<string | undefined>(undefined);
+  const lastPersistedDesktopSnapshot = useRef<string | undefined>(undefined);
+  const scheduledDesktopSnapshot = useRef<string | undefined>(undefined);
+  const latestDesktopSave = useRef<DesktopSaveCandidate | undefined>(undefined);
+  const desktopSaveQueue = useRef<Promise<void>>(Promise.resolve());
+  const desktopSessionLoadRequest = useRef(0);
+  const warnBeforeWorkspaceUnload = !isCanvasDesktop() && shouldWarnBeforeWorkspaceUnload(state);
   const effectiveWorkspaceAccess = useMemo<WorkspaceAccess | undefined>(() => (
     workspaceAccess?.projectId === state.projectId ? workspaceAccess : undefined
   ) ?? (
@@ -189,6 +225,36 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
         }
       : undefined
   ), [authUser, state.projectId, workspaceAccess]);
+
+  const persistDesktopSession = useCallback((candidate: DesktopSaveCandidate): Promise<void> => {
+    const desktop = window.canvasDesktop;
+    if (desktop === undefined) return Promise.resolve();
+    if (
+      candidate.serialized === lastPersistedDesktopSnapshot.current
+      || candidate.serialized === scheduledDesktopSnapshot.current
+    ) return desktopSaveQueue.current;
+    scheduledDesktopSnapshot.current = candidate.serialized;
+    const operation = desktopSaveQueue.current.catch(() => undefined).then(async () => {
+      await desktop.sessions.save({ sessionId: candidate.sessionId, snapshot: candidate.snapshot });
+      const sessions = await desktop.sessions.list();
+      lastPersistedDesktopSnapshot.current = candidate.serialized;
+      if (scheduledDesktopSnapshot.current === candidate.serialized) scheduledDesktopSnapshot.current = undefined;
+      setDesktopSessions(sessions);
+    }).catch((error: unknown) => {
+      if (scheduledDesktopSnapshot.current === candidate.serialized) scheduledDesktopSnapshot.current = undefined;
+      throw error;
+    });
+    desktopSaveQueue.current = operation;
+    return operation;
+  }, []);
+
+  const flushDesktopSession = useCallback(async (): Promise<void> => {
+    const candidate = latestDesktopSave.current;
+    if (candidate !== undefined) await persistDesktopSession(candidate);
+    await desktopSaveQueue.current;
+  }, [persistDesktopSession]);
+
+  useEffect(() => window.canvasDesktop?.lifecycle.onBeforeClose(flushDesktopSession), [flushDesktopSession]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -268,10 +334,64 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
 
   useEffect(() => {
     if (initialSnapshot !== undefined || rendererSnapshot !== undefined) return;
+    const desktop = window.canvasDesktop;
+    if (desktop !== undefined) {
+      let active = true;
+      const requestId = ++desktopSessionLoadRequest.current;
+      void desktop.sessions.list().then(async (sessions) => {
+        if (!active || requestId !== desktopSessionLoadRequest.current) return;
+        setDesktopSessions(sessions);
+        const latest = sessions[0];
+        if (latest === undefined) return;
+        const record = await desktop.sessions.read(latest.sessionId);
+        if (!active || requestId !== desktopSessionLoadRequest.current || record === undefined) return;
+        activeDesktopProjectId.current = record.projectId;
+        const serialized = JSON.stringify(record.snapshot);
+        lastPersistedDesktopSnapshot.current = serialized;
+        scheduledDesktopSnapshot.current = undefined;
+        latestDesktopSave.current = { sessionId: record.sessionId, projectId: record.projectId, serialized, snapshot: record.snapshot };
+        setActiveDesktopSessionId(record.sessionId);
+        dispatch({ type: "sessionLoaded", snapshot: record.snapshot });
+      });
+      return () => { active = false; };
+    }
     void adapter.loadWorkspace().then((snapshot) => {
       dispatch({ type: "sessionLoaded", snapshot });
     }, () => undefined);
   }, [adapter, initialSnapshot, rendererSnapshot]);
+
+  useEffect(() => {
+    const desktop = window.canvasDesktop;
+    if (
+      desktop === undefined
+      || state.projectId === undefined
+      || state.busyGenerationIds.length > 0
+    ) return;
+    const snapshot: WorkspaceSnapshot = {
+      projectId: state.projectId,
+      ...(state.boardId === undefined ? {} : { boardId: state.boardId }),
+      ...(state.boardRevision === undefined ? {} : { boardRevision: state.boardRevision }),
+      ...(state.contextRevisionId === undefined ? {} : { contextRevisionId: state.contextRevisionId }),
+      projectName: state.projectName,
+      intent: state.intent,
+      prototypes: structuredClone(state.prototypes),
+      frames: structuredClone(state.frames),
+      conversations: structuredClone(state.conversations),
+    };
+    const serialized = JSON.stringify(snapshot);
+    if (serialized === lastPersistedDesktopSnapshot.current) return;
+    if (activeDesktopSessionId === undefined || activeDesktopProjectId.current !== state.projectId) {
+      activeDesktopProjectId.current = state.projectId;
+      setActiveDesktopSessionId(window.crypto.randomUUID());
+      return;
+    }
+    const candidate = { sessionId: activeDesktopSessionId, projectId: state.projectId, serialized, snapshot };
+    latestDesktopSave.current = candidate;
+    const timer = window.setTimeout(() => {
+      void persistDesktopSession(candidate).catch(() => undefined);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [activeDesktopSessionId, persistDesktopSession, state.boardId, state.boardRevision, state.busyGenerationIds.length, state.contextRevisionId, state.conversations, state.frames, state.intent, state.projectId, state.projectName, state.prototypes]);
 
   useEffect(() => {
     if (effectiveWorkspaceAccess?.capabilities.edit !== true) return;
@@ -678,6 +798,41 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     });
   };
 
-  if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} authUser={authUser} onSignOut={onSignOut} onCreate={createWorkspace} onOpenSession={() => { setWorkspaceView("canvas"); dispatch({ type: "openSession" }); }} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />;
+  const openSession = (sessionId?: string) => {
+    const desktop = window.canvasDesktop;
+    if (desktop === undefined || sessionId === undefined) {
+      setWorkspaceView("canvas");
+      dispatch({ type: "openSession" });
+      return;
+    }
+    const requestId = ++desktopSessionLoadRequest.current;
+    void flushDesktopSession().then(() => desktop.sessions.read(sessionId)).then((record) => {
+      if (requestId !== desktopSessionLoadRequest.current || record === undefined) return;
+      activeDesktopProjectId.current = record.projectId;
+      const serialized = JSON.stringify(record.snapshot);
+      lastPersistedDesktopSnapshot.current = serialized;
+      scheduledDesktopSnapshot.current = undefined;
+      latestDesktopSave.current = { sessionId: record.sessionId, projectId: record.projectId, serialized, snapshot: record.snapshot };
+      setActiveDesktopSessionId(record.sessionId);
+      setWorkspaceView("canvas");
+      dispatch({ type: "sessionLoaded", snapshot: record.snapshot });
+      dispatch({ type: "openSession" });
+    });
+  };
+
+  const newSession = () => {
+    desktopSessionLoadRequest.current += 1;
+    void flushDesktopSession().then(() => {
+      activeDesktopProjectId.current = undefined;
+      lastPersistedDesktopSnapshot.current = undefined;
+      scheduledDesktopSnapshot.current = undefined;
+      latestDesktopSave.current = undefined;
+      setActiveDesktopSessionId(undefined);
+      setWorkspaceView("canvas");
+      dispatch({ type: "newSession" });
+    });
+  };
+
+  if (state.stage === "entry") return <IntentEntry state={state} dispatch={dispatch} authUser={authUser} onSignOut={onSignOut} sessions={isCanvasDesktop() ? desktopSessions : undefined} activeSessionId={activeDesktopSessionId} onCreate={createWorkspace} onNewSession={newSession} onOpenSession={openSession} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />;
   return <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={authUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={onSignOut} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => { if (typeof window !== "undefined") { const url = new URL(window.location.href); url.searchParams.delete("view"); window.history.replaceState(window.history.state, "", url); } setWorkspaceView("canvas"); dispatch({ type: "returnHome" }); }} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
 }

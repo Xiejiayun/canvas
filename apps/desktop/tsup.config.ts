@@ -3,7 +3,7 @@ import { defineConfig } from "tsup";
 export default defineConfig([
   {
     entry: { "main/index": "src/main/index.ts" },
-    external: ["electron"],
+    external: ["electron", "node:sqlite"],
     format: ["esm"],
     outDir: "dist",
     platform: "node",

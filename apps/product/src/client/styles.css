@@ -313,6 +313,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
 .home-recent h2 { margin: 0; color: #111827; font-size: 20px; letter-spacing: -.02em; }
 .home-recent > header span, .home-recent > p { color: #8b919b; font-size: 11px; }
 .home-recent > p { margin: 0; }
+.home-recent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 24px; }
 .home-recent-card { display: grid; width: min(340px, 100%); gap: 12px; padding: 0; border: 0; background: transparent; color: #111827; text-align: left; cursor: pointer; }
 .recent-card-copy { display: grid; gap: 3px; }
 .home-recent-card strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }

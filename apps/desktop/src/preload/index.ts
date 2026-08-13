@@ -3,4 +3,19 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
   platform: process.platform,
   getVersion: (): Promise<string> => ipcRenderer.invoke("app:get-version") as Promise<string>,
+  sessions: Object.freeze({
+    list: (): Promise<unknown> => ipcRenderer.invoke("sessions:list") as Promise<unknown>,
+    read: (sessionId: string): Promise<unknown> => ipcRenderer.invoke("sessions:read", sessionId) as Promise<unknown>,
+    save: (input: unknown): Promise<unknown> => ipcRenderer.invoke("sessions:save", input) as Promise<unknown>,
+    archive: (sessionId: string): Promise<void> => ipcRenderer.invoke("sessions:archive", sessionId) as Promise<void>,
+  }),
+  lifecycle: Object.freeze({
+    onBeforeClose: (handler: () => Promise<void>): (() => void) => {
+      const listener = () => {
+        void Promise.resolve().then(handler).catch(() => undefined).finally(() => ipcRenderer.send("app:close-ready"));
+      };
+      ipcRenderer.on("app:before-close", listener);
+      return () => ipcRenderer.removeListener("app:before-close", listener);
+    },
+  }),
 }));

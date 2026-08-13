@@ -77,6 +77,7 @@ export type WorkspaceAction =
   | { type: "setCustomSize"; width?: number; height?: number }
   | { type: "setCustomDiagramType"; diagramType: WorkspaceState["customDiagramType"] }
   | { type: "sessionLoaded"; snapshot: WorkspaceSnapshot }
+  | { type: "newSession" }
   | { type: "openSession" }
   | { type: "returnHome" }
   | { type: "enterWorkspace"; placeholderId: string; anchor: Point }
@@ -367,6 +368,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       customHeight: action.height ?? state.customHeight,
     };
     case "setCustomDiagramType": return { ...state, customDiagramType: action.diagramType };
+    case "newSession": return createInitialWorkspaceState();
     case "sessionLoaded": {
       if (state.stage !== "entry") return state;
       const prototypes = placeWorkspacePrototypes(action.snapshot.prototypes);

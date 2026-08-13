@@ -20,6 +20,12 @@ React/Vite renderer
 Local work remains available without signing in. Google identity links the local
 account to future server sync; it does not own or gate local session data.
 
+The Windows client stores workspace sessions in `canvas.sqlite3` under Electron's
+per-user application-data directory. Each save increments a local revision and
+coalesces a versioned workspace mutation in `sync_outbox`. A future server adapter
+can push these stable session IDs and snapshots without changing renderer state or
+moving model credentials into the database.
+
 ## Windows milestones
 
 1. Secure Electron shell and build entry.

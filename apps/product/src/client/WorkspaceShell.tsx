@@ -24,6 +24,7 @@ import {
 import type { AuthUser } from "./auth-client";
 import { nextClientId } from "./client-id";
 import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
+import { isCanvasDesktop } from "./desktop-runtime";
 import { InfiniteCanvas } from "./InfiniteCanvas";
 import { prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type PromptScope, type Prototype, type UiNode } from "./model";
 import type { CandidateSet } from "./lifecycle-api";
@@ -807,6 +808,7 @@ export function CanvasCommentsDrawer({
 }
 
 export function WorkspaceShell({ state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+  const collaborationAvailable = !isCanvasDesktop();
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
@@ -913,7 +915,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
   };
 
   useEffect(() => {
-    if (state.projectId === undefined || workspaceAccess === undefined) return;
+    if (!collaborationAvailable || state.projectId === undefined || workspaceAccess === undefined) return;
     let active = true;
     void loadCanvasComments(state.projectId).then((threads) => {
       if (!active) return;
@@ -921,7 +923,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       setActiveCommentId((current) => current !== undefined && threads.some((thread) => thread.threadId === current) ? current : threads.find((thread) => thread.status === "open")?.threadId ?? threads[0]?.threadId);
     }, (error: unknown) => { if (active) setCommentMessage(error instanceof Error ? error.message : "Comments could not be loaded."); });
     return () => { active = false; };
-  }, [state.boardRevision, state.projectId, workspaceAccess]);
+  }, [collaborationAvailable, state.boardRevision, state.projectId, workspaceAccess]);
 
   useEffect(() => {
     if (!historyOpen || historyArtifactId === undefined) return;
@@ -990,7 +992,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
         <Tooltip.Provider delayDuration={250}><nav className="workspace-topnav" aria-label="Workspace navigation">
           <WorkspaceNavButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={17} /></WorkspaceNavButton>
           <WorkspaceNavButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={17} /></WorkspaceNavButton>
-          <WorkspaceNavButton label="Comments" active={commentsOpen} disabled={view !== "canvas" || state.projectId === undefined} onClick={toggleComments}><MessageSquareText size={17} /></WorkspaceNavButton>
+          <WorkspaceNavButton label="Comments" active={commentsOpen} disabled={!collaborationAvailable || view !== "canvas" || state.projectId === undefined} onClick={toggleComments}><MessageSquareText size={17} /></WorkspaceNavButton>
           <WorkspaceNavButton label="Version history" active={view === "canvas" && historyOpen} disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={toggleHistory}><History size={17} /></WorkspaceNavButton>
           <details className="workspace-more-menu"><summary aria-label="More workspace tools"><ChevronDown size={17} /></summary><div>
             <button type="button" disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleHistory(); }}><History size={16} /><span>Version history</span></button>
