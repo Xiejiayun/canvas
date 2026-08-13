@@ -94,6 +94,7 @@ jobs:
             shasum -a 256 "$(basename "${dmg}")" "$(basename "${zip}")" > SHA256SUMS-macOS.txt
           )
       - name: Smoke packaged macOS lifecycle
+        timeout-minutes: 3
         shell: bash
         run: |
           set -euo pipefail
