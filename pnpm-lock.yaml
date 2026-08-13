@@ -71,7 +71,7 @@ importers:
         version: 1.61.1
 
   apps/desktop:
-    dependencies:
+    devDependencies:
       '@societas/product':
         specifier: workspace:*
         version: link:../product
@@ -81,7 +81,6 @@ importers:
       '@societas/prototype-artifacts':
         specifier: workspace:*
         version: link:../../packages/prototype-artifacts
-    devDependencies:
       electron:
         specifier: 43.4.0
         version: 43.4.0

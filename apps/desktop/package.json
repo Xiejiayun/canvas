@@ -1,6 +1,9 @@
 {
   "name": "@societas/desktop",
+  "productName": "Canvas",
   "version": "0.1.0",
+  "description": "Local-first AI canvas desktop client",
+  "author": "Societas",
   "private": true,
   "type": "module",
   "main": "dist/main/index.js",
@@ -13,12 +16,10 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
+  "devDependencies": {
     "@societas/product": "workspace:*",
     "@societas/product-runtime": "workspace:*",
-    "@societas/prototype-artifacts": "workspace:*"
-  },
-  "devDependencies": {
+    "@societas/prototype-artifacts": "workspace:*",
     "electron": "43.4.0",
     "electron-builder": "26.15.3"
   },
@@ -40,6 +41,8 @@
       }
     ],
     "win": {
+      "icon": "assets/icon.ico",
+      "executableName": "Canvas",
       "artifactName": "Canvas-${version}-Windows-${arch}.${ext}",
       "target": [
         "portable",
@@ -52,6 +55,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
       "deleteAppDataOnUninstall": false
     }
   }

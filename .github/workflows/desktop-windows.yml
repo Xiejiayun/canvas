@@ -1,0 +1,53 @@
+name: Windows desktop release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "desktop-v*"
+
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify release tag matches package version
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+          $expected = "desktop-v$version"
+          if ("${{ github.ref_name }}" -ne $expected) {
+            throw "Release tag must be $expected"
+          }
+      - run: pnpm verify
+      - run: pnpm desktop:package:windows
+      - name: Write SHA-256 manifest
+        shell: pwsh
+        run: |
+          Get-ChildItem apps/desktop/release/Canvas-*.exe |
+            ForEach-Object {
+              $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
+              "$hash  $($_.Name)"
+            } | Set-Content apps/desktop/release/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvas-windows-${{ github.run_id }}
+          if-no-files-found: error
+          path: |
+            apps/desktop/release/Canvas-*.exe
+            apps/desktop/release/Canvas-*.exe.blockmap
+            apps/desktop/release/SHA256SUMS.txt
