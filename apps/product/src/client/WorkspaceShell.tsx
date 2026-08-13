@@ -73,6 +73,7 @@ interface WorkspaceShellProps {
   workspaceAccess?: WorkspaceAccess;
   workspaceAccessMessage?: string;
   onSignOut?(): Promise<void>;
+  onOpenDesktopAccount?(): void;
   onOpenDesktopSettings?(): void;
   canvasOrganizationPending?: boolean;
   canvasOrganizationMessage?: string;
@@ -808,7 +809,7 @@ export function CanvasCommentsDrawer({
   </aside>;
 }
 
-export function WorkspaceShell({ state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const collaborationAvailable = !isCanvasDesktop();
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -996,6 +997,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
           <WorkspaceNavButton label="Comments" active={commentsOpen} disabled={!collaborationAvailable || view !== "canvas" || state.projectId === undefined} onClick={toggleComments}><MessageSquareText size={17} /></WorkspaceNavButton>
           <WorkspaceNavButton label="Version history" active={view === "canvas" && historyOpen} disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={toggleHistory}><History size={17} /></WorkspaceNavButton>
           {onOpenDesktopSettings === undefined ? null : <WorkspaceNavButton label="Model settings" onClick={onOpenDesktopSettings}><Settings2 size={17} /></WorkspaceNavButton>}
+          {onOpenDesktopAccount === undefined ? null : <WorkspaceNavButton label="Canvas account" onClick={onOpenDesktopAccount}><UserRound size={17} /></WorkspaceNavButton>}
           <details className="workspace-more-menu"><summary aria-label="More workspace tools"><ChevronDown size={17} /></summary><div>
             <button type="button" disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleHistory(); }}><History size={16} /><span>Version history</span></button>
             <button type="button" disabled={state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleMemory(); }}><BookOpen size={16} /><span>Project Memory</span></button>

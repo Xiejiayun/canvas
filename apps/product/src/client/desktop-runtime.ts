@@ -8,6 +8,7 @@ export interface DesktopSessionSummary {
   prototypeCount: number;
   conversationCount: number;
   localRevision: number;
+  accountId?: string;
 }
 
 export interface DesktopSessionRecord extends DesktopSessionSummary {
@@ -35,6 +36,20 @@ export interface DesktopModelConnectionResult {
   message: string;
 }
 
+export interface DesktopGoogleAccount {
+  actorId: string;
+  subject: string;
+  email: string;
+  displayName: string;
+  pictureUrl?: string;
+  authMethod: "google";
+}
+
+export interface DesktopAccountState {
+  account?: DesktopGoogleAccount;
+  googleClientId: string;
+}
+
 export interface CanvasDesktopBridge {
   readonly platform: "win32" | "darwin" | "linux";
   getVersion(): Promise<string>;
@@ -52,6 +67,12 @@ export interface CanvasDesktopBridge {
     saveSettings(input: DesktopModelSettingsDraft): Promise<DesktopModelSettings>;
     testConnection(input: DesktopModelSettingsDraft): Promise<DesktopModelConnectionResult>;
     generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string }): Promise<{ document: unknown; providerId: string }>;
+  };
+  readonly accounts: {
+    getState(): Promise<DesktopAccountState>;
+    saveGoogleClientId(clientId: string): Promise<DesktopAccountState>;
+    signInWithGoogle(): Promise<DesktopAccountState>;
+    disconnect(): Promise<DesktopAccountState>;
   };
 }
 

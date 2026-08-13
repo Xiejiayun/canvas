@@ -9,7 +9,7 @@ import { createLifecycleApi, LifecycleApiError, type CandidateSet, type Lifecycl
 import { createRendererSpikeSnapshot, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationPhase, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
-import { isCanvasDesktop, type DesktopSessionSummary } from "./desktop-runtime";
+import { isCanvasDesktop, type DesktopAccountState, type DesktopSessionSummary } from "./desktop-runtime";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
@@ -17,6 +17,7 @@ import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
 const DesktopSettingsDialog = lazy(() => import("./DesktopSettingsDialog").then((module) => ({ default: module.DesktopSettingsDialog })));
+const DesktopAccountDialog = lazy(() => import("./DesktopAccountDialog").then((module) => ({ default: module.DesktopAccountDialog })));
 const DRAFT_AUTOSAVE_DELAY_MS = 600;
 const HOME_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -97,6 +98,7 @@ export function IntentEntry({
   onNewSession,
   onOpenSettings,
   modelConfigured,
+  onConnectGoogle,
 }: {
   state: ReturnType<typeof createInitialWorkspaceState>;
   dispatch: Dispatch<Parameters<typeof workspaceReducer>[1]>;
@@ -110,6 +112,7 @@ export function IntentEntry({
   onNewSession?(): void;
   onOpenSettings?(): void;
   modelConfigured?: boolean;
+  onConnectGoogle?(): void;
 }) {
   const hasSession = state.prototypes.length > 0;
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -159,7 +162,9 @@ export function IntentEntry({
           <button type="button" disabled={state.projectId === undefined} onClick={onOpenWorkflow}><GitBranch size={15} /><span>Automations</span></button>
           {onOpenSettings === undefined ? null : <button type="button" onClick={onOpenSettings}><Settings2 size={15} /><span>Model settings{modelConfigured === false ? " · Setup required" : ""}</span></button>}
         </nav>
-        {authUser === undefined ? null : <div className="session-account"><span>{authUser.displayName.slice(0, 1)}</span><div><strong>{authUser.displayName}</strong><small>{authUser.email}</small></div><button type="button" onClick={() => void onSignOut?.()} aria-label="Sign out"><LogOut size={14} /></button></div>}
+        {authUser === undefined
+          ? onConnectGoogle === undefined ? null : <button className="session-google-connect" type="button" onClick={onConnectGoogle}><span>G</span><div><strong>Continue with Google</strong><small>Optional · sessions stay local</small></div><ArrowUpRight size={14} /></button>
+          : <div className="session-account"><span>{authUser.displayName.slice(0, 1)}</span><div><strong>{authUser.displayName}</strong><small>{authUser.email}</small></div><button type="button" onClick={() => void onSignOut?.()} aria-label="Sign out"><LogOut size={14} /></button></div>}
       </aside>
       <section className="home-main" id="home-main">
         <div className="home-intro">
@@ -214,6 +219,8 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const [activeDesktopSessionId, setActiveDesktopSessionId] = useState<string>();
   const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
   const [desktopModelConfigured, setDesktopModelConfigured] = useState<boolean>();
+  const [desktopAccountOpen, setDesktopAccountOpen] = useState(false);
+  const [desktopAccountState, setDesktopAccountState] = useState<DesktopAccountState>();
   const activeDesktopProjectId = useRef<string | undefined>(undefined);
   const lastPersistedDesktopSnapshot = useRef<string | undefined>(undefined);
   const scheduledDesktopSnapshot = useRef<string | undefined>(undefined);
@@ -221,18 +228,27 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const desktopSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const desktopSessionLoadRequest = useRef(0);
   const warnBeforeWorkspaceUnload = !isCanvasDesktop() && shouldWarnBeforeWorkspaceUnload(state);
+  const effectiveAuthUser = authUser ?? desktopAccountState?.account;
+  const desktopBridge = typeof window === "undefined" ? undefined : window.canvasDesktop;
+  const effectiveSignOut = authUser !== undefined
+    ? onSignOut
+    : desktopAccountState?.account === undefined || desktopBridge === undefined
+      ? undefined
+      : async () => { setDesktopAccountState(await desktopBridge.accounts.disconnect()); };
   const effectiveWorkspaceAccess = useMemo<WorkspaceAccess | undefined>(() => (
     workspaceAccess?.projectId === state.projectId ? workspaceAccess : undefined
   ) ?? (
     (import.meta.env.DEV || isCanvasDesktop()) && authUser === undefined && state.projectId !== undefined
       ? {
           projectId: state.projectId,
-          actor: { actorId: "development-local", email: "local@development.invalid", displayName: "Local Developer" },
+          actor: effectiveAuthUser === undefined
+            ? { actorId: "development-local", email: "local@development.invalid", displayName: "Local Developer" }
+            : { actorId: effectiveAuthUser.actorId, email: effectiveAuthUser.email, displayName: effectiveAuthUser.displayName },
           role: "owner",
           capabilities: { read: true, edit: true, comment: true, manageMembers: true },
         }
       : undefined
-  ), [authUser, state.projectId, workspaceAccess]);
+  ), [authUser, effectiveAuthUser, state.projectId, workspaceAccess]);
 
   const persistDesktopSession = useCallback((candidate: DesktopSaveCandidate): Promise<void> => {
     const desktop = window.canvasDesktop;
@@ -271,6 +287,14 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     void desktop.models.getSettings().then((settings) => {
       if (active) setDesktopModelConfigured(settings.model.trim() !== "");
     }, () => { if (active) setDesktopModelConfigured(false); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const desktop = window.canvasDesktop;
+    if (desktop === undefined) return;
+    let active = true;
+    void desktop.accounts.getState().then((state) => { if (active) setDesktopAccountState(state); }, () => undefined);
     return () => { active = false; };
   }, []);
 
@@ -856,7 +880,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   };
 
   const content = state.stage === "entry"
-    ? <IntentEntry state={state} dispatch={dispatch} authUser={authUser} onSignOut={onSignOut} sessions={isCanvasDesktop() ? desktopSessions : undefined} activeSessionId={activeDesktopSessionId} modelConfigured={desktopModelConfigured} onCreate={createWorkspace} onNewSession={newSession} onOpenSettings={isCanvasDesktop() ? () => setDesktopSettingsOpen(true) : undefined} onOpenSession={openSession} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />
-    : <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={authUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={onSignOut} onOpenDesktopSettings={isCanvasDesktop() ? () => setDesktopSettingsOpen(true) : undefined} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => { if (typeof window !== "undefined") { const url = new URL(window.location.href); url.searchParams.delete("view"); window.history.replaceState(window.history.state, "", url); } setWorkspaceView("canvas"); dispatch({ type: "returnHome" }); }} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
-  return <>{content}{!isCanvasDesktop() || !desktopSettingsOpen ? null : <Suspense fallback={null}><DesktopSettingsDialog open onSaved={(settings) => setDesktopModelConfigured(settings.model.trim() !== "")} onClose={() => setDesktopSettingsOpen(false)} /></Suspense>}</>;
+    ? <IntentEntry state={state} dispatch={dispatch} authUser={effectiveAuthUser} onSignOut={effectiveSignOut} sessions={isCanvasDesktop() ? desktopSessions : undefined} activeSessionId={activeDesktopSessionId} modelConfigured={desktopModelConfigured} onConnectGoogle={isCanvasDesktop() ? () => setDesktopAccountOpen(true) : undefined} onCreate={createWorkspace} onNewSession={newSession} onOpenSettings={isCanvasDesktop() ? () => setDesktopSettingsOpen(true) : undefined} onOpenSession={openSession} onOpenWorkflow={() => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />
+    : <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={effectiveAuthUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={effectiveSignOut} onOpenDesktopAccount={isCanvasDesktop() ? () => setDesktopAccountOpen(true) : undefined} onOpenDesktopSettings={isCanvasDesktop() ? () => setDesktopSettingsOpen(true) : undefined} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => { if (typeof window !== "undefined") { const url = new URL(window.location.href); url.searchParams.delete("view"); window.history.replaceState(window.history.state, "", url); } setWorkspaceView("canvas"); dispatch({ type: "returnHome" }); }} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
+  return <>{content}{!isCanvasDesktop() || !desktopSettingsOpen ? null : <Suspense fallback={null}><DesktopSettingsDialog open onSaved={(settings) => setDesktopModelConfigured(settings.model.trim() !== "")} onClose={() => setDesktopSettingsOpen(false)} /></Suspense>}{!isCanvasDesktop() || !desktopAccountOpen ? null : <Suspense fallback={null}><DesktopAccountDialog open onState={setDesktopAccountState} onClose={() => setDesktopAccountOpen(false)} /></Suspense>}</>;
 }

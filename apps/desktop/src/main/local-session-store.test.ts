@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { LocalSessionStore } from "./local-session-store";
 
@@ -38,6 +42,17 @@ describe("LocalSessionStore", () => {
     store.close();
   });
 
+  it("claims existing local sessions for the first connected account", () => {
+    const store = new LocalSessionStore(":memory:");
+    store.save({ sessionId: "session-1", snapshot: snapshot() });
+    store.setActiveAccount("google:subject-1");
+
+    expect(store.list()[0]?.accountId).toBe("google:subject-1");
+    expect(store.pendingSync()[0]?.payload["accountId"]).toBe("google:subject-1");
+    expect(store.save({ sessionId: "session-2", snapshot: { ...snapshot(), projectId: "project-local-2" } }).accountId).toBe("google:subject-1");
+    store.close();
+  });
+
   it("rejects malformed renderer payloads at the main-process boundary", () => {
     const store = new LocalSessionStore(":memory:");
     expect(() => store.save({
@@ -45,5 +60,26 @@ describe("LocalSessionStore", () => {
       snapshot: { ...snapshot(), prototypes: undefined } as never,
     })).toThrow(/prototypes and conversations must be arrays/u);
     store.close();
+  });
+
+  it("migrates existing schema v1 sessions before account linking", () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-session-migration-"));
+    const databasePath = join(directory, "canvas.sqlite3");
+    try {
+      const previous = new DatabaseSync(databasePath);
+      previous.exec(`
+        CREATE TABLE desktop_session (session_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, intent TEXT NOT NULL, snapshot_json TEXT NOT NULL, prototype_count INTEGER NOT NULL, conversation_count INTEGER NOT NULL, local_revision INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT);
+        CREATE TABLE sync_outbox (mutation_id TEXT PRIMARY KEY, dedupe_key TEXT NOT NULL UNIQUE, session_id TEXT NOT NULL, aggregate_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, base_version INTEGER NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(session_id) REFERENCES desktop_session(session_id));
+        PRAGMA user_version = 1;
+      `);
+      previous.close();
+
+      const migrated = new LocalSessionStore(databasePath);
+      migrated.setActiveAccount("google:subject-1");
+      expect(migrated.save({ sessionId: "session-1", snapshot: snapshot() }).accountId).toBe("google:subject-1");
+      migrated.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

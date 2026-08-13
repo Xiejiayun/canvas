@@ -284,6 +284,12 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
 .session-account > span { background: #6f9f3d; color: #fff; }
 .session-account strong { font-size: 11px; }
 .session-account small { font-size: 9px; }
+.session-google-connect { display: grid; width: 100%; min-height: 46px; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 9px; margin-top: auto; padding: 7px; border: 1px solid #dedfe3; border-radius: 11px; background: #fff; color: #343a44; text-align: left; }
+.session-google-connect > span { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 8px; background: #fff; color: #4285f4; font-size: 15px; font-weight: 800; box-shadow: 0 0 0 1px #e5e7eb; }
+.session-google-connect > div { display: grid; min-width: 0; gap: 2px; }
+.session-google-connect strong { font-size: 10px; }
+.session-google-connect small { color: #8a919b; font-size: 8px; }
+.session-google-connect > svg { color: #8a919b; }
 
 .home-main {
   grid-auto-rows: max-content;
@@ -361,6 +367,25 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
 .desktop-settings-dialog footer button.secondary { border-color: #d7d9dd; background: #fff; color: #303640; }
 .desktop-settings-dialog footer button:disabled { cursor: not-allowed; opacity: .48; }
 .desktop-settings-dialog .spin { animation: authSpin .8s linear infinite; }
+.desktop-account-content { display: grid; gap: 16px; padding: 22px 24px 24px; }
+.desktop-account-content > label { display: grid; gap: 7px; color: #303640; font-size: 11px; font-weight: 650; }
+.desktop-account-content > label input { width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid #d9dce1; border-radius: 10px; background: #fff; color: #17191e; font: inherit; font-size: 11px; outline: 0; }
+.desktop-account-content > label input:focus { border-color: #8b8f98; box-shadow: 0 0 0 3px rgb(17 24 39 / 6%); }
+.desktop-account-content > label small { color: #8a919b; font-size: 9px; font-weight: 500; }
+.desktop-account-intro { padding: 14px; border: 1px solid #e3e5e8; border-radius: 12px; background: #fafafa; }
+.desktop-account-intro strong { font-size: 12px; }
+.desktop-account-intro p { margin: 6px 0 0; color: #757d89; font-size: 10px; line-height: 1.55; }
+.desktop-account-content footer { display: flex; justify-content: flex-end; gap: 9px; }
+.desktop-account-content footer button { display: flex; min-height: 40px; align-items: center; justify-content: center; gap: 7px; padding: 0 15px; border: 1px solid #171717; border-radius: 10px; background: #171717; color: #fff; font-size: 10px; font-weight: 680; }
+.desktop-account-content footer button.secondary { border-color: #d7d9dd; background: #fff; color: #303640; }
+.desktop-account-content footer button:disabled { cursor: not-allowed; opacity: .48; }
+.desktop-connected-account { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 16px; border: 1px solid #dfe5db; border-radius: 13px; background: #f7faf5; }
+.desktop-connected-account > span { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 50%; background: #6f9f3d; color: #fff; font-size: 16px; font-weight: 760; }
+.desktop-connected-account > div { display: grid; min-width: 0; gap: 3px; }
+.desktop-connected-account small { color: #769064; font-size: 8px; text-transform: uppercase; }
+.desktop-connected-account strong { font-size: 13px; }
+.desktop-connected-account p { overflow: hidden; margin: 0; color: #6e7681; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-connected-account > svg { color: #57913a; }
 
 @media (max-width: 980px) {
   .home-shell { grid-template-columns: 232px minmax(0, 1fr); }

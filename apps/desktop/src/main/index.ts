@@ -3,8 +3,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { LocalSessionStore } from "./local-session-store.js";
+import { DesktopAccountStore } from "./desktop-account-store.js";
+import { DesktopGoogleOAuthService } from "./desktop-google-oauth.js";
 import { DesktopModelService } from "./desktop-model-service.js";
-import { ModelSettingsStore, type ModelSettingsDraft } from "./model-settings.js";
+import { ModelSettingsStore, type CredentialCipher, type ModelSettingsDraft } from "./model-settings.js";
 import { isExternalUrl } from "./navigation.js";
 
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
@@ -12,10 +14,29 @@ const developmentRenderer = join(moduleDirectory, "../../../product/dist/desktop
 const packagedRenderer = join(process.resourcesPath, "renderer/index.html");
 let localSessions: LocalSessionStore | undefined;
 let desktopModels: DesktopModelService | undefined;
+let desktopAccounts: DesktopAccountStore | undefined;
+let googleOAuth: DesktopGoogleOAuthService | undefined;
+let accountMutationQueue = Promise.resolve();
 
 function modelService(): DesktopModelService {
   if (desktopModels === undefined) throw new Error("Desktop model service is not ready.");
   return desktopModels;
+}
+
+function accountStore(): DesktopAccountStore {
+  if (desktopAccounts === undefined) throw new Error("Desktop account store is not ready.");
+  return desktopAccounts;
+}
+
+function googleAuth(): DesktopGoogleOAuthService {
+  if (googleOAuth === undefined) throw new Error("Google sign-in is not ready.");
+  return googleOAuth;
+}
+
+function serializeAccountMutation<T>(operation: () => Promise<T> | T): Promise<T> {
+  const result = accountMutationQueue.catch(() => undefined).then(operation);
+  accountMutationQueue = result.then(() => undefined, () => undefined);
+  return result;
 }
 
 function rendererEntry(): string {
@@ -104,6 +125,25 @@ if (!ownsInstance) {
   ipcMain.handle("models:save-settings", (_event, input: unknown) => modelService().saveSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:test-connection", (_event, input: unknown) => modelService().testConnection(input));
   ipcMain.handle("models:generate-prototype", (_event, input: unknown) => modelService().generatePrototype(input));
+  ipcMain.handle("accounts:get-state", () => accountStore().state());
+  ipcMain.handle("accounts:save-google-client", (_event, clientId: unknown) => serializeAccountMutation(() => {
+    const state = accountStore().saveClientId(clientId);
+    localSessions?.setActiveAccount(state.account?.actorId);
+    return state;
+  }));
+  ipcMain.handle("accounts:sign-in-google", () => serializeAccountMutation(async () => {
+    const clientId = accountStore().clientId();
+    if (clientId === "") throw new Error("Configure a Google OAuth Desktop client ID first.");
+    const authenticated = await googleAuth().signIn(clientId);
+    const state = accountStore().saveAuthenticated(clientId, authenticated);
+    localSessions?.setActiveAccount(state.account?.actorId);
+    return state;
+  }));
+  ipcMain.handle("accounts:disconnect", () => serializeAccountMutation(() => {
+    const state = accountStore().disconnect();
+    localSessions?.setActiveAccount(undefined);
+    return state;
+  }));
   app.on("second-instance", () => {
     const window = BrowserWindow.getAllWindows()[0];
     if (window === undefined) return;
@@ -113,11 +153,15 @@ if (!ownsInstance) {
   void app.whenReady().then(() => {
     const userData = app.getPath("userData");
     localSessions = new LocalSessionStore(join(userData, "canvas.sqlite3"));
-    desktopModels = new DesktopModelService(new ModelSettingsStore(join(userData, "settings"), {
+    const cipher: CredentialCipher = {
       isAvailable: () => safeStorage.isEncryptionAvailable(),
       encrypt: (value) => safeStorage.encryptString(value),
       decrypt: (value) => safeStorage.decryptString(value),
-    }));
+    };
+    desktopModels = new DesktopModelService(new ModelSettingsStore(join(userData, "settings"), cipher));
+    desktopAccounts = new DesktopAccountStore(join(userData, "account"), cipher, process.env["CANVAS_GOOGLE_CLIENT_ID"] ?? "");
+    googleOAuth = new DesktopGoogleOAuthService({ openExternal: async (url) => { await shell.openExternal(url); } });
+    localSessions.setActiveAccount(desktopAccounts.state().account?.actorId);
     createWindow();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -127,6 +171,8 @@ if (!ownsInstance) {
     localSessions?.close();
     localSessions = undefined;
     desktopModels = undefined;
+    desktopAccounts = undefined;
+    googleOAuth = undefined;
   });
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();

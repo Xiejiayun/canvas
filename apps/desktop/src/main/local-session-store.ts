@@ -4,7 +4,7 @@ import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024;
 
 interface WorkspaceSnapshotRecord {
@@ -30,10 +30,17 @@ export interface LocalSessionSummary {
   prototypeCount: number;
   conversationCount: number;
   localRevision: number;
+  accountId?: string;
 }
 
 export interface LocalSessionRecord extends LocalSessionSummary {
   snapshot: WorkspaceSnapshotRecord;
+}
+
+export interface PendingSyncMutation {
+  mutationId: string;
+  sessionId: string;
+  payload: Record<string, unknown>;
 }
 
 interface SessionRow {
@@ -45,6 +52,7 @@ interface SessionRow {
   conversation_count: number;
   local_revision: number;
   updated_at: string;
+  account_id: string | null;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -86,11 +94,13 @@ function summary(row: SessionRow): LocalSessionSummary {
     prototypeCount: row.prototype_count,
     conversationCount: row.conversation_count,
     localRevision: row.local_revision,
+    ...(row.account_id === null ? {} : { accountId: row.account_id }),
   };
 }
 
 export class LocalSessionStore {
   readonly #database: DatabaseSyncType;
+  #activeAccountId: string | undefined;
 
   constructor(databasePath: string) {
     this.#database = new DatabaseSync(databasePath);
@@ -108,6 +118,7 @@ export class LocalSessionStore {
         BEGIN IMMEDIATE;
         CREATE TABLE desktop_session (
           session_id TEXT PRIMARY KEY,
+          account_id TEXT,
           project_id TEXT NOT NULL,
           title TEXT NOT NULL,
           intent TEXT NOT NULL,
@@ -131,16 +142,46 @@ export class LocalSessionStore {
           created_at TEXT NOT NULL,
           FOREIGN KEY(session_id) REFERENCES desktop_session(session_id)
         );
-        PRAGMA user_version = 1;
+        PRAGMA user_version = 2;
         COMMIT;
       `);
+    }
+    if (version === 1) {
+      this.#database.exec("BEGIN IMMEDIATE; ALTER TABLE desktop_session ADD COLUMN account_id TEXT; PRAGMA user_version = 2; COMMIT;");
+    }
+  }
+
+  setActiveAccount(accountId: string | undefined): void {
+    if (accountId !== undefined) boundedString(accountId, "Account id", 320);
+    this.#activeAccountId = accountId;
+    if (accountId !== undefined) {
+      this.#database.exec("BEGIN IMMEDIATE");
+      try {
+        const pending = this.#database.prepare(`
+          SELECT outbox.mutation_id, outbox.payload_json
+          FROM sync_outbox AS outbox
+          JOIN desktop_session AS session ON session.session_id = outbox.session_id
+          WHERE session.account_id IS NULL
+        `).all() as unknown as Array<{ mutation_id: string; payload_json: string }>;
+        const updatePayload = this.#database.prepare("UPDATE sync_outbox SET payload_json = ? WHERE mutation_id = ?");
+        for (const mutation of pending) {
+          const payload = record(JSON.parse(mutation.payload_json) as unknown);
+          if (payload === undefined) throw new Error("Pending sync payload is invalid.");
+          updatePayload.run(JSON.stringify({ ...payload, accountId }), mutation.mutation_id);
+        }
+        this.#database.prepare("UPDATE desktop_session SET account_id = ? WHERE account_id IS NULL").run(accountId);
+        this.#database.exec("COMMIT");
+      } catch (error) {
+        this.#database.exec("ROLLBACK");
+        throw error;
+      }
     }
   }
 
   list(): LocalSessionSummary[] {
     const rows = this.#database.prepare(`
       SELECT session_id, project_id, title, snapshot_json, prototype_count,
-             conversation_count, local_revision, updated_at
+             conversation_count, local_revision, updated_at, account_id
       FROM desktop_session
       WHERE archived_at IS NULL
       ORDER BY updated_at DESC, session_id ASC
@@ -152,7 +193,7 @@ export class LocalSessionStore {
     const id = boundedString(sessionId, "Session id", 160);
     const row = this.#database.prepare(`
       SELECT session_id, project_id, title, snapshot_json, prototype_count,
-             conversation_count, local_revision, updated_at
+             conversation_count, local_revision, updated_at, account_id
       FROM desktop_session
       WHERE session_id = ? AND archived_at IS NULL
     `).get(id) as SessionRow | undefined;
@@ -168,21 +209,23 @@ export class LocalSessionStore {
       throw new Error("Workspace snapshot exceeds the 50 MB local-session limit.");
     }
     const existing = this.#database.prepare(
-      "SELECT local_revision, created_at FROM desktop_session WHERE session_id = ?",
-    ).get(sessionId) as { local_revision: number; created_at: string } | undefined;
+      "SELECT local_revision, created_at, account_id FROM desktop_session WHERE session_id = ?",
+    ).get(sessionId) as { local_revision: number; created_at: string; account_id: string | null } | undefined;
     const now = new Date().toISOString();
     const localRevision = (existing?.local_revision ?? 0) + 1;
     const createdAt = existing?.created_at ?? now;
-    const payloadJson = JSON.stringify({ schemaVersion: 1, localRevision, snapshot });
+    const accountId = existing?.account_id ?? this.#activeAccountId;
+    const payloadJson = JSON.stringify({ schemaVersion: 1, localRevision, ...(accountId === undefined ? {} : { accountId }), snapshot });
 
     this.#database.exec("BEGIN IMMEDIATE");
     try {
       this.#database.prepare(`
         INSERT INTO desktop_session (
-          session_id, project_id, title, intent, snapshot_json, prototype_count,
+          session_id, account_id, project_id, title, intent, snapshot_json, prototype_count,
           conversation_count, local_revision, created_at, updated_at, archived_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(session_id) DO UPDATE SET
+          account_id = COALESCE(desktop_session.account_id, excluded.account_id),
           project_id = excluded.project_id,
           title = excluded.title,
           intent = excluded.intent,
@@ -194,6 +237,7 @@ export class LocalSessionStore {
           archived_at = NULL
       `).run(
         sessionId,
+        accountId ?? null,
         snapshot.projectId,
         snapshot.projectName,
         snapshot.intent,
@@ -225,6 +269,7 @@ export class LocalSessionStore {
       prototypeCount: snapshot.prototypes.length,
       conversationCount: snapshot.conversations.length,
       localRevision,
+      ...(accountId === undefined ? {} : { accountId }),
     };
   }
 
@@ -232,8 +277,8 @@ export class LocalSessionStore {
     const id = boundedString(sessionId, "Session id", 160);
     const now = new Date().toISOString();
     const current = this.#database.prepare(
-      "SELECT local_revision FROM desktop_session WHERE session_id = ? AND archived_at IS NULL",
-    ).get(id) as { local_revision: number } | undefined;
+      "SELECT local_revision, account_id FROM desktop_session WHERE session_id = ? AND archived_at IS NULL",
+    ).get(id) as { local_revision: number; account_id: string | null } | undefined;
     if (current === undefined) throw new Error("Local session was not found.");
     const localRevision = current.local_revision + 1;
     this.#database.exec("BEGIN IMMEDIATE");
@@ -253,7 +298,7 @@ export class LocalSessionStore {
         id,
         id,
         current.local_revision,
-        JSON.stringify({ schemaVersion: 1, localRevision, archivedAt: now }),
+        JSON.stringify({ schemaVersion: 1, localRevision, ...(current.account_id === null ? {} : { accountId: current.account_id }), archivedAt: now }),
         now,
       );
       this.#database.exec("COMMIT");
@@ -265,6 +310,17 @@ export class LocalSessionStore {
 
   pendingSyncCount(): number {
     return (this.#database.prepare("SELECT COUNT(*) AS count FROM sync_outbox").get() as { count: number }).count;
+  }
+
+  pendingSync(): PendingSyncMutation[] {
+    const rows = this.#database.prepare(
+      "SELECT mutation_id, session_id, payload_json FROM sync_outbox ORDER BY created_at, mutation_id",
+    ).all() as unknown as Array<{ mutation_id: string; session_id: string; payload_json: string }>;
+    return rows.map((row) => {
+      const payload = record(JSON.parse(row.payload_json) as unknown);
+      if (payload === undefined) throw new Error("Pending sync payload is invalid.");
+      return { mutationId: row.mutation_id, sessionId: row.session_id, payload };
+    });
   }
 
   close(): void {

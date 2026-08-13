@@ -40,6 +40,19 @@ API keys are encrypted with Electron `safeStorage` (Windows DPAPI) in a separate
 credential file. A credential is bound to its exact Base URL; changing endpoints
 never forwards an existing key. The renderer receives only `hasApiKey`.
 
+## Google account
+
+Desktop sign-in requires a Google OAuth client whose application type is
+**Desktop app**. The client ID can be entered in Canvas or supplied as
+`CANVAS_GOOGLE_CLIENT_ID` by a managed installation. No client secret is used.
+
+Canvas opens the system browser, listens on a random `127.0.0.1` callback port,
+and verifies state plus PKCE before exchanging the authorization code. The Google
+profile and optional refresh credential are stored together in one atomic Windows
+DPAPI-encrypted session. The stable `google:<subject>` actor ID is attached
+to local sessions and their sync outbox. Disconnecting Google never deletes local
+sessions.
+
 ## Windows milestones
 
 1. Secure Electron shell and build entry.

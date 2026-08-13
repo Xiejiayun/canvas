@@ -24,4 +24,10 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
     testConnection: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:test-connection", input) as Promise<unknown>,
     generatePrototype: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:generate-prototype", input) as Promise<unknown>,
   }),
+  accounts: Object.freeze({
+    getState: (): Promise<unknown> => ipcRenderer.invoke("accounts:get-state") as Promise<unknown>,
+    saveGoogleClientId: (clientId: string): Promise<unknown> => ipcRenderer.invoke("accounts:save-google-client", clientId) as Promise<unknown>,
+    signInWithGoogle: (): Promise<unknown> => ipcRenderer.invoke("accounts:sign-in-google") as Promise<unknown>,
+    disconnect: (): Promise<unknown> => ipcRenderer.invoke("accounts:disconnect") as Promise<unknown>,
+  }),
 }));
