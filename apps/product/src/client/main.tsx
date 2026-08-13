@@ -6,6 +6,7 @@ import "@fontsource-variable/inter";
 import { App, rendererAcceptanceWorkspaceAccess } from "./App";
 import { AuthGate } from "./auth-client";
 import { WorkspaceAccessGate } from "./WorkspaceAccessGate";
+import { isCanvasDesktop } from "./desktop-runtime";
 import "./styles.css";
 
 const root = document.getElementById("root");
@@ -21,10 +22,13 @@ const sharedLinkId = (() => {
   try { return decodeURIComponent(sharedPath[1]); } catch { return undefined; }
 })();
 const rendererAcceptanceAccess = rendererAcceptanceWorkspaceAccess(import.meta.env.MODE, new URL(window.location.href));
+const desktop = isCanvasDesktop();
 
 createRoot(root).render(
   <StrictMode>
-    {rendererAcceptanceAccess !== undefined
+    {desktop
+      ? <App />
+      : rendererAcceptanceAccess !== undefined
       ? <App initialWorkspaceAccess={rendererAcceptanceAccess} />
       : sharedLinkId === undefined
       ? import.meta.env.DEV

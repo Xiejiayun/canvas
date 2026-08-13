@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "build": "vite build && tsup src/server/index.ts --format esm --platform node --target node24 --out-dir dist/server --clean false",
+    "build:desktop": "vite build --mode desktop --outDir dist/desktop",
     "dev": "vite",
     "lint": "eslint .",
     "start": "node dist/server/index.js",

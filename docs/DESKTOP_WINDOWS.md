@@ -1,0 +1,55 @@
+# Canvas Desktop for Windows
+
+## Product contract
+
+Canvas Desktop reuses the Web editor and keeps desktop-only authority in the
+Electron main process. The renderer never receives Node.js access, OAuth tokens,
+or model credentials.
+
+```text
+React/Vite renderer
+  -> narrow preload bridge
+    -> Electron main process
+      -> local session database
+      -> encrypted credentials
+      -> model provider
+      -> optional Google identity
+      -> future sync transport
+```
+
+Local work remains available without signing in. Google identity links the local
+account to future server sync; it does not own or gate local session data.
+
+## Windows milestones
+
+1. Secure Electron shell and build entry.
+2. Durable local session catalog, recovery, and sync-ready identifiers.
+3. Encrypted local/custom LLM API configuration and connection testing.
+4. Google desktop sign-in through the system browser with PKCE and loopback callback.
+5. Desktop interaction polish, capability gating, and end-to-end acceptance.
+6. Portable EXE and NSIS installer packaging with hashes and release checks.
+
+Every milestone must pass its targeted tests, lint, typecheck, and build before it
+is committed and pushed to `main`.
+
+## Security baseline
+
+- `contextIsolation`, renderer sandboxing, and Web security stay enabled.
+- Node integration stays disabled.
+- New windows and in-app navigation are denied; HTTPS and mail links open in the
+  system browser.
+- The preload bridge exposes named operations only.
+- Model secrets are encrypted with Electron `safeStorage` and never saved in
+  renderer storage or ordinary configuration files.
+- Google desktop login uses Authorization Code + PKCE and never embeds a client
+  secret in the application.
+
+## Development
+
+```powershell
+pnpm install
+pnpm desktop:dev
+```
+
+The Windows release command is added at the root as
+`pnpm desktop:package:windows`.

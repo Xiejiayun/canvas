@@ -84,7 +84,8 @@ function llmDiagramDevelopmentApi(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  base: mode === "desktop" ? "./" : "/",
   plugins: [react(), tailwindcss(), llmDiagramDevelopmentApi()],
   build: {
     outDir: "dist/client",
@@ -98,4 +99,4 @@ export default defineConfig({
     environment: "node",
     include: ["src/**/*.test.{ts,tsx}"],
   },
-});
+}));

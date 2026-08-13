@@ -8,7 +8,8 @@ import type { AuthUser } from "./auth-client";
 import { createLifecycleApi, LifecycleApiError, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
 import { createRendererSpikeSnapshot, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationPhase, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
-import { createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
+import { createFixtureProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
+import { isCanvasDesktop } from "./desktop-runtime";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
@@ -154,7 +155,11 @@ export function IntentEntry({
 
 export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot, authUser, initialWorkspaceAccess, onSignOut }: AppProps) {
   const adapter = useMemo(
-    () => injectedAdapter ?? (import.meta.env.DEV ? createLlmProductAdapter() : createHttpProductAdapter()),
+    () => injectedAdapter ?? (isCanvasDesktop()
+      ? createFixtureProductAdapter()
+      : import.meta.env.DEV
+        ? createLlmProductAdapter()
+        : createHttpProductAdapter()),
     [injectedAdapter],
   );
   const lifecycleApi = useMemo(() => injectedLifecycleApi ?? createLifecycleApi(), [injectedLifecycleApi]);
@@ -175,7 +180,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const effectiveWorkspaceAccess = useMemo<WorkspaceAccess | undefined>(() => (
     workspaceAccess?.projectId === state.projectId ? workspaceAccess : undefined
   ) ?? (
-    import.meta.env.DEV && authUser === undefined && state.projectId !== undefined
+    (import.meta.env.DEV || isCanvasDesktop()) && authUser === undefined && state.projectId !== undefined
       ? {
           projectId: state.projectId,
           actor: { actorId: "development-local", email: "local@development.invalid", displayName: "Local Developer" },
@@ -213,7 +218,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     if (
       state.projectId === undefined
       || initialWorkspaceAccess?.projectId === state.projectId
-      || (import.meta.env.DEV && authUser === undefined)
+      || ((import.meta.env.DEV || isCanvasDesktop()) && authUser === undefined)
     ) return;
     let active = true;
     void loadWorkspaceAccess(state.projectId).then((access) => {

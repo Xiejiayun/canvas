@@ -1,0 +1,56 @@
+{
+  "name": "@societas/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build": "pnpm --filter @societas/product build:desktop && tsup",
+    "dev": "pnpm build && electron .",
+    "lint": "eslint .",
+    "package:windows": "pnpm build && electron-builder --win portable nsis",
+    "start": "electron .",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@societas/product": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "43.4.0",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.societas.canvas",
+    "productName": "Canvas",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../product/dist/desktop",
+        "to": "renderer"
+      }
+    ],
+    "win": {
+      "artifactName": "Canvas-${version}-Windows-${arch}.${ext}",
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "artifactName": "Canvas-Setup-${version}-Windows-${arch}.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

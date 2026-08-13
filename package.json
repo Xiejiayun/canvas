@@ -9,6 +9,8 @@
   },
   "scripts": {
     "build": "pnpm --recursive --if-present run build",
+    "desktop:dev": "pnpm --filter @societas/desktop dev",
+    "desktop:package:windows": "pnpm --filter @societas/desktop package:windows",
     "dev": "pnpm --filter @societas/product dev",
     "lint": "pnpm --recursive --if-present run lint",
     "performance:canvas": "tsx scripts/a24-acceptance/run-renderer.ts",
