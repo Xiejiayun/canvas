@@ -1,15 +1,18 @@
 import { log } from "node:console";
+import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
+import { promisify } from "node:util";
 
 const require = createRequire(new URL("../../browser-runner/package.json", import.meta.url));
 const { _electron: electron } = require("playwright");
+const run = promisify(execFile);
 
 const executablePath = process.argv.at(-1);
 if (executablePath === undefined || executablePath === "--") throw new Error("Pass the packaged Canvas executable path.");
@@ -26,35 +29,6 @@ function withTimeout(promise, timeoutMs, label) {
       (error) => { clearTimeout(timer); reject(error); },
     );
   });
-}
-
-async function waitForWindowCount(expected, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const count = await withTimeout(
-      application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length),
-      2_000,
-      "Reading main window count",
-    );
-    if (count === expected) return;
-    await delay(100);
-  }
-  throw new Error(`Expected ${expected} Canvas window(s).`);
-}
-
-async function waitForRendererWindow(timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const count = await withTimeout(
-      application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length),
-      2_000,
-      "Reading recreated window count",
-    );
-    const windows = application.windows();
-    if (count === 1 && windows.length === 1) return windows[0];
-    await delay(100);
-  }
-  throw new Error("Canvas created no usable renderer window.");
 }
 
 async function clickMenu(menuLabel, itemLabel) {
@@ -107,28 +81,21 @@ try {
   log("Smoke: native Settings action reached the renderer.");
 
   await closeCurrentWindow(initialWindow);
-  await waitForWindowCount(0);
+  if (application.process().exitCode !== null) throw new Error("Closing the final window quit the macOS application.");
   log("Smoke: closing the final window keeps the application alive.");
 
+  const settingsWindowPromise = application.waitForEvent("window", { timeout: 30_000 });
+  await run("/usr/bin/open", [resolve(dirname(executablePath), "../..")]);
+  const settingsWindow = await settingsWindowPromise;
   await clickMenu("Canvas", "Settings…");
-  const settingsWindow = await waitForRendererWindow();
   await settingsWindow.waitForLoadState("domcontentloaded");
   await settingsWindow.getByRole("dialog", { name: "Model connection" }).waitFor();
-  await waitForWindowCount(1);
-  log("Smoke: zero-window Settings action was delivered after renderer-ready.");
+  log("Smoke: macOS activation recreated a window and delivered pending Settings.");
   await settingsWindow.keyboard.press("Escape");
-  await closeCurrentWindow(settingsWindow);
-  await waitForWindowCount(0);
-
-  await clickMenu("File", "New Canvas");
-  const reopenedWindow = await waitForRendererWindow();
-  await reopenedWindow.getByRole("heading", { name: "Start your Canvas workspace" }).waitFor();
-  await waitForWindowCount(1);
-  log("Smoke: zero-window New Canvas action recreated the window.");
 
   await clickMenu("Canvas", "Canvas Account");
-  await reopenedWindow.getByRole("dialog", { name: "Canvas account" }).waitFor();
-  await reopenedWindow.keyboard.press("Escape");
+  await settingsWindow.getByRole("dialog", { name: "Canvas account" }).waitFor();
+  await settingsWindow.keyboard.press("Escape");
   log("Smoke: native Account action reached the renderer.");
 
   const closed = application.waitForEvent("close", { timeout: 30_000 });

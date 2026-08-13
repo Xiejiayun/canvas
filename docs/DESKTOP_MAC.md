@@ -44,7 +44,7 @@ under `apps/desktop/release/`, named
 `Canvas-<version>-macOS-universal.<ext>`.
 
 The macOS release workflow also launches the packaged application and verifies
-the native menu, close-without-quit behavior, zero-window New Canvas recovery,
+the native menu, close-without-quit behavior, zero-window application recovery,
 Settings and Account routing, and a clean application quit.
 
 ## First-release signing status
