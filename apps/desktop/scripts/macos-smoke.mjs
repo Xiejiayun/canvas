@@ -38,13 +38,26 @@ async function waitForWindowCount(expected, timeoutMs = 15_000) {
   throw new Error(`Expected ${expected} Canvas window(s).`);
 }
 
+async function waitForRendererWindow(timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const count = await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+    const windows = application.windows();
+    if (count === 1 && windows.length === 1) return windows[0];
+    await delay(100);
+  }
+  throw new Error("Canvas created no usable renderer window.");
+}
+
 async function clickMenu(menuLabel, itemLabel) {
-  await application.evaluate(({ Menu }, input) => {
+  const windowCount = await application.evaluate(({ BrowserWindow, Menu }, input) => {
     const menu = Menu.getApplicationMenu()?.items.find((item) => item.label === input.menuLabel);
     const item = menu?.submenu?.items.find((candidate) => candidate.label === input.itemLabel);
     if (item?.click === undefined) throw new Error(`Menu item ${input.menuLabel} > ${input.itemLabel} is unavailable.`);
-    item.click();
+    item.click(item, BrowserWindow.getFocusedWindow(), {});
+    return BrowserWindow.getAllWindows().length;
   }, { menuLabel, itemLabel });
+  log(`Smoke: invoked ${menuLabel} > ${itemLabel}; main window count=${windowCount}.`);
 }
 
 async function closeCurrentWindow() {
@@ -86,9 +99,8 @@ try {
   await waitForWindowCount(0);
   log("Smoke: closing the final window keeps the application alive.");
 
-  const settingsWindowPromise = application.waitForEvent("window", { timeout: 30_000 });
   await clickMenu("Canvas", "Settings…");
-  const settingsWindow = await settingsWindowPromise;
+  const settingsWindow = await waitForRendererWindow();
   await settingsWindow.waitForLoadState("domcontentloaded");
   await settingsWindow.getByRole("dialog", { name: "Model connection" }).waitFor();
   await waitForWindowCount(1);
@@ -97,9 +109,8 @@ try {
   await closeCurrentWindow();
   await waitForWindowCount(0);
 
-  const reopenedWindowPromise = application.waitForEvent("window", { timeout: 30_000 });
   await clickMenu("File", "New Canvas");
-  const reopenedWindow = await reopenedWindowPromise;
+  const reopenedWindow = await waitForRendererWindow();
   await reopenedWindow.getByRole("heading", { name: "Start your Canvas workspace" }).waitFor();
   await waitForWindowCount(1);
   log("Smoke: zero-window New Canvas action recreated the window.");
