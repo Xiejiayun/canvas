@@ -76,7 +76,7 @@ jobs:
           test -f "${dmg}"
           test -f "${zip}"
 
-          lipo -verify_arch x86_64 arm64 "${executable}"
+          lipo "${executable}" -verify_arch x86_64 arm64
           codesign --verify --deep --strict --verbose=2 "${app}"
           codesign_details="$(codesign -dv --verbose=4 "${app}" 2>&1)"
           grep -Fq "Signature=adhoc" <<<"${codesign_details}"
