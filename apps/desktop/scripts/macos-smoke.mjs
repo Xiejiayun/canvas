@@ -54,7 +54,8 @@ async function clickMenu(menuLabel, itemLabel) {
     const menu = Menu.getApplicationMenu()?.items.find((item) => item.label === input.menuLabel);
     const item = menu?.submenu?.items.find((candidate) => candidate.label === input.itemLabel);
     if (item?.click === undefined) throw new Error(`Menu item ${input.menuLabel} > ${input.itemLabel} is unavailable.`);
-    item.click(item, BrowserWindow.getFocusedWindow(), {});
+    const focusedWindow = BrowserWindow.getFocusedWindow();
+    item.click({ triggeredByAccelerator: false }, focusedWindow, focusedWindow?.webContents);
     return BrowserWindow.getAllWindows().length;
   }, { menuLabel, itemLabel });
   log(`Smoke: invoked ${menuLabel} > ${itemLabel}; main window count=${windowCount}.`);
