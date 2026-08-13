@@ -31,7 +31,11 @@ function withTimeout(promise, timeoutMs, label) {
 async function waitForWindowCount(expected, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const count = await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+    const count = await withTimeout(
+      application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length),
+      2_000,
+      "Reading main window count",
+    );
     if (count === expected) return;
     await delay(100);
   }
@@ -41,7 +45,11 @@ async function waitForWindowCount(expected, timeoutMs = 15_000) {
 async function waitForRendererWindow(timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const count = await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+    const count = await withTimeout(
+      application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length),
+      2_000,
+      "Reading recreated window count",
+    );
     const windows = application.windows();
     if (count === 1 && windows.length === 1) return windows[0];
     await delay(100);
@@ -61,11 +69,13 @@ async function clickMenu(menuLabel, itemLabel) {
   log(`Smoke: invoked ${menuLabel} > ${itemLabel}; main window count=${windowCount}.`);
 }
 
-async function closeCurrentWindow() {
+async function closeCurrentWindow(page) {
+  const closed = page.waitForEvent("close", { timeout: 15_000 });
   await withTimeout(application.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
     globalThis.setTimeout(() => window?.close(), 0);
   }), 5_000, "Scheduling window close");
+  await closed;
 }
 
 try {
@@ -96,7 +106,7 @@ try {
   await initialSettings.waitFor({ state: "hidden" });
   log("Smoke: native Settings action reached the renderer.");
 
-  await closeCurrentWindow();
+  await closeCurrentWindow(initialWindow);
   await waitForWindowCount(0);
   log("Smoke: closing the final window keeps the application alive.");
 
@@ -107,7 +117,7 @@ try {
   await waitForWindowCount(1);
   log("Smoke: zero-window Settings action was delivered after renderer-ready.");
   await settingsWindow.keyboard.press("Escape");
-  await closeCurrentWindow();
+  await closeCurrentWindow(settingsWindow);
   await waitForWindowCount(0);
 
   await clickMenu("File", "New Canvas");
