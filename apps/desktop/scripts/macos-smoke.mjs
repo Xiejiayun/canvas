@@ -10,8 +10,8 @@ import { URL } from "node:url";
 const require = createRequire(new URL("../../browser-runner/package.json", import.meta.url));
 const { _electron: electron } = require("playwright");
 
-const executablePath = process.argv[2];
-if (executablePath === undefined) throw new Error("Pass the packaged Canvas executable path.");
+const executablePath = process.argv.at(-1);
+if (executablePath === undefined || executablePath === "--") throw new Error("Pass the packaged Canvas executable path.");
 
 const userData = mkdtempSync(join(tmpdir(), "canvas-macos-smoke-"));
 let application;
