@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, safeStorage, session, shell, type MenuItemConstructorOptions } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +41,39 @@ function serializeAccountMutation<T>(operation: () => Promise<T> | T): Promise<T
 
 function rendererEntry(): string {
   return app.isPackaged ? packagedRenderer : developmentRenderer;
+}
+
+function sendToFocusedWindow(channel: string): void {
+  (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0])?.webContents.send(channel);
+}
+
+function installApplicationMenu(): void {
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: "File",
+      submenu: [
+        { label: "New Canvas", accelerator: "CmdOrCtrl+N", click: () => sendToFocusedWindow("app:new-session") },
+        { type: "separator" },
+        { label: "Model Settings", accelerator: "CmdOrCtrl+,", click: () => sendToFocusedWindow("app:open-model-settings") },
+        { label: "Canvas Account", click: () => sendToFocusedWindow("app:open-account") },
+        { type: "separator" },
+        { role: "close" },
+      ],
+    },
+    { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+    { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }, ...(app.isPackaged ? [] : [{ role: "toggleDevTools" as const }])] },
+    { label: "Window", submenu: [{ role: "minimize" }] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function installNativeDownloads(): void {
+  session.defaultSession.on("will-download", (_event, item) => {
+    item.setSaveDialogOptions({
+      title: "Save Canvas export",
+      defaultPath: join(app.getPath("downloads"), item.getFilename()),
+    });
+  });
 }
 
 function createWindow(): BrowserWindow {
@@ -162,6 +195,8 @@ if (!ownsInstance) {
     desktopAccounts = new DesktopAccountStore(join(userData, "account"), cipher, process.env["CANVAS_GOOGLE_CLIENT_ID"] ?? "");
     googleOAuth = new DesktopGoogleOAuthService({ openExternal: async (url) => { await shell.openExternal(url); } });
     localSessions.setActiveAccount(desktopAccounts.state().account?.actorId);
+    installApplicationMenu();
+    installNativeDownloads();
     createWindow();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

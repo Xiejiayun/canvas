@@ -241,7 +241,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
       <label className="prompt-scope"><select name="prompt-scope" value={state.promptScope} onChange={(event) => dispatch({ type: "setPromptScope", scope: event.target.value as PromptScope })} aria-label="Prompt scope">
         <option value="canvas">Canvas</option><option value="prototype">Prototype</option><option value="page">Page</option><option value="selection">Selection</option><option value="generate-here">Here</option>
       </select><ChevronDown size={13} /></label>
-      <button type="button" className="variants-button" onClick={onGenerateVariants} disabled={readOnly || state.selection.prototypeId === undefined}><Layers3 size={14} />2 variants</button>
+      <button type="button" className="variants-button" onClick={onGenerateVariants} disabled={isCanvasDesktop() || readOnly || state.selection.prototypeId === undefined} title={isCanvasDesktop() ? "Cross-model variants require the connected server runtime" : undefined}><Layers3 size={14} />2 variants</button>
       <small>Enter to send · Shift Enter for a new line</small>
     </footer>
   </form>;
@@ -811,6 +811,7 @@ export function CanvasCommentsDrawer({
 
 export function WorkspaceShell({ state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const collaborationAvailable = !isCanvasDesktop();
+  const serverFeaturesAvailable = collaborationAvailable;
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
@@ -844,8 +845,8 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
     nodeIds: state.selection.nodeIds,
   }), [state.selection.nodeIds, state.selection.prototypeId]);
   const livePresence = useProjectPresence({
-    projectId: view === "canvas" ? state.projectId : undefined,
-    boardId: view === "canvas" ? state.boardId : undefined,
+    projectId: collaborationAvailable && view === "canvas" ? state.projectId : undefined,
+    boardId: collaborationAvailable && view === "canvas" ? state.boardId : undefined,
     selection: presenceSelection,
     viewport: state.viewport,
   });
@@ -853,7 +854,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
   const visibleHistoryResult = historyResult?.artifactId === historyArtifactId ? historyResult : undefined;
   const draftActionPending = state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0;
   const readOnly = workspaceAccess?.capabilities.edit !== true;
-  const canComment = workspaceAccess?.capabilities.comment === true;
+  const canComment = collaborationAvailable && workspaceAccess?.capabilities.comment === true;
   const preview = state.prototypes.find((prototype) => prototype.id === state.previewPrototypeId);
   const addNode = (kind: "text" | "shape" | "image") => dispatch({ type: "addNode", node: nodeTemplate(kind) });
   const focusPrompt = useCallback(() => {
@@ -928,7 +929,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
   }, [collaborationAvailable, state.boardRevision, state.projectId, workspaceAccess]);
 
   useEffect(() => {
-    if (!historyOpen || historyArtifactId === undefined) return;
+    if (!serverFeaturesAvailable || !historyOpen || historyArtifactId === undefined) return;
     let current = true;
     void onLoadArtifactHistory(historyArtifactId).then((history) => {
       if (!current) return;
@@ -946,7 +947,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       });
     });
     return () => { current = false; };
-  }, [historyArtifactId, historyOpen, historyReloadKey, onLoadArtifactHistory]);
+  }, [historyArtifactId, historyOpen, historyReloadKey, onLoadArtifactHistory, serverFeaturesAvailable]);
 
   const restoreHistoricalRevision = (revision: ArtifactHistoryRevision) => {
     const history = visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined;
@@ -990,27 +991,27 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
     <header className="workspace-topbar">
       <div className="workspace-titlebar">
         <button className="workspace-brand-button" type="button" onClick={onHome} aria-label="Back to sessions"><Sparkles size={16} /></button>
-        <div className="session-meta"><div><small>Editable workspace</small><h1>{state.projectName}</h1></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
+        <div className="session-meta"><div><small>Editable workspace</small><h1 title={state.projectName}>{state.projectName}</h1></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
         <Tooltip.Provider delayDuration={250}><nav className="workspace-topnav" aria-label="Workspace navigation">
           <WorkspaceNavButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={17} /></WorkspaceNavButton>
-          <WorkspaceNavButton label="Workflow builder" active={view === "workflow"} disabled={state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={17} /></WorkspaceNavButton>
+          <WorkspaceNavButton label="Workflow builder · server required" active={view === "workflow"} disabled={!serverFeaturesAvailable || state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={17} /></WorkspaceNavButton>
           <WorkspaceNavButton label="Comments" active={commentsOpen} disabled={!collaborationAvailable || view !== "canvas" || state.projectId === undefined} onClick={toggleComments}><MessageSquareText size={17} /></WorkspaceNavButton>
-          <WorkspaceNavButton label="Version history" active={view === "canvas" && historyOpen} disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={toggleHistory}><History size={17} /></WorkspaceNavButton>
+          <WorkspaceNavButton label="Version history · server required" active={view === "canvas" && historyOpen} disabled={!serverFeaturesAvailable || view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={toggleHistory}><History size={17} /></WorkspaceNavButton>
           {onOpenDesktopSettings === undefined ? null : <WorkspaceNavButton label="Model settings" onClick={onOpenDesktopSettings}><Settings2 size={17} /></WorkspaceNavButton>}
           {onOpenDesktopAccount === undefined ? null : <WorkspaceNavButton label="Canvas account" onClick={onOpenDesktopAccount}><UserRound size={17} /></WorkspaceNavButton>}
           <details className="workspace-more-menu"><summary aria-label="More workspace tools"><ChevronDown size={17} /></summary><div>
-            <button type="button" disabled={view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleHistory(); }}><History size={16} /><span>Version history</span></button>
-            <button type="button" disabled={state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleMemory(); }}><BookOpen size={16} /><span>Project Memory</span></button>
-            {workspaceAccess?.capabilities.manageMembers === true ? <button type="button" disabled={state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleMembers(); }}><UserRound size={16} /><span>Members & access</span></button> : null}
+             <button type="button" disabled={!serverFeaturesAvailable || view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleHistory(); }}><History size={16} /><span>Version history</span></button>
+             <button type="button" disabled={!serverFeaturesAvailable || state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleMemory(); }}><BookOpen size={16} /><span>Project Memory</span></button>
+             {collaborationAvailable && workspaceAccess?.capabilities.manageMembers === true ? <button type="button" disabled={state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleMembers(); }}><UserRound size={16} /><span>Members & access</span></button> : null}
             <button type="button" disabled={state.projectId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); toggleOrganizer(); }}><Search size={16} /><span>Search & organize</span></button>
             {authUser === undefined ? null : <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); void onSignOut?.(); }}><LogOut size={16} /><span>Sign out</span></button>}
           </div></details>
         </nav></Tooltip.Provider>
       </div>
-      <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />Ready</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{livePresence.members.length === 0 ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>}{workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <button className="workspace-account-button" type="button" title={authUser.email} aria-label={`Sign out ${authUser.email}`} onClick={() => void onSignOut?.()}>{authUser.displayName.slice(0, 1)}</button>}<button className="workspace-share" type="button" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button></div>
+      <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />{serverFeaturesAvailable ? "Ready" : "Local"}</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{livePresence.members.length === 0 ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>}{!serverFeaturesAvailable || workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <button className="workspace-account-button" type="button" title={authUser.email} aria-label={onOpenDesktopAccount === undefined ? `Sign out ${authUser.email}` : `Manage ${authUser.email}`} onClick={() => { if (onOpenDesktopAccount !== undefined) onOpenDesktopAccount(); else void onSignOut?.(); }}>{authUser.displayName.slice(0, 1)}</button>}<button className="workspace-share" type="button" title={!collaborationAvailable ? "Sharing requires the connected server runtime" : undefined} disabled={!collaborationAvailable || state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button></div>
     </header>
     <main className="session-canvas" id="workspace-main">
-      {view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} /> : <><section className="canvas-workspace">
+      {serverFeaturesAvailable && view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} /> : <><section className="canvas-workspace">
         <InfiniteCanvas state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? []} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={(anchor) => { setPendingCommentAnchor(anchor); setCommentPlacementActive(false); setCommentsOpen(true); setShareLinksOpen(false); setCommentMessage(undefined); }} onSelectComment={(threadId) => { setActiveCommentId(threadId); setCommentsOpen(true); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
           const base = organizationBase("move-frame");
           if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "move_frame", frameId: frame.id, x, y });
@@ -1024,7 +1025,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       </>}
     </main>
     {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
-    {view === "canvas" && commentsOpen && state.projectId !== undefined ? <CanvasCommentsDrawer key={pendingCommentAnchor === undefined ? `${activeCommentId ?? "comments"}:${commentMutationVersion}` : "new-comment"} threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor} canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} onSelect={setActiveCommentId} onStartPlacement={() => { setCommentPlacementActive(true); setPendingCommentAnchor(undefined); setCommentMessage(undefined); }} onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} onCreate={(body) => {
+    {collaborationAvailable && view === "canvas" && commentsOpen && state.projectId !== undefined ? <CanvasCommentsDrawer key={pendingCommentAnchor === undefined ? `${activeCommentId ?? "comments"}:${commentMutationVersion}` : "new-comment"} threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor} canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} onSelect={setActiveCommentId} onStartPlacement={() => { setCommentPlacementActive(true); setPendingCommentAnchor(undefined); setCommentMessage(undefined); }} onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} onCreate={(body) => {
       const anchor = pendingCommentAnchor;
       if (anchor === undefined) return;
       runComment("create", async () => {
@@ -1038,10 +1039,10 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       setCommentMessage(undefined);
       void refreshComments().catch((error: unknown) => setCommentMessage(error instanceof Error ? error.message : "Comments could not be refreshed.")).finally(() => setCommentBusy(undefined));
     }} onClose={() => { setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} /> : null}
-    {view === "canvas" && shareLinksOpen && state.projectId !== undefined ? <ShareLinksDrawer projectId={state.projectId} boardId={state.boardId} boardRevision={state.boardRevision} selected={selected} canManage={workspaceAccess?.capabilities.edit === true} onClose={() => setShareLinksOpen(false)} /> : null}
-    {membersOpen && state.projectId !== undefined && workspaceAccess?.capabilities.manageMembers === true ? <ProjectMembersDrawer projectId={state.projectId} currentActorId={workspaceAccess.actor.actorId} onClose={() => setMembersOpen(false)} /> : null}
+    {collaborationAvailable && view === "canvas" && shareLinksOpen && state.projectId !== undefined ? <ShareLinksDrawer projectId={state.projectId} boardId={state.boardId} boardRevision={state.boardRevision} selected={selected} canManage={workspaceAccess?.capabilities.edit === true} onClose={() => setShareLinksOpen(false)} /> : null}
+    {collaborationAvailable && membersOpen && state.projectId !== undefined && workspaceAccess?.capabilities.manageMembers === true ? <ProjectMembersDrawer projectId={state.projectId} currentActorId={workspaceAccess.actor.actorId} onClose={() => setMembersOpen(false)} /> : null}
     {organizerOpen ? <CanvasOrganizerDrawer state={state} pending={canvasOrganizationPending === true} message={canvasOrganizationMessage} dispatch={dispatch} onClose={() => setOrganizerOpen(false)} onOrganize={onOrganizeCanvas} onNavigate={navigateCanvas} /> : null}
-    {view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} restoreRevisionId={restoreRevisionId} restoreStatus={restoreStatus} restoreMessage={restoreMessage} readOnly={readOnly} onSelect={(revisionId) => { setSelectedHistoryRevisionId(revisionId); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onPreview={(revision) => setHistoryPreview(revision.prototype)} onRequestRestore={(revision) => { setRestoreRevisionId(revision.revisionId); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onCancelRestore={() => { setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onConfirmRestore={restoreHistoricalRevision} onReload={() => { setHistoryResult(undefined); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
+    {!serverFeaturesAvailable || view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} restoreRevisionId={restoreRevisionId} restoreStatus={restoreStatus} restoreMessage={restoreMessage} readOnly={readOnly} onSelect={(revisionId) => { setSelectedHistoryRevisionId(revisionId); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onPreview={(revision) => setHistoryPreview(revision.prototype)} onRequestRestore={(revision) => { setRestoreRevisionId(revision.revisionId); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onCancelRestore={() => { setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onConfirmRestore={restoreHistoricalRevision} onReload={() => { setHistoryResult(undefined); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
     {view !== "canvas" ? null : historyPreview !== undefined
       ? <PreviewModal prototype={historyPreview} onClose={() => setHistoryPreview(undefined)} />
       : preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}

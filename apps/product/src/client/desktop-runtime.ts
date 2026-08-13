@@ -61,6 +61,9 @@ export interface CanvasDesktopBridge {
   };
   readonly lifecycle: {
     onBeforeClose(handler: () => Promise<void>): () => void;
+    onNewSession(handler: () => void): () => void;
+    onOpenModelSettings(handler: () => void): () => void;
+    onOpenAccount(handler: () => void): () => void;
   };
   readonly models: {
     getSettings(): Promise<DesktopModelSettings>;

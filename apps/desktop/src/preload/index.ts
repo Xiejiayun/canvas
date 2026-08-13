@@ -17,6 +17,18 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
       ipcRenderer.on("app:before-close", listener);
       return () => ipcRenderer.removeListener("app:before-close", listener);
     },
+    onNewSession: (handler: () => void): (() => void) => {
+      ipcRenderer.on("app:new-session", handler);
+      return () => ipcRenderer.removeListener("app:new-session", handler);
+    },
+    onOpenModelSettings: (handler: () => void): (() => void) => {
+      ipcRenderer.on("app:open-model-settings", handler);
+      return () => ipcRenderer.removeListener("app:open-model-settings", handler);
+    },
+    onOpenAccount: (handler: () => void): (() => void) => {
+      ipcRenderer.on("app:open-account", handler);
+      return () => ipcRenderer.removeListener("app:open-account", handler);
+    },
   }),
   models: Object.freeze({
     getSettings: (): Promise<unknown> => ipcRenderer.invoke("models:get-settings") as Promise<unknown>,

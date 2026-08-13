@@ -53,6 +53,20 @@ DPAPI-encrypted session. The stable `google:<subject>` actor ID is attached
 to local sessions and their sync outbox. Disconnecting Google never deletes local
 sessions.
 
+## Local capability profile
+
+Local mode keeps creation, editing, Canvas chat, search and organization, local
+sessions, exports, model settings, and Google identity available. Features whose
+source of truth is still the hosted Product runtime are visibly disabled:
+Workflow automation, collaboration comments, members, share links, server artifact
+history, server Project Memory, presence, and server-routed model variants. They
+can be enabled later by a server capability handshake without changing the local
+session format.
+
+Windows integrates native File/Edit/View menus. `Ctrl+N` starts a new Canvas only
+after pending local writes are flushed, and `Ctrl+,` opens model settings. Browser
+downloads use the native Save dialog instead of silently choosing a path.
+
 ## Windows milestones
 
 1. Secure Electron shell and build entry.
