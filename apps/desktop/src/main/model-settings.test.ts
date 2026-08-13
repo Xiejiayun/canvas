@@ -57,4 +57,45 @@ describe("ModelSettingsStore", () => {
       timeoutMs: 30_000,
     })).toThrow(/HTTPS or loopback HTTP/u);
   });
+
+  it("keeps a saved key manageable while the operating-system credential store is locked", () => {
+    const { directory, value } = store();
+    value.save({
+      protocol: "openai-responses",
+      baseUrl: "https://models.example.com/v1",
+      model: "canvas-model",
+      timeoutMs: 90_000,
+      apiKey: "super-secret-key",
+    });
+    const locked = new ModelSettingsStore(directory, {
+      isAvailable: () => false,
+      encrypt: cipher.encrypt,
+      decrypt: () => { throw new Error("locked"); },
+    });
+
+    expect(locked.get().hasApiKey).toBe(true);
+    expect(locked.save({ ...locked.get(), model: "canvas-model-v2" })).toMatchObject({ model: "canvas-model-v2", hasApiKey: true });
+    expect(() => locked.resolve()).toThrow(/saved model API key is unavailable/u);
+    expect(locked.save({ ...locked.get(), clearApiKey: true }).hasApiKey).toBe(false);
+  });
+
+  it("reports a credential decryption failure without blocking settings recovery", () => {
+    const { directory, value } = store();
+    value.save({
+      protocol: "openai-responses",
+      baseUrl: "https://models.example.com/v1",
+      model: "canvas-model",
+      timeoutMs: 90_000,
+      apiKey: "super-secret-key",
+    });
+    const unreadable = new ModelSettingsStore(directory, {
+      isAvailable: () => true,
+      encrypt: cipher.encrypt,
+      decrypt: () => { throw new Error("denied"); },
+    });
+
+    expect(unreadable.get().hasApiKey).toBe(true);
+    expect(() => unreadable.resolve()).toThrow(/could not be decrypted/u);
+    expect(unreadable.save({ ...unreadable.get(), clearApiKey: true }).hasApiKey).toBe(false);
+  });
 });

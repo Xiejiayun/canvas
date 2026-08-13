@@ -6,6 +6,7 @@ import { DesktopGoogleOAuthService } from "./desktop-google-oauth";
 describe("DesktopGoogleOAuthService", () => {
   it("completes system-browser loopback PKCE without a client secret", async () => {
     let tokenBody = "";
+    let callbackBody = "";
     const service = new DesktopGoogleOAuthService({
       authorizationEndpoint: "https://accounts.example.test/authorize",
       tokenEndpoint: "https://accounts.example.test/token",
@@ -18,7 +19,7 @@ describe("DesktopGoogleOAuthService", () => {
         const redirect = new URL(authorization.searchParams.get("redirect_uri")!);
         redirect.searchParams.set("code", "google-code");
         redirect.searchParams.set("state", authorization.searchParams.get("state")!);
-        await fetch(redirect);
+        callbackBody = await (await fetch(redirect)).text();
       },
       fetchImpl: (async (input, init) => {
         if (String(input).endsWith("/token")) {
@@ -37,9 +38,39 @@ describe("DesktopGoogleOAuthService", () => {
     expect(fields.get("client_id")).toBe("desktop-client.apps.googleusercontent.com");
     expect(fields.get("code_verifier")).toBeTruthy();
     expect(fields.has("client_secret")).toBe(false);
+    expect(callbackBody).toContain("Authorization received");
     expect(result).toMatchObject({
       account: { actorId: "google:subject-1", email: "owner@example.com", displayName: "Canvas Owner" },
       refreshToken: "refresh-token",
     });
+  });
+
+  it.each([
+    { callback: "cancel", expectedPage: "Sign-in canceled", expectedError: /was canceled/u, expectedStatus: 200 },
+    { callback: "invalid-state", expectedPage: "Sign-in could not be verified", expectedError: /state did not match/u, expectedStatus: 400 },
+  ])("shows a specific browser result for $callback", async ({ callback, expectedPage, expectedError, expectedStatus }) => {
+    let callbackBody = "";
+    let callbackStatus = 0;
+    let callbackPolicy = "";
+    const service = new DesktopGoogleOAuthService({
+      authorizationEndpoint: "https://accounts.example.test/authorize",
+      openExternal: async (rawUrl) => {
+        const authorization = new URL(rawUrl);
+        const redirect = new URL(authorization.searchParams.get("redirect_uri")!);
+        redirect.searchParams.set("state", callback === "invalid-state" ? "unexpected-state" : authorization.searchParams.get("state")!);
+        if (callback === "cancel") redirect.searchParams.set("error", "access_denied");
+        else redirect.searchParams.set("code", "unused-code");
+        const response = await fetch(redirect);
+        callbackStatus = response.status;
+        callbackPolicy = response.headers.get("content-security-policy") ?? "";
+        callbackBody = await response.text();
+      },
+      timeoutMs: 5_000,
+    });
+
+    await expect(service.signIn("desktop-client.apps.googleusercontent.com")).rejects.toThrow(expectedError);
+    expect(callbackStatus).toBe(expectedStatus);
+    expect(callbackPolicy).toContain("frame-ancestors 'none'");
+    expect(callbackBody).toContain(expectedPage);
   });
 });

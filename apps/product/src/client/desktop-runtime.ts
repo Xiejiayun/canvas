@@ -60,6 +60,7 @@ export interface CanvasDesktopBridge {
     archive(sessionId: string): Promise<void>;
   };
   readonly lifecycle: {
+    ready(): void;
     onBeforeClose(handler: () => Promise<void>): () => void;
     onNewSession(handler: () => void): () => void;
     onOpenModelSettings(handler: () => void): () => void;

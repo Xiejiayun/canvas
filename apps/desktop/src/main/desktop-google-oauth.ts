@@ -32,6 +32,10 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function callbackPage(title: string, message: string): string {
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>body{font:16px system-ui;display:grid;place-items:center;min-height:100vh;margin:0;background:#f7f8fa;color:#172033}main{max-width:32rem;padding:2rem;text-align:center}h1{font-size:1.5rem;margin:0 0 .75rem}p{line-height:1.5;margin:0;color:#536074}</style><main><h1>${title}</h1><p>${message}</p></main></html>`;
+}
+
 export function googleAuthorizationUrl(input: {
   endpoint?: string;
   clientId: string;
@@ -101,17 +105,38 @@ export class DesktopGoogleOAuthService {
           const returnedState = url.searchParams.get("state") ?? "";
           const code = url.searchParams.get("code");
           const oauthError = url.searchParams.get("error");
-          response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-          response.end("<!doctype html><meta charset=utf-8><title>Canvas sign-in</title><style>body{font:16px system-ui;display:grid;place-items:center;height:100vh;margin:0;color:#172033}main{text-align:center}</style><main><h1>Return to Canvas</h1><p>You can close this window.</p></main>");
+          const validState = sameSecret(returnedState, state);
+          const result = !validState
+            ? { status: 400, title: "Sign-in could not be verified", message: "Return to Canvas and start Google sign-in again." }
+            : oauthError === "access_denied"
+              ? { status: 200, title: "Sign-in canceled", message: "No changes were made. You can close this window and return to Canvas." }
+              : oauthError !== null
+                ? { status: 400, title: "Sign-in could not be completed", message: "Return to Canvas to review the error and try again." }
+                : code === null || code === ""
+                  ? { status: 400, title: "Sign-in could not be completed", message: "Google returned no authorization code. Return to Canvas and try again." }
+                  : { status: 200, title: "Authorization received", message: "Canvas is finishing sign-in. You can close this window." };
+          response.writeHead(result.status, {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "referrer-policy": "no-referrer",
+            "x-content-type-options": "nosniff",
+          });
+          response.end(callbackPage(result.title, result.message));
           if (callbackTimeout !== undefined) clearTimeout(callbackTimeout);
-          if (!sameSecret(returnedState, state)) reject(new Error("Google sign-in state did not match."));
+          if (!validState) reject(new Error("Google sign-in state did not match."));
+          else if (oauthError === "access_denied") reject(new Error("Google sign-in was canceled."));
           else if (oauthError !== null) reject(new Error(`Google sign-in was not completed (${oauthError}).`));
           else if (code === null || code === "") reject(new Error("Google sign-in returned no authorization code."));
           else resolve(code);
         });
       });
-      await this.#openExternal(googleAuthorizationUrl({ endpoint: this.#authorizationEndpoint, clientId, redirectUri, state, codeChallenge: challenge }));
-      const code = await callback;
+      const [, authorization] = await Promise.all([
+        this.#openExternal(googleAuthorizationUrl({ endpoint: this.#authorizationEndpoint, clientId, redirectUri, state, codeChallenge: challenge })),
+        callback.then((code) => ({ code }), (error: unknown) => ({ error })),
+      ]);
+      if ("error" in authorization) throw authorization.error;
+      const { code } = authorization;
       const tokenResponse = await this.#fetch(this.#tokenEndpoint, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },

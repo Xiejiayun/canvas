@@ -80,13 +80,17 @@ export class DesktopAccountStore {
   state(): DesktopAccountState {
     const clientId = this.clientId();
     if (!existsSync(this.#sessionPath)) return { googleClientId: clientId };
-    if (!this.#cipher.isAvailable()) throw new Error("Operating-system credential decryption is unavailable.");
-    const session = record(JSON.parse(this.#cipher.decrypt(readFileSync(this.#sessionPath))) as unknown);
-    const savedAccount = session?.["account"];
-    return {
-      googleClientId: clientId,
-      ...(session?.["clientId"] === clientId && savedAccount !== undefined ? { account: account(savedAccount) } : {}),
-    };
+    try {
+      if (!this.#cipher.isAvailable()) return { googleClientId: clientId };
+      const session = record(JSON.parse(this.#cipher.decrypt(readFileSync(this.#sessionPath))) as unknown);
+      const savedAccount = session?.["account"];
+      return {
+        googleClientId: clientId,
+        ...(session?.["clientId"] === clientId && savedAccount !== undefined ? { account: account(savedAccount) } : {}),
+      };
+    } catch {
+      return { googleClientId: clientId };
+    }
   }
 
   saveClientId(value: unknown): DesktopAccountState {

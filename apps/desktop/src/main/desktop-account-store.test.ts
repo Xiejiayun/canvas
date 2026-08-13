@@ -57,4 +57,20 @@ describe("DesktopAccountStore", () => {
       account: { actorId: "google:subject-2", subject: "subject-2", email: "second@example.com", displayName: "Second", authMethod: "google" },
     })).toThrow(/changed while sign-in/u);
   });
+
+  it("degrades to signed out when the operating-system credential cannot be decrypted", () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-account-"));
+    directories.push(directory);
+    const stored = new DesktopAccountStore(directory, cipher);
+    stored.saveClientId("desktop-client.apps.googleusercontent.com");
+    stored.saveAuthenticated("desktop-client.apps.googleusercontent.com", {
+      account: { actorId: "google:subject-1", subject: "subject-1", email: "owner@example.com", displayName: "Owner", authMethod: "google" },
+      refreshToken: "refresh-token",
+    });
+
+    const locked = new DesktopAccountStore(directory, { isAvailable: () => false, encrypt: cipher.encrypt, decrypt: () => { throw new Error("locked"); } });
+    expect(locked.state()).toEqual({ googleClientId: "desktop-client.apps.googleusercontent.com" });
+    const unreadable = new DesktopAccountStore(directory, { isAvailable: () => true, encrypt: cipher.encrypt, decrypt: () => { throw new Error("denied"); } });
+    expect(unreadable.state()).toEqual({ googleClientId: "desktop-client.apps.googleusercontent.com" });
+  });
 });

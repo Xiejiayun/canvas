@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
     archive: (sessionId: string): Promise<void> => ipcRenderer.invoke("sessions:archive", sessionId) as Promise<void>,
   }),
   lifecycle: Object.freeze({
+    ready: (): void => ipcRenderer.send("app:renderer-ready"),
     onBeforeClose: (handler: () => Promise<void>): (() => void) => {
       const listener = () => {
         void Promise.resolve().then(handler).catch(() => undefined).finally(() => ipcRenderer.send("app:close-ready"));

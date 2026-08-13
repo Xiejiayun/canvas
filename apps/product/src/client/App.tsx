@@ -900,6 +900,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       lifecycle.onOpenModelSettings(openDesktopSettings),
       lifecycle.onOpenAccount(openDesktopAccount),
     ];
+    lifecycle.ready();
     return () => dispose.forEach((cleanup) => cleanup());
   }, [newSession, openDesktopAccount, openDesktopSettings]);
 

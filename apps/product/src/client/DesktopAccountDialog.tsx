@@ -54,7 +54,10 @@ export function DesktopAccountDialog({ open, onClose, onState }: { open: boolean
       const next = await desktop.accounts.signInWithGoogle();
       apply(next);
       setMessage("Google account connected. Local sessions remain available offline.");
-    })().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Google sign-in failed.")).finally(() => setStatus("idle"));
+    })().catch((reason: unknown) => {
+      setMessage(undefined);
+      setError(reason instanceof Error ? reason.message : "Google sign-in failed.");
+    }).finally(() => setStatus("idle"));
   };
   const persistClientId = () => {
     setStatus("saving");

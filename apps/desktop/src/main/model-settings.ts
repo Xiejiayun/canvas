@@ -101,8 +101,13 @@ export class ModelSettingsStore {
 
   #credentialFor(baseUrl: string): string | undefined {
     if (!existsSync(this.#credentialPath)) return undefined;
-    if (!this.#cipher.isAvailable()) throw new Error("Operating-system credential decryption is unavailable.");
-    const payload = record(JSON.parse(this.#cipher.decrypt(readFileSync(this.#credentialPath))) as unknown);
+    if (!this.#cipher.isAvailable()) throw new Error("The saved model API key is unavailable. Unlock the operating-system credential store or remove the key in Model Settings.");
+    let payload: Record<string, unknown> | undefined;
+    try {
+      payload = record(JSON.parse(this.#cipher.decrypt(readFileSync(this.#credentialPath))) as unknown);
+    } catch {
+      throw new Error("The saved model API key could not be decrypted. Unlock the operating-system credential store or remove the key in Model Settings.");
+    }
     if (payload === undefined || payload["baseUrl"] !== baseUrl || typeof payload["apiKey"] !== "string") return undefined;
     return payload["apiKey"];
   }
@@ -113,7 +118,7 @@ export class ModelSettingsStore {
       const parsed = JSON.parse(readFileSync(this.#settingsPath, "utf8")) as unknown;
       settings = normalizeModelSettings(parsed, false);
     }
-    return { ...settings, hasApiKey: this.#credentialFor(settings.baseUrl) !== undefined };
+    return { ...settings, hasApiKey: existsSync(this.#credentialPath) };
   }
 
   save(value: unknown): PublicModelSettings {
@@ -122,6 +127,7 @@ export class ModelSettingsStore {
     const settings = normalizeModelSettings(input);
     const apiKey = input["apiKey"];
     const clearApiKey = input["clearApiKey"] === true;
+    const previousBaseUrl = this.get().baseUrl;
     if (clearApiKey && typeof apiKey === "string" && apiKey.trim() !== "") {
       throw new Error("Choose either replacing or clearing the API key.");
     }
@@ -132,7 +138,7 @@ export class ModelSettingsStore {
       this.#writeAtomic(this.#credentialPath, this.#cipher.encrypt(JSON.stringify({ baseUrl: settings.baseUrl, apiKey: apiKey.trim() })));
     } else if (clearApiKey) {
       rmSync(this.#credentialPath, { force: true });
-    } else if (this.apiKey(settings.baseUrl) === undefined) {
+    } else if (settings.baseUrl !== previousBaseUrl) {
       rmSync(this.#credentialPath, { force: true });
     }
     this.#writeAtomic(this.#settingsPath, `${JSON.stringify(settings, null, 2)}\n`);

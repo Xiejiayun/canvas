@@ -97,6 +97,7 @@ interface WorkspaceShellProps {
 }
 
 function primaryModifierLabel(): string {
+  if (typeof window !== "undefined" && window.canvasDesktop?.platform === "darwin") return "⌘";
   if (typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)) return "⌘";
   return "Ctrl";
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, safeStorage, session, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, safeStorage, session, shell } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,6 +6,7 @@ import { LocalSessionStore } from "./local-session-store.js";
 import { DesktopAccountStore } from "./desktop-account-store.js";
 import { DesktopGoogleOAuthService } from "./desktop-google-oauth.js";
 import { DesktopModelService } from "./desktop-model-service.js";
+import { applicationMenuTemplate } from "./application-menu.js";
 import { ModelSettingsStore, type CredentialCipher, type ModelSettingsDraft } from "./model-settings.js";
 import { isExternalUrl } from "./navigation.js";
 
@@ -17,6 +18,14 @@ let desktopModels: DesktopModelService | undefined;
 let desktopAccounts: DesktopAccountStore | undefined;
 let googleOAuth: DesktopGoogleOAuthService | undefined;
 let accountMutationQueue = Promise.resolve();
+let quitRequested = false;
+
+interface ApplicationWindowState {
+  rendererReady: boolean;
+  pendingChannels: string[];
+}
+
+const applicationWindows = new Map<number, ApplicationWindowState>();
 
 function modelService(): DesktopModelService {
   if (desktopModels === undefined) throw new Error("Desktop model service is not ready.");
@@ -43,27 +52,53 @@ function rendererEntry(): string {
   return app.isPackaged ? packagedRenderer : developmentRenderer;
 }
 
-function sendToFocusedWindow(channel: string): void {
-  (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0])?.webContents.send(channel);
+function focusWindow(window: BrowserWindow): void {
+  if (window.isDestroyed()) return;
+  const focus = () => {
+    if (window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    if (process.platform === "darwin") app.focus({ steal: true });
+    window.focus();
+  };
+  if (!window.isVisible() && window.webContents.isLoadingMainFrame()) window.once("ready-to-show", focus);
+  else focus();
+}
+
+function ensureWindow(): BrowserWindow {
+  return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? createWindow();
+}
+
+function sendToApplication(channel: string): void {
+  const send = () => {
+    const window = ensureWindow();
+    const state = applicationWindows.get(window.webContents.id);
+    if (state === undefined) return;
+    if (state.rendererReady) window.webContents.send(channel);
+    else state.pendingChannels.push(channel);
+    focusWindow(window);
+  };
+  if (app.isReady()) send();
+  else void app.whenReady().then(send);
+}
+
+function focusOrCreateWindow(): void {
+  const focus = () => focusWindow(ensureWindow());
+  if (app.isReady()) focus();
+  else void app.whenReady().then(focus);
 }
 
 function installApplicationMenu(): void {
-  const template: MenuItemConstructorOptions[] = [
-    {
-      label: "File",
-      submenu: [
-        { label: "New Canvas", accelerator: "CmdOrCtrl+N", click: () => sendToFocusedWindow("app:new-session") },
-        { type: "separator" },
-        { label: "Model Settings", accelerator: "CmdOrCtrl+,", click: () => sendToFocusedWindow("app:open-model-settings") },
-        { label: "Canvas Account", click: () => sendToFocusedWindow("app:open-account") },
-        { type: "separator" },
-        { role: "close" },
-      ],
+  const template = applicationMenuTemplate({
+    platform: process.platform,
+    applicationName: app.name,
+    development: !app.isPackaged,
+    actions: {
+      newSession: () => sendToApplication("app:new-session"),
+      openModelSettings: () => sendToApplication("app:open-model-settings"),
+      openAccount: () => sendToApplication("app:open-account"),
     },
-    { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
-    { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }, ...(app.isPackaged ? [] : [{ role: "toggleDevTools" as const }])] },
-    { label: "Window", submenu: [{ role: "minimize" }] },
-  ];
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
@@ -96,6 +131,8 @@ function createWindow(): BrowserWindow {
       webSecurity: true,
     },
   });
+  const state: ApplicationWindowState = { rendererReady: false, pendingChannels: [] };
+  applicationWindows.set(window.webContents.id, state);
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalUrl(url)) void shell.openExternal(url);
@@ -107,25 +144,30 @@ function createWindow(): BrowserWindow {
     if (isExternalUrl(url)) void shell.openExternal(url);
   });
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  window.webContents.on("did-start-loading", () => { state.rendererReady = false; });
   let closeApproved = false;
   let closeFallback: NodeJS.Timeout | undefined;
   const closeReady = (event: Electron.IpcMainEvent) => {
     if (event.sender !== window.webContents) return;
     closeApproved = true;
     if (closeFallback !== undefined) clearTimeout(closeFallback);
-    window.close();
+    if (quitRequested) app.quit();
+    else window.close();
   };
   ipcMain.on("app:close-ready", closeReady);
   window.on("close", (event) => {
-    if (closeApproved || window.webContents.isDestroyed()) return;
+    if (closeApproved || window.webContents.isDestroyed() || !state.rendererReady) return;
     event.preventDefault();
+    if (closeFallback !== undefined) return;
     window.webContents.send("app:before-close");
-    closeFallback ??= setTimeout(() => {
+    closeFallback = setTimeout(() => {
       closeApproved = true;
-      window.close();
+      if (quitRequested) app.quit();
+      else window.close();
     }, 4_000);
   });
   window.on("closed", () => {
+    applicationWindows.delete(window.webContents.id);
     ipcMain.removeListener("app:close-ready", closeReady);
     if (closeFallback !== undefined) clearTimeout(closeFallback);
   });
@@ -139,6 +181,12 @@ if (!ownsInstance) {
   app.quit();
 } else {
   ipcMain.handle("app:get-version", () => app.getVersion());
+  ipcMain.on("app:renderer-ready", (event) => {
+    const state = applicationWindows.get(event.sender.id);
+    if (state === undefined || state.rendererReady) return;
+    state.rendererReady = true;
+    for (const channel of state.pendingChannels.splice(0)) event.sender.send(channel);
+  });
   ipcMain.handle("sessions:list", () => localSessions?.list() ?? []);
   ipcMain.handle("sessions:read", (_event, sessionId: unknown) => {
     if (typeof sessionId !== "string") throw new Error("Session id must be a string.");
@@ -164,26 +212,39 @@ if (!ownsInstance) {
     localSessions?.setActiveAccount(state.account?.actorId);
     return state;
   }));
-  ipcMain.handle("accounts:sign-in-google", () => serializeAccountMutation(async () => {
-    const clientId = accountStore().clientId();
-    if (clientId === "") throw new Error("Configure a Google OAuth Desktop client ID first.");
-    const authenticated = await googleAuth().signIn(clientId);
-    const state = accountStore().saveAuthenticated(clientId, authenticated);
-    localSessions?.setActiveAccount(state.account?.actorId);
-    return state;
-  }));
+  ipcMain.handle("accounts:sign-in-google", (event) => {
+    const initiatingWindow = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    return serializeAccountMutation(async () => {
+      try {
+        const clientId = accountStore().clientId();
+        if (clientId === "") throw new Error("Configure a Google OAuth Desktop client ID first.");
+        const authenticated = await googleAuth().signIn(clientId);
+        const state = accountStore().saveAuthenticated(clientId, authenticated);
+        localSessions?.setActiveAccount(state.account?.actorId);
+        return state;
+      } finally {
+        if (!quitRequested && initiatingWindow !== undefined && !initiatingWindow.isDestroyed()) focusWindow(initiatingWindow);
+      }
+    });
+  });
   ipcMain.handle("accounts:disconnect", () => serializeAccountMutation(() => {
     const state = accountStore().disconnect();
     localSessions?.setActiveAccount(undefined);
     return state;
   }));
   app.on("second-instance", () => {
-    const window = BrowserWindow.getAllWindows()[0];
-    if (window === undefined) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
+    focusOrCreateWindow();
   });
+  app.on("before-quit", () => { quitRequested = true; });
   void app.whenReady().then(() => {
+    app.setAboutPanelOptions({
+      applicationName: "Canvas",
+      applicationVersion: app.getVersion(),
+      copyright: "Copyright © 2026 Societas",
+    });
+    if (process.platform === "darwin" && !app.isPackaged && app.dock !== undefined) {
+      app.dock.setIcon(join(moduleDirectory, "../../assets/icon.png"));
+    }
     const userData = app.getPath("userData");
     localSessions = new LocalSessionStore(join(userData, "canvas.sqlite3"));
     const cipher: CredentialCipher = {
