@@ -10,6 +10,9 @@ concurrency:
   group: windows-desktop-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  CANVAS_GOOGLE_CLIENT_ID: ${{ vars.CANVAS_GOOGLE_CLIENT_ID }}
+
 jobs:
   package:
     runs-on: windows-latest
@@ -26,6 +29,8 @@ jobs:
           node-version: 24.14.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium for repository tests
+        run: pnpm --filter @societas/browser-runner exec playwright install chromium
       - name: Verify source belongs to main
         shell: pwsh
         run: |
