@@ -81,6 +81,7 @@ try {
   log("Smoke: native Settings action reached the renderer.");
 
   await closeCurrentWindow(initialWindow);
+  await delay(250);
   if (application.process().exitCode !== null) throw new Error("Closing the final window quit the macOS application.");
   log("Smoke: closing the final window keeps the application alive.");
 
