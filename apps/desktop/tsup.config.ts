@@ -5,6 +5,7 @@ export default defineConfig([
     entry: { "main/index": "src/main/index.ts" },
     external: ["electron", "node:sqlite"],
     format: ["esm"],
+    noExternal: [/^@societas\//],
     outDir: "dist",
     platform: "node",
     sourcemap: true,

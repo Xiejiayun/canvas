@@ -528,7 +528,7 @@ describe("development LLM product adapter", () => {
     });
 
     expect(calls[0]?.input).toBe("/api/dev/diagram-generation");
-    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ intent: "Show how the online ordering system is deployed", prototypeId: "llm-diagram" });
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ intent: "Show how the online ordering system is deployed", prototypeId: "llm-diagram", artifactKind: "diagram" });
     const prototype = snapshot.prototypes[0];
     expect(prototype).toMatchObject({ kind: "diagram", diagramType: "deployment", x: 12, y: 24, width: 960, height: 620 });
     expect(prototype?.kind === "diagram" ? prototype.nodes[1]?.shape : undefined).toBe("database");

@@ -14,6 +14,27 @@ export interface DesktopSessionRecord extends DesktopSessionSummary {
   snapshot: WorkspaceSnapshot;
 }
 
+export type DesktopModelProtocol = "openai-chat-completions" | "openai-responses";
+
+export interface DesktopModelSettings {
+  protocol: DesktopModelProtocol;
+  baseUrl: string;
+  model: string;
+  timeoutMs: number;
+  hasApiKey: boolean;
+}
+
+export interface DesktopModelSettingsDraft extends Omit<DesktopModelSettings, "hasApiKey"> {
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
+export interface DesktopModelConnectionResult {
+  ok: true;
+  models: string[];
+  message: string;
+}
+
 export interface CanvasDesktopBridge {
   readonly platform: "win32" | "darwin" | "linux";
   getVersion(): Promise<string>;
@@ -25,6 +46,12 @@ export interface CanvasDesktopBridge {
   };
   readonly lifecycle: {
     onBeforeClose(handler: () => Promise<void>): () => void;
+  };
+  readonly models: {
+    getSettings(): Promise<DesktopModelSettings>;
+    saveSettings(input: DesktopModelSettingsDraft): Promise<DesktopModelSettings>;
+    testConnection(input: DesktopModelSettingsDraft): Promise<DesktopModelConnectionResult>;
+    generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string }): Promise<{ document: unknown; providerId: string }>;
   };
 }
 

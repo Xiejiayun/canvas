@@ -1,7 +1,7 @@
 import {
   diagramTypeForIntent,
+  isDiagramType,
   validatePrototypeArtifactDocument,
-  type DiagramPrototypeDocument,
   type PrototypeArtifactDocument,
 } from "@societas/prototype-artifacts";
 import {
@@ -29,6 +29,7 @@ import {
   type UiPrototype,
   type WorkspaceSnapshot,
 } from "./model";
+import type { CanvasDesktopBridge } from "./desktop-runtime";
 
 export interface ProductAdapter {
   loadWorkspace(): Promise<WorkspaceSnapshot>;
@@ -100,6 +101,7 @@ export interface FixtureAdapterOptions {
 export interface LlmProductAdapterOptions {
   fetch?: FetchLike;
   now?: () => string;
+  generateAllKinds?: boolean;
 }
 
 function defaultProjectContext(now: string): ProjectContextRevision {
@@ -335,42 +337,48 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
   };
 }
 
-async function generateLlmDiagram(
+async function generateLlmPrototype(
   fetcher: FetchLike,
   intent: string,
   placeholderId: string,
   anchor: { x: number; y: number },
-  diagramType?: DiagramType,
+  artifactKind: "mobile" | "web" | "diagram" | DiagramType,
   onProgress?: (phase: GenerationPhase) => void,
 ): Promise<Prototype> {
   onProgress?.("structuring");
   const response = await fetcher("/api/dev/diagram-generation", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ intent, prototypeId: placeholderId, ...(diagramType === undefined ? {} : { diagramType }) }),
+    body: JSON.stringify({
+      intent,
+      prototypeId: placeholderId,
+      artifactKind,
+      ...(isDiagramType(artifactKind) ? { diagramType: artifactKind } : {}),
+    }),
   });
   const body = object(await response.json());
   if (!response.ok) {
     const error = body["error"];
     const message = typeof error === "object" && error !== null && typeof object(error)["message"] === "string"
       ? object(error)["message"] as string
-      : `LLM Diagram generation failed (${response.status}).`;
+      : `LLM artifact generation failed (${response.status}).`;
     throw new Error(message);
   }
   const document = body["document"];
   onProgress?.("validating");
   validatePrototypeArtifactDocument(document);
-  if (document.kind !== "diagram") throw new Error("LLM returned a non-Diagram artifact.");
-  const bounds = Object.values(document.nodes).reduce(
-    (size, node) => ({ width: Math.max(size.width, node.x + node.width + 80), height: Math.max(size.height, node.y + node.height + 80) }),
-    { width: 960, height: 620 },
-  );
+  const placement = document.kind === "diagram"
+    ? Object.values(document.nodes).reduce(
+        (size, node) => ({ ...size, width: Math.max(size.width, node.x + node.width + 80), height: Math.max(size.height, node.y + node.height + 80) }),
+        { transform: anchor, width: 960, height: 620 },
+      )
+    : { transform: anchor };
   const prototype = prototypeFromRevision({
     revisionId: `development:${placeholderId}`,
     revisionNumber: 1,
     status: "draft",
-    document: document as DiagramPrototypeDocument as unknown as ArtifactDocument,
-  }, { transform: anchor, ...bounds });
+    document: document as PrototypeArtifactDocument as unknown as ArtifactDocument,
+  }, placement);
   onProgress?.("rendering");
   return prototype;
 }
@@ -378,6 +386,7 @@ async function generateLlmDiagram(
 export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}): ProductAdapter {
   const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
   const now = options.now ?? (() => new Date().toISOString());
+  const generateAllKinds = options.generateAllKinds === true;
   const fixture = createFixtureProductAdapter({ delayMs: 0, now });
   return {
     loadWorkspace: fixture.loadWorkspace,
@@ -386,10 +395,15 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
     loadProjectContext: fixture.loadProjectContext,
     saveProjectContext: fixture.saveProjectContext,
     async createWorkspace(request) {
-      if (request.preset !== "custom" || request.customOutput !== "software-diagram") {
+      const artifactKind = request.preset === "custom" && request.customOutput === "software-diagram"
+        ? request.diagramType ?? "diagram"
+        : request.preset === "mobile" || request.preset === "web"
+          ? request.preset
+          : undefined;
+      if (artifactKind === undefined || (!generateAllKinds && artifactKind !== "diagram" && !isDiagramType(artifactKind))) {
         return fixture.createWorkspace(request);
       }
-      const prototype = await generateLlmDiagram(fetcher, request.intent, request.placeholderId, request.anchor, request.diagramType, request.onProgress);
+      const prototype = await generateLlmPrototype(fetcher, request.intent, request.placeholderId, request.anchor, artifactKind, request.onProgress);
       return {
         projectId: `project:${request.placeholderId}`,
         projectName: request.intent.trim().slice(0, 42) || "Untitled project",
@@ -402,27 +416,60 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
       };
     },
     async generate(request) {
-      const modifyingDiagram = request.currentPrototype?.kind === "diagram"
+      const modifyingArtifact = request.currentPrototype !== undefined
         && request.scope !== "canvas"
         && request.scope !== "generate-here";
-      const requestedType = modifyingDiagram && request.currentPrototype?.kind === "diagram"
-        ? request.currentPrototype.diagramType
-        : diagramTypeForIntent(request.prompt);
-      const requestsDiagram = modifyingDiagram
-        || requestedType !== undefined
-        || request.prompt.toLowerCase().includes("diagram")
-        || request.prompt.includes("图");
-      if (!requestsDiagram) return fixture.generate(request);
-      const intent = modifyingDiagram && request.currentPrototype?.kind === "diagram"
-        ? `${request.prompt}\n\nCurrent Diagram data:\n${JSON.stringify({ diagramType: request.currentPrototype.diagramType, nodes: request.currentPrototype.nodes, edges: request.currentPrototype.edges })}`
+      const inferredDiagramType = diagramTypeForIntent(request.prompt);
+      const normalizedPrompt = request.prompt.toLowerCase();
+      const requestedKind = modifyingArtifact
+        ? request.currentPrototype?.kind === "diagram" ? request.currentPrototype.diagramType : request.currentPrototype?.kind
+        : inferredDiagramType
+          ?? (normalizedPrompt.includes("diagram") || request.prompt.includes("图") ? "diagram" : undefined)
+          ?? (generateAllKinds && (normalizedPrompt.includes("mobile") || normalizedPrompt.includes("app")) ? "mobile" : undefined)
+          ?? (generateAllKinds && (normalizedPrompt.includes("web") || normalizedPrompt.includes("dashboard") || normalizedPrompt.includes("site")) ? "web" : undefined);
+      if (requestedKind === undefined || requestedKind === "blank") return fixture.generate(request);
+      const intent = modifyingArtifact
+        ? `${request.prompt}\n\nCurrent editable artifact data:\n${JSON.stringify(request.currentPrototype)}`
         : request.prompt;
-      return generateLlmDiagram(fetcher, intent, request.placeholderId, request.anchor, requestedType, request.onProgress);
+      return generateLlmPrototype(fetcher, intent, request.placeholderId, request.anchor, requestedKind, request.onProgress);
     },
     keep: fixture.keep,
     saveDraft: fixture.saveDraft,
     discard: fixture.discard,
     organize: fixture.organize,
   };
+}
+
+export function createDesktopProductAdapter(bridge: CanvasDesktopBridge): ProductAdapter {
+  return createLlmProductAdapter({
+    generateAllKinds: true,
+    fetch: async (input, init) => {
+      if (input !== "/api/dev/diagram-generation" || init?.method !== "POST" || typeof init.body !== "string") {
+        return { ok: false, status: 404, json: async () => ({ error: { message: "Desktop model route was not found." } }) };
+      }
+      try {
+        const body = object(JSON.parse(init.body) as unknown);
+        const intent = body["intent"];
+        const prototypeId = body["prototypeId"];
+        const artifactKind = body["artifactKind"];
+        if (typeof intent !== "string" || typeof prototypeId !== "string" || typeof artifactKind !== "string") {
+          throw new Error("Desktop artifact generation request is invalid.");
+        }
+        const result = await bridge.models.generatePrototype({
+          intent,
+          prototypeId,
+          artifactKind,
+        });
+        return { ok: true, status: 200, json: async () => result };
+      } catch (error) {
+        return {
+          ok: false,
+          status: 500,
+          json: async () => ({ error: { message: error instanceof Error ? error.message : "Desktop artifact generation failed." } }),
+        };
+      }
+    },
+  });
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;

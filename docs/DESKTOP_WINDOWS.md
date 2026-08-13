@@ -4,7 +4,8 @@
 
 Canvas Desktop reuses the Web editor and keeps desktop-only authority in the
 Electron main process. The renderer never receives Node.js access, OAuth tokens,
-or model credentials.
+or stored model credentials. A newly entered model key crosses the preload bridge
+once for encryption and can never be read back by the page.
 
 ```text
 React/Vite renderer
@@ -25,6 +26,19 @@ per-user application-data directory. Each save increments a local revision and
 coalesces a versioned workspace mutation in `sync_outbox`. A future server adapter
 can push these stable session IDs and snapshots without changing renderer state or
 moving model credentials into the database.
+
+## Model connections
+
+The default profile targets the keyless local endpoint
+`http://127.0.0.1:11434/v1`. The settings dialog supports OpenAI-compatible Chat
+Completions and Responses APIs, model discovery through `/models`, manual model
+IDs, bounded timeouts, and optional keys. Remote endpoints must use HTTPS.
+The configured provider generates validated editable Web, Mobile, and Diagram
+artifacts; unsupported or invalid model output is rejected before rendering.
+
+API keys are encrypted with Electron `safeStorage` (Windows DPAPI) in a separate
+credential file. A credential is bound to its exact Base URL; changing endpoints
+never forwards an existing key. The renderer receives only `hasApiKey`.
 
 ## Windows milestones
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PromptContextProjection } from "@societas/project-context";
 
-import { AerialPrototypeGenerationProvider } from "../src/index.js";
+import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider } from "../src/index.js";
 
 function promptContext(): PromptContextProjection {
   return {
@@ -113,6 +113,44 @@ test("Aerial provider calls the local Responses API and closes output into a UI 
   assert.equal(root?.type === "container" ? root.childIds.length : undefined, 3);
   assert.equal(action?.type === "button" ? action.label : undefined, "Open dispatch");
   assert.equal(action?.type === "button" ? action.navigateToPageId : undefined, "prototype-1:page:2");
+});
+
+test("OpenAI-compatible provider supports keyless local Chat Completions", async () => {
+  let requestedUrl = "";
+  let requestedInit: RequestInit | undefined;
+  const provider = new OpenAiPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:11434/v1/",
+    model: "local-canvas-model",
+    timeoutMs: 5_000,
+    protocol: "openai-chat-completions",
+    fetchImpl: (async (input, init) => {
+      requestedUrl = String(input);
+      requestedInit = init;
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: `\`\`\`json\n${JSON.stringify(artifact)}\n\`\`\`` } }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+  });
+
+  const result = await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-local-chat",
+    intent: "Coordinate field operations",
+    now: "2026-08-13T00:00:00.000Z",
+  });
+
+  assert.equal(requestedUrl, "http://127.0.0.1:11434/v1/chat/completions");
+  assert.equal(new Headers(requestedInit?.headers).has("authorization"), false);
+  const body = JSON.parse(String(requestedInit?.body)) as Record<string, unknown>;
+  assert.equal(body["model"], "local-canvas-model");
+  assert.equal(body["max_completion_tokens"], 8_000);
+  assert.equal(body["max_tokens"], undefined);
+  const responseFormat = body["response_format"] as { type: string; json_schema: Record<string, unknown> };
+  assert.equal(responseFormat.type, "json_schema");
+  assert.deepEqual(Object.keys(responseFormat.json_schema).sort(), ["name", "schema", "strict"]);
+  assert.equal(responseFormat.json_schema["name"], "canvas_ui_artifact");
+  assert.equal(result.document.kind, "ui");
+  assert.equal(result.providerId, "openai-chat-completions");
 });
 
 test("Aerial provider fails closed on an upstream error", async () => {

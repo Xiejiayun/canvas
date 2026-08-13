@@ -14,7 +14,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@societas/product": "workspace:*"
+    "@societas/product": "workspace:*",
+    "@societas/product-runtime": "workspace:*",
+    "@societas/prototype-artifacts": "workspace:*"
   },
   "devDependencies": {
     "electron": "43.4.0",

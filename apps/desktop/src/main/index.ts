@@ -1,14 +1,22 @@
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, ipcMain, safeStorage, shell } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { LocalSessionStore } from "./local-session-store.js";
+import { DesktopModelService } from "./desktop-model-service.js";
+import { ModelSettingsStore, type ModelSettingsDraft } from "./model-settings.js";
 import { isExternalUrl } from "./navigation.js";
 
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const developmentRenderer = join(moduleDirectory, "../../../product/dist/desktop/index.html");
 const packagedRenderer = join(process.resourcesPath, "renderer/index.html");
 let localSessions: LocalSessionStore | undefined;
+let desktopModels: DesktopModelService | undefined;
+
+function modelService(): DesktopModelService {
+  if (desktopModels === undefined) throw new Error("Desktop model service is not ready.");
+  return desktopModels;
+}
 
 function rendererEntry(): string {
   return app.isPackaged ? packagedRenderer : developmentRenderer;
@@ -92,6 +100,10 @@ if (!ownsInstance) {
     if (typeof sessionId !== "string") throw new Error("Session id must be a string.");
     localSessions?.archive(sessionId);
   });
+  ipcMain.handle("models:get-settings", () => modelService().getSettings());
+  ipcMain.handle("models:save-settings", (_event, input: unknown) => modelService().saveSettings(input as ModelSettingsDraft));
+  ipcMain.handle("models:test-connection", (_event, input: unknown) => modelService().testConnection(input));
+  ipcMain.handle("models:generate-prototype", (_event, input: unknown) => modelService().generatePrototype(input));
   app.on("second-instance", () => {
     const window = BrowserWindow.getAllWindows()[0];
     if (window === undefined) return;
@@ -99,7 +111,13 @@ if (!ownsInstance) {
     window.focus();
   });
   void app.whenReady().then(() => {
-    localSessions = new LocalSessionStore(join(app.getPath("userData"), "canvas.sqlite3"));
+    const userData = app.getPath("userData");
+    localSessions = new LocalSessionStore(join(userData, "canvas.sqlite3"));
+    desktopModels = new DesktopModelService(new ModelSettingsStore(join(userData, "settings"), {
+      isAvailable: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (value) => safeStorage.encryptString(value),
+      decrypt: (value) => safeStorage.decryptString(value),
+    }));
     createWindow();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -108,6 +126,7 @@ if (!ownsInstance) {
   app.on("will-quit", () => {
     localSessions?.close();
     localSessions = undefined;
+    desktopModels = undefined;
   });
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();

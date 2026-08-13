@@ -1,0 +1,60 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { ModelSettingsStore, normalizeModelSettings, type CredentialCipher } from "./model-settings";
+
+const directories: string[] = [];
+const cipher: CredentialCipher = {
+  isAvailable: () => true,
+  encrypt: (value) => Buffer.from(`encrypted:${value}`, "utf8"),
+  decrypt: (value) => value.toString("utf8").replace(/^encrypted:/u, ""),
+};
+
+function store(): { directory: string; value: ModelSettingsStore } {
+  const directory = mkdtempSync(join(tmpdir(), "canvas-model-settings-"));
+  directories.push(directory);
+  return { directory, value: new ModelSettingsStore(directory, cipher) };
+}
+
+afterEach(() => directories.splice(0).forEach((directory) => rmSync(directory, { force: true, recursive: true })));
+
+describe("ModelSettingsStore", () => {
+  it("defaults to a keyless loopback OpenAI-compatible endpoint", () => {
+    expect(store().value.get()).toEqual({
+      protocol: "openai-chat-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "",
+      timeoutMs: 120_000,
+      hasApiKey: false,
+    });
+  });
+
+  it("encrypts credentials separately and never returns the API key", () => {
+    const { directory, value } = store();
+    const saved = value.save({
+      protocol: "openai-responses",
+      baseUrl: "https://models.example.com/v1/",
+      model: "canvas-model",
+      timeoutMs: 90_000,
+      apiKey: "super-secret-key",
+    });
+
+    expect(saved).toMatchObject({ baseUrl: "https://models.example.com/v1", hasApiKey: true });
+    expect(JSON.stringify(saved)).not.toContain("super-secret-key");
+    expect(readFileSync(join(directory, "model-settings.json"), "utf8")).not.toContain("super-secret-key");
+    expect(value.resolve().apiKey).toBe("super-secret-key");
+    expect(value.save({ ...saved, model: "canvas-model-v2" }).model).toBe("canvas-model-v2");
+    expect(value.save({ ...saved, baseUrl: "https://other.example.com/v1" }).hasApiKey).toBe(false);
+  });
+
+  it("rejects remote plaintext HTTP before a credential can be sent", () => {
+    expect(() => normalizeModelSettings({
+      protocol: "openai-chat-completions",
+      baseUrl: "http://models.example.com/v1",
+      model: "unsafe",
+      timeoutMs: 30_000,
+    })).toThrow(/HTTPS or loopback HTTP/u);
+  });
+});

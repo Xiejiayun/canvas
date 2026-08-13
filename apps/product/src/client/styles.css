@@ -329,6 +329,39 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
 .recent-card-preview i:nth-child(3) { background: #ecfdf5; }
 .recent-card-preview i:nth-child(4) { background: #fff7ed; }
 
+.desktop-settings-backdrop { position: fixed; z-index: 500; inset: 0; display: grid; place-items: center; padding: 24px; background: rgb(17 24 39 / 30%); backdrop-filter: blur(8px); }
+.desktop-settings-dialog { width: min(580px, 100%); max-height: min(760px, calc(100vh - 48px)); overflow: auto; border: 1px solid #dedfe3; border-radius: 20px; background: #fff; color: #17191e; box-shadow: 0 28px 80px rgb(15 23 42 / 24%); }
+.desktop-settings-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 22px 24px 18px; border-bottom: 1px solid #eceef1; }
+.desktop-settings-dialog > header > div { display: flex; align-items: center; gap: 12px; }
+.desktop-settings-dialog > header > div > span { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 11px; background: #171717; color: #fff; }
+.desktop-settings-dialog h2 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
+.desktop-settings-dialog header p { margin: 4px 0 0; color: #7a818c; font-size: 11px; }
+.desktop-settings-dialog header > button { display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 0; border-radius: 9px; background: transparent; color: #68707c; }
+.desktop-settings-dialog header > button:hover { background: #f2f3f5; color: #171717; }
+.desktop-settings-dialog form { display: grid; gap: 16px; padding: 22px 24px 24px; }
+.desktop-settings-dialog form > label { display: grid; gap: 7px; color: #303640; font-size: 11px; font-weight: 650; }
+.desktop-settings-dialog label > span { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.desktop-settings-dialog label > span em { color: #9298a1; font-size: 9px; font-style: normal; font-weight: 500; }
+.desktop-settings-dialog label > small { color: #8a919b; font-size: 9px; font-weight: 500; }
+.desktop-settings-dialog input:not([type="checkbox"]), .desktop-settings-dialog select { width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid #d9dce1; border-radius: 10px; background: #fff; color: #17191e; font: inherit; font-size: 11px; outline: 0; }
+.desktop-settings-dialog input:focus, .desktop-settings-dialog select:focus { border-color: #8b8f98; box-shadow: 0 0 0 3px rgb(17 24 39 / 6%); }
+.desktop-secret-input { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 6px; padding-left: 11px; border: 1px solid #d9dce1; border-radius: 10px; color: #7c8490; }
+.desktop-secret-input:focus-within { border-color: #8b8f98; box-shadow: 0 0 0 3px rgb(17 24 39 / 6%); }
+.desktop-secret-input input { min-height: 40px !important; padding-left: 0 !important; border: 0 !important; box-shadow: none !important; }
+.desktop-timeout { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.desktop-timeout em { color: #7c8490; font-size: 10px; font-style: normal; font-weight: 500; }
+.desktop-clear-key { display: flex !important; grid-template-columns: none; align-items: center; gap: 8px !important; color: #6b7280 !important; font-weight: 500 !important; }
+.desktop-clear-key input { width: 15px; height: 15px; accent-color: #171717; }
+.desktop-security-note { display: flex; align-items: center; gap: 9px; padding: 11px 12px; border-radius: 10px; background: #f4f7f2; color: #557044; font-size: 10px; }
+.desktop-settings-error, .desktop-settings-success { display: flex; align-items: center; gap: 7px; margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 10px; }
+.desktop-settings-error { background: #fef2f2; color: #a33b3b; }
+.desktop-settings-success { background: #f0f9f2; color: #347047; }
+.desktop-settings-dialog footer { display: flex; justify-content: flex-end; gap: 9px; padding-top: 3px; }
+.desktop-settings-dialog footer button { display: flex; min-height: 40px; align-items: center; justify-content: center; gap: 7px; padding: 0 15px; border: 1px solid #171717; border-radius: 10px; background: #171717; color: #fff; font-size: 10px; font-weight: 680; }
+.desktop-settings-dialog footer button.secondary { border-color: #d7d9dd; background: #fff; color: #303640; }
+.desktop-settings-dialog footer button:disabled { cursor: not-allowed; opacity: .48; }
+.desktop-settings-dialog .spin { animation: authSpin .8s linear infinite; }
+
 @media (max-width: 980px) {
   .home-shell { grid-template-columns: 232px minmax(0, 1fr); }
   .home-intro, .home-composer, .prompt-starters, .home-recent { width: min(100%, calc(100vw - 304px)); }

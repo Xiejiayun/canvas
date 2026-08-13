@@ -18,4 +18,10 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
       return () => ipcRenderer.removeListener("app:before-close", listener);
     },
   }),
+  models: Object.freeze({
+    getSettings: (): Promise<unknown> => ipcRenderer.invoke("models:get-settings") as Promise<unknown>,
+    saveSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-settings", input) as Promise<unknown>,
+    testConnection: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:test-connection", input) as Promise<unknown>,
+    generatePrototype: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:generate-prototype", input) as Promise<unknown>,
+  }),
 }));

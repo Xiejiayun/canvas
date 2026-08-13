@@ -44,6 +44,24 @@ interface AerialResponse {
   output?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
 }
 
+interface ChatCompletionsResponse {
+  choices?: Array<{ message?: { content?: string } }>;
+}
+
+export type OpenAiPrototypeGenerationProtocol = "openai-responses" | "openai-chat-completions";
+
+export interface OpenAiPrototypeGenerationProviderOptions {
+  baseUrl: string;
+  model: string;
+  timeoutMs: number;
+  protocol: OpenAiPrototypeGenerationProtocol;
+  apiKey?: string;
+  apiKeyFile?: string;
+  providerId?: string;
+  fetchImpl?: typeof fetch;
+  readApiKey?: (path: string) => Promise<string>;
+}
+
 export interface AerialPrototypeGenerationProviderOptions {
   baseUrl: string;
   apiKeyFile: string;
@@ -228,21 +246,21 @@ Avoid generic AI gradients, filler text, excessive cards, and vague labels.`;
 
 function record(value: unknown, label: string): JsonRecord {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`Aerial artifact: ${label} must be an object`);
+    throw new Error(`Generated artifact: ${label} must be an object`);
   }
   return value as JsonRecord;
 }
 
 function array(value: unknown, label: string, min: number, max: number): unknown[] {
   if (!Array.isArray(value) || value.length < min || value.length > max) {
-    throw new Error(`Aerial artifact: ${label} must contain ${min}-${max} entries`);
+    throw new Error(`Generated artifact: ${label} must contain ${min}-${max} entries`);
   }
   return value;
 }
 
 function text(value: unknown, label: string, maxLength = 240): string {
   if (typeof value !== "string" || value.trim().length === 0 || value.length > maxLength) {
-    throw new Error(`Aerial artifact: ${label} must be a non-empty string`);
+    throw new Error(`Generated artifact: ${label} must be a non-empty string`);
   }
   return value.trim();
 }
@@ -254,10 +272,10 @@ function optionalText(value: unknown, label: string, maxLength = 240): string | 
 
 function finite(value: unknown, label: string, options: { positive?: boolean; max?: number } = {}): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error(`Aerial artifact: ${label} must be finite`);
+    throw new Error(`Generated artifact: ${label} must be finite`);
   }
-  if (options.positive === true && value <= 0) throw new Error(`Aerial artifact: ${label} must be positive`);
-  if (options.max !== undefined && Math.abs(value) > options.max) throw new Error(`Aerial artifact: ${label} is too large`);
+  if (options.positive === true && value <= 0) throw new Error(`Generated artifact: ${label} must be positive`);
+  if (options.max !== undefined && Math.abs(value) > options.max) throw new Error(`Generated artifact: ${label} is too large`);
   return value;
 }
 
@@ -268,13 +286,13 @@ function optionalFinite(value: unknown, label: string): number | undefined {
 
 function uniqueKeys(values: unknown[], label: string): string[] {
   const keys = values.map((value, index) => text(value, `${label}[${index}]`, 80));
-  if (new Set(keys).size !== keys.length) throw new Error(`Aerial artifact: ${label} contains duplicate keys`);
+  if (new Set(keys).size !== keys.length) throw new Error(`Generated artifact: ${label} contains duplicate keys`);
   return keys;
 }
 
 function requireReference(map: Map<string, string>, key: string, label: string): string {
   const resolved = map.get(key);
-  if (resolved === undefined) throw new Error(`Aerial artifact: ${label} references unknown key ${key}`);
+  if (resolved === undefined) throw new Error(`Generated artifact: ${label} references unknown key ${key}`);
   return resolved;
 }
 
@@ -284,7 +302,15 @@ function outputText(response: AerialResponse): string {
       if (content.type === "output_text" && typeof content.text === "string") return content.text;
     }
   }
-  throw new Error("Aerial artifact generation returned no output text");
+  throw new Error("OpenAI-compatible artifact generation returned no output text");
+}
+
+function chatOutputText(response: ChatCompletionsResponse): string {
+  const content = response.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || content.trim().length === 0) {
+    throw new Error("OpenAI-compatible artifact generation returned no message content");
+  }
+  return content.replace(/^```(?:json)?\s*/u, "").replace(/\s*```$/u, "").trim();
 }
 
 function buildUiNode(
@@ -310,7 +336,7 @@ function buildUiNode(
     const childKeys = uniqueKeys(array(node["childKeys"], `${label}.childKeys`, 0, 120), `${label}.childKeys`);
     const layout = text(node["layout"], `${label}.layout`, 16);
     if (layout !== "free" && layout !== "horizontal" && layout !== "vertical") {
-      throw new Error(`Aerial artifact: ${label}.layout is unsupported`);
+      throw new Error(`Generated artifact: ${label}.layout is unsupported`);
     }
     return {
       ...base,
@@ -348,7 +374,7 @@ function buildUiNode(
   if (type === "image") {
     return { ...base, type, alt: text(node["alt"], `${label}.alt`, 240) };
   }
-  throw new Error(`Aerial artifact: ${label}.type is unsupported`);
+  throw new Error(`Generated artifact: ${label}.type is unsupported`);
 }
 
 function buildUiDocument(value: unknown, input: DemoGenerationInput): UiPrototypeDocument {
@@ -358,7 +384,7 @@ function buildUiDocument(value: unknown, input: DemoGenerationInput): UiPrototyp
   const pageIds = new Map(pageKeys.map((key, index) => [key, `${input.prototypeId}:page:${index + 1}`]));
   const orderKeys = uniqueKeys(array(root["pageOrderKeys"], "ui.pageOrderKeys", 1, 3), "ui.pageOrderKeys");
   if (orderKeys.length !== pageKeys.length || orderKeys.some((key) => !pageIds.has(key))) {
-    throw new Error("Aerial artifact: ui.pageOrderKeys must exactly cover pages");
+    throw new Error("Generated artifact: ui.pageOrderKeys must exactly cover pages");
   }
   const pages: Record<string, UiPage> = {};
   pageValues.forEach((pageValue, pageIndex) => {
@@ -384,7 +410,7 @@ function buildUiDocument(value: unknown, input: DemoGenerationInput): UiPrototyp
     };
   });
   const preset = text(root["preset"], "ui.preset", 16);
-  if (preset !== "mobile" && preset !== "web") throw new Error("Aerial artifact: ui.preset is unsupported");
+  if (preset !== "mobile" && preset !== "web") throw new Error("Generated artifact: ui.preset is unsupported");
   const firstPage = pages[requireReference(pageIds, orderKeys[0]!, "ui.pageOrderKeys[0]")]!;
   return {
     schemaVersion: 1,
@@ -407,7 +433,7 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
   const nodeIds = new Map(nodeKeys.map((key, index) => [key, `${input.prototypeId}:node:${index + 1}`]));
   const orderKeys = uniqueKeys(array(root["nodeOrderKeys"], "diagram.nodeOrderKeys", 3, 24), "diagram.nodeOrderKeys");
   if (orderKeys.length !== nodeKeys.length || orderKeys.some((key) => !nodeIds.has(key))) {
-    throw new Error("Aerial artifact: diagram.nodeOrderKeys must exactly cover nodes");
+    throw new Error("Generated artifact: diagram.nodeOrderKeys must exactly cover nodes");
   }
   const nodes: Record<string, DiagramNode> = {};
   nodeValues.forEach((nodeValue, index) => {
@@ -416,7 +442,7 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
     const id = requireReference(nodeIds, key, `diagram.nodes[${index}].key`);
     const type = text(node["type"], `diagram.nodes[${index}].type`, 32);
     if (!isDiagramNodeType(type)) {
-      throw new Error(`Aerial artifact: diagram.nodes[${index}].type is unsupported`);
+      throw new Error(`Generated artifact: diagram.nodes[${index}].type is unsupported`);
     }
     nodes[id] = {
       id,
@@ -433,7 +459,7 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
   const edgeIds = new Map(edgeKeys.map((key, index) => [key, `${input.prototypeId}:edge:${index + 1}`]));
   const edgeOrderKeys = uniqueKeys(array(root["edgeOrderKeys"], "diagram.edgeOrderKeys", 0, 48), "diagram.edgeOrderKeys");
   if (edgeOrderKeys.length !== edgeKeys.length || edgeOrderKeys.some((key) => !edgeIds.has(key))) {
-    throw new Error("Aerial artifact: diagram.edgeOrderKeys must exactly cover edges");
+    throw new Error("Generated artifact: diagram.edgeOrderKeys must exactly cover edges");
   }
   const edges: Record<string, DiagramEdge> = {};
   edgeValues.forEach((edgeValue, index) => {
@@ -442,7 +468,7 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
     const id = requireReference(edgeIds, key, `diagram.edges[${index}].key`);
     const kind = text(edge["kind"], `diagram.edges[${index}].kind`, 16);
     if (kind !== "association" && kind !== "flow" && kind !== "message" && kind !== "dependency") {
-      throw new Error(`Aerial artifact: diagram.edges[${index}].kind is unsupported`);
+      throw new Error(`Generated artifact: diagram.edges[${index}].kind is unsupported`);
     }
     edges[id] = {
       id,
@@ -454,10 +480,10 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
   });
   const diagramType = text(root["diagramType"], "diagram.diagramType", 32);
   if (!isDiagramType(diagramType)) {
-    throw new Error("Aerial artifact: diagram.diagramType is unsupported");
+    throw new Error("Generated artifact: diagram.diagramType is unsupported");
   }
   if (isDiagramType(input.kind) && diagramType !== input.kind) {
-    throw new Error(`Aerial artifact: diagram.diagramType must match requested kind ${input.kind}`);
+    throw new Error(`Generated artifact: diagram.diagramType must match requested kind ${input.kind}`);
   }
   return {
     schemaVersion: 1,
@@ -482,56 +508,78 @@ function buildDocument(value: unknown, input: DemoGenerationInput): PrototypeArt
   return document;
 }
 
-export class AerialPrototypeGenerationProvider implements PrototypeGenerationProvider {
-  readonly id = "aerial-local";
+export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationProvider {
+  readonly id: string;
   readonly #baseUrl: string;
-  readonly #apiKeyFile: string;
+  readonly #apiKey: string | undefined;
+  readonly #apiKeyFile: string | undefined;
   readonly #model: string;
   readonly #timeoutMs: number;
+  readonly #protocol: OpenAiPrototypeGenerationProtocol;
   readonly #fetch: typeof fetch;
   readonly #readApiKey: (path: string) => Promise<string>;
 
-  constructor(options: AerialPrototypeGenerationProviderOptions) {
+  constructor(options: OpenAiPrototypeGenerationProviderOptions) {
+    if (options.apiKey !== undefined && options.apiKeyFile !== undefined) {
+      throw new Error("OpenAI-compatible provider accepts only one API key source");
+    }
+    this.id = options.providerId ?? options.protocol;
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
+    this.#apiKey = options.apiKey;
     this.#apiKeyFile = options.apiKeyFile;
     this.#model = options.model;
     this.#timeoutMs = options.timeoutMs;
+    this.#protocol = options.protocol;
     this.#fetch = options.fetchImpl ?? fetch;
     this.#readApiKey = options.readApiKey ?? ((path) => readFile(path, "utf8"));
   }
 
   async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {
-    const apiKey = (await this.#readApiKey(this.#apiKeyFile)).trim();
-    if (apiKey.length === 0) throw new Error("Aerial API key file is empty");
+    const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
     const ui = input.kind === "mobile" || input.kind === "web";
     const requestContext = `Requested artifact: ${input.kind}\nUser intent: ${input.intent}\n${input.promptContext === undefined ? "" : `Pinned Project context:\n${input.promptContext.text}\n`}Construct the complete editable ${ui ? "multi-page UI" : "diagram"} graph.`;
     let requestInput = requestContext;
     let lastError: unknown;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const response = await this.#fetch(`${this.#baseUrl}/responses`, {
+      const schemaFormat = {
+        name: ui ? "canvas_ui_artifact" : "canvas_diagram_artifact",
+        strict: true,
+        schema: ui ? UI_SCHEMA : DIAGRAM_SCHEMA,
+      };
+      const responsesProtocol = this.#protocol === "openai-responses";
+      const response = await this.#fetch(`${this.#baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          model: input.modelId ?? this.#model,
-          instructions: AESTHETIC_SYSTEM_PROMPT,
-          input: requestInput,
-          text: {
-            format: {
+        headers: {
+          ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(responsesProtocol ? {
+            model: input.modelId ?? this.#model,
+            instructions: AESTHETIC_SYSTEM_PROMPT,
+            input: requestInput,
+            text: { format: { type: "json_schema", ...schemaFormat } },
+            reasoning: { effort: "low" },
+            max_output_tokens: ui ? 8_000 : 4_000,
+            store: false,
+          } : {
+            model: input.modelId ?? this.#model,
+            messages: [
+              { role: "system", content: AESTHETIC_SYSTEM_PROMPT },
+              { role: "user", content: requestInput },
+            ],
+            response_format: {
               type: "json_schema",
-              name: ui ? "canvas_ui_artifact" : "canvas_diagram_artifact",
-              strict: true,
-              schema: ui ? UI_SCHEMA : DIAGRAM_SCHEMA,
+              json_schema: schemaFormat,
             },
-          },
-          reasoning: { effort: "low" },
-          max_output_tokens: ui ? 8_000 : 4_000,
-          store: false,
-        }),
+            max_completion_tokens: ui ? 8_000 : 4_000,
+          }),
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
-      if (!response.ok) throw new Error(`Aerial prototype generation failed with HTTP ${response.status}`);
-      const payload = await response.json() as AerialResponse;
-      const generatedText = outputText(payload);
+      if (!response.ok) throw new Error(`OpenAI-compatible prototype generation failed with HTTP ${response.status}`);
+      const payload = await response.json() as AerialResponse | ChatCompletionsResponse;
+      const generatedText = responsesProtocol
+        ? outputText(payload as AerialResponse)
+        : chatOutputText(payload as ChatCompletionsResponse);
       try {
         const document = buildDocument(JSON.parse(generatedText), input);
         return { document, providerId: this.id };
@@ -543,5 +591,11 @@ export class AerialPrototypeGenerationProvider implements PrototypeGenerationPro
       }
     }
     throw lastError;
+  }
+}
+
+export class AerialPrototypeGenerationProvider extends OpenAiPrototypeGenerationProvider {
+  constructor(options: AerialPrototypeGenerationProviderOptions) {
+    super({ ...options, protocol: "openai-responses", providerId: "aerial-local" });
   }
 }
