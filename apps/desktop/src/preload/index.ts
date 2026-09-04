@@ -36,6 +36,9 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
     saveSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-settings", input) as Promise<unknown>,
     testConnection: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:test-connection", input) as Promise<unknown>,
     generatePrototype: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:generate-prototype", input) as Promise<unknown>,
+    getAccountSettings: (): Promise<unknown> => ipcRenderer.invoke("models:get-account-settings") as Promise<unknown>,
+    saveAccountSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-account-settings", input) as Promise<unknown>,
+    removeAccountSettings: (): Promise<void> => ipcRenderer.invoke("models:remove-account-settings") as Promise<void>,
   }),
   accounts: Object.freeze({
     getState: (): Promise<unknown> => ipcRenderer.invoke("accounts:get-state") as Promise<unknown>,

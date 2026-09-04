@@ -59,3 +59,5 @@ validation and controlled distribution, but it is not a production-trusted
 public macOS release. Users must explicitly approve the application in macOS
 Privacy & Security or use the Finder **Open** confirmation flow where policy
 allows it.
+Set `CANVAS_ACCOUNT_ORIGIN` to the HTTPS Product origin for account-saved model
+connections. Local model connections continue to work when it is unset.

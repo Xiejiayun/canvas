@@ -72,8 +72,9 @@ function callbackMessage(): string | undefined {
   return "Google sign-in could not be completed. Please try again or ask an administrator to check access policy.";
 }
 
-export function AuthGate({ children }: {
+export function AuthGate({ children, anonymous }: {
   children(user: AuthUser, signOut: () => Promise<void>): ReactNode;
+  anonymous?: (signIn?: () => void) => ReactNode;
 }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
 
@@ -114,6 +115,9 @@ export function AuthGate({ children }: {
   };
 
   if (state.status === "authenticated") return children(state.user, signOut);
+  if (state.status === "anonymous" && anonymous !== undefined) {
+    return anonymous(state.config.googleEnabled ? () => { window.location.assign("/api/auth/google/start"); } : undefined);
+  }
 
   return <main className="auth-shell">
     <section className="auth-card" aria-live="polite">

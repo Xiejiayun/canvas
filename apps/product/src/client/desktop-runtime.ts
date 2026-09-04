@@ -36,6 +36,21 @@ export interface DesktopModelConnectionResult {
   message: string;
 }
 
+export interface AccountModelSettings extends DesktopModelSettings {
+  version: number;
+  verifiedAt: string;
+  updatedAt: string;
+}
+
+export interface ModelConnectionApi {
+  getSettings(): Promise<DesktopModelSettings>;
+  saveSettings(input: DesktopModelSettingsDraft): Promise<DesktopModelSettings>;
+  testConnection(input: DesktopModelSettingsDraft): Promise<DesktopModelConnectionResult>;
+  getAccountSettings?(): Promise<AccountModelSettings | undefined>;
+  saveAccountSettings?(input: DesktopModelSettingsDraft): Promise<AccountModelSettings>;
+  removeAccountSettings?(): Promise<void>;
+}
+
 export interface DesktopGoogleAccount {
   actorId: string;
   subject: string;
@@ -66,10 +81,7 @@ export interface CanvasDesktopBridge {
     onOpenModelSettings(handler: () => void): () => void;
     onOpenAccount(handler: () => void): () => void;
   };
-  readonly models: {
-    getSettings(): Promise<DesktopModelSettings>;
-    saveSettings(input: DesktopModelSettingsDraft): Promise<DesktopModelSettings>;
-    testConnection(input: DesktopModelSettingsDraft): Promise<DesktopModelConnectionResult>;
+  readonly models: ModelConnectionApi & {
     generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string }): Promise<{ document: unknown; providerId: string }>;
   };
   readonly accounts: {

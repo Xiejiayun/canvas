@@ -21,12 +21,12 @@ function store(): { directory: string; value: ModelSettingsStore } {
 afterEach(() => directories.splice(0).forEach((directory) => rmSync(directory, { force: true, recursive: true })));
 
 describe("ModelSettingsStore", () => {
-  it("defaults to a keyless loopback OpenAI-compatible endpoint", () => {
+  it("defaults to an unconfigured provider-neutral connection", () => {
     expect(store().value.get()).toEqual({
-      protocol: "openai-chat-completions",
-      baseUrl: "http://127.0.0.1:11434/v1",
+      protocol: "openai-responses",
+      baseUrl: "",
       model: "",
-      timeoutMs: 120_000,
+      timeoutMs: 180_000,
       hasApiKey: false,
     });
   });
@@ -97,5 +97,21 @@ describe("ModelSettingsStore", () => {
     expect(unreadable.get().hasApiKey).toBe(true);
     expect(() => unreadable.resolve()).toThrow(/could not be decrypted/u);
     expect(unreadable.save({ ...unreadable.get(), clearApiKey: true }).hasApiKey).toBe(false);
+  });
+
+  it("persists account-source selection without deleting encrypted local fallback settings", () => {
+    const { value } = store();
+    value.save({
+      protocol: "openai-responses",
+      baseUrl: "https://models.example.com/v1",
+      model: "canvas-model",
+      timeoutMs: 90_000,
+      apiKey: "super-secret-key",
+    });
+    value.setAccountSource(true);
+    expect(value.usesAccountSource()).toBe(true);
+    expect(value.resolve().apiKey).toBe("super-secret-key");
+    value.save({ ...value.get(), model: "local-model" });
+    expect(value.usesAccountSource()).toBe(false);
   });
 });

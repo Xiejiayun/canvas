@@ -115,6 +115,34 @@ test("Aerial provider calls the local Responses API and closes output into a UI 
   assert.equal(action?.type === "button" ? action.navigateToPageId : undefined, "prototype-1:page:2");
 });
 
+test("Aerial provider removes meaningless self-navigation from generated UI buttons", async () => {
+  const selfNavigatingArtifact = structuredClone(artifact);
+  (selfNavigatingArtifact.pages[0]!.nodes[3]! as Record<string, unknown>)["navigateToPageKey"] = "control";
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async () => new Response(JSON.stringify({
+      output: [{ content: [{ type: "output_text", text: JSON.stringify(selfNavigatingArtifact) }] }],
+    }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  const result = await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-self-navigation",
+    intent: "Coordinate field operations",
+    now: "2026-09-04T00:00:00.000Z",
+  });
+
+  assert.equal(result.document.kind, "ui");
+  if (result.document.kind !== "ui") throw new Error("expected UI document");
+  const firstPage = result.document.pages[result.document.pageOrder[0]!];
+  const action = firstPage?.nodes["prototype-self-navigation:page:1:node:4"];
+  assert.equal(action?.type === "button" ? action.navigateToPageId : undefined, undefined);
+});
+
 test("OpenAI-compatible provider supports keyless local Chat Completions", async () => {
   let requestedUrl = "";
   let requestedInit: RequestInit | undefined;

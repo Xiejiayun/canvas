@@ -20,6 +20,7 @@ export type { ProductRequestIdentity } from "@societas/product-runtime";
 const GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const GOOGLE_JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs";
+const GOOGLE_USERINFO_ENDPOINT = "https://openidconnect.googleapis.com/v1/userinfo";
 const SESSION_COOKIE = "canvas_session";
 const STATE_COOKIE = "canvas_oauth_state";
 const LOGIN_ATTEMPT_TTL_MS = 10 * 60 * 1_000;
@@ -77,6 +78,7 @@ export interface ProductAuthService {
   publicConfig(): PublicAuthConfig;
   authenticate(cookieHeader: string | undefined): Promise<ProductRequestIdentity | undefined>;
   authenticateApiToken(authorizationHeader: string | undefined): Promise<ProductRequestIdentity | undefined>;
+  authenticateGoogleAccessToken?(authorizationHeader: string | undefined): Promise<ProductRequestIdentity | undefined>;
   beginGoogleLogin(returnTo?: string): Promise<{ authorizationUrl: string; stateCookie: string }>;
   completeGoogleLogin(query: unknown, cookieHeader: string | undefined): Promise<CompletedLogin>;
   logout(cookieHeader: string | undefined): Promise<string>;
@@ -356,6 +358,37 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
         apiTokenId: principal.tokenId,
         apiTokenProjectId: principal.projectId,
         apiTokenScope: principal.scope,
+      };
+    },
+
+    async authenticateGoogleAccessToken(authorizationHeader) {
+      const match = /^Bearer ([^\s]+)$/u.exec(authorizationHeader ?? "");
+      const accessToken = match?.[1];
+      if (accessToken === undefined || accessToken.length > 8_192 || isProjectApiTokenSecret(accessToken)) return undefined;
+      const response = await fetchImpl(GOOGLE_USERINFO_ENDPOINT, {
+        headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) return undefined;
+      const raw = await response.text();
+      if (raw.length > 64_000) return undefined;
+      let profile: Record<string, unknown>;
+      try {
+        profile = object(JSON.parse(raw) as unknown, "Google user-info response");
+      } catch {
+        return undefined;
+      }
+      if (profile["email_verified"] !== true) return undefined;
+      const subject = typeof profile["sub"] === "string" ? profile["sub"] : "";
+      const email = typeof profile["email"] === "string" ? profile["email"].trim().toLowerCase() : "";
+      const rawName = typeof profile["name"] === "string" ? profile["name"].trim() : "";
+      if (subject === "" || subject.length > 255 || !/^[^@\s]+@[^@\s]+$/u.test(email)) return undefined;
+      if (restricted && !options.allowedEmails.includes(email) && !options.allowedDomains.includes(emailDomain(email))) return undefined;
+      return {
+        actorId: `google:${subject}`,
+        email,
+        displayName: (rawName || email.slice(0, email.indexOf("@"))).slice(0, 160),
+        authMethod: "google",
       };
     },
 

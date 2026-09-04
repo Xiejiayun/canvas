@@ -12,6 +12,7 @@ concurrency:
 
 env:
   CANVAS_GOOGLE_CLIENT_ID: ${{ vars.CANVAS_GOOGLE_CLIENT_ID }}
+  CANVAS_ACCOUNT_ORIGIN: ${{ vars.CANVAS_ACCOUNT_ORIGIN }}
 
 jobs:
   package:
@@ -28,6 +29,12 @@ jobs:
         with:
           node-version: 24.14.1
           cache: pnpm
+      - name: Validate account sync origin
+        shell: pwsh
+        run: |
+          if (-not $env:CANVAS_ACCOUNT_ORIGIN.StartsWith("https://")) {
+            throw "CANVAS_ACCOUNT_ORIGIN must be a configured HTTPS Product origin."
+          }
       - run: pnpm install --frozen-lockfile
       - name: Install Playwright Chromium for repository tests
         run: pnpm --filter @societas/browser-runner exec playwright install chromium

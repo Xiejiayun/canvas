@@ -102,3 +102,6 @@ pnpm desktop:dev
 
 The Windows release command is added at the root as
 `pnpm desktop:package:windows`.
+Set `CANVAS_ACCOUNT_ORIGIN` to the HTTPS Product origin when building releases.
+This enables signed-in users to save and use their encrypted account model
+connection without returning the provider key to the desktop app.

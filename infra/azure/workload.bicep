@@ -142,6 +142,9 @@ param authAllowedEmailsSecretName string = 'auth-allowed-emails'
 @description('Key Vault secret containing the webhook signing root key.')
 param webhookSigningKeySecretName string = 'webhook-signing-root'
 
+@description('Key Vault secret containing the 32-byte user model connection encryption key.')
+param modelConnectionEncryptionKeySecretName string = 'model-connection-encryption-key'
+
 @description('Key Vault secret containing the Product-to-Browser-Runner bearer token.')
 param browserRunnerTokenSecretName string = 'browser-runner-token'
 
@@ -274,6 +277,7 @@ module workload './modules/workload.bicep' = {
     workspaceOwnerEmailsSecretName: workspaceOwnerEmailsSecretName
     authAllowedEmailsSecretName: authAllowedEmailsSecretName
     webhookSigningKeySecretName: webhookSigningKeySecretName
+    modelConnectionEncryptionKeySecretName: modelConnectionEncryptionKeySecretName
     browserRunnerTokenSecretName: browserRunnerTokenSecretName
     aerialApiKeySecretName: aerialApiKeySecretName
   }

@@ -50,6 +50,7 @@ import {
   PostgresWorkflowBranchDecisionStore,
   PostgresWorkflowRunStore,
   PostgresWorkflowScheduleStore,
+  PostgresUserModelConnectionStore,
   recoverUndoLineageProjection,
   type SqlClient,
 } from "@societas/persistence-postgres";
@@ -170,6 +171,12 @@ import {
   isProjectPresenceRequest,
   ProjectPresenceCoordinator,
 } from "./project-presence-handler.js";
+import {
+  createUserModelConnectionHandler,
+  isUserModelConnectionRequest,
+  UserModelConnectionService,
+} from "./model-connection-handler.js";
+import { loadModelCredentialCipher } from "./model-connection.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -1055,6 +1062,7 @@ export function createPostgresRuntimeComposition(
       const projectApiTokenStore = new PostgresProjectApiTokenStore(resource.sql);
       const projectWebhookStore = new PostgresProjectWebhookStore(resource.sql);
       const canvasCommentStore = new PostgresCanvasCommentStore(resource.sql);
+      const userModelConnectionStore = new PostgresUserModelConnectionStore(resource.sql);
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
@@ -1066,6 +1074,16 @@ export function createPostgresRuntimeComposition(
       const webhookSigningKey = config.webhookSigningKeyFile === undefined
         ? undefined
         : await readProjectWebhookSigningKey(config.webhookSigningKeyFile);
+      const modelCredentialCipher = config.modelConnectionEncryptionKeyFile === undefined
+        ? undefined
+        : await loadModelCredentialCipher(config.modelConnectionEncryptionKeyFile);
+      const userModelConnections = new UserModelConnectionService(userModelConnectionStore, {
+        tenantId: config.tenantId,
+        ...(modelCredentialCipher === undefined ? {} : { cipher: modelCredentialCipher }),
+        allowLoopbackHttp: config.nodeEnv !== "production",
+        now,
+      });
+      const userModelConnectionHandler = createUserModelConnectionHandler(userModelConnections);
       const aerialOptions = {
         baseUrl: config.aerialBaseUrl,
         apiKeyFile: config.aerialApiKeyFile!,
@@ -1222,7 +1240,7 @@ export function createPostgresRuntimeComposition(
           tenantId: config.tenantId,
           actorId,
           enabledModelIds: config.enabledModelIds,
-        }, undefined, generationProvider, uiRenderer);
+        }, undefined, actorId === config.agentActorId ? generationProvider : userModelConnections.providerFor(actorId), uiRenderer);
         const projectContextHandler = createProjectContextHandler(
           projectContextStore,
           projectContextSaveFacade,
@@ -1287,6 +1305,9 @@ export function createPostgresRuntimeComposition(
         };
       };
       const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        if (isUserModelConnectionRequest(raw)) {
+          return userModelConnectionHandler(raw, requestIdentity(config, suppliedIdentity));
+        }
         if (isProjectWebhookRequest(raw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();

@@ -2,6 +2,7 @@ import { isDiagramType, type DemoGenerationKind } from "@societas/prototype-arti
 import { OpenAiPrototypeGenerationProvider } from "@societas/product-runtime/prototype-generation-provider";
 
 import { normalizeModelSettings, type ModelSettingsDraft, type ModelSettingsStore, type PublicModelSettings } from "./model-settings.js";
+import { AccountModelClient, type AccountModelSettings } from "./account-model-client.js";
 
 interface GeneratePrototypeInput {
   intent: string;
@@ -42,23 +43,40 @@ function generationInput(value: unknown): GeneratePrototypeInput {
 export class DesktopModelService {
   readonly #settings: ModelSettingsStore;
   readonly #fetch: typeof fetch;
+  readonly #account: AccountModelClient | undefined;
 
-  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch) {
+  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch, account?: AccountModelClient) {
     this.#settings = settings;
     this.#fetch = fetchImpl;
+    this.#account = account;
   }
 
   async testConnection(value: unknown): Promise<ModelConnectionResult> {
     const draft = record(value);
     if (draft === undefined) throw new Error("Model connection settings must be an object.");
     const settings = normalizeModelSettings(draft, false);
+    if (
+      this.#settings.usesAccountSource()
+      && this.#account !== undefined
+      && draft["apiKey"] === undefined
+      && draft["clearApiKey"] !== true
+    ) {
+      const account = await this.#account.getSettings();
+      if (
+        account !== undefined
+        && account.protocol === settings.protocol
+        && account.baseUrl === settings.baseUrl
+        && account.model === settings.model
+      ) return this.#account.testConnection(value as ModelSettingsDraft);
+    }
     const apiKey = draft["clearApiKey"] === true
       ? undefined
       : typeof draft["apiKey"] === "string" && draft["apiKey"].trim() !== ""
       ? draft["apiKey"].trim()
       : this.#settings.apiKey(settings.baseUrl);
+    const authorizationHeaders: Record<string, string> = apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` };
     const response = await this.#fetch(`${settings.baseUrl}/models`, {
-      headers: apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` },
+      headers: authorizationHeaders,
       signal: AbortSignal.timeout(Math.min(settings.timeoutMs, 30_000)),
     });
     if (!response.ok) throw new Error(`Model endpoint returned HTTP ${response.status}.`);
@@ -68,11 +86,38 @@ export class DesktopModelService {
       const id = record(value)?.["id"];
       return typeof id === "string" && id.trim() !== "" ? [id] : [];
     }))].slice(0, 200);
-    return { ok: true, models, message: models.length === 0 ? "Connected. Enter the model ID manually." : `Connected. Found ${models.length} model${models.length === 1 ? "" : "s"}.` };
+    const model = settings.model || models[0];
+    if (model === undefined) throw new Error("Model endpoint returned no models. Enter a model ID before testing generation.");
+    const responsesProtocol = settings.protocol === "openai-responses";
+    const generationResponse = await this.#fetch(`${settings.baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {
+      method: "POST",
+      headers: { ...authorizationHeaders, "content-type": "application/json" },
+      body: JSON.stringify(responsesProtocol ? {
+        model,
+        input: "Reply with OK.",
+        max_output_tokens: 32,
+        store: false,
+      } : {
+        model,
+        messages: [{ role: "user", content: "Reply with OK." }],
+        max_tokens: 32,
+      }),
+      signal: AbortSignal.timeout(Math.min(settings.timeoutMs, 30_000)),
+    });
+    if (!generationResponse.ok) throw new Error(`Model generation endpoint returned HTTP ${generationResponse.status}.`);
+    return {
+      ok: true,
+      models,
+      message: `Connected. Verified ${settings.protocol === "openai-responses" ? "Responses API" : "Chat Completions"} generation with ${model}.`,
+    };
   }
 
   async generatePrototype(value: unknown): Promise<{ document: unknown; providerId: string }> {
     const input = generationInput(value);
+    if (this.#settings.usesAccountSource()) {
+      if (this.#account === undefined) throw new Error("Canvas account server is not configured.");
+      return this.#account.generatePrototype(input);
+    }
     const settings = this.#settings.resolve();
     const provider = new OpenAiPrototypeGenerationProvider({
       baseUrl: settings.baseUrl,
@@ -91,11 +136,50 @@ export class DesktopModelService {
     });
   }
 
-  getSettings(): PublicModelSettings {
-    return this.#settings.get();
+  async getSettings(): Promise<PublicModelSettings> {
+    if (this.#settings.usesAccountSource() && this.#account !== undefined) {
+      try {
+        const account = await this.#account.getSettings();
+        if (account !== undefined) return account;
+        this.#settings.setAccountSource(false);
+      } catch {
+        this.#settings.setAccountSource(false);
+        return this.#settings.get();
+      }
+    }
+    const local = this.#settings.get();
+    if (local.model === "" && this.#account !== undefined) {
+      try {
+        const account = await this.#account.getSettings();
+        if (account !== undefined) {
+          this.#settings.setAccountSource(true);
+          return account;
+        }
+      } catch {
+        // A local connection remains usable while signed out or offline.
+      }
+    }
+    return local;
   }
 
   saveSettings(value: ModelSettingsDraft): PublicModelSettings {
     return this.#settings.save(value);
+  }
+
+  async getAccountSettings(): Promise<AccountModelSettings | undefined> {
+    return this.#account?.getSettings();
+  }
+
+  async saveAccountSettings(value: ModelSettingsDraft): Promise<AccountModelSettings> {
+    if (this.#account === undefined) throw new Error("Canvas account server is not configured.");
+    const saved = await this.#account.saveSettings(value);
+    this.#settings.setAccountSource(true);
+    return saved;
+  }
+
+  async removeAccountSettings(): Promise<void> {
+    if (this.#account === undefined) throw new Error("Canvas account server is not configured.");
+    await this.#account.removeSettings();
+    this.#settings.setAccountSource(false);
   }
 }

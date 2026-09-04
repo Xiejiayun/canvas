@@ -1,14 +1,20 @@
 import { defineConfig } from "tsup";
 
 import { validateGoogleClientId } from "./src/main/desktop-account-store";
+import { normalizeCanvasAccountOrigin } from "./src/main/account-model-client";
 
 const configuredGoogleClientId = process.env["CANVAS_GOOGLE_CLIENT_ID"]?.trim() ?? "";
 const embeddedGoogleClientId = configuredGoogleClientId === "" ? "" : validateGoogleClientId(configuredGoogleClientId);
+const configuredAccountOrigin = process.env["CANVAS_ACCOUNT_ORIGIN"]?.trim() ?? "";
+const embeddedAccountOrigin = configuredAccountOrigin === "" ? "" : normalizeCanvasAccountOrigin(configuredAccountOrigin);
 
 export default defineConfig([
   {
     entry: { "main/index": "src/main/index.ts" },
-    define: { CANVAS_GOOGLE_CLIENT_ID: JSON.stringify(embeddedGoogleClientId) },
+    define: {
+      CANVAS_GOOGLE_CLIENT_ID: JSON.stringify(embeddedGoogleClientId),
+      CANVAS_ACCOUNT_ORIGIN: JSON.stringify(embeddedAccountOrigin),
+    },
     external: ["electron", "node:sqlite"],
     format: ["esm"],
     noExternal: [/^@societas\//],

@@ -10,8 +10,10 @@ import { DesktopModelService } from "./desktop-model-service.js";
 import { applicationMenuTemplate } from "./application-menu.js";
 import { ModelSettingsStore, type CredentialCipher, type ModelSettingsDraft } from "./model-settings.js";
 import { isExternalUrl } from "./navigation.js";
+import { AccountModelClient } from "./account-model-client.js";
 
 declare const CANVAS_GOOGLE_CLIENT_ID: string;
+declare const CANVAS_ACCOUNT_ORIGIN: string;
 
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const developmentRenderer = join(moduleDirectory, "../../../product/dist/desktop/index.html");
@@ -215,6 +217,9 @@ if (!ownsInstance) {
   ipcMain.handle("models:save-settings", (_event, input: unknown) => modelService().saveSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:test-connection", (_event, input: unknown) => modelService().testConnection(input));
   ipcMain.handle("models:generate-prototype", (_event, input: unknown) => modelService().generatePrototype(input));
+  ipcMain.handle("models:get-account-settings", () => modelService().getAccountSettings());
+  ipcMain.handle("models:save-account-settings", (_event, input: unknown) => modelService().saveAccountSettings(input as ModelSettingsDraft));
+  ipcMain.handle("models:remove-account-settings", () => modelService().removeAccountSettings());
   ipcMain.handle("accounts:get-state", () => accountStore().state());
   ipcMain.handle("accounts:save-google-client", (_event, clientId: unknown) => serializeAccountMutation(() => {
     const state = accountStore().saveClientId(clientId);
@@ -261,9 +266,20 @@ if (!ownsInstance) {
       encrypt: (value) => safeStorage.encryptString(value),
       decrypt: (value) => safeStorage.decryptString(value),
     };
-    desktopModels = new DesktopModelService(new ModelSettingsStore(join(userData, "settings"), cipher));
     desktopAccounts = new DesktopAccountStore(join(userData, "account"), cipher, CANVAS_GOOGLE_CLIENT_ID);
     googleOAuth = new DesktopGoogleOAuthService({ openExternal: async (url) => { await shell.openExternal(url); } });
+    const accountModels = CANVAS_ACCOUNT_ORIGIN === ""
+      ? undefined
+      : new AccountModelClient(CANVAS_ACCOUNT_ORIGIN, async () => {
+          const credentials = accountStore().credentials();
+          if (credentials === undefined) throw new Error("Sign in again to use account model settings.");
+          if (Date.parse(credentials.accessTokenExpiresAt) > Date.now() + 60_000) return credentials.accessToken;
+          if (credentials.refreshToken === undefined) throw new Error("Google session expired. Sign in again.");
+          const refreshed = await googleAuth().refreshAccessToken(accountStore().clientId(), credentials.refreshToken);
+          accountStore().updateAccessToken(refreshed.accessToken, refreshed.accessTokenExpiresAt);
+          return refreshed.accessToken;
+        });
+    desktopModels = new DesktopModelService(new ModelSettingsStore(join(userData, "settings"), cipher), fetch, accountModels);
     localSessions.setActiveAccount(desktopAccounts.state().account?.actorId);
     installApplicationMenu();
     installNativeDownloads();

@@ -317,6 +317,7 @@ function buildUiNode(
   value: unknown,
   label: string,
   nodeId: string,
+  pageId: string,
   nodeIds: Map<string, string>,
   pageIds: Map<string, string>,
 ): UiNode {
@@ -359,13 +360,14 @@ function buildUiNode(
   }
   if (type === "button") {
     const navigateToPageKey = optionalText(node["navigateToPageKey"], `${label}.navigateToPageKey`, 80);
+    const navigateToPageId = navigateToPageKey === undefined
+      ? undefined
+      : requireReference(pageIds, navigateToPageKey, `${label}.navigateToPageKey`);
     return {
       ...base,
       type,
       label: text(node["label"], `${label}.label`, 120),
-      ...(navigateToPageKey === undefined ? {} : {
-        navigateToPageId: requireReference(pageIds, navigateToPageKey, `${label}.navigateToPageKey`),
-      }),
+      ...(navigateToPageId === undefined || navigateToPageId === pageId ? {} : { navigateToPageId }),
     };
   }
   if (type === "input") {
@@ -398,7 +400,7 @@ function buildUiDocument(value: unknown, input: DemoGenerationInput): UiPrototyp
     const nodes: Record<string, UiNode> = {};
     nodeValues.forEach((nodeValue, nodeIndex) => {
       const nodeId = requireReference(nodeIds, nodeKeys[nodeIndex]!, `ui.pages[${pageIndex}].nodes[${nodeIndex}]`);
-      nodes[nodeId] = buildUiNode(nodeValue, `ui.pages[${pageIndex}].nodes[${nodeIndex}]`, nodeId, nodeIds, pageIds);
+      nodes[nodeId] = buildUiNode(nodeValue, `ui.pages[${pageIndex}].nodes[${nodeIndex}]`, nodeId, pageId, nodeIds, pageIds);
     });
     pages[pageId] = {
       id: pageId,

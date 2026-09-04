@@ -14,6 +14,7 @@ interface GoogleOAuthServiceOptions {
   tokenEndpoint?: string;
   userInfoEndpoint?: string;
   timeoutMs?: number;
+  now?: () => Date;
 }
 
 function base64Url(value: Buffer): string {
@@ -65,6 +66,7 @@ export class DesktopGoogleOAuthService {
   readonly #tokenEndpoint: string;
   readonly #userInfoEndpoint: string;
   readonly #timeoutMs: number;
+  readonly #now: () => Date;
   #active = false;
 
   constructor(options: GoogleOAuthServiceOptions) {
@@ -74,6 +76,7 @@ export class DesktopGoogleOAuthService {
     this.#tokenEndpoint = options.tokenEndpoint ?? GOOGLE_TOKEN_ENDPOINT;
     this.#userInfoEndpoint = options.userInfoEndpoint ?? GOOGLE_USERINFO_ENDPOINT;
     this.#timeoutMs = options.timeoutMs ?? 180_000;
+    this.#now = options.now ?? (() => new Date());
   }
 
   async signIn(clientId: string): Promise<AuthenticatedGoogleAccount> {
@@ -147,7 +150,11 @@ export class DesktopGoogleOAuthService {
       const tokens = record(await tokenResponse.json());
       const accessToken = tokens?.["access_token"];
       const refreshToken = tokens?.["refresh_token"];
+      const expiresIn = tokens?.["expires_in"];
       if (typeof accessToken !== "string" || accessToken === "") throw new Error("Google token exchange returned no access token.");
+      if (!Number.isSafeInteger(expiresIn) || (expiresIn as number) < 60 || (expiresIn as number) > 86_400) {
+        throw new Error("Google token exchange returned an invalid access-token lifetime.");
+      }
       const userResponse = await this.#fetch(this.#userInfoEndpoint, {
         headers: { authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(30_000),
@@ -168,11 +175,37 @@ export class DesktopGoogleOAuthService {
         ...(typeof profile["picture"] === "string" ? { pictureUrl: profile["picture"] } : {}),
         authMethod: "google",
       };
-      return { account, ...(typeof refreshToken === "string" && refreshToken !== "" ? { refreshToken } : {}) };
+      return {
+        account,
+        accessToken,
+        accessTokenExpiresAt: new Date(this.#now().getTime() + (expiresIn as number) * 1_000).toISOString(),
+        ...(typeof refreshToken === "string" && refreshToken !== "" ? { refreshToken } : {}),
+      };
     } finally {
       this.#active = false;
       if (callbackTimeout !== undefined) clearTimeout(callbackTimeout);
       if (listening) await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  }
+
+  async refreshAccessToken(clientId: string, refreshToken: string): Promise<{ accessToken: string; accessTokenExpiresAt: string }> {
+    if (clientId.trim() === "" || refreshToken.trim() === "") throw new Error("Google refresh credentials are unavailable.");
+    const response = await this.#fetch(this.#tokenEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: clientId, refresh_token: refreshToken, grant_type: "refresh_token" }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) throw new Error(`Google token refresh failed with HTTP ${response.status}.`);
+    const tokens = record(await response.json());
+    const accessToken = tokens?.["access_token"];
+    const expiresIn = tokens?.["expires_in"];
+    if (typeof accessToken !== "string" || accessToken === "" || !Number.isSafeInteger(expiresIn) || (expiresIn as number) < 60 || (expiresIn as number) > 86_400) {
+      throw new Error("Google token refresh returned invalid credentials.");
+    }
+    return {
+      accessToken,
+      accessTokenExpiresAt: new Date(this.#now().getTime() + (expiresIn as number) * 1_000).toISOString(),
+    };
   }
 }

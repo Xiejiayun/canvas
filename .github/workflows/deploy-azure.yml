@@ -226,6 +226,7 @@ jobs:
             workspace-owner-emails
             auth-allowed-emails
             webhook-signing-root
+            model-connection-encryption-key
             browser-runner-token
           )
           if [[ "$PROVIDER_MODE" == "aerial" ]]; then required_secrets+=(aerial-api-key); fi

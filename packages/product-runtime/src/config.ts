@@ -20,6 +20,7 @@ export interface ProductRuntimeConfig {
   workflowSchedulePollMs: number;
   relayPollMs: number;
   webhookSigningKeyFile?: string;
+  modelConnectionEncryptionKeyFile?: string;
   webhookPollMs: number;
   webhookTimeoutMs: number;
   devAuthEnabled: boolean;
@@ -272,6 +273,10 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   if (rawNodeEnv === "production" && webhookSigningKeyFile === undefined) {
     throw new Error("ProductRuntime config: WEBHOOK_SIGNING_KEY_FILE is required in production");
   }
+  const modelConnectionEncryptionKeyFile = optional(env, "MODEL_CONNECTION_ENCRYPTION_KEY_FILE");
+  if (rawNodeEnv === "production" && modelConnectionEncryptionKeyFile === undefined) {
+    throw new Error("ProductRuntime config: MODEL_CONNECTION_ENCRYPTION_KEY_FILE is required in production");
+  }
   const accessRestricted = authAllowedEmails.length > 0 || authAllowedDomains.length > 0;
   if (accessRestricted && workspaceOwnerEmails.some((email) => {
     const domain = email.slice(email.lastIndexOf("@") + 1);
@@ -346,6 +351,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     workflowSchedulePollMs: positiveIntegerAtMost(env, "WORKFLOW_SCHEDULE_POLL_MS", 1_000, 60_000),
     relayPollMs: positiveInteger(env, "RELAY_POLL_MS", 100),
     ...(webhookSigningKeyFile === undefined ? {} : { webhookSigningKeyFile }),
+    ...(modelConnectionEncryptionKeyFile === undefined ? {} : { modelConnectionEncryptionKeyFile }),
     webhookPollMs: positiveIntegerAtMost(env, "WEBHOOK_POLL_MS", 1_000, 60_000),
     webhookTimeoutMs: positiveIntegerAtMost(env, "WEBHOOK_TIMEOUT_MS", 10_000, 30_000),
     devAuthEnabled,

@@ -41,6 +41,7 @@ test("parses deterministic local Demo defaults", () => {
   assert.equal(config.browserRunnerTimeoutMs, 300_000);
   assert.equal(config.browserRunnerUrl, undefined);
   assert.equal(config.webhookSigningKeyFile, undefined);
+  assert.equal(config.modelConnectionEncryptionKeyFile, undefined);
   assert.equal(config.webhookPollMs, 1_000);
   assert.equal(config.webhookTimeoutMs, 10_000);
   assert.equal(config.workflowSchedulePollMs, 1_000);
@@ -165,6 +166,7 @@ test("forbids development authentication in production", () => {
     AUTH_ALLOWED_DOMAINS: "team.example.com",
     WORKSPACE_OWNER_EMAILS: "Owner@Example.com",
     WEBHOOK_SIGNING_KEY_FILE: "/run/secrets/webhook-signing-key",
+    MODEL_CONNECTION_ENCRYPTION_KEY_FILE: "/run/secrets/model-connection-encryption-key",
   });
   assert.equal(config.devAuthEnabled, false);
   assert.equal(config.googleAuthEnabled, true);
@@ -177,6 +179,7 @@ test("forbids development authentication in production", () => {
   assert.deepEqual(config.authAllowedDomains, ["team.example.com"]);
   assert.deepEqual(config.workspaceOwnerEmails, ["owner@example.com"]);
   assert.equal(config.webhookSigningKeyFile, "/run/secrets/webhook-signing-key");
+  assert.equal(config.modelConnectionEncryptionKeyFile, "/run/secrets/model-connection-encryption-key");
 });
 
 test("parses an explicit matching Product origin and bounded HTTP policy", () => {

@@ -180,6 +180,16 @@ export type {
 } from "./project-context-save-facade.js";
 export type { SqlClient, SqlExecutor, SqlResult, SqlRow } from "./sql-client.js";
 export {
+  PostgresUserModelConnectionStore,
+  UserModelConnectionStoreError,
+} from "./user-model-connection-store.js";
+export type {
+  SaveUserModelConnectionInput,
+  StoredUserModelConnection,
+  UserModelConnectionProtocol,
+  UserModelConnectionStoreErrorCode,
+} from "./user-model-connection-store.js";
+export {
   PostgresWorkflowGraphStore,
   WorkflowGraphStoreError,
 } from "./workflow-graph-store.js";

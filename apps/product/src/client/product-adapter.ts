@@ -101,7 +101,8 @@ export interface FixtureAdapterOptions {
 export interface LlmProductAdapterOptions {
   fetch?: FetchLike;
   now?: () => string;
-  generateAllKinds?: boolean;
+  connection?: () => unknown;
+  endpoint?: string;
 }
 
 function defaultProjectContext(now: string): ProjectContextRevision {
@@ -343,10 +344,12 @@ async function generateLlmPrototype(
   placeholderId: string,
   anchor: { x: number; y: number },
   artifactKind: "mobile" | "web" | "diagram" | DiagramType,
+  connection: unknown,
+  endpoint: string,
   onProgress?: (phase: GenerationPhase) => void,
 ): Promise<Prototype> {
   onProgress?.("structuring");
-  const response = await fetcher("/api/dev/diagram-generation", {
+  const response = await fetcher(endpoint, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -354,6 +357,7 @@ async function generateLlmPrototype(
       prototypeId: placeholderId,
       artifactKind,
       ...(isDiagramType(artifactKind) ? { diagramType: artifactKind } : {}),
+      ...(connection === undefined ? {} : { connection }),
     }),
   });
   const body = object(await response.json());
@@ -386,7 +390,7 @@ async function generateLlmPrototype(
 export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}): ProductAdapter {
   const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
   const now = options.now ?? (() => new Date().toISOString());
-  const generateAllKinds = options.generateAllKinds === true;
+  const endpoint = options.endpoint ?? "/api/dev/prototype-generation";
   const fixture = createFixtureProductAdapter({ delayMs: 0, now });
   return {
     loadWorkspace: fixture.loadWorkspace,
@@ -400,10 +404,8 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
         : request.preset === "mobile" || request.preset === "web"
           ? request.preset
           : undefined;
-      if (artifactKind === undefined || (!generateAllKinds && artifactKind !== "diagram" && !isDiagramType(artifactKind))) {
-        return fixture.createWorkspace(request);
-      }
-      const prototype = await generateLlmPrototype(fetcher, request.intent, request.placeholderId, request.anchor, artifactKind, request.onProgress);
+      if (artifactKind === undefined) return fixture.createWorkspace(request);
+      const prototype = await generateLlmPrototype(fetcher, request.intent, request.placeholderId, request.anchor, artifactKind, options.connection?.(), endpoint, request.onProgress);
       return {
         projectId: `project:${request.placeholderId}`,
         projectName: request.intent.trim().slice(0, 42) || "Untitled project",
@@ -425,13 +427,13 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
         ? request.currentPrototype?.kind === "diagram" ? request.currentPrototype.diagramType : request.currentPrototype?.kind
         : inferredDiagramType
           ?? (normalizedPrompt.includes("diagram") || request.prompt.includes("图") ? "diagram" : undefined)
-          ?? (generateAllKinds && (normalizedPrompt.includes("mobile") || normalizedPrompt.includes("app")) ? "mobile" : undefined)
-          ?? (generateAllKinds && (normalizedPrompt.includes("web") || normalizedPrompt.includes("dashboard") || normalizedPrompt.includes("site")) ? "web" : undefined);
+          ?? (normalizedPrompt.includes("mobile") || normalizedPrompt.includes("app") ? "mobile" : undefined)
+          ?? (normalizedPrompt.includes("web") || normalizedPrompt.includes("dashboard") || normalizedPrompt.includes("site") ? "web" : undefined);
       if (requestedKind === undefined || requestedKind === "blank") return fixture.generate(request);
       const intent = modifyingArtifact
         ? `${request.prompt}\n\nCurrent editable artifact data:\n${JSON.stringify(request.currentPrototype)}`
         : request.prompt;
-      return generateLlmPrototype(fetcher, intent, request.placeholderId, request.anchor, requestedKind, request.onProgress);
+      return generateLlmPrototype(fetcher, intent, request.placeholderId, request.anchor, requestedKind, options.connection?.(), endpoint, request.onProgress);
     },
     keep: fixture.keep,
     saveDraft: fixture.saveDraft,
@@ -442,9 +444,8 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
 
 export function createDesktopProductAdapter(bridge: CanvasDesktopBridge): ProductAdapter {
   return createLlmProductAdapter({
-    generateAllKinds: true,
     fetch: async (input, init) => {
-      if (input !== "/api/dev/diagram-generation" || init?.method !== "POST" || typeof init.body !== "string") {
+      if (input !== "/api/dev/prototype-generation" || init?.method !== "POST" || typeof init.body !== "string") {
         return { ok: false, status: 404, json: async () => ({ error: { message: "Desktop model route was not found." } }) };
       }
       try {

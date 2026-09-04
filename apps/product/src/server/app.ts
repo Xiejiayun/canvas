@@ -3,6 +3,13 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDiagramType } from "@societas/prototype-artifacts";
+import {
+  assertPublicModelEndpoint,
+  normalizeModelConnectionDraft,
+  probeModelConnection,
+} from "@societas/product-runtime";
+import { OpenAiPrototypeGenerationProvider } from "@societas/product-runtime/prototype-generation-provider";
 
 import {
   registerGoogleAuthRoutes,
@@ -67,6 +74,7 @@ export interface ProductServerOptions {
   serveStatic?: boolean;
   auth?: ProductAuthService;
   httpBoundary?: ProductHttpBoundaryOptions;
+  modelFetch?: typeof fetch;
 }
 
 const DEFAULT_HTTP_BOUNDARY: ProductHttpBoundaryOptions = {
@@ -287,6 +295,8 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
     }
 
     const path = requestPath(request);
+    const accountBearerMutation = path.startsWith("/api/account/model-connection")
+      && /^Bearer [^\s]+$/u.test(request.headers.authorization ?? "");
     if (
       boundary.production
       && request.method !== "GET"
@@ -294,6 +304,7 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
       && request.method !== "OPTIONS"
       && path.startsWith("/api/")
       && !path.startsWith("/api/v1/")
+      && !accountBearerMutation
       && request.headers.origin !== boundary.publicOrigin
     ) {
       return reply
@@ -531,6 +542,70 @@ function registerPostRoute(
   app.post(path, routeOptions, routeHandler);
 }
 
+function requestRecord(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError(`${label} must be an object.`);
+  return value as Record<string, unknown>;
+}
+
+function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean, fetchImpl: typeof fetch): void {
+  const connection = async (body: Record<string, unknown>, requireModel: boolean) => {
+    const value = normalizeModelConnectionDraft(body["connection"], {
+      requireModel,
+      allowLoopbackHttp: !production,
+    });
+    if (production) await assertPublicModelEndpoint(value.baseUrl);
+    return value;
+  };
+  app.post("/api/local/model-connection/test", async (request, reply) => {
+    try {
+      const value = await connection(requestRecord(request.body, "Model connection test"), false);
+      const result = await probeModelConnection(value, fetchImpl);
+      return reply.code(200).send({ ok: true, models: result.models, message: result.message });
+    } catch (error) {
+      return reply.code(error instanceof TypeError ? 400 : 502).send({ error: { message: error instanceof Error ? error.message : "Model connection test failed." } });
+    }
+  });
+  app.post("/api/local/prototype-generation", async (request, reply) => {
+    try {
+      const body = requestRecord(request.body, "Prototype generation request");
+      const settings = await connection(body, true);
+      const intent = body["intent"];
+      const prototypeId = body["prototypeId"];
+      const artifactKind = body["artifactKind"];
+      if (typeof intent !== "string" || intent.trim() === "" || intent.length > 20_000) throw new TypeError("Prototype intent is invalid.");
+      if (typeof prototypeId !== "string" || prototypeId.trim() === "" || prototypeId.length > 320) throw new TypeError("Prototype id is invalid.");
+      if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind)) throw new TypeError("Requested prototype kind is unsupported.");
+      const result = await new OpenAiPrototypeGenerationProvider({
+        baseUrl: settings.baseUrl,
+        model: settings.model,
+        timeoutMs: settings.timeoutMs,
+        protocol: settings.protocol,
+        ...(settings.apiKey === undefined ? {} : { apiKey: settings.apiKey }),
+        providerId: "user-ephemeral-model",
+        fetchImpl,
+      }).generate({ kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), now: new Date().toISOString() });
+      return reply.code(200).send(result);
+    } catch (error) {
+      return reply.code(error instanceof TypeError ? 400 : 502).send({ error: { message: error instanceof Error ? error.message : "Prototype generation failed." } });
+    }
+  });
+}
+
+function authenticateAccountOnRequest(auth: ProductAuthService) {
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    const identity = await auth.authenticate(request.headers.cookie)
+      ?? await auth.authenticateGoogleAccessToken?.(request.headers.authorization);
+    if (identity === undefined) {
+      return reply
+        .header("cache-control", "no-store")
+        .header("www-authenticate", 'Bearer realm="canvas-account"')
+        .code(401)
+        .send({ error: "authentication_required" });
+    }
+    REQUEST_IDENTITIES.set(request, identity);
+  };
+}
+
 function registerGetRoute(
   app: FastifyInstance,
   path: string,
@@ -546,6 +621,21 @@ function registerGetRoute(
 }
 
 function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, auth?: ProductAuthService): void {
+  const accountRoute = (method: "GET" | "POST" | "PUT" | "DELETE", path: string) => app.route({
+    method,
+    url: path,
+    ...(auth === undefined ? {} : { onRequest: authenticateAccountOnRequest(auth) }),
+    handler: async (request, reply) => callApiHandler(handlers.workspace, {
+      method: request.method,
+      path: request.raw.url,
+      ...(request.body === undefined ? {} : { body: request.body }),
+    }, request, reply, auth),
+  });
+  accountRoute("GET", "/api/account/model-connection");
+  accountRoute("POST", "/api/account/model-connection/test");
+  accountRoute("POST", "/api/account/model-connection/generate");
+  accountRoute("PUT", "/api/account/model-connection");
+  accountRoute("DELETE", "/api/account/model-connection");
   registerGetRoute(app, "/api/workspace-access", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/access-requests", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/access-requests/me", handlers.workspace, auth);
@@ -841,6 +931,7 @@ export async function createProductServer(
   app.server.headersTimeout = httpBoundary.headersTimeoutMs;
   app.server.maxHeadersCount = httpBoundary.maxHeadersCount;
   registerHttpBoundary(app, httpBoundary);
+  registerAnonymousModelRoutes(app, httpBoundary.production, options.modelFetch ?? fetch);
 
   app.get("/health", async () => ({ status: "ok" as const }));
   app.get("/ready", async (_request, reply) => {
