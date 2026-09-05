@@ -269,4 +269,51 @@ describe("Google authentication", () => {
       expect.any(AbortSignal),
     );
   });
+
+  it("accepts a verified Google access token only on account model routes", async () => {
+    const store = new MemoryGoogleAuthStore();
+    const auth = service(store, {
+      fetchImpl: vi.fn(async (input, init) => {
+        expect(String(input)).toBe("https://openidconnect.googleapis.com/v1/userinfo");
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer desktop-google-access");
+        return new Response(JSON.stringify({
+          sub: "desktop-subject",
+          email: "owner@example.com",
+          email_verified: true,
+          name: "Desktop Owner",
+        }), { status: 200 });
+      }) as typeof fetch,
+    });
+    const handler = vi.fn(async () => ({ statusCode: 200, body: { ok: true } }));
+    const handlers: ProductApiHandlers = {
+      workspace: handler,
+      workflowGraph: handler,
+      workflowRun: handler,
+      workflowSchedule: handler,
+      boardCommand: handler,
+      candidateApply: handler,
+      undoRedo: handler,
+      presence: handler,
+      agentLifecycle: handler,
+    };
+    const server = await createProductServer({ apiHandlers: handlers, auth, serveStatic: false });
+    servers.push(server);
+
+    const account = await server.inject({
+      method: "GET",
+      url: "/api/account/model-connection",
+      headers: { authorization: "Bearer desktop-google-access" },
+    });
+    expect(account.statusCode).toBe(200);
+    expect(handler).toHaveBeenLastCalledWith(
+      { method: "GET", path: "/api/account/model-connection" },
+      { actorId: "google:desktop-subject", email: "owner@example.com", displayName: "Desktop Owner", authMethod: "google" },
+      expect.any(AbortSignal),
+    );
+    expect((await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: { authorization: "Bearer desktop-google-access" },
+    })).statusCode).toBe(401);
+  });
 });

@@ -24,12 +24,13 @@ describe("DesktopGoogleOAuthService", () => {
       fetchImpl: (async (input, init) => {
         if (String(input).endsWith("/token")) {
           tokenBody = String(init?.body);
-          return new Response(JSON.stringify({ access_token: "access-token", refresh_token: "refresh-token" }), { status: 200 });
+          return new Response(JSON.stringify({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 3600 }), { status: 200 });
         }
         assert.equal(new Headers(init?.headers).get("authorization"), "Bearer access-token");
         return new Response(JSON.stringify({ sub: "subject-1", email: "Owner@Example.com", email_verified: true, name: "Canvas Owner" }), { status: 200 });
       }) as typeof fetch,
       timeoutMs: 5_000,
+      now: () => new Date("2026-09-04T00:00:00.000Z"),
     });
 
     const result = await service.signIn("desktop-client.apps.googleusercontent.com");
@@ -41,6 +42,8 @@ describe("DesktopGoogleOAuthService", () => {
     expect(callbackBody).toContain("Authorization received");
     expect(result).toMatchObject({
       account: { actorId: "google:subject-1", email: "owner@example.com", displayName: "Canvas Owner" },
+      accessToken: "access-token",
+      accessTokenExpiresAt: "2026-09-04T01:00:00.000Z",
       refreshToken: "refresh-token",
     });
   });

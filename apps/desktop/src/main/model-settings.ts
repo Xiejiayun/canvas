@@ -31,10 +31,10 @@ export interface CredentialCipher {
 }
 
 const DEFAULT_SETTINGS: Omit<PublicModelSettings, "hasApiKey"> = {
-  protocol: "openai-chat-completions",
-  baseUrl: "http://127.0.0.1:11434/v1",
+  protocol: "openai-responses",
+  baseUrl: "",
   model: "",
-  timeoutMs: 120_000,
+  timeoutMs: 180_000,
 };
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -84,12 +84,14 @@ export function normalizeModelSettings(value: unknown, requireModel = true): Omi
 export class ModelSettingsStore {
   readonly #settingsPath: string;
   readonly #credentialPath: string;
+  readonly #accountSourcePath: string;
   readonly #cipher: CredentialCipher;
 
   constructor(directory: string, cipher: CredentialCipher) {
     mkdirSync(directory, { recursive: true });
     this.#settingsPath = join(directory, "model-settings.json");
     this.#credentialPath = join(directory, "model-credential.bin");
+    this.#accountSourcePath = join(directory, "model-account-source");
     this.#cipher = cipher;
   }
 
@@ -142,7 +144,17 @@ export class ModelSettingsStore {
       rmSync(this.#credentialPath, { force: true });
     }
     this.#writeAtomic(this.#settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+    rmSync(this.#accountSourcePath, { force: true });
     return { ...settings, hasApiKey: existsSync(this.#credentialPath) };
+  }
+
+  usesAccountSource(): boolean {
+    return existsSync(this.#accountSourcePath);
+  }
+
+  setAccountSource(enabled: boolean): void {
+    if (enabled) this.#writeAtomic(this.#accountSourcePath, "account\n");
+    else rmSync(this.#accountSourcePath, { force: true });
   }
 
   resolve(): ResolvedModelSettings {

@@ -2045,6 +2045,35 @@ const MIGRATIONS: readonly Migration[] = [
          (tenant_id, project_id, schedule_id, scheduled_for DESC, trigger_id)`,
     ],
   },
+  {
+    version: 32,
+    name: "user_model_connections",
+    statements: [
+      `CREATE TABLE user_model_connection (
+         tenant_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         version BIGINT NOT NULL CHECK (version >= 1),
+         protocol TEXT NOT NULL CHECK (protocol IN ('openai-responses', 'openai-chat-completions')),
+         base_url TEXT NOT NULL,
+         model_id TEXT NOT NULL,
+         timeout_ms BIGINT NOT NULL CHECK (timeout_ms >= 5000 AND timeout_ms <= 300000),
+         credential_envelope JSONB,
+         verified_at TIMESTAMPTZ NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, actor_id),
+         CONSTRAINT user_model_connection_identity_check CHECK (
+           tenant_id <> '' AND actor_id <> '' AND base_url <> '' AND model_id <> ''
+         ),
+         CONSTRAINT user_model_connection_time_check CHECK (
+           created_at <= verified_at AND verified_at <= updated_at
+         ),
+         CONSTRAINT user_model_connection_envelope_check CHECK (
+           credential_envelope IS NULL OR jsonb_typeof(credential_envelope) = 'object'
+         )
+       )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

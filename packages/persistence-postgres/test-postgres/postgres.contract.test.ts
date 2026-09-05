@@ -54,6 +54,7 @@ import { registerProjectShareLinkContracts } from "./project-share-link.contract
 import { registerProjectApiTokenContracts } from "./project-api-token.contracts.js";
 import { registerProjectWebhookContracts } from "./project-webhook.contracts.js";
 import { registerWorkflowScheduleContracts } from "./workflow-schedule.contracts.js";
+import { registerUserModelConnectionContracts } from "./user-model-connection.contracts.js";
 
 const harness = new PostgresContractHarness();
 const CONCURRENT_ITERATIONS = 10;
@@ -88,6 +89,7 @@ registerProjectShareLinkContracts(harness);
 registerProjectApiTokenContracts(harness);
 registerProjectWebhookContracts(harness);
 registerWorkflowScheduleContracts(harness);
+registerUserModelConnectionContracts(harness);
 
 test("[OS01] v4 initializes from existing MAX and assigns the next sequence", async () => {
   await harness.withDatabase(async (database) => {
@@ -330,7 +332,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v31 with required relations", async () => {
+test("[01] fresh migration installs v1 through v32 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -367,6 +369,7 @@ test("[01] fresh migration installs v1 through v31 with required relations", asy
         { version: 29, name: "project_api_tokens" },
         { version: 30, name: "project_webhooks" },
         { version: 31, name: "workflow_schedules" },
+        { version: 32, name: "user_model_connections" },
       ],
     );
     const requiredRelations = [
@@ -391,6 +394,7 @@ test("[01] fresh migration installs v1 through v31 with required relations", asy
       "workflow_graph",
       "workflow_graph_revision",
       "workflow_graph_save_idempotency",
+      "user_model_connection",
       "workflow_run",
       "workflow_run_event",
       "workflow_run_start_idempotency",
@@ -535,7 +539,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]);
     }, { migrate: false });
   }
 });

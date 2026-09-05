@@ -37,11 +37,14 @@ describe("DesktopAccountStore", () => {
         displayName: "Canvas Owner",
         authMethod: "google",
       },
+      accessToken: "access-secret",
+      accessTokenExpiresAt: "2026-09-04T01:00:00.000Z",
       refreshToken: "refresh-secret",
     });
 
     expect(state.account?.actorId).toBe("google:subject-1");
     expect(JSON.stringify(state)).not.toContain("refresh-secret");
+    expect(store.credentials()).toMatchObject({ accessToken: "access-secret", accessTokenExpiresAt: "2026-09-04T01:00:00.000Z" });
     expect(readFileSync(join(directory, "account-settings.json"), "utf8")).not.toContain("refresh-secret");
     store.saveAuthenticated("desktop-client.apps.googleusercontent.com", {
       account: { actorId: "google:subject-2", subject: "subject-2", email: "second@example.com", displayName: "Second Owner", authMethod: "google" },

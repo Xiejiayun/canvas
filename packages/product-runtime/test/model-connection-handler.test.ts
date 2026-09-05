@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { StoredUserModelConnection } from "@societas/persistence-postgres";
+
+import {
+  createUserModelConnectionHandler,
+  ModelCredentialCipher,
+  UserModelConnectionService,
+} from "../src/index.js";
+
+class MemoryStore {
+  readonly values = new Map<string, StoredUserModelConnection>();
+  key(tenantId: string, actorId: string) { return `${tenantId}\u0000${actorId}`; }
+  async get(tenantId: string, actorId: string) { return structuredClone(this.values.get(this.key(tenantId, actorId))); }
+  async save(input: Omit<StoredUserModelConnection, "version" | "createdAt"> & { expectedVersion: number }) {
+    const key = this.key(input.tenantId, input.actorId);
+    const current = this.values.get(key);
+    if ((current?.version ?? 0) !== input.expectedVersion) throw new Error("conflict");
+    const value: StoredUserModelConnection = {
+      tenantId: input.tenantId,
+      actorId: input.actorId,
+      version: input.expectedVersion + 1,
+      protocol: input.protocol,
+      baseUrl: input.baseUrl,
+      model: input.model,
+      timeoutMs: input.timeoutMs,
+      ...(input.credentialEnvelope === undefined ? {} : { credentialEnvelope: structuredClone(input.credentialEnvelope) }),
+      verifiedAt: input.verifiedAt,
+      createdAt: current?.createdAt ?? input.updatedAt,
+      updatedAt: input.updatedAt,
+    };
+    this.values.set(key, value);
+    return structuredClone(value);
+  }
+  async delete(tenantId: string, actorId: string, expectedVersion: number) {
+    const key = this.key(tenantId, actorId);
+    if (this.values.get(key)?.version !== expectedVersion) throw new Error("conflict");
+    this.values.delete(key);
+  }
+}
+
+const identity = {
+  actorId: "google:user-1",
+  email: "user@example.com",
+  displayName: "User",
+  authMethod: "google" as const,
+};
+
+function modelFetch(): typeof fetch {
+  return (async (input, init) => {
+    if (String(input).endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "gpt-test" }] }), { status: 200 });
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const artifact = {
+      name: "Account Running App",
+      preset: "mobile",
+      pageOrderKeys: ["home"],
+      pages: [{
+        key: "home",
+        name: "Home",
+        width: 390,
+        height: 844,
+        rootNodeKeys: ["root"],
+        nodes: [
+          { key: "root", type: "container", parentKey: null, x: 0, y: 0, width: 390, height: 844, layout: "vertical", childKeys: ["title", "copy", "action"], fill: "#ffffff", gap: 16, padding: 24 },
+          { key: "title", type: "text", parentKey: "root", x: 24, y: 32, width: 342, height: 60, text: "Run with purpose", fontSize: 32, color: "#111827" },
+          { key: "copy", type: "text", parentKey: "root", x: 24, y: 112, width: 342, height: 52, text: "A plan shaped around recovery.", fontSize: 18, color: "#4b5563" },
+          { key: "action", type: "button", parentKey: "root", x: 24, y: 190, width: 342, height: 48, label: "Start run", navigateToPageKey: null },
+        ],
+      }],
+    };
+    const text = body["text"] === undefined ? "OK" : JSON.stringify(artifact);
+    return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text }] }] }), { status: 200 });
+  }) as typeof fetch;
+}
+
+test("account model connection saves encrypted credentials and returns only redacted metadata", async () => {
+  const store = new MemoryStore();
+  const service = new UserModelConnectionService(store, {
+    tenantId: "tenant-1",
+    cipher: new ModelCredentialCipher(Buffer.alloc(32, 9)),
+    allowLoopbackHttp: false,
+    fetchImpl: modelFetch(),
+    now: () => "2026-09-04T00:00:00.000Z",
+    resolveHost: async () => [{ address: "8.8.8.8", family: 4 }],
+  });
+  const handler = createUserModelConnectionHandler(service);
+
+  const saved = await handler({
+    method: "PUT",
+    path: "/api/account/model-connection",
+    body: {
+      expectedVersion: 0,
+      connection: {
+        protocol: "openai-responses",
+        baseUrl: "https://models.example.com/v1",
+        model: "gpt-test",
+        timeoutMs: 180_000,
+        apiKey: "provider-secret",
+      },
+    },
+  }, identity);
+
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(saved.body, {
+    connection: {
+      version: 1,
+      protocol: "openai-responses",
+      baseUrl: "https://models.example.com/v1",
+      model: "gpt-test",
+      timeoutMs: 180_000,
+      hasApiKey: true,
+      verifiedAt: "2026-09-04T00:00:00.000Z",
+      updatedAt: "2026-09-04T00:00:00.000Z",
+    },
+  });
+  const durable = store.values.get(store.key("tenant-1", identity.actorId));
+  assert.notEqual(durable?.credentialEnvelope?.["ciphertext"], "provider-secret");
+  assert.equal(JSON.stringify(saved.body).includes("provider-secret"), false);
+
+  const read = await handler({ method: "GET", path: "/api/account/model-connection" }, identity);
+  assert.deepEqual(read.body, saved.body);
+  const generated = await handler({
+    method: "POST",
+    path: "/api/account/model-connection/generate",
+    body: { intent: "Build a running app", prototypeId: "account-prototype", artifactKind: "mobile" },
+  }, identity);
+  assert.equal(generated.statusCode, 200);
+  assert.equal((generated.body as { providerId?: string }).providerId, "account-model-connection");
+  assert.equal((generated.body as { document?: { kind?: string } }).document?.kind, "ui");
+  const other = await handler({ method: "GET", path: "/api/account/model-connection" }, { ...identity, actorId: "google:user-2" });
+  assert.equal(other.statusCode, 404);
+});
+
+test("account model connection routes require a signed-in human identity", async () => {
+  const service = new UserModelConnectionService(new MemoryStore(), {
+    tenantId: "tenant-1",
+    cipher: new ModelCredentialCipher(Buffer.alloc(32, 9)),
+    allowLoopbackHttp: false,
+    fetchImpl: modelFetch(),
+    now: () => "2026-09-04T00:00:00.000Z",
+    resolveHost: async () => [{ address: "8.8.8.8", family: 4 }],
+  });
+  const handler = createUserModelConnectionHandler(service);
+
+  assert.equal((await handler({ method: "GET", path: "/api/account/model-connection" }, undefined)).statusCode, 401);
+  assert.equal((await handler({ method: "GET", path: "/api/account/model-connection" }, { ...identity, authMethod: "service" })).statusCode, 404);
+});

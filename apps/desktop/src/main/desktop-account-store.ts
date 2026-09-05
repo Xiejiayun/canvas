@@ -19,7 +19,14 @@ export interface DesktopAccountState {
 
 export interface AuthenticatedGoogleAccount {
   account: DesktopGoogleAccount;
+  accessToken?: string;
+  accessTokenExpiresAt?: string;
   refreshToken?: string;
+}
+
+export interface DesktopGoogleCredentials extends AuthenticatedGoogleAccount {
+  accessToken: string;
+  accessTokenExpiresAt: string;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -93,6 +100,31 @@ export class DesktopAccountStore {
     }
   }
 
+  credentials(): DesktopGoogleCredentials | undefined {
+    if (!existsSync(this.#sessionPath) || !this.#cipher.isAvailable()) return undefined;
+    try {
+      const session = record(JSON.parse(this.#cipher.decrypt(readFileSync(this.#sessionPath))) as unknown);
+      const accessToken = session?.["accessToken"];
+      const accessTokenExpiresAt = session?.["accessTokenExpiresAt"];
+      if (
+        session?.["clientId"] !== this.clientId()
+        || typeof accessToken !== "string"
+        || accessToken === ""
+        || typeof accessTokenExpiresAt !== "string"
+        || !Number.isFinite(Date.parse(accessTokenExpiresAt))
+        || session["account"] === undefined
+      ) return undefined;
+      return {
+        account: account(session["account"]),
+        accessToken,
+        accessTokenExpiresAt: new Date(accessTokenExpiresAt).toISOString(),
+        ...(typeof session["refreshToken"] === "string" && session["refreshToken"] !== "" ? { refreshToken: session["refreshToken"] } : {}),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
   saveClientId(value: unknown): DesktopAccountState {
     const clientId = validateGoogleClientId(value);
     if (clientId !== this.clientId()) this.disconnect();
@@ -111,9 +143,25 @@ export class DesktopAccountStore {
     this.#writeAtomic(this.#sessionPath, this.#cipher.encrypt(JSON.stringify({
       clientId,
       account: validated,
+      ...(value.accessToken === undefined ? {} : { accessToken: value.accessToken }),
+      ...(value.accessTokenExpiresAt === undefined ? {} : { accessTokenExpiresAt: value.accessTokenExpiresAt }),
       ...(value.refreshToken === undefined ? {} : { refreshToken: value.refreshToken }),
     })));
     return this.state();
+  }
+
+  updateAccessToken(accessToken: string, accessTokenExpiresAt: string): void {
+    const current = this.credentials();
+    if (current === undefined) throw new Error("Google account credentials are unavailable. Sign in again.");
+    if (accessToken.trim() === "" || !Number.isFinite(Date.parse(accessTokenExpiresAt))) {
+      throw new Error("Refreshed Google access token is invalid.");
+    }
+    this.saveAuthenticated(this.clientId(), {
+      account: current.account,
+      accessToken: accessToken.trim(),
+      accessTokenExpiresAt: new Date(accessTokenExpiresAt).toISOString(),
+      ...(current.refreshToken === undefined ? {} : { refreshToken: current.refreshToken }),
+    });
   }
 
   disconnect(): DesktopAccountState {

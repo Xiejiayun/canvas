@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
-import { Bot, Bookmark, ChevronDown, ChevronRight, MessageSquareText, MousePointer2 } from "lucide-react";
+import { Bot, Bookmark, ChevronDown, ChevronRight, ImageIcon, MessageSquareText, MousePointer2 } from "lucide-react";
 
 import type { CanvasCommentAnchor, CanvasCommentThread } from "./canvas-comments";
+import { prototypeFocusBounds } from "./canvas-viewport";
 import { prototypeSize, type CanvasFrame, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
 import { presenceColor, type AgentJobPresence, type ProjectMemberPresence } from "./project-presence";
 import { canonicalNodeChanges, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype, type NodePreviewProjection } from "./react-flow-adapter";
@@ -75,6 +76,12 @@ function isPrototypeFlowNode(node: CanvasFlowNode): node is PrototypeFlowNode {
   return node.type === "prototype";
 }
 
+async function fitReadableBounds(instance: ReactFlowInstance<CanvasFlowNode>, bounds: ReturnType<typeof prototypeFocusBounds>, padding: number, maxZoom: number): Promise<void> {
+  await instance.fitBounds(bounds, { padding });
+  if (instance.getViewport().zoom <= maxZoom) return;
+  await instance.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom: maxZoom });
+}
+
 function nodeStyle(node: UiNode, preview?: Point): CSSProperties {
   const fontSize = node.fontSize ?? 14;
   const lineClamp = Math.max(1, Math.floor(node.height / (fontSize * 1.3)));
@@ -90,7 +97,7 @@ interface UiNodeViewProps {
 function UiNodeViewComponent({ node, prototypeId, pageId, root, mobile, selected, preview, readOnly, onPointerDown, dispatch }: UiNodeViewProps) {
   const editable = !readOnly && (node.kind === "text" || node.kind === "component");
   const text = <span contentEditable={editable && selected} suppressContentEditableWarning onPointerDown={(event) => { if (editable && selected) event.stopPropagation(); }} onBlur={(event) => { if (editable) dispatch({ type: "updateNode", prototypeId, ...(pageId === undefined ? {} : { pageId }), nodeId: node.id, fields: { text: event.currentTarget.textContent ?? "" } }); }}>{node.text ?? node.label}</span>;
-  const content = node.kind === "image" ? <span className="image-placeholder">{node.alt ?? node.label}</span>
+  const content = node.kind === "image" ? <span className="image-placeholder"><ImageIcon aria-hidden="true" /><small>{node.alt ?? node.label}</small></span>
     : node.kind === "container" ? mobile && root !== true ? <MobileCard className="mobile-card" contentWrap={false} /> : null
       : mobile && node.kind === "component" ? <MobileButton component="div" className="mobile-button" largeIos>{text}</MobileButton>
         : mobile && node.kind === "icon" ? <MobileChip className="mobile-chip">{text}</MobileChip>
@@ -504,6 +511,17 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
   }, [setNodes]);
 
   useEffect(() => setNodes(mappedNodes), [mappedNodes, setNodes]);
+  const fitPrototype = useCallback((prototypeNode: PrototypeFlowNode, options: { padding: number; maxZoom: number }) => {
+    const instance = flow.current;
+    if (instance === undefined) return;
+    const prototype = prototypeNode.data.prototype;
+    if (prototype.kind !== "mobile" && prototype.kind !== "web") {
+      void instance.fitView({ nodes: [prototypeNode], ...options });
+      return;
+    }
+    const absolutePosition = instance.getInternalNode(prototypeNode.id)?.internals.positionAbsolute ?? prototypeNode.position;
+    void fitReadableBounds(instance, prototypeFocusBounds(prototype, absolutePosition), options.padding, options.maxZoom);
+  }, []);
   useEffect(() => {
     if (state.focusedPrototypeId === undefined) {
       lastFittedPrototypeId.current = undefined;
@@ -512,8 +530,8 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     const focused = mappedNodes.find((node) => node.id === state.focusedPrototypeId);
     if (!shouldFitFocusedPrototype(lastFittedPrototypeId.current, state.focusedPrototypeId, focused !== undefined) || focused === undefined || flow.current === undefined) return;
     lastFittedPrototypeId.current = focused.id;
-    void flow.current.fitView({ nodes: [focused], padding: 0.18, maxZoom: 0.9 });
-  }, [mappedNodes, state.focusedPrototypeId]);
+    if (isPrototypeFlowNode(focused)) fitPrototype(focused, { padding: 0.18, maxZoom: 0.9 });
+  }, [fitPrototype, mappedNodes, state.focusedPrototypeId]);
   useEffect(() => {
     const generationId = state.busyGenerationIds.at(-1);
     if (generationId === undefined) {
@@ -532,8 +550,8 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     const signature = `${selected.id}:${selected.data.prototype.version}:${selected.width}:${selected.height}`;
     if (lastResolvedFitSignature.current === signature) return;
     lastResolvedFitSignature.current = signature;
-    void flow.current.fitView({ nodes: [selected], padding: 0.18, maxZoom: 0.9 });
-  }, [mappedNodes, state.busyGenerationIds, state.selection.prototypeId]);
+    fitPrototype(selected, { padding: 0.12, maxZoom: 1 });
+  }, [fitPrototype, mappedNodes, state.busyGenerationIds, state.selection.prototypeId]);
 
   useEffect(() => {
     if (navigationTarget === undefined || flow.current === undefined) return;
@@ -562,9 +580,9 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     onInit={(instance) => {
       flow.current = instance;
       const selected = nodes.find((node) => node.id === state.selection.prototypeId);
-      if (selected !== undefined) {
+      if (selected !== undefined && isPrototypeFlowNode(selected)) {
         lastFittedPrototypeId.current = selected.id;
-        void instance.fitView({ nodes: [selected], padding: 0.18, maxZoom: 0.9 });
+        fitPrototype(selected, { padding: 0.18, maxZoom: 0.9 });
       }
     }}
     onNodeClick={(event, node) => {

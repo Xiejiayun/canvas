@@ -22,4 +22,17 @@ describe("prototype preview HTML", () => {
     expect(value).not.toContain("</script><script>globalThis.compromised");
     expect(value).toContain("\\u003c/script&gt;\\u003cscript&gt;globalThis.compromised=true\\u003c/script&gt;");
   });
+
+  it("renders image nodes as meaningful placeholders instead of empty boxes", () => {
+    const prototype = createWebPrototype("artifact-1", "Incident dashboard", { x: 0, y: 0 });
+    const image = prototype.pages[0]?.nodes.find((candidate) => candidate.kind === "image");
+    expect(image).toBeDefined();
+    image!.alt = "Operations team reviewing the incident map";
+
+    const value = prototypePreviewHtml(prototype);
+
+    expect(value).toContain("Operations team reviewing the incident map");
+    expect(value).toContain("image-alt");
+    expect(value).not.toContain(">Image</span>");
+  });
 });

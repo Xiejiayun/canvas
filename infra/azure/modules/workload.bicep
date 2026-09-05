@@ -36,6 +36,7 @@ param googleClientSecretSecretName string
 param workspaceOwnerEmailsSecretName string
 param authAllowedEmailsSecretName string
 param webhookSigningKeySecretName string
+param modelConnectionEncryptionKeySecretName string
 param browserRunnerTokenSecretName string
 param aerialApiKeySecretName string
 
@@ -161,6 +162,11 @@ var productSecretReferences = concat([
     identity: runtimeIdentity.id
   }
   {
+    name: 'model-connection-encryption-key'
+    keyVaultUrl: '${keyVaultSecretBaseUrl}${modelConnectionEncryptionKeySecretName}'
+    identity: runtimeIdentity.id
+  }
+  {
     name: 'browser-runner-token'
     keyVaultUrl: '${keyVaultSecretBaseUrl}${browserRunnerTokenSecretName}'
     identity: runtimeIdentity.id
@@ -176,6 +182,10 @@ var productSecretFiles = concat([
   {
     secretRef: 'webhook-signing-root'
     path: 'webhook-signing-key'
+  }
+  {
+    secretRef: 'model-connection-encryption-key'
+    path: 'model-connection-encryption-key'
   }
   {
     secretRef: 'browser-runner-token'
@@ -291,6 +301,10 @@ var productEnvironment = concat([
   {
     name: 'WEBHOOK_SIGNING_KEY_FILE'
     value: '/mnt/product-secrets/webhook-signing-key'
+  }
+  {
+    name: 'MODEL_CONNECTION_ENCRYPTION_KEY_FILE'
+    value: '/mnt/product-secrets/model-connection-encryption-key'
   }
   {
     name: 'BROWSER_RUNNER_URL'

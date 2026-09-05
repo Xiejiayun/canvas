@@ -664,6 +664,39 @@ const routeCases = [
 ] as const;
 
 describe("product server", () => {
+  it("tests an anonymous ephemeral model connection without a hardcoded provider", async () => {
+    const calls: string[] = [];
+    const server = await createProductServer({
+      serveStatic: false,
+      modelFetch: (async (input) => {
+        calls.push(String(input));
+        return String(input).endsWith("/models")
+          ? new Response(JSON.stringify({ data: [{ id: "user-model" }] }), { status: 200 })
+          : new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text: "OK" }] }] }), { status: 200 });
+      }) as typeof fetch,
+    });
+    servers.push(server);
+    const response = await server.inject({
+      method: "POST",
+      url: "/api/local/model-connection/test",
+      payload: {
+        connection: {
+          protocol: "openai-responses",
+          baseUrl: "http://127.0.0.1:18181/v1",
+          model: "user-model",
+          timeoutMs: 30_000,
+          apiKey: "user-supplied-key",
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ ok: true, models: ["user-model"] });
+    expect(calls).toEqual([
+      "http://127.0.0.1:18181/v1/models",
+      "http://127.0.0.1:18181/v1/responses",
+    ]);
+  });
   it("reports healthy status", async () => {
     const server = await createProductServer({ serveStatic: false });
     servers.push(server);

@@ -181,6 +181,7 @@ not contain defaults.
 | `workspace-owner-emails` | Product | 1–50 exact valid emails; every owner must pass the access allowlist |
 | `auth-allowed-emails` | Product | 1–500 exact valid Google emails; no wildcard/domain shorthand |
 | `webhook-signing-root` | Product file mount | Exactly 32 random bytes encoded as canonical unpadded base64url (43 characters) |
+| `model-connection-encryption-key` | Product file mount | Exactly 32 random bytes encoded as canonical unpadded base64url (43 characters); encrypts per-user provider API keys |
 | `browser-runner-token` | Product and Runner file mounts | Generate at least 24 unpredictable characters; 32 random bytes as base64url is recommended |
 | `aerial-api-key` | Product file mount | Non-empty provider credential; required only when `providerMode=aerial` |
 
