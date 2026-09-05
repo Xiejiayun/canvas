@@ -1,7 +1,15 @@
-import { prototypeSize, type Prototype, type Viewport } from "./model";
+import { prototypeSize, type Point, type Prototype, type Viewport } from "./model";
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
+const PROTOTYPE_CHROME_HEIGHT = 42;
+const PROTOTYPE_PAGE_PADDING = 14;
+const PROTOTYPE_PAGE_GAP = 14;
+
+export interface PrototypeFocusBounds extends Point {
+  width: number;
+  height: number;
+}
 
 export function clampZoom(value: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
@@ -12,6 +20,28 @@ export interface ViewportInsets {
   top: number;
   right: number;
   bottom: number;
+}
+
+export function prototypeFocusBounds(prototype: Prototype, origin: Point): PrototypeFocusBounds {
+  if (prototype.kind !== "mobile" && prototype.kind !== "web") {
+    const size = prototypeSize(prototype);
+    return { x: origin.x, y: origin.y, width: size.width, height: size.height + PROTOTYPE_CHROME_HEIGHT };
+  }
+  const activePageIndex = Math.max(0, prototype.pages.findIndex((page) => page.id === prototype.activePageId));
+  const activePage = prototype.pages[activePageIndex] ?? prototype.pages[0];
+  if (activePage === undefined) {
+    const size = prototypeSize(prototype);
+    return { x: origin.x, y: origin.y, width: size.width, height: size.height + PROTOTYPE_CHROME_HEIGHT };
+  }
+  const precedingWidth = prototype.pages
+    .slice(0, activePageIndex)
+    .reduce((total, page) => total + page.width, 0);
+  return {
+    x: origin.x + PROTOTYPE_PAGE_PADDING + precedingWidth + activePageIndex * PROTOTYPE_PAGE_GAP,
+    y: origin.y + PROTOTYPE_CHROME_HEIGHT + PROTOTYPE_PAGE_PADDING,
+    width: activePage.width,
+    height: activePage.height,
+  };
 }
 
 export function fitViewport(prototypes: Prototype[], width: number, height: number, insets: ViewportInsets = { left: 0, top: 0, right: 0, bottom: 0 }): Viewport {

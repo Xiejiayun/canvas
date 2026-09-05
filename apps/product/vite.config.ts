@@ -22,6 +22,13 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
   return parsed as Record<string, unknown>;
 }
 
+export function prototypeIntent(value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error("Prototype intent must be a non-empty string.");
+  }
+  return value;
+}
+
 function llmPrototypeDevelopmentApi(): Plugin {
   return {
     name: "canvas-llm-prototype-development-api",
@@ -58,12 +65,9 @@ function llmPrototypeDevelopmentApi(): Plugin {
             response.end(JSON.stringify({ ok: true, models: result.models, message: result.message }));
             return;
           }
-          const intent = body["intent"];
+          const intent = prototypeIntent(body["intent"]);
           const prototypeId = body["prototypeId"];
           const artifactKind = body["artifactKind"];
-          if (typeof intent !== "string" || intent.trim().length === 0 || intent.length > 4_000) {
-            throw new Error("Prototype intent must be a non-empty string of at most 4000 characters.");
-          }
           if (typeof prototypeId !== "string" || prototypeId.trim().length === 0) {
             throw new Error("Prototype id must be non-empty.");
           }

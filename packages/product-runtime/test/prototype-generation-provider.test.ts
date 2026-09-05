@@ -32,16 +32,14 @@ function uiNode(overrides: Record<string, unknown>) {
 const artifact = {
   name: "Field Operations",
   preset: "web",
-  pageOrderKeys: ["control", "detail"],
   pages: [
     {
       key: "control",
       name: "Control Room",
       width: 1280,
       height: 800,
-      rootNodeKeys: ["root"],
       nodes: [
-        uiNode({ key: "root", type: "container", width: 1280, height: 800, layout: "vertical", childKeys: ["hero", "copy", "action"], fill: "#F7F3EA", gap: 20, padding: 48 }),
+        uiNode({ key: "root", type: "container", width: 1280, height: 800, layout: "vertical", fill: "#F7F3EA", gap: 20, padding: 48 }),
         uiNode({ key: "hero", parentKey: "root", x: 48, y: 64, width: 760, height: 80, text: "Coordinate every field team", fontSize: 52, color: "#1F252B" }),
         uiNode({ key: "copy", parentKey: "root", x: 48, y: 172, width: 640, height: 70, text: "Prioritize dispatches and protect response time.", fontSize: 20, color: "#65707A" }),
         uiNode({ key: "action", type: "button", parentKey: "root", x: 48, y: 280, width: 220, height: 52, label: "Open dispatch", navigateToPageKey: "detail" }),
@@ -52,9 +50,8 @@ const artifact = {
       name: "Dispatch Detail",
       width: 1280,
       height: 800,
-      rootNodeKeys: ["root"],
       nodes: [
-        uiNode({ key: "root", type: "container", width: 1280, height: 800, layout: "free", childKeys: ["heading", "copy", "search"], fill: "#FFFFFF", gap: 0, padding: 40 }),
+        uiNode({ key: "root", type: "container", width: 1280, height: 800, layout: "free", fill: "#FFFFFF", gap: 0, padding: 40 }),
         uiNode({ key: "heading", parentKey: "root", x: 40, y: 40, width: 600, height: 64, text: "Dispatch detail", fontSize: 40, color: "#1F252B" }),
         uiNode({ key: "copy", parentKey: "root", x: 40, y: 104, width: 600, height: 32, text: "Review the incident timeline and assigned responders.", fontSize: 18, color: "#65707A" }),
         uiNode({ key: "search", type: "input", parentKey: "root", x: 40, y: 140, width: 420, height: 48, placeholder: "Search incidents" }),
@@ -62,6 +59,20 @@ const artifact = {
     },
   ],
 };
+
+function manyPageArtifact(pageCount: number) {
+  const value = structuredClone(artifact);
+  const pageKeys = Array.from({ length: pageCount }, (_, index) => `page-${index + 1}`);
+  value.pages = pageKeys.map((key, index) => {
+    const page = structuredClone(artifact.pages[0]!);
+    page.key = key;
+    page.name = `Page ${index + 1}`;
+    const action = page.nodes.find((node) => node.key === "action") as Record<string, unknown> | undefined;
+    if (action !== undefined) action["navigateToPageKey"] = pageKeys[(index + 1) % pageKeys.length];
+    return page;
+  });
+  return value;
+}
 
 test("Aerial provider calls the local Responses API and closes output into a UI artifact", async () => {
   let requestedUrl = "";
@@ -97,7 +108,15 @@ test("Aerial provider calls the local Responses API and closes output into a UI 
   assert.equal(body["model"], "gpt-5.4-variant");
   assert.match(String(body["instructions"]), /complete editable Prototype graphs/);
   assert.deepEqual(body["reasoning"], { effort: "low" });
-  assert.equal(body["max_output_tokens"], 8_000);
+  assert.equal(body["max_output_tokens"], undefined);
+  const uiSchema = (body["text"] as { format: { schema: Record<string, unknown> } }).format.schema;
+  const uiSchemaProperties = uiSchema["properties"] as Record<string, Record<string, unknown>>;
+  assert.equal(uiSchemaProperties["pages"]?.["maxItems"], undefined);
+  assert.equal(uiSchemaProperties["pageOrderKeys"], undefined);
+  const pageSchema = uiSchemaProperties["pages"]?.["items"] as { properties: Record<string, unknown> };
+  assert.equal(pageSchema.properties["rootNodeKeys"], undefined);
+  const nodeSchema = (pageSchema.properties["nodes"] as { items: { anyOf: Array<{ properties: Record<string, unknown> }> } }).items;
+  assert.equal(nodeSchema.anyOf[0]?.properties["childKeys"], undefined);
   assert.match(String(body["input"]), /PROJECT MEMORY @ revision context-4/u);
   assert.match(String(body["input"]), /Keep evidence visible/u);
   assert.equal(result.providerId, "aerial-local");
@@ -171,7 +190,7 @@ test("OpenAI-compatible provider supports keyless local Chat Completions", async
   assert.equal(new Headers(requestedInit?.headers).has("authorization"), false);
   const body = JSON.parse(String(requestedInit?.body)) as Record<string, unknown>;
   assert.equal(body["model"], "local-canvas-model");
-  assert.equal(body["max_completion_tokens"], 8_000);
+  assert.equal(body["max_completion_tokens"], undefined);
   assert.equal(body["max_tokens"], undefined);
   const responseFormat = body["response_format"] as { type: string; json_schema: Record<string, unknown> };
   assert.equal(responseFormat.type, "json_schema");
@@ -203,7 +222,7 @@ test("Aerial provider asks the model to repair an invalid graph before closing i
   let calls = 0;
   let repairInput = "";
   const invalidArtifact = structuredClone(artifact);
-  (invalidArtifact.pages[0]!.nodes[0]! as Record<string, unknown>)["childKeys"] = ["missing-node"];
+  (invalidArtifact.pages[0]!.nodes[1]! as Record<string, unknown>)["parentKey"] = "missing-node";
   const provider = new AerialPrototypeGenerationProvider({
     baseUrl: "http://127.0.0.1:18181/v1",
     apiKeyFile: "key-file",
@@ -232,6 +251,230 @@ test("Aerial provider asks the model to repair an invalid graph before closing i
   assert.match(repairInput, /Return the entire corrected graph, not a patch/);
   assert.match(repairInput, /references unknown key missing-node/);
   assert.equal(result.document.kind, "ui");
+});
+
+test("Aerial provider derives redundant UI order and hierarchy instead of rejecting drift", async () => {
+  let calls = 0;
+  const redundantDrift = structuredClone(artifact);
+  (redundantDrift as unknown as Record<string, unknown>)["pageOrderKeys"] = ["detail"];
+  (redundantDrift.pages[0]! as unknown as Record<string, unknown>)["rootNodeKeys"] = ["missing-root"];
+  (redundantDrift.pages[0]!.nodes[0]! as Record<string, unknown>)["childKeys"] = ["missing-child"];
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async () => {
+      calls += 1;
+      return new Response(JSON.stringify({
+        output: [{ content: [{ type: "output_text", text: JSON.stringify(redundantDrift) }] }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  const result = await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-derived-structure",
+    intent: "Coordinate field operations",
+    now: "2026-09-05T00:00:00.000Z",
+  });
+
+  assert.equal(calls, 1);
+  assert.equal(result.document.kind, "ui");
+  if (result.document.kind !== "ui") throw new Error("expected UI document");
+  assert.equal(result.document.pageOrder.length, 2);
+  const firstPage = result.document.pages[result.document.pageOrder[0]!];
+  assert.equal(firstPage?.rootNodeIds.length, 1);
+  const root = firstPage?.nodes[firstPage.rootNodeIds[0]!];
+  assert.equal(root?.type === "container" ? root.childIds.length : undefined, 3);
+});
+
+test("Aerial provider accepts UI artifacts without a product page-count cap", async () => {
+  let requestedSchema: Record<string, unknown> | undefined;
+  const unboundedArtifact = manyPageArtifact(12);
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { text?: { format?: { schema?: Record<string, unknown> } } };
+      requestedSchema = body.text?.format?.schema;
+      return new Response(JSON.stringify({
+        output: [{ content: [{ type: "output_text", text: JSON.stringify(unboundedArtifact) }] }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  const result = await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-many-pages",
+    intent: "Create a twelve-page website",
+    now: "2026-09-05T00:00:00.000Z",
+  });
+
+  assert.equal(result.document.kind, "ui");
+  if (result.document.kind !== "ui") throw new Error("expected UI document");
+  assert.equal(result.document.pageOrder.length, 12);
+  const properties = requestedSchema?.["properties"] as Record<string, Record<string, unknown>>;
+  assert.equal(properties["pages"]?.["maxItems"], undefined);
+});
+
+test("Aerial provider repairs UI nodes that extend beyond the page", async () => {
+  let calls = 0;
+  let repairInput = "";
+  const invalidArtifact = structuredClone(artifact);
+  (invalidArtifact.pages[0]!.nodes[1]! as Record<string, unknown>)["x"] = 1_250;
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async (_input, init) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (calls === 2) repairInput = String(body["input"]);
+      const value = calls === 1 ? invalidArtifact : artifact;
+      return new Response(JSON.stringify({
+        output: [{ content: [{ type: "output_text", text: JSON.stringify(value) }] }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-bounds-repair",
+    intent: "Coordinate field operations",
+    now: "2026-09-05T00:00:00.000Z",
+  });
+
+  assert.equal(calls, 2);
+  assert.match(repairInput, /must stay inside its page/u);
+});
+
+test("Aerial provider repairs UI pages with unusable dimensions", async () => {
+  let calls = 0;
+  let repairInput = "";
+  const invalidArtifact = structuredClone(artifact);
+  invalidArtifact.pages[0]!.width = 2_400;
+  (invalidArtifact.pages[0]!.nodes[0]! as Record<string, unknown>)["width"] = 2_400;
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async (_input, init) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (calls === 2) repairInput = String(body["input"]);
+      const value = calls === 1 ? invalidArtifact : artifact;
+      return new Response(JSON.stringify({
+        output: [{ content: [{ type: "output_text", text: JSON.stringify(value) }] }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-page-size-repair",
+    intent: "Coordinate field operations",
+    now: "2026-09-05T00:00:00.000Z",
+  });
+
+  assert.equal(calls, 2);
+  assert.match(repairInput, /dimensions must be between/u);
+});
+
+test("Aerial provider repairs UI pages without enough foreground content", async () => {
+  let calls = 0;
+  let repairInput = "";
+  const invalidArtifact = structuredClone(artifact);
+  const firstPage = invalidArtifact.pages[0]!;
+  firstPage.nodes = firstPage.nodes.slice(0, 3);
+  firstPage.nodes.push(uiNode({
+    key: "background",
+    type: "container",
+    parentKey: null,
+    width: 1_280,
+    height: 800,
+    layout: "free",
+    fill: "#FFFFFF",
+    gap: 0,
+    padding: 0,
+  }));
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async (_input, init) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (calls === 2) repairInput = String(body["input"]);
+      const value = calls === 1 ? invalidArtifact : artifact;
+      return new Response(JSON.stringify({
+        output: [{ content: [{ type: "output_text", text: JSON.stringify(value) }] }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-density-repair",
+    intent: "Coordinate field operations",
+    now: "2026-09-05T00:00:00.000Z",
+  });
+
+  assert.equal(calls, 2);
+  assert.match(repairInput, /at least 3 foreground nodes/u);
+});
+
+test("Aerial provider repairs image placeholders that dominate a UI page", async () => {
+  let calls = 0;
+  let repairInput = "";
+  const invalidArtifact = structuredClone(artifact);
+  const firstPage = invalidArtifact.pages[0]!;
+  firstPage.nodes.push(uiNode({
+    key: "oversized-image",
+    type: "image",
+    parentKey: "root",
+    x: 40,
+    y: 40,
+    width: 1_150,
+    height: 650,
+    alt: "Auction catalogue photography",
+  }));
+  const provider = new AerialPrototypeGenerationProvider({
+    baseUrl: "http://127.0.0.1:18181/v1",
+    apiKeyFile: "key-file",
+    model: "gpt-5.6-sol",
+    timeoutMs: 5_000,
+    fetchImpl: (async (_input, init) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (calls === 2) repairInput = String(body["input"]);
+      const value = calls === 1 ? invalidArtifact : artifact;
+      return new Response(JSON.stringify({
+        output: [{ content: [{ type: "output_text", text: JSON.stringify(value) }] }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+    readApiKey: async () => "test-api-key",
+  });
+
+  await provider.generate({
+    kind: "web",
+    prototypeId: "prototype-image-repair",
+    intent: "Create an auction marketplace",
+    now: "2026-09-05T00:00:00.000Z",
+  });
+
+  assert.equal(calls, 2);
+  assert.match(repairInput, /image area is too large/u);
 });
 
 test("Aerial provider lets the LLM choose a supported Diagram type in generic Diagram mode", async () => {

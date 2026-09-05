@@ -72,6 +72,16 @@ describe("workspace reducer", () => {
     const failedPrototype = failed.prototypes.find((prototype) => prototype.id === "pending");
     expect(failedPrototype).toMatchObject({ status: "failed", generationLabel: "Schema mismatch", generationProgress: 75 });
     expect(failedPrototype?.generationSteps?.[2]?.status).toBe("failed");
+    expect(failed.busyGenerationIds).toEqual([]);
+    expect(failed.syncStatus).toBe("local");
+  });
+
+  it("keeps the workspace usable after initial generation fails", () => {
+    const started = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 } });
+    const failed = workspaceReducer(started, { type: "workspaceFailed", placeholderId: "pending", message: "Invalid model output" });
+
+    expect(failed.busyGenerationIds).toEqual([]);
+    expect(failed.syncStatus).toBe("local");
   });
 
   it("selects and edits a node with undo and redo", () => {

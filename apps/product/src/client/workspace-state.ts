@@ -468,7 +468,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         hasLocalOnlyChanges: false,
       });
     }
-    case "workspaceFailed": return {
+    case "workspaceFailed": return withComputedSyncStatus({
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId
         ? {
@@ -479,8 +479,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         }
         : prototype),
       busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
-      syncStatus: "error",
-    };
+    });
     case "setTool": return { ...state, tool: action.tool };
     case "setPromptScope": return { ...state, promptScope: action.scope };
     case "setViewport": return { ...state, viewport: action.viewport };
@@ -559,7 +558,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         selection: { prototypeId: action.prototype.id, nodeIds: [] },
       }, prototypes, "Generated structured draft");
     }
-    case "generationFailed": return {
+    case "generationFailed": return withComputedSyncStatus({
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId
         ? {
@@ -570,8 +569,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         }
         : prototype),
       busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
-      syncStatus: "error",
-    };
+    });
     case "conversationAdded": return { ...state, conversations: [...state.conversations, action.entry] };
     case "keepSelected": {
       const prototypeId = state.selection.prototypeId;
