@@ -8,3 +8,7 @@ documented in [docs/WEBHOOKS.md](docs/WEBHOOKS.md).
 
 Azure infrastructure, OIDC deployment, secret bootstrap, verification, rollback,
 and owner actions are documented in [infra/azure/README.md](infra/azure/README.md).
+
+For the illustrated Cloudflare DNS, Azure custom domain/HTTPS, and Google callback
+setup guide in Chinese, see
+[docs/CUSTOM_DOMAIN_CLOUDFLARE_AZURE.zh-CN.md](docs/CUSTOM_DOMAIN_CLOUDFLARE_AZURE.zh-CN.md).
