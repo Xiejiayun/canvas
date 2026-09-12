@@ -127,6 +127,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install pinned Chromium
+        run: pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium
+
       - name: Verify workspace
         run: pnpm verify
 

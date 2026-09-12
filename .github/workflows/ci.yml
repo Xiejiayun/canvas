@@ -36,11 +36,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify workspace
-        run: pnpm verify
-
       - name: Install pinned Chromium
         run: pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium
+
+      - name: Verify workspace
+        run: pnpm verify
 
       - name: Capture hosted renderer performance evidence
         env:
