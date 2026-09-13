@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   validateProjectContextRevision,
   type ProjectContextRevision,
+  type ResolvedDesignSystemProjection,
 } from "@societas/project-context";
 
 import { int8ToSafeNumber, PostgresCodecError } from "./codec.js";
@@ -147,6 +148,33 @@ async function getRevision(
 
 export class PostgresProjectContextStore {
   constructor(private readonly client: SqlClient) {}
+
+  async getDesignSystemProjection(projectId: string, revisionId: string): Promise<ResolvedDesignSystemProjection | undefined> {
+    requiredString(projectId, "projectId");
+    requiredString(revisionId, "revisionId");
+    const result = await this.client.query(
+      "SELECT payload FROM a26_artifact_revision WHERE project_id = $1 AND revision_id = $2 AND kind = 'design_system'",
+      [projectId, revisionId],
+    );
+    const payload: unknown = result.rows[0]?.payload;
+    if (payload === undefined) return undefined;
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) throw new PostgresCodecError("Design system tokens must be an object", "a26_artifact_revision.payload");
+    const tokens: Record<string, string | number> = {};
+    const omittedTokenNames: string[] = [];
+    let characters = 0;
+    for (const [name, raw] of Object.entries(payload).sort(([a], [b]) => a.localeCompare(b))) {
+      // The existing durable contract accepts both raw token values and typed DesignToken objects.
+      const value: unknown = typeof raw === "object" && raw !== null && !Array.isArray(raw) && "value" in raw ? raw.value : raw;
+      const size = name.length + (typeof value === "string" ? value.length : 24);
+      if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,79}$/u.test(name) || (typeof value !== "string" && typeof value !== "number") || (typeof value === "number" && !Number.isFinite(value)) || (typeof value === "string" && (value.length === 0 || value.length > 500)) || Object.keys(tokens).length >= 128 || characters + size > 3_000) {
+        omittedTokenNames.push(name.slice(0, 80));
+        continue;
+      }
+      characters += size;
+      Object.defineProperty(tokens, name, { value, enumerable: true, writable: true, configurable: true });
+    }
+    return { revisionId, tokens, omittedTokenNames: omittedTokenNames.slice(0, 128) };
+  }
 
   async getCurrent(projectId: string): Promise<ProjectContextRevision | undefined> {
     requiredString(projectId, "projectId");

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProper
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, useReactFlow, useStore, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
 import { Bot, Bookmark, ChevronDown, ChevronRight, ImageIcon, MessageSquareText, MousePointer2 } from "lucide-react";
+import { resolveUiPresentation, type UiExperience } from "@societas/prototype-artifacts";
 
 import type { CanvasCommentAnchor, CanvasCommentThread } from "./canvas-comments";
 import { prototypeFocusBounds } from "./canvas-viewport";
@@ -90,28 +91,34 @@ async function fitReadableBounds(instance: ReactFlowInstance<CanvasFlowNode>, bo
   await instance.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom: maxZoom });
 }
 
-function nodeStyle(node: UiNode, preview?: Point): CSSProperties {
-  const fontSize = node.fontSize ?? 14;
-  const lineClamp = Math.max(1, Math.floor(node.height / (fontSize * 1.3)));
-  return { left: preview?.x ?? node.x, top: preview?.y ?? node.y, width: node.width, height: node.height, background: node.fill, color: node.color, fontSize: node.fontSize, borderRadius: node.borderRadius ?? 10, "--node-line-clamp": lineClamp } as CSSProperties;
+function nodeStyle(node: UiNode, preview?: Point, experience?: UiExperience): CSSProperties {
+  const presentation = resolveUiPresentation({ background: node.fill, color: node.color, ...node.presentation }, experience);
+  const fontSize = presentation.fontSize ?? node.fontSize ?? 16;
+  const lineClamp = Math.max(1, Math.floor((node.height + .5) / (fontSize * (presentation.lineHeight ?? 1.3))));
+  return { left: preview?.x ?? node.x, top: preview?.y ?? node.y, width: node.width, height: node.height, background: presentation.background ?? node.fill, color: presentation.color ?? node.color, fontSize, borderRadius: presentation.radius ?? node.borderRadius ?? 10, fontFamily: presentation.fontFamily, fontWeight: presentation.fontWeight, lineHeight: presentation.lineHeight, textAlign: presentation.align, ...(presentation.borderColor === undefined ? {} : { border: `1px solid ${presentation.borderColor}` }), "--node-line-clamp": lineClamp } as CSSProperties;
 }
 
 interface UiNodeViewProps {
   node: UiNode; prototypeId: string; pageId?: string; root?: boolean; selected: boolean; preview?: Point;
   mobile?: boolean; readOnly: boolean;
+  experience?: UiExperience;
   onPointerDown(event: ReactPointerEvent, node: UiNode): void; dispatch: Dispatch<WorkspaceAction>;
 }
 
-function UiNodeViewComponent({ node, prototypeId, pageId, root, mobile, selected, preview, readOnly, onPointerDown, dispatch }: UiNodeViewProps) {
+function UiNodeViewComponent({ node, prototypeId, pageId, root, mobile, selected, preview, readOnly, experience, onPointerDown, dispatch }: UiNodeViewProps) {
   const editable = !readOnly && (node.kind === "text" || node.kind === "component");
   const text = <span contentEditable={editable && selected} suppressContentEditableWarning onPointerDown={(event) => { if (editable && selected) event.stopPropagation(); }} onBlur={(event) => { if (editable) dispatch({ type: "updateNode", prototypeId, ...(pageId === undefined ? {} : { pageId }), nodeId: node.id, fields: { text: event.currentTarget.textContent ?? "" } }); }}>{node.text ?? node.label}</span>;
-  const content = node.kind === "image" ? <span className="image-placeholder"><ImageIcon aria-hidden="true" /><small>{node.alt ?? node.label}</small></span>
-    : node.kind === "container" ? mobile && root !== true ? <MobileCard className="mobile-card" contentWrap={false} /> : null
-      : mobile && node.kind === "component" ? <MobileButton component="div" className="mobile-button" largeIos>{text}</MobileButton>
+  const legacyMobile = mobile && experience === undefined;
+  const inputStyle = node.controlType === "input" ? resolveUiPresentation({ background: node.fill, color: node.color, ...node.presentation }, experience) : undefined;
+  const controlStyle: CSSProperties | undefined = inputStyle === undefined ? undefined : { background: inputStyle.background, color: inputStyle.color, borderColor: inputStyle.borderColor, borderRadius: inputStyle.radius, fontSize: inputStyle.fontSize, fontFamily: inputStyle.fontFamily, fontWeight: inputStyle.fontWeight, lineHeight: inputStyle.lineHeight };
+  const content = node.kind === "image" ? <span className="image-placeholder" role="img" aria-label={`Image placeholder: ${node.alt ?? node.label}`}><ImageIcon aria-hidden="true" /><small>Image placeholder · {node.alt ?? node.label}</small></span>
+    : node.controlType === "input" ? <label className="canvas-input-preview"><span>{node.inputLabel ?? node.label}{node.required ? " *" : ""}</span>{node.inputType === "select" ? <select style={controlStyle} aria-label={node.inputLabel ?? node.label} tabIndex={-1} value={experience?.initialState?.[node.fieldName ?? node.id] ?? node.options?.[0]?.value ?? ""} onChange={() => undefined}>{node.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select> : <input style={controlStyle} aria-label={node.inputLabel ?? node.label} placeholder={node.text ?? node.label} value={experience?.initialState?.[node.fieldName ?? node.id] ?? ""} type={node.inputType ?? "text"} readOnly tabIndex={-1} />}{node.helpText === undefined ? null : <small>{node.helpText}</small>}</label>
+    : node.kind === "container" ? legacyMobile && root !== true ? <MobileCard className="mobile-card" contentWrap={false} /> : null
+      : legacyMobile && node.kind === "component" ? <MobileButton component="div" className="mobile-button" largeIos>{text}</MobileButton>
         : mobile && node.kind === "icon" ? <MobileChip className="mobile-chip">{text}</MobileChip>
           : mobile && node.kind === "text" && (node.fontSize ?? 0) >= 20 ? <MobileTitle className="mobile-title">{text}</MobileTitle>
             : text;
-  return <div className={`ui-node nodrag ${node.kind}${mobile === true ? " mobile-library" : ""}${root === true ? " root-container" : ""}${selected ? " selected" : ""}${node.locked === true ? " locked" : ""}`} style={nodeStyle(node, preview)} data-render-object={node.id} onPointerDown={(event) => onPointerDown(event, node)}>
+  return <div className={`ui-node nodrag ${node.kind}${legacyMobile ? " mobile-library" : ""}${node.controlType === "input" ? " input-control" : ""}${root === true ? " root-container" : ""}${selected ? " selected" : ""}${node.locked === true ? " locked" : ""}`} style={nodeStyle(node, preview, experience)} data-render-object={node.id} data-control-type={node.controlType} onPointerDown={(event) => onPointerDown(event, node)}>
     {content}
     {editable && selected ? <span className="node-drag-handle" title="Drag to move" /> : null}
     {node.targetPageId === undefined ? null : <span className="interaction-dot" title="Interactive page link" />}
@@ -125,6 +132,7 @@ export function uiNodeViewPropsEqual(previous: UiNodeViewProps, next: UiNodeView
     && previous.pageId === next.pageId
     && previous.root === next.root
     && previous.mobile === next.mobile
+    && previous.experience === next.experience
     && previous.selected === next.selected
     && previous.preview === next.preview
     && previous.readOnly === next.readOnly
@@ -155,7 +163,7 @@ function UiPageView({ page, prototype, focused, selectedNodeIds, nodePreview, re
     dispatch({ type: "clearNodeSelection" });
   }}>
     <div className="page-label">{page.name}</div>
-    {page.nodes.map((node) => <UiNodeView key={node.id} node={node} prototypeId={prototype.id} pageId={page.id} mobile={prototype.kind === "mobile"} root={page.rootNodeIds?.includes(node.id) ?? (node.parentId === undefined && node.kind === "container")} selected={selectedNodeIds.includes(node.id)} preview={nodePreview[node.id]} readOnly={readOnly} dispatch={dispatch} onPointerDown={onNodePointerDown} />)}
+    {page.nodes.map((node) => <UiNodeView key={node.id} node={node} prototypeId={prototype.id} pageId={page.id} mobile={prototype.kind === "mobile"} experience={prototype.experience} root={page.rootNodeIds?.includes(node.id) ?? (node.parentId === undefined && node.kind === "container")} selected={selectedNodeIds.includes(node.id)} preview={nodePreview[node.id]} readOnly={readOnly} dispatch={dispatch} onPointerDown={onNodePointerDown} />)}
   </article>;
 }
 

@@ -36,6 +36,13 @@ export interface ProjectMemoryPromptContext extends PromptContextSection {
 
 export interface ArtifactReferencePromptContext extends ArtifactReferencePin, PromptContextSection {}
 
+/** A bounded immutable token projection read from an existing project resource. */
+export interface ResolvedDesignSystemProjection {
+  revisionId: string;
+  tokens: Record<string, string | number>;
+  omittedTokenNames: string[];
+}
+
 export interface PromptContextProjection {
   contextRevisionId: string;
   projectMemory: ProjectMemoryPromptContext;
@@ -44,6 +51,7 @@ export interface PromptContextProjection {
   characterCount: number;
   estimatedTokens: number;
   truncated: boolean;
+  resolvedDesignSystem?: ResolvedDesignSystemProjection;
 }
 
 interface BoundedText {
@@ -187,7 +195,12 @@ export function validateArtifactReferencePins(value: unknown): ArtifactReference
 export function buildPromptContextProjection(
   context: ProjectContextRevision,
   sources: readonly ArtifactReferenceSource[],
+  designSystem?: ResolvedDesignSystemProjection,
 ): PromptContextProjection {
+  if (designSystem !== undefined && designSystem.revisionId !== context.designSystemRevisionId) {
+    throw new TypeError("Resolved design system must match the pinned Project context revision");
+  }
+  const resolvedDesignSystem = designSystem === undefined ? undefined : structuredClone(designSystem);
   if (sources.length > MAX_ARTIFACT_REFERENCE_PINS) {
     throw new TypeError(`artifactReferences must contain at most ${MAX_ARTIFACT_REFERENCE_PINS} sources`);
   }
@@ -205,6 +218,9 @@ export function buildPromptContextProjection(
   });
   const blocks = [
     `PROJECT MEMORY @ revision ${context.id}\n${projectMemory.excerpt}`,
+    ...(resolvedDesignSystem === undefined
+      ? context.designSystemRevisionId === undefined ? [] : [`DESIGN SYSTEM @ revision ${context.designSystemRevisionId}: resource unavailable; use local tokens without claiming this revision.`]
+      : [`RESOLVED DESIGN SYSTEM @ revision ${resolvedDesignSystem.revisionId}\n${JSON.stringify(resolvedDesignSystem.tokens)}${resolvedDesignSystem.omittedTokenNames.length === 0 ? "" : `\nUnsupported tokens omitted: ${resolvedDesignSystem.omittedTokenNames.join(", ")}`}`]),
     ...artifactReferences.map((reference) => `ARTIFACT REFERENCE @${reference.label} [element=${reference.boardElementId}; revision=${reference.artifactRevisionId}]\n${reference.excerpt}`),
   ];
   const completeText = blocks.join("\n\n");
@@ -220,5 +236,6 @@ export function buildPromptContextProjection(
     characterCount: text.length,
     estimatedTokens: estimateTokens(text.length),
     truncated,
+    ...(resolvedDesignSystem === undefined ? {} : { resolvedDesignSystem }),
   };
 }

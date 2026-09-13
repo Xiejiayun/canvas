@@ -86,3 +86,18 @@ test("truncates large artifact excerpts without exceeding the provider contract"
   assert.ok(projection.artifactReferences[0]!.characterCount <= MAX_ARTIFACT_REFERENCE_CHARACTERS);
   assert.ok(projection.characterCount <= MAX_PROMPT_CONTEXT_CHARACTERS);
 });
+
+test("resolved design resources must match the exact context pin and remain immutable in the projection", () => {
+  const pinned = { ...context, designSystemRevisionId: "design-7" };
+  const designSystem = { revisionId: "design-7", tokens: { accent: "#4338ca", spacing: 24 }, omittedTokenNames: ["animation"] };
+  const projection = buildPromptContextProjection(pinned, [], designSystem);
+  assert.deepEqual(projection.resolvedDesignSystem, designSystem);
+  assert.match(projection.text, /RESOLVED DESIGN SYSTEM @ revision design-7/);
+  assert.match(projection.text, /Unsupported tokens omitted: animation/);
+  designSystem.tokens.accent = "#000000";
+  assert.equal(projection.resolvedDesignSystem?.tokens["accent"], "#4338ca");
+  assert.throws(() => buildPromptContextProjection(context, [], designSystem), /match the pinned/);
+  const unavailable = buildPromptContextProjection(pinned, []);
+  assert.equal(unavailable.resolvedDesignSystem, undefined);
+  assert.match(unavailable.text, /resource unavailable; use local tokens without claiming this revision/);
+});

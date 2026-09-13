@@ -12,6 +12,7 @@ import {
   type CopilotSdkSession,
 } from "../src/copilot-prototype-generation-provider.js";
 import type { PrototypeGenerationInput, PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
+import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 
 const input: PrototypeGenerationInput = {
   kind: "architecture",
@@ -19,6 +20,29 @@ const input: PrototypeGenerationInput = {
   intent: "Show the browser, server, and database",
   now: "2026-09-13T00:00:00.000Z",
 };
+
+test("Copilot research plans retain the responsive recipe and bounded form quality repairs", async () => {
+  const sdk = mockSdk();
+  sdk.tasks = [{ label: "Research accessible booking patterns", kind: "web-search" }, { label: "Build the responsive booking flow", kind: "artifact" }];
+  sdk.onTask = async () => { sdk.search(); };
+  const snapshots: PrototypeGenerationProgress[] = [];
+  let submissions = 0;
+  const fixture = generatedExperienceFixture();
+  const invalid = structuredClone(fixture);
+  (invalid.pages[1]!.nodes[2]! as Record<string, unknown>)["label"] = null;
+  sdk.onSend = async () => { await sdk.submit(++submissions === 1 ? invalid : fixture); return undefined; };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", intent: "Book a community session", onProgress: (progress) => snapshots.push(progress) });
+  assert.match(JSON.stringify(sdk.configuration?.systemMessage), /browser simulations/);
+  assert.match(JSON.stringify(sdk.configuration?.tools?.[0]?.parameters), /successPageKey/);
+  assert.equal(submissions, 2);
+  assert.match(sdk.prompts.at(-1)!, /accessible-label/);
+  assert.equal(result.document.kind === "ui" ? result.document.experience?.brief.originalPrompt : undefined, "Book a community session");
+  assert.equal(result.document.kind === "ui" ? result.document.experience?.flows[0]?.completionPageId : undefined, "copilot-artifact:page:3");
+  assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
+  assert.deepEqual(result.progress?.sources, [{ title: "docs.github.com", url: "https://docs.github.com/en/copilot/overview" }]);
+  assert.deepEqual(snapshots.at(-1), result.progress);
+  await assertCleaned(sdk);
+});
 const artifact = {
   name: "Service architecture",
   diagramType: "architecture",
@@ -301,17 +325,7 @@ test("Copilot repairs an invalid reference exactly once using the same graph val
 
 test("Copilot applies UI layout quality validation before accepting a submission", async () => {
   const sdk = mockSdk();
-  const ui = {
-    name: "Operations", preset: "web", pages: [{
-      key: "home", name: "Home", width: 1280, height: 800,
-      nodes: [
-        { key: "root", type: "container", parentKey: null, x: 0, y: 0, width: 1280, height: 800, layout: "free", fill: "#FFFFFF", gap: 0, padding: 40 },
-        { key: "title", type: "text", parentKey: "root", x: 40, y: 40, width: 600, height: 70, text: "Operations", fontSize: 44, color: "#222222" },
-        { key: "body", type: "text", parentKey: "root", x: 40, y: 140, width: 600, height: 56, text: "Keep all work visible", fontSize: 20, color: "#444444" },
-        { key: "action", type: "button", parentKey: "root", x: 40, y: 240, width: 220, height: 50, label: "Start", navigateToPageKey: null },
-      ],
-    }],
-  };
+  const ui = generatedExperienceFixture();
   const invalid = structuredClone(ui);
   invalid.pages[0]!.nodes[1]!.x = -10;
   sdk.onSend = async () => { await sdk.submit(sdk.prompts.length === 3 ? invalid : ui); return undefined; };

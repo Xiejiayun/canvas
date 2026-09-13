@@ -30,6 +30,7 @@ import { prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type P
 import type { CandidateSet } from "./lifecycle-api";
 import type { OperatorState } from "./operator-state";
 import { prototypePreviewHtml } from "./preview-html";
+import { PrototypeDesignReview } from "./PrototypeDesignReview";
 import { createProjectApiToken, loadProjectApiTokens, revokeProjectApiToken, type ProjectApiToken, type ProjectApiTokenScope } from "./project-api-tokens";
 import { prototypeDocumentForContext, type ArtifactHistory, type ArtifactHistoryRevision, type ArtifactRestoreResult } from "./product-adapter";
 import { ShareLinksDrawer } from "./share-links";
@@ -124,7 +125,7 @@ function WorkspaceNavButton({ label, active, disabled, onClick, children }: { la
   return <Tooltip.Root><Tooltip.Trigger asChild><button type="button" className={active ? "active" : ""} disabled={disabled} onClick={onClick} aria-label={label} aria-pressed={active === undefined ? undefined : active}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="rail-tooltip" side="bottom" sideOffset={9}><span>{label}</span><Tooltip.Arrow className="rail-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
 }
 
-export function CanvasToolDock({ state, selected, readOnly, draftActionPending, modifierLabel, dispatch, onFocusPrompt, onAddNode, onKeep, onRevert }: {
+export function CanvasToolDock({ state, selected, readOnly, draftActionPending, modifierLabel, dispatch, onFocusPrompt, onAddNode, onKeep, onRevert, onReview }: {
   state: WorkspaceState;
   selected?: Prototype;
   readOnly: boolean;
@@ -135,7 +136,12 @@ export function CanvasToolDock({ state, selected, readOnly, draftActionPending, 
   onAddNode(kind: "text" | "shape" | "image"): void;
   onKeep(): void;
   onRevert(): void;
+  onReview?(): void;
 }) {
+  const connectionSource = selected?.kind === "web" || selected?.kind === "mobile" ? selected.pages.flatMap((page) => page.nodes).find((node) => node.id === state.selection.nodeIds[0]) : undefined;
+  const sourcePage = selected?.kind === "web" || selected?.kind === "mobile" ? selected.pages.find((page) => page.nodes.some((node) => node.id === state.selection.nodeIds[0])) : undefined;
+  const targetPage = selected?.kind === "web" || selected?.kind === "mobile" ? selected.pages.find((page) => page.nodes.some((node) => node.id === state.selection.nodeIds[1])) : undefined;
+  const canConnect = selected?.kind === "diagram" || (connectionSource?.kind === "component" && connectionSource.controlType !== "input" && sourcePage !== undefined && targetPage !== undefined && sourcePage.id !== targetPage.id);
   return <div className="canvas-tool-dock" role="group" aria-label="Canvas tools">
     <button className={state.tool === "select" ? "active" : ""} type="button" title="Select · V" aria-label="Select" aria-pressed={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={17} /></button>
     <button type="button" title={`Ask Canvas · ${modifierLabel} K`} aria-label="Ask Canvas" disabled={readOnly} onClick={onFocusPrompt}><Sparkles size={17} /></button>
@@ -144,12 +150,13 @@ export function CanvasToolDock({ state, selected, readOnly, draftActionPending, 
       <button type="button" aria-label="Add text" disabled={readOnly} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onAddNode("text"); }}><Type size={16} /><span>Add text</span></button>
       <button type="button" aria-label="Add shape" disabled={readOnly} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onAddNode("shape"); }}><Shapes size={16} /><span>Add shape</span></button>
       <button type="button" aria-label="Add image" disabled={readOnly} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onAddNode("image"); }}><Image size={16} /><span>Add image</span></button>
-      <button type="button" aria-label="Connect selected" disabled={readOnly || state.selection.nodeIds.length < 2} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); dispatch({ type: "connectSelection", edgeId: nextClientId("edge") }); }}><Link2 size={16} /><span>Connect selected</span></button>
+      <button type="button" aria-label="Connect selected" disabled={readOnly || state.selection.nodeIds.length < 2 || !canConnect} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); dispatch({ type: "connectSelection", edgeId: nextClientId("edge") }); }}><Link2 size={16} /><span>Connect selected</span></button>
     </div></details>
     <button type="button" title={`Undo · ${modifierLabel} Z`} aria-label="Undo" disabled={readOnly || state.past.length === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 size={17} /></button>
     <button type="button" title={`Redo · Shift ${modifierLabel} Z`} aria-label="Redo" disabled={readOnly || state.future.length === 0} onClick={() => dispatch({ type: "redo" })}><Redo2 size={17} /></button>
     <span className="dock-divider" aria-hidden="true" />
     <button type="button" title="Preview" aria-label="Preview" disabled={selected === undefined} onClick={() => selected === undefined ? undefined : dispatch({ type: "openPreview", prototypeId: selected.id })}><Play size={17} /></button>
+    {onReview === undefined ? null : <button type="button" title="Design review" aria-label="Design review" disabled={selected?.kind !== "web" && selected?.kind !== "mobile"} onClick={onReview}><BookOpen size={17} /></button>}
     <details className="dock-menu dock-actions"><summary aria-label="More canvas actions" title="More canvas actions"><ChevronDown size={17} /></summary><div className="dock-menu-panel">
       {selected?.kind === "diagram" ? <><button type="button" aria-label="Export SVG" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); downloadDiagramSvg(selected); }}><Download size={16} /><span>Export SVG</span></button><button type="button" aria-label="Export PNG" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); void downloadDiagramPng(selected); }}><Image size={16} /><span>Export PNG</span></button></> : null}
       {selected?.status === "draft" ? <><button type="button" aria-label="Keep draft" disabled={readOnly || draftActionPending} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onKeep(); }}><Save size={16} /><span>Keep draft</span></button><button type="button" aria-label="Discard draft" disabled={readOnly || draftActionPending} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onRevert(); }}><RotateCcw size={16} /><span>Discard draft</span></button></> : null}
@@ -631,8 +638,26 @@ export function ArtifactHistoryDrawer({ projectId, history, status, message, sel
 }
 
 function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose(): void }) {
-  const srcDoc = useMemo(() => prototypePreviewHtml(prototype), [prototype]);
-  return <div className="preview-backdrop" role="dialog" aria-modal="true" aria-label={`${prototype.title} preview`}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header><iframe title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={srcDoc} /></div></div>;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const result = useMemo(() => {
+    try { return { srcDoc: prototypePreviewHtml(prototype) }; }
+    catch (error) { return { error: error instanceof Error ? error.message : "This prototype cannot be previewed." }; }
+  }, [prototype]);
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    const current = dialog.current;
+    if (current !== null && !current.open) current.showModal();
+    return () => { current?.close(); if (previousFocus instanceof HTMLElement) previousFocus.focus(); };
+  }, []);
+  useEffect(() => {
+    const closeFromPreview = (event: MessageEvent) => {
+      if (frame.current?.contentWindow !== null && event.source === frame.current?.contentWindow && event.data?.type === "canvas-ui-preview-close") onClose();
+    };
+    window.addEventListener("message", closeFromPreview);
+    return () => window.removeEventListener("message", closeFromPreview);
+  }, [onClose]);
+  return <dialog ref={dialog} className="preview-dialog" aria-label={`${prototype.title} preview`} onCancel={(event) => { event.preventDefault(); onClose(); }}><div className="preview-modal"><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div><button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header>{result.error === undefined ? <iframe ref={frame} title={`${prototype.title} preview`} sandbox="allow-scripts" srcDoc={result.srcDoc} /> : <p className="preview-error" role="alert">{result.error}</p>}</div></dialog>;
 }
 
 export function ProjectMembersDrawer({
@@ -824,6 +849,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
   const [shareLinksOpen, setShareLinksOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [designReviewOpen, setDesignReviewOpen] = useState(false);
   const [commentPlacementActive, setCommentPlacementActive] = useState(false);
   const [pendingCommentAnchor, setPendingCommentAnchor] = useState<CanvasCommentAnchor>();
   const [commentThreads, setCommentThreads] = useState<CanvasCommentThread[]>();
@@ -844,6 +870,8 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
   const [navigationTarget, setNavigationTarget] = useState<{ nodeId: string; requestId: number }>();
   const modifierLabel = primaryModifierLabel();
   const selected = currentPrototype(state);
+  const reviewPage = selected?.kind === "web" || selected?.kind === "mobile" ? selected.pages.find((page) => page.nodes.some((node) => state.selection.nodeIds.includes(node.id))) : undefined;
+  const reviewNode = reviewPage?.nodes.find((node) => state.selection.nodeIds.includes(node.id));
   const presenceSelection = useMemo(() => ({
     ...(state.selection.prototypeId === undefined ? {} : { prototypeId: state.selection.prototypeId }),
     nodeIds: state.selection.nodeIds,
@@ -1020,7 +1048,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
           const base = organizationBase("move-frame");
           if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "move_frame", frameId: frame.id, x, y });
         }} />
-        <CanvasToolDock state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} />
+        <CanvasToolDock state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} onReview={() => setDesignReviewOpen(true)} />
         {selected === undefined ? null : <aside className="selection-hud" aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>Active surface</small><strong>{selected.title}</strong></div><kbd>↵ Focus</kbd></aside>}
       </section>
       <CanvasAssistant state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />
@@ -1029,6 +1057,7 @@ export function WorkspaceShell({ state, operator, view, authUser, workspaceAcces
       </>}
     </main>
     {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
+    {view !== "canvas" || !designReviewOpen || (selected?.kind !== "web" && selected?.kind !== "mobile") ? null : <PrototypeDesignReview prototype={selected} node={reviewNode} readOnly={readOnly} onClose={() => setDesignReviewOpen(false)} onPreview={() => dispatch({ type: "openPreview", prototypeId: selected.id })} onSelect={(pageId, nodeId) => { dispatch({ type: "focusPrototype", prototypeId: selected.id }); dispatch({ type: "setActivePage", prototypeId: selected.id, pageId }); if (nodeId !== undefined) dispatch({ type: "selectNode", prototypeId: selected.id, pageId, nodeId, additive: false }); else dispatch({ type: "clearNodeSelection" }); }} onUpdateNode={(fields) => { if (reviewNode !== undefined && reviewPage !== undefined) dispatch({ type: "updateNode", prototypeId: selected.id, pageId: reviewPage.id, nodeId: reviewNode.id, fields }); }} onUpdateExperience={(experience) => dispatch({ type: "updateUiExperience", prototypeId: selected.id, experience })} />}
     {collaborationAvailable && view === "canvas" && commentsOpen && state.projectId !== undefined ? <CanvasCommentsDrawer key={pendingCommentAnchor === undefined ? `${activeCommentId ?? "comments"}:${commentMutationVersion}` : "new-comment"} threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor} canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} onSelect={setActiveCommentId} onStartPlacement={() => { setCommentPlacementActive(true); setPendingCommentAnchor(undefined); setCommentMessage(undefined); }} onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} onCreate={(body) => {
       const anchor = pendingCommentAnchor;
       if (anchor === undefined) return;

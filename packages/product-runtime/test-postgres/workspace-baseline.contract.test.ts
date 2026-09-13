@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
@@ -13,6 +13,7 @@ import {
   PostgresProjectContextStore,
 } from "@societas/persistence-postgres";
 import type { ISODateTime } from "@societas/board-schema";
+import { validatePrototypeArtifactDocument, type UiPrototypeDocument } from "@societas/prototype-artifacts";
 import {
   createPostgresRuntimeComposition,
   parseProductRuntimeConfig,
@@ -245,5 +246,69 @@ test("production workspace initialization persists a usable workspace across con
     await pool.end();
     await container.stop();
     await rm(secretsDirectory, { recursive: true, force: true });
+  }
+});
+
+
+test("authenticated reference experiences persist, edit and recover without an account model connection", { timeout: 120_000 }, async () => {
+  const container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
+  const secretsDirectory = await mkdtemp(join(tmpdir(), "canvas-reference-persistence-"));
+  const keyFile = join(secretsDirectory, "test-key");
+  await writeFile(keyFile, Buffer.alloc(32, 19).toString("base64url"), "utf8");
+  const pool = new Pool({ connectionString: container.getConnectionUri(), max: 4 });
+  const adapter = new PostgresPersistenceAdapter(createPgSqlClient(pool));
+  const config = parseProductRuntimeConfig({
+    DATABASE_URL: container.getConnectionUri(), NODE_ENV: "production", CANVAS_PROJECT_ID: "project-reference-experiences", CANVAS_BOARD_ID: "board-reference-experiences", PROVIDER_MODE: "fake",
+    GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "test-client-secret", GOOGLE_REDIRECT_URI: "https://canvas.example.com/api/auth/google/callback",
+    WORKSPACE_OWNER_EMAILS: OWNER.email, WEBHOOK_SIGNING_KEY_FILE: keyFile, MODEL_CONNECTION_ENCRYPTION_KEY_FILE: keyFile,
+  });
+  let running = runtimeHarness(config);
+  try {
+    await running.runtime.start();
+    for (const referenceScenario of ["booking", "work-items"] as const) for (const kind of ["web", "mobile"] as const) {
+      const response = await running.workspace({ method: "POST", path: `/api/projects/${config.projectId}/generations`, body: {
+        idempotencyKey: `reference-${referenceScenario}-${kind}`, intent: `Open ${referenceScenario} ${kind} example`, kind, referenceScenario, scope: "project", anchor: { x: 80, y: 120 },
+      } });
+      assert.equal(response.statusCode, 201, JSON.stringify(response.body));
+      assert.equal((response.body as { generation: { provider: string } }).generation.provider, "reference-example");
+    }
+    const rows = await pool.query<{ revision_id: string; artifact_id: string; document: UiPrototypeDocument }>(
+      "SELECT revision_id, artifact_id, document FROM prototype_artifact_revision WHERE project_id = $1 ORDER BY revision_id", [config.projectId],
+    );
+    assert.equal(rows.rows.length, 4);
+    for (const row of rows.rows) {
+      validatePrototypeArtifactDocument(row.document);
+      assert.equal(row.document.experience?.layout, "responsive");
+      assert.ok(row.document.experience?.flows.length);
+    }
+    const original = rows.rows[0]!;
+    const changed = structuredClone(original.document);
+    const firstPage = changed.pages[changed.pageOrder[0]!]!;
+    const title = Object.values(firstPage.nodes).find((node) => node.type === "text")!;
+    if (title.type !== "text") throw new Error("reference needs a heading");
+    title.text += " · Reviewed";
+    const saved = await running.workspace({ method: "POST", path: `/api/projects/${config.projectId}/drafts/${encodeURIComponent(original.revision_id)}/save`, body: { document: changed, uiExperienceVersion: 1 } });
+    assert.equal(saved.statusCode, 200, JSON.stringify(saved.body));
+    const beforeRestart = await adapter.getLatestBoardSnapshot(config.boardId);
+    assert.equal(Object.values(beforeRestart!.document.elements).filter((element) => element.type === "ui").length, 4);
+    await running.runtime.stop();
+    running = runtimeHarness(config);
+    await running.runtime.start();
+    assert.equal((await running.workspace({ method: "GET", path: `/api/projects/${config.projectId}/workspace` })).statusCode, 200);
+    assert.deepEqual(await adapter.getLatestBoardSnapshot(config.boardId), beforeRestart);
+    const reloaded = await pool.query<{ document: UiPrototypeDocument }>(
+      `SELECT r.document FROM prototype_artifact a JOIN prototype_artifact_revision r ON r.revision_id = a.current_revision_id
+       WHERE a.project_id = $1 AND a.artifact_id = $2`, [config.projectId, original.artifact_id],
+    );
+    assert.equal(reloaded.rows[0]!.document.pages[firstPage.id]!.nodes[title.id]?.type, "text");
+    assert.deepEqual(reloaded.rows[0]!.document.experience, original.document.experience);
+    assert.deepEqual(reloaded.rows[0]!.document.pages, changed.pages);
+  } finally {
+    try { await running.runtime.stop(); } finally {
+      await pool.end();
+      await container.stop();
+      if (dirname(resolve(secretsDirectory)) !== resolve(tmpdir())) throw new Error("Invalid test cleanup path");
+      await rm(secretsDirectory, { recursive: true, force: true });
+    }
   }
 });

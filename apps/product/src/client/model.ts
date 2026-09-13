@@ -1,4 +1,4 @@
-import { generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType } from "@societas/prototype-artifacts";
+import { generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
 import type { ArtifactReferencePin } from "@societas/project-context";
 import type { PrototypeGenerationProgress } from "./generation-progress";
 
@@ -77,8 +77,20 @@ export interface UiNode {
   height: number;
   fill: string;
   color: string;
+  fillAuthored?: boolean;
+  colorAuthored?: boolean;
   text?: string;
   controlType?: "button" | "input";
+  inputLabel?: string;
+  inputType?: UiInputNode["inputType"];
+  fieldName?: string;
+  formId?: string;
+  required?: boolean;
+  helpText?: string;
+  options?: UiInputNode["options"];
+  action?: UiAction;
+  presentation?: UiPresentation;
+  visibleWhen?: UiVisibility;
   fontSize?: number;
   parentId?: string;
   childIds?: string[];
@@ -99,7 +111,10 @@ export interface UiPage extends Size {
   background: string;
   rootNodeIds?: string[];
   nodes: UiNode[];
+  state?: ArtifactUiPage["state"];
 }
+
+export type UiNodeEdit = Partial<Pick<UiNode, "text" | "fill" | "color" | "fontSize" | "x" | "y" | "width" | "height" | "inputLabel" | "inputType" | "required" | "helpText" | "targetPageId" | "action" | "presentation">>;
 
 export interface DiagramNode {
   id: string;
@@ -195,6 +210,8 @@ interface PrototypeBase {
 interface UiPrototypeBase extends PrototypeBase {
   pages: UiPage[];
   activePageId: string;
+  experience?: UiExperience;
+  defaultViewport?: Size;
 }
 
 export interface MobilePrototype extends UiPrototypeBase {
@@ -272,6 +289,7 @@ export interface WorkspaceSnapshot {
 export interface EntryRequest {
   intent: string;
   preset: EntryPreset;
+  referenceScenario?: "booking" | "work-items";
   customOutput?: CustomOutput;
   customSize?: Size;
   diagramType?: DiagramType;

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PromptContextProjection } from "@societas/project-context";
 
-import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider } from "../src/index.js";
+import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
+import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 
 function promptContext(): PromptContextProjection {
   return {
@@ -32,6 +33,7 @@ function uiNode(overrides: Record<string, unknown>) {
 const artifact = {
   name: "Field Operations",
   preset: "web",
+  experience: { ...generatedExperienceFixture().experience, flows: [{ name: "Inspect dispatch", entryPageKey: "control", completionPageKey: "detail" }] },
   pages: [
     {
       key: "control",
@@ -51,10 +53,10 @@ const artifact = {
       width: 1280,
       height: 800,
       nodes: [
-        uiNode({ key: "root", type: "container", width: 1280, height: 800, layout: "free", fill: "#FFFFFF", gap: 0, padding: 40 }),
+        uiNode({ key: "root", type: "container", width: 1280, height: 800, layout: "vertical", fill: "#FFFFFF", gap: 0, padding: 40 }),
         uiNode({ key: "heading", parentKey: "root", x: 40, y: 40, width: 600, height: 64, text: "Dispatch detail", fontSize: 40, color: "#1F252B" }),
         uiNode({ key: "copy", parentKey: "root", x: 40, y: 104, width: 600, height: 32, text: "Review the incident timeline and assigned responders.", fontSize: 18, color: "#65707A" }),
-        uiNode({ key: "search", type: "input", parentKey: "root", x: 40, y: 140, width: 420, height: 48, placeholder: "Search incidents" }),
+        uiNode({ key: "search", type: "input", parentKey: "root", x: 40, y: 140, width: 420, height: 48, placeholder: "Incident name", label: "Search incidents", inputType: "search", fieldName: "incidentSearch" }),
       ],
     },
   ],
@@ -63,6 +65,7 @@ const artifact = {
 function manyPageArtifact(pageCount: number) {
   const value = structuredClone(artifact);
   const pageKeys = Array.from({ length: pageCount }, (_, index) => `page-${index + 1}`);
+  value.experience.flows = [{ name: "Read website", entryPageKey: pageKeys[0]!, completionPageKey: pageKeys.at(-1)! }];
   value.pages = pageKeys.map((key, index) => {
     const page = structuredClone(artifact.pages[0]!);
     page.key = key;
@@ -134,7 +137,8 @@ test("Aerial provider calls the local Responses API and closes output into a UI 
   assert.equal(action?.type === "button" ? action.navigateToPageId : undefined, "prototype-1:page:2");
 });
 
-test("Aerial provider removes meaningless self-navigation from generated UI buttons", async () => {
+test("Aerial provider repairs meaningless self-navigation instead of accepting a dead generated button", async () => {
+  let calls = 0;
   const selfNavigatingArtifact = structuredClone(artifact);
   (selfNavigatingArtifact.pages[0]!.nodes[3]! as Record<string, unknown>)["navigateToPageKey"] = "control";
   const provider = new AerialPrototypeGenerationProvider({
@@ -143,7 +147,7 @@ test("Aerial provider removes meaningless self-navigation from generated UI butt
     model: "gpt-5.6-sol",
     timeoutMs: 5_000,
     fetchImpl: (async () => new Response(JSON.stringify({
-      output: [{ content: [{ type: "output_text", text: JSON.stringify(selfNavigatingArtifact) }] }],
+      output: [{ content: [{ type: "output_text", text: JSON.stringify(++calls === 1 ? selfNavigatingArtifact : artifact) }] }],
     }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
     readApiKey: async () => "test-api-key",
   });
@@ -159,7 +163,8 @@ test("Aerial provider removes meaningless self-navigation from generated UI butt
   if (result.document.kind !== "ui") throw new Error("expected UI document");
   const firstPage = result.document.pages[result.document.pageOrder[0]!];
   const action = firstPage?.nodes["prototype-self-navigation:page:1:node:4"];
-  assert.equal(action?.type === "button" ? action.navigateToPageId : undefined, undefined);
+  assert.equal(calls, 2);
+  assert.equal(action?.type === "button" ? action.navigateToPageId : undefined, "prototype-self-navigation:page:2");
 });
 
 test("OpenAI-compatible provider supports keyless local Chat Completions", async () => {

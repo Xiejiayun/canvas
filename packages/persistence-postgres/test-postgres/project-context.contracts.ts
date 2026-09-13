@@ -72,6 +72,34 @@ async function expectCode(action: Promise<unknown>, code: ProjectContextStoreErr
 }
 
 export function registerProjectContextContracts(harness: PostgresContractHarness): void {
+  test("[PC08] resolves existing design tokens with exact project and kind isolation", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresProjectContextStore(database.client);
+      assert.equal(await store.getDesignSystemProjection("project-1", "design-shared"), undefined);
+      for (const [projectId, kind, payload] of [
+        ["project-1", "design_system", { accent: { type: "color", value: "#235747" }, spacing: 24, unsupported: true }],
+        ["project-2", "design_system", { accent: "#2446a8" }],
+        ["project-3", "prototype", { accent: "#ffffff" }],
+      ] as const) {
+        await database.pool.query(
+          `INSERT INTO a26_artifact_revision
+           (project_id, revision_id, artifact_id, kind, parent_revision_id, content_hash, payload, created_by, created_at)
+           VALUES ($1, 'design-shared', 'design-artifact', $2, NULL, $3, $4, 'actor-1', $5)`,
+          [projectId, kind, `sha256:${"a".repeat(64)}`, payload, NOW],
+        );
+      }
+      assert.deepEqual(await store.getDesignSystemProjection("project-1", "design-shared"), {
+        revisionId: "design-shared", tokens: { accent: "#235747", spacing: 24 }, omittedTokenNames: ["unsupported"],
+      });
+      assert.deepEqual(await store.getDesignSystemProjection("project-2", "design-shared"), {
+        revisionId: "design-shared", tokens: { accent: "#2446a8" }, omittedTokenNames: [],
+      });
+      assert.equal(await store.getDesignSystemProjection("project-3", "design-shared"), undefined);
+      assert.equal(await store.getDesignSystemProjection("project-other", "design-shared"), undefined);
+      assert.equal((await database.pool.query("SELECT COUNT(*)::int AS count FROM a26_artifact_revision")).rows[0].count, 3);
+    });
+  });
+
   test("[PC01] creates, replays, lists, and restart-recovers immutable Project context", async () => {
     await harness.withDatabase(async (database) => {
       const store = new PostgresProjectContextStore(database.client);

@@ -7,6 +7,7 @@ import {
   isDiagramNodeType,
   isDiagramType,
   validatePrototypeArtifactDocument,
+  evaluateUiPrototype,
   type DemoGenerationInput,
   type DiagramEdge,
   type DiagramNode,
@@ -17,6 +18,10 @@ import {
   type UiPrototypeDocument,
 } from "@societas/prototype-artifacts";
 import type { PromptContextProjection } from "@societas/project-context";
+import {
+  UI_ACTION_SCHEMA, UI_DESIGN_RECIPE, UI_EXPERIENCE_SCHEMA, UI_PRESENTATION_SCHEMA, UI_VISIBILITY_SCHEMA,
+  generatedUiAction, generatedUiExperience, generatedUiInput, generatedUiNodeSemantics,
+} from "./ui-design-recipe.js";
 
 export interface PrototypeGenerationInput extends DemoGenerationInput {
   promptContext?: PromptContextProjection;
@@ -86,6 +91,7 @@ const nullableTextProperty = { type: ["string", "null"] } as const;
 const numberProperty = { type: "number" } as const;
 const nullableNumberProperty = { type: ["number", "null"] } as const;
 const keyArrayProperty = { type: "array", items: textProperty } as const;
+export const MAX_GENERATED_UI_NODES_PER_PAGE = 64;
 
 const uiNodeBaseProperties = {
   key: textProperty,
@@ -94,9 +100,11 @@ const uiNodeBaseProperties = {
   y: numberProperty,
   width: numberProperty,
   height: numberProperty,
+  presentation: UI_PRESENTATION_SCHEMA,
+  visibleWhen: UI_VISIBILITY_SCHEMA,
 } as const;
 
-const uiNodeBaseRequired = ["key", "type", "parentKey", "x", "y", "width", "height"] as const;
+const uiNodeBaseRequired = ["key", "type", "parentKey", "x", "y", "width", "height", "presentation", "visibleWhen"] as const;
 
 const UI_NODE_SCHEMA = {
   anyOf: [
@@ -133,8 +141,9 @@ const UI_NODE_SCHEMA = {
         type: { type: "string", const: "button" },
         label: textProperty,
         navigateToPageKey: nullableTextProperty,
+        action: UI_ACTION_SCHEMA,
       },
-      required: [...uiNodeBaseRequired, "label", "navigateToPageKey"],
+      required: [...uiNodeBaseRequired, "label", "navigateToPageKey", "action"],
     },
     {
       type: "object",
@@ -143,8 +152,15 @@ const UI_NODE_SCHEMA = {
         ...uiNodeBaseProperties,
         type: { type: "string", const: "input" },
         placeholder: textProperty,
+        label: nullableTextProperty,
+        inputType: { type: ["string", "null"], enum: ["text", "email", "tel", "date", "number", "search", "select", null] },
+        fieldName: nullableTextProperty,
+        formId: nullableTextProperty,
+        required: { type: ["boolean", "null"] },
+        helpText: nullableTextProperty,
+        options: { anyOf: [{ type: "array", maxItems: 128, items: { type: "object", additionalProperties: false, properties: { value: { type: "string" }, label: textProperty }, required: ["value", "label"] } }, { type: "null" }] },
       },
-      required: [...uiNodeBaseRequired, "placeholder"],
+      required: [...uiNodeBaseRequired, "placeholder", "label", "inputType", "fieldName", "formId", "required", "helpText", "options"],
     },
     {
       type: "object",
@@ -165,6 +181,7 @@ export const UI_SCHEMA = {
   properties: {
     name: textProperty,
     preset: { type: "string", enum: ["mobile", "web"] },
+    experience: UI_EXPERIENCE_SCHEMA,
     pages: {
       type: "array",
       minItems: 1,
@@ -176,18 +193,19 @@ export const UI_SCHEMA = {
           name: textProperty,
           width: numberProperty,
           height: numberProperty,
+          state: { type: ["string", "null"], enum: ["normal", "loading", "empty", "error", "success", null] },
           nodes: {
             type: "array",
             minItems: 4,
-            maxItems: 18,
+            maxItems: MAX_GENERATED_UI_NODES_PER_PAGE,
             items: UI_NODE_SCHEMA,
           },
         },
-        required: ["key", "name", "width", "height", "nodes"],
+        required: ["key", "name", "width", "height", "state", "nodes"],
       },
     },
   },
-  required: ["name", "preset", "pages"],
+  required: ["name", "preset", "experience", "pages"],
 } as const;
 
 export const DIAGRAM_SCHEMA = {
@@ -240,24 +258,30 @@ export const DIAGRAM_SCHEMA = {
 export const AESTHETIC_SYSTEM_PROMPT = `You construct complete editable Prototype graphs for an infinite-canvas product builder.
 Return the full page and node topology, dimensions, coordinates, hierarchy, navigation, or diagram edges.
 Every key must be unique within its scope and every reference must resolve.
-For UI artifacts, return every page needed by the user's intent, with 4-18 nodes per page. The product does not impose a page-count cap. For diagrams, preserve the requested diagram type and return 3-24 nodes and at most 48 edges.
+For UI artifacts, return every page needed by the user's intent, with 4-${MAX_GENERATED_UI_NODES_PER_PAGE} nodes per page. The product does not impose a page-count cap. For diagrams, preserve the requested diagram type and return 3-24 nodes and at most 48 edges.
 The UI pages array is the canonical page order. Set parentKey to an existing container key or null; roots and container children are derived mechanically from parentKey, so do not return duplicate page-order, root, or child key arrays.
-For Web UI, use a conventional viewport between 960-1600px wide and 640-1200px high; prefer 1280x800 or 1440x900. For Mobile UI, use 320-480px wide and 568-1000px high; prefer 390x844.
+For Web UI, use a conventional viewport between 960-1600px wide and 640-1200px high; prefer 1280x800 or 1440x900. For Mobile UI, use 320-480px wide and 568-1000px high; prefer 390x844. Only explicit responsive experiences may extend page content to 8000px high for vertical scrolling; this content height is not the viewport. Long responsive pages use a default viewport height of at most 900px for Web or 844px for Mobile. Fixed artboards retain the conventional viewport bounds.
 Keep every node fully inside its page. Each page needs at least three foreground nodes, readable 12-80px text, a clear information hierarchy, and enough occupied foreground area to look intentional rather than unfinished.
 Image nodes represent meaningful media, not empty cards or layout spacers. No image may occupy more than 40% of a page and all images together may not occupy more than 60%.
 Use containers for panels and cards, and use text, buttons, and inputs for their visible content. Large root containers may establish the page background but must sit behind useful foreground content.
 Use Canvas-compatible semantic Diagram node types instead of substituting generic boxes. Architecture flows left to right through boundary, client/web-app, api-gateway, service, and data nodes. Class diagrams use class/interface/enumeration. Activity diagrams use initial-node, action, decision-node and activity-final. State machines use initial-state, state and final-state. Use-case diagrams keep actor nodes outside a boundary and use use-case nodes inside it. Component, deployment, object, package, composite-structure, communication, sequence, brainstorm/mindmap, and flowchart diagrams use their corresponding component/device/object-instance/package/part/communication-lifeline/lifeline/topic/process/start node types.
-Keep labels concise, make related nodes share dimensions, leave at least 30px between foreground cards, and reserve boundaries as large background containers. Use a plain light visual language with neutral connectors; do not invent dark neon or cyberpunk styling.
+Keep labels concise, make related nodes share dimensions, leave at least 30px between foreground cards, and reserve boundaries as large background containers. Unless the user or pinned project context specifies a different art direction, use a plain light visual language with neutral connectors; do not invent dark neon or cyberpunk styling.
 Before returning, mechanically verify that parentKey, navigateToPageKey, nodeOrderKeys, edgeOrderKeys, sourceNodeKey, and targetNodeKey reference keys present in the same result.
 Use a coherent production-grade visual system, accessible contrast, generous whitespace, and domain-specific copy.
 Do not reuse a fixed dashboard template. Choose structure and layout from the user's intent.
-Avoid generic AI gradients, filler text, excessive cards, and vague labels.`;
+Avoid generic AI gradients, filler text, excessive cards, and vague labels.
+${UI_DESIGN_RECIPE}`;
 
 function record(value: unknown, label: string): JsonRecord {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`Generated artifact: ${label} must be an object`);
   }
   return value as JsonRecord;
+}
+
+function closedUi(value: JsonRecord, allowed: readonly string[], label: string): void {
+  const unexpected = Object.keys(value).find((key) => !allowed.includes(key));
+  if (unexpected !== undefined) throw new Error(`Generated artifact: ${label}.${unexpected} is not allowed`);
 }
 
 function array(value: unknown, label: string, min: number, max?: number): unknown[] {
@@ -275,7 +299,7 @@ function text(value: unknown, label: string, maxLength = 240): string {
 }
 
 function optionalText(value: unknown, label: string, maxLength = 240): string | undefined {
-  if (value === null) return undefined;
+  if (value === null || value === undefined) return undefined;
   return text(value, label, maxLength);
 }
 
@@ -329,9 +353,16 @@ function buildUiNode(
   pageId: string,
   nodeIds: Map<string, string>,
   pageIds: Map<string, string>,
+  formIds: Map<string, string>,
 ): UiNode {
   const node = record(value, label);
   const type = text(node["type"], `${label}.type`, 16);
+  const contentKeys: Record<string, string[]> = {
+    container: ["layout", "fill", "gap", "padding", "childKeys"], text: ["text", "fontSize", "color"],
+    button: ["label", "navigateToPageKey", "action"],
+    input: ["placeholder", "label", "inputType", "fieldName", "formId", "required", "helpText", "options"], image: ["alt"],
+  };
+  closedUi(node, [...uiNodeBaseRequired, ...(contentKeys[type] ?? [])], label);
   const parentKey = optionalText(node["parentKey"], `${label}.parentKey`, 80);
   const base = {
     id: nodeId,
@@ -341,6 +372,7 @@ function buildUiNode(
     y: finite(node["y"], `${label}.y`, { max: 20_000 }),
     width: finite(node["width"], `${label}.width`, { positive: true, max: 8_000 }),
     height: finite(node["height"], `${label}.height`, { positive: true, max: 8_000 }),
+    ...generatedUiNodeSemantics(node, label),
   };
   if (type === "container") {
     const layout = text(node["layout"], `${label}.layout`, 16);
@@ -367,6 +399,7 @@ function buildUiNode(
     };
   }
   if (type === "button") {
+    const action = generatedUiAction(node["action"], pageIds, formIds, `${label}.action`);
     const navigateToPageKey = optionalText(node["navigateToPageKey"], `${label}.navigateToPageKey`, 80);
     const navigateToPageId = navigateToPageKey === undefined
       ? undefined
@@ -376,10 +409,11 @@ function buildUiNode(
       type,
       label: text(node["label"], `${label}.label`, 120),
       ...(navigateToPageId === undefined || navigateToPageId === pageId ? {} : { navigateToPageId }),
+      ...(action === undefined ? {} : { action }),
     };
   }
   if (type === "input") {
-    return { ...base, type, placeholder: text(node["placeholder"], `${label}.placeholder`, 160) };
+    return { ...base, type, placeholder: text(node["placeholder"], `${label}.placeholder`, 160), ...generatedUiInput(node, formIds, label) };
   }
   if (type === "image") {
     return { ...base, type, alt: text(node["alt"], `${label}.alt`, 240) };
@@ -387,23 +421,36 @@ function buildUiNode(
   throw new Error(`Generated artifact: ${label}.type is unsupported`);
 }
 
-function buildUiDocument(value: unknown, input: DemoGenerationInput): UiPrototypeDocument {
+function buildUiDocument(value: unknown, input: PrototypeGenerationInput): UiPrototypeDocument {
   const root = record(value, "ui");
+  closedUi(root, ["name", "preset", "pages", "experience", "pageOrderKeys"], "ui");
+  if (root["experience"] === undefined) throw new Error("Generated artifact: ui.experience is required for new UI generation; legacy documents remain readable and editable through the artifact contract");
   const pageValues = array(root["pages"], "ui.pages", 1);
   const pageKeys = uniqueKeys(pageValues.map((value, index) => record(value, `ui.pages[${index}]`)["key"]), "ui.pages.keys");
   const pageIds = new Map(pageKeys.map((key, index) => [key, `${input.prototypeId}:page:${index + 1}`]));
+  const formIds = new Map<string, string>();
+  for (const [pageIndex, pageValue] of pageValues.entries()) {
+    const page = record(pageValue, `ui.pages[${pageIndex}]`);
+    closedUi(page, ["key", "name", "width", "height", "state", "nodes", "rootNodeKeys"], `ui.pages[${pageIndex}]`);
+    for (const nodeValue of array(page["nodes"], `ui.pages[${pageIndex}].nodes`, 4, MAX_GENERATED_UI_NODES_PER_PAGE)) {
+      const node = record(nodeValue, `ui.pages[${pageIndex}].nodes[]`);
+      if (node["type"] !== "input" || node["formId"] === undefined || node["formId"] === null) continue;
+      const key = text(node["formId"], `ui.pages[${pageIndex}].nodes[].formId`, 256);
+      if (!formIds.has(key)) formIds.set(key, `${input.prototypeId}:form:${formIds.size + 1}`);
+    }
+  }
   const pages: Record<string, UiPage> = {};
   pageValues.forEach((pageValue, pageIndex) => {
     const page = record(pageValue, `ui.pages[${pageIndex}]`);
     const pageKey = text(page["key"], `ui.pages[${pageIndex}].key`, 80);
     const pageId = requireReference(pageIds, pageKey, `ui.pages[${pageIndex}].key`);
-    const nodeValues = array(page["nodes"], `ui.pages[${pageIndex}].nodes`, 4, 18);
+    const nodeValues = array(page["nodes"], `ui.pages[${pageIndex}].nodes`, 4, MAX_GENERATED_UI_NODES_PER_PAGE);
     const nodeKeys = uniqueKeys(nodeValues.map((value, index) => record(value, `ui.pages[${pageIndex}].nodes[${index}]`)["key"]), `ui.pages[${pageIndex}].nodeKeys`);
     const nodeIds = new Map(nodeKeys.map((key, index) => [key, `${pageId}:node:${index + 1}`]));
     const nodes: Record<string, UiNode> = {};
     nodeValues.forEach((nodeValue, nodeIndex) => {
       const nodeId = requireReference(nodeIds, nodeKeys[nodeIndex]!, `ui.pages[${pageIndex}].nodes[${nodeIndex}]`);
-      nodes[nodeId] = buildUiNode(nodeValue, `ui.pages[${pageIndex}].nodes[${nodeIndex}]`, nodeId, pageId, nodeIds, pageIds);
+      nodes[nodeId] = buildUiNode(nodeValue, `ui.pages[${pageIndex}].nodes[${nodeIndex}]`, nodeId, pageId, nodeIds, pageIds, formIds);
     });
     const rootNodeIds: string[] = [];
     for (const node of Object.values(nodes)) {
@@ -423,6 +470,7 @@ function buildUiDocument(value: unknown, input: DemoGenerationInput): UiPrototyp
       name: text(page["name"], `ui.pages[${pageIndex}].name`, 80),
       width: finite(page["width"], `ui.pages[${pageIndex}].width`, { positive: true, max: 8_000 }),
       height: finite(page["height"], `ui.pages[${pageIndex}].height`, { positive: true, max: 8_000 }),
+      ...(page["state"] === undefined || page["state"] === null ? {} : { state: page["state"] as NonNullable<UiPage["state"]> }),
       rootNodeIds,
       nodes,
     };
@@ -430,13 +478,15 @@ function buildUiDocument(value: unknown, input: DemoGenerationInput): UiPrototyp
   const preset = text(root["preset"], "ui.preset", 16);
   if (preset !== "mobile" && preset !== "web") throw new Error("Generated artifact: ui.preset is unsupported");
   const firstPage = pages[requireReference(pageIds, pageKeys[0]!, "ui.pages[0].key")]!;
+  const experience = generatedUiExperience(root["experience"], input, pageIds);
   return {
     schemaVersion: 1,
     kind: "ui",
     prototypeId: input.prototypeId,
     name: text(root["name"], "ui.name", 100),
     preset,
-    defaultViewport: { width: firstPage.width, height: firstPage.height },
+    ...(experience === undefined ? {} : { experience }),
+    defaultViewport: { width: firstPage.width, height: experience.layout === "responsive" ? Math.min(firstPage.height, preset === "mobile" ? 844 : 900) : firstPage.height },
     pageOrder: pageKeys.map((key) => requireReference(pageIds, key, "ui.pages.key")),
     pages,
     createdAt: input.now,
@@ -451,6 +501,7 @@ function validateGeneratedUiQuality(document: UiPrototypeDocument, requestedPres
   const dimensions = requestedPreset === "web"
     ? { minWidth: 960, maxWidth: 1_600, minHeight: 640, maxHeight: 1_200 }
     : { minWidth: 320, maxWidth: 480, minHeight: 568, maxHeight: 1_000 };
+  if (document.experience?.layout === "responsive") dimensions.maxHeight = 8_000;
 
   for (const pageId of document.pageOrder) {
     const page = document.pages[pageId]!;
@@ -472,7 +523,8 @@ function validateGeneratedUiQuality(document: UiPrototypeDocument, requestedPres
         throw new Error(`Generated artifact: node ${node.id} must stay inside its page`);
       }
       if (!rootNodeIds.has(node.id)) foregroundArea += node.width * node.height;
-      if (node.type === "text" && (node.fontSize < 12 || node.fontSize > 80)) {
+      const fontSize = node.presentation?.fontSize ?? (node.type === "text" ? node.fontSize : undefined);
+      if (fontSize !== undefined && (fontSize < 12 || fontSize > 80)) {
         throw new Error(`Generated artifact: text node ${node.id} must use a readable 12-80px font size`);
       }
       if (node.type === "image") {
@@ -566,13 +618,25 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
   };
 }
 
-export function buildDocument(value: unknown, input: DemoGenerationInput): PrototypeArtifactDocument {
+export function buildDocument(value: unknown, input: PrototypeGenerationInput): PrototypeArtifactDocument {
   const document = input.kind === "mobile" || input.kind === "web"
     ? buildUiDocument(value, input)
     : buildDiagramDocument(value, input);
   validatePrototypeArtifactDocument(document);
   if (document.kind === "ui" && (input.kind === "mobile" || input.kind === "web")) {
     validateGeneratedUiQuality(document, input.kind);
+    if (document.experience !== undefined) {
+      if (document.experience.layout !== "responsive" && !/fixed\s+(?:artboard|layout|canvas)|absolute\s+(?:position|layout)|固定(?:画板|尺寸|布局)|绝对定位/iu.test(input.intent)) throw new Error("Generated artifact: new UI generation must use responsive layout unless the user explicitly requests a fixed artboard");
+      const platform = document.experience.platform;
+      if ((input.kind === "web" && platform !== "web") || (input.kind === "mobile" && platform === "web")) throw new Error("Generated artifact: experience.platform must match the requested Web or Mobile preset");
+      if (input.kind === "mobile") {
+        const ios = /\bios\b|iphone|ipad|苹果/iu.test(input.intent);
+        const android = /android|安卓/iu.test(input.intent);
+        if (ios !== android && platform !== (ios ? "ios" : "android")) throw new Error(`Generated artifact: experience.platform must preserve the explicitly requested ${ios ? "ios" : "android"} target`);
+      }
+      const failures = evaluateUiPrototype(document).findings.filter((finding) => finding.severity === "error");
+      if (failures.length > 0) throw new Error(`Generated artifact: UI quality checks failed: ${failures.slice(0, 12).map((finding) => `${finding.code} ${finding.pageId ?? ""} ${finding.nodeId ?? ""}: ${finding.message}`).join("; ")}`);
+    }
   }
   return document;
 }

@@ -7,9 +7,9 @@ describe("prototype preview HTML", () => {
   it("fits fixed-size UI revisions inside the available read-only viewport", () => {
     const value = prototypePreviewHtml(createWebPrototype("artifact-1", "Incident dashboard", { x: 0, y: 0 }));
     expect(value).toContain("overflow:hidden");
-    expect(value).toContain("function fitPage()");
-    expect(value).toContain("Math.min((innerWidth-64)/page.offsetWidth,(innerHeight-64)/page.offsetHeight,1)");
-    expect(value).toContain("default-src 'none'");
+    expect(value.includes("Fixed artboard")).toBe(true);
+    expect(value.includes("Fit artboard")).toBe(true);
+    expect(value.includes("default-src &#39;none&#39;")).toBe(true);
     expect(value).not.toContain(">container<");
   });
 
@@ -17,10 +17,14 @@ describe("prototype preview HTML", () => {
     const prototype = createWebPrototype("artifact-1", "Incident dashboard", { x: 0, y: 0 });
     const node = prototype.pages[0]?.nodes.find((candidate) => candidate.kind === "component");
     expect(node).toBeDefined();
-    node!.targetPageId = "</script><script>globalThis.compromised=true</script>";
+    const target = prototype.pages[1]!;
+    const previousId = target.id;
+    target.id = "</script><script>globalThis.compromised=true</script>";
+    for (const page of prototype.pages) for (const candidate of page.nodes) if (candidate.targetPageId === previousId) candidate.targetPageId = target.id;
+    node!.targetPageId = target.id;
     const value = prototypePreviewHtml(prototype);
     expect(value).not.toContain("</script><script>globalThis.compromised");
-    expect(value).toContain("\\u003c/script&gt;\\u003cscript&gt;globalThis.compromised=true\\u003c/script&gt;");
+    expect(value.includes("\\u003c/script\\u003e\\u003cscript\\u003eglobalThis.compromised=true\\u003c/script\\u003e")).toBe(true);
   });
 
   it("renders image nodes as meaningful placeholders instead of empty boxes", () => {
@@ -32,7 +36,7 @@ describe("prototype preview HTML", () => {
     const value = prototypePreviewHtml(prototype);
 
     expect(value).toContain("Operations team reviewing the incident map");
-    expect(value).toContain("image-alt");
+    expect(value.includes("Image placeholder")).toBe(true);
     expect(value).not.toContain(">Image</span>");
   });
 });

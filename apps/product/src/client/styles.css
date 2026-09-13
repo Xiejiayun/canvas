@@ -410,3 +410,16 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
   .home-composer textarea { min-height: 72px; font-size: 15px; }
   .home-recent { margin-top: 38px; }
 }
+/* Built-in references use the same editable artifact and save paths as generation. */
+.prototype-examples { width: min(760px, 100%); margin: 30px auto 0; }
+.prototype-examples h2 { margin: 0; color: #172033; font-size: 16px; font-weight: 600; }
+.prototype-examples header > p { margin: 7px 0 15px; color: #526175; font-size: 13px; line-height: 1.5; }
+.prototype-examples > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.prototype-examples article { padding: 20px; border: 1px solid #ccd5df; border-radius: 14px; background: #f8fafc; text-align: left; }
+.prototype-examples article > strong { color: #172033; font-size: 15px; }
+.prototype-examples article > p { min-height: 38px; margin: 8px 0 15px; color: #475569; font-size: 13px; line-height: 1.5; }
+.prototype-examples article > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.prototype-examples button { min-height: 44px; padding: 9px 15px; border: 1px solid #66819b; border-radius: 8px; background: #fff; color: #254458; font: inherit; font-size: 13px; cursor: pointer; }
+.prototype-examples button:hover { background: #edf4f8; }
+.prototype-examples button:focus-visible { outline: 3px solid #0f766e; outline-offset: 3px; }
+@media (max-width: 560px) { .prototype-examples > div { grid-template-columns: 1fr; } }

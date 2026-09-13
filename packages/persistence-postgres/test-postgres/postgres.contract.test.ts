@@ -334,7 +334,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v32 with required relations", async () => {
+test("[01] fresh migration installs v1 through v33 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -372,6 +372,7 @@ test("[01] fresh migration installs v1 through v32 with required relations", asy
         { version: 30, name: "project_webhooks" },
         { version: 31, name: "workflow_schedules" },
         { version: 32, name: "user_model_connections" },
+        { version: 33, name: "github_copilot_connections" },
       ],
     );
     const requiredRelations = [
@@ -440,6 +441,8 @@ test("[01] fresh migration installs v1 through v32 with required relations", asy
       "workflow_schedule",
       "workflow_schedule_create_idempotency",
       "workflow_schedule_trigger",
+      "user_github_copilot_connection",
+      "github_copilot_oauth_attempt",
     ];
     const relations = await database.pool.query(
       `SELECT relname
@@ -450,6 +453,8 @@ test("[01] fresh migration installs v1 through v32 with required relations", asy
       [requiredRelations],
     );
     assert.deepEqual(relations.rows.map((row) => row["relname"]), [...requiredRelations].sort());
+    const copilotSequence = await database.pool.query("SELECT relkind FROM pg_class WHERE relname = 'github_copilot_connection_version' AND relnamespace = 'public'::regnamespace");
+    assert.deepEqual(copilotSequence.rows, [{ relkind: "S" }]);
     const lineageConstraint = await database.pool.query(
       `SELECT conname
        FROM pg_constraint
@@ -541,7 +546,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]);
     }, { migrate: false });
   }
 });

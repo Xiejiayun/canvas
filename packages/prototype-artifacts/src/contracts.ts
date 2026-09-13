@@ -15,10 +15,57 @@ export interface Size {
   height: number;
 }
 
+/** Immutable, resolved design context carried with a prototype revision. */
+export interface UiExperience {
+  version: 1;
+  platform: "web" | "mobile-web" | "ios" | "android";
+  layout: "fixed" | "responsive";
+  language?: string;
+  designSystemRevisionId?: ID;
+  tokens: Record<string, string | number>;
+  brief: {
+    originalPrompt: string;
+    audience: string;
+    primaryTask: string;
+    artDirection: string;
+    assumptions: string[];
+  };
+  flows: { name: string; entryPageId: ID; completionPageId: ID }[];
+  initialState?: Record<string, string>;
+}
+
+/** Color and font strings may refer to an experience token with token:<name>. */
+export interface UiPresentation {
+  background?: string;
+  color?: string;
+  borderColor?: string;
+  radius?: number;
+  fontSize?: number;
+  fontFamily?: string;
+  fontWeight?: number;
+  lineHeight?: number;
+  align?: "left" | "center" | "right";
+}
+
+export type UiAction =
+  | { type: "back" }
+  | { type: "reset"; formId?: ID }
+  | { type: "set-state"; key: string; value: string }
+  | { type: "submit"; formId: ID; successPageId: ID };
+
+export interface UiVisibility {
+  key: string;
+  /** includes matches the state's query within value, case-insensitively. Empty queries match. */
+  operator: "equals" | "not-equals" | "includes";
+  value: string;
+}
+
 export interface UiNodeBase extends Point, Size {
   id: ID;
   type: string;
   parentId?: ID;
+  presentation?: UiPresentation;
+  visibleWhen?: UiVisibility;
 }
 
 export interface UiContainerNode extends UiNodeBase {
@@ -41,11 +88,19 @@ export interface UiButtonNode extends UiNodeBase {
   type: "button";
   label: string;
   navigateToPageId?: ID;
+  action?: UiAction;
 }
 
 export interface UiInputNode extends UiNodeBase {
   type: "input";
   placeholder: string;
+  label?: string;
+  inputType?: "text" | "email" | "tel" | "date" | "number" | "search" | "select";
+  fieldName?: string;
+  formId?: ID;
+  required?: boolean;
+  helpText?: string;
+  options?: { value: string; label: string }[];
 }
 
 export interface UiImageNode extends UiNodeBase {
@@ -66,6 +121,7 @@ export interface UiPage extends Size {
   name: string;
   rootNodeIds: ID[];
   nodes: Record<ID, UiNode>;
+  state?: "normal" | "loading" | "empty" | "error" | "success";
 }
 
 export interface UiPrototypeDocument {
@@ -79,6 +135,8 @@ export interface UiPrototypeDocument {
   pages: Record<ID, UiPage>;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
+  /** Absent on legacy documents, whose authored coordinates remain fixed. */
+  experience?: UiExperience;
 }
 
 export interface DiagramNode extends Point, Size {
