@@ -251,6 +251,38 @@ test("Copilot plans prompt-specific TODOs and executes them before submitting a 
   await assertCleaned(sdk);
 });
 
+test("Copilot workspace guidance resolves seeded files while parent-session and root paths remain denied", async () => {
+  const sdk = mockSdk();
+  sdk.onSend = async () => {
+    const configuration = sdk.configuration!;
+    const workspace = configuration.workingDirectory!;
+    assert.equal(sdk.clientOptions?.workingDirectory, workspace);
+    assert.equal(workspace, join(sdk.clientOptions!.baseDirectory!, "workspace"));
+    const system = JSON.stringify(configuration.systemMessage);
+    const skill = await readFile(join(configuration.skillDirectories![0]!, "canvas-artifact", "SKILL.md"), "utf8");
+    const view = (path: string) => configuration.hooks!.onPreToolUse!({ toolName: "view", toolArgs: { path }, sessionId: sdk.session.sessionId, timestamp: new Date(), workingDirectory: workspace }, { sessionId: sdk.session.sessionId });
+    for (const name of ["request.json", "context.md", "artifact.schema.json"]) {
+      const alias = `/workspace/${name}`;
+      assert.ok(system.includes(alias));
+      assert.ok(skill.includes(alias));
+      const decision = await view(alias);
+      assert.notEqual(decision?.permissionDecision, "deny");
+      const actualPath = (decision?.modifiedArgs as { path: string }).path;
+      assert.equal(actualPath, join(workspace, name));
+      await access(actualPath);
+    }
+    assert.match(system, /Relative file-tool paths resolve to this same artifact workspace/);
+    for (const outside of [join(sdk.clientOptions!.baseDirectory!, "artifact.schema.json"), "/artifact.schema.json"]) {
+      assert.equal((await view(outside))?.permissionDecision, "deny", outside);
+    }
+    await sdk.submit(artifact);
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
+  assert.equal(result.document.prototypeId, input.prototypeId);
+  await assertCleaned(sdk);
+});
+
 test("Copilot rejects a conflicting explicit model before reading credentials or starting a client", async () => {
   const sdk = mockSdk();
   let readToken = false;

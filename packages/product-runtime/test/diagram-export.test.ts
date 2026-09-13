@@ -25,11 +25,9 @@ test("PNG renders the same complete SVG through the isolated renderer", async ()
   assert.equal(diagram.kind, "diagram");
   const output = Buffer.from("renderer-owned bytes");
   const signal = new AbortController().signal;
-  const png = await diagramToPng(diagram, { async render(input) {
-    assert.equal(input.format, "png");
+  const png = await diagramToPng(diagram, { async render() { throw new Error("Diagram PNG must not launch Chromium"); }, async renderDiagram(input) {
     assert.equal(input.signal, signal);
-    assert.ok(input.document.html.includes(diagramToSvg(diagram)));
-    assert.equal(input.document.pageCount, 1);
+    assert.equal(input.document.svg, diagramToSvg(diagram));
     return { bytes: output, contentHash: "hash", mediaType: "image/png", rendererVersion: "test", pageCount: 1, widthPx: 960, heightPx: 620 };
   } }, signal);
   assert.equal(png, output);
@@ -63,9 +61,9 @@ test("oversized diagrams scale proportionally into the renderer without clipping
   const document = structuredClone(diagram);
   document.nodes[document.nodeOrder.at(-1)!]!.x = 8000;
   const render = buildDiagramRenderDocument(document);
-  assert.equal(render.viewportWidth, 4096);
-  assert.ok(render.html.includes(diagramToSvg(document)));
-  assert.match(render.html, /width:4096px;height:\d+px/u);
+  assert.equal(render.widthPx, 4096);
+  assert.equal(render.svg, diagramToSvg(document));
+  assert.ok(render.heightPx > 0 && render.heightPx < 4096);
 });
 
 test("group boundaries render behind their internal connections and labels", () => {

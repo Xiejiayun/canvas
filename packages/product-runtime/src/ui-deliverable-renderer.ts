@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 
 import {
   parseUiRenderResponse,
+  parseDiagramRenderResponse,
+  type DiagramRenderRequest,
   type UiRenderFormat,
   type UiRenderRequest,
 } from "@societas/browser-protocol";
@@ -26,6 +28,18 @@ export interface UiDeliverableRenderer {
     document: UiRenderDocument;
     signal?: AbortSignal;
   }): Promise<UiRenderedFile>;
+  renderDiagram?(input: {
+    renderId: string;
+    document: DiagramRenderDocument;
+    signal?: AbortSignal;
+  }): Promise<UiRenderedFile>;
+}
+
+export interface DiagramRenderDocument {
+  svg: string;
+  svgContentHash: string;
+  widthPx: number;
+  heightPx: number;
 }
 
 export interface HttpUiDeliverableRendererOptions {
@@ -81,6 +95,35 @@ export class HttpUiDeliverableRenderer implements UiDeliverableRenderer {
     this.#timeoutMs = options.timeoutMs;
     this.#fetch = options.fetchImpl ?? fetch;
     this.#readToken = options.readToken ?? ((path) => readFile(path, "utf8"));
+  }
+
+  async renderDiagram(input: { renderId: string; document: DiagramRenderDocument; signal?: AbortSignal }): Promise<UiRenderedFile> {
+    const token = (await this.#readToken(this.#tokenFile)).trim();
+    if (token.length < 24) throw new Error("Browser runner token file is empty or invalid");
+    const svg = Buffer.from(input.document.svg);
+    const maximumOutputBytes = 20_000_000;
+    const request: DiagramRenderRequest = {
+      schemaVersion: 1, renderId: input.renderId, svgBase64: svg.toString("base64"), svgBytes: svg.length,
+      svgSha256: input.document.svgContentHash, widthPx: input.document.widthPx, heightPx: input.document.heightPx, maxOutputBytes: maximumOutputBytes,
+    };
+    const response = await this.#fetch(`${this.#baseUrl}/v1/diagram-renders`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(request),
+      signal: input.signal === undefined ? AbortSignal.timeout(this.#timeoutMs) : AbortSignal.any([input.signal, AbortSignal.timeout(this.#timeoutMs)]),
+    });
+    const raw = await boundedResponseText(response, 28_000_000);
+    let body: unknown;
+    try { body = JSON.parse(raw) as unknown; } catch { throw new Error("Diagram renderer returned invalid JSON"); }
+    if (!response.ok) throw new Error(runnerError(body) ?? `Diagram renderer failed with HTTP ${response.status}`);
+    const rendered = parseDiagramRenderResponse(body);
+    if (rendered.renderId !== input.renderId || rendered.svgSha256 !== input.document.svgContentHash
+      || rendered.widthPx !== input.document.widthPx || rendered.heightPx !== input.document.heightPx
+      || rendered.bytes > maximumOutputBytes) throw new Error("Diagram renderer provenance did not match the request");
+    const bytes = Buffer.from(rendered.base64, "base64");
+    if (bytes.length !== rendered.bytes || bytes.toString("base64") !== rendered.base64 || sha256(bytes) !== rendered.sha256
+      || bytes.length < 24 || !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      || bytes.readUInt32BE(16) !== rendered.widthPx || bytes.readUInt32BE(20) !== rendered.heightPx) throw new Error("Diagram renderer returned invalid PNG bytes, digest, or dimensions");
+    return { bytes, contentHash: rendered.sha256, mediaType: "image/png", rendererVersion: rendered.rendererVersion,
+      pageCount: 1, widthPx: rendered.widthPx, heightPx: rendered.heightPx };
   }
 
   async render(input: {

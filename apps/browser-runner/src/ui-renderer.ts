@@ -7,7 +7,7 @@ import { chromium, type Browser } from "playwright";
 export const UI_RENDERER_VERSION = "canvas-playwright-renderer@1";
 
 export interface UiRenderer {
-  render(input: UiRenderRequest): Promise<UiRenderResponse>;
+  render(input: UiRenderRequest, signal?: AbortSignal): Promise<UiRenderResponse>;
   close(): Promise<void>;
 }
 

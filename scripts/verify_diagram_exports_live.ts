@@ -35,7 +35,7 @@ try {
   assert.ok(original.readUInt32BE(20) > 830, "The lowest node must fit.");
   await writeFile(resolve(output, "diagram.svg"), diagramToSvg(document), "utf8");
   await writeFile(resolve(output, "diagram.png"), original);
-  await writeFile(resolve(output, "result.json"), JSON.stringify({ status: "passed", renderer: "real isolated Chromium over authenticated HTTP", width: original.readUInt32BE(16), height: original.readUInt32BE(20), chineseGlyphsDistinct: true, directedArrows: true, boundsPreserved: true }, null, 2));
+  await writeFile(resolve(output, "result.json"), JSON.stringify({ status: "passed", renderer: "native librsvg in isolated Browser Runner over authenticated HTTP", width: original.readUInt32BE(16), height: original.readUInt32BE(20), chineseGlyphsDistinct: true, directedArrows: true, boundsPreserved: true }, null, 2));
   if (process.env.CANVAS_DIAGRAM_TEST_SAVED_RESULT !== undefined) {
     const saved = JSON.parse(await readFile(resolve(process.env.CANVAS_DIAGRAM_TEST_SAVED_RESULT), "utf8")) as { lifecycle: { persisted: { revisions: Array<{ revisionId: string; revisionNumber: number; document: DiagramPrototypeDocument }> } } };
     const revision = saved.lifecycle.persisted.revisions.find((candidate) => candidate.revisionNumber === 2)!;

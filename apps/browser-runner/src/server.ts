@@ -4,17 +4,20 @@ import {
   BrowserProtocolError,
   parseBrowserActionBatchRequest,
   parseBrowserSessionCreateRequest,
+  parseDiagramRenderRequest,
   parseUiRenderRequest,
 } from "@societas/browser-protocol";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import type { BrowserSessionManager } from "./session-manager.js";
 import type { UiRenderer } from "./ui-renderer.js";
+import { LibrsvgDiagramRenderer, type DiagramRenderer } from "./diagram-renderer.js";
 
 export interface BrowserRunnerServerOptions {
   token: string;
   manager: BrowserSessionManager;
   renderer: UiRenderer;
+  diagramRenderer?: DiagramRenderer;
   logger?: boolean;
 }
 
@@ -32,6 +35,7 @@ function errorMessage(error: unknown, fallback: string): string {
 export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): FastifyInstance {
   if (options.token.length < 24) throw new Error("Browser runner token must contain at least 24 characters.");
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 256 * 1024 });
+  const diagramRenderer = options.diagramRenderer ?? new LibrsvgDiagramRenderer();
   app.get("/health", async () => ({ status: "ok" }));
   app.addHook("onRequest", async (request, reply) => {
     if (request.url === "/health") return;
@@ -70,8 +74,13 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
     return reply.code(closed ? 204 : 404).send();
   });
   app.post("/v1/ui-renders", { bodyLimit: 7_000_000 }, async (request, reply) => {
+    const controller = new AbortController();
+    const aborted = () => controller.abort();
+    const closed = () => { if (!reply.raw.writableEnded) controller.abort(); };
+    request.raw.once("aborted", aborted);
+    reply.raw.once("close", closed);
     try {
-      return await options.renderer.render(parseUiRenderRequest(request.body));
+      return await options.renderer.render(parseUiRenderRequest(request.body), controller.signal);
     } catch (error) {
       const clientError = error instanceof BrowserProtocolError;
       return reply.code(clientError ? 400 : 422).send({
@@ -80,10 +89,24 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
           message: errorMessage(error, "UI render failed."),
         },
       });
+    } finally {
+      request.raw.removeListener("aborted", aborted);
+      reply.raw.removeListener("close", closed);
+    }
+  });
+  app.post("/v1/diagram-renders", { bodyLimit: 7_000_000 }, async (request, reply) => {
+    try {
+      return await diagramRenderer.render(parseDiagramRenderRequest(request.body));
+    } catch (error) {
+      const clientError = error instanceof BrowserProtocolError;
+      return reply.code(clientError ? 400 : 422).send({ error: {
+        code: clientError ? "invalid_diagram_render" : "diagram_render_failed",
+        message: errorMessage(error, "Diagram render failed."),
+      } });
     }
   });
   app.addHook("onClose", async () => {
-    await Promise.all([options.manager.closeAll(), options.renderer.close()]);
+    await Promise.all([options.manager.closeAll(), options.renderer.close(), diagramRenderer.close()]);
   });
   return app;
 }

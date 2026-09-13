@@ -109,6 +109,30 @@ export interface UiRenderResponse {
   rendererVersion: string;
 }
 
+export interface DiagramRenderRequest {
+  schemaVersion: 1;
+  renderId: string;
+  svgBase64: string;
+  svgBytes: number;
+  svgSha256: string;
+  widthPx: number;
+  heightPx: number;
+  maxOutputBytes: number;
+}
+
+export interface DiagramRenderResponse {
+  schemaVersion: 1;
+  renderId: string;
+  mediaType: "image/png";
+  base64: string;
+  bytes: number;
+  sha256: string;
+  svgSha256: string;
+  widthPx: number;
+  heightPx: number;
+  rendererVersion: string;
+}
+
 export class BrowserProtocolError extends Error {
   constructor(readonly path: string, message: string) {
     super(`${path} ${message}`);
@@ -376,6 +400,47 @@ export function parseUiRenderResponse(value: unknown): UiRenderResponse {
     pageCount: integer(output, "pageCount", "$", 1, 12),
     widthPx: integer(output, "widthPx", "$", 1, 16_384),
     heightPx: integer(output, "heightPx", "$", 1, 65_535),
+    rendererVersion: text(output, "rendererVersion", "$", 120),
+  };
+}
+
+export function parseDiagramRenderRequest(value: unknown): DiagramRenderRequest {
+  const input = record(value, "$");
+  closed(input, ["schemaVersion", "renderId", "svgBase64", "svgBytes", "svgSha256", "widthPx", "heightPx", "maxOutputBytes"], "$");
+  if (input["schemaVersion"] !== 1) fail("$.schemaVersion", "must be 1");
+  const encoded = base64Bytes(input["svgBase64"], "$.svgBase64");
+  const svgBytes = integer(input, "svgBytes", "$", 1, 5_000_000);
+  if (encoded.bytes !== svgBytes) fail("$.svgBytes", "must match the decoded SVG size");
+  return {
+    schemaVersion: 1,
+    renderId: text(input, "renderId", "$", 200),
+    svgBase64: encoded.value,
+    svgBytes,
+    svgSha256: digest(input, "svgSha256", "$"),
+    widthPx: integer(input, "widthPx", "$", 1, 4_096),
+    heightPx: integer(input, "heightPx", "$", 1, 4_096),
+    maxOutputBytes: integer(input, "maxOutputBytes", "$", 100_000, 25_000_000),
+  };
+}
+
+export function parseDiagramRenderResponse(value: unknown): DiagramRenderResponse {
+  const output = record(value, "$");
+  closed(output, ["schemaVersion", "renderId", "mediaType", "base64", "bytes", "sha256", "svgSha256", "widthPx", "heightPx", "rendererVersion"], "$");
+  if (output["schemaVersion"] !== 1) fail("$.schemaVersion", "must be 1");
+  if (output["mediaType"] !== "image/png") fail("$.mediaType", "must be image/png");
+  const encoded = base64Bytes(output["base64"], "$.base64");
+  const bytes = integer(output, "bytes", "$", 1, 25_000_000);
+  if (encoded.bytes !== bytes) fail("$.bytes", "must match the decoded output size");
+  return {
+    schemaVersion: 1,
+    renderId: text(output, "renderId", "$", 200),
+    mediaType: "image/png",
+    base64: encoded.value,
+    bytes,
+    sha256: digest(output, "sha256", "$"),
+    svgSha256: digest(output, "svgSha256", "$"),
+    widthPx: integer(output, "widthPx", "$", 1, 4_096),
+    heightPx: integer(output, "heightPx", "$", 1, 4_096),
     rendererVersion: text(output, "rendererVersion", "$", 120),
   };
 }

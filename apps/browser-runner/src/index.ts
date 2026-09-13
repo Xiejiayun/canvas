@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createBrowserRunnerServer } from "./server.js";
 import { PlaywrightBrowserSessionManager } from "./session-manager.js";
 import { PlaywrightUiRenderer } from "./ui-renderer.js";
+import { FirefoxUiRenderer } from "./firefox-ui-renderer.js";
 
 function positiveInteger(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -23,7 +24,12 @@ async function start(): Promise<void> {
     allowPrivateNetwork,
     ...(process.env["BROWSER_EXECUTABLE_PATH"] === undefined ? {} : { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] }),
   });
-  const renderer = new PlaywrightUiRenderer({
+  const uiEngine = process.env["BROWSER_RUNNER_UI_ENGINE"] ?? "chromium";
+  if (uiEngine !== "chromium" && uiEngine !== "firefox") throw new Error("BROWSER_RUNNER_UI_ENGINE must be chromium or firefox.");
+  const renderer = uiEngine === "firefox" ? new FirefoxUiRenderer({
+    maximumConcurrentRenders: positiveInteger("BROWSER_RUNNER_MAX_RENDERS", 2),
+    ...(process.env["BROWSER_RUNNER_FIREFOX_EXECUTABLE_PATH"] === undefined ? {} : { executablePath: process.env["BROWSER_RUNNER_FIREFOX_EXECUTABLE_PATH"] }),
+  }) : new PlaywrightUiRenderer({
     maximumConcurrentRenders: positiveInteger("BROWSER_RUNNER_MAX_RENDERS", 2),
     ...(process.env["BROWSER_EXECUTABLE_PATH"] === undefined ? {} : { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] }),
   });

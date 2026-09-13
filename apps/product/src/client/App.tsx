@@ -8,7 +8,7 @@ import type { PendingGenerationInteraction } from "./GenerationInteractionCard";
 import { loadTaskInteractions, replaceTaskInteractions } from "./generation-interactions-client";
 import { nextClientId } from "./client-id";
 import type { AuthUser } from "./auth-client";
-import { createLifecycleApi, LifecycleApiError, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
+import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
 import { createRendererSpikeSnapshot, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationProgressUpdate, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
@@ -104,6 +104,15 @@ export function scopedPromptTargetError(state: WorkspaceState): string | undefin
     }
   }
   return undefined;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- candidate scope is verified independently from asynchronous UI loading
+export function artifactRevisionCandidateTargets(candidate: CandidateSet, task: AgentTask | undefined): string[] | undefined {
+  if (task?.id !== candidate.taskId) return undefined;
+  const projection = task.selectionProjection;
+  return projection.allowedOperationTypes.length > 0 && projection.allowedOperationTypes.every((operation) => operation === "replaceArtifactRevision")
+    ? projection.selectedElementIds
+    : undefined;
 }
 
 function afterNextPaint(callback: () => void): void {
@@ -268,6 +277,9 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const cancellingInteractions = useRef(new Set<string>());
   const answeredTaskInteractions = useRef(new Set<string>());
   const taskMonitors = useRef(new Map<string, AbortController>());
+  const candidateApplyRequest = useRef(0);
+  const candidateApplyInFlight = useRef<number | undefined>(undefined);
+  useEffect(() => () => { candidateApplyRequest.current += 1; candidateApplyInFlight.current = undefined; }, [adapter]);
   const receiveGenerationInteraction = (placeholderId: string, interaction: GenerationInteraction) => {
     setWorkspaceView("canvas");
     setGenerationInteractions((current) => [...current.filter((pending) => pending.interaction.id !== interaction.id), { placeholderId, interaction }]);
@@ -576,6 +588,8 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       return;
     }
     if (intent === "") return;
+    candidateApplyRequest.current += 1;
+    candidateApplyInFlight.current = undefined;
     const inferredDiagramType = diagramTypeForIntent(intent);
     const placeholderId = nextClientId("prototype");
     const anchor = { x: 0, y: 0 };
@@ -916,21 +930,44 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   };
 
   const applyCandidate = (candidate: CandidateSet) => {
+    if (candidateApplyInFlight.current !== undefined) return;
     const boardId = state.boardId;
     if (boardId === undefined) return;
+    const task = operator.selected?.task.task;
+    if (task?.id !== candidate.taskId || task.boardId !== boardId || task.projectId !== state.projectId) return;
+    if (state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0 || state.hasLocalOnlyChanges || state.busyGenerationIds.length > 0) {
+      dispatchOperator({ type: "candidateActionRejected", candidateSetId: candidate.id, code: "local_changes_pending", message: "Save or discard local Canvas changes before applying a Candidate." });
+      return;
+    }
+    const targetElementIds = artifactRevisionCandidateTargets(candidate, task);
+    const basePrototypes = targetElementIds === undefined ? undefined : structuredClone(state.prototypes.filter((prototype) => prototype.boardElementId !== undefined && targetElementIds.includes(prototype.boardElementId)));
+    if (basePrototypes?.length === 0) return;
+    const requestId = ++candidateApplyRequest.current;
+    candidateApplyInFlight.current = requestId;
     dispatchOperator({ type: "candidateActionBusy", candidateSetId: candidate.id, action: "apply" });
     void lifecycleApi.applyCandidate(boardId, candidate.id, {
       idempotencyKey: nextClientId("candidate-apply"),
       expectedBaseBoardSequence: candidate.baseBoardSequence,
     }).then(async (result) => {
+      if (requestId !== candidateApplyRequest.current) return;
       if (result.status === "conflict") {
         dispatchOperator({ type: "candidateConflict", candidateSetId: candidate.id, report: result.report });
         return;
       }
       dispatchOperator({ type: "candidateApplied", candidateSetId: candidate.id, transactionId: result.transactionId, appliedRevisionIds: result.appliedRevisionIds });
-      dispatch({ type: "workspaceReconciled", snapshot: await adapter.loadWorkspace() });
-      dispatch({ type: "conversationAdded", entry: { id: nextClientId("conversation"), role: "assistant", text: "Applied the reviewed Candidate to the Canvas.", createdAt: new Date().toISOString() } });
-    }).catch((error) => dispatchOperator({ type: "candidateActionRejected", candidateSetId: candidate.id, code: error instanceof LifecycleApiError ? error.code : "candidate_apply_failed", message: error instanceof Error ? error.message : "Candidate apply failed." }));
+      const snapshot = await adapter.loadWorkspace();
+      if (requestId !== candidateApplyRequest.current || snapshot.projectId !== state.projectId || snapshot.boardId !== boardId) return;
+      const response = { id: nextClientId("conversation"), role: "assistant" as const, text: "Applied the reviewed Candidate to the Canvas.", createdAt: new Date().toISOString() };
+      if (basePrototypes !== undefined) dispatch({ type: "artifactRevisionsReconciled", snapshot, basePrototypes, response });
+      else {
+        dispatch({ type: "workspaceReconciled", snapshot });
+        dispatch({ type: "conversationAdded", entry: response });
+      }
+    }).catch((error) => {
+      if (requestId === candidateApplyRequest.current) dispatchOperator({ type: "candidateActionRejected", candidateSetId: candidate.id, code: error instanceof LifecycleApiError ? error.code : "candidate_apply_failed", message: error instanceof Error ? error.message : "Candidate apply failed." });
+    }).finally(() => {
+      if (candidateApplyInFlight.current === requestId) candidateApplyInFlight.current = undefined;
+    });
   };
 
   const retryAgentTask = () => {
@@ -1010,6 +1047,8 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       dispatch({ type: "openSession" });
       return;
     }
+    candidateApplyRequest.current += 1;
+    candidateApplyInFlight.current = undefined;
     const requestId = ++desktopSessionLoadRequest.current;
     void flushDesktopSession().then(() => desktop.sessions.read(sessionId)).then((record) => {
       if (requestId !== desktopSessionLoadRequest.current || record === undefined) return;
@@ -1026,6 +1065,8 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   };
 
   const newSession = useCallback(() => {
+    candidateApplyRequest.current += 1;
+    candidateApplyInFlight.current = undefined;
     desktopSessionLoadRequest.current += 1;
     void flushDesktopSession().then(() => {
       activeDesktopProjectId.current = undefined;
