@@ -79,5 +79,7 @@ test("encrypts a model key with actor-bound authenticated data and rejects tampe
     protocol: "openai-responses",
     baseUrl: "https://models.example.com/v1",
   })));
-  assert.throws(() => cipher.decrypt({ ...envelope, ciphertext: `${envelope.ciphertext.slice(0, -1)}A` }, aad));
+  const tamperedCiphertext = Buffer.from(envelope.ciphertext, "base64url");
+  tamperedCiphertext[0] = tamperedCiphertext[0]! ^ 1;
+  assert.throws(() => cipher.decrypt({ ...envelope, ciphertext: tamperedCiphertext.toString("base64url") }, aad));
 });
