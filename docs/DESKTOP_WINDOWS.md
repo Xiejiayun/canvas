@@ -105,3 +105,13 @@ The Windows release command is added at the root as
 Set `CANVAS_ACCOUNT_ORIGIN` to the HTTPS Product origin when building releases.
 This enables signed-in users to save and use their encrypted account model
 connection without returning the provider key to the desktop app.
+
+Version 0.1.1 also exposes **Model Settings → GitHub Copilot**. Sign in to the
+desktop app with Google, select **Connect GitHub**, and finish authorization in
+the system browser using the same Canvas Google account. Return to the desktop
+app, refresh the connection, choose and test a model, then select **Use Copilot**.
+This uses the account server's Copilot SDK and encrypted GitHub connection.
+The desktop package contains neither a GitHub Client Secret nor a GitHub token.
+Use `https://canvas.jeremyxie.com` as `CANVAS_ACCOUNT_ORIGIN` for this deployment.
+See [GitHub Copilot connections](GITHUB_COPILOT.md) for server setup and credential
+ownership. Local OpenAI models remain available, including while signed out.

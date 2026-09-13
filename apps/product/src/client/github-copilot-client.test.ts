@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { createGitHubCopilotClient, readGitHubCopilotCallback, type GitHubCopilotState } from "./github-copilot-client";
+import { createGitHubCopilotClient, createGitHubCopilotRefresh, preserveGitHubCopilotSettingsIntent, readGitHubCopilotCallback, startGitHubCopilotAuthorization, type GitHubCopilotApi, type GitHubCopilotState } from "./github-copilot-client";
 
 const CONNECTED: GitHubCopilotState = {
   enabled: true,
@@ -75,5 +75,89 @@ describe("GitHub Copilot callback navigation", () => {
     expect(cleanUrl.search).toBe("");
     expect(readGitHubCopilotCallback(new URL("https://canvas.example.com/?copilotError=access_denied")).callback).toEqual({ error: "GitHub authorization was cancelled. You can connect again when ready." });
     expect(readGitHubCopilotCallback(new URL("https://canvas.example.com/")).callback).toBeUndefined();
+  });
+
+  it("opens requested settings without claiming authorization and preserves that intent through Google login", () => {
+    const values = new Map<string, string>();
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
+    const requested = readGitHubCopilotCallback(new URL("https://canvas.example.com/?copilotSettings=1&view=canvas"), storage, 1_000);
+    expect(requested.callback).toEqual({ settings: true });
+    expect(requested.cleanUrl.search).toBe("?view=canvas");
+    preserveGitHubCopilotSettingsIntent(storage, true, 1_000);
+    expect(readGitHubCopilotCallback(new URL("https://canvas.example.com/"), storage, 2_000).callback).toEqual({ settings: true });
+    expect(readGitHubCopilotCallback(new URL("https://canvas.example.com/"), storage, 2_000_000).callback).toBeUndefined();
+    preserveGitHubCopilotSettingsIntent(storage, false);
+    expect(readGitHubCopilotCallback(new URL("https://canvas.example.com/"), storage, 2_000).callback).toBeUndefined();
+    expect(values.size).toBe(0);
+  });
+});
+
+describe("GitHub Copilot desktop connection lifecycle", () => {
+  const api = (): GitHubCopilotApi => ({
+    getConnection: vi.fn(async () => CONNECTED),
+    getModels: vi.fn(async () => [{ id: "model-1", name: "Model One" }]),
+    startAuthorization: vi.fn(async () => undefined),
+    testConnection: vi.fn(async () => ({ ok: true as const, models: ["model-1"], message: "Verified" })),
+    saveConnection: vi.fn(async () => CONNECTED),
+    disconnect: vi.fn(async () => undefined),
+    deactivate: vi.fn(async () => undefined),
+  });
+
+  it("lets the desktop bridge open the system browser without navigating the renderer", async () => {
+    const bridge = api();
+    const navigate = vi.fn();
+    expect(await startGitHubCopilotAuthorization(bridge, navigate)).toBe("external");
+    expect(bridge.startAuthorization).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+    vi.mocked(bridge.startAuthorization).mockResolvedValue("https://github.com/login/oauth/authorize?state=public-state");
+    expect(await startGitHubCopilotAuthorization(bridge, navigate)).toBe("redirected");
+    expect(navigate).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?state=public-state");
+    navigate.mockClear();
+    expect(await startGitHubCopilotAuthorization(bridge, navigate, () => false)).toBe("stale");
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the newly authorized account and models while throttling focus events", async () => {
+    const bridge = api();
+    vi.mocked(bridge.getConnection).mockResolvedValueOnce({ enabled: true, connection: { ...CONNECTED.connection, version: 0, authorized: false, selected: false } });
+    const onConnection = vi.fn();
+    const onModels = vi.fn();
+    let now = 0;
+    const refresh = createGitHubCopilotRefresh(bridge, { onConnection, onModels }, () => now);
+    await refresh.refresh();
+    expect(bridge.getModels).not.toHaveBeenCalled();
+    now = 1_000;
+    expect(await refresh.refreshOnFocus()).toBe(false);
+    expect(bridge.getConnection).toHaveBeenCalledOnce();
+    now = 5_000;
+    expect(await refresh.refreshOnFocus()).toBe(true);
+    expect(onConnection).toHaveBeenLastCalledWith(CONNECTED);
+    expect(onModels).toHaveBeenLastCalledWith([{ id: "model-1", name: "Model One" }], CONNECTED);
+    expect(bridge.getModels).toHaveBeenCalledOnce();
+    refresh.dispose();
+    now = 10_000;
+    expect(await refresh.refreshOnFocus()).toBe(false);
+    expect(bridge.getConnection).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores pending results from a previous account and coalesces concurrent refreshes", async () => {
+    const bridge = api();
+    let resolveConnection!: (value: GitHubCopilotState) => void;
+    vi.mocked(bridge.getConnection).mockImplementationOnce(() => new Promise((resolve) => { resolveConnection = resolve; }));
+    const onConnection = vi.fn();
+    const onModels = vi.fn();
+    const previous = createGitHubCopilotRefresh(bridge, { onConnection, onModels });
+    const pending = previous.refresh();
+    expect(await previous.refresh()).toBe(false);
+    previous.dispose();
+    resolveConnection(CONNECTED);
+    expect(await pending).toBe(false);
+    expect(onConnection).not.toHaveBeenCalled();
+    expect(onModels).not.toHaveBeenCalled();
+    expect(bridge.getModels).not.toHaveBeenCalled();
+    const current = createGitHubCopilotRefresh(bridge, { onConnection, onModels });
+    await current.refresh();
+    expect(onConnection).toHaveBeenCalledOnce();
+    current.dispose();
   });
 });

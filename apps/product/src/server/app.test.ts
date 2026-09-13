@@ -64,11 +64,13 @@ function httpBoundary(
 function authService(input: {
   cookieIdentity?: Awaited<ReturnType<ProductAuthService["authenticate"]>>;
   apiIdentity?: Awaited<ReturnType<ProductAuthService["authenticateApiToken"]>>;
+  googleAccessIdentity?: Awaited<ReturnType<NonNullable<ProductAuthService["authenticateGoogleAccessToken"]>>>;
 } = {}): ProductAuthService {
   return {
     publicConfig: () => ({ googleEnabled: true, developmentAuth: false, accessRestricted: true }),
     authenticate: vi.fn(async () => input.cookieIdentity),
     authenticateApiToken: vi.fn(async () => input.apiIdentity),
+    authenticateGoogleAccessToken: vi.fn(async (header) => header === "Bearer desktop-google-access" ? input.googleAccessIdentity : undefined),
     beginGoogleLogin: async () => { throw new Error("unused"); },
     completeGoogleLogin: async () => { throw new Error("unused"); },
     logout: async () => "",
@@ -978,6 +980,80 @@ describe("product server", () => {
     expect(pat.statusCode).toBe(202);
     expect(auth.authenticate).toHaveBeenCalledTimes(1);
     expect(auth.authenticateApiToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the native Google bearer actor exclusively on account model reads and generation", async () => {
+    const cookieIdentity = { actorId: "web-account", email: "web@example.test", displayName: "Web", authMethod: "google" as const };
+    const nativeIdentity = { actorId: "native-account", email: "native@example.test", displayName: "Native", authMethod: "google" as const };
+    const auth = authService({ cookieIdentity, googleAccessIdentity: nativeIdentity });
+    const workspace = vi.fn(async () => ({ statusCode: 200, body: { accepted: true } }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace }), auth, serveStatic: false,
+      httpBoundary: httpBoundary({ production: true, publicOrigin: "https://canvas.example.test", trustProxyHops: 1 }),
+    });
+    servers.push(server);
+    const requests = [
+      { method: "GET", url: "/api/account/model-connection" },
+      { method: "POST", url: "/api/account/model-connection/test", payload: { connection: {} } },
+      { method: "POST", url: "/api/account/model-connection/generate", payload: { intent: "Build an app", prototypeId: "prototype", artifactKind: "web" } },
+      { method: "PUT", url: "/api/account/model-connection", payload: { connection: {}, expectedVersion: 0 } },
+      { method: "DELETE", url: "/api/account/model-connection", payload: { expectedVersion: 1 } },
+    ] as const;
+    for (const request of requests) {
+      const response = await server.inject({ ...request, headers: { authorization: "Bearer desktop-google-access", cookie: "canvas_session=web" } });
+      expect(response.statusCode).toBe(200);
+      expect(workspace).toHaveBeenLastCalledWith(
+        { method: request.method, path: request.url, ...("payload" in request ? { body: request.payload } : {}) }, nativeIdentity, expect.any(AbortSignal),
+      );
+    }
+    expect(auth.authenticate).not.toHaveBeenCalled();
+    expect(auth.authenticateApiToken).not.toHaveBeenCalled();
+    expect(auth.authenticateGoogleAccessToken).toHaveBeenCalledTimes(requests.length);
+  });
+
+  it("cannot bypass account model cookie CSRF protection with an invalid or failing bearer", async () => {
+    const cookieIdentity = { actorId: "web-account", email: "web@example.test", displayName: "Web", authMethod: "google" as const };
+    const auth = authService({ cookieIdentity });
+    const workspace = vi.fn(async () => ({ statusCode: 200, body: { accepted: true } }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace }), auth, serveStatic: false,
+      httpBoundary: httpBoundary({ production: true, publicOrigin: "https://canvas.example.test", trustProxyHops: 1 }),
+    });
+    servers.push(server);
+    const request = { method: "POST", url: "/api/account/model-connection/generate", payload: { intent: "Build an app", prototypeId: "prototype", artifactKind: "web" } } as const;
+    for (const headers of [
+      { authorization: "Bearer invalid-google-access", cookie: "canvas_session=valid" },
+      { authorization: "Bearer malformed token", cookie: "canvas_session=valid", origin: "https://canvas.example.test" },
+      { authorization: "Basic invalid", cookie: "canvas_session=valid", origin: "https://canvas.example.test" },
+    ]) {
+      expect((await server.inject({ ...request, headers })).statusCode).toBe(401);
+    }
+    expect(workspace).not.toHaveBeenCalled();
+    expect(auth.authenticate).not.toHaveBeenCalled();
+    expect(auth.authenticateApiToken).not.toHaveBeenCalled();
+    vi.mocked(auth.authenticateGoogleAccessToken!).mockRejectedValue(new Error("private-google-bearer"));
+    const unavailable = await server.inject({ ...request, headers: { authorization: "Bearer desktop-google-access", cookie: "canvas_session=valid" } });
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.body).not.toContain("private-google-bearer");
+    expect(workspace).not.toHaveBeenCalled();
+    expect((await server.inject({ ...request, headers: { cookie: "canvas_session=valid" } })).statusCode).toBe(403);
+    expect((await server.inject({ ...request, headers: { cookie: "canvas_session=valid", origin: "https://canvas.example.test" } })).statusCode).toBe(200);
+    expect(workspace).toHaveBeenLastCalledWith({ method: request.method, path: request.url, body: request.payload }, cookieIdentity, expect.any(AbortSignal));
+  });
+
+  it("keeps account model routes authenticated when no Google verifier is configured", async () => {
+    const workspace = vi.fn(async () => ({ statusCode: 200, body: { accepted: true } }));
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace }), serveStatic: false,
+      httpBoundary: httpBoundary({ production: true, publicOrigin: "https://canvas.example.test", trustProxyHops: 1 }),
+    });
+    servers.push(server);
+    const response = await server.inject({
+      method: "POST", url: "/api/account/model-connection/generate", payload: {},
+      headers: { authorization: "Bearer unknown", cookie: "canvas_session=unknown" },
+    });
+    expect(response.statusCode).toBe(401);
+    expect(workspace).not.toHaveBeenCalled();
   });
 
   it("fails closed for incomplete or unsafe HTTP boundary configuration", async () => {

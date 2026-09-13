@@ -2,7 +2,8 @@ import { isDiagramType, type DemoGenerationKind } from "@societas/prototype-arti
 import { OpenAiPrototypeGenerationProvider } from "@societas/product-runtime/prototype-generation-provider";
 
 import { normalizeModelSettings, type ModelSettingsDraft, type ModelSettingsStore, type PublicModelSettings } from "./model-settings.js";
-import { AccountModelClient, type AccountModelSettings } from "./account-model-client.js";
+import { AccountModelClient, CanvasAccountChangedError, type AccountModelSettings } from "./account-model-client.js";
+import type { DesktopCopilotService } from "./desktop-copilot-service.js";
 
 interface GeneratePrototypeInput {
   intent: string;
@@ -45,7 +46,7 @@ export class DesktopModelService {
   readonly #fetch: typeof fetch;
   readonly #account: AccountModelClient | undefined;
 
-  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch, account?: AccountModelClient) {
+  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch, account?: AccountModelClient, private readonly copilot?: DesktopCopilotService) {
     this.#settings = settings;
     this.#fetch = fetchImpl;
     this.#account = account;
@@ -137,12 +138,23 @@ export class DesktopModelService {
   }
 
   async getSettings(): Promise<PublicModelSettings> {
+    if (this.copilot !== undefined && (this.#settings.usesAccountSource() || this.#settings.get().model === "")) {
+      try {
+        const state = await this.copilot.getConnection();
+        if (state.connection.selected || this.#settings.usesCopilotSource()) return this.#emptyOpenAiSettings();
+      } catch (error) {
+        if (error instanceof CanvasAccountChangedError) throw error;
+        // A temporary outage must not silently switch a selected Copilot account to a local provider.
+        if (this.#settings.usesCopilotSource()) return this.#emptyOpenAiSettings();
+      }
+    }
     if (this.#settings.usesAccountSource() && this.#account !== undefined) {
       try {
         const account = await this.#account.getSettings();
         if (account !== undefined) return account;
         this.#settings.setAccountSource(false);
-      } catch {
+      } catch (error) {
+        if (error instanceof CanvasAccountChangedError) throw error;
         this.#settings.setAccountSource(false);
         return this.#settings.get();
       }
@@ -155,7 +167,8 @@ export class DesktopModelService {
           this.#settings.setAccountSource(true);
           return account;
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof CanvasAccountChangedError) throw error;
         // A local connection remains usable while signed out or offline.
       }
     }
@@ -164,6 +177,10 @@ export class DesktopModelService {
 
   saveSettings(value: ModelSettingsDraft): PublicModelSettings {
     return this.#settings.save(value);
+  }
+
+  #emptyOpenAiSettings(): PublicModelSettings {
+    return { protocol: "openai-responses", baseUrl: "", model: "", timeoutMs: 180_000, hasApiKey: false };
   }
 
   async getAccountSettings(): Promise<AccountModelSettings | undefined> {

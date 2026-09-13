@@ -1,7 +1,7 @@
 {
   "name": "@societas/desktop",
   "productName": "Canvas",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local-first AI canvas desktop client",
   "author": "Societas",
   "private": true,
@@ -14,6 +14,7 @@
     "package:macos": "pnpm build && electron-builder --mac dmg zip --universal",
     "package:windows": "pnpm build && electron-builder --win portable nsis",
     "smoke:macos": "node scripts/macos-smoke.mjs",
+    "smoke:windows": "node scripts/windows-smoke.mjs",
     "start": "electron .",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

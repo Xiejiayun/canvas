@@ -384,10 +384,17 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
       const rawName = typeof profile["name"] === "string" ? profile["name"].trim() : "";
       if (subject === "" || subject.length > 255 || !/^[^@\s]+@[^@\s]+$/u.test(email)) return undefined;
       if (restricted && !options.allowedEmails.includes(email) && !options.allowedDomains.includes(emailDomain(email))) return undefined;
-      return {
-        actorId: `google:${subject}`,
+      const identity = await options.store.upsertIdentity({
+        actorId: `google:${randomUUID()}`,
+        googleSubject: subject,
         email,
         displayName: (rawName || email.slice(0, email.indexOf("@"))).slice(0, 160),
+        loginAt: now().toISOString(),
+      });
+      return {
+        actorId: identity.actorId,
+        email: identity.email,
+        displayName: identity.displayName,
         authMethod: "google",
       };
     },

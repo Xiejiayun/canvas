@@ -40,6 +40,15 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
     saveAccountSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-account-settings", input) as Promise<unknown>,
     removeAccountSettings: (): Promise<void> => ipcRenderer.invoke("models:remove-account-settings") as Promise<void>,
   }),
+  copilot: Object.freeze({
+    getConnection: (): Promise<unknown> => ipcRenderer.invoke("copilot:get-connection") as Promise<unknown>,
+    startAuthorization: (): Promise<void> => ipcRenderer.invoke("copilot:start-authorization") as Promise<void>,
+    getModels: (): Promise<unknown> => ipcRenderer.invoke("copilot:get-models") as Promise<unknown>,
+    testConnection: (input: unknown): Promise<unknown> => ipcRenderer.invoke("copilot:test-connection", input) as Promise<unknown>,
+    saveConnection: (version: number, input: unknown): Promise<unknown> => ipcRenderer.invoke("copilot:save-connection", version, input) as Promise<unknown>,
+    disconnect: (version: number): Promise<void> => ipcRenderer.invoke("copilot:disconnect", version) as Promise<void>,
+    deactivate: (): Promise<void> => ipcRenderer.invoke("copilot:deactivate") as Promise<void>,
+  }),
   accounts: Object.freeze({
     getState: (): Promise<unknown> => ipcRenderer.invoke("accounts:get-state") as Promise<unknown>,
     saveGoogleClientId: (clientId: string): Promise<unknown> => ipcRenderer.invoke("accounts:save-google-client", clientId) as Promise<unknown>,
