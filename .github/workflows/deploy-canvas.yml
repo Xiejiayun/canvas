@@ -120,8 +120,8 @@ jobs:
           BROWSER_RUNNER_IMAGE: ${{ steps.registry.outputs.server }}/canvas-browser-runner@${{ steps.runner.outputs.digest }}
         run: |
           docker pull "$BROWSER_RUNNER_IMAGE"
-          docker run --rm -i --network none --entrypoint node "$BROWSER_RUNNER_IMAGE" --input-type=module < scripts/verify_diagram_renderer.mjs
-          docker run --rm -i --network none --entrypoint node "$BROWSER_RUNNER_IMAGE" --input-type=module < scripts/verify_ui_renderer.mjs
+          docker run --rm -i --network none "$BROWSER_RUNNER_IMAGE" node --input-type=module < scripts/verify_diagram_renderer.mjs
+          docker run --rm -i --network none "$BROWSER_RUNNER_IMAGE" node --input-type=module < scripts/verify_ui_renderer.mjs
 
       - name: Prepare existing app update
         id: release

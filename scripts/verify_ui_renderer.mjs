@@ -61,6 +61,17 @@ async function firefoxLeaders() {
   }
   return leaders;
 }
+async function zombieProcesses() {
+  const zombies = [];
+  for (const pid of await readdir('/proc')) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      const status = await readFile(`/proc/${pid}/status`, 'utf8');
+      if (/^State:\s+Z\b/m.test(status)) zombies.push({ pid, name: /^Name:\s+(.+)$/m.exec(status)?.[1], parent: /^PPid:\s+(\d+)$/m.exec(status)?.[1] });
+    } catch { /* process exited */ }
+  }
+  return zombies;
+}
 try {
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -69,6 +80,8 @@ try {
     await delay(100);
   }
   assert.ok(ready);
+  const zombieBaseline = await zombieProcesses();
+  assert.deepEqual(zombieBaseline, [], "The packaged smoke must begin with a clean process baseline.");
   const png = await render(html, "png");
   assert.deepEqual(png.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   assert.equal(png.readUInt32BE(16), 649); assert.equal(png.readUInt32BE(20), 753);
@@ -96,10 +109,14 @@ try {
   assert.deepEqual(await firefoxProcesses(), [], "Cancelled render processes must be cleaned up.");
   assert.deepEqual(await render(html, "png"), png, "The render slot must remain usable after cancellation.");
   assert.equal(outbound, 0, "HTTP and WebSocket page requests must never reach the tripwire.");
+  for (let attempt = 0; attempt < 250 && (await zombieProcesses()).length > 0; attempt++) await delay(20);
+  const zombiesAfterExports = await zombieProcesses();
+  assert.deepEqual(zombiesAfterExports, [], "The image init must reap Firefox descendants after repeated exports and cancellation.");
   await writeFile(join(directory, "smoke.pdf"), pdf);
   console.log(JSON.stringify({ status: "passed", renderer: "canvas-firefox-bidi-renderer@1", png: { width: 649, height: 753, bytes: png.length },
     pdf: { pages: 2, bytes: pdf.length, variedPageSizes: true, fractionalPointSizes: true }, deterministic: true, dataFontsAndImages: true, externalHttpFileAndSocketBlocked: true,
-    cancellationCleanup: true, maximumObservedConcurrentRenders: peakRenders, runtimeSandboxVerified: true }));
+    cancellationCleanup: true, zombieBaseline: zombieBaseline.length, zombiesAfterExports: zombiesAfterExports.length,
+    maximumObservedConcurrentRenders: peakRenders, runtimeSandboxVerified: true }));
 } finally {
   server.kill("SIGTERM"); await closed;
   await new Promise((resolve) => tripwire.close(resolve));
