@@ -13,6 +13,7 @@ import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-se
 import type { BoardSnapshotRecord } from "@societas/persistence-ports";
 import {
   DIAGRAM_TYPES,
+  createUiReferencePrototype,
   validatePrototypeArtifactDocument,
   type DemoGenerationKind,
   type PrototypeArtifactDocument,
@@ -25,6 +26,7 @@ import {
   type ArtifactReferencePin,
   type ArtifactReferenceSource,
   type ProjectContextRevision,
+  type ResolvedDesignSystemProjection,
 } from "@societas/project-context";
 
 import { diagramToPng, diagramToSvg } from "./diagram-export.js";
@@ -44,6 +46,7 @@ export interface WorkspaceReadPort {
 
 export interface WorkspaceProductPort extends WorkspaceReadPort {
   getProjectContextRevision(projectId: ID, revisionId: ID): Promise<ProjectContextRevision | undefined>;
+  getDesignSystemProjection?(projectId: ID, revisionId: ID): Promise<ResolvedDesignSystemProjection | undefined>;
   getArtifact(artifactId: ID): Promise<PrototypeArtifactRecord | undefined>;
   getRevision(revisionId: ID): Promise<PrototypeArtifactRevisionRecord | undefined>;
   listArtifactRevisions(artifactId: ID): Promise<PrototypeArtifactRevisionRecord[]>;
@@ -94,6 +97,7 @@ interface GenerationInput {
   artifactReferences: ArtifactReferencePin[];
   modelId?: string;
   variantBaseRevisionId?: string;
+  referenceScenario?: "booking" | "work-items";
 }
 
 interface DraftPlacementInput {
@@ -129,7 +133,7 @@ type CanvasOrganizationInput = CanvasOrganizationBase & (
 );
 
 type KeepDocumentResult =
-  | { valid: true; document?: PrototypeArtifactDocument; placement?: DraftPlacementInput }
+  | { valid: true; document?: PrototypeArtifactDocument; placement?: DraftPlacementInput; uiExperienceVersion?: 1 }
   | { valid: false };
 
 const DEFAULT_IDENTITY: WorkspaceIdentitySource = {
@@ -333,7 +337,7 @@ function canvasOrganizationInput(value: unknown): CanvasOrganizationInput | unde
 }
 
 function generationInput(body: unknown): GenerationInput | undefined {
-  const record = closedObject(body, ["idempotencyKey", "intent", "kind", "scope", "anchor", "contextRevisionId", "artifactReferences", "modelId", "variantBaseRevisionId"]);
+  const record = closedObject(body, ["idempotencyKey", "intent", "kind", "scope", "anchor", "contextRevisionId", "artifactReferences", "modelId", "variantBaseRevisionId", "referenceScenario"]);
   if (record === undefined) return undefined;
   const idempotencyKey = nonEmptyString(record["idempotencyKey"]);
   const intent = nonEmptyString(record["intent"]);
@@ -346,6 +350,7 @@ function generationInput(body: unknown): GenerationInput | undefined {
     ? undefined
     : nonEmptyString(record["contextRevisionId"]);
   const modelId = record["modelId"] === undefined ? undefined : nonEmptyString(record["modelId"]);
+  const referenceScenario = record["referenceScenario"];
   const variantBaseRevisionId = record["variantBaseRevisionId"] === undefined
     ? undefined
     : nonEmptyString(record["variantBaseRevisionId"]);
@@ -367,6 +372,9 @@ function generationInput(body: unknown): GenerationInput | undefined {
     || (record["modelId"] !== undefined && modelId === undefined)
     || (record["variantBaseRevisionId"] !== undefined && variantBaseRevisionId === undefined)
     || (variantBaseRevisionId !== undefined && modelId === undefined)
+    || (referenceScenario !== undefined && (referenceScenario !== "booking" && referenceScenario !== "work-items"))
+    || (referenceScenario !== undefined && (kind !== "web" && kind !== "mobile"))
+    || (referenceScenario !== undefined && (modelId !== undefined || variantBaseRevisionId !== undefined))
   ) return undefined;
   return {
     idempotencyKey,
@@ -378,13 +386,21 @@ function generationInput(body: unknown): GenerationInput | undefined {
     ...(modelId === undefined ? {} : { modelId }),
     ...(variantBaseRevisionId === undefined ? {} : { variantBaseRevisionId }),
     artifactReferences,
+    ...(referenceScenario === undefined ? {} : { referenceScenario: referenceScenario as "booking" | "work-items" }),
   };
+}
+
+function referenceScenarioOf(document: PrototypeArtifactDocument): "booking" | "work-items" | undefined {
+  if (document.kind !== "ui") return undefined;
+  return (["booking", "work-items"] as const).find((scenario) => document.experience?.brief.assumptions.includes(`Canvas reference scenario: ${scenario}.`));
 }
 
 function keepDocument(body: unknown): KeepDocumentResult {
   if (body === undefined) return { valid: true };
-  const record = closedObject(body, ["document", "placement"]);
+  const record = closedObject(body, ["document", "placement", "uiExperienceVersion"]);
   if (record === undefined) return { valid: false };
+  if (record["uiExperienceVersion"] !== undefined && record["uiExperienceVersion"] !== 1) return { valid: false };
+  const capability = record["uiExperienceVersion"] === 1 ? { uiExperienceVersion: 1 as const } : {};
   let document: PrototypeArtifactDocument | undefined;
   try {
     if (record["document"] !== undefined) {
@@ -395,7 +411,7 @@ function keepDocument(body: unknown): KeepDocumentResult {
     return { valid: false };
   }
   const rawPlacement = record["placement"];
-  if (rawPlacement === undefined) return { valid: true, ...(document === undefined ? {} : { document }) };
+  if (rawPlacement === undefined) return { valid: true, ...capability, ...(document === undefined ? {} : { document }) };
   const placement = closedObject(rawPlacement, ["x", "y", "width", "height", "locked"]);
   const x = finiteNumber(placement?.["x"]);
   const y = finiteNumber(placement?.["y"]);
@@ -418,6 +434,7 @@ function keepDocument(body: unknown): KeepDocumentResult {
   }
   return {
     valid: true,
+    ...capability,
     ...(document === undefined ? {} : { document }),
     placement: { x, y, locked, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) },
   };
@@ -725,6 +742,19 @@ type DraftWriteResult =
   | { status: "saved"; artifact: PrototypeArtifactRecord; revision: PrototypeArtifactRevisionRecord }
   | { status: "rejected"; response: HandlerResponse };
 
+function hasUiExperienceSemantics(document: PrototypeArtifactDocument): boolean {
+  return document.kind === "ui" && (document.experience !== undefined || Object.values(document.pages).some((page) => page.state !== undefined || Object.values(page.nodes).some((node) =>
+    node.presentation !== undefined || node.visibleWhen !== undefined || (node.type === "button" && node.action !== undefined)
+    || (node.type === "input" && [node.label, node.inputType, node.fieldName, node.formId, node.required, node.helpText, node.options].some((value) => value !== undefined)),
+  )));
+}
+
+function experienceWriteRejection(base: PrototypeArtifactDocument, document: PrototypeArtifactDocument | undefined, uiExperienceVersion: 1 | undefined): HandlerResponse | undefined {
+  return document !== undefined && uiExperienceVersion !== 1 && hasUiExperienceSemantics(base)
+    ? rejection(409, "prototype_experience_requires_current_client", "This prototype includes UI experience fields. Reload it with a current Canvas client and declare uiExperienceVersion: 1 before saving or keeping an edited document.")
+    : undefined;
+}
+
 async function writeEditedDraft(
   products: WorkspaceProductPort,
   config: WorkspaceReadConfig,
@@ -734,7 +764,10 @@ async function writeEditedDraft(
   revision: PrototypeArtifactRevisionRecord,
   document: PrototypeArtifactDocument | undefined,
   placement: DraftPlacementInput | undefined,
+  uiExperienceVersion: 1 | undefined,
 ): Promise<DraftWriteResult> {
+  const unsupported = experienceWriteRejection(revision.document, document, uiExperienceVersion);
+  if (unsupported !== undefined) return { status: "rejected", response: unsupported };
   const documentChanged = document !== undefined && !documentMatchesRevision(document, revision);
   if (!documentChanged && placement === undefined) {
     return { status: "saved", artifact, revision };
@@ -980,7 +1013,10 @@ export function createWorkspaceReadHandler(
         artifact: PrototypeArtifactRecord;
         revision: PrototypeArtifactRevisionRecord;
       } | undefined;
-      let providerId = generationProvider.id;
+      let providerId = input.referenceScenario === undefined ? generationProvider.id : "reference-example";
+      if (revision !== undefined && (referenceScenarioOf(revision.document) !== input.referenceScenario || (input.referenceScenario !== undefined && (revision.document.kind !== "ui" || revision.document.preset !== input.kind)))) {
+        return rejection(409, "generation_reference_identity_conflict", "Generation key was reused with a different reference scenario or preset.");
+      }
       if (
         revision !== undefined
         && (
@@ -1023,7 +1059,9 @@ export function createWorkspaceReadHandler(
           }
           referenceSources.push({ ...pin, document: pinnedRevision.document });
         }
-        const promptContext = buildPromptContextProjection(projectContext, referenceSources);
+        const designSystem = projectContext.designSystemRevisionId === undefined ? undefined
+          : await products.getDesignSystemProjection?.(projectId, projectContext.designSystemRevisionId);
+        const promptContext = buildPromptContextProjection(projectContext, referenceSources, designSystem);
         const variantBase = input.variantBaseRevisionId === undefined
           ? undefined
           : await products.getRevision(input.variantBaseRevisionId);
@@ -1036,7 +1074,9 @@ export function createWorkspaceReadHandler(
         const createdAt = identity.now();
         let document: PrototypeArtifactDocument;
         try {
-          const generated = await generationProvider.generate({
+          const generated = input.referenceScenario !== undefined && (input.kind === "web" || input.kind === "mobile")
+            ? { document: createUiReferencePrototype({ scenario: input.referenceScenario, preset: input.kind, prototypeId: ids.prototypeId, now: createdAt }), providerId: "reference-example" }
+            : await generationProvider.generate({
             kind: input.kind,
             prototypeId: ids.prototypeId,
             intent: input.intent,
@@ -1045,6 +1085,7 @@ export function createWorkspaceReadHandler(
             now: createdAt,
           });
           document = generated.document;
+          if (input.referenceScenario !== undefined && document.kind === "ui" && document.experience !== undefined) document.experience.brief.originalPrompt = input.intent;
           providerId = generated.providerId;
           validatePrototypeArtifactDocument(document);
         } catch {
@@ -1161,6 +1202,7 @@ export function createWorkspaceReadHandler(
             generationId: ids.generationId,
             status: "completed",
             provider: providerId,
+            ...(input.referenceScenario === undefined ? {} : { referenceScenario: input.referenceScenario }),
             ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
             intent: input.intent,
             kind: input.kind,
@@ -1191,7 +1233,7 @@ export function createWorkspaceReadHandler(
               generation: {
                 generationId,
                 status: "completed",
-                provider: generationProvider.id,
+                provider: referenceScenarioOf(revision.document) === undefined ? generationProvider.id : "reference-example",
                 createdAt: revision.createdAt,
               },
             },
@@ -1219,9 +1261,13 @@ export function createWorkspaceReadHandler(
       if (requested.document !== undefined && (requested.document.prototypeId !== artifact.artifactId || requested.document.kind !== artifact.kind)) {
         return rejection(409, "save_document_identity_conflict", "Save document does not belong to this Prototype.");
       }
+      const unsupportedBase = experienceWriteRejection(revision.document, requested.document, requested.uiExperienceVersion);
+      if (unsupportedBase !== undefined) return unsupportedBase;
       let revisionToWrite = revision;
       if (artifact.currentRevisionId !== revision.revisionId) {
         const currentRevision = await products.getRevision(artifact.currentRevisionId);
+        const unsupported = currentRevision?.artifactId === artifact.artifactId ? experienceWriteRejection(currentRevision.document, requested.document, requested.uiExperienceVersion) : undefined;
+        if (unsupported !== undefined) return unsupported;
         if (
           currentRevision === undefined
           || currentRevision.artifactId !== artifact.artifactId
@@ -1231,7 +1277,7 @@ export function createWorkspaceReadHandler(
         }
         revisionToWrite = currentRevision;
       }
-      const written = await writeEditedDraft(products, config, identity, projectId, artifact, revisionToWrite, requested.document, requested.placement);
+      const written = await writeEditedDraft(products, config, identity, projectId, artifact, revisionToWrite, requested.document, requested.placement, requested.uiExperienceVersion);
       if (written.status === "rejected") return written.response;
       const snapshot = await port.getLatestBoardSnapshot(config.boardId);
       if (snapshot === undefined) {
@@ -1271,9 +1317,13 @@ export function createWorkspaceReadHandler(
       if (requested.document !== undefined && (requested.document.prototypeId !== artifact.artifactId || requested.document.kind !== artifact.kind)) {
         return rejection(409, "keep_document_identity_conflict", "Keep document does not belong to this Prototype.");
       }
+      const unsupportedBase = experienceWriteRejection(revision.document, requested.document, requested.uiExperienceVersion);
+      if (unsupportedBase !== undefined) return unsupportedBase;
       let revisionToWrite = revision;
       if (artifact.currentRevisionId !== revision.revisionId) {
         const currentRevision = await products.getRevision(artifact.currentRevisionId);
+        const unsupported = currentRevision?.artifactId === artifact.artifactId ? experienceWriteRejection(currentRevision.document, requested.document, requested.uiExperienceVersion) : undefined;
+        if (unsupported !== undefined) return unsupported;
         if (
           currentRevision === undefined
           || currentRevision.artifactId !== artifact.artifactId
@@ -1283,7 +1333,7 @@ export function createWorkspaceReadHandler(
         }
         revisionToWrite = currentRevision;
       }
-      const written = await writeEditedDraft(products, config, identity, projectId, artifact, revisionToWrite, requested.document, requested.placement);
+      const written = await writeEditedDraft(products, config, identity, projectId, artifact, revisionToWrite, requested.document, requested.placement, requested.uiExperienceVersion);
       if (written.status === "rejected") return written.response;
       const kept = await products.markRevisionKept(written.revision.artifactId, written.revision.revisionId);
       return { statusCode: 200, body: { schemaVersion: 1, artifact: written.artifact, draft: kept } };

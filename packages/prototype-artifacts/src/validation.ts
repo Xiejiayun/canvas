@@ -9,6 +9,7 @@ import type {
   UiNode,
   UiPage,
   UiPrototypeDocument,
+  UiExperience,
 } from "./contracts.js";
 import { isDiagramNodeType, isDiagramType } from "./diagram-types.js";
 
@@ -86,22 +87,144 @@ function stringArray(value: Record<string, unknown>, key: string, path: string):
   return field;
 }
 
-function validateNode(input: unknown, path: string): asserts input is UiNode {
+function boundedString(field: unknown, path: string, maximum = 1024, allowEmpty = false): string {
+  if (typeof field !== "string" || (!allowEmpty && field.length === 0) || field.length > maximum || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(field)) {
+    fail(path, `must be ${allowEmpty ? "a" : "a non-empty"} string of at most ${maximum} characters without control characters`);
+  }
+  return field;
+}
+
+function stateKey(field: unknown, path: string): string {
+  const key = boundedString(field, path, 256);
+  if (["__proto__", "constructor", "prototype"].includes(key)) fail(path, "is a reserved key");
+  return key;
+}
+
+function boundedMap(input: unknown, path: string, tokens: boolean): void {
+  const values = object(input, path);
+  if (Object.keys(values).length > 256) fail(path, "must contain at most 256 entries");
+  for (const [key, value] of Object.entries(values)) {
+    stateKey(key, `${path}.${key}`);
+    if (tokens && typeof value === "number") {
+      if (!Number.isFinite(value) || Math.abs(value) > 1_000_000) fail(`${path}.${key}`, "must be a finite number between -1000000 and 1000000");
+    } else boundedString(value, `${path}.${key}`, tokens ? 1024 : 4096, true);
+  }
+}
+
+function validateExperience(input: unknown, path: string): asserts input is UiExperience {
+  const value = object(input, path);
+  closed(value, ["version", "platform", "layout", "language", "designSystemRevisionId", "tokens", "brief", "flows", "initialState"], path);
+  if (value["version"] !== 1) fail(`${path}.version`, "must be 1");
+  if (!["web", "mobile-web", "ios", "android"].includes(string(value, "platform", path))) fail(`${path}.platform`, "is unsupported");
+  if (!["fixed", "responsive"].includes(string(value, "layout", path))) fail(`${path}.layout`, "is unsupported");
+  if (value["language"] !== undefined) {
+    const language = boundedString(value["language"], `${path}.language`, 64);
+    if (!/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/iu.test(language)) fail(`${path}.language`, "must be a language tag");
+  }
+  if (value["designSystemRevisionId"] !== undefined) boundedString(value["designSystemRevisionId"], `${path}.designSystemRevisionId`, 256);
+  boundedMap(value["tokens"], `${path}.tokens`, true);
+  if (value["initialState"] !== undefined) boundedMap(value["initialState"], `${path}.initialState`, false);
+  const brief = object(value["brief"], `${path}.brief`);
+  closed(brief, ["originalPrompt", "audience", "primaryTask", "artDirection", "assumptions"], `${path}.brief`);
+  boundedString(brief["originalPrompt"], `${path}.brief.originalPrompt`, 20000);
+  for (const key of ["audience", "primaryTask", "artDirection"]) boundedString(brief[key], `${path}.brief.${key}`, 2000);
+  const assumptions = brief["assumptions"];
+  if (!Array.isArray(assumptions) || assumptions.length > 32) fail(`${path}.brief.assumptions`, "must be an array with at most 32 entries");
+  assumptions.forEach((assumption, index) => boundedString(assumption, `${path}.brief.assumptions.${index}`, 2000));
+  const flows = value["flows"];
+  if (!Array.isArray(flows) || flows.length === 0 || flows.length > 32) fail(`${path}.flows`, "must contain between 1 and 32 flows");
+  flows.forEach((inputFlow, index) => {
+    const flowPath = `${path}.flows.${index}`;
+    const flow = object(inputFlow, flowPath);
+    closed(flow, ["name", "entryPageId", "completionPageId"], flowPath);
+    boundedString(flow["name"], `${flowPath}.name`, 256);
+    boundedString(flow["entryPageId"], `${flowPath}.entryPageId`, 512);
+    boundedString(flow["completionPageId"], `${flowPath}.completionPageId`, 512);
+  });
+}
+
+function colorValue(input: string, path: string): void {
+  // A deliberately small CSS color grammar: never allow URLs, declarations, functions other than color, or inherited values.
+  const hex = /^#(?:[a-f\d]{3}|[a-f\d]{4}|[a-f\d]{6}|[a-f\d]{8})$/iu;
+  const named = /^(?:transparent|black|white|red|green|blue|gray|grey|yellow|orange|purple|navy|teal|pink|brown|cyan|magenta|lime|olive|silver|maroon|aqua|fuchsia)$/iu;
+  const functional = /^(?:rgba?|hsla?)\([\d.%,+\-\s/]+\)$/iu;
+  if (!hex.test(input) && !named.test(input) && !functional.test(input)) fail(path, "must be a safe CSS color");
+}
+
+function presentationString(input: unknown, path: string, experience: UiExperience | undefined, font = false): void {
+  let value = boundedString(input, path, 256);
+  if (value.startsWith("token:")) {
+    const key = value.slice(6);
+    if (experience === undefined || !Object.hasOwn(experience.tokens, key)) fail(path, `references missing token ${key}`);
+    value = boundedString(experience.tokens[key], path, 256);
+    if (value.startsWith("token:")) fail(path, "token aliases are not supported; tokens must be resolved");
+  }
+  if (font) {
+    if (!/^[a-z\d ,"'_-]+$/iu.test(value) || value.trim().length === 0) fail(path, "must be a safe font family list");
+  } else colorValue(value, path);
+}
+
+function validatePresentation(input: unknown, path: string, experience: UiExperience | undefined): void {
+  const value = object(input, path);
+  closed(value, ["background", "color", "borderColor", "radius", "fontSize", "fontFamily", "fontWeight", "lineHeight", "align"], path);
+  for (const key of ["background", "color", "borderColor"]) {
+    if (value[key] !== undefined) presentationString(value[key], `${path}.${key}`, experience);
+  }
+  if (value["fontFamily"] !== undefined) presentationString(value["fontFamily"], `${path}.fontFamily`, experience, true);
+  for (const [key, min, max] of [["radius", 0, 1000], ["fontSize", 1, 256], ["fontWeight", 1, 1000], ["lineHeight", 0.5, 4]] as const) {
+    if (value[key] !== undefined) {
+      const numeric = number(value, key, path);
+      if (numeric < min || numeric > max) fail(`${path}.${key}`, `must be between ${min} and ${max}`);
+    }
+  }
+  if (value["align"] !== undefined && !["left", "center", "right"].includes(String(value["align"]))) fail(`${path}.align`, "is unsupported");
+}
+
+function validateVisibility(input: unknown, path: string): void {
+  const value = object(input, path);
+  closed(value, ["key", "operator", "value"], path);
+  stateKey(value["key"], `${path}.key`);
+  if (!["equals", "not-equals", "includes"].includes(String(value["operator"]))) fail(`${path}.operator`, "is unsupported");
+  boundedString(value["value"], `${path}.value`, 4096, true);
+}
+
+function validateAction(input: unknown, path: string): void {
   const value = object(input, path);
   const type = string(value, "type", path);
-  const common = ["id", "type", "parentId", "x", "y", "width", "height"];
+  if (type === "back") closed(value, ["type"], path);
+  else if (type === "reset") {
+    closed(value, ["type", "formId"], path);
+    if (value["formId"] !== undefined) boundedString(value["formId"], `${path}.formId`, 512);
+  } else if (type === "set-state") {
+    closed(value, ["type", "key", "value"], path);
+    stateKey(value["key"], `${path}.key`);
+    boundedString(value["value"], `${path}.value`, 4096, true);
+  } else if (type === "submit") {
+    closed(value, ["type", "formId", "successPageId"], path);
+    boundedString(value["formId"], `${path}.formId`, 512);
+    boundedString(value["successPageId"], `${path}.successPageId`, 512);
+  } else fail(`${path}.type`, "is unsupported");
+}
+
+function validateNode(input: unknown, path: string, experience: UiExperience | undefined): asserts input is UiNode {
+  const value = object(input, path);
+  const type = string(value, "type", path);
+  const common = ["id", "type", "parentId", "x", "y", "width", "height", "presentation", "visibleWhen"];
   string(value, "id", path);
   optionalString(value, "parentId", path);
   number(value, "x", path);
   number(value, "y", path);
   nonNegative(value, "width", path);
   nonNegative(value, "height", path);
+  if (value["presentation"] !== undefined) validatePresentation(value["presentation"], `${path}.presentation`, experience);
+  if (value["visibleWhen"] !== undefined) validateVisibility(value["visibleWhen"], `${path}.visibleWhen`);
   if (type === "container") {
     closed(value, [...common, "layout", "childIds", "fill", "gap", "padding"], path);
     const layout = string(value, "layout", path);
     if (layout !== "free" && layout !== "horizontal" && layout !== "vertical") fail(`${path}.layout`, "is unsupported");
     stringArray(value, "childIds", path);
     optionalString(value, "fill", path);
+    if (value["fill"] !== undefined) presentationString(value["fill"], `${path}.fill`, experience);
     if (value["gap"] !== undefined) nonNegative(value, "gap", path);
     if (value["padding"] !== undefined) nonNegative(value, "padding", path);
     return;
@@ -111,17 +234,42 @@ function validateNode(input: unknown, path: string): asserts input is UiNode {
     string(value, "text", path);
     positive(value, "fontSize", path);
     optionalString(value, "color", path);
+    if (value["color"] !== undefined) presentationString(value["color"], `${path}.color`, experience);
     return;
   }
   if (type === "button") {
-    closed(value, [...common, "label", "navigateToPageId"], path);
+    closed(value, [...common, "label", "navigateToPageId", "action"], path);
     string(value, "label", path);
     optionalString(value, "navigateToPageId", path);
+    if (value["action"] !== undefined) {
+      if (value["navigateToPageId"] !== undefined) fail(`${path}.action`, "is mutually exclusive with navigateToPageId");
+      validateAction(value["action"], `${path}.action`);
+    }
     return;
   }
   if (type === "input") {
-    closed(value, [...common, "placeholder"], path);
+    closed(value, [...common, "placeholder", "label", "inputType", "fieldName", "formId", "required", "helpText", "options"], path);
     string(value, "placeholder", path);
+    for (const key of ["label", "helpText"]) if (value[key] !== undefined) boundedString(value[key], `${path}.${key}`, 2000);
+    if (value["formId"] !== undefined) boundedString(value["formId"], `${path}.formId`, 512);
+    if (value["fieldName"] !== undefined) stateKey(value["fieldName"], `${path}.fieldName`);
+    if (value["required"] !== undefined && typeof value["required"] !== "boolean") fail(`${path}.required`, "must be a boolean");
+    if (value["inputType"] !== undefined && !["text", "email", "tel", "date", "number", "search", "select"].includes(String(value["inputType"]))) fail(`${path}.inputType`, "is unsupported");
+    if (value["inputType"] === "select" || value["options"] !== undefined) {
+      if (value["inputType"] !== "select") fail(`${path}.options`, "is only supported for select inputs");
+      const options = value["options"];
+      if (!Array.isArray(options) || options.length === 0 || options.length > 100) fail(`${path}.options`, "must contain between 1 and 100 options");
+      const seen = new Set<string>();
+      options.forEach((inputOption, index) => {
+        const optionPath = `${path}.options.${index}`;
+        const option = object(inputOption, optionPath);
+        closed(option, ["value", "label"], optionPath);
+        const optionValue = boundedString(option["value"], `${optionPath}.value`, 256, true);
+        boundedString(option["label"], `${optionPath}.label`, 256);
+        if (seen.has(optionValue)) fail(`${optionPath}.value`, "must be unique within the select");
+        seen.add(optionValue);
+      });
+    }
     return;
   }
   if (type === "image") {
@@ -133,40 +281,64 @@ function validateNode(input: unknown, path: string): asserts input is UiNode {
   fail(`${path}.type`, "is unsupported");
 }
 
-function validatePage(input: unknown, path: string): asserts input is UiPage {
+function validatePage(input: unknown, path: string, experience: UiExperience | undefined): asserts input is UiPage {
   const value = object(input, path);
-  closed(value, ["id", "name", "width", "height", "rootNodeIds", "nodes"], path);
+  closed(value, ["id", "name", "width", "height", "rootNodeIds", "nodes", "state"], path);
   const pageId = string(value, "id", path);
   string(value, "name", path);
   positive(value, "width", path);
   positive(value, "height", path);
+  if (value["state"] !== undefined && !["normal", "loading", "empty", "error", "success"].includes(String(value["state"]))) fail(`${path}.state`, "is unsupported");
   const rootNodeIds = stringArray(value, "rootNodeIds", path);
   const nodes = object(value["nodes"], `${path}.nodes`);
   for (const [nodeId, node] of Object.entries(nodes)) {
-    validateNode(node, `${path}.nodes.${nodeId}`);
+    validateNode(node, `${path}.nodes.${nodeId}`, experience);
     if (node.id !== nodeId) fail(`${path}.nodes.${nodeId}.id`, "must match its record key");
-    if (node.parentId !== undefined && nodes[node.parentId] === undefined) fail(`${path}.nodes.${nodeId}.parentId`, "must reference a node in the page");
+    if (node.parentId !== undefined && !Object.hasOwn(nodes, node.parentId)) fail(`${path}.nodes.${nodeId}.parentId`, "must reference a node in the page");
     if (node.type === "container") {
       for (const childId of node.childIds) {
         const child = nodes[childId] as UiNode | undefined;
-        if (child === undefined || child.parentId !== nodeId) fail(`${path}.nodes.${nodeId}.childIds`, "must reference direct children");
+        if (!Object.hasOwn(nodes, childId) || child === undefined || child.parentId !== nodeId) fail(`${path}.nodes.${nodeId}.childIds`, "must reference direct children");
       }
     }
     if (node.type === "button" && node.navigateToPageId === pageId) fail(`${path}.nodes.${nodeId}.navigateToPageId`, "must not self-navigate");
   }
   for (const rootId of rootNodeIds) {
     const root = nodes[rootId] as UiNode | undefined;
-    if (root === undefined || root.parentId !== undefined) fail(`${path}.rootNodeIds`, "must reference root nodes");
+    if (!Object.hasOwn(nodes, rootId) || root === undefined || root.parentId !== undefined) fail(`${path}.rootNodeIds`, "must reference root nodes");
   }
+  // Every node has exactly one owner: the page's root list or its declared container.
+  // Following parent pointers alone misses detached cycles; traverse the actual roots too.
+  const rootSet = new Set(rootNodeIds);
+  for (const [nodeId, node] of Object.entries(nodes) as [string, UiNode][]) {
+    if (node.parentId === undefined) {
+      if (!rootSet.has(nodeId)) fail(`${path}.rootNodeIds`, `must include root node ${nodeId}`);
+    } else {
+      const parent = nodes[node.parentId] as UiNode | undefined;
+      if (parent?.type !== "container" || !parent.childIds.includes(nodeId)) fail(`${path}.nodes.${nodeId}.parentId`, "must reference a container that owns this child");
+    }
+  }
+  const visited = new Set<string>();
+  const pending = [...rootNodeIds];
+  while (pending.length > 0) {
+    const nodeId = pending.pop()!;
+    if (visited.has(nodeId)) fail(`${path}.nodes.${nodeId}`, "contains a cycle or duplicate ownership");
+    visited.add(nodeId);
+    const node = nodes[nodeId] as UiNode;
+    if (node.type === "container") pending.push(...node.childIds);
+  }
+  if (visited.size !== Object.keys(nodes).length) fail(`${path}.nodes`, "contains a detached parent cycle; every node must be reachable from a root");
 }
 
 function validateUi(input: Record<string, unknown>, path: string): void {
-  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "defaultViewport", "pageOrder", "pages", "createdAt", "updatedAt"], path);
+  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "defaultViewport", "pageOrder", "pages", "createdAt", "updatedAt", "experience"], path);
   if (input["schemaVersion"] !== 1 || input["kind"] !== "ui") fail(path, "must be a UI prototype v1");
   string(input, "prototypeId", path);
   string(input, "name", path);
   const preset = string(input, "preset", path);
   if (preset !== "mobile" && preset !== "web") fail(`${path}.preset`, "is unsupported");
+  if (input["experience"] !== undefined) validateExperience(input["experience"], `${path}.experience`);
+  const experience = input["experience"] as UiExperience | undefined;
   const viewport = object(input["defaultViewport"], `${path}.defaultViewport`);
   closed(viewport, ["width", "height"], `${path}.defaultViewport`);
   positive(viewport, "width", `${path}.defaultViewport`);
@@ -175,15 +347,38 @@ function validateUi(input: Record<string, unknown>, path: string): void {
   const pages = object(input["pages"], `${path}.pages`);
   if (Object.keys(pages).length === 0) fail(`${path}.pages`, "must not be empty");
   for (const [pageId, page] of Object.entries(pages)) {
-    validatePage(page, `${path}.pages.${pageId}`);
+    validatePage(page, `${path}.pages.${pageId}`, experience);
     if (page.id !== pageId) fail(`${path}.pages.${pageId}.id`, "must match its record key");
   }
-  if (pageOrder.length !== Object.keys(pages).length || pageOrder.some((id) => pages[id] === undefined)) fail(`${path}.pageOrder`, "must enumerate every page exactly once");
+  if (pageOrder.length !== Object.keys(pages).length || pageOrder.some((id) => !Object.hasOwn(pages, id))) fail(`${path}.pageOrder`, "must enumerate every page exactly once");
+  const stateKeys = new Set(Object.keys(experience?.initialState ?? {}));
+  const formIds = new Set<string>();
   for (const page of Object.values(pages) as UiPage[]) {
     for (const node of Object.values(page.nodes)) {
-      if (node.type === "button" && node.navigateToPageId !== undefined && pages[node.navigateToPageId] === undefined) {
-        fail(`${path}.pages.${page.id}.nodes.${node.id}.navigateToPageId`, "must reference a page in the prototype");
+      if (node.type === "input") {
+        stateKeys.add(node.fieldName ?? node.id);
+        if (node.formId !== undefined) formIds.add(node.formId);
       }
+    }
+  }
+  for (const page of Object.values(pages) as UiPage[]) {
+    for (const node of Object.values(page.nodes)) {
+      const nodePath = `${path}.pages.${page.id}.nodes.${node.id}`;
+      if (node.type === "button" && node.navigateToPageId !== undefined && !Object.hasOwn(pages, node.navigateToPageId)) {
+        fail(`${nodePath}.navigateToPageId`, "must reference a page in the prototype");
+      }
+      if (node.visibleWhen !== undefined && !stateKeys.has(node.visibleWhen.key)) fail(`${nodePath}.visibleWhen.key`, "must reference initialState or an input field");
+      if (node.type === "button" && node.action !== undefined) {
+        const action = node.action;
+        if (action.type === "set-state" && !stateKeys.has(action.key)) fail(`${nodePath}.action.key`, "must reference initialState or an input field");
+        if ((action.type === "submit" || action.type === "reset") && action.formId !== undefined && !formIds.has(action.formId)) fail(`${nodePath}.action.formId`, "must reference a form with input controls");
+        if (action.type === "submit" && !Object.hasOwn(pages, action.successPageId)) fail(`${nodePath}.action.successPageId`, "must reference a page in the prototype");
+      }
+    }
+  }
+  for (const [index, flow] of (experience?.flows ?? []).entries()) {
+    for (const key of ["entryPageId", "completionPageId"] as const) {
+      if (!Object.hasOwn(pages, flow[key])) fail(`${path}.experience.flows.${index}.${key}`, "must reference a page in the prototype");
     }
   }
   string(input, "createdAt", path);

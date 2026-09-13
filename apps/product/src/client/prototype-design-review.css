@@ -1,0 +1,40 @@
+.prototype-design-review { position: absolute; z-index: 35; top: 76px; right: 20px; bottom: 22px; display: flex; width: min(390px, calc(100vw - 24px)); flex-direction: column; overflow: hidden; border: 1px solid #cad5e2; border-radius: 16px; background: #fff; color: #172033; box-shadow: 0 24px 64px #0003; }
+.prototype-design-review > header { display: flex; flex: none; align-items: start; justify-content: space-between; gap: 12px; padding: 20px; border-bottom: 1px solid #dbe3ec; }
+.prototype-design-review header small { color: #526175; font-size: 12px; }
+.prototype-design-review h2 { margin: 7px 0 0; font-size: 18px; line-height: 1.35; }
+.prototype-design-review button, .prototype-design-review input, .prototype-design-review select, .prototype-design-review textarea { min-height: 44px; border: 1px solid #7c8da2; border-radius: 8px; background: #fff; color: #172033; font: inherit; font-size: 14px; }
+.prototype-design-review header button { display: grid; width: 44px; flex: none; place-items: center; }
+.prototype-design-review button { cursor: pointer; }
+.prototype-design-review button:disabled { cursor: default; opacity: .6; }
+.prototype-design-review :where(button,input,select,textarea,a,summary):focus-visible { outline: 3px solid #0f766e; outline-offset: 3px; }
+.design-review-content { min-height: 0; overflow: auto; padding: 0 20px 20px; }
+.design-review-content section { padding: 20px 0; border-bottom: 1px solid #e2e8f0; }
+.design-review-content section:last-child { border-bottom: 0; }
+.design-review-content h3 { margin: 0 0 12px; font-size: 15px; }
+.design-review-content p, .design-review-content li { color: #475569; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.design-review-content p { margin: 10px 0 0; }
+.design-review-content ul { padding-left: 18px; }
+.design-review-content label { display: flex; flex-direction: column; gap: 7px; margin-top: 12px; font-size: 12px; font-weight: 600; }
+.design-review-content input, .design-review-content select, .design-review-content textarea { box-sizing: border-box; width: 100%; padding: 10px; font-weight: 400; }
+.design-review-content textarea { resize: vertical; }
+.design-review-content details { margin-top: 15px; }
+.design-review-content summary { cursor: pointer; color: #344b68; font-size: 13px; line-height: 1.5; }
+.design-review-content a { color: #1d4ed8; text-underline-offset: 3px; }
+.design-review-overview > span { display: inline-block; margin-bottom: 10px; padding: 5px 8px; border-radius: 6px; background: #eef6f4; color: #0f6259; font-size: 12px; }
+.prototype-design-review .design-review-primary { display: flex; width: 100%; align-items: center; justify-content: space-between; margin-top: 16px; padding: 12px; border-color: #135e55; background: #135e55; color: #fff; font-weight: 600; }
+.design-review-flow { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 10px; text-align: left; }
+.design-review-flow strong, .design-review-flow small { display: block; line-height: 1.5; }
+.design-review-flow small { margin-top: 3px; color: #526175; font-size: 12px; }
+.design-review-tokens { margin-bottom: 0; font-size: 12px; }
+.design-review-tokens > div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 7px 0; border-bottom: 1px solid #e2e8f0; }
+.design-review-tokens dd { margin: 0; overflow-wrap: anywhere; color: #526175; }
+.design-review-content .design-review-clear { display: flex; align-items: center; gap: 8px; color: #116149; font-weight: 600; }
+.design-review-content .design-review-errors { color: #9f2531; font-weight: 600; }
+.prototype-design-review .design-review-finding { display: block; width: 100%; margin-top: 10px; padding: 10px; border-color: #e2b3b7; background: #fff5f5; color: #7f1d2d; text-align: left; line-height: 1.5; }
+.design-review-content .design-review-checkbox { flex-direction: row; align-items: center; }
+.design-review-checkbox input { width: 20px; height: 20px; min-height: 20px; margin-right: 8px; }
+.preview-dialog { max-width: none; max-height: none; margin: auto; padding: 0; border: 0; background: transparent; overflow: visible; }
+.preview-dialog .preview-modal header button { width: 44px; height: 44px; }
+.preview-dialog::backdrop { background: #081220c9; }
+.preview-error { padding: 24px; color: #9f2531; }
+@media (max-width: 600px) { .prototype-design-review { top: 64px; right: 12px; bottom: 12px; } }

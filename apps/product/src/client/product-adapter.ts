@@ -1,8 +1,12 @@
 import {
   diagramTypeForIntent,
+  createUiReferencePrototype,
   isDiagramType,
+  resolveUiPresentation,
   validatePrototypeArtifactDocument,
   type PrototypeArtifactDocument,
+  type UiExperience,
+  type UiPage as ArtifactUiPage,
 } from "@societas/prototype-artifacts";
 import {
   validateProjectContextRevision,
@@ -405,7 +409,10 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
           ? request.preset
           : undefined;
       if (artifactKind === undefined) return fixture.createWorkspace(request);
-      const prototype = await generateLlmPrototype(fetcher, request.intent, request.placeholderId, request.anchor, artifactKind, options.connection?.(), endpoint, request.onProgress);
+      const prototype = request.referenceScenario !== undefined && (artifactKind === "web" || artifactKind === "mobile")
+        ? prototypeFromRevision({ revisionId: `development:${request.placeholderId}`, revisionNumber: 1, status: "draft", document: createUiReferencePrototype({ scenario: request.referenceScenario, preset: artifactKind, prototypeId: request.placeholderId, now: now() }) as unknown as ArtifactDocument }, { transform: request.anchor })
+        : await generateLlmPrototype(fetcher, request.intent, request.placeholderId, request.anchor, artifactKind, options.connection?.(), endpoint, request.onProgress);
+      if (request.referenceScenario !== undefined) reportProgress(request, "rendering");
       return {
         projectId: `project:${request.placeholderId}`,
         projectName: request.intent.trim().slice(0, 42) || "Untitled project",
@@ -413,7 +420,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
         prototypes: [prototype],
         conversations: [
           { id: `${request.placeholderId}:prompt`, role: "user", text: request.intent, createdAt: now() },
-          { id: `${request.placeholderId}:result`, role: "assistant", text: `Interpreted the request as a ${prototype.kind === "diagram" ? prototype.diagramType : prototype.kind} and generated validated editable data.`, createdAt: now() },
+          { id: `${request.placeholderId}:result`, role: "assistant", text: request.referenceScenario === undefined ? `Interpreted the request as a ${prototype.kind === "diagram" ? prototype.diagramType : prototype.kind} and generated validated editable data.` : "Opened an editable reference example. Interactions simulate local data; review the design and try Preview.", createdAt: now() },
         ],
       };
     },
@@ -494,7 +501,7 @@ export class ProductApiError extends Error {
 }
 
 type ArtifactDocument =
-  | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }>; createdAt?: string; updatedAt?: string }
+  | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; experience?: UiExperience; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; state?: ArtifactUiPage["state"]; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }>; createdAt?: string; updatedAt?: string }
   | { kind: "diagram"; prototypeId: string; name: string; diagramType: DiagramType; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>>; createdAt?: string; updatedAt?: string }
   | { kind: "blank"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string };
 
@@ -702,18 +709,34 @@ function draft(value: unknown): DraftPayload {
   };
 }
 
-function uiNodeFromArtifact(value: Record<string, unknown>): UiNode {
+function uiNodeFromArtifact(value: Record<string, unknown>, experience?: UiExperience): UiNode {
   const type = string(value["type"]);
   const layout = value["layout"];
   const kind = type === "text" ? "text" : type === "image" ? "image" : type === "container" ? "container" : "component";
   const alt = type === "image" ? string(value["alt"]) : undefined;
   const text = type === "text" ? string(value["text"]) : type === "button" ? string(value["label"]) : type === "input" ? String(value["placeholder"] ?? "Input") : undefined;
   const controlType = type === "button" || type === "input" ? type : undefined;
-  const fill = typeof value["fill"] === "string" ? value["fill"] : type === "text" ? "transparent" : type === "button" ? "#6b5ce7" : type === "input" ? "#f8fafc" : type === "image" ? "#e9edf6" : "#ffffff";
+  const fill = typeof value["fill"] === "string" ? value["fill"] : type === "text" || (type === "container" && experience !== undefined) ? "transparent" : type === "button" ? "#6b5ce7" : type === "input" ? "#f8fafc" : type === "image" ? "#e9edf6" : "#ffffff";
   const color = typeof value["color"] === "string" ? value["color"] : type === "button" ? "#ffffff" : "#1f2933";
+  const presentation = value["presentation"] as UiNode["presentation"];
+  const resolved = resolveUiPresentation(presentation, experience);
   return {
     id: string(value["id"]), kind, label: text ?? alt ?? type, x: number(value["x"]), y: number(value["y"]),
     width: number(value["width"], 120), height: number(value["height"], 48), fill, color, ...(text === undefined ? {} : { text }),
+    ...(type === "container" ? { fillAuthored: typeof value["fill"] === "string" } : {}),
+    ...(type === "text" ? { colorAuthored: typeof value["color"] === "string" } : {}),
+    ...(presentation === undefined ? {} : { presentation: structuredClone(presentation) }),
+    ...(value["visibleWhen"] === undefined ? {} : { visibleWhen: structuredClone(value["visibleWhen"]) as UiNode["visibleWhen"] }),
+    ...(type !== "button" || value["action"] === undefined ? {} : { action: structuredClone(value["action"]) as UiNode["action"] }),
+    ...(type !== "input" ? {} : {
+      ...(typeof value["label"] === "string" ? { inputLabel: value["label"] } : {}),
+      ...(value["inputType"] === undefined ? {} : { inputType: value["inputType"] as UiNode["inputType"] }),
+      ...(typeof value["fieldName"] === "string" ? { fieldName: value["fieldName"] } : {}),
+      ...(typeof value["formId"] === "string" ? { formId: value["formId"] } : {}),
+      ...(typeof value["required"] === "boolean" ? { required: value["required"] } : {}),
+      ...(typeof value["helpText"] === "string" ? { helpText: value["helpText"] } : {}),
+      ...(Array.isArray(value["options"]) ? { options: structuredClone(value["options"]) as UiNode["options"] } : {}),
+    }),
     ...(type === "text" ? { fontSize: number(value["fontSize"], 16) } : {}),
     ...(controlType === undefined ? {} : { controlType }),
     ...(typeof value["parentId"] === "string" ? { parentId: value["parentId"] } : {}),
@@ -723,7 +746,7 @@ function uiNodeFromArtifact(value: Record<string, unknown>): UiNode {
     ...(typeof value["padding"] === "number" ? { padding: value["padding"] } : {}),
     ...(alt === undefined ? {} : { alt }),
     ...(typeof value["assetId"] === "string" ? { assetId: value["assetId"] } : {}),
-    ...(typeof value["navigateToPageId"] === "string" ? { targetPageId: value["navigateToPageId"] } : {}), borderRadius: type === "button" ? 14 : type === "input" ? 12 : type === "container" || type === "image" ? 18 : 4,
+    ...(typeof value["navigateToPageId"] === "string" ? { targetPageId: value["navigateToPageId"] } : {}), borderRadius: resolved.radius ?? (type === "button" ? 14 : type === "input" ? 12 : type === "container" || type === "image" ? 18 : 4),
   };
 }
 
@@ -757,10 +780,10 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
     const pages = document.pageOrder.map((pageId) => {
       const page = document.pages[pageId];
       if (page === undefined) throw new Error("Product API returned a missing UI page.");
-      const nodes = Object.values(page.nodes).map(uiNodeFromArtifact).sort((left, right) => Number(left.kind !== "container") - Number(right.kind !== "container"));
-      return { id: page.id, name: page.name, width: page.width, height: page.height, background: "#f8fafc", rootNodeIds: page.rootNodeIds ?? nodes.filter((node) => node.parentId === undefined).map((node) => node.id), nodes };
+      const nodes = Object.values(page.nodes).map((node) => uiNodeFromArtifact(node, document.experience)).sort((left, right) => Number(left.kind !== "container") - Number(right.kind !== "container"));
+      return { id: page.id, name: page.name, width: page.width, height: page.height, ...(page.state === undefined ? {} : { state: page.state }), background: "#f8fafc", rootNodeIds: page.rootNodeIds ?? nodes.filter((node) => node.parentId === undefined).map((node) => node.id), nodes };
     });
-    return { ...base, kind: document.preset, pages, activePageId: pages[0]?.id ?? "" };
+    return { ...base, kind: document.preset, pages, activePageId: pages[0]?.id ?? "", defaultViewport: { ...document.defaultViewport }, ...(document.experience === undefined ? {} : { experience: structuredClone(document.experience) }) };
   }
   if (document.kind === "diagram") {
     const nodes = document.nodeOrder.map((nodeId) => {
@@ -819,17 +842,25 @@ function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocu
       const rootIds = page.rootNodeIds?.filter((rootId) => page.nodes.some((node) => node.id === rootId)) ?? page.nodes.filter((node) => node.parentId === undefined).map((node) => node.id);
       const root = page.nodes.find((node) => rootIds.includes(node.id)) ?? page.nodes.find((node) => node.kind === "container") ?? page.nodes[0];
       const nodes = Object.fromEntries(page.nodes.map((node) => {
-        const parentId = node.parentId ?? (node.id === root?.id || root === undefined ? undefined : root.id);
-        const base = { id: node.id, x: node.x, y: node.y, width: node.width, height: node.height, ...(parentId === undefined ? {} : { parentId }) };
-        if (node.kind === "container") return [node.id, { ...base, type: "container", layout: node.layout ?? "free", childIds: node.childIds ?? page.nodes.filter((item) => item.parentId === node.id).map((item) => item.id), fill: node.fill, ...(node.gap === undefined ? {} : { gap: node.gap }), ...(node.padding === undefined ? {} : { padding: node.padding }) }];
-        if (node.kind === "text") return [node.id, { ...base, type: "text", text: node.text ?? node.label, fontSize: node.fontSize ?? 17, color: node.color }];
+        const parentId = node.parentId ?? (rootIds.includes(node.id) || root === undefined ? undefined : root.id);
+        const base = { id: node.id, x: node.x, y: node.y, width: node.width, height: node.height, ...(parentId === undefined ? {} : { parentId }), ...(node.presentation === undefined ? {} : { presentation: structuredClone(node.presentation) }), ...(node.visibleWhen === undefined ? {} : { visibleWhen: structuredClone(node.visibleWhen) }) };
+        if (node.kind === "container") return [node.id, { ...base, type: "container", layout: node.layout ?? "free", childIds: node.childIds ?? page.nodes.filter((item) => item.parentId === node.id).map((item) => item.id), ...(node.fillAuthored === false ? {} : { fill: node.fill }), ...(node.gap === undefined ? {} : { gap: node.gap }), ...(node.padding === undefined ? {} : { padding: node.padding }) }];
+        if (node.kind === "text") return [node.id, { ...base, type: "text", text: node.text ?? node.label, fontSize: node.fontSize ?? 17, ...(node.colorAuthored === false ? {} : { color: node.color }) }];
         if (node.kind === "image") return [node.id, { ...base, type: "image", alt: node.alt ?? node.label, ...(node.assetId === undefined ? {} : { assetId: node.assetId }) }];
-        if (node.controlType === "input") return [node.id, { ...base, type: "input", placeholder: node.text ?? node.label }];
-        return [node.id, { ...base, type: "button", label: node.text ?? node.label, ...(node.targetPageId === undefined ? {} : { navigateToPageId: node.targetPageId }) }];
+        if (node.controlType === "input") return [node.id, { ...base, type: "input", placeholder: node.text ?? node.label,
+          ...(node.inputLabel === undefined ? {} : { label: node.inputLabel }),
+          ...(node.inputType === undefined ? {} : { inputType: node.inputType }),
+          ...(node.fieldName === undefined ? {} : { fieldName: node.fieldName }),
+          ...(node.formId === undefined ? {} : { formId: node.formId }),
+          ...(node.required === undefined ? {} : { required: node.required }),
+          ...(node.helpText === undefined ? {} : { helpText: node.helpText }),
+          ...(node.options === undefined ? {} : { options: structuredClone(node.options) }),
+        }];
+        return [node.id, { ...base, type: "button", label: node.text ?? node.label, ...(node.action === undefined ? {} : { action: structuredClone(node.action) }), ...(node.targetPageId === undefined ? {} : { navigateToPageId: node.targetPageId }) }];
       }));
-      return [page.id, { id: page.id, name: page.name, width: page.width, height: page.height, rootNodeIds: rootIds.length > 0 ? rootIds : root === undefined ? [] : [root.id], nodes }];
+      return [page.id, { id: page.id, name: page.name, width: page.width, height: page.height, ...(page.state === undefined ? {} : { state: page.state }), rootNodeIds: rootIds.length > 0 ? rootIds : root === undefined ? [] : [root.id], nodes }];
     }));
-    return { schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, defaultViewport: { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt, updatedAt };
+    return { schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, ...(prototype.experience === undefined ? {} : { experience: structuredClone(prototype.experience) }), defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt, updatedAt };
   }
   if (prototype.kind === "diagram") {
     const nodes = Object.fromEntries(prototype.nodes.map((node) => [node.id, { id: node.id, type: node.semanticType, label: node.label, x: node.x, y: node.y, width: node.width, height: node.height }]));
@@ -896,6 +927,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     modelId?: string,
     variantBaseRevisionId?: string,
     onProgress?: (phase: GenerationPhase) => void,
+    referenceScenario?: EntryRequest["referenceScenario"],
   ) => {
     onProgress?.("structuring");
     const body = await request("/generations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
@@ -908,6 +940,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       artifactReferences,
       ...(modelId === undefined ? {} : { modelId }),
       ...(variantBaseRevisionId === undefined ? {} : { variantBaseRevisionId }),
+      ...(referenceScenario === undefined ? {} : { referenceScenario }),
     }) });
     const drafts = body["drafts"];
     if (!Array.isArray(drafts) || drafts[0] === undefined) throw new Error("Product API returned no generated Draft.");
@@ -967,7 +1000,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       }))["context"]);
     },
     async createWorkspace(entry) {
-      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], undefined, undefined, entry.onProgress);
+      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], undefined, undefined, entry.onProgress, entry.referenceScenario);
       return { projectId, boardId: created.boardId, boardRevision: created.boardRevision, contextRevisionId: created.contextRevisionId, projectName: entry.intent.trim().slice(0, 42) || "Untitled project", intent: entry.intent, prototypes: [created.prototype], conversations: [
         { id: `${entry.placeholderId}:prompt`, role: "user", text: entry.intent, createdAt: now() },
         { id: `${entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${created.prototype.kind} Draft.`, createdAt: now() },
@@ -993,7 +1026,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     async saveDraft(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
       const placement = draftPlacement(prototype);
-      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/save`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement }) });
+      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/save`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement, ...(prototype.kind === "web" || prototype.kind === "mobile" ? { uiExperienceVersion: 1 } : {}) }) });
       const saved = revision(body["draft"]);
       return {
         prototype: {
@@ -1010,7 +1043,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     async keep(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
       const placement = draftPlacement(prototype);
-      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/keep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement }) });
+      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/keep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement, ...(prototype.kind === "web" || prototype.kind === "mobile" ? { uiExperienceVersion: 1 } : {}) }) });
       const kept = revision(body["draft"]);
       return {
         ...prototypeFromRevision(kept, { transform: placement, ...placement }, prototype.generationId),

@@ -55,6 +55,12 @@ function modelFetch(): typeof fetch {
     const artifact = {
       name: "Account Running App",
       preset: "mobile",
+      experience: {
+        version: 1, platform: "mobile-web", layout: "responsive", language: "en", designSystemRevisionId: null,
+        tokens: [{ name: "text", value: "#111827" }, { name: "background", value: "#ffffff" }],
+        brief: { originalPrompt: "Plan a run", audience: "Runners (inferred)", primaryTask: "Start a run", artDirection: "Clear, calm fitness interface (inferred)", assumptions: ["This is a local running simulation."] },
+        flows: [{ name: "Start a run", entryPageKey: "home", completionPageKey: "running" }], initialState: [],
+      },
       pageOrderKeys: ["home"],
       pages: [{
         key: "home",
@@ -66,7 +72,14 @@ function modelFetch(): typeof fetch {
           { key: "root", type: "container", parentKey: null, x: 0, y: 0, width: 390, height: 844, layout: "vertical", childKeys: ["title", "copy", "action"], fill: "#ffffff", gap: 16, padding: 24 },
           { key: "title", type: "text", parentKey: "root", x: 24, y: 32, width: 342, height: 60, text: "Run with purpose", fontSize: 32, color: "#111827" },
           { key: "copy", type: "text", parentKey: "root", x: 24, y: 112, width: 342, height: 52, text: "A plan shaped around recovery.", fontSize: 18, color: "#4b5563" },
-          { key: "action", type: "button", parentKey: "root", x: 24, y: 190, width: 342, height: 48, label: "Start run", navigateToPageKey: null },
+          { key: "action", type: "button", parentKey: "root", x: 24, y: 190, width: 342, height: 48, label: "Start run", navigateToPageKey: "running" },
+        ],
+      }, {
+        key: "running", name: "Running", width: 390, height: 844, state: "success", nodes: [
+          { key: "root", type: "container", parentKey: null, x: 0, y: 0, width: 390, height: 844, layout: "vertical", fill: "#ffffff", gap: 16, padding: 24 },
+          { key: "title", type: "text", parentKey: "root", x: 24, y: 32, width: 342, height: 60, text: "Your run has started", fontSize: 32, color: "#111827" },
+          { key: "copy", type: "text", parentKey: "root", x: 24, y: 112, width: 342, height: 52, text: "Local simulation only. No location data is recorded.", fontSize: 18, color: "#4b5563" },
+          { key: "action", type: "button", parentKey: "root", x: 24, y: 190, width: 342, height: 48, label: "Return to plan", navigateToPageKey: "home" },
         ],
       }],
     };

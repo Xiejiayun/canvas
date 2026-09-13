@@ -370,6 +370,7 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
       await pool.query("ALTER TABLE candidate_set DROP CONSTRAINT candidate_set_task_fkey");
       await pool.query("DROP TABLE agent_attempt, agent_task CASCADE");
       await pool.query("DELETE FROM schema_migrations WHERE version = 6");
+      const originalLedger = await pool.query("SELECT version, name, checksum, applied_at FROM schema_migrations ORDER BY version ASC");
       await pool.query(
         `INSERT INTO candidate_set
            (candidate_set_id, task_id, creator_actor_id, base_snapshot_id,
@@ -383,8 +384,8 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
       );
       const ledger = await pool.query("SELECT COUNT(*)::int AS count FROM schema_migrations WHERE version = 6");
       assert.equal(ledger.rows[0]?.["count"], 0);
-      const preserved = await pool.query("SELECT version FROM schema_migrations ORDER BY version ASC");
-      assert.deepEqual(preserved.rows.map((row) => Number(row["version"])), [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]);
+      const preserved = await pool.query("SELECT version, name, checksum, applied_at FROM schema_migrations ORDER BY version ASC");
+      assert.deepEqual(preserved.rows, originalLedger.rows);
       const tables = await pool.query(
         "SELECT to_regclass('agent_task') AS task, to_regclass('agent_attempt') AS attempt",
       );

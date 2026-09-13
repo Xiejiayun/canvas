@@ -457,7 +457,9 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
       }
       return { ...pin, document: revision.document };
     }));
-    return buildPromptContextProjection(context, sources);
+    const designSystem = context.designSystemRevisionId === undefined ? undefined
+      : await this.#projectContextStore.getDesignSystemProjection(task.projectId, context.designSystemRevisionId);
+    return buildPromptContextProjection(context, sources, designSystem);
   }
 
   async #orchestrate(
@@ -1158,6 +1160,7 @@ export function createPostgresRuntimeComposition(
       const workspacePort: Parameters<typeof createWorkspaceReadHandler>[0] = {
         getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
         getProjectContextRevision: (projectId, revisionId) => projectContextStore.getRevision(projectId, revisionId),
+        getDesignSystemProjection: (projectId, revisionId) => projectContextStore.getDesignSystemProjection(projectId, revisionId),
         getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
         getRevision: (revisionId) => artifactStore.getRevision(revisionId),
         listArtifactRevisions: (artifactId) => artifactStore.listArtifactRevisions(artifactId),

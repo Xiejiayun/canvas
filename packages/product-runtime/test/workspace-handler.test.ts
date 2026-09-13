@@ -7,15 +7,19 @@ import type { BoardCommand, BoardDocument } from "@societas/board-schema";
 import { InMemoryPersistenceAdapter, type BoardSnapshotRecord } from "@societas/persistence-ports";
 import {
   generateDemoPrototype,
+  createUiReferencePrototype,
+  validatePrototypeArtifactDocument,
   type DemoGenerationInput,
   type PrototypeArtifactDocument,
   type PrototypeArtifactRecord,
   type PrototypeArtifactRevisionRecord,
+  type UiPrototypeDocument,
 } from "@societas/prototype-artifacts";
 import type { PromptContextProjection } from "@societas/project-context";
 
 import {
   createWorkspaceReadHandler,
+  UI_DELIVERABLE_BUILDER_VERSION,
   type UiDeliverableRenderer,
   type WorkspaceProductPort,
   type WorkspaceReadPort,
@@ -423,6 +427,16 @@ test("Canvas organization durably frames, bookmarks, and collapses without remov
 
 test("Generation resolves pinned Project Memory and exact artifact references before calling its provider", async () => {
   const setup = await durablePort();
+  const readContext = setup.product.getProjectContextRevision;
+  setup.product.getProjectContextRevision = async (projectId, revisionId) => {
+    const context = await readContext(projectId, revisionId);
+    return context === undefined ? undefined : { ...context, designSystemRevisionId: "design-7" };
+  };
+  const designReads: string[][] = [];
+  setup.product.getDesignSystemProjection = async (projectId, revisionId) => {
+    designReads.push([projectId, revisionId]);
+    return { revisionId, tokens: { accent: "#4338ca" }, omittedTokenNames: [] };
+  };
   let captured: (DemoGenerationInput & { promptContext?: PromptContextProjection }) | undefined;
   const handler = createWorkspaceReadHandler(setup.product, {
     projectId: "project-demo",
@@ -458,6 +472,8 @@ test("Generation resolves pinned Project Memory and exact artifact references be
   assert.match(captured?.promptContext?.text ?? "", /ARTIFACT REFERENCE @Durable workspace/u);
   assert.match(captured?.promptContext?.text ?? "", /revision=artifact-revision-2/u);
   assert.match(captured?.promptContext?.text ?? "", /Build clearly/u);
+  assert.deepEqual(designReads, [["project-demo", "design-7"]]);
+  assert.deepEqual(captured?.promptContext?.resolvedDesignSystem, { revisionId: "design-7", tokens: { accent: "#4338ca" }, omittedTokenNames: [] });
 });
 
 test("Generation rejects stale Context and artifact pins before provider execution", async () => {
@@ -538,6 +554,146 @@ test("Generation persists independent cross-model variant lineage and rejects ro
     body: { ...body, idempotencyKey: "variant-disabled", modelId: "model-3" },
   })).statusCode, 422);
   assert.deepEqual(seenModels, ["model-2"]);
+});
+
+test("explicit reference scenarios use the normal durable draft path without calling a model", async () => {
+  for (const referenceScenario of ["booking", "work-items"] as const) for (const kind of ["web", "mobile"] as const) {
+    const setup = await durablePort();
+    let calls = 0;
+    const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" }, { now: () => SAVED_AT }, { id: "must-not-run", async generate() { calls++; throw new Error("model must not generate curated references"); } });
+    const body = { idempotencyKey: `${referenceScenario}-${kind}`, intent: `Open ${referenceScenario} reference`, kind, referenceScenario, anchor: { x: 800, y: 120 }, contextRevisionId: "context-demo" };
+    const response = await handler({ method: "POST", path: "/api/projects/project-demo/generations", body });
+    assert.equal(response.statusCode, 201);
+    assert.equal(calls, 0);
+    assert.equal(setup.savedRevisions.length, 1);
+    const document = setup.savedRevisions[0]!.document;
+    assert.equal(document.kind, "ui");
+    if (document.kind !== "ui") throw new Error("expected UI");
+    assert.equal(document.preset, kind);
+    assert.equal(document.experience?.layout, "responsive");
+    assert.equal(document.experience?.brief.originalPrompt, body.intent);
+    assert.ok(document.experience?.brief.assumptions.includes(`Canvas reference scenario: ${referenceScenario}.`));
+    assert.ok(setup.commands.some((command) => command.operations.some((operation) => operation.type === "createElement")));
+    const receipt = response.body as { generation: { generationId: string; provider: string; referenceScenario: string } };
+    assert.equal(receipt.generation.provider, "reference-example");
+    assert.equal(receipt.generation.referenceScenario, referenceScenario);
+    const replay = await handler({ method: "POST", path: "/api/projects/project-demo/generations", body });
+    assert.equal(replay.statusCode, 201);
+    assert.equal(setup.savedRevisions.length, 1);
+    assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: { ...body, referenceScenario: referenceScenario === "booking" ? "work-items" : "booking" } })).statusCode, 409);
+    assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: { ...body, kind: kind === "web" ? "mobile" : "web" } })).statusCode, 409);
+    const status = await handler({ method: "GET", path: `/api/projects/project-demo/generations/${encodeURIComponent(receipt.generation.generationId)}` });
+    assert.equal((status.body as { generation: { provider: string } }).generation.provider, "reference-example");
+  }
+});
+
+test("reference scenarios reject unknown values, diagrams and model variants before generation", async () => {
+  const setup = await durablePort();
+  let calls = 0;
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" }, undefined, { id: "must-not-run", async generate() { calls++; throw new Error("invalid sample request"); } });
+  const base = { idempotencyKey: "reference-invalid", intent: "Example", kind: "web", referenceScenario: "booking", anchor: { x: 0, y: 0 } };
+  for (const fields of [{ referenceScenario: "unknown" }, { kind: "architecture" }, { modelId: "model" }, { modelId: "model", variantBaseRevisionId: "artifact-revision-2" }]) {
+    assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: { ...base, ...fields } })).statusCode, 400);
+  }
+  assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: { ...base, contextRevisionId: "stale" } })).statusCode, 409);
+  assert.equal(calls, 0);
+  assert.equal(setup.savedRevisions.length, 0);
+});
+
+test("old clients cannot save or Keep a newer experience by dropping its metadata", async () => {
+  const current = createUiReferencePrototype({ scenario: "booking", preset: "mobile", prototypeId: "artifact-1", now: board.createdAt });
+  const legacy = structuredClone(current);
+  delete legacy.experience;
+  for (const page of Object.values(legacy.pages)) {
+    delete page.state;
+    for (const node of Object.values(page.nodes)) {
+      delete node.presentation; delete node.visibleWhen;
+      if (node.type === "button") delete node.action;
+      if (node.type === "input") {
+        delete node.label; delete node.inputType; delete node.fieldName; delete node.formId; delete node.required; delete node.helpText; delete node.options;
+      }
+    }
+  }
+  validatePrototypeArtifactDocument(legacy);
+  for (const operation of ["save", "keep"]) {
+    const setup = await durablePort({ document: current });
+    const before = await setup.persistence.getLatestBoardSnapshot(board.id);
+    const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: board.id }, { now: () => SAVED_AT });
+    const response = await handler({ method: "POST", path: `/api/projects/project-demo/drafts/artifact-revision-2/${operation}`, body: { document: legacy } });
+    assert.equal(response.statusCode, 409);
+    assert.match(JSON.stringify(response.body), /prototype_experience_requires_current_client/);
+    assert.deepEqual(await setup.persistence.getLatestBoardSnapshot(board.id), before);
+    assert.equal(setup.getArtifact().currentRevisionId, "artifact-revision-2");
+    assert.deepEqual(setup.revisions.get("artifact-revision-2")?.document, current);
+    assert.equal(setup.revisions.get("artifact-revision-2")?.status, "draft");
+    assert.equal(setup.savedRevisions.length, 0);
+    assert.equal(setup.commands.length, 0);
+  }
+});
+
+test("UI write capability protects new fields on legacy documents while permitting intentional current-client edits", async () => {
+  const base = uiDocument();
+  if (base.kind !== "ui") throw new Error("expected UI");
+  const page = base.pages["page-1"]!;
+  page.nodes["input"] = { id: "input", type: "input", parentId: "root", x: 24, y: 24, width: 300, height: 50, placeholder: "Query" };
+  page.nodes["button"] = { id: "button", type: "button", parentId: "root", x: 24, y: 100, width: 300, height: 50, label: "Back" };
+  if (page.nodes["root"]?.type !== "container") throw new Error("expected root");
+  page.nodes["root"].childIds = ["input", "button"];
+  const variants = ["presentation", "visibleWhen", "action", "state", "label", "inputType", "fieldName", "formId", "required", "helpText", "options"];
+  for (const field of variants) for (const operation of ["save", "keep"] as const) {
+    const current: UiPrototypeDocument = structuredClone(base);
+    const currentPage = current.pages["page-1"]!;
+    const input = currentPage.nodes["input"]!;
+    if (input.type !== "input") throw new Error("expected input");
+    if (field === "state") currentPage.state = "normal";
+    else if (field === "presentation") input.presentation = { color: "#172033" };
+    else if (field === "visibleWhen") input.visibleWhen = { key: "input", operator: "equals", value: "" };
+    else if (field === "action") Object.assign(currentPage.nodes["button"]!, { action: { type: "back" } });
+    else Object.assign(input, { [field]: field === "required" ? false : field === "options" ? [{ value: "one", label: "One" }] : field === "inputType" ? "text" : "Declared value", ...(field === "options" ? { inputType: "select" } : {}) });
+    validatePrototypeArtifactDocument(current);
+    const setup = await durablePort({ document: current });
+    const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: board.id }, { now: () => SAVED_AT });
+    const before = await setup.persistence.getLatestBoardSnapshot(board.id);
+    const path = `/api/projects/project-demo/drafts/artifact-revision-2/${operation}`;
+    const response = await handler({ method: "POST", path, body: { document: base } });
+    assert.equal(response.statusCode, 409, `${field} ${operation}`);
+    assert.match(JSON.stringify(response.body), /prototype_experience_requires_current_client/);
+    assert.deepEqual(await setup.persistence.getLatestBoardSnapshot(board.id), before);
+    assert.deepEqual(setup.revisions.get("artifact-revision-2")?.document, current);
+    assert.equal(setup.revisions.get("artifact-revision-2")?.status, "draft");
+    assert.equal(setup.savedRevisions.length, 0);
+    const intentional = await handler({ method: "POST", path, body: { document: base, uiExperienceVersion: 1 } });
+    assert.equal(intentional.statusCode, 200, `${field} ${operation} with current client`);
+  }
+});
+
+test("experience capability is closed, while placement-only and document-free Keep remain compatible", async () => {
+  const current = createUiReferencePrototype({ scenario: "booking", preset: "mobile", prototypeId: "artifact-1", now: board.createdAt });
+  const setup = await durablePort({ document: current });
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: board.id }, { now: () => SAVED_AT });
+  for (const capability of [null, 0, 2, "1", true]) assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/drafts/artifact-revision-2/save", body: { document: current, uiExperienceVersion: capability } })).statusCode, 400);
+  assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/drafts/artifact-revision-2/save", body: { placement: { x: 150, y: 100, locked: false } } })).statusCode, 200);
+  assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/drafts/artifact-revision-2/keep" })).statusCode, 200);
+  assert.deepEqual(setup.revisions.get("artifact-revision-2")?.document, current);
+});
+
+test("UI write capability checks both an older base and the current revision during replay", async () => {
+  const legacy = uiDocument();
+  if (legacy.kind !== "ui") throw new Error("expected UI");
+  const semantic = structuredClone(legacy);
+  semantic.pages["page-1"]!.state = "normal";
+  for (const operation of ["save", "keep"]) for (const semanticAt of ["base", "current"]) {
+    const current: UiPrototypeDocument = semanticAt === "current" ? semantic : legacy;
+    const older: UiPrototypeDocument = semanticAt === "base" ? semantic : legacy;
+    const setup = await durablePort({ document: current, olderDocument: older });
+    const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: board.id }, { now: () => SAVED_AT });
+    const response = await handler({ method: "POST", path: `/api/projects/project-demo/drafts/artifact-revision-1/${operation}`, body: { document: legacy } });
+    assert.equal(response.statusCode, 409);
+    assert.match(JSON.stringify(response.body), /prototype_experience_requires_current_client/);
+    assert.equal(setup.getArtifact().currentRevisionId, "artifact-revision-2");
+    assert.equal(setup.savedRevisions.length, 0);
+    assert.deepEqual(setup.revisions.get("artifact-revision-2")?.document, current);
+  }
 });
 
 test("workspace handler rejects missing or cross-project snapshots", async () => {
@@ -830,7 +986,7 @@ test("UI HTML and React ZIP exports are deterministic protected bytes with exact
   assert.doesNotMatch(firstHtml.headers?.["content-security-policy"] ?? "", /allow-same-origin/u);
   assert.match(firstHtml.headers?.["x-canvas-content-hash"] ?? "", /^sha256:[a-f0-9]{64}$/u);
   assert.match(firstHtml.headers?.["x-canvas-source-content-hash"] ?? "", /^sha256:[a-f0-9]{64}$/u);
-  assert.equal(firstHtml.headers?.["x-canvas-builder-version"], "canvas-ui-deliverable@1");
+  assert.equal(firstHtml.headers?.["x-canvas-builder-version"], UI_DELIVERABLE_BUILDER_VERSION);
   assert.equal(firstHtml.headers?.["x-canvas-size-bytes"], String(firstHtml.body.length));
 
   assert.equal(zip.statusCode, 200);

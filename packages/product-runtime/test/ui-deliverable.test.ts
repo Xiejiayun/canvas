@@ -10,6 +10,10 @@ import test from "node:test";
 
 import {
   generateDemoPrototype,
+  createUiReferencePrototype,
+  renderUiPrototypeHtml,
+  UI_PROTOTYPE_CSS,
+  UI_PROTOTYPE_RUNTIME_SOURCE,
   type PrototypeArtifactRevisionRecord,
 } from "@societas/prototype-artifacts";
 
@@ -81,10 +85,16 @@ test("UI deliverables rebuild byte-identically with valid self-contained HTML an
     "README.md",
     "src/main.tsx",
     "src/prototype.ts",
+    "src/runtime.d.ts",
+    "src/runtime.js",
     "src/styles.css",
     "tsconfig.json",
   ]);
   assert.equal(entries.get("pnpm-lock.yaml")?.length, 17_066);
+  assert.equal(entries.get("src/runtime.js")!.toString("utf8"), UI_PROTOTYPE_RUNTIME_SOURCE);
+  assert.equal(entries.get("src/styles.css")!.toString("utf8"), `${UI_PROTOTYPE_CSS.trim()}\n`);
+  assert.match(entries.get("src/main.tsx")!.toString("utf8"), /mountUiPrototype\(host.current, prototype\)/u);
+  assert.doesNotMatch(entries.get("src/main.tsx")!.toString("utf8"), /nodeStyle|orderedNodes/u);
   assert.equal(createHash("sha256").update(entries.get("pnpm-lock.yaml")!).digest("hex"), "fcce13ea9ba13b87339dba5403b4930d87438ebdaa3d88d8505118d9a381bdec");
   assert.deepEqual(JSON.parse(entries.get("package.json")!.toString("utf8")), {
     dependencies: { react: "19.2.7", "react-dom": "19.2.7" },
@@ -98,7 +108,9 @@ test("UI deliverables rebuild byte-identically with valid self-contained HTML an
 });
 
 test("generated React/Vite TypeScript project builds with its pinned dependency versions", { timeout: 120_000 }, async () => {
-  const deliverable = buildUiDeliverable(revision());
+  const source = revision();
+  source.document = createUiReferencePrototype({ scenario: "booking", preset: "mobile", prototypeId: "mobile-booking", now: NOW });
+  const deliverable = buildUiDeliverable(source);
   const entries = archiveEntries(deliverable.zip.bytes);
   const directory = await mkdtemp(join(tmpdir(), "canvas-ui-deliverable-"));
   try {
@@ -116,6 +128,21 @@ test("generated React/Vite TypeScript project builds with its pinned dependency 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("responsive exports preserve complete experience semantics and use the shared preview renderer", () => {
+  const source = revision();
+  source.document = createUiReferencePrototype({ scenario: "work-items", preset: "web", prototypeId: "work", now: NOW });
+  const deliverable = buildUiDeliverable(source);
+  assert.equal(deliverable.html.bytes.toString("utf8"), renderUiPrototypeHtml(source.document, { builderVersion: UI_DELIVERABLE_BUILDER_VERSION, sourceRevisionId: source.revisionId }));
+  const entries = archiveEntries(deliverable.zip.bytes);
+  assert.match(entries.get("src/prototype.ts")!.toString("utf8"), /"work-review"/u);
+  assert.match(entries.get("src/prototype.ts")!.toString("utf8"), /"visibleWhen"/u);
+  const printed = buildUiRenderDocument(source);
+  assert.equal(printed.pageCount, source.document.pageOrder.length);
+  assert.deepEqual([...printed.html.matchAll(/class="deliverable-page canvas-render-page" data-page-id="([^"]+)"/gu)].map(match => match[1]), source.document.pageOrder);
+  assert.doesNotMatch(printed.html, /<script/iu);
+  assert.match(printed.html, /deliverable-responsive/u);
 });
 
 test("UI render document contains every page without scripts or external resources", () => {

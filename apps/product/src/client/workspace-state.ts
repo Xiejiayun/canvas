@@ -16,6 +16,8 @@ import {
   type Prototype,
   type Size,
   type UiNode,
+  type UiNodeEdit,
+  type UiPage,
   type Viewport,
   type WorkspaceSnapshot,
 } from "./model";
@@ -104,8 +106,9 @@ export type WorkspaceAction =
   | { type: "saveDraftStarted"; prototypeId: string; editSequence: number }
   | { type: "saveDraftResolved"; prototypeId: string; editSequence: number; prototype: Prototype; boardId?: string; boardRevision?: number; contextRevisionId?: string }
   | { type: "saveDraftFailed"; prototypeId: string; editSequence: number }
-  | { type: "updateSelectedNode"; fields: Partial<Pick<UiNode, "text" | "fill" | "color" | "x" | "y" | "width" | "height">> }
-  | { type: "updateNode"; prototypeId: string; pageId?: string; nodeId: string; fields: Partial<Pick<UiNode, "text" | "fill" | "color" | "x" | "y" | "width" | "height">> }
+  | { type: "updateSelectedNode"; fields: UiNodeEdit }
+  | { type: "updateNode"; prototypeId: string; pageId?: string; nodeId: string; fields: UiNodeEdit }
+  | { type: "updateUiExperience"; prototypeId: string; experience: NonNullable<Extract<Prototype, { kind: "web" }>["experience"]> }
   | { type: "addNode"; node: UiNode }
   | { type: "duplicateSelection"; idSuffix: string }
   | { type: "deleteSelection" }
@@ -252,7 +255,7 @@ function computedSyncStatus(state: WorkspaceState): WorkspaceState["syncStatus"]
   if (
     state.pendingSavePrototypeIds.length > 0
     || state.hasLocalOnlyChanges
-    || state.prototypes.some((prototype) => prototype.artifactRevisionId === undefined && prototype.status !== "generating")
+    || state.prototypes.some((prototype) => (prototype.artifactRevisionId === undefined || prototype.artifactRevisionId.startsWith("development:")) && prototype.status !== "generating")
   ) return "local";
   return "saved";
 }
@@ -309,6 +312,24 @@ function updatePrototype(state: WorkspaceState, prototypeId: string, mutate: (pr
   return record(state, prototypes, label, [prototypeId]);
 }
 
+function applyUiNodeEdit(node: UiNode, fields: UiNodeEdit): void {
+  const fillChanged = fields.fill !== undefined && (fields.fill !== node.fill || (node.presentation?.background !== undefined && node.presentation.background !== fields.fill));
+  const colorChanged = fields.color !== undefined && (fields.color !== node.color || (node.presentation?.color !== undefined && node.presentation.color !== fields.color));
+  Object.assign(node, fields);
+  if (fields.action !== undefined) delete node.targetPageId;
+  else if (fields.targetPageId !== undefined) delete node.action;
+  if (fillChanged) node.fillAuthored = true;
+  if (colorChanged) node.colorAuthored = true;
+  // A direct property edit detaches only that property from its design token.
+  if (node.presentation !== undefined || (node.kind !== "text" && fields.fontSize !== undefined)) {
+    node.presentation = { ...node.presentation,
+      ...(fields.fill === undefined ? {} : { background: fields.fill }),
+      ...(fields.color === undefined ? {} : { color: fields.color }),
+      ...(fields.fontSize === undefined ? {} : { fontSize: fields.fontSize }),
+    };
+  }
+}
+
 function selectedPrototype(state: WorkspaceState): Prototype | undefined {
   return state.prototypes.find((prototype) => prototype.id === state.selection.prototypeId);
 }
@@ -342,7 +363,7 @@ function attachToRoot(page: { rootNodeIds?: string[]; nodes: UiNode[] }, node: U
 
 function mutateSelectedUiNodes(
   state: WorkspaceState,
-  mutate: (nodes: UiNode[], selectedIds: Set<string>) => void,
+  mutate: (nodes: UiNode[], selectedIds: Set<string>, page?: UiPage) => void,
   label: string,
 ): WorkspaceState {
   const prototypeId = state.selection.prototypeId;
@@ -350,7 +371,7 @@ function mutateSelectedUiNodes(
   return updatePrototype(state, prototypeId, (prototype) => {
     if (prototype.kind === "mobile" || prototype.kind === "web") {
       const page = prototype.pages.find((item) => item.id === selectedPageId(state, prototype));
-      if (page !== undefined) mutate(page.nodes, new Set(state.selection.nodeIds));
+      if (page !== undefined) mutate(page.nodes, new Set(state.selection.nodeIds), page);
     } else if (prototype.kind === "blank") {
       mutate(prototype.nodes, new Set(state.selection.nodeIds));
     }
@@ -652,18 +673,21 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       });
     }
     case "updateSelectedNode": return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
-      nodes.forEach((node) => { if (selectedIds.has(node.id)) Object.assign(node, action.fields); });
+      nodes.forEach((node) => { if (selectedIds.has(node.id)) applyUiNodeEdit(node, action.fields); });
     }, "Edited selection");
     case "updateNode": return updatePrototype(state, action.prototypeId, (prototype) => {
       if (prototype.kind === "mobile" || prototype.kind === "web") {
         const page = prototype.pages.find((item) => item.id === action.pageId);
         const node = page?.nodes.find((item) => item.id === action.nodeId);
-        if (node !== undefined) Object.assign(node, action.fields);
+        if (node !== undefined) applyUiNodeEdit(node, action.fields);
       } else if (prototype.kind === "blank") {
         const node = prototype.nodes.find((item) => item.id === action.nodeId);
-        if (node !== undefined) Object.assign(node, action.fields);
+        if (node !== undefined) applyUiNodeEdit(node, action.fields);
       }
     }, "Edited node");
+    case "updateUiExperience": return updatePrototype(state, action.prototypeId, (prototype) => {
+      if (prototype.kind === "mobile" || prototype.kind === "web") prototype.experience = structuredClone(action.experience);
+    }, "Updated design brief");
     case "addNode": {
       const prototypeId = state.selection.prototypeId;
       if (prototypeId === undefined) return state;
@@ -712,7 +736,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         delete duplicate.generationId;
         return record({ ...state, selection: { prototypeId: duplicate.id, nodeIds: [] } }, [...state.prototypes, duplicate], "Duplicated prototype", [], true);
       }
-      return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
+      return mutateSelectedUiNodes(state, (nodes, selectedIds, page) => {
         const cloneIds = subtreeIds(nodes, selectedIds);
         const originals = nodes.filter((node) => cloneIds.has(node.id));
         const idMap = new Map(originals.map((node, index) => [node.id, `${node.id}:${action.idSuffix}:${index}`]));
@@ -731,6 +755,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           if (parent !== undefined && copyId !== undefined) parent.childIds = [...new Set([...(parent.childIds ?? []), copyId])];
         }
         nodes.push(...copies);
+        if (page?.rootNodeIds !== undefined) page.rootNodeIds.push(...copies.filter((node) => node.parentId === undefined).map((node) => node.id));
       }, "Duplicated selection");
     }
     case "deleteSelection": {
@@ -788,7 +813,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           for (const page of prototype.pages) {
             const source = page.nodes.find((node) => node.id === sourceId);
             const targetPage = prototype.pages.find((candidate) => candidate.nodes.some((node) => node.id === targetId));
-            if (source !== undefined && targetPage !== undefined) source.targetPageId = targetPage.id;
+            if (source?.kind === "component" && source.controlType !== "input" && targetPage !== undefined && targetPage.id !== page.id) applyUiNodeEdit(source, { targetPageId: targetPage.id });
           }
         }
       }, "Connected selection");

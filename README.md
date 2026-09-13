@@ -1,5 +1,8 @@
 # canvas
 
+Web/Mobile prototype examples, design standards, responsive interactions and
+verification are documented in [docs/WEB_MOBILE_PROTOTYPES.md](docs/WEB_MOBILE_PROTOTYPES.md).
+
 Google account authentication and production configuration are documented in
 [docs/GOOGLE_AUTH.md](docs/GOOGLE_AUTH.md).
 

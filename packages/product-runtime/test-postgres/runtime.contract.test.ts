@@ -1623,6 +1623,9 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(readiness?.(), true);
 
     assert.ok(workspaceHandler);
+    const generateWorkspace = (request: unknown) => workspaceHandler!(request, {
+      actorId: config.agentActorId, email: "agent@service.invalid", displayName: "Canvas Agent", authMethod: "service",
+    });
     const generationRequest = {
       method: "POST",
       path: "/api/projects/project-demo/generations",
@@ -1634,7 +1637,9 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         anchor: { x: 180, y: 120 },
       },
     };
-    const generated = await workspaceHandler(generationRequest);
+    // Human generation still requires its account model; the deterministic provider belongs to the service.
+    assert.equal((await workspaceHandler(generationRequest)).statusCode, 502);
+    const generated = await generateWorkspace(generationRequest);
     assert.equal(generated.statusCode, 201);
     const generatedBody = objectBody(generated) as {
       boardId: string;
@@ -1661,7 +1666,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(generatedDraft);
     assert.equal(generatedDraft.revision.status, "draft");
     assert.equal(generatedBody.boardId, "board-demo");
-    assert.deepEqual(await workspaceHandler(generationRequest), generated);
+    assert.deepEqual(await generateWorkspace(generationRequest), generated);
 
     const selectedElementId = generatedDraft.placement.elementId;
     const boardBeforeSelectionTask = await verificationPool.query(
@@ -2147,7 +2152,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.ok(versions[1]?.parentRevisionId);
     assert.equal(versions[2]?.parentRevisionId, keptRevision.revisionId);
 
-    const diagramGeneration = await workspaceHandler({
+    const diagramGeneration = await generateWorkspace({
       method: "POST",
       path: "/api/projects/project-demo/generations",
       body: {
@@ -2371,7 +2376,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     }>).find((prototype) => prototype.revision.artifactId === generatedDraft.artifact.artifactId);
     assert.ok(referencePrototype);
     assert.equal(contextBoundBoard.contextRevisionId, savedContext.id);
-    const referencedGeneration = await workspaceHandler({
+    const referencedGeneration = await generateWorkspace({
       method: "POST",
       path: "/api/projects/project-demo/generations",
       body: {
@@ -2502,7 +2507,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     });
     assert.deepEqual(objectBody(staleAgentCandidates)["candidateSets"], []);
 
-    const modelVariantGeneration = await workspaceHandler({
+    const modelVariantGeneration = await generateWorkspace({
       method: "POST",
       path: "/api/projects/project-demo/generations",
       body: {

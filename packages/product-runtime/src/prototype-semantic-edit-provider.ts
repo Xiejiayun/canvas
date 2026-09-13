@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import {
   validatePrototypeArtifactDocument,
+  evaluateUiPrototype,
   type DiagramNode,
   type PrototypeArtifactDocument,
   type UiNode,
@@ -89,7 +90,7 @@ Return only updates to the object IDs supplied in the request. Never create, del
 Use null for every field that should remain unchanged. Dimensions must stay positive.
 For a selection task, pageName must be null and every change must target the declared selection.
 For a page task, you may rename the declared page and edit existing objects on that page only.
-Use text only for text nodes, label only for button or Diagram nodes, placeholder only for input nodes, alt only for image nodes, fill only for container nodes, and color only for text nodes.
+Use text only for text nodes, label only for button, input or Diagram nodes, placeholder only for input nodes, alt only for image nodes, fill only for container nodes, and color only for text nodes. Input labels are visible accessible names. Existing form actions, presentation, tokens, platform, state and brief semantics must remain intact. Use existing token references for color/fill when the projection supplies them.
 Make the smallest coherent edit that satisfies the user intent and summarize it in one short sentence.`;
 
 function record(value: unknown, label: string): JsonRecord {
@@ -174,12 +175,13 @@ function targetProjection(input: PrototypeSemanticEditInput): SemanticTargetProj
       targets.set(id, node);
     }
     const projection = input.scope === "page"
-      ? { kind: "ui", page, allowedObjectIds: allowedIds }
+      ? { kind: "ui", page, allowedObjectIds: allowedIds, tokens: input.document.experience?.tokens }
       : {
           kind: "ui",
           page: { id: page.id, name: page.name, width: page.width, height: page.height },
           nodes: Object.fromEntries(targets),
           allowedObjectIds: allowedIds,
+          tokens: input.document.experience?.tokens,
         };
     return boundedProjection({
       projection,
@@ -257,13 +259,13 @@ function applyPatch(
       label: optionalText(change["label"], `changes[${index}].label`, 240),
       placeholder: optionalText(change["placeholder"], `changes[${index}].placeholder`, 240),
       alt: optionalText(change["alt"], `changes[${index}].alt`, 500),
-      fill: optionalText(change["fill"], `changes[${index}].fill`, 64),
-      color: optionalText(change["color"], `changes[${index}].color`, 64),
+      fill: optionalText(change["fill"], `changes[${index}].fill`, 256),
+      color: optionalText(change["color"], `changes[${index}].color`, 256),
     };
     for (const [field, value] of Object.entries(typed)) {
       if (value === undefined) continue;
       const allowed = (field === "text" && node.type === "text")
-        || (field === "label" && (next.kind === "diagram" || node.type === "button"))
+        || (field === "label" && (next.kind === "diagram" || node.type === "button" || node.type === "input"))
         || (field === "placeholder" && node.type === "input")
         || (field === "alt" && node.type === "image")
         || (field === "fill" && node.type === "container")
@@ -272,6 +274,10 @@ function applyPatch(
       if ((node as unknown as JsonRecord)[field] !== value) {
         Object.assign(node, { [field]: value });
         changed = true;
+      }
+      if (next.kind === "ui" && (field === "fill" || field === "color") && "presentation" in node && node.presentation !== undefined) {
+        const property = field === "fill" ? "background" : "color";
+        if (node.presentation[property] !== value) { node.presentation[property] = value; changed = true; }
       }
     }
   }
@@ -285,6 +291,12 @@ function applyPatch(
   if (!changed) throw new Error("semantic edit produced no effective changes");
   next.updatedAt = input.now;
   validatePrototypeArtifactDocument(next);
+  if (next.kind === "ui" && next.experience !== undefined && input.document.kind === "ui") {
+    const key = (finding: { code: string; pageId?: string; nodeId?: string }) => `${finding.code}:${finding.pageId ?? ""}:${finding.nodeId ?? ""}`;
+    const existing = new Set(evaluateUiPrototype(input.document).findings.filter((finding) => finding.severity === "error").map(key));
+    const introduced = evaluateUiPrototype(next).findings.filter((finding) => finding.severity === "error" && !existing.has(key(finding)));
+    if (introduced.length > 0) throw new Error(`semantic edit introduces UI quality failures: ${introduced.slice(0, 12).map((finding) => `${finding.code} ${finding.nodeId ?? finding.pageId ?? ""}: ${finding.message}`).join("; ")}`);
+  }
   return {
     document: next,
     previewRefs: input.scope === "page" ? [target.pageId!] : [...input.semanticObjectIds],
