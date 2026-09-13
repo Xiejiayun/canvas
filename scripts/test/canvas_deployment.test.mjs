@@ -83,6 +83,37 @@ test("repeated deployment preserves one Copilot environment binding and one volu
   assert.equal(template.volumes[0].secrets.filter((entry) => entry.secretRef === "github-copilot-client-secret").length, 1);
 });
 
+test("normalizes default CLI imageType fields for both deployment and rollback without changing other configuration", () => {
+  const app = existingCanvas();
+  app.properties.template.containers[0].imageType = null;
+  app.properties.template.containers[1].imageType = "ContainerImage";
+  app.properties.template.initContainers = [{ name: "initialize", image: "registry.azurecr.io/initialize:existing", imageType: null, command: ["prepare"], env: [{ name: "CONFIG", secretRef: "existing-config" }] }];
+  const original = structuredClone(app);
+  const prepared = prepareCanvasDeployment(app, DEPLOYMENT_OPTIONS);
+  assert.deepEqual(app, original);
+  for (const template of [prepared.patch.properties.template, prepared.rollback.properties.template]) {
+    for (const container of [...template.containers, ...template.initContainers]) assert.equal(Object.hasOwn(container, "imageType"), false);
+  }
+  const expectedRollback = structuredClone(original.properties.template);
+  for (const container of [...expectedRollback.containers, ...expectedRollback.initContainers]) delete container.imageType;
+  expectedRollback.revisionSuffix = `rollback-${DEPLOYMENT_OPTIONS.revisionSuffix}`;
+  assert.deepEqual(prepared.rollback.properties.template, expectedRollback);
+  assert.deepEqual(prepared.patch.properties.template.initContainers, expectedRollback.initContainers);
+  assert.deepEqual(prepared.patch.properties.template.containers[0].resources, original.properties.template.containers[0].resources);
+  assert.deepEqual(prepared.patch.properties.template.containers[0].env.slice(0, 3), original.properties.template.containers[0].env);
+});
+
+test("rejects artifact and unknown image modes rather than silently changing an existing container", () => {
+  for (const imageType of ["Artifact", "UnknownImageType"]) {
+    for (const initContainer of [false, true]) {
+      const app = existingCanvas();
+      if (initContainer) app.properties.template.initContainers = [{ name: "initialize", imageType }];
+      else app.properties.template.containers[0].imageType = imageType;
+      assert.throws(() => prepareCanvasDeployment(app, DEPLOYMENT_OPTIONS), /unsupported imageType/u);
+    }
+  }
+});
+
 test("requires a successfully provisioned ready baseline for rollback", () => {
   for (const properties of [
     { provisioningState: "Failed" },
@@ -177,4 +208,13 @@ test("deploys the existing production app only from main and keeps bootstrap dep
   assert.ok(workflow.indexOf("scripts/verify_copilot_runtime.mjs") < workflow.indexOf("az rest --subscription"));
   assert.ok(workflow.indexOf("pnpm verify") < workflow.indexOf("azure/login@"));
   assert.doesNotMatch(workspaceFile(".github/workflows/deploy-azure.yml"), /\n {2}push:/u);
+});
+
+test("reads the rollback baseline with the same REST API version used for deployment and rollback", () => {
+  const workflow = workspaceFile(".github/workflows/deploy-canvas.yml");
+  const snapshot = workflow.slice(workflow.indexOf("      - name: Prepare existing app update"), workflow.indexOf("      - name: Add Copilot Key Vault reference"));
+  assert.match(snapshot, /az rest --subscription "\$AZURE_SUBSCRIPTION_ID" --method get/u);
+  assert.doesNotMatch(snapshot, /az containerapp show/u);
+  const versions = [...workflow.matchAll(/https:\/\/management\.azure\.com\$\{resource_id\}\?api-version=([0-9-]+)/gu)].map((match) => match[1]);
+  assert.deepEqual(versions, ["2024-03-01", "2024-03-01", "2024-03-01"]);
 });

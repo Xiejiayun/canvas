@@ -33,6 +33,19 @@ function replaceNamed(items, name, replacement) {
   else items[items.indexOf(matches[0])] = replacement;
 }
 
+function deploymentTemplate(value) {
+  const template = structuredClone(value);
+  for (const container of [...(template.containers ?? []), ...(template.initContainers ?? [])]) {
+    // Newer Azure CLI models can include this default even though the pinned
+    // 2024-03-01 deployment API rejects the property, including a null value.
+    if (container.imageType !== undefined && container.imageType !== null && container.imageType !== "ContainerImage") {
+      throw new Error("Existing Canvas container uses an unsupported imageType for this deployment API.");
+    }
+    delete container.imageType;
+  }
+  return template;
+}
+
 export function prepareCanvasDeployment(resource, options) {
   requireValue(resource?.id, "existing Container App resource id", /^\/subscriptions\/[0-9a-f-]+\/resourceGroups\/[^/]+\/providers\/Microsoft\.App\/containerApps\/[^/]+$/iu);
   const subscriptionId = requireValue(options.subscriptionId, "AZURE_SUBSCRIPTION_ID", UUID);
@@ -44,7 +57,7 @@ export function prepareCanvasDeployment(resource, options) {
   requireValue(options.copilotClientId, "COPILOT_CLIENT_ID", /^[A-Za-z0-9_.-]{1,128}$/u);
   if (resource.properties?.configuration?.activeRevisionsMode !== "Single") throw new Error("Existing Canvas deployment requires Single revision mode.");
   if (resource.properties.provisioningState !== "Succeeded" || typeof resource.properties.latestRevisionName !== "string" || resource.properties.latestRevisionName === "" || resource.properties.latestRevisionName !== resource.properties.latestReadyRevisionName) throw new Error("Existing Canvas revision must be successfully provisioned and ready before preparing a rollback template.");
-  const originalTemplate = structuredClone(resource.properties.template);
+  const originalTemplate = deploymentTemplate(resource.properties.template);
   const template = structuredClone(originalTemplate);
   const product = one(template.containers, (item) => item.name === "product", "product container");
   const runner = one(template.containers, (item) => item.name === "browser-runner", "browser-runner container");
