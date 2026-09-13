@@ -25,6 +25,7 @@ import { OutboxRelayProjectionPump } from "@societas/outbox-relay-pump";
 import type { OutboxEventDraft } from "@societas/persistence-ports";
 import { createPresenceRequestHandler } from "@societas/presence-transport";
 import {
+  bindSqlClientToTransaction,
   createPgSqlClient,
   listOutboxEventsAfter,
   migratePostgresPersistence,
@@ -252,64 +253,83 @@ function blobHash(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-export async function ensureDevBoardBaseline(
+export async function ensureWorkspaceBaseline(
   sql: SqlClient,
   config: ProductRuntimeConfig,
   identity: ProductRuntimeIdentitySource = DEFAULT_IDENTITY_SOURCE,
 ): Promise<void> {
-  if (!config.devAuthEnabled || config.nodeEnv === "production") return;
-  const contextStore = new PostgresProjectContextStore(sql);
-  let projectContext = await contextStore.getCurrent(config.projectId);
-  if (projectContext === undefined) {
-    const createdAt = identity.now();
-    projectContext = await contextStore.saveRevision({
-      revision: {
-        id: "context-demo",
-        projectId: config.projectId,
-        revisionNumber: 1,
-        projectGoals: ["Create a clear, editable spatial workspace"],
-        targetAudiences: ["Product teams"],
-        brandVoice: ["Clear", "Direct"],
-        semanticRationale: [],
-        accessibilityPolicy: {
-          minimumContrastRatio: 4.5,
-          requireKeyboardNavigation: true,
-          respectReducedMotion: true,
-          minimumTargetSizePx: 44,
-          requireAltText: true,
+  await sql.transaction(async (tx) => {
+    // Match normal Board/context writes: lock the Board before its Project context.
+    await tx.query(
+      "INSERT INTO board_head (board_id, current_sequence) VALUES ($1, 0) ON CONFLICT (board_id) DO NOTHING",
+      [config.boardId],
+    );
+    await tx.query("SELECT current_sequence FROM board_head WHERE board_id = $1 FOR UPDATE", [config.boardId]);
+    const bound = bindSqlClientToTransaction(tx);
+    const adapter = new PostgresPersistenceAdapter(bound);
+    const existing = await adapter.getLatestBoardSnapshot(config.boardId);
+    if (existing !== undefined) {
+      if (existing.document.projectId !== config.projectId) {
+        throw new Error("Configured workspace Board belongs to another Project.");
+      }
+      return;
+    }
+    // Use the context store's lock so two Boards cannot race to create the same Project context.
+    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `sha256:${hash([config.projectId, "project-context"])}`,
+    ]);
+    const contextStore = new PostgresProjectContextStore(bound);
+    let projectContext = await contextStore.getCurrent(config.projectId);
+    if (projectContext === undefined) {
+      const development = config.devAuthEnabled && config.nodeEnv !== "production";
+      const actorId = development ? config.callerActorId : config.agentActorId;
+      const createdAt = identity.now();
+      projectContext = await contextStore.saveRevision({
+        revision: {
+          id: development ? "context-demo" : `context:${config.projectId}:initial`,
+          projectId: config.projectId,
+          revisionNumber: 1,
+          projectGoals: development ? ["Create a clear, editable spatial workspace"] : [],
+          targetAudiences: development ? ["Product teams"] : [],
+          brandVoice: development ? ["Clear", "Direct"] : [],
+          semanticRationale: [],
+          accessibilityPolicy: {
+            minimumContrastRatio: 4.5,
+            requireKeyboardNavigation: true,
+            respectReducedMotion: true,
+            minimumTargetSizePx: 44,
+            requireAltText: true,
+          },
+          forbiddenPatterns: development ? ["Dark patterns"] : [],
+          createdBy: actorId,
+          createdAt,
         },
-        forbiddenPatterns: ["Dark patterns"],
-        createdBy: config.callerActorId,
-        createdAt,
-      },
-      expectedRevisionNumber: 0,
-      actorId: config.callerActorId,
-      idempotencyKey: `dev-project-context:${config.projectId}`,
+        expectedRevisionNumber: 0,
+        actorId,
+        idempotencyKey: `workspace-project-context:${config.projectId}`,
+      });
+    }
+    const createdAt = identity.now();
+    const document: BoardDocument = {
+      id: config.boardId,
+      projectId: config.projectId,
+      schemaVersion: 1,
+      boardRevision: 0,
+      contextRevisionId: projectContext.id,
+      elements: {},
+      orderByParent: { root: [] },
+      createdAt,
+      updatedAt: createdAt,
+    };
+    await adapter.saveBoardSnapshot({
+      snapshotId: `snapshot:${config.boardId}:0`,
+      boardId: config.boardId,
+      boardSequence: 0,
+      document,
+      contentHash: hash(document),
+      createdAt,
+      verified: true,
     });
-  }
-  const snapshotId = `snapshot:${config.boardId}:0`;
-  const adapter = new PostgresPersistenceAdapter(sql);
-  if (await adapter.getBoardSnapshot(snapshotId) !== undefined) return;
-  const createdAt = identity.now();
-  const document: BoardDocument = {
-    id: config.boardId,
-    projectId: config.projectId,
-    schemaVersion: 1,
-    boardRevision: 0,
-    contextRevisionId: projectContext.id,
-    elements: {},
-    orderByParent: { root: [] },
-    createdAt,
-    updatedAt: createdAt,
-  };
-  await adapter.saveBoardSnapshot({
-    snapshotId,
-    boardId: config.boardId,
-    boardSequence: 0,
-    document,
-    contentHash: hash(document),
-    createdAt,
-    verified: true,
   });
 }
 
@@ -1040,7 +1060,7 @@ export function createPostgresRuntimeComposition(
     },
     async migrate(resource) {
       await migratePostgresPersistence(resource.sql);
-      await ensureDevBoardBaseline(resource.sql, config);
+      await ensureWorkspaceBaseline(resource.sql, config);
     },
     async recover(resource) {
       await recoverUndoLineageProjection(resource.sql);

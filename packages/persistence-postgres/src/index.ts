@@ -62,7 +62,7 @@ export type {
   ReplyCanvasCommentInput,
 } from "./canvas-comment-store.js";
 export { migratePostgresPersistence, PostgresMigrationError } from "./migrate.js";
-export { createPgSqlClient } from "./sql-client.js";
+export { bindSqlClientToTransaction, createPgSqlClient } from "./sql-client.js";
 export { listOutboxEventsAfter, listProjectOutboxEventsAfter } from "./outbox-operations.js";
 export {
   PostgresPrototypeArtifactStore,
