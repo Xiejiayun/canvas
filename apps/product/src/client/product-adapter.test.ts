@@ -1,7 +1,7 @@
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import { describe, expect, it, vi } from "vitest";
 
-import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter } from "./product-adapter";
+import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
 import type { GenerationProgressUpdate } from "./model";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { PrototypeGenerationProgress } from "./generation-progress";
@@ -531,6 +531,33 @@ describe("HTTP product adapter", () => {
 });
 
 describe("desktop product adapter", () => {
+  it.each(["prototype", "page", "selection"] as const)("sends canonical %s edits with original IDs and source files through Desktop IPC", async (scope) => {
+    const document = generateDemoPrototype({ kind: "web", prototypeId: "local-original", intent: "Build a dashboard", now: "2026-09-13T00:00:00Z" });
+    if (document.kind !== "ui") throw new Error("UI fixture required");
+    document.sourceFiles = [{ path: "src/page.tsx", content: "export const source = 'original';" }];
+    const original = prototypeFromRevisionResponse({ revisionId: "development:local-original", revisionNumber: 3, status: "draft", document });
+    original.x = 71; original.y = 92; original.locked = true;
+    if (original.kind !== "web") throw new Error("Web fixture required");
+    const pageId = original.pages[1]?.id ?? original.pages[0]!.id;
+    original.activePageId = pageId;
+    const nodeId = original.pages.find((page) => page.id === pageId)!.nodes[0]!.id;
+    let sent: unknown;
+    const bridge = { models: { generatePrototype: async (input: unknown) => { sent = input; return { document, providerId: "github-copilot" }; } } } as unknown as CanvasDesktopBridge;
+    const result = await createDesktopProductAdapter(bridge).generate({ prompt: "Improve the selected content", scope, pageId, placeholderId: "progress-only", anchor: { x: 700, y: 900 }, currentPrototype: original, selectedNodeIds: scope === "selection" ? [nodeId] : [] });
+    expect(sent).toEqual({ intent: "Improve the selected content", prototypeId: original.id, artifactKind: "web", artifactEdit: { document: prototypeDocumentForContext(original), scope, ...(scope === "prototype" ? {} : { pageId }), semanticObjectIds: scope === "selection" ? [nodeId] : [] } });
+    expect(result).toMatchObject({ id: original.id, x: 71, y: 92, locked: true, version: 4, artifactRevisionId: original.artifactRevisionId, activePageId: pageId, sourceFiles: document.sourceFiles });
+    expect(result.kind === "web" ? result.pages.map((page) => page.id) : []).toEqual(document.pageOrder);
+  });
+
+  it("rejects stale scoped targets before sending local data to the model", async () => {
+    const document = generateDemoPrototype({ kind: "web", prototypeId: "local-original", intent: "Build a dashboard", now: "2026-09-13T00:00:00Z" });
+    const original = prototypeFromRevisionResponse({ revisionId: "local-revision", revisionNumber: 1, status: "draft", document });
+    const send = vi.fn();
+    const bridge = { models: { generatePrototype: send } } as unknown as CanvasDesktopBridge;
+    await expect(createDesktopProductAdapter(bridge).generate({ prompt: "Edit", scope: "selection", placeholderId: "pending", anchor: { x: 0, y: 0 }, currentPrototype: original, selectedNodeIds: ["missing"] })).rejects.toThrow("existing selected objects");
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("forwards IPC progress while waiting for the model and retains the accepted plan", async () => {
     const document = generateDemoPrototype({ kind: "diagram", prototypeId: "desktop-result", intent: "Architecture diagram", now: "2026-09-13T00:00:00.000Z" });
     const progress: PrototypeGenerationProgress = { steps: [{ id: "diagram", label: "Draw the requested service architecture", status: "complete" }], sources: [] };
@@ -619,4 +646,35 @@ describe("development LLM product adapter", () => {
     expect(snapshot.conversations[1]?.text).toContain("deployment");
     expect(phases).toEqual(["structuring", "validating", "rendering"]);
   });
+});
+
+
+it("retains generated source files through editable prototypes and validated context documents", () => {
+  const document = generateDemoPrototype({ kind: "web", prototypeId: "source-artifact", intent: "Build a web page", now: "2026-09-13T00:00:00Z" });
+  document.sourceFiles = [{ path: "src/page.tsx", content: "export default function Page() { return <main>Canvas</main>; }" }];
+  const prototype = prototypeFromRevisionResponse({ revisionId: "source-revision", revisionNumber: 1, status: "draft", document });
+  expect(prototype.sourceFiles).toEqual(document.sourceFiles);
+  expect(prototypeDocumentForContext(prototype).sourceFiles).toEqual(document.sourceFiles);
+});
+
+it("forwards desktop questions and sends their answers through the bridge", async () => {
+  const document = generateDemoPrototype({ kind: "diagram", prototypeId: "question-result", intent: "Architecture diagram", now: "2026-09-13T00:00:00Z" });
+  const interaction = { id: "question-1", expiresAt: "2099-01-01T00:00:00Z", kind: "question" as const, question: "Choose the architecture" };
+  const answer = { kind: "answer" as const, answer: "Three tiers", wasFreeform: true };
+  let finish!: () => void;
+  const responses = vi.fn(async () => { finish(); });
+  const bridge = { models: {
+    respondToGenerationInteraction: responses,
+    generatePrototype: async (_input: unknown, _onProgress: unknown, onInteraction?: (value: typeof interaction) => void) => {
+      await new Promise<void>((resolve) => { finish = resolve; onInteraction?.(interaction); });
+      return { document, providerId: "github-copilot" };
+    },
+  } } as unknown as CanvasDesktopBridge;
+  const adapter = createDesktopProductAdapter(bridge);
+  const received = vi.fn();
+  const pending = adapter.generate({ prompt: "Architecture diagram", scope: "canvas", placeholderId: "question-result", anchor: { x: 0, y: 0 }, selectedNodeIds: [], onInteraction: received });
+  await vi.waitFor(() => expect(received).toHaveBeenCalledWith(interaction));
+  await adapter.respondToGenerationInteraction!(interaction.id, answer);
+  expect(responses).toHaveBeenCalledWith(interaction.id, answer);
+  expect((await pending).kind).toBe("diagram");
 });

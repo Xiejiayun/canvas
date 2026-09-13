@@ -1,5 +1,6 @@
-import { generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
+import { diagramSvgNodeShape, diagramSvgNodeStyle, generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
 import type { ArtifactReferencePin } from "@societas/project-context";
+import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "./generation-progress";
 
 export type { DiagramType } from "@societas/prototype-artifacts";
@@ -46,6 +47,7 @@ export function generationProgressFields(progress: PrototypeGenerationProgress) 
   return {
     generationSteps: structuredClone(progress.steps),
     generationSources: structuredClone(progress.sources),
+    ...(progress.tools === undefined ? {} : { generationTools: structuredClone(progress.tools) }),
     generationLabel: active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Planning the request" : "Completed"),
     generationProgress: progress.steps.length === 0 ? 0 : Math.round(progress.steps.filter((step) => step.status === "complete").length / progress.steps.length * 100),
   };
@@ -132,46 +134,8 @@ export interface DiagramNode {
   groupId?: string;
 }
 
-export function canvasLightDiagramNodeStyle(type: ArtifactDiagramNode["type"]): { fill: string; stroke: string; color: string } {
-  if (type === "boundary") return { fill: "#f8fafc", stroke: "#cbd5e1", color: "#64748b" };
-  if (type === "client" || type === "actor" || type === "use-case") return { fill: "#eff6ff", stroke: "#93c5fd", color: "#172033" };
-  if (type === "web-app" || type === "lifeline" || type === "communication-lifeline") return { fill: "#f0fdfa", stroke: "#5eead4", color: "#172033" };
-  if (type === "api-gateway" || type === "component" || type === "provided-interface" || type === "required-interface") return { fill: "#faf5ff", stroke: "#d8b4fe", color: "#172033" };
-  if (type === "service" || type === "action" || type === "state" || type === "deployed-component" || type === "process") return { fill: "#f0fdf4", stroke: "#86efac", color: "#172033" };
-  if (type === "database" || type === "object-node") return { fill: "#fff1f2", stroke: "#f9a8d4", color: "#172033" };
-  if (type === "cache" || type === "package" || type === "model-package") return { fill: "#fffbeb", stroke: "#fcd34d", color: "#172033" };
-  if (type === "queue" || type === "decision" || type === "decision-node" || type === "choice-pseudostate") return { fill: "#fff7ed", stroke: "#fdba74", color: "#172033" };
-  if (type === "root-topic") return { fill: "#fff7ed", stroke: "#fb923c", color: "#7c2d12" };
-  if (type === "topic" || type === "insight") return { fill: "#eff6ff", stroke: "#93c5fd", color: "#1e3a8a" };
-  if (type === "subtopic" || type === "tag") return { fill: "#ffffff", stroke: "#cbd5e1", color: "#334155" };
-  if (type === "initial-node" || type === "activity-final" || type === "initial-state" || type === "final-state") return { fill: "#334155", stroke: "#334155", color: "#334155" };
-  if (type === "device" || type === "execution-environment" || type === "deployment-artifact" || type === "artifact") return { fill: "#f8fafc", stroke: "#94a3b8", color: "#172033" };
-  if (type === "component-port" || type === "composite-port") return { fill: "#ffffff", stroke: "#64748b", color: "#334155" };
-  return { fill: "#ffffff", stroke: "#cbd5e1", color: "#172033" };
-}
-
-export function diagramNodeShape(type: ArtifactDiagramNode["type"]): DiagramNode["shape"] {
-  if (type === "lifeline") return "lifeline";
-  if (type === "boundary") return "boundary";
-  if (type === "class" || type === "interface" || type === "enumeration" || type === "communication-lifeline") return "class";
-  if (type === "actor") return "actor";
-  if (type === "initial-node" || type === "initial-state") return "initial";
-  if (type === "activity-final" || type === "final-state") return "final";
-  if (type === "decision" || type === "decision-node" || type === "merge-node" || type === "choice-pseudostate") return "diamond";
-  if (type === "use-case" || type === "provided-interface" || type === "required-interface") return "ellipse";
-  if (type === "component") return "component";
-  if (type === "artifact" || type === "deployment-artifact") return "artifact";
-  if (type === "device") return "device";
-  if (type === "package" || type === "model-package") return "package";
-  if (type === "object-instance" || type === "anonymous-object") return "object";
-  if (type === "component-port" || type === "composite-port") return "port";
-  if (type === "root-topic" || type === "topic" || type === "subtopic" || type === "insight" || type === "tag") return "topic";
-  if (type === "document") return "document";
-  if (type === "start") return "start";
-  if (type === "database") return "database";
-  if (type === "box") return "rectangle";
-  return "rounded";
-}
+export const canvasLightDiagramNodeStyle = diagramSvgNodeStyle;
+export const diagramNodeShape = diagramSvgNodeShape;
 
 export interface DiagramEdge {
   id: string;
@@ -183,6 +147,7 @@ export interface DiagramEdge {
 }
 
 interface PrototypeBase {
+  sourceFiles?: import("@societas/prototype-artifacts").GeneratedSourceFile[];
   id: string;
   boardElementId?: string;
   artifactRevisionId?: string;
@@ -205,6 +170,7 @@ interface PrototypeBase {
   generationProgress?: number;
   generationSteps?: GenerationStep[];
   generationSources?: PrototypeGenerationProgress["sources"];
+  generationTools?: PrototypeGenerationProgress["tools"];
 }
 
 interface UiPrototypeBase extends PrototypeBase {
@@ -296,6 +262,7 @@ export interface EntryRequest {
   placeholderId: string;
   anchor: Point;
   onProgress?(progress: GenerationProgressUpdate): void;
+  onInteraction?(interaction: GenerationInteraction): void;
 }
 
 export interface GenerationRequest {
@@ -304,6 +271,7 @@ export interface GenerationRequest {
   placeholderId: string;
   anchor: Point;
   currentPrototype?: Prototype;
+  pageId?: string;
   selectedNodeIds: string[];
   contextRevisionId?: string;
   artifactReferences?: ArtifactReferencePin[];
@@ -311,6 +279,7 @@ export interface GenerationRequest {
   modelId?: string;
   variantBaseRevisionId?: string;
   onProgress?(progress: GenerationProgressUpdate): void;
+  onInteraction?(interaction: GenerationInteraction): void;
 }
 
 const MOBILE_SIZE: Size = { width: 390, height: 844 };

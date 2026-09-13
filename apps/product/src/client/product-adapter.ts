@@ -35,10 +35,13 @@ import {
   type UiPrototype,
   type WorkspaceSnapshot,
 } from "./model";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
+import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import { parseGenerationProgress, readGenerationResponse, type GenerationResponse, type PrototypeGenerationProgress } from "./generation-progress";
 
 export interface ProductAdapter {
+  respondToGenerationInteraction?(id: string, response: GenerationInteractionResponse): Promise<void>;
   loadWorkspace(): Promise<WorkspaceSnapshot>;
   loadArtifactHistory(artifactId: string): Promise<ArtifactHistory>;
   restoreArtifactRevision(
@@ -110,6 +113,7 @@ export interface LlmProductAdapterOptions {
   now?: () => string;
   connection?: () => unknown;
   endpoint?: string;
+  respondToGenerationInteraction?(id: string, response: GenerationInteractionResponse): Promise<void>;
 }
 
 function defaultProjectContext(now: string): ProjectContextRevision {
@@ -325,10 +329,6 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
       }
       if (request.currentPrototype !== undefined && request.scope !== "canvas" && request.scope !== "generate-here") {
         const revised = revisedPrototype(request.currentPrototype, request.prompt, request.selectedNodeIds);
-        revised.id = request.placeholderId;
-        revised.x = request.anchor.x;
-        revised.y = request.anchor.y;
-        revised.variantOf = request.currentPrototype.id;
         return finishFixtureGeneration(request, revised);
       }
       const normalized = request.prompt.toLowerCase();
@@ -358,6 +358,8 @@ async function generateLlmPrototype(
   connection: unknown,
   endpoint: string,
   onProgress?: (progress: GenerationProgressUpdate) => void,
+  onInteraction?: (interaction: GenerationInteraction) => void,
+  artifactEdit?: ArtifactEditInput,
 ): Promise<Prototype> {
   onProgress?.("structuring");
   let progress: PrototypeGenerationProgress | undefined;
@@ -368,11 +370,12 @@ async function generateLlmPrototype(
       intent,
       prototypeId: placeholderId,
       artifactKind,
+      ...(artifactEdit === undefined ? {} : { artifactEdit }),
       ...(isDiagramType(artifactKind) ? { diagramType: artifactKind } : {}),
       ...(connection === undefined ? {} : { connection }),
     }),
   });
-  const result = await readGenerationResponse(response, (update) => { progress = update; onProgress?.(update); });
+  const result = await readGenerationResponse(response, (update) => { progress = update; onProgress?.(update); }, onInteraction);
   const body = object(result.body);
   if (result.statusCode >= 400) {
     const error = body["error"];
@@ -386,6 +389,7 @@ async function generateLlmPrototype(
   assertCompletedProgress(progress);
   onProgress?.("validating");
   validatePrototypeArtifactDocument(document);
+  if (artifactEdit !== undefined && document.prototypeId !== artifactEdit.document.prototypeId) throw new Error("The edited artifact must preserve its identity.");
   const placement = document.kind === "diagram"
     ? Object.values(document.nodes).reduce(
         (size, node) => ({ ...size, width: Math.max(size.width, node.x + node.width + 80), height: Math.max(size.height, node.y + node.height + 80) }),
@@ -408,6 +412,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
   const endpoint = options.endpoint ?? "/api/dev/prototype-generation";
   const fixture = createFixtureProductAdapter({ delayMs: 0, now });
   return {
+    ...(options.respondToGenerationInteraction === undefined ? {} : { respondToGenerationInteraction: options.respondToGenerationInteraction }),
     loadWorkspace: fixture.loadWorkspace,
     loadArtifactHistory: fixture.loadArtifactHistory,
     restoreArtifactRevision: fixture.restoreArtifactRevision,
@@ -422,7 +427,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
       if (artifactKind === undefined) return fixture.createWorkspace(request);
       const prototype = request.referenceScenario !== undefined && (artifactKind === "web" || artifactKind === "mobile")
         ? prototypeFromRevision({ revisionId: `development:${request.placeholderId}`, revisionNumber: 1, status: "draft", document: createUiReferencePrototype({ scenario: request.referenceScenario, preset: artifactKind, prototypeId: request.placeholderId, now: now() }) as unknown as ArtifactDocument }, { transform: request.anchor })
-        : await generateLlmPrototype(fetcher, request.intent, request.placeholderId, request.anchor, artifactKind, options.connection?.(), endpoint, request.onProgress);
+        : await generateLlmPrototype(fetcher, request.intent, request.placeholderId, request.anchor, artifactKind, options.connection?.(), endpoint, request.onProgress, request.onInteraction);
       if (request.referenceScenario !== undefined) reportProgress(request, "rendering");
       return {
         projectId: `project:${request.placeholderId}`,
@@ -437,6 +442,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
     },
     async generate(request) {
       const modifyingArtifact = request.currentPrototype !== undefined
+        && request.createVariant !== true
         && request.scope !== "canvas"
         && request.scope !== "generate-here";
       const inferredDiagramType = diagramTypeForIntent(request.prompt);
@@ -447,11 +453,22 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
           ?? (normalizedPrompt.includes("diagram") || request.prompt.includes("图") ? "diagram" : undefined)
           ?? (normalizedPrompt.includes("mobile") || normalizedPrompt.includes("app") ? "mobile" : undefined)
           ?? (normalizedPrompt.includes("web") || normalizedPrompt.includes("dashboard") || normalizedPrompt.includes("site") ? "web" : undefined);
+      if (modifyingArtifact && requestedKind === "blank") throw new Error("Blank artifacts do not support semantic edits.");
       if (requestedKind === undefined || requestedKind === "blank") return fixture.generate(request);
-      const intent = modifyingArtifact
-        ? `${request.prompt}\n\nCurrent editable artifact data:\n${JSON.stringify(request.currentPrototype)}`
-        : request.prompt;
-      return generateLlmPrototype(fetcher, intent, request.placeholderId, request.anchor, requestedKind, options.connection?.(), endpoint, request.onProgress);
+      const current = modifyingArtifact ? request.currentPrototype : undefined;
+      const artifactEdit = current === undefined ? undefined : parseArtifactEditInput({
+        document: prototypeDocumentForContext(current), scope: request.scope,
+        ...((current.kind === "mobile" || current.kind === "web") && request.scope !== "prototype" ? { pageId: request.pageId ?? current.activePageId } : {}),
+        semanticObjectIds: request.scope === "selection" ? request.selectedNodeIds : [],
+      }, current.id, requestedKind);
+      const generated = await generateLlmPrototype(fetcher, request.prompt, current?.id ?? request.placeholderId, current === undefined ? request.anchor : { x: current.x, y: current.y }, requestedKind, options.connection?.(), endpoint, request.onProgress, request.onInteraction, artifactEdit);
+      if (current === undefined) return generated;
+      return {
+        ...current, ...generated, x: current.x, y: current.y, locked: current.locked,
+        artifactRevisionId: current.artifactRevisionId, version: current.version + 1,
+        ...(current.kind === "diagram" && generated.kind === "diagram" ? { width: current.width, height: current.height } : {}),
+        ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") && generated.pages.some((page) => page.id === current.activePageId) ? { activePageId: current.activePageId } : {}),
+      };
     },
     keep: fixture.keep,
     saveDraft: fixture.saveDraft,
@@ -462,6 +479,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
 
 export function createDesktopProductAdapter(bridge: CanvasDesktopBridge): ProductAdapter {
   return createLlmProductAdapter({
+    respondToGenerationInteraction: (id, response) => bridge.models.respondToGenerationInteraction(id, response),
     fetch: async (input, init) => {
       if (input !== "/api/dev/prototype-generation" || init?.method !== "POST" || typeof init.body !== "string") {
         return { ok: false, status: 404, json: async () => ({ error: { message: "Desktop model route was not found." } }) };
@@ -479,7 +497,7 @@ export function createDesktopProductAdapter(bridge: CanvasDesktopBridge): Produc
         return new Response(new ReadableStream<Uint8Array>({
           start(controller) {
             const send = (value: unknown) => { if (!closed) controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`)); };
-            void bridge.models.generatePrototype({ intent, prototypeId, artifactKind }, (progress) => send({ type: "progress", progress })).then(
+            void bridge.models.generatePrototype({ intent, prototypeId, artifactKind, ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(body["artifactEdit"], prototypeId, artifactKind) }) }, (progress) => send({ type: "progress", progress }), (interaction) => send({ type: "interaction", interaction })).then(
               (body) => send({ type: "result", statusCode: 200, body }),
               (error: unknown) => send({ type: "result", statusCode: 502, body: { error: { message: error instanceof Error ? error.message : "Desktop generation failed." } } }),
             ).finally(() => { if (!closed) { closed = true; controller.close(); } });
@@ -517,10 +535,10 @@ export class ProductApiError extends Error {
   }
 }
 
-type ArtifactDocument =
+type ArtifactDocument = { sourceFiles?: import("@societas/prototype-artifacts").GeneratedSourceFile[] } & (
   | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; experience?: UiExperience; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; state?: ArtifactUiPage["state"]; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }>; createdAt?: string; updatedAt?: string }
   | { kind: "diagram"; prototypeId: string; name: string; diagramType: DiagramType; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>>; createdAt?: string; updatedAt?: string }
-  | { kind: "blank"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string };
+  | { kind: "blank"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string });
 
 interface RevisionPayload {
   revisionId: string;
@@ -773,6 +791,7 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
   const y = placed.transform?.y ?? 0;
   const base = {
     id: document.prototypeId,
+    ...(document.sourceFiles === undefined ? {} : { sourceFiles: structuredClone(document.sourceFiles) }),
     ...(placed.elementId === undefined ? {} : { boardElementId: placed.elementId }),
     artifactRevisionId: input.revisionId,
     ...(document.createdAt === undefined ? {} : { artifactCreatedAt: document.createdAt }),
@@ -854,6 +873,7 @@ export function workspaceSnapshotFromBody(
 function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocument & { schemaVersion: 1; createdAt: string; updatedAt: string } {
   const createdAt = prototype.artifactCreatedAt ?? timestamp;
   const updatedAt = prototype.artifactUpdatedAt ?? createdAt;
+  const sourceFiles = prototype.sourceFiles === undefined ? {} : { sourceFiles: structuredClone(prototype.sourceFiles) };
   if (prototype.kind === "mobile" || prototype.kind === "web") {
     const pages = Object.fromEntries(prototype.pages.map((page) => {
       const rootIds = page.rootNodeIds?.filter((rootId) => page.nodes.some((node) => node.id === rootId)) ?? page.nodes.filter((node) => node.parentId === undefined).map((node) => node.id);
@@ -877,14 +897,14 @@ function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocu
       }));
       return [page.id, { id: page.id, name: page.name, width: page.width, height: page.height, ...(page.state === undefined ? {} : { state: page.state }), rootNodeIds: rootIds.length > 0 ? rootIds : root === undefined ? [] : [root.id], nodes }];
     }));
-    return { schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, ...(prototype.experience === undefined ? {} : { experience: structuredClone(prototype.experience) }), defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt, updatedAt };
+    return { ...sourceFiles, schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, ...(prototype.experience === undefined ? {} : { experience: structuredClone(prototype.experience) }), defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt, updatedAt };
   }
   if (prototype.kind === "diagram") {
     const nodes = Object.fromEntries(prototype.nodes.map((node) => [node.id, { id: node.id, type: node.semanticType, label: node.label, x: node.x, y: node.y, width: node.width, height: node.height }]));
     const edges = Object.fromEntries(prototype.edges.map((edge) => [edge.id, { id: edge.id, sourceNodeId: edge.sourceId, targetNodeId: edge.targetId, kind: edge.kind, ...(edge.label === undefined ? {} : { label: edge.label }) }]));
-    return { schemaVersion: 1, kind: "diagram", prototypeId: prototype.id, name: prototype.title, diagramType: prototype.diagramType, nodeOrder: prototype.nodes.map((node) => node.id), nodes, edgeOrder: prototype.edges.map((edge) => edge.id), edges, createdAt, updatedAt };
+    return { ...sourceFiles, schemaVersion: 1, kind: "diagram", prototypeId: prototype.id, name: prototype.title, diagramType: prototype.diagramType, nodeOrder: prototype.nodes.map((node) => node.id), nodes, edgeOrder: prototype.edges.map((edge) => edge.id), edges, createdAt, updatedAt };
   }
-  return { schemaVersion: 1, kind: "blank", prototypeId: prototype.id, name: prototype.title, createdAt, updatedAt };
+  return { ...sourceFiles, schemaVersion: 1, kind: "blank", prototypeId: prototype.id, name: prototype.title, createdAt, updatedAt };
 }
 
 export function prototypeDocumentForContext(prototype: Prototype): PrototypeArtifactDocument {
@@ -918,12 +938,12 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
   const projectId = options.projectId ?? "project-demo";
   const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
   const now = options.now ?? (() => new Date().toISOString());
-  const request = async (path: string, init?: RequestInit, onProgress?: (progress: PrototypeGenerationProgress) => void) => {
+  const request = async (path: string, init?: RequestInit, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void) => {
     const response = await fetcher(`/api/projects/${encodeURIComponent(projectId)}${path}`, init);
-    const result = await readGenerationResponse(response, onProgress);
+    const result = await readGenerationResponse(response, onProgress, onInteraction);
     const body = result.body;
     if (result.statusCode >= 400) {
-      const rejection = object(body)["rejection"];
+      const rejection = object(body)["rejection"] ?? object(body)["error"];
       const parsed = typeof rejection === "object" && rejection !== null ? object(rejection) : {};
       const message = typeof parsed["message"] === "string" ? parsed["message"] : `Product API request failed (${result.statusCode}).`;
       const code = typeof parsed["code"] === "string" ? parsed["code"] : "product_api_failed";
@@ -945,6 +965,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     modelId?: string,
     variantBaseRevisionId?: string,
     onProgress?: (progress: GenerationProgressUpdate) => void,
+    onInteraction?: (interaction: GenerationInteraction) => void,
     referenceScenario?: EntryRequest["referenceScenario"],
   ) => {
     onProgress?.("structuring");
@@ -960,7 +981,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       ...(modelId === undefined ? {} : { modelId }),
       ...(variantBaseRevisionId === undefined ? {} : { variantBaseRevisionId }),
       ...(referenceScenario === undefined ? {} : { referenceScenario }),
-    }) }, (update) => { progress = update; onProgress?.(update); });
+    }) }, (update) => { progress = update; onProgress?.(update); }, onInteraction);
     const terminalProgress = typeof body["generation"] === "object" && body["generation"] !== null ? object(body["generation"])["progress"] : undefined;
     if (terminalProgress !== undefined) { progress = parseGenerationProgress(terminalProgress); onProgress?.(progress); }
     assertCompletedProgress(progress);
@@ -1011,6 +1032,10 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       }
       return { restoredRevisionId: restored.revisionId, history, workspace };
     },
+    async respondToGenerationInteraction(id, response) {
+      const result = await fetcher(`/api/account/generation-interactions/${encodeURIComponent(id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(response) });
+      if (result.status !== 204) throw new Error(result.status === 404 ? "This generation request is no longer active." : "The response could not be sent. Try again.");
+    },
     async loadProjectContext() {
       return validateProjectContextRevision((await request("/context"))["context"]);
     },
@@ -1022,7 +1047,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       }))["context"]);
     },
     async createWorkspace(entry) {
-      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], undefined, undefined, entry.onProgress, entry.referenceScenario);
+      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], undefined, undefined, entry.onProgress, entry.onInteraction, entry.referenceScenario);
       return { projectId, boardId: created.boardId, boardRevision: created.boardRevision, contextRevisionId: created.contextRevisionId, projectName: entry.intent.trim().slice(0, 42) || "Untitled project", intent: entry.intent, prototypes: [created.prototype], conversations: [
         { id: `${entry.placeholderId}:prompt`, role: "user", text: entry.intent, createdAt: now() },
         { id: `${entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${created.prototype.kind} Draft.`, createdAt: now() },
@@ -1043,6 +1068,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
         generation.modelId,
         generation.variantBaseRevisionId,
         generation.onProgress,
+        generation.onInteraction,
       )).prototype;
     },
     async saveDraft(prototype) {

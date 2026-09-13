@@ -92,6 +92,7 @@ export function createAgentOrchestrationHandler(
       || task.projectId !== config.projectId
       || task.boardId !== decodedRoute.boardId
       || task.actorId !== config.agentActorId
+      || (task.requestedByActorId !== undefined && task.requestedByActorId !== config.callerActorId && task.visibility !== "shared")
     ) return rejection(404, "agent_task_not_found", "Agent task was not found");
 
     if (decodedRoute.kind === "list") {

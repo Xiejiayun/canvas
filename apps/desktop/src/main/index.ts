@@ -34,6 +34,7 @@ interface ApplicationWindowState {
 }
 
 const applicationWindows = new Map<number, ApplicationWindowState>();
+const generationInteractionOwners = new Map<string, { senderId: number; frameId: string; service: DesktopModelService }>();
 
 function modelService(): DesktopModelService {
   if (desktopModels === undefined) throw new Error("Desktop model service is not ready.");
@@ -224,21 +225,36 @@ if (!ownsInstance) {
   ipcMain.handle("models:get-settings", () => modelService().getSettings());
   ipcMain.handle("models:save-settings", (_event, input: unknown) => modelService().saveSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:test-connection", (_event, input: unknown) => modelService().testConnection(input));
-  ipcMain.handle("models:generate-prototype", async (event, input: unknown, requestId?: unknown) => {
+  ipcMain.handle("models:generate-prototype", async (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => {
     if (requestId !== undefined && (typeof requestId !== "string" || requestId.length > 100)) throw new Error("Generation request id is invalid.");
     const controller = new AbortController();
+    const interactionIds = new Set<string>();
+    const service = modelService();
+    const frameId = `${event.senderFrame?.processId}:${event.senderFrame?.routingId}`;
     const cancel = () => controller.abort(new Error("Canvas generation window closed or navigated."));
     const navigate = (details: { isMainFrame: boolean; isSameDocument: boolean }) => { if (shouldCancelGenerationNavigation(details)) cancel(); };
     event.sender.once("destroyed", cancel);
     event.sender.on("did-start-navigation", navigate);
     try {
-      return await modelService().generatePrototype(input, (progress) => {
+      return await service.generatePrototype(input, (progress) => {
         if (requestId !== undefined && !controller.signal.aborted && !event.sender.isDestroyed()) event.senderFrame?.send("models:generation-progress", { requestId, progress });
-      }, controller.signal);
+      }, controller.signal, supportsInteraction !== true ? undefined : (interaction) => {
+        if (requestId === undefined || controller.signal.aborted || event.sender.isDestroyed() || !event.senderFrame) throw new Error("The generation window cannot receive user input.");
+        interactionIds.add(interaction.id);
+        generationInteractionOwners.set(interaction.id, { senderId: event.sender.id, frameId, service });
+        event.senderFrame?.send("models:generation-interaction", { requestId, interaction });
+      });
     } finally {
+      for (const id of interactionIds) generationInteractionOwners.delete(id);
       event.sender.removeListener("destroyed", cancel);
       event.sender.removeListener("did-start-navigation", navigate);
     }
+  });
+  ipcMain.handle("models:respond-generation-interaction", async (event, id: unknown, response: unknown) => {
+    const pending = typeof id === "string" ? generationInteractionOwners.get(id) : undefined;
+    if (pending === undefined || pending.senderId !== event.sender.id || pending.frameId !== `${event.senderFrame?.processId}:${event.senderFrame?.routingId}`) throw new Error("This generation request does not belong to this window.");
+    await pending.service.respondToGenerationInteraction(id as string, response as Parameters<DesktopModelService["respondToGenerationInteraction"]>[1]);
+    generationInteractionOwners.delete(id as string);
   });
   ipcMain.handle("models:get-account-settings", () => modelService().getAccountSettings());
   ipcMain.handle("models:save-account-settings", (_event, input: unknown) => modelService().saveAccountSettings(input as ModelSettingsDraft));

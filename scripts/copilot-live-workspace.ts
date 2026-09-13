@@ -7,9 +7,34 @@ import { validatePrototypeArtifactRecord, validatePrototypeArtifactRevisionRecor
 import { createWorkspaceReadHandler, type WorkspaceProductPort } from "../packages/product-runtime/src/workspace-handler.js";
 import type { PrototypeGenerationProvider } from "../packages/product-runtime/src/prototype-generation-provider.js";
 import type { ApiHandler } from "../apps/product/src/server/app.js";
+import { createBrowserRunnerServer } from "../apps/browser-runner/src/server.js";
+import { PlaywrightBrowserSessionManager } from "../apps/browser-runner/src/session-manager.js";
+import { PlaywrightUiRenderer } from "../apps/browser-runner/src/ui-renderer.js";
+import { HttpUiDeliverableRenderer, type UiDeliverableRenderer } from "../packages/product-runtime/src/ui-deliverable-renderer.js";
+import { resolveChromium } from "./a24-acceptance/cdp.js";
+
+/** Real isolated Chromium renderer behind the same authenticated HTTP boundary as production. */
+export async function createCopilotLiveRenderer() {
+  const externalUrl = process.env.CANVAS_COPILOT_TEST_RENDERER_URL;
+  if (externalUrl !== undefined) {
+    const token = process.env.CANVAS_COPILOT_TEST_RENDERER_TOKEN;
+    if (!token) throw new Error("An explicit renderer acceptance token is required.");
+    return { renderer: new HttpUiDeliverableRenderer({ baseUrl: externalUrl, timeoutMs: 60_000, tokenFile: "in-memory-acceptance-token", readToken: async () => token }), configuration: { baseUrl: externalUrl, token }, close: async () => undefined };
+  }
+  const token = crypto.randomUUID();
+  const renderer = new PlaywrightUiRenderer({ maximumConcurrentRenders: 1, executablePath: resolveChromium() });
+  const manager = new PlaywrightBrowserSessionManager({ maximumSessions: 1, executablePath: resolveChromium(), allowPrivateNetwork: false });
+  const server = createBrowserRunnerServer({ token, manager, renderer });
+  const baseUrl = await server.listen({ host: "127.0.0.1", port: 0 });
+  return {
+    renderer: new HttpUiDeliverableRenderer({ baseUrl, timeoutMs: 60_000, tokenFile: "in-memory-acceptance-token", readToken: async () => token }),
+    configuration: { baseUrl, token },
+    close: () => server.close(),
+  };
+}
 
 /** Local acceptance fixture: real workspace handler and board commits; no production OAuth or database. */
-export async function createCopilotLiveWorkspace(provider: PrototypeGenerationProvider) {
+export async function createCopilotLiveWorkspace(provider: PrototypeGenerationProvider, renderer?: UiDeliverableRenderer) {
   const now = new Date().toISOString();
   const board: BoardDocument = {
     id: "board-demo", projectId: "project-demo", schemaVersion: 1, boardRevision: 0,
@@ -71,12 +96,12 @@ export async function createCopilotLiveWorkspace(provider: PrototypeGenerationPr
   };
   const workspace = createWorkspaceReadHandler(port, {
     projectId: board.projectId, boardId: board.id, tenantId: "copilot-live-fixture", actorId: context.createdBy,
-  }, undefined, provider);
-  const handler: ApiHandler = async (raw, identity, signal, onProgress) => {
+  }, undefined, provider, renderer);
+  const handler: ApiHandler = async (raw, identity, signal, onProgress, onInteraction) => {
     if (typeof raw === "object" && raw !== null && "method" in raw && raw.method === "GET" && "path" in raw && raw.path === "/api/projects/project-demo/context") {
       return { statusCode: 200, body: { context: structuredClone(context) } };
     }
-    return workspace(raw, identity, signal, onProgress);
+    return workspace(raw, identity, signal, onProgress, onInteraction);
   };
   return {
     handler,

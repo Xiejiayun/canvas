@@ -139,6 +139,7 @@ export function registerPrototypeArtifactContracts(harness: PostgresContractHarn
     await harness.withDatabase(async (database) => {
       const store = new PostgresPrototypeArtifactStore(database.client);
       const input = records("mobile");
+      input.revision.document.sourceFiles = [{ path: "src/app.ts", content: "export const title = 'Retained Canvas source';\n" }];
       await store.saveArtifactRevision(input.artifact, input.revision);
       await store.saveArtifactRevision(input.artifact, input.revision);
 

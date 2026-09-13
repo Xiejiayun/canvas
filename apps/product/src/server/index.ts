@@ -45,6 +45,7 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
         developmentActorId: config.callerActorId,
       });
       const app = await createProductServer({
+        ...(input.generationInteractions === undefined ? {} : { generationInteractions: input.generationInteractions }),
         ...(input.githubCopilot === undefined ? {} : { githubCopilot: input.githubCopilot }),
         logger: true,
         runtime: { isReady: input.isReady },

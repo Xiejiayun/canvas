@@ -24,6 +24,37 @@ function durableSnapshot(): WorkspaceSnapshot {
 }
 
 describe("workspace reducer", () => {
+  it("applies local edits to the original surface and undoes without restoring the progress placeholder", () => {
+    const loaded = createInitialWorkspaceState(snapshot());
+    const basePrototype = structuredClone(loaded.prototypes[0]!);
+    const edited = structuredClone(basePrototype);
+    edited.title = "Edited title";
+    edited.sourceFiles = [{ path: "src/page.tsx", content: "saved source" }];
+    const started = workspaceReducer(loaded, { type: "generationStarted", placeholderId: "pending-edit", anchor: { x: 800, y: 0 }, label: "Editing" });
+    const moved = workspaceReducer(started, { type: "movePrototype", prototypeId: basePrototype.id, x: 87, y: 42 });
+    const completed = workspaceReducer(moved, { type: "artifactEditResolved", placeholderId: "pending-edit", basePrototype, prototype: edited, prompt: { id: "prompt", role: "user", text: "Edit title", createdAt: "now" }, response: { id: "result", role: "assistant", text: "Updated", createdAt: "now" } });
+    expect(completed.prototypes).toHaveLength(1);
+    expect(completed.prototypes[0]).toMatchObject({ id: basePrototype.id, x: 87, y: 42, title: "Edited title", sourceFiles: edited.sourceFiles });
+    expect(completed.busyGenerationIds).toEqual([]);
+    const undone = workspaceReducer(completed, { type: "undo" });
+    expect(undone.prototypes).toHaveLength(1);
+    expect(undone.prototypes[0]).toMatchObject({ id: basePrototype.id, title: basePrototype.title, x: 87, y: 42 });
+    expect(workspaceReducer(undone, { type: "redo" }).prototypes).toEqual(completed.prototypes);
+    expect(workspaceReducer(undone, { type: "undo" }).prototypes.map((prototype) => prototype.id)).toEqual([basePrototype.id]);
+  });
+
+  it("keeps newer local edits when a stale model result arrives", () => {
+    const loaded = createInitialWorkspaceState(snapshot());
+    const basePrototype = structuredClone(loaded.prototypes[0]!);
+    const started = workspaceReducer(loaded, { type: "generationStarted", placeholderId: "pending-edit", anchor: { x: 800, y: 0 }, label: "Editing" });
+    const changed = { ...started, prototypes: started.prototypes.map((prototype) => prototype.id === basePrototype.id ? { ...prototype, title: "Newer manual title" } : prototype) };
+    const completed = workspaceReducer(changed, { type: "artifactEditResolved", placeholderId: "pending-edit", basePrototype, prototype: { ...basePrototype, title: "Stale model title" }, prompt: { id: "prompt", role: "user", text: "Edit", createdAt: "now" }, response: { id: "result", role: "assistant", text: "Updated", createdAt: "now" } });
+    expect(completed.prototypes).toHaveLength(1);
+    expect(completed.prototypes[0]?.title).toBe("Newer manual title");
+    expect(completed.conversations.at(-1)?.text).toContain("changed while the edit was running");
+    expect(completed.busyGenerationIds).toEqual([]);
+  });
+
   it("retains prompt-specific TODOs and sources through rendering and completion", () => {
     const progress = { steps: [{ id: "github-docs", label: "Read the GitHub architecture docs", status: "complete" as const }], sources: [{ title: "GitHub docs", url: "https://docs.github.com/" }] };
     const started = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating" });

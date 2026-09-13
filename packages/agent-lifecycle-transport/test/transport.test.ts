@@ -240,6 +240,24 @@ test("decodes the six closed lifecycle routes and the event cursor", () => {
   );
 });
 
+test("task requester is persisted only from the authenticated server identity", async () => {
+  const response = await handleAgentLifecycleRequest(post(`/api/boards/${BOARD_ID}/agent-tasks`, createBody({ structuredIntent: { goal: "rename", requestedByActorId: "other-user" } })), ports({
+    async createQueuedTask(input) {
+      assert.equal(input.task.actorId, "agent-1");
+      assert.equal(input.task.requestedByActorId, "human-1");
+      assert.equal(input.idempotencyScope.actorId, "human-1");
+      return taskAttempt(input.task);
+    },
+  }, (request) => {
+    const deps = trustedDeps(request);
+    deps.create = { ...deps.create!, requestedByActorId: "human-1", idempotencyScope: { ...deps.create!.idempotencyScope, actorId: "human-1" } };
+    return deps;
+  }));
+  assert.equal(response.statusCode, 200);
+  const forged = await handleAgentLifecycleRequest(post(`/api/boards/${BOARD_ID}/agent-tasks`, createBody({ requestedByActorId: "other-user" })), ports());
+  assert.equal(forged.statusCode, 400);
+});
+
 test("transport validation returns 400 before deps or facade calls", async (t) => {
   const cases: Array<[string, unknown, string]> = [
     ["envelope", null, "$"],

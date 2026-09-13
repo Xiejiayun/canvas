@@ -89,6 +89,7 @@ export interface AgentLifecycleCreateDeps {
   tenantId: string;
   projectId: string;
   agentActorId: string;
+  requestedByActorId?: string;
   taskId: string;
   attemptId: string;
   now: string;

@@ -8,15 +8,21 @@ import {
   type UiNode,
 } from "@societas/prototype-artifacts";
 import type { PromptContextProjection } from "@societas/project-context";
+import type { GenerationInteractionHandler } from "./generation-interaction.js";
+import type { PrototypeGenerationProgress } from "./prototype-generation-provider.js";
 
 export interface PrototypeSemanticEditInput {
   document: PrototypeArtifactDocument;
-  scope: "page" | "selection";
+  scope: "prototype" | "page" | "selection";
   pageId?: string;
   semanticObjectIds: readonly string[];
   intent: string;
   promptContext?: PromptContextProjection;
   now: string;
+  modelId?: string;
+  signal?: AbortSignal;
+  onProgress?(progress: PrototypeGenerationProgress): void;
+  onInteraction?: GenerationInteractionHandler;
 }
 
 export interface PrototypeSemanticEditResult {

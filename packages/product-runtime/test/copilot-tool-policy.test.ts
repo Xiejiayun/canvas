@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import type { PermissionRequest } from "@github/copilot-sdk";
+import { canvasToolPolicy, publicToolUrl } from "../src/copilot-tool-policy.js";
+import { assertWorkspaceFiles, resolveWorkspacePath } from "../src/copilot-tool-workspace.js";
+
+async function fixture() {
+  const base = await mkdtemp(join(tmpdir(), "canvas-policy-test-"));
+  const directory = join(base, "workspace");
+  const skillsDirectory = join(base, "skills");
+  await Promise.all([mkdir(directory), mkdir(skillsDirectory)]);
+  await writeFile(join(base, "private.txt"), "another tenant's data");
+  const policy = canvasToolPolicy({ directory, skillsDirectory, customToolNames: ["canvas_bash"], signal: new AbortController().signal, resolveHost: async () => [{ address: "93.184.216.34", family: 4 }] });
+  const hook = (toolName: string, toolArgs: unknown) => policy.hooks.onPreToolUse!({ toolName, toolArgs, sessionId: "test", timestamp: new Date(), workingDirectory: directory }, { sessionId: "test" });
+  return { base, directory, skillsDirectory, policy, hook, async close() { await rm(base, { recursive: true, force: true }); } };
+}
+
+test("native file tools cannot traverse, follow links, or expand host variables", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(join(f.directory, "artifact.json"), "{}");
+    assert.equal((await f.hook("view", { path: "artifact.json" }))?.permissionDecision, undefined);
+    for (const path of ["../private.txt", join(f.base, "private.txt"), "~/.copilot/config.json", "$HOME/config.json", "%USERPROFILE%/secret"]) {
+      assert.equal((await f.hook("view", { path }))?.permissionDecision, "deny", path);
+    }
+    await link(join(f.base, "private.txt"), join(f.directory, "linked.txt"));
+    await assert.rejects(assertWorkspaceFiles(f.directory), /Linked or special/);
+    assert.equal((await f.hook("grep", { paths: ".", pattern: "data" }))?.permissionDecision, "deny");
+  } finally { await f.close(); }
+});
+
+test("native glob/grep validate every paths entry and patch validates every changed file", async () => {
+  const f = await fixture();
+  try {
+    assert.equal((await f.hook("glob", { paths: [f.directory], pattern: "**/*.json" }))?.permissionDecision, undefined);
+    assert.deepEqual((await f.hook("view", { path: "/workspace/request.json" }))?.modifiedArgs, { path: join(f.directory, "request.json") });
+    assert.equal((await f.hook("view", { path: "/workspace/../private.txt" }))?.permissionDecision, "deny");
+    assert.equal((await f.hook("rg", { paths: "/workspace", pattern: "Browser" }))?.permissionDecision, undefined);
+    assert.equal((await f.hook("apply_patch", "*** Begin Patch\n*** Add File: /workspace/valid.txt\n+ok\n*** End Patch"))?.permissionDecision, undefined);
+    assert.equal((await f.hook("glob", { paths: [f.directory, f.base], pattern: "*" }))?.permissionDecision, "deny");
+    assert.equal((await f.hook("grep", { paths: f.base, pattern: "secret" }))?.permissionDecision, "deny");
+    assert.equal((await f.hook("glob", { pattern: "../*" }))?.permissionDecision, "deny");
+    assert.equal((await f.hook("apply_patch", { input: "*** Begin Patch\n*** Add File: good.txt\n+ok\n*** Add File: ../bad.txt\n+no\n*** End Patch" }))?.permissionDecision, "deny");
+    await symlink(f.skillsDirectory, join(f.directory, "escape"), process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(resolveWorkspacePath(f.directory, "escape/new.txt"), /Linked or special/);
+  } finally { await f.close(); }
+});
+
+test("research URL policy rejects nonpublic resolution, credentials, ports and schemes", async () => {
+  const publicDns = async () => [{ address: "93.184.216.34", family: 4 }];
+  assert.equal(await publicToolUrl("https://example.com/path", publicDns), "https://example.com/path");
+  for (const url of ["http://example.com", "https://user:secret@example.com", "https://example.com:8443", "file:///etc/passwd"]) await assert.rejects(publicToolUrl(url, publicDns));
+  for (const address of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.2"]) await assert.rejects(publicToolUrl("https://example.com", async () => [{ address, family: 4 }]), /public network/);
+  await assert.rejects(publicToolUrl("https://example.com", async () => [{ address: "93.184.216.34", family: 4 }, { address: "::1", family: 6 }]), /public network/);
+});
+
+test("native host shell is rejected and managed approval cannot bypass a file boundary", async () => {
+  const f = await fixture();
+  try {
+    let prompts = 0;
+    const policy = canvasToolPolicy({ directory: f.directory, skillsDirectory: f.skillsDirectory, customToolNames: ["canvas_bash"], signal: new AbortController().signal, onInteraction: async () => { prompts += 1; return { kind: "permission", approved: true }; } });
+    const request = (value: unknown) => policy.onPermissionRequest(value as PermissionRequest, { sessionId: "test" });
+    assert.equal((await request({ kind: "shell", commands: [] })).kind, "reject");
+    assert.equal((await request({ kind: "read", path: join(f.base, "private.txt"), managedApprovalRequired: true })).kind, "reject");
+    assert.equal(prompts, 0);
+    assert.equal((await request({ kind: "read", path: f.directory, managedApprovalRequired: true })).kind, "approve-once");
+    assert.equal(prompts, 1);
+    assert.equal((await request({ kind: "custom-tool", toolName: "canvas_bash" })).kind, "approve-once");
+    assert.equal((await request({ kind: "read", path: f.directory, requestSandboxBypass: true })).kind, "reject");
+    assert.equal((await f.hook("task", { agent_type: "general-purpose" }))?.permissionDecision, "deny");
+    assert.equal((await f.hook("task", { agent_type: "canvas-reviewer" }))?.permissionDecision, undefined);
+  } finally { await f.close(); }
+});

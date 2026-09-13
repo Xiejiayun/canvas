@@ -1,5 +1,6 @@
 import type { WorkspaceSnapshot } from "./model";
 import type { GitHubCopilotApi } from "./github-copilot-client";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "./generation-progress";
 
 export interface DesktopSessionSummary {
@@ -85,7 +86,8 @@ export interface CanvasDesktopBridge {
     onOpenAccount(handler: () => void): () => void;
   };
   readonly models: ModelConnectionApi & {
-    generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string }, onProgress?: (progress: PrototypeGenerationProgress) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }>;
+    respondToGenerationInteraction(id: string, response: GenerationInteractionResponse): Promise<void>;
+    generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string; artifactEdit?: import("@societas/product-runtime/artifact-edit-input").ArtifactEditInput }, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }>;
   };
   readonly accounts: {
     getState(): Promise<DesktopAccountState>;

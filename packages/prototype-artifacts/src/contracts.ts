@@ -5,6 +5,12 @@ export type UiPrototypePreset = "mobile" | "web";
 export type PrototypeArtifactKind = "ui" | "diagram" | "blank";
 export type PrototypeRevisionStatus = "draft" | "kept";
 
+/** User-requested textual deliverables retained with an immutable Canvas revision. */
+export interface GeneratedSourceFile {
+  path: string;
+  content: string;
+}
+
 export interface Point {
   x: number;
   y: number;
@@ -125,6 +131,7 @@ export interface UiPage extends Size {
 }
 
 export interface UiPrototypeDocument {
+  sourceFiles?: GeneratedSourceFile[];
   schemaVersion: 1;
   kind: "ui";
   prototypeId: ID;
@@ -154,6 +161,7 @@ export interface DiagramEdge {
 }
 
 export interface DiagramPrototypeDocument {
+  sourceFiles?: GeneratedSourceFile[];
   schemaVersion: 1;
   kind: "diagram";
   prototypeId: ID;
@@ -168,6 +176,7 @@ export interface DiagramPrototypeDocument {
 }
 
 export interface BlankPrototypeDocument {
+  sourceFiles?: GeneratedSourceFile[];
   schemaVersion: 1;
   kind: "blank";
   prototypeId: ID;

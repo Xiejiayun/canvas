@@ -1,8 +1,7 @@
 import type {
-  BlankPrototypeDocument,
   DiagramEdge,
   DiagramNode,
-  DiagramPrototypeDocument,
+  GeneratedSourceFile,
   PrototypeArtifactDocument,
   PrototypeArtifactRecord,
   PrototypeArtifactRevisionRecord,
@@ -331,7 +330,7 @@ function validatePage(input: unknown, path: string, experience: UiExperience | u
 }
 
 function validateUi(input: Record<string, unknown>, path: string): void {
-  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "defaultViewport", "pageOrder", "pages", "createdAt", "updatedAt", "experience"], path);
+  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "defaultViewport", "pageOrder", "pages", "createdAt", "updatedAt", "experience", "sourceFiles"], path);
   if (input["schemaVersion"] !== 1 || input["kind"] !== "ui") fail(path, "must be a UI prototype v1");
   string(input, "prototypeId", path);
   string(input, "name", path);
@@ -410,7 +409,7 @@ function validateDiagramEdge(input: unknown, path: string): asserts input is Dia
 }
 
 function validateDiagram(input: Record<string, unknown>, path: string): void {
-  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "diagramType", "nodeOrder", "nodes", "edgeOrder", "edges", "createdAt", "updatedAt"], path);
+  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "diagramType", "nodeOrder", "nodes", "edgeOrder", "edges", "createdAt", "updatedAt", "sourceFiles"], path);
   if (input["schemaVersion"] !== 1 || input["kind"] !== "diagram") fail(path, "must be a Diagram prototype v1");
   string(input, "prototypeId", path);
   string(input, "name", path);
@@ -438,12 +437,31 @@ function validateDiagram(input: Record<string, unknown>, path: string): void {
 }
 
 function validateBlank(input: Record<string, unknown>, path: string): void {
-  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "createdAt", "updatedAt"], path);
+  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "createdAt", "updatedAt", "sourceFiles"], path);
   if (input["schemaVersion"] !== 1 || input["kind"] !== "blank") fail(path, "must be a Blank prototype v1");
   string(input, "prototypeId", path);
   string(input, "name", path);
   string(input, "createdAt", path);
   string(input, "updatedAt", path);
+}
+
+export function validateGeneratedSourceFiles(input: unknown): asserts input is GeneratedSourceFile[] {
+  if (!Array.isArray(input) || input.length > 32) fail("document.sourceFiles", "must contain at most 32 files");
+  const paths = new Set<string>();
+  let bytes = 0;
+  for (const [index, item] of input.entries()) {
+    const label = `document.sourceFiles[${index}]`;
+    const file = object(item, label);
+    closed(file, ["path", "content"], label);
+    const path = string(file, "path", label);
+    if (path.length > 240 || /[\\:<>"|?*]/u.test(path) || [...path].some((character) => character.charCodeAt(0) < 32) || path.startsWith("/")
+      || path.split("/").some((part) => !part || part === "." || part === ".." || /[. ]$/u.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(part))) fail(`${label}.path`, "must be a portable relative file path");
+    if (paths.has(path.toLowerCase())) fail(`${label}.path`, "must be unique");
+    paths.add(path.toLowerCase());
+    if (typeof file["content"] !== "string" || file["content"].includes("\0")) fail(`${label}.content`, "must be text without NUL characters");
+    bytes += new TextEncoder().encode(file["content"]).byteLength;
+    if (bytes > 512 * 1024) fail("document.sourceFiles", "must total at most 512 KiB");
+  }
 }
 
 export function validatePrototypeArtifactDocument(input: unknown): asserts input is PrototypeArtifactDocument {
@@ -452,6 +470,7 @@ export function validatePrototypeArtifactDocument(input: unknown): asserts input
   else if (value["kind"] === "diagram") validateDiagram(value, "document");
   else if (value["kind"] === "blank") validateBlank(value, "document");
   else fail("document.kind", "is unsupported");
+  if (value["sourceFiles"] !== undefined) validateGeneratedSourceFiles(value["sourceFiles"]);
 }
 
 export function validatePrototypeArtifactRecord(input: unknown): asserts input is PrototypeArtifactRecord {

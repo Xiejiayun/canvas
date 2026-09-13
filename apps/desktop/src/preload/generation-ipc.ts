@@ -1,3 +1,4 @@
+import { parseGenerationInteraction, type GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 
 interface GenerationIpc {
@@ -8,13 +9,18 @@ interface GenerationIpc {
 
 let nextRequest = 0;
 
-export async function generatePrototypeWithProgress(ipc: GenerationIpc, input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void): Promise<unknown> {
+export async function generatePrototypeWithProgress(ipc: GenerationIpc, input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<unknown> {
   const requestId = `${Date.now()}:${++nextRequest}`;
   const listener = (_event: unknown, value: unknown) => {
     if (typeof value !== "object" || value === null || !("requestId" in value) || value.requestId !== requestId || !("progress" in value)) return;
     onProgress?.(value.progress as PrototypeGenerationProgress);
   };
+  const interactionListener = (_event: unknown, value: unknown) => {
+    if (typeof value !== "object" || value === null || !("requestId" in value) || value.requestId !== requestId || !("interaction" in value)) return;
+    onInteraction?.(parseGenerationInteraction(value.interaction));
+  };
   ipc.on("models:generation-progress", listener);
-  try { return await ipc.invoke("models:generate-prototype", input, requestId); }
-  finally { ipc.removeListener("models:generation-progress", listener); }
+  ipc.on("models:generation-interaction", interactionListener);
+  try { return await ipc.invoke("models:generate-prototype", input, requestId, onInteraction !== undefined); }
+  finally { ipc.removeListener("models:generation-progress", listener); ipc.removeListener("models:generation-interaction", interactionListener); }
 }

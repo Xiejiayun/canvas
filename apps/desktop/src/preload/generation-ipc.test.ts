@@ -25,3 +25,22 @@ describe("desktop generation progress IPC", () => {
     expect(events.listenerCount("models:generation-progress")).toBe(0);
   });
 });
+
+
+it("routes simultaneous questions to their generating request and removes interaction listeners", async () => {
+  const events = new EventEmitter();
+  const requests: Array<{ id: unknown; resolve(value: unknown): void }> = [];
+  const ipc = Object.assign(events, { invoke: (_channel: string, _input: unknown, id: unknown) => new Promise((resolve) => { requests.push({ id, resolve }); }) });
+  const firstQuestion = vi.fn(), secondQuestion = vi.fn();
+  const first = generatePrototypeWithProgress(ipc, {}, undefined, firstQuestion);
+  const second = generatePrototypeWithProgress(ipc, {}, undefined, secondQuestion);
+  const interaction = { id: "question-1", expiresAt: "2099-01-01T00:00:00Z", kind: "question", question: "Which platform?" };
+  events.emit("models:generation-interaction", {}, { requestId: requests[0]!.id, interaction });
+  expect(firstQuestion).toHaveBeenCalledWith(interaction);
+  expect(secondQuestion).not.toHaveBeenCalled();
+  events.emit("models:generation-interaction", {}, { requestId: requests[1]!.id, interaction: { ...interaction, id: "question-2" } });
+  expect(secondQuestion).toHaveBeenCalledOnce();
+  requests[0]!.resolve({}); requests[1]!.resolve({});
+  await Promise.all([first, second]);
+  expect(events.listenerCount("models:generation-interaction")).toBe(0);
+});

@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import type { ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -43,16 +44,18 @@ function llmPrototypeDevelopmentApi(): Plugin {
           return;
         }
         try {
-          const [artifactModule, runtimeModule] = await Promise.all([
+          const [artifactModule, runtimeModule, editModule] = await Promise.all([
             tsImport("@societas/prototype-artifacts", { parentURL: import.meta.url }),
             tsImport("@societas/product-runtime", { parentURL: import.meta.url }),
+            tsImport("@societas/product-runtime/artifact-edit-input", { parentURL: import.meta.url }),
           ]) as [
             { isDiagramType(value: unknown): value is string },
             {
               normalizeModelConnectionDraft(value: unknown, options: { requireModel: boolean; allowLoopbackHttp: boolean }): { protocol: "openai-responses" | "openai-chat-completions"; baseUrl: string; model: string; timeoutMs: number; apiKey?: string };
               probeModelConnection(connection: { protocol: "openai-responses" | "openai-chat-completions"; baseUrl: string; model: string; timeoutMs: number; apiKey?: string }): Promise<{ models: string[]; model: string; message: string }>;
-              OpenAiPrototypeGenerationProvider: new (options: { baseUrl: string; apiKey?: string; model: string; timeoutMs: number; protocol: "openai-responses" | "openai-chat-completions"; providerId: string }) => { generate(input: { kind: string; prototypeId: string; intent: string; now: string }): Promise<{ document: unknown; providerId: string }> };
+              OpenAiPrototypeGenerationProvider: new (options: { baseUrl: string; apiKey?: string; model: string; timeoutMs: number; protocol: "openai-responses" | "openai-chat-completions"; providerId: string }) => { generate(input: { kind: string; prototypeId: string; intent: string; now: string; artifactEdit?: ArtifactEditInput }): Promise<{ document: unknown; providerId: string }> };
             },
+            { parseArtifactEditInput(value: unknown, prototypeId: string, kind: string): ArtifactEditInput },
           ];
           const body = await readJson(request);
           const connection = runtimeModule.normalizeModelConnectionDraft(body["connection"], {
@@ -87,6 +90,7 @@ function llmPrototypeDevelopmentApi(): Plugin {
             prototypeId: prototypeId.trim(),
             intent: intent.trim(),
             now: new Date().toISOString(),
+            ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: editModule.parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind) }),
           });
           response.statusCode = 200;
           response.end(JSON.stringify({ document: result.document, providerId: result.providerId }));

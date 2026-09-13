@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   ProductRuntime,
+  GenerationInteractionBroker,
   type RuntimeComposition,
   type RuntimeHttpServer,
   type RuntimePool,
@@ -129,6 +130,19 @@ function createComposition(input?: {
 
   return { composition, log, workerRun, relayRun };
 }
+
+test("passes the worker interaction broker into the HTTP composition unchanged", async () => {
+  const fixture = createComposition();
+  const broker = new GenerationInteractionBroker();
+  const buildLifecycle = fixture.composition.buildLifecycle;
+  fixture.composition.buildLifecycle = async (pool) => ({ ...await buildLifecycle(pool), generationInteractions: broker });
+  const buildHttp = fixture.composition.buildHttp;
+  let shared = false;
+  fixture.composition.buildHttp = async (input) => { shared = input.generationInteractions === broker; return buildHttp(input); };
+  const runtime = new ProductRuntime(fixture.composition);
+  try { await runtime.start(); assert.equal(shared, true); }
+  finally { await runtime.stop(); broker.close(); }
+});
 
 test("starts barriers in exact order and becomes ready only after listen", async () => {
   const fake = createComposition();

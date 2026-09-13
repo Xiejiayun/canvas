@@ -1162,7 +1162,16 @@ test("HTML, ZIP, PPTX, DOCX, and XLSX export fail closed for non-UI revisions", 
   assert.equal((xlsx.body as { rejection: { code: string } }).rejection.code, "artifact_not_exportable");
 });
 
-test("Generation forwards trusted progress and returns completed TODOs while saving the draft", async () => {
+test("Diagram PNG export reports missing renderer instead of silently omitting all labels", async () => {
+  const document = generateDemoPrototype({ kind: "diagram", prototypeId: "artifact-1", intent: "Architecture", now: SAVED_AT });
+  const setup = await durablePort({ document });
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" });
+  const response = await handler({ method: "GET", path: "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/export.png" });
+  assert.equal(response.statusCode, 503);
+  assert.equal((response.body as { rejection: { code: string } }).rejection.code, "diagram_renderer_unavailable");
+});
+
+test("Generation forwards trusted progress and user interaction before saving the draft", async () => {
   const setup = await durablePort();
   const controller = new AbortController();
   const progress: PrototypeGenerationProgress = {
@@ -1174,6 +1183,7 @@ test("Generation forwards trusted progress and returns completed TODOs while sav
     id: "github-copilot",
     async generate(input) {
       assert.equal(input.signal, controller.signal);
+      assert.deepEqual(await input.onInteraction?.({ kind: "question", question: "Which platform?" }), { kind: "answer", answer: "Web", wasFreeform: true });
       input.onProgress?.(progress);
       return { document: generateDemoPrototype(input), providerId: "github-copilot", progress };
     },
@@ -1182,7 +1192,10 @@ test("Generation forwards trusted progress and returns completed TODOs while sav
     method: "POST", path: "/api/projects/project-demo/generations",
     body: { idempotencyKey: "copilot-progress", intent: "Research and build an app", kind: "web", scope: "project", anchor: { x: 800, y: 120 } },
   };
-  const response = await handler(request, undefined, controller.signal, (event) => observed.push(event));
+  const response = await handler(request, undefined, controller.signal, (event) => observed.push(event), async (question) => {
+    assert.equal(question.kind, "question");
+    return { kind: "answer", answer: "Web", wasFreeform: true };
+  });
   assert.equal(response.statusCode, 201);
   assert.deepEqual(observed, [progress]);
   const generation = (response.body as { generation: { generationId: string; progress: PrototypeGenerationProgress } }).generation;
@@ -1197,6 +1210,7 @@ test("Generation forwards trusted progress and returns completed TODOs while sav
   assert.equal(setup.savedRevisions.length, 1);
   const invalid = await handler({ ...request, body: { ...request.body, onProgress: "untrusted" } });
   assert.equal(invalid.statusCode, 400);
+  assert.equal((await handler({ ...request, body: { ...request.body, onInteraction: "untrusted" } })).statusCode, 400);
 });
 
 test("Generation cannot save a provider result after cancellation", async () => {

@@ -5,6 +5,7 @@ import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
 import type { ID } from "@societas/board-schema";
 import {
   AgentLifecycleService,
+  AgentLifecycleRejected,
   type AgentLifecyclePort,
   type AgentProviderPort,
   type ClaimInput,
@@ -271,6 +272,52 @@ test("crash before finalize: executeAndFinalize rejection propagates, no complet
   await assert.rejects(worker.run(), /crash before finalize commit/);
   assert.equal(lifecycle.completeCount, 0);
   assert.equal(lifecycle.failCount, 0);
+});
+
+test("durable cancellation drains late finalization and the worker runs the next attempt", async () => {
+  class CancelledLifecycle extends ScriptedLifecycle {
+    override async failAttempt(): Promise<DurableTaskAttempt> {
+      throw new AgentLifecycleRejected({ code: "completion_payload_conflict", message: "failure replay outcome differs" });
+    }
+  }
+  const lifecycle = new CancelledLifecycle([
+    { claimed: true, taskAttempt: claimedTaskAttempt() },
+    { claimed: true, taskAttempt: claimedTaskAttempt() },
+  ]);
+  const cancelled = terminal("cancelled", "cancelled");
+  cancelled.attempt.completingFence = { leaseToken: "tok", leaseVersion: 1 };
+  let runs = 0;
+  let worker!: AgentLifecycleWorker;
+  worker = new AgentLifecycleWorker(service(lifecycle, {
+    async generate() {
+      if (++runs === 1) throw new Error("SDK aborted after user cancellation");
+      void worker.stop();
+      return { outputManifestHash: "out", completeness: "complete", generated: {} };
+    },
+  }), deps(new ManualClock(), new RecordingHeartbeat(), { getCurrentTaskAttempt: async () => cancelled }));
+  await worker.run();
+  await worker.stop();
+  assert.equal(runs, 2);
+  assert.equal(lifecycle.completeCount, 1);
+});
+
+test("cancellation recovery does not hide a different durable status or lease", async () => {
+  for (const variant of ["missing", "failed", "different-attempt", "different-lease"] as const) {
+    class RejectedLifecycle extends ScriptedLifecycle {
+      override async failAttempt(): Promise<DurableTaskAttempt> {
+        throw new AgentLifecycleRejected({ code: "completion_payload_conflict", message: variant });
+      }
+    }
+    const current = terminal("cancelled", "cancelled");
+    current.attempt.completingFence = { leaseToken: "tok", leaseVersion: 1 };
+    if (variant === "failed") current.task.task.status = "failed";
+    if (variant === "different-attempt") current.attempt.attempt.id = "other-attempt";
+    if (variant === "different-lease") current.attempt.completingFence.leaseVersion = 2;
+    const lifecycle = new RejectedLifecycle([{ claimed: true, taskAttempt: claimedTaskAttempt() }]);
+    const worker = new AgentLifecycleWorker(service(lifecycle, { async generate() { throw new Error("aborted"); } }),
+      deps(new ManualClock(), new RecordingHeartbeat(), { getCurrentTaskAttempt: async () => variant === "missing" ? undefined : current }));
+    await assert.rejects(worker.run(), (error: unknown) => error instanceof AgentLifecycleRejected && error.rejection.message === variant);
+  }
 });
 
 test("bounded stop drains the in-flight attempt and rejects new claims after stop", async () => {

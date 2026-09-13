@@ -346,6 +346,7 @@ const AGENT_TASK_KEYS = [
   "projectId",
   "boardId",
   "actorId",
+  "requestedByActorId",
   "capability",
   "structuredIntent",
   "rawPromptRef",
@@ -377,6 +378,7 @@ export function validateAgentTask(input: unknown): asserts input is AgentTask {
   requireString(obj, "projectId", "AgentTask");
   requireString(obj, "boardId", "AgentTask");
   requireString(obj, "actorId", "AgentTask");
+  optionalString(obj, "requestedByActorId", "AgentTask");
   requireString(obj, "capability", "AgentTask");
   requirePlainObject(obj, "structuredIntent", "AgentTask");
   optionalString(obj, "rawPromptRef", "AgentTask");

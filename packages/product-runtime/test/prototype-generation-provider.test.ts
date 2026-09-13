@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PromptContextProjection } from "@societas/project-context";
 
-import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
+import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider, buildDocument } from "../src/prototype-generation-provider.js";
 import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 
 function promptContext(): PromptContextProjection {
@@ -76,6 +76,27 @@ function manyPageArtifact(pageCount: number) {
   });
   return value;
 }
+
+test("generated UI uses page-absolute child positions and rejects parent-relative overlap", () => {
+  const value = structuredClone(artifact);
+  const root = value.pages[0]!.nodes[0]!;
+  Object.assign(root, { x: 40, y: 40, width: 1200, height: 720 });
+  const child = value.pages[0]!.nodes[1]!;
+  child.x = 0;
+  const input = { kind: "web" as const, prototypeId: "absolute-ui", intent: "A clear dashboard", now: "2026-09-13T00:00:00.000Z" };
+  assert.throws(() => buildDocument(value, input), /page-absolute coordinates/);
+  child.x = 48;
+  assert.equal(buildDocument(value, input).kind, "ui");
+});
+
+test("generated UI rejects the clipped multiword status observed in real preview", () => {
+  const value = structuredClone(artifact);
+  Object.assign(value.pages[0]!.nodes[2]!, { text: "On track for the next review", fontSize: 24, width: 240, height: 34 });
+  const input = { kind: "web" as const, prototypeId: "text-fit-ui", intent: "A clear dashboard", now: "2026-09-13T00:00:00.000Z" };
+  assert.throws(() => buildDocument(value, input), /too small for its content/);
+  value.pages[0]!.nodes[2]!.height = 72;
+  assert.equal(buildDocument(value, input).kind, "ui");
+});
 
 test("Aerial provider calls the local Responses API and closes output into a UI artifact", async () => {
   let requestedUrl = "";

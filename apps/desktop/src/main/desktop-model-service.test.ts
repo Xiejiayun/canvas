@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DesktopModelService } from "./desktop-model-service";
 import { ModelSettingsStore, type CredentialCipher } from "./model-settings";
 import { AccountModelClient } from "./account-model-client";
+import { generateDemoPrototype } from "@societas/prototype-artifacts";
 
 const directories: string[] = [];
 const cipher: CredentialCipher = {
@@ -17,6 +18,60 @@ const cipher: CredentialCipher = {
 afterEach(() => directories.splice(0).forEach((directory) => rmSync(directory, { force: true, recursive: true })));
 
 describe("DesktopModelService", () => {
+  it("sends canonical local document edits to the account provider without creating a server workspace", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-model-edit-"));
+    directories.push(directory);
+    const settings = new ModelSettingsStore(directory, cipher);
+    settings.setAccountSource(true);
+    const document = generateDemoPrototype({ kind: "diagram", prototypeId: "local-diagram", intent: "Architecture", now: "2026-09-13T00:00:00Z" });
+    if (document.kind !== "diagram") throw new Error("Diagram required");
+    document.sourceFiles = [{ path: "src/architecture.ts", content: "export const original = true;" }];
+    const artifactEdit = { document, scope: "selection" as const, semanticObjectIds: [document.nodeOrder[0]!] };
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const account = new AccountModelClient("https://canvas.example.com", async () => "google-access", async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+      return Response.json({ document, providerId: "github-copilot" });
+    });
+    const service = new DesktopModelService(settings, fetch, account);
+    const input = { intent: "Rename the selected service", prototypeId: document.prototypeId, artifactKind: "diagram", artifactEdit };
+    const result = await service.generatePrototype(input);
+    expect(result.document).toEqual(document);
+    expect(calls).toEqual([{ url: "https://canvas.example.com/api/account/model-connection/generate", body: input }]);
+    await expect(service.generatePrototype({ ...input, artifactEdit: { ...artifactEdit, semanticObjectIds: ["missing"] } })).rejects.toThrow("existing selected objects");
+    await expect(service.generatePrototype({ ...input, artifactEdit: { ...artifactEdit, document: { ...document, prototypeId: "other" } } })).rejects.toThrow("identity or kind");
+    await expect(service.generatePrototype({ ...input, onInteraction: "untrusted" })).rejects.toThrow("unsupported field");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("uses canonical edit validation for a local model and rejects changes outside the selection", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-model-edit-"));
+    directories.push(directory);
+    const settings = new ModelSettingsStore(directory, cipher);
+    settings.save({ protocol: "openai-responses", baseUrl: "http://127.0.0.1:11434/v1", model: "local", timeoutMs: 30_000 });
+    const document = generateDemoPrototype({ kind: "diagram", prototypeId: "local-diagram", intent: "Architecture", now: "2026-09-13T00:00:00Z" });
+    if (document.kind !== "diagram") throw new Error("Diagram required");
+    document.sourceFiles = [{ path: "src/architecture.ts", content: "export const original = true;" }];
+    const selectedId = document.nodeOrder[0]!;
+    const artifactEdit = { document, scope: "selection" as const, semanticObjectIds: [selectedId] };
+    const candidate = structuredClone(document);
+    candidate.nodes[selectedId]!.label = "Edited service";
+    delete candidate.sourceFiles;
+    let outsideScope = false;
+    const service = new DesktopModelService(settings, async (_url, init) => {
+      const payload = JSON.parse(String(init?.body));
+      expect(payload.input).toContain(`Selected object IDs: ["${selectedId}"]`);
+      expect(payload.text.format.schema.properties.prototypeId).toBeDefined();
+      const returned = structuredClone(candidate);
+      if (outsideScope) returned.nodes[document.nodeOrder[1]!]!.label = "Unauthorized edit";
+      return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(returned) }] }] });
+    });
+    const input = { intent: "Rename the selected service", prototypeId: document.prototypeId, artifactKind: "diagram", artifactEdit };
+    const result = await service.generatePrototype(input);
+    expect(result.document).toMatchObject({ prototypeId: document.prototypeId, sourceFiles: document.sourceFiles, nodes: { [selectedId]: { id: selectedId, label: "Edited service" } } });
+    outsideScope = true;
+    await expect(service.generatePrototype(input)).rejects.toThrow("outside the selection");
+  });
+
   it("discovers a model and verifies the configured Chat Completions endpoint", async () => {
     const directory = mkdtempSync(join(tmpdir(), "canvas-model-service-"));
     directories.push(directory);

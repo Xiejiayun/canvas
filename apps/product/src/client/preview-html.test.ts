@@ -40,3 +40,16 @@ describe("prototype preview HTML", () => {
     expect(value).not.toContain(">Image</span>");
   });
 });
+
+
+it("preserves authored text size and page coordinates without injecting text padding or borders", () => {
+  const prototype = createWebPrototype("artifact-1", "Harbor", { x: 0, y: 0 });
+  const heading = prototype.pages[0]!.nodes.find((node) => node.kind === "text")!;
+  heading.fontSize = 48; heading.x = 144; heading.y = 96; heading.width = 600; heading.height = 70;
+  const html = prototypePreviewHtml(prototype);
+  expect(html).toContain("left:144px;top:96px;width:600px;height:70px");
+  expect(html).toContain("font-size:48px");
+  expect(html).toContain(".node.text{border:0;white-space:pre-wrap}");
+  expect(html).toContain(".node.container.root{border:0");
+  expect(html).not.toContain("padding:10px;text-align:left");
+});

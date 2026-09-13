@@ -1,3 +1,4 @@
+import { diagramEdgeAnchors as diagramAnchors } from "@societas/prototype-artifacts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, useReactFlow, useStore, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
@@ -203,23 +204,6 @@ function DiagramNodeLabel({ node, editing, onBlur }: { node: DiagramNode; editin
 
 function positionedDiagramNode(node: DiagramNode, preview?: Point): DiagramNode {
   return preview === undefined ? node : { ...node, x: preview.x, y: preview.y };
-}
-
-function diagramAnchors(source: DiagramNode, target: DiagramNode): { start: Point; end: Point } {
-  const sourceCenter = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
-  const targetCenter = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
-  const dx = targetCenter.x - sourceCenter.x;
-  const dy = targetCenter.y - sourceCenter.y;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    return {
-      start: { x: dx >= 0 ? source.x + source.width : source.x, y: sourceCenter.y },
-      end: { x: dx >= 0 ? target.x : target.x + target.width, y: targetCenter.y },
-    };
-  }
-  return {
-    start: { x: sourceCenter.x, y: dy >= 0 ? source.y + source.height : source.y },
-    end: { x: targetCenter.x, y: dy >= 0 ? target.y : target.y + target.height },
-  };
 }
 
 function diagramEdgeRoute(diagramType: DiagramPrototype["diagramType"], source: DiagramNode, target: DiagramNode, index: number): { path: string; label: Point } {

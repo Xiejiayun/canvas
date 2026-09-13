@@ -77,6 +77,8 @@ export interface AgentTask {
   projectId: ID;
   boardId: ID;
   actorId: ID;
+  /** Authenticated human/account that requested this task; assigned by the server, never the request body. */
+  requestedByActorId?: ID;
   capability: string;
   structuredIntent: Record<string, unknown>;
   rawPromptRef?: ID;

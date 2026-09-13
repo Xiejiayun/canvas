@@ -3,6 +3,8 @@
 **/node_modules
 **/dist
 coverage
+output
+**/release
 *.log
 .env*
 !.env.example

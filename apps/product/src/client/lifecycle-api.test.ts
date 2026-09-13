@@ -166,6 +166,14 @@ function orchestrationRun() {
 }
 
 describe("Agent lifecycle API and reducer", () => {
+  it("accepts the persisted authenticated requester when loading a queued edit", async () => {
+    const queued = taskAttempt("queued");
+    queued.task.task.requestedByActorId = "google:requester";
+    const api = createLifecycleApi(async () => response({ taskAttempt: queued }));
+    const result = await api.getTask("board-1", "task-1");
+    expect(result.task.task.requestedByActorId).toBe("google:requester");
+    expect(operatorReducer(initialOperatorState, { type: "taskLoaded", taskAttempt: result }).selected).toEqual(queued);
+  });
   it("decodes create and selects the returned durable task", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const api = createLifecycleApi(async (input, init) => {
@@ -607,4 +615,23 @@ describe("Agent lifecycle API and reducer", () => {
     expect(conflicted.candidateActions["set-1"]?.conflict?.conflicts[0]?.elementId).toBe("element-1");
     expect(operatorReducer(conflicted, { type: "context", boardId: "board-2" }).candidateActions).toEqual({});
   });
+});
+
+
+it("forwards monitor cancellation to every task polling request", async () => {
+  const controller = new AbortController();
+  const seen: unknown[] = [];
+  const api = createLifecycleApi(async (input, init) => {
+    seen.push(init?.signal);
+    const path = String(input);
+    if (path.endsWith("/events")) return response({ events: [], nextAfterSequence: null });
+    if (path.endsWith("/candidate-sets")) return response({ candidateSets: [] });
+    if (path.endsWith("/orchestration-runs")) return response({ runs: [] });
+    return response({ taskAttempt: taskAttempt() });
+  });
+  await api.getTask("board-1", "task-1", controller.signal);
+  await api.listEvents("board-1", "task-1", undefined, controller.signal);
+  await api.listCandidateSets("board-1", "task-1", controller.signal);
+  await api.listOrchestrationRuns("board-1", "task-1", controller.signal);
+  expect(seen).toEqual([controller.signal, controller.signal, controller.signal, controller.signal]);
 });

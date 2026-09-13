@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { access } from "node:fs/promises";
+import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
 
 import type { CopilotClientOptions, SessionConfig, ToolInvocation } from "@github/copilot-sdk";
@@ -11,7 +12,7 @@ import {
   type CopilotSdkClient,
   type CopilotSdkSession,
 } from "../src/copilot-prototype-generation-provider.js";
-import type { PrototypeGenerationInput, PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
+import { buildDocument, type PrototypeGenerationInput, type PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 
 const input: PrototypeGenerationInput = {
@@ -153,18 +154,20 @@ test("Copilot plans prompt-specific TODOs and executes them before submitting a 
   assert.equal(sdk.clientOptions?.logLevel, "none");
   assert.equal(sdk.clientOptions?.env?.["GITHUB_TOKEN"], undefined);
   assert.equal(sdk.clientOptions?.env?.["GH_TOKEN"], undefined);
-  assert.equal(sdk.clientOptions?.env?.["HOME"], sdk.clientOptions?.baseDirectory);
+  assert.equal(sdk.clientOptions?.env?.["HOME"], join(sdk.clientOptions!.baseDirectory!, "runtime"));
   assert.equal(sdk.configuration?.model, "test-model");
-  assert.equal(sdk.configuration?.workingDirectory, sdk.clientOptions?.baseDirectory);
-  assert.equal(sdk.configuration?.configDirectory, sdk.clientOptions?.baseDirectory);
+  assert.equal(sdk.configuration?.workingDirectory, join(sdk.clientOptions!.baseDirectory!, "workspace"));
+  assert.equal(sdk.configuration?.configDirectory, join(sdk.clientOptions!.baseDirectory!, "runtime"));
   assert.equal(sdk.configuration?.enableConfigDiscovery, false);
-  assert.deepEqual(sdk.configuration?.availableTools, ["submit_canvas_artifact", "plan_canvas_tasks", "complete_canvas_task", "mcp:web_search"]);
-  assert.deepEqual(sdk.configuration?.githubMcpToolConfig, { additionalTools: ["web_search"] });
-  assert.equal(sdk.configuration?.tools?.length, 3);
+  const available = sdk.configuration?.availableTools as string[];
+  for (const name of ["submit_canvas_artifact", "plan_canvas_tasks", "complete_canvas_task", "mcp:web_search", "builtin:web_fetch", "builtin:view", "builtin:task", "builtin:ask_user", "submit_canvas_artifact_file"]) assert.ok(available.includes(name), name);
+  assert.ok(sdk.configuration?.githubMcpToolConfig?.additionalTools?.includes("get_file_contents"));
+  assert.ok(sdk.configuration?.tools?.some((tool) => tool.name === "validate_canvas_artifact"));
   assert.equal(sdk.configuration?.tools?.[0]?.skipPermission, true);
   assert.equal(sdk.configuration?.tools?.[0]?.isTerminal, true);
   assert.deepEqual(sdk.configuration?.mcpServers, {});
-  assert.deepEqual(sdk.configuration?.skillDirectories, []);
+  assert.deepEqual(sdk.configuration?.skillDirectories, [join(sdk.clientOptions!.baseDirectory!, "skills")]);
+  assert.equal(sdk.configuration?.enableSkills, true);
   assert.deepEqual(sdk.configuration?.pluginDirectories, []);
   assert.deepEqual(sdk.configuration?.memory, { enabled: false });
   assert.match(sdk.prompts[0]!, /Show the browser, server, and database/);
@@ -223,7 +226,7 @@ test("Copilot cannot claim search completion from failed or empty native results
   }
 });
 
-test("Copilot permits only its native search during the active research TODO", async () => {
+test("Copilot permits selected GitHub research while rejecting writes and unrelated MCP servers", async () => {
   const sdk = mockSdk();
   sdk.tasks = [{ label: "Search official architecture references", kind: "web-search" }, { label: "Draw the sourced diagram", kind: "artifact" }];
   const permission = { kind: "mcp" as const, serverName: "github-mcp-server", toolName: "web_search", toolTitle: "Search the web", readOnly: true };
@@ -235,11 +238,103 @@ test("Copilot permits only its native search during the active research TODO", a
     sdk.search();
   };
   sdk.onSend = async () => {
-    assert.equal((await check("web_search")).kind, "reject");
+    assert.equal((await check("web_search")).kind, "approve-once");
     await sdk.submit(artifact);
     return undefined;
   };
   await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
+  await assertCleaned(sdk);
+});
+
+test("Copilot validates a file submission and retains source deliverables after workspace cleanup", async () => {
+  const sdk = mockSdk();
+  sdk.onSend = async () => {
+    const directory = sdk.configuration!.workingDirectory!;
+    await writeFile(join(directory, "artifact.json"), JSON.stringify(artifact));
+    await writeFile(join(directory, "deliverables", "README.md"), "# Architecture\nBrowser → API → database\n");
+    const validation = await sdk.invoke("validate_canvas_artifact", { path: "artifact.json" }) as { resultType: string };
+    assert.equal(validation.resultType, "success");
+    const submission = await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" }) as { resultType: string };
+    assert.equal(submission.resultType, "success");
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
+  assert.deepEqual(result.document.sourceFiles, [{ path: "README.md", content: "# Architecture\nBrowser → API → database\n" }]);
+  await assertCleaned(sdk);
+});
+
+test("invalid retained files reject submission before progress claims the artifact completed", async () => {
+  const sdk = mockSdk();
+  const snapshots: PrototypeGenerationProgress[] = [];
+  sdk.onSend = async () => {
+    const path = join(sdk.configuration!.workingDirectory!, "deliverables", "broken.bin");
+    await writeFile(path, Buffer.from([255]));
+    assert.equal((await sdk.submit(artifact) as { resultType: string }).resultType, "failure");
+    assert.equal(snapshots.at(-1)?.steps.at(-1)?.status, "active");
+    await rm(path);
+    assert.equal((await sdk.submit(artifact) as { resultType: string }).resultType, "success");
+    return undefined;
+  };
+  await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) });
+  assert.equal(snapshots.at(-1)?.steps.at(-1)?.status, "complete");
+  await assertCleaned(sdk);
+});
+
+test("Copilot asks the client a question and uses its answer in the final artifact", async () => {
+  const sdk = mockSdk();
+  let label = "";
+  sdk.onTask = async () => {
+    const reply = await sdk.configuration!.onUserInputRequest!({ question: "Which database?", choices: ["PostgreSQL", "SQLite"], allowFreeform: true }, { sessionId: sdk.session.sessionId });
+    label = reply.answer;
+  };
+  sdk.onSend = async () => {
+    const graph = structuredClone(artifact);
+    graph.nodes[2]!.label = label;
+    await sdk.submit(graph);
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onInteraction: async (request) => {
+    assert.equal(request.kind, "question");
+    return { kind: "answer", answer: "SQLite", wasFreeform: false };
+  } });
+  assert.equal(result.document.kind, "diagram");
+  if (result.document.kind === "diagram") assert.equal(result.document.nodes[result.document.nodeOrder[2]!]!.label, "SQLite");
+  await assertCleaned(sdk);
+});
+
+test("Copilot edits the seeded canonical file without rekeying IDs or changing unselected content", async () => {
+  const sdk = mockSdk();
+  const original = buildDocument(artifact, input);
+  if (original.kind !== "diagram") throw new Error("Expected diagram");
+  original.sourceFiles = [{ path: "z.txt", content: "z" }, { path: "a.txt", content: "a" }];
+  const selectedId = original.nodeOrder[1]!;
+  sdk.onSend = async () => {
+    const directory = sdk.configuration!.workingDirectory!;
+    const candidate = JSON.parse(await readFile(join(directory, "artifact.json"), "utf8")) as typeof original;
+    assert.deepEqual(candidate, original);
+    candidate.nodes[selectedId]!.label = "Verified API";
+    await writeFile(join(directory, "artifact.json"), JSON.stringify(candidate));
+    const submitted = await sdk.invoke("submit_canvas_artifact_file", { path: "/workspace/artifact.json" }) as { resultType: string };
+    assert.equal(submitted.resultType, "success");
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, now: "2026-09-13T00:01:00.000Z", artifactEdit: { document: original, scope: "selection", semanticObjectIds: [selectedId] } });
+  assert.deepEqual(result.document, { ...original, updatedAt: "2026-09-13T00:01:00.000Z", nodes: { ...original.nodes, [selectedId]: { ...original.nodes[selectedId], label: "Verified API" } } });
+  await assertCleaned(sdk);
+});
+
+test("a full-artifact file edit can update a retained source without changing the graph", async () => {
+  const sdk = mockSdk();
+  const original = buildDocument(artifact, input);
+  original.sourceFiles = [{ path: "README.md", content: "Before" }];
+  sdk.onSend = async () => {
+    await writeFile(join(sdk.configuration!.workingDirectory!, "deliverables", "README.md"), "After");
+    const result = await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" }) as { resultType: string };
+    assert.equal(result.resultType, "success");
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, artifactEdit: { document: original, scope: "prototype", semanticObjectIds: [] } });
+  assert.deepEqual(result.document, { ...original, sourceFiles: [{ path: "README.md", content: "After" }] });
   await assertCleaned(sdk);
 });
 
@@ -376,7 +471,7 @@ test("Copilot SDK failures never expose upstream credentials and still clean up"
 test("Copilot timeout aborts the active session and stops the owned client", async () => {
   const sdk = mockSdk();
   sdk.onSend = async () => new Promise(() => {});
-  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), timeoutMs: 100 }).generate(input), /timed out/);
+  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), timeoutMs: 2_000 }).generate(input), /timed out/);
   assert.ok(sdk.calls.includes("send"));
   assert.ok(sdk.calls.includes("abort"));
   await assertCleaned(sdk);
@@ -416,7 +511,7 @@ test("Copilot disconnects a session that arrives after request timeout", async (
   const sdk = mockSdk();
   let finishCreate: ((session: CopilotSdkSession) => void) | undefined;
   sdk.client.createSession = async () => new Promise((resolveSession) => { finishCreate = resolveSession; });
-  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), timeoutMs: 100 }).generate(input), /timed out/);
+  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), timeoutMs: 2_000 }).generate(input), /timed out/);
   assert.ok(finishCreate);
   finishCreate(sdk.session);
   await new Promise<void>((resolveTurn) => setImmediate(resolveTurn));

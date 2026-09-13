@@ -36,3 +36,22 @@ describe("generation response stream", () => {
     expect(() => parseGenerationProgress({ ...progress, sources: [{ title: "Unsafe", url: "javascript:alert(1)" }] })).toThrow(/URL/);
   });
 });
+
+
+it("delivers an interaction before completion and rejects malformed or unsupported requests", async () => {
+  const interaction = { id: "question-1", expiresAt: "2099-01-01T00:00:00.000Z", kind: "question", question: "Which platform?", choices: ["Web", "Mobile"], allowFreeform: false };
+  const events = [{ type: "interaction", interaction }, { type: "result", statusCode: 200, body: { accepted: true } }];
+  const updates = vi.fn();
+  const response = () => new Response(events.map((event) => JSON.stringify(event)).join("\n"), { headers: { "content-type": "application/x-ndjson" } });
+  expect(await readGenerationResponse(response(), undefined, updates)).toEqual({ statusCode: 200, body: { accepted: true } });
+  expect(updates).toHaveBeenCalledWith(interaction);
+  await expect(readGenerationResponse(response())).rejects.toThrow(/cannot answer/);
+  const malformed = new Response(JSON.stringify({ type: "interaction", interaction: { ...interaction, expiresAt: "bad" } }), { headers: { "content-type": "application/x-ndjson" } });
+  await expect(readGenerationResponse(malformed, undefined, updates)).rejects.toThrow(/expiry/);
+});
+
+it("preserves bounded tool activity and rejects duplicate tool identities", () => {
+  const tools = [{ id: "fetch-1", name: "web_fetch", label: "Read the selected source", status: "complete" as const }];
+  expect(parseGenerationProgress({ ...progress, tools }).tools).toEqual(tools);
+  expect(() => parseGenerationProgress({ ...progress, tools: [tools[0], tools[0]] })).toThrow(/tool/);
+});

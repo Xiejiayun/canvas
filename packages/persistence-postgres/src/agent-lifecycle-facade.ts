@@ -99,7 +99,7 @@ function validateCreateInput(input: CreateQueuedAgentTaskInput): CreateQueuedAge
   }
   if (
     input.idempotencyScope.tenantId !== input.tenantId
-    || input.idempotencyScope.actorId !== input.task.actorId
+    || input.idempotencyScope.actorId !== (input.task.requestedByActorId ?? input.task.actorId)
     || input.idempotencyScope.boardId !== input.task.boardId
   ) {
     reject("invalid_transition", "idempotency scope does not match the task identity");

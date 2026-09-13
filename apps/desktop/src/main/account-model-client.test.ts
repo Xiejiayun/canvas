@@ -152,3 +152,35 @@ describe("AccountModelClient", () => {
     expect(savedVersion).toBe(0);
   });
 });
+
+
+it("returns account-owned interaction answers over the authenticated response route", async () => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  let actor = "actor-a";
+  const calls: Array<{ url: string; body: unknown }> = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    if (String(input).includes("generation-interactions")) {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer google-access");
+      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+      return new Response(null, { status: 204 });
+    }
+    return new Response(new ReadableStream<Uint8Array>({ start(value) { stream = value; } }), { headers: { "content-type": "application/x-ndjson" } });
+  };
+  const client = new AccountModelClient("https://canvas.example.com", async () => "google-access", fetcher, () => actor);
+  const updates = vi.fn();
+  const pending = client.generatePrototype(GENERATION, undefined, undefined, updates).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(stream).toBeDefined());
+  const interaction = { id: "question-1", expiresAt: "2099-01-01T00:00:00Z", kind: "question", question: "Pick one", choices: ["Web"], allowFreeform: false };
+  stream.enqueue(new TextEncoder().encode(`${JSON.stringify({ type: "interaction", interaction })}\n`));
+  await vi.waitFor(() => expect(updates).toHaveBeenCalledWith(interaction));
+  await client.respondToGenerationInteraction(interaction.id, { kind: "answer", answer: "Web", wasFreeform: false });
+  expect(calls).toEqual([{ url: "https://canvas.example.com/api/account/generation-interactions/question-1", body: { kind: "answer", answer: "Web", wasFreeform: false } }]);
+  await expect(client.respondToGenerationInteraction(interaction.id, { kind: "answer", answer: "Web", wasFreeform: false })).rejects.toThrow(/no longer active/);
+  stream.enqueue(new TextEncoder().encode(`${JSON.stringify({ type: "interaction", interaction: { ...interaction, id: "question-2" } })}\n`));
+  await vi.waitFor(() => expect(updates).toHaveBeenCalledTimes(2));
+  actor = "actor-b";
+  await expect(client.respondToGenerationInteraction("question-2", { kind: "answer", answer: "Web", wasFreeform: false })).rejects.toBeInstanceOf(CanvasAccountChangedError);
+  expect(calls).toHaveLength(1);
+  stream.close();
+  expect(await pending).toBeInstanceOf(CanvasAccountChangedError);
+});

@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { Pool } from "pg";
+import { deterministicPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
 
 import {
   createPostgresRuntimeComposition,
@@ -259,6 +260,14 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     };
     const webPageHtml = "<title>Runtime Web guide</title><main>Safe URL provenance survives restart.</main>";
     const runtimeOptions = {
+      // This lifecycle fixture explicitly supplies the caller's deterministic account model.
+      // Production routing still requires an actual saved account connection.
+      accountModels: {
+        async resolveRoute(actorId: string) {
+          return actorId === config.callerActorId ? { providerId: deterministicPrototypeGenerationProvider.id, modelOrAgentId: config.modelOrAgentId } : undefined;
+        },
+        providerFor(_actorId: string) { return deterministicPrototypeGenerationProvider; },
+      },
       researchUrlImporter: {
         async importWebPage(url: string) {
           assert.equal(url, "https://docs.example.com/start");
@@ -2175,8 +2184,10 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(svgExport.statusCode, 200);
     assert.match(objectBody(svgExport)["content"] as string, /^<svg /);
     const pngExport = await workspaceHandler({ method: "GET", path: `${exportBase}/export.png` });
-    assert.equal(pngExport.statusCode, 200);
-    assert.match(objectBody(pngExport)["dataUrl"] as string, /^data:image\/png;base64,iVBOR/);
+    // This database-only fixture has no Browser runner. Pixel exports fail visibly
+    // instead of returning the old rectangle-only PNG that omitted all text.
+    assert.equal(pngExport.statusCode, 503);
+    assert.equal((objectBody(pngExport)["rejection"] as { code: string }).code, "diagram_renderer_unavailable");
 
     const editedDiagram = await workspaceHandler({
       method: "POST",
