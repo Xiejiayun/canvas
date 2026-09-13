@@ -161,15 +161,15 @@ export class PostgresGitHubCopilotConnectionStore implements GitHubCopilotConnec
       }
       const preserve = current?.githubUser.id === input.githubUser.id;
       await tx.query(`INSERT INTO user_github_copilot_connection
-        (tenant_id, actor_id, version, authorization_id, credential_version, github_user_id, github_login,
+        (tenant_id, actor_id, authorization_id, credential_version, github_user_id, github_login,
          credential_envelope, selected, model_id, timeout_ms, verified_at, created_at, updated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
         ON CONFLICT (tenant_id, actor_id) DO UPDATE SET version = EXCLUDED.version,
           authorization_id = EXCLUDED.authorization_id, credential_version = EXCLUDED.credential_version, github_user_id = EXCLUDED.github_user_id,
           github_login = EXCLUDED.github_login, credential_envelope = EXCLUDED.credential_envelope,
           selected = EXCLUDED.selected, model_id = EXCLUDED.model_id, timeout_ms = EXCLUDED.timeout_ms,
           verified_at = EXCLUDED.verified_at, updated_at = EXCLUDED.updated_at`, [
-        input.tenantId, input.actorId, input.expectedVersion + 1, randomUUID(), randomUUID(), input.githubUser.id, input.githubUser.login,
+        input.tenantId, input.actorId, randomUUID(), randomUUID(), input.githubUser.id, input.githubUser.login,
         input.credentialEnvelope, preserve ? current!.selected : false, preserve ? current!.model || null : null,
         preserve ? current!.timeoutMs : 180_000, preserve ? current!.verifiedAt ?? null : null, current?.createdAt ?? now, now,
       ]);
@@ -192,7 +192,7 @@ export class PostgresGitHubCopilotConnectionStore implements GitHubCopilotConnec
       if (current.authorizationId !== input.expectedAuthorizationId) {
         throw new UserModelConnectionStoreError("conflicting_record", "GitHub Copilot authorization changed while verifying the model");
       }
-      await tx.query(`UPDATE user_github_copilot_connection SET version = version + 1, selected = true,
+      await tx.query(`UPDATE user_github_copilot_connection SET version = nextval('github_copilot_connection_version'), selected = true,
         model_id = $3, timeout_ms = $4, verified_at = $5, updated_at = $5 WHERE tenant_id = $1 AND actor_id = $2`,
       [input.tenantId, input.actorId, input.model, input.timeoutMs, verifiedAt]);
       return (await get(tx, input.tenantId, input.actorId))!;
@@ -223,7 +223,7 @@ export class PostgresGitHubCopilotConnectionStore implements GitHubCopilotConnec
   async deactivate(tenantId: string, actorId: string): Promise<void> {
     await this.client.transaction(async (tx) => {
       await lock(tx, tenantId, actorId);
-      await tx.query(`UPDATE user_github_copilot_connection SET selected = false, version = version + 1,
+      await tx.query(`UPDATE user_github_copilot_connection SET selected = false, version = nextval('github_copilot_connection_version'),
         updated_at = GREATEST(updated_at, CURRENT_TIMESTAMP) WHERE tenant_id = $1 AND actor_id = $2 AND selected = true`, [tenantId, actorId]);
     });
   }

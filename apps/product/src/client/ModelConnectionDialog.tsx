@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, KeyRound, LoaderCircle, PlugZap, ShieldCheck, X } from "lucide-react";
 
 import { GitHubCopilotConnection } from "./GitHubCopilotConnection";
+import { saveModelConnection } from "./model-connection-client";
 import type { GitHubCopilotApi, GitHubCopilotCallback, GitHubCopilotState } from "./github-copilot-client";
 import type {
   AccountModelSettings,
@@ -27,6 +28,7 @@ export function ModelConnectionDialog({
   open,
   models,
   accountAvailable = false,
+  accountOnly = false,
   copilot,
   copilotState,
   copilotCallback,
@@ -37,6 +39,7 @@ export function ModelConnectionDialog({
   open: boolean;
   models: ModelConnectionApi;
   accountAvailable?: boolean;
+  accountOnly?: boolean;
   copilot?: GitHubCopilotApi;
   copilotState?: GitHubCopilotState;
   copilotCallback?: GitHubCopilotCallback;
@@ -131,45 +134,31 @@ export function ModelConnectionDialog({
     await copilot.deactivate();
     onCopilotChanged?.(await copilot.getConnection());
   };
-  const save = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const persist = (scope: "account" | "local") => {
+    if (status !== "idle" || verified !== signature(draft())) return;
     setStatus("saving");
     setError(undefined);
     setMessage(undefined);
-    void deactivateCopilot().then(() => models.saveSettings(draft())).then((value) => {
+    void saveModelConnection(models, draft(), scope, deactivateCopilot).then((value) => {
       setSettings(value);
+      if (scope === "account") setAccountSettings(value as AccountModelSettings);
       onSaved?.(value);
       setApiKey("");
       setClearApiKey(false);
       setVerified(undefined);
-      setMessage("Model settings saved securely.");
+      setMessage(scope === "account" ? "Model connection encrypted and saved to your account." : "Model settings saved securely.");
       setStatus("idle");
     }, (reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "Model settings could not be saved.");
       setStatus("idle");
     });
   };
+  const save = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    persist(accountOnly ? "account" : "local");
+  };
   const saveToAccount = () => {
-    if (models.saveAccountSettings === undefined) return;
-    setStatus("saving");
-    setError(undefined);
-    setMessage(undefined);
-    const saveAccount = models.saveAccountSettings;
-    void saveAccount(draft()).then(async (value) => {
-      await deactivateCopilot();
-      return value;
-    }).then((value) => {
-      setAccountSettings(value);
-      onSaved?.(value);
-      setApiKey("");
-      setClearApiKey(false);
-      setVerified(undefined);
-      setMessage("Model connection encrypted and saved to your account.");
-      setStatus("idle");
-    }, (reason: unknown) => {
-      setError(reason instanceof Error ? reason.message : "Model connection could not be saved to your account.");
-      setStatus("idle");
-    });
+    persist("account");
   };
   const removeFromAccount = () => {
     if (models.removeAccountSettings === undefined || accountSettings === undefined) return;
@@ -177,7 +166,8 @@ export function ModelConnectionDialog({
     setError(undefined);
     void models.removeAccountSettings().then(() => {
       setAccountSettings(undefined);
-      setMessage("Account model connection removed. Local settings were kept.");
+      if (accountOnly) { setSettings(DEFAULT_SETTINGS); onSaved?.(DEFAULT_SETTINGS); }
+      setMessage(accountOnly ? "Account model connection removed." : "Account model connection removed. Local settings were kept.");
       setStatus("idle");
     }, (reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "Account model connection could not be removed.");
@@ -202,10 +192,10 @@ export function ModelConnectionDialog({
         {error === undefined ? null : <p className="desktop-settings-error" role="alert">{error}</p>}
         {message === undefined ? null : <p className="desktop-settings-success" role="status"><CheckCircle2 size={15} />{message}</p>}
         <footer>
-          {accountAvailable && accountSettings !== undefined && models.removeAccountSettings !== undefined ? <button type="button" className="secondary" disabled={busy} onClick={removeFromAccount}>Remove account copy</button> : null}
+          {accountAvailable && accountSettings !== undefined && models.removeAccountSettings !== undefined ? <button type="button" className="secondary" disabled={busy} onClick={removeFromAccount}>{accountOnly ? "Remove account connection" : "Remove account copy"}</button> : null}
           <button type="button" className="secondary" disabled={busy || settings.baseUrl.trim() === ""} onClick={testConnection}>{status === "testing" ? <LoaderCircle size={15} className="spin" /> : <PlugZap size={15} />}Test connection</button>
-          {accountAvailable && models.saveAccountSettings !== undefined ? <button type="button" disabled={busy || settings.model.trim() === "" || verified !== currentSignature} onClick={saveToAccount}>Save to account</button> : null}
-          <button type="submit" disabled={busy || settings.model.trim() === "" || verified !== currentSignature}>{status === "saving" ? <LoaderCircle size={15} className="spin" /> : null}Save locally</button>
+          {accountAvailable && models.saveAccountSettings !== undefined ? <button type={accountOnly ? "submit" : "button"} disabled={busy || settings.model.trim() === "" || verified !== currentSignature} onClick={accountOnly ? undefined : saveToAccount}>Save to account</button> : null}
+          {accountOnly ? null : <button type="submit" disabled={busy || settings.model.trim() === "" || verified !== currentSignature}>{status === "saving" ? <LoaderCircle size={15} className="spin" /> : null}Save locally</button>}
         </footer>
       </form>}
     </section>

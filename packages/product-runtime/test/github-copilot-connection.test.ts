@@ -26,6 +26,7 @@ const cipher = new ModelCredentialCipher(Buffer.alloc(32, 7));
 
 class MemoryStore implements GitHubCopilotConnectionStorePort {
   readonly values = new Map<string, StoredGitHubCopilotConnection>();
+  #nextVersion = 0;
   key(tenantId: string, actorId: string) { return JSON.stringify([tenantId, actorId]); }
   async get(tenantId: string, actorId: string) { return structuredClone(this.values.get(this.key(tenantId, actorId))); }
   async connect(input: ConnectGitHubCopilotInput) {
@@ -35,7 +36,7 @@ class MemoryStore implements GitHubCopilotConnectionStorePort {
     if (input.expectedAuthorizationId !== undefined && (current?.authorizationId ?? null) !== input.expectedAuthorizationId) throw new UserModelConnectionStoreError("conflicting_record", "conflict");
     const sameUser = current?.githubUser.id === input.githubUser.id;
     const saved: StoredGitHubCopilotConnection = {
-      tenantId: input.tenantId, actorId: input.actorId, version: input.expectedVersion + 1, authorizationId: randomUUID(), credentialVersion: randomUUID(),
+      tenantId: input.tenantId, actorId: input.actorId, version: ++this.#nextVersion, authorizationId: randomUUID(), credentialVersion: randomUUID(),
       githubUser: structuredClone(input.githubUser), credentialEnvelope: structuredClone(input.credentialEnvelope),
       selected: sameUser ? current!.selected : false, model: sameUser ? current!.model : "",
       timeoutMs: sameUser ? current!.timeoutMs : 180_000,
@@ -49,7 +50,7 @@ class MemoryStore implements GitHubCopilotConnectionStorePort {
     const key = this.key(input.tenantId, input.actorId);
     const current = this.values.get(key);
     if (current?.version !== input.expectedVersion || current.authorizationId !== input.expectedAuthorizationId) throw new UserModelConnectionStoreError("conflicting_record", "conflict");
-    const saved = { ...current, version: current.version + 1, selected: true, model: input.model, timeoutMs: input.timeoutMs, verifiedAt: input.verifiedAt, updatedAt: input.verifiedAt };
+    const saved = { ...current, version: ++this.#nextVersion, selected: true, model: input.model, timeoutMs: input.timeoutMs, verifiedAt: input.verifiedAt, updatedAt: input.verifiedAt };
     this.values.set(key, saved);
     return structuredClone(saved);
   }
@@ -67,7 +68,7 @@ class MemoryStore implements GitHubCopilotConnectionStorePort {
   }
   async deactivate(tenantId: string, actorId: string) {
     const current = this.values.get(this.key(tenantId, actorId));
-    if (current?.selected === true) { current.selected = false; current.version += 1; }
+    if (current?.selected === true) { current.selected = false; current.version = ++this.#nextVersion; }
   }
 }
 
@@ -223,9 +224,28 @@ test("an already-resolved provider cannot generate under a replacement account a
   const provider = await service.resolveProvider("actor-1");
   assert.ok(provider);
   await service.disconnect("actor-1", 2);
-  await connect(service, { accessToken: "replacement-authorization" });
-  await service.save("actor-1", 1, { model: "model-1", timeoutMs: 60_000 });
+  const reconnected = await connect(service, { accessToken: "replacement-authorization" });
+  await service.save("actor-1", reconnected.version, { model: "model-1", timeoutMs: 60_000 });
   await assert.rejects(() => provider.generate({ kind: "mobile", prototypeId: "prototype-1", intent: "Build an app", now: NOW }), /connection changed/u);
+});
+
+test("stale browser save and disconnect requests cannot change a replacement GitHub account", async () => {
+  const { service, tokens } = fixture();
+  const original = await connect(service);
+  const staleTab = await service.save("actor-1", original.version, { model: "model-1", timeoutMs: 60_000 });
+  await service.disconnect("actor-1", staleTab.version);
+  const replacement = await service.connect("actor-1", {
+    githubUser: { id: "456", login: "replacement" }, credential: { accessToken: "replacement-authorization" },
+  }, 0);
+  const selected = await service.save("actor-1", replacement.version, { model: "model-1", timeoutMs: 90_000 });
+  assert.ok(replacement.version > staleTab.version);
+  assert.ok(selected.version > replacement.version);
+  const callsBefore = tokens.length;
+  const conflict = (error: unknown) => error instanceof UserModelConnectionStoreError && error.code === "conflicting_record";
+  await assert.rejects(() => service.disconnect("actor-1", staleTab.version), conflict);
+  await assert.rejects(() => service.save("actor-1", staleTab.version, { model: "model-1", timeoutMs: 30_000 }), conflict);
+  assert.equal(tokens.length, callsBefore);
+  assert.deepEqual(await service.status("actor-1"), selected);
 });
 
 test("saving cannot select a model verified under an authorization that changed during its probe", async () => {

@@ -12,6 +12,18 @@ export interface BrowserModelConnectionClient extends ModelConnectionApi {
   setAccountEnabled(enabled: boolean): void;
 }
 
+export async function saveModelConnection(
+  models: ModelConnectionApi,
+  draft: DesktopModelSettingsDraft,
+  scope: "account" | "local",
+  afterSave?: () => Promise<void>,
+): Promise<DesktopModelSettings | AccountModelSettings> {
+  if (scope === "account" && models.saveAccountSettings === undefined) throw new Error("Account model settings are unavailable.");
+  const settings = scope === "account" ? await models.saveAccountSettings!(draft) : await models.saveSettings(draft);
+  await afterSave?.();
+  return settings;
+}
+
 const EMPTY_SETTINGS: DesktopModelSettings = {
   protocol: "openai-responses",
   baseUrl: "",
@@ -52,7 +64,7 @@ export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fet
   };
   const resolvedDraft = (draft: DesktopModelSettingsDraft): DesktopModelSettingsDraft => {
     const apiKey = draft.apiKey?.trim() || (
-      saved?.baseUrl === draft.baseUrl && saved.protocol === draft.protocol ? saved.apiKey : undefined
+      !accountEnabled && saved?.baseUrl === draft.baseUrl && saved.protocol === draft.protocol ? saved.apiKey : undefined
     );
     return {
       protocol: draft.protocol,
@@ -64,18 +76,18 @@ export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fet
     };
   };
   return {
-    setAccountEnabled(enabled) { accountEnabled = enabled; },
-    configured: () => (saved !== undefined && saved.model.trim() !== "" && saved.baseUrl.trim() !== "") || account !== undefined,
+    setAccountEnabled(enabled) { accountEnabled = enabled; if (!enabled) account = undefined; },
+    configured: () => accountEnabled ? account !== undefined : saved !== undefined && saved.model.trim() !== "" && saved.baseUrl.trim() !== "",
     generationConnection() {
       if (saved === undefined) throw new Error("Configure and save a model connection before generating.");
       return structuredClone(saved);
     },
     async getSettings() {
-      if (saved === undefined && accountEnabled) {
+      if (accountEnabled) {
         const response = await accountRequest("/api/account/model-connection");
-        if (response.status !== 404) account = (await response.json() as { connection: AccountModelSettings }).connection;
+        account = response.status === 404 ? undefined : (await response.json() as { connection: AccountModelSettings }).connection;
+        return structuredClone(account ?? EMPTY_SETTINGS);
       }
-      if (saved === undefined && account !== undefined) return structuredClone(account);
       if (saved === undefined) return structuredClone(EMPTY_SETTINGS);
       return {
         protocol: saved.protocol,
@@ -87,10 +99,10 @@ export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fet
     },
     async testConnection(draft) {
       const connection = resolvedDraft(draft);
-      const path = options.development === true
-        ? "/api/dev/model-connection/test"
-        : accountEnabled
-          ? "/api/account/model-connection/test"
+      const path = accountEnabled
+        ? "/api/account/model-connection/test"
+        : options.development === true
+          ? "/api/dev/model-connection/test"
           : "/api/local/model-connection/test";
       const response = await fetchImpl(path, {
         method: "POST",
@@ -137,7 +149,6 @@ export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fet
         body: JSON.stringify({ expectedVersion: account?.version ?? 0, connection }),
       });
       account = (await response.json() as { connection: AccountModelSettings }).connection;
-      saved = structuredClone(connection);
       return structuredClone(account);
     },
     async removeAccountSettings() {

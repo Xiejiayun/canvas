@@ -89,4 +89,35 @@ export function registerGitHubCopilotConnectionContracts(harness: PostgresContra
       (error: unknown) => error instanceof UserModelConnectionStoreError && error.code === "conflicting_record");
     });
   });
+
+  test("GitHub Copilot rejects stale browser versions after disconnecting and recreating the connection", async () => {
+    await harness.withDatabase(async ({ client }) => {
+      const store = new PostgresGitHubCopilotConnectionStore(client);
+      const now = new Date().toISOString();
+      const actor = { tenantId: "tenant-1", actorId: "actor-1" };
+      const first = await store.connect({ ...actor, expectedVersion: 0,
+        githubUser: { id: "123", login: "first-account" }, credentialEnvelope: { ciphertext: "first" }, now });
+      const staleTab = await store.saveSettings({ ...actor, expectedVersion: first.version,
+        expectedAuthorizationId: first.authorizationId, model: "first-model", timeoutMs: 60_000, verifiedAt: now });
+      await store.disconnect(actor.tenantId, actor.actorId, staleTab.version);
+      const second = await store.connect({ ...actor, expectedVersion: 0,
+        githubUser: { id: "456", login: "second-account" }, credentialEnvelope: { ciphertext: "second" }, now });
+      const selected = await store.saveSettings({ ...actor, expectedVersion: second.version,
+        expectedAuthorizationId: second.authorizationId, model: "second-model", timeoutMs: 90_000, verifiedAt: now });
+      assert.ok(second.version > staleTab.version);
+      assert.ok(selected.version > second.version);
+      const conflict = (error: unknown) => error instanceof UserModelConnectionStoreError && error.code === "conflicting_record";
+      await assert.rejects(() => store.disconnect(actor.tenantId, actor.actorId, staleTab.version), conflict);
+      await assert.rejects(() => store.saveSettings({ ...actor, expectedVersion: staleTab.version,
+        expectedAuthorizationId: selected.authorizationId, model: "stale-browser-model", timeoutMs: 30_000, verifiedAt: now }), conflict);
+      assert.deepEqual(await store.get(actor.tenantId, actor.actorId), selected);
+      const reauthorized = await store.connect({ ...actor, expectedVersion: selected.version,
+        githubUser: second.githubUser, credentialEnvelope: { ciphertext: "reauthorized" }, now });
+      assert.ok(reauthorized.version > selected.version);
+      await store.deactivate(actor.tenantId, actor.actorId);
+      const inactive = await store.get(actor.tenantId, actor.actorId);
+      assert.ok(inactive !== undefined && inactive.version > reauthorized.version);
+      assert.equal(inactive.selected, false);
+    });
+  });
 }

@@ -2078,10 +2078,11 @@ const MIGRATIONS: readonly Migration[] = [
     version: 33,
     name: "github_copilot_connections",
     statements: [
+      `CREATE SEQUENCE github_copilot_connection_version AS BIGINT MAXVALUE 9007199254740991 NO CYCLE`,
       `CREATE TABLE user_github_copilot_connection (
          tenant_id TEXT NOT NULL,
          actor_id TEXT NOT NULL,
-         version BIGINT NOT NULL CHECK (version >= 1),
+         version BIGINT NOT NULL DEFAULT nextval('github_copilot_connection_version') CHECK (version >= 1 AND version <= 9007199254740991),
          authorization_id TEXT NOT NULL CHECK (authorization_id <> ''),
          credential_version TEXT NOT NULL CHECK (credential_version <> ''),
          github_user_id TEXT NOT NULL CHECK (github_user_id <> ''),

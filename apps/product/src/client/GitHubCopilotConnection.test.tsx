@@ -56,4 +56,17 @@ describe("GitHub Copilot connection settings", () => {
     expect(markup).not.toContain("Copilot model");
     expect(markup).not.toContain("Base URL");
   });
+
+  it("submits signed-in Web settings to the account and reserves local saving for anonymous and desktop sessions", () => {
+    const models = createBrowserModelConnectionClient();
+    const web = renderToStaticMarkup(<ModelConnectionDialog open models={models} accountAvailable accountOnly copilot={createGitHubCopilotClient()} onClose={() => undefined} />);
+    expect(web).toMatch(/<button type="submit"[^>]*>Save to account<\/button>/u);
+    expect(web).not.toContain("Save locally");
+    const anonymous = renderToStaticMarkup(<ModelConnectionDialog open models={models} copilot={createGitHubCopilotClient()} onClose={() => undefined} />);
+    expect(anonymous).toContain("Save locally");
+    expect(anonymous).not.toContain("Save to account");
+    const desktop = renderToStaticMarkup(<ModelConnectionDialog open models={models} accountAvailable onClose={() => undefined} />);
+    expect(desktop).toContain("Save locally");
+    expect(desktop).toMatch(/<button type="button"[^>]*>Save to account<\/button>/u);
+  });
 });
