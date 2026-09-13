@@ -3,6 +3,7 @@ import {
   countSelectableObjects,
   createPlaceholder,
   generationProgressForPhase,
+  generationProgressFields,
   prototypeSize,
   type CanvasTool,
   type CanvasFrame,
@@ -10,7 +11,7 @@ import {
   type CustomOutput,
   type DiagramType,
   type EntryPreset,
-  type GenerationPhase,
+  type GenerationProgressUpdate,
   type Point,
   type PromptScope,
   type Prototype,
@@ -95,7 +96,7 @@ export type WorkspaceAction =
   | { type: "movePrototype"; prototypeId: string; x: number; y: number }
   | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
   | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string }
-  | { type: "generationProgressed"; placeholderId: string; phase: GenerationPhase }
+  | { type: "generationProgressed"; placeholderId: string; phase: GenerationProgressUpdate }
   | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
   | { type: "generationFailed"; placeholderId: string; message: string }
   | { type: "conversationAdded"; entry: ConversationEntry }
@@ -357,6 +358,21 @@ function mutateSelectedUiNodes(
   }, label);
 }
 
+function completedGeneration(prototype: Prototype | undefined, pending: Prototype | undefined): Prototype | undefined {
+  if (prototype === undefined) return undefined;
+  const steps = prototype.generationSteps ?? pending?.generationSteps;
+  const sources = prototype.generationSources ?? pending?.generationSources;
+  return {
+    ...prototype,
+    ...(steps === undefined ? {} : {
+      generationSteps: sources === undefined ? steps.map((step) => ({ ...step, status: "complete" as const })) : structuredClone(steps),
+      generationSources: structuredClone(sources ?? []),
+      generationProgress: 100,
+      generationLabel: "Completed",
+    }),
+  };
+}
+
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
     case "setIntent": return { ...state, intent: action.value };
@@ -418,9 +434,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       };
     }
     case "workspaceLoaded": {
+      const pending = state.prototypes.find((prototype) => prototype.id === action.placeholderId);
+      const completed = completedGeneration(action.snapshot.prototypes[0], pending);
       const prototypes = placeWorkspacePrototypes([
         ...state.prototypes.filter((prototype) => prototype.id !== action.placeholderId),
-        ...action.snapshot.prototypes,
+        ...action.snapshot.prototypes.map((prototype, index) => index === 0 ? completed ?? prototype : prototype),
       ]);
       const resolved = prototypes[0];
       return withComputedSyncStatus({
@@ -434,7 +452,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         projectName: action.snapshot.projectName,
         prototypes,
         frames: structuredClone(action.snapshot.frames ?? []),
-        conversations: action.snapshot.conversations,
+        conversations: action.snapshot.conversations.map((entry) => entry.role === "assistant" && completed?.generationSteps !== undefined
+          ? { ...entry, generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [] } } : entry),
         selection: resolved === undefined ? { nodeIds: [] } : { prototypeId: resolved.id, nodeIds: [] },
         focusedPrototypeId: resolved?.id,
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
@@ -546,14 +565,17 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "generationProgressed": return {
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId && prototype.status === "generating"
-        ? { ...prototype, ...generationProgressForPhase(action.phase) }
+        ? { ...prototype, ...(typeof action.phase !== "string" ? generationProgressFields(action.phase)
+          : prototype.generationSources !== undefined ? { generationLabel: generationProgressForPhase(action.phase).generationLabel }
+          : generationProgressForPhase(action.phase)) }
         : prototype),
     };
     case "generationResolved": {
-      const prototypes = placeWithoutOverlaps(state.prototypes.map((prototype) => prototype.id === action.placeholderId ? action.prototype : prototype));
+      const completed = completedGeneration(action.prototype, state.prototypes.find((prototype) => prototype.id === action.placeholderId))!;
+      const prototypes = placeWithoutOverlaps(state.prototypes.map((prototype) => prototype.id === action.placeholderId ? completed : prototype));
       return record({
         ...state,
-        conversations: [...state.conversations, action.prompt, action.response],
+        conversations: [...state.conversations, action.prompt, { ...action.response, ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [] } }) }],
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
         selection: { prototypeId: action.prototype.id, nodeIds: [] },
       }, prototypes, "Generated structured draft");

@@ -17,7 +17,7 @@ import {
   type PublicModelConnection,
   type ModelEndpointResolver,
 } from "./model-connection.js";
-import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProvider } from "./prototype-generation-provider.js";
+import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress, type PrototypeGenerationProvider } from "./prototype-generation-provider.js";
 import type { GitHubCopilotConnectionService } from "./github-copilot-connection.js";
 
 export interface UserModelConnectionStorePort {
@@ -185,7 +185,7 @@ export class UserModelConnectionService {
     };
   }
 
-  async generate(actorId: string, raw: unknown) {
+  async generate(actorId: string, raw: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void) {
     const input = closedBody(raw, ["intent", "prototypeId", "artifactKind"]);
     const intent = input["intent"];
     const prototypeId = input["prototypeId"];
@@ -200,6 +200,8 @@ export class UserModelConnectionService {
       prototypeId: prototypeId.trim(),
       intent: intent.trim(),
       now: this.#now(),
+      ...(signal === undefined ? {} : { signal }),
+      ...(onProgress === undefined ? {} : { onProgress }),
     });
   }
 }
@@ -248,7 +250,7 @@ export function isUserModelConnectionRequest(raw: unknown): boolean {
 }
 
 export function createUserModelConnectionHandler(service: UserModelConnectionService) {
-  return async (raw: unknown, identity?: ProductRequestIdentity) => {
+  return async (raw: unknown, identity?: ProductRequestIdentity, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void) => {
     const request = envelope(raw);
     if (request === undefined) return response(400, { rejection: { code: "invalid_request", message: "Request must be a closed HTTP envelope." } });
     if (identity === undefined) return response(401, { rejection: { code: "authentication_required", message: "Sign in to manage an account model connection." } });
@@ -266,7 +268,7 @@ export function createUserModelConnectionHandler(service: UserModelConnectionSer
         return response(200, await service.test(identity.actorId, body["connection"]));
       }
       if (pathname === "/api/account/model-connection/generate" && request.method === "POST") {
-        return response(200, await service.generate(identity.actorId, request.body));
+        return response(200, await service.generate(identity.actorId, request.body, signal, onProgress));
       }
       if (pathname === "/api/account/model-connection" && request.method === "PUT") {
         const body = closedBody(request.body, ["expectedVersion", "connection"]);

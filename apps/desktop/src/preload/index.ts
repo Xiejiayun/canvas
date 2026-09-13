@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { generatePrototypeWithProgress } from "./generation-ipc.js";
+import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 
 contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
   platform: process.platform,
@@ -35,7 +37,7 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
     getSettings: (): Promise<unknown> => ipcRenderer.invoke("models:get-settings") as Promise<unknown>,
     saveSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-settings", input) as Promise<unknown>,
     testConnection: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:test-connection", input) as Promise<unknown>,
-    generatePrototype: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:generate-prototype", input) as Promise<unknown>,
+    generatePrototype: (input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void): Promise<unknown> => generatePrototypeWithProgress(ipcRenderer, input, onProgress),
     getAccountSettings: (): Promise<unknown> => ipcRenderer.invoke("models:get-account-settings") as Promise<unknown>,
     saveAccountSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-account-settings", input) as Promise<unknown>,
     removeAccountSettings: (): Promise<void> => ipcRenderer.invoke("models:remove-account-settings") as Promise<void>,

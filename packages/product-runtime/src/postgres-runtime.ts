@@ -69,6 +69,7 @@ import type { ProductRuntimeConfig } from "./config.js";
 import {
   AerialPrototypeGenerationProvider,
   deterministicPrototypeGenerationProvider,
+  type PrototypeGenerationProgress,
 } from "./prototype-generation-provider.js";
 import {
   AerialPrototypeSemanticEditProvider,
@@ -213,6 +214,7 @@ export type ProductRuntimeApiHandler = (
   raw: unknown,
   identity?: ProductRequestIdentity,
   signal?: AbortSignal,
+  onProgress?: (progress: PrototypeGenerationProgress) => void,
 ) => Promise<{ statusCode: number; body: unknown; headers?: Record<string, string> }>;
 
 type ProductRuntimeApiResponse = Awaited<ReturnType<ProductRuntimeApiHandler>>;
@@ -1329,7 +1331,7 @@ export function createPostgresRuntimeComposition(
           actorId,
           authorizeProject,
         });
-        return (raw: unknown) => {
+        return (raw: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void) => {
           const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
             ? (raw as Record<string, unknown>)["path"]
             : undefined;
@@ -1338,12 +1340,12 @@ export function createPostgresRuntimeComposition(
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders\/[^/]+\/syntheses(?:\/|\?|$)/u.test(path)) return researchFolderSynthesisHandler(raw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/image-assets(?:\/|\?|$)/u.test(path)) return imageAssetHandler(raw);
-          return workspaceLifecycleHandler(raw);
+          return workspaceLifecycleHandler(raw, undefined, signal, onProgress);
         };
       };
-      const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+      const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity, signal, onProgress) => {
         if (isUserModelConnectionRequest(raw)) {
-          return userModelConnectionHandler(raw, requestIdentity(config, suppliedIdentity));
+          return userModelConnectionHandler(raw, requestIdentity(config, suppliedIdentity), signal, onProgress);
         }
         if (isProjectWebhookRequest(raw)) {
           const identity = requestIdentity(config, suppliedIdentity);
@@ -1396,7 +1398,7 @@ export function createPostgresRuntimeComposition(
         if (isProjectMembershipRequest(raw, config.projectId)) {
           return projectAccessResponse(authorized.access);
         }
-        return requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId)(raw));
+        return requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId)(raw, signal, onProgress));
       };
       const serviceIdentity: ProductRequestIdentity = {
         actorId: config.agentActorId,

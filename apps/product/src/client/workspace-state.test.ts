@@ -24,6 +24,28 @@ function durableSnapshot(): WorkspaceSnapshot {
 }
 
 describe("workspace reducer", () => {
+  it("retains prompt-specific TODOs and sources through rendering and completion", () => {
+    const progress = { steps: [{ id: "github-docs", label: "Read the GitHub architecture docs", status: "complete" as const }], sources: [{ title: "GitHub docs", url: "https://docs.github.com/" }] };
+    const started = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating" });
+    const planned = workspaceReducer(started, { type: "generationProgressed", placeholderId: "pending", phase: progress });
+    const rendering = workspaceReducer(planned, { type: "generationProgressed", placeholderId: "pending", phase: "rendering" });
+    expect(rendering.prototypes[0]?.generationSteps).toEqual(progress.steps);
+    const completed = workspaceReducer(rendering, { type: "generationResolved", placeholderId: "pending", prototype: createMobilePrototype("result", "Docs", { x: 0, y: 0 }), prompt: { id: "question", role: "user", text: "Research GitHub", createdAt: "now" }, response: { id: "answer", role: "assistant", text: "Done", createdAt: "now" } });
+    expect(completed.prototypes[0]?.generationSources).toEqual(progress.sources);
+    expect(completed.conversations[1]?.generationProgress).toEqual(progress);
+    const late = workspaceReducer(completed, { type: "generationProgressed", placeholderId: "pending", phase: { ...progress, sources: [] } });
+    expect(late.prototypes).toEqual(completed.prototypes);
+  });
+
+  it("preserves completed TODOs and source evidence on a failed step", () => {
+    const started = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 } });
+    const planned = workspaceReducer(started, { type: "generationProgressed", placeholderId: "pending", phase: { steps: [{ id: "search", label: "Search", status: "complete" }, { id: "draw", label: "Draw", status: "active" }], sources: [{ title: "Docs", url: "https://docs.github.com" }] } });
+    const failed = workspaceReducer(planned, { type: "workspaceFailed", placeholderId: "pending", message: "Generation failed" });
+    expect(failed.prototypes[0]?.generationSteps?.map((step) => step.status)).toEqual(["complete", "failed"]);
+    expect(failed.prototypes[0]?.generationSources).toHaveLength(1);
+    expect(failed.busyGenerationIds).toEqual([]);
+  });
+
   it("loads session history without auto-opening and supports home navigation", () => {
     const initial = createInitialWorkspaceState();
     const loaded = workspaceReducer(initial, { type: "sessionLoaded", snapshot: snapshot() });
