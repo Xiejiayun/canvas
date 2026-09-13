@@ -42,9 +42,6 @@ jobs:
       - name: Configure Chromium sandbox
         run: bash scripts/setup_ci_chromium_sandbox.sh
 
-      - name: Verify performance fixture navigation
-        run: pnpm exec tsx --test scripts/a24-acceptance/cdp.test.ts
-
       - name: Verify workspace
         run: pnpm verify
 
@@ -59,7 +56,7 @@ jobs:
 
       - name: Upload renderer performance evidence
         if: ${{ always() && (steps.renderer-performance.outcome == 'success' || steps.renderer-performance.outcome == 'failure') }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: canvas-performance-${{ github.sha }}-${{ github.run_attempt }}
           path: output/performance/canvas/

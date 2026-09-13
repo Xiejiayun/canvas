@@ -176,7 +176,7 @@ async function pollUntil(browser: CdpBrowser, expression: string, timeoutMs: num
 }
 
 async function openFixture(browser: CdpBrowser, baseUrl: string): Promise<{ visibleObjects: number; flowNodes: number; dclMs: number; nearPrototypeMounted: boolean; farPrototypeMounted: boolean }> {
-  await browser.navigate(`${baseUrl}/?rendererSpike=1`, { acceptBeforeUnload: true });
+  await browser.navigate(`${baseUrl}/?rendererSpike=1`);
   await pollUntil(browser, `document.readyState === 'complete'`, 20_000);
   const dclMs = await browser.evaluate<number>(`Math.round(performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd ?? -1)`);
   await pollUntil(browser, `!!document.querySelector('.session-card, .infinite-canvas')`, 15_000);

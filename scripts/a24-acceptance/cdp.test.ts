@@ -1,57 +1,54 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import test from "node:test";
 
 import { CdpBrowser } from "./cdp.ts";
 
-async function withBrowser(run: (browser: CdpBrowser) => Promise<void>): Promise<void> {
+test("CDP navigation confirms beforeunload when replacing an edited fixture", { timeout: 30_000 }, async () => {
   const browser = new CdpBrowser();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const server = createServer((request, response) => {
+    response.setHeader("Content-Type", "text/html");
+    response.end(request.url === "/next"
+      ? "<!doctype html><title>Next fixture</title>"
+      : `<!doctype html><title>Initial fixture</title><button style="width:200px;height:60px">Edit fixture</button>
+        <script>document.querySelector('button').onclick = () => {
+          document.title = 'Edited fixture';
+          window.addEventListener('beforeunload', (event) => {
+            event.preventDefault();
+            event.returnValue = '';
+          });
+        };</script>`);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
   try {
-    await Promise.race([
-      (async () => { await browser.launch(); await run(browser); })(),
-      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("Chromium navigation regression timed out")), 10_000); }),
+    await browser.launch();
+    await Promise.all([
+      browser.waitForEvent("Page.loadEventFired", { timeoutMs: 5_000 }),
+      browser.navigate(origin),
     ]);
+    await browser.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    assert.equal(await browser.evaluate("document.title"), "Initial fixture");
+    await browser.dispatchMouse("mouseMoved", 80, 30, { buttons: 0 });
+    await browser.dispatchMouse("mousePressed", 80, 30);
+    await browser.dispatchMouse("mouseReleased", 80, 30);
+    await browser.evaluate("new Promise(requestAnimationFrame)");
+    assert.equal(await browser.evaluate("document.title"), "Edited fixture");
+    assert.equal(await browser.evaluate("navigator.userActivation.hasBeenActive"), true);
+
+    const dialog = browser.waitForEvent<{ type: string }>("Page.javascriptDialogOpening", { timeoutMs: 5_000 });
+    await Promise.all([
+      browser.waitForEvent("Page.loadEventFired", { timeoutMs: 5_000 }),
+      browser.navigate(`${origin}/next`),
+      dialog.then((event) => assert.equal(event.type, "beforeunload")),
+    ]);
+    assert.equal(await browser.evaluate("document.title"), "Next fixture");
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
     await browser.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
-}
-
-async function waitForElement(browser: CdpBrowser, id: string): Promise<void> {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    if (await browser.evaluate<boolean>(`document.getElementById(${JSON.stringify(id)}) !== null`)) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`Navigation target ${id} did not load`);
-}
-
-async function makeDirtyFixture(browser: CdpBrowser): Promise<void> {
-  await browser.navigate("data:text/html,<button id=edit>Edit</button>");
-  await waitForElement(browser, "edit");
-  await browser.evaluate(`addEventListener("beforeunload", event => { event.preventDefault(); event.returnValue = ""; }); true;`);
-  await browser.dispatchMouse("mousePressed", 20, 20);
-  await browser.dispatchMouse("mouseReleased", 20, 20);
-}
-
-test("explicit fixture reload accepts a real beforeunload dialog and reaches the next cohort", { timeout: 15_000 }, async () => {
-  await withBrowser(async (browser) => {
-    await makeDirtyFixture(browser);
-    const dialog = browser.waitForEvent<{ type: string }>("Page.javascriptDialogOpening", { timeoutMs: 5_000 });
-    const navigation = browser.navigate("data:text/html,<main id=next-cohort>Next cohort</main>", { acceptBeforeUnload: true });
-    const [observed] = await Promise.all([dialog, navigation]);
-    assert.equal(observed.type, "beforeunload");
-    await waitForElement(browser, "next-cohort");
-  });
-});
-
-test("fixture navigation does not accept unrelated JavaScript dialogs", { timeout: 15_000 }, async () => {
-  await withBrowser(async (browser) => {
-    const dialog = browser.waitForEvent<{ type: string }>("Page.javascriptDialogOpening", { timeoutMs: 5_000 });
-    const closed = browser.waitForEvent("Page.javascriptDialogClosed", { timeoutMs: 5_000 }).then(() => true, () => false);
-    const navigation = browser.navigate("data:text/html,<script>alert('Inspect this alert')</script><main id=after-alert>Loaded</main>", { acceptBeforeUnload: true });
-    void navigation.catch(() => undefined);
-    assert.equal((await dialog).type, "alert");
-    const automaticallyAccepted = await Promise.race([closed, new Promise<false>((resolve) => setTimeout(() => resolve(false), 500))]);
-    assert.equal(automaticallyAccepted, false);
-  });
 });

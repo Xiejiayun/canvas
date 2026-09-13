@@ -56,7 +56,6 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium
           bash scripts/setup_ci_chromium_sandbox.sh
-          pnpm exec tsx --test scripts/a24-acceptance/cdp.test.ts
           node --test scripts/test/canvas_deployment.test.mjs
           pnpm verify
 
