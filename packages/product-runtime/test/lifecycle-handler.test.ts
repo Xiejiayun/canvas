@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { DurableTaskAttempt } from "@societas/agent-lifecycle";
+import { AgentLifecycleRejected, type DurableTaskAttempt } from "@societas/agent-lifecycle";
 import type {
   AgentLifecycleTransportFacade,
   CancelTaskCommand,
@@ -11,6 +11,7 @@ import type {
 
 import {
   createPostgresLifecycleHandler,
+  GenerationInteractionBroker,
   type ProductRuntimeConfig,
   type ProductRuntimeIdentitySource,
 } from "../src/index.js";
@@ -211,7 +212,7 @@ test("retry preloads the current attempt and mints the exact next attempt", asyn
   const handler = createPostgresLifecycleHandler(
     facade,
     CONFIG,
-    identity(["attempt-next", "event-retry"]),
+    identity(["attempt-next"]),
   );
 
   const response = await handler({
@@ -227,8 +228,9 @@ test("retry preloads the current attempt and mints the exact next attempt", asyn
   assert.equal(command.freshAttempt.id, "attempt-next");
   assert.equal(command.freshAttempt.attemptNumber, 2);
   assert.equal(command.freshAttempt.taskId, TASK_ID);
-  assert.equal(command.outboxEvent.eventId, "event-retry");
+  assert.equal(command.outboxEvent.eventId, "agent.task.queued.v1:attempt-next:0");
   assert.equal(command.outboxEvent.causationId, "attempt-next");
+  assert.deepEqual(command.outboxEvent.payload, { taskId: TASK_ID, attemptId: "attempt-next", status: "queued", leaseVersion: 0 });
 });
 
 test("cancel binds its event to the durable current attempt", async () => {
@@ -245,7 +247,7 @@ test("cancel binds its event to the durable current attempt", async () => {
   const handler = createPostgresLifecycleHandler(
     facade,
     CONFIG,
-    identity(["event-cancel"]),
+    identity([]),
   );
 
   const response = await handler({
@@ -257,9 +259,10 @@ test("cancel binds its event to the durable current attempt", async () => {
   assert.equal(response.statusCode, 200);
   assert.ok(command);
   assert.equal(command.expectedVersion, 4);
-  assert.equal(command.outboxEvent.eventId, "event-cancel");
+  assert.equal(command.outboxEvent.eventId, `agent.attempt.terminal.v1:${ATTEMPT_ID}:1`);
   assert.equal(command.outboxEvent.correlationId, TASK_ID);
   assert.equal(command.outboxEvent.causationId, ATTEMPT_ID);
+  assert.deepEqual(command.outboxEvent.payload, { taskId: TASK_ID, attemptId: ATTEMPT_ID, status: "cancelled", leaseVersion: 1 });
 });
 
 function facadeStub(
@@ -275,3 +278,31 @@ function facadeStub(
     ...overrides,
   };
 }
+
+test("successful durable cancellation aborts a queued provider scope, while stale or foreign cancellation does not", async () => {
+  const broker = new GenerationInteractionBroker();
+  const current = taskAttempt();
+  current.task.task.requestedByActorId = CONFIG.callerActorId;
+  const scope = broker.createTaskScope({ actorId: CONFIG.callerActorId, taskId: TASK_ID });
+  const pending = scope.onInteraction({ kind: "question", question: "Confirm the queued edit" });
+  const rejected = assert.rejects(pending, /no longer active/u);
+  try {
+  let allowCancel = false;
+  let cancellations = 0;
+  const facade = facadeStub({
+    getCurrentTaskAttempt: async () => current,
+    cancelTask: async () => { cancellations++; if (!allowCancel) throw new AgentLifecycleRejected({ code: "expected_version_mismatch", message: "stale cancellation" }); return current; },
+  });
+  const raw = { method: "POST", path: `/api/boards/${BOARD_ID}/agent-tasks/${TASK_ID}/cancel`, body: { expectedVersion: 4 } };
+  const foreign = createPostgresLifecycleHandler(facade, { ...CONFIG, callerActorId: "foreign" }, identity(["event-forbidden"]), broker, "foreign");
+  assert.equal((await foreign(raw)).statusCode, 404);
+  assert.equal(cancellations, 0); assert.equal(scope.signal.aborted, false);
+  const handler = createPostgresLifecycleHandler(facade, CONFIG, identity(["event-stale", "event-cancel"]), broker, CONFIG.callerActorId);
+  assert.equal((await handler(raw)).statusCode, 409);
+  assert.equal(scope.signal.aborted, false);
+  allowCancel = true;
+  assert.equal((await handler(raw)).statusCode, 200);
+  await rejected; assert.equal(scope.signal.aborted, true);
+  assert.deepEqual(broker.pending(CONFIG.callerActorId, TASK_ID), []);
+  } finally { broker.close(); await rejected; }
+});

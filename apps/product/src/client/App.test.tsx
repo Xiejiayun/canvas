@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, shouldWarnBeforeWorkspaceUnload } from "./App";
+import { App, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, scopedPromptTargetError, shouldWarnBeforeWorkspaceUnload } from "./App";
 import { AccessRequestScreen } from "./WorkspaceAccessGate";
 import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
@@ -13,7 +13,42 @@ import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } fr
 
 const NOW = "2026-07-31T08:00:00.000Z";
 
+it("shows a failed edit request even when no task could be selected", () => {
+  const markup = renderToStaticMarkup(<CanvasAssistant state={createInitialWorkspaceState()} operator={{ ...initialOperatorState, rejection: { code: "model_connection_required", message: "Connect an account model before editing this artifact." } }} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+  expect(markup).toContain('role="alert"');
+  expect(markup).toContain("Connect an account model before editing this artifact.");
+});
+
 describe("prompt artifact routing", () => {
+  it("rejects missing and stale edit targets without routing them to artifact creation", () => {
+    const state = createInitialWorkspaceState();
+    state.prototypes = [];
+    state.selection = { nodeIds: [] };
+    for (const scope of ["prototype", "page", "selection"] as const) {
+      state.promptScope = scope;
+      expect(scopedPromptTargetError(state)).toContain("Select an artifact");
+    }
+    state.promptScope = "canvas";
+    expect(scopedPromptTargetError(state)).toBeUndefined();
+
+    const prototype = createWebPrototype("editable", "Dashboard", { x: 0, y: 0 });
+    state.prototypes = [prototype];
+    state.selection = { prototypeId: prototype.id, nodeIds: [] };
+    state.promptScope = "page";
+    expect(scopedPromptTargetError(state)).toBeUndefined();
+    state.selection.pageId = "removed-page";
+    expect(scopedPromptTargetError(state)).toContain("Select an existing page");
+    delete state.selection.pageId;
+    state.promptScope = "selection";
+    expect(scopedPromptTargetError(state)).toContain("Select existing objects");
+    state.selection.nodeIds = ["removed-node"];
+    expect(scopedPromptTargetError(state)).toContain("Select existing objects");
+    state.selection.nodeIds = [prototype.pages[0]!.nodes[0]!.id];
+    expect(scopedPromptTargetError(state)).toBeUndefined();
+    prototype.status = "generating";
+    expect(scopedPromptTargetError(state)).toContain("finish generating");
+  });
+
   it("preserves requested diagrams when the prompt also requests web search", () => {
     expect(recommendedPreset("Use web search to research GitHub Actions, then create an architecture diagram")).toBe("custom");
     expect(recommendedPreset("Search for mobile app authentication and draw a sequence diagram")).toBe("custom");
@@ -638,4 +673,23 @@ describe("A25 product client", () => {
     expect(viewer).toContain("remains as resolved history");
     expect(viewer).not.toContain("Place comment</button>");
   });
+});
+
+
+it("keeps questions and permission choices visible for concurrent generations", () => {
+  let state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "first", anchor: { x: 0, y: 0 }, label: "First" });
+  state = workspaceReducer(state, { type: "generationStarted", placeholderId: "second", anchor: { x: 500, y: 0 }, label: "Second" });
+  const expiresAt = "2099-01-01T00:00:00Z";
+  const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} generationInteractions={[
+    { placeholderId: "first", interaction: { id: "question-1", expiresAt, kind: "question", question: "Which platform should the first draft use?", choices: ["Web", "Mobile"], allowFreeform: false } },
+    { placeholderId: "second", interaction: { id: "permission-2", expiresAt, kind: "permission", toolName: "shell", description: "Build the second draft", details: "npm run build" } },
+  ]} onGenerationInteractionResponse={async () => undefined} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+  expect(markup).toContain("Which platform should the first draft use?");
+  expect(markup).toContain('type="radio"');
+  expect(markup).toContain("Send answer");
+  expect(markup).toContain("Build the second draft");
+  expect(markup).toContain("Approve once");
+  expect(markup).toContain("Reject");
+  expect(markup).toContain("npm run build");
+  expect(markup).not.toContain('aria-label="Your answer"');
 });

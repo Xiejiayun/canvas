@@ -196,7 +196,37 @@ test("a failed OpenAI save keeps Copilot selected", async () => {
   assert.equal(deactivated, false);
 });
 
-test("account Copilot generation forwards trusted progress and abort signals through the closed handler", async () => {
+test("account generation accepts canonical local edits without durable Board records and rejects invalid scope before the provider", async () => {
+  const store = new MemoryStore();
+  const document = (await deterministicPrototypeGenerationProvider.generate({ kind: "web", prototypeId: "desktop-local", intent: "Dashboard", now: "2026-09-13T00:00:00Z" })).document;
+  if (document.kind !== "ui") throw new Error("UI required");
+  document.sourceFiles = [{ path: "src/dashboard.tsx", content: "export const retained = true;" }];
+  const observed: unknown[] = [];
+  const service = new UserModelConnectionService(store, { tenantId: "tenant-1", allowLoopbackHttp: false, copilot: { deactivate: async () => {}, resolveProvider: async () => ({ id: "github-copilot", generate: async (input) => { observed.push(input.artifactEdit); return { document, providerId: "github-copilot" }; } }) } });
+  const handler = createUserModelConnectionHandler(service);
+  const pageId = document.pageOrder[0]!;
+  const nodeId = Object.keys(document.pages[pageId]!.nodes)[0]!;
+  const request = { method: "POST", path: "/api/account/model-connection/generate", body: { intent: "Improve this local artifact", prototypeId: document.prototypeId, artifactKind: "web", artifactEdit: { document, scope: "selection", pageId, semanticObjectIds: [nodeId] } } };
+  for (const scope of ["prototype", "page", "selection"]) {
+    const artifactEdit = { ...request.body.artifactEdit, scope };
+    const result = await handler({ ...request, body: { ...request.body, artifactEdit } }, identity);
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(observed.at(-1), artifactEdit);
+  }
+  for (const artifactEdit of [
+    { ...request.body.artifactEdit, scope: "canvas" },
+    { ...request.body.artifactEdit, pageId: "missing" },
+    { ...request.body.artifactEdit, semanticObjectIds: ["missing"] },
+    { ...request.body.artifactEdit, semanticObjectIds: ["constructor"] },
+    { ...request.body.artifactEdit, pageId: "constructor" },
+    { ...request.body.artifactEdit, document: { ...document, prototypeId: "other" } },
+    { ...request.body.artifactEdit, onInteraction: "untrusted" },
+  ]) assert.equal((await handler({ ...request, body: { ...request.body, artifactEdit } }, identity)).statusCode, 400);
+  assert.equal(observed.length, 3);
+  assert.equal(store.values.size, 0);
+});
+
+test("account Copilot generation forwards trusted progress, user interactions, and abort signals through the closed handler", async () => {
   const controller = new AbortController();
   const progress = {
     steps: [{ id: "research", label: "Research the requested app", status: "complete" as const }],
@@ -215,6 +245,7 @@ test("account Copilot generation forwards trusted progress and abort signals thr
           generate: async (input) => {
             providerCalls++;
             assert.equal(input.signal, controller.signal);
+            assert.deepEqual(await input.onInteraction?.({ kind: "question", question: "Which platform?" }), { kind: "answer", answer: "Web", wasFreeform: true });
             input.onProgress?.(progress);
             return { ...await deterministicPrototypeGenerationProvider.generate(input), providerId: "github-copilot", progress };
           },
@@ -224,11 +255,15 @@ test("account Copilot generation forwards trusted progress and abort signals thr
   });
   const handler = createUserModelConnectionHandler(service);
   const request = { method: "POST", path: "/api/account/model-connection/generate", body: { intent: "Research and build", prototypeId: "prototype-1", artifactKind: "web" } };
-  const response = await handler(request, identity, controller.signal, (event) => observed.push(event));
+  const response = await handler(request, identity, controller.signal, (event) => observed.push(event), async (question) => {
+    assert.equal(question.kind, "question");
+    return { kind: "answer", answer: "Web", wasFreeform: true };
+  });
   assert.equal(response.statusCode, 200);
   assert.deepEqual((response.body as { progress: unknown }).progress, progress);
   assert.deepEqual(observed, [progress]);
   assert.equal((await handler({ ...request, onProgress: "untrusted" }, identity)).statusCode, 400);
+  assert.equal((await handler({ ...request, body: { ...request.body, onInteraction: "untrusted" } }, identity)).statusCode, 400);
   assert.equal((await handler({ ...request, body: { ...request.body, onProgress: "untrusted" } }, identity)).statusCode, 400);
   assert.equal((await handler(request)).statusCode, 401);
   assert.equal(providerCalls, 1);

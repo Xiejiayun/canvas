@@ -6,3 +6,4 @@ export * from "./ui-presentation.js";
 export * from "./ui-reference-prototypes.js";
 export * from "./ui-quality.js";
 export * from "./ui-renderer.js";
+export * from "./diagram-svg.js";

@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
+import { Script } from "node:vm";
+import ts from "typescript";
 
 import {
   generateDemoPrototype,
@@ -159,4 +161,24 @@ test("UI render document contains every page without scripts or external resourc
 test("UI deliverable builder fails closed for non-UI revisions", () => {
   assert.throws(() => buildUiDeliverable(revision("diagram")), /Only UI Prototype revisions/u);
   assert.throws(() => buildUiRenderDocument(revision("diagram")), /Only UI Prototype revisions/u);
+});
+
+
+test("exported React entry mounts through the browser document rather than the artifact object", () => {
+  const source = archiveEntries(buildUiDeliverable(revision()).zip.bytes).get("src/main.tsx")!.toString("utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const root = { id: "root" };
+  let mounted: unknown;
+  new Script(compiled).runInNewContext({
+    exports: {},
+    document: { getElementById(id: string) { assert.equal(id, "root"); return root; } },
+    require(name: string) {
+      if (name === "react-dom/client") return { createRoot(element: unknown) { mounted = element; return { render() {} }; } };
+      if (name === "react/jsx-runtime") return { jsx: (component: unknown) => ({ component }), jsxs: (component: unknown) => ({ component }) };
+      if (name === "./prototype") return { default: revision().document };
+      if (name === "react" || name === "./styles.css" || name === "./runtime.js") return {};
+      throw new Error(`Unexpected generated import: ${name}`);
+    },
+  });
+  assert.equal(mounted, root);
 });

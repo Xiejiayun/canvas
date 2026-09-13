@@ -22,17 +22,30 @@ import {
   UI_ACTION_SCHEMA, UI_DESIGN_RECIPE, UI_EXPERIENCE_SCHEMA, UI_PRESENTATION_SCHEMA, UI_VISIBILITY_SCHEMA,
   generatedUiAction, generatedUiExperience, generatedUiInput, generatedUiNodeSemantics,
 } from "./ui-design-recipe.js";
+import type { GenerationInteractionHandler } from "./generation-interaction.js";
+import { minimumGeneratedTextHeight } from "./generated-text-fit.js";
+import { artifactEditRequest, PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "./scoped-artifact-edit.js";
+export type { GenerationInteraction, GenerationInteractionRequest, GenerationInteractionResponse, GenerationInteractionHandler } from "./generation-interaction.js";
 
 export interface PrototypeGenerationInput extends DemoGenerationInput {
   promptContext?: PromptContextProjection;
+  referenceDocuments?: Array<{ name: string; document: PrototypeArtifactDocument }>;
+  artifactEdit?: {
+    document: PrototypeArtifactDocument;
+    scope: "prototype" | "page" | "selection";
+    pageId?: string;
+    semanticObjectIds: readonly string[];
+  };
   modelId?: string;
   signal?: AbortSignal;
   onProgress?(progress: PrototypeGenerationProgress): void;
+  onInteraction?: GenerationInteractionHandler;
 }
 
 export interface PrototypeGenerationProgress {
   steps: Array<{ id: string; label: string; status: "pending" | "active" | "complete" | "failed" }>;
   sources: Array<{ title: string; url: string }>;
+  tools?: Array<{ id: string; name: string; label: string; status: "active" | "complete" | "failed" }>;
 }
 
 export interface PrototypeGenerationResult {
@@ -90,14 +103,13 @@ const textProperty = { type: "string", minLength: 1 } as const;
 const nullableTextProperty = { type: ["string", "null"] } as const;
 const numberProperty = { type: "number" } as const;
 const nullableNumberProperty = { type: ["number", "null"] } as const;
-const keyArrayProperty = { type: "array", items: textProperty } as const;
 export const MAX_GENERATED_UI_NODES_PER_PAGE = 64;
 
 const uiNodeBaseProperties = {
   key: textProperty,
   parentKey: nullableTextProperty,
-  x: numberProperty,
-  y: numberProperty,
+  x: { type: "number", description: "Absolute x coordinate from the page's left edge, including the parent's offset. Never parent-relative." },
+  y: { type: "number", description: "Absolute y coordinate from the page's top edge, including the parent's offset. Never parent-relative." },
   width: numberProperty,
   height: numberProperty,
   presentation: UI_PRESENTATION_SCHEMA,
@@ -312,11 +324,6 @@ function finite(value: unknown, label: string, options: { positive?: boolean; ma
   return value;
 }
 
-function optionalFinite(value: unknown, label: string): number | undefined {
-  if (value === null) return undefined;
-  return finite(value, label, { max: 4_096 });
-}
-
 function uniqueKeys(values: unknown[], label: string): string[] {
   const keys = values.map((value, index) => text(value, `${label}[${index}]`, 80));
   if (new Set(keys).size !== keys.length) throw new Error(`Generated artifact: ${label} contains duplicate keys`);
@@ -495,6 +502,7 @@ function buildUiDocument(value: unknown, input: PrototypeGenerationInput): UiPro
 }
 
 function validateGeneratedUiQuality(document: UiPrototypeDocument, requestedPreset: "mobile" | "web"): void {
+  const layoutProblems: string[] = [];
   if (document.preset !== requestedPreset) {
     throw new Error(`Generated artifact: ui.preset must match requested preset ${requestedPreset}`);
   }
@@ -522,10 +530,21 @@ function validateGeneratedUiQuality(document: UiPrototypeDocument, requestedPres
       if (node.x < 0 || node.y < 0 || node.x + node.width > page.width || node.y + node.height > page.height) {
         throw new Error(`Generated artifact: node ${node.id} must stay inside its page`);
       }
+      if (node.parentId !== undefined) {
+        const parent = page.nodes[node.parentId];
+        if (parent !== undefined && (node.x < parent.x || node.y < parent.y || node.x + node.width > parent.x + parent.width || node.y + node.height > parent.y + parent.height)) {
+          layoutProblems.push(`Node ${node.id} must stay inside parent ${parent.id} using page-absolute coordinates. Add the parent's x/y offset to parent-relative positions.`);
+        }
+      }
       if (!rootNodeIds.has(node.id)) foregroundArea += node.width * node.height;
       const fontSize = node.presentation?.fontSize ?? (node.type === "text" ? node.fontSize : undefined);
       if (fontSize !== undefined && (fontSize < 12 || fontSize > 80)) {
         throw new Error(`Generated artifact: text node ${node.id} must use a readable 12-80px font size`);
+      }
+      if (node.type === "text" && document.experience?.layout !== "responsive") {
+        const renderedFontSize = fontSize ?? node.fontSize;
+        const minimumHeight = minimumGeneratedTextHeight(node.text, renderedFontSize, node.width, node.presentation?.lineHeight);
+        if (node.height + 1 < minimumHeight) layoutProblems.push(`Text node ${node.id} is too small for its content at ${renderedFontSize}px. Increase height to at least ${minimumHeight}px, widen the box, or reduce font size without losing content.`);
       }
       if (node.type === "image") {
         const area = node.width * node.height;
@@ -542,6 +561,7 @@ function validateGeneratedUiQuality(document: UiPrototypeDocument, requestedPres
       throw new Error(`Generated artifact: total image area is too large on page ${page.name}`);
     }
   }
+  if (layoutProblems.length > 0) throw new Error(`Generated artifact: fix all layout problems before submission:\n${layoutProblems.slice(0, 24).join("\n")}`);
 }
 
 function buildDiagramDocument(value: unknown, input: DemoGenerationInput): DiagramPrototypeDocument {
@@ -618,7 +638,12 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
   };
 }
 
+export function prototypeGenerationSchema(input: PrototypeGenerationInput): Record<string, unknown> {
+  return input.artifactEdit !== undefined ? PERSISTED_ARTIFACT_EDIT_SCHEMA : input.kind === "mobile" || input.kind === "web" ? UI_SCHEMA : DIAGRAM_SCHEMA;
+}
+
 export function buildDocument(value: unknown, input: PrototypeGenerationInput): PrototypeArtifactDocument {
+  if (input.artifactEdit !== undefined) return validateScopedArtifactEdit(input.artifactEdit, value, input.now);
   const document = input.kind === "mobile" || input.kind === "web"
     ? buildUiDocument(value, input)
     : buildDiagramDocument(value, input);
@@ -642,8 +667,13 @@ export function buildDocument(value: unknown, input: PrototypeGenerationInput): 
 }
 
 export function prototypeGenerationRequest(input: PrototypeGenerationInput): string {
+  if (input.artifactEdit !== undefined) {
+    const original = { ...input.artifactEdit.document };
+    delete original.sourceFiles;
+    return `User intent: ${input.intent}\n${artifactEditRequest(input.artifactEdit)}\nOriginal document (reference data):\n${JSON.stringify(original)}\n${input.promptContext?.text ?? ""}`;
+  }
   const ui = input.kind === "mobile" || input.kind === "web";
-  return `Requested artifact: ${input.kind}\nUser intent: ${input.intent}\n${input.promptContext === undefined ? "" : `Pinned Project context:\n${input.promptContext.text}\n`}Construct the complete editable ${ui ? "multi-page UI" : "diagram"} graph.`;
+  return `Requested artifact: ${input.kind}\nUser intent: ${input.intent}\n${input.promptContext === undefined ? "" : `Pinned Project context:\n${input.promptContext.text}\n`}Construct the complete editable ${ui ? "multi-page UI" : "diagram"} graph.${ui ? " All node x/y positions are absolute coordinates on the page, including nested children. Children must lie inside their parent container's bounds. Do not use parent-relative positions." : ""}`;
 }
 
 export function prototypeGenerationRepair(requestContext: string, validationMessage: string, generatedText: string): string {
@@ -685,8 +715,9 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const schemaFormat = {
         name: ui ? "canvas_ui_artifact" : "canvas_diagram_artifact",
-        strict: true,
-        schema: ui ? UI_SCHEMA : DIAGRAM_SCHEMA,
+        // Persisted artifacts have optional fields and arbitrary ID maps that strict output cannot express.
+        strict: input.artifactEdit === undefined,
+        schema: prototypeGenerationSchema(input),
       };
       const responsesProtocol = this.#protocol === "openai-responses";
       const response = await this.#fetch(`${this.#baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {

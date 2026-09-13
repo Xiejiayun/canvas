@@ -40,3 +40,16 @@ describe("prototype preview HTML", () => {
     expect(value).not.toContain(">Image</span>");
   });
 });
+
+
+it("preserves authored text geometry in the shared preview without injecting text padding or borders", () => {
+  const prototype = createWebPrototype("artifact-1", "Harbor", { x: 0, y: 0 });
+  const heading = prototype.pages[0]!.nodes.find((node) => node.kind === "text")!;
+  heading.fontSize = 48; heading.x = 144; heading.y = 96; heading.width = 600; heading.height = 70;
+  const html = prototypePreviewHtml(prototype);
+  for (const property of ['"x":144', '"y":96', '"width":600', '"height":70', '"fontSize":48']) expect(html).toContain(property);
+  const textStyles = html.match(/\.deliverable-node\.text\{([^}]+)\}/u)?.[1];
+  expect(textStyles).toContain("white-space:pre-wrap");
+  expect(textStyles).not.toMatch(/padding|border/u);
+  expect(html).toContain("Fixed artboard");
+});

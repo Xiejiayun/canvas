@@ -5,13 +5,15 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
 import { isDiagramType } from "@societas/prototype-artifacts";
+import { parseArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import {
   assertPublicModelEndpoint,
   normalizeModelConnectionDraft,
   probeModelConnection,
   type GitHubCopilotIntegration,
 } from "@societas/product-runtime";
-import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { GenerationInteractionBroker } from "./generation-interactions.js";
 import { registerGitHubCopilotRoutes } from "./github-copilot.js";
 
 import {
@@ -31,6 +33,7 @@ export type ApiHandler = (
   identity?: ProductRequestIdentity,
   signal?: AbortSignal,
   onProgress?: (progress: PrototypeGenerationProgress) => void,
+  onInteraction?: GenerationInteractionHandler,
 ) => Promise<ApiHandlerResponse>;
 
 export interface ProductApiHandlers {
@@ -72,6 +75,7 @@ export interface ProductHttpBoundaryOptions {
 }
 
 export interface ProductServerOptions {
+  generationInteractions?: GenerationInteractionBroker;
   githubCopilot?: GitHubCopilotIntegration;
   apiHandlers?: ProductApiHandlers;
   logger?: boolean;
@@ -103,6 +107,7 @@ const DEFAULT_HTTP_BOUNDARY: ProductHttpBoundaryOptions = {
 type RateLimitBucket = "auth" | "read" | "write";
 type RequestIdentityCache = WeakMap<FastifyRequest, ProductRequestIdentity>;
 const REQUEST_IDENTITIES: RequestIdentityCache = new WeakMap();
+const GENERATION_INTERACTIONS = new WeakMap<FastifyInstance, { broker: GenerationInteractionBroker; timeoutMs: number }>();
 
 interface NormalizedHttpBoundary extends ProductHttpBoundaryOptions {
   publicOrigin?: string;
@@ -189,6 +194,7 @@ async function executeApiHandler(
   timeoutMs: number,
   signal?: AbortSignal,
   onProgress?: (progress: PrototypeGenerationProgress) => void,
+  onInteraction?: GenerationInteractionHandler,
 ): Promise<ApiHandlerResponse> {
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason);
@@ -212,7 +218,8 @@ async function executeApiHandler(
     return await Promise.race([
       controller.signal.aborted
         ? Promise.reject(controller.signal.reason)
-        : onProgress === undefined ? handler(raw, identity, controller.signal) : handler(raw, identity, controller.signal, onProgress),
+        : onInteraction !== undefined ? handler(raw, identity, controller.signal, onProgress, onInteraction)
+          : onProgress === undefined ? handler(raw, identity, controller.signal) : handler(raw, identity, controller.signal, onProgress),
       deadline,
       aborted,
     ]);
@@ -237,9 +244,9 @@ function handlerExecutionTimeoutResponse(): ApiHandlerResponse {
 }
 
 function withApiHandlerExecutionDeadline(handler: ApiHandler, timeoutMs: number): ApiHandler {
-  return async (raw, identity, signal, onProgress) => {
+  return async (raw, identity, signal, onProgress, onInteraction) => {
     try {
-      return await executeApiHandler(handler, raw, identity, timeoutMs, signal, onProgress);
+      return await executeApiHandler(handler, raw, identity, timeoutMs, signal, onProgress, onInteraction);
     } catch (error) {
       if (error instanceof ApiHandlerExecutionTimeoutError) return handlerExecutionTimeoutResponse();
       throw error;
@@ -319,7 +326,7 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
     }
 
     const path = requestPath(request);
-    const accountBearerMutation = /^\/api\/account\/(?:model-connection(?:\/(?:test|generate))?|github-copilot(?:\/(?:models|test|deactivate))?)$/u.test(path)
+    const accountBearerMutation = /^\/api\/account\/(?:model-connection(?:\/(?:test|generate))?|github-copilot(?:\/(?:models|test|deactivate))?|generation-interactions\/[a-zA-Z0-9-]+)$/u.test(path)
       && /^Bearer [^\s]+$/u.test(request.headers.authorization ?? "");
     if (
       boundary.production
@@ -416,16 +423,23 @@ async function callApiHandler(
     };
     reply.raw.once("close", disconnect);
     const write = (value: unknown) => {
-      if (!controller.signal.aborted && !stream.destroyed && !stream.writableEnded) stream.write(`${JSON.stringify(value)}\n`);
+      if (!stream.destroyed && !stream.writableEnded) stream.write(`${JSON.stringify(value)}\n`);
     };
     reply.header("content-type", "application/x-ndjson; charset=utf-8").header("cache-control", "no-store").header("x-accel-buffering", "no");
+    const interactions = GENERATION_INTERACTIONS.get(request.server);
+    const scope = identity?.authMethod !== "google" || interactions === undefined ? undefined : interactions.broker.open(
+      identity.actorId, controller.signal, Date.now() + interactions.timeoutMs,
+      (interaction) => write({ type: "interaction", interaction }),
+      () => controller.abort(new Error("Generation was cancelled while awaiting user input.")),
+    );
     void (async () => {
       try {
-        const response = await handler(raw, identity, controller.signal, (progress) => write({ type: "progress", progress }));
+        const response = await handler(raw, identity, controller.signal, (progress) => { if (!controller.signal.aborted) write({ type: "progress", progress }); }, scope?.onInteraction);
         write({ type: "result", statusCode: response.statusCode, body: response.body });
       } catch {
-        write({ type: "result", statusCode: 500, body: { error: { code: "generation_failed", message: "Generation could not be completed." } } });
+        write({ type: "result", statusCode: controller.signal.aborted ? 499 : 500, body: { error: { code: controller.signal.aborted ? "generation_cancelled" : "generation_failed", message: controller.signal.aborted ? "Generation was cancelled." : "Generation could not be completed." } } });
       } finally {
+        scope?.close();
         stream.end();
       }
     })();
@@ -636,7 +650,7 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
         ...(settings.apiKey === undefined ? {} : { apiKey: settings.apiKey }),
         providerId: "user-ephemeral-model",
         fetchImpl,
-      }).generate({ kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), now: new Date().toISOString() });
+      }).generate({ kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), now: new Date().toISOString(), ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind) }) });
       return reply.code(200).send(result);
     } catch (error) {
       return reply.code(error instanceof TypeError ? 400 : 502).send({ error: { message: error instanceof Error ? error.message : "Prototype generation failed." } });
@@ -680,6 +694,23 @@ function registerGetRoute(
 }
 
 function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, auth?: ProductAuthService): void {
+  app.get("/api/account/generation-interactions", { onRequest: authenticateAccountOnRequest(auth) }, async (request, reply) => {
+    const actor = REQUEST_IDENTITIES.get(request);
+    const taskId = (request.query as { taskId?: unknown }).taskId;
+    if (typeof taskId !== "string" || !taskId || taskId.length > 240) return reply.code(400).send({ error: { code: "invalid_task_id", message: "A taskId is required." } });
+    try {
+      const interactions = actor === undefined ? [] : GENERATION_INTERACTIONS.get(app)?.broker.pending(actor.actorId, taskId) ?? [];
+      return reply.header("cache-control", "no-store").send({ interactions });
+    } catch { return reply.code(400).send({ error: { code: "invalid_task_id", message: "The taskId is invalid." } }); }
+  });
+  app.post("/api/account/generation-interactions/:interactionId", { onRequest: authenticateAccountOnRequest(auth), bodyLimit: 32_768 }, async (request, reply) => {
+    const actor = REQUEST_IDENTITIES.get(request);
+    const id = (request.params as { interactionId: string }).interactionId;
+    try {
+      const result = actor === undefined ? "unavailable" : GENERATION_INTERACTIONS.get(app)?.broker.respond(actor.actorId, id, request.body);
+      return result === "accepted" ? reply.code(204).send() : reply.code(404).send({ error: { code: "interaction_unavailable", message: "This generation request is no longer waiting for a response." } });
+    } catch { return reply.code(400).send({ error: { code: "invalid_interaction_response", message: "The response does not match the generation request." } }); }
+  });
   const accountRoute = (method: "GET" | "POST" | "PUT" | "DELETE", path: string) => app.route({
     method,
     url: path,
@@ -990,6 +1021,9 @@ export async function createProductServer(
     keepAliveTimeout: httpBoundary.keepAliveTimeoutMs,
     maxRequestsPerSocket: httpBoundary.maxRequestsPerSocket,
   });
+  const generationInteractions = options.generationInteractions ?? new GenerationInteractionBroker();
+  GENERATION_INTERACTIONS.set(app, { broker: generationInteractions, timeoutMs: httpBoundary.handlerExecutionTimeoutMs });
+  app.addHook("preClose", async () => { generationInteractions.close(); });
   app.server.headersTimeout = httpBoundary.headersTimeoutMs;
   app.server.maxHeadersCount = httpBoundary.maxHeadersCount;
   registerHttpBoundary(app, httpBoundary);

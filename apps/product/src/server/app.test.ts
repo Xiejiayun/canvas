@@ -8,6 +8,7 @@ import {
   type ProductApiHandlers,
 } from "./app";
 import type { ProductAuthService } from "./google-auth";
+import { GenerationInteractionBroker } from "./generation-interactions";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 
 const servers: Awaited<ReturnType<typeof createProductServer>>[] = [];
@@ -1670,4 +1671,159 @@ describe("generation progress streams", () => {
     expect(events[1]).toMatchObject({ type: "result", statusCode: 500, body: { error: { code: "generation_failed" } } });
     expect(response.body).not.toContain("private-provider-token");
   });
+});
+
+
+describe("bidirectional generation requests", () => {
+  it.each(["/api/projects/project-1/generations", "/api/account/model-connection/generate"])("answers a question then rejects a tool through the live stream for %s", async (url) => {
+    const actor = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+    const auth = authService();
+    auth.authenticate = async (cookie) => cookie === "session=owner" ? actor : cookie === "session=other" ? { ...actor, actorId: "actor-b" } : undefined;
+    auth.authenticateGoogleAccessToken = async (header) => header === "Bearer desktop-google-access" ? actor : undefined;
+    let executions = 0;
+    const workspace: ApiHandler = async (_raw, _identity, _signal, _onProgress, onInteraction) => {
+      if (onInteraction === undefined) throw new Error("Interaction handler was not forwarded.");
+      expect(await onInteraction({ kind: "question", question: "Choose a platform", choices: ["Web", "Mobile"], allowFreeform: false })).toEqual({ kind: "answer", answer: "Web", wasFreeform: false });
+      const response = await onInteraction({ kind: "permission", toolName: "shell", description: "Build the generated page", details: "npm run build" });
+      if (response.kind === "permission" && response.approved) executions += 1;
+      return { statusCode: 200, body: { document: { kind: "diagram" }, denied: response.kind === "permission" && !response.approved } };
+    };
+    const server = await createProductServer({ serveStatic: false, auth, apiHandlers: createHandlers({ workspace }), httpBoundary: httpBoundary({ production: true, publicOrigin: "https://canvas.example.com", trustProxyHops: 1 }) });
+    servers.push(server);
+    const address = await server.listen({ host: "127.0.0.1", port: 0 });
+    const account = url.startsWith("/api/account/");
+    const credentials: Record<string, string> = account ? { authorization: "Bearer desktop-google-access" } : { cookie: "session=owner", origin: "https://canvas.example.com" };
+    const response = await fetch(`${address}${url}`, { method: "POST", headers: { ...credentials, accept: "application/x-ndjson", "content-type": "application/json" }, body: "{}" });
+    const reader = response.body!.getReader();
+    let buffer = "";
+    const next = async (): Promise<Record<string, unknown>> => {
+      while (!buffer.includes("\n")) { const chunk = await reader.read(); if (chunk.done) throw new Error("Generation stream ended early."); buffer += new TextDecoder().decode(chunk.value); }
+      const end = buffer.indexOf("\n"); const value = JSON.parse(buffer.slice(0, end)) as Record<string, unknown>; buffer = buffer.slice(end + 1); return value;
+    };
+    try {
+      const question = (await next())["interaction"] as { id: string; kind: string };
+      expect(question.kind).toBe("question");
+      const replyUrl = `/api/account/generation-interactions/${question.id}`;
+      const answer = { kind: "answer", answer: "Web", wasFreeform: false };
+      expect((await server.inject({ method: "POST", url: replyUrl, headers: { origin: "https://canvas.example.com" }, payload: answer })).statusCode).toBe(401);
+      expect((await server.inject({ method: "POST", url: replyUrl, headers: { origin: "https://canvas.example.com", cookie: "session=other" }, payload: answer })).statusCode).toBe(404);
+      expect((await server.inject({ method: "POST", url: replyUrl, headers: credentials, payload: { ...answer, answer: "Invalid" } })).statusCode).toBe(400);
+      expect((await server.inject({ method: "POST", url: replyUrl, headers: credentials, payload: answer })).statusCode).toBe(204);
+      expect((await server.inject({ method: "POST", url: replyUrl, headers: credentials, payload: answer })).statusCode).toBe(404);
+      const permission = (await next())["interaction"] as { id: string; kind: string };
+      expect(permission.kind).toBe("permission");
+      expect((await server.inject({ method: "POST", url: `/api/account/generation-interactions/${permission.id}`, headers: credentials, payload: { kind: "permission", approved: false } })).statusCode).toBe(204);
+      expect(await next()).toEqual({ type: "result", statusCode: 200, body: { document: { kind: "diagram" }, denied: true } });
+      expect(executions).toBe(0);
+      expect((await server.inject({ method: "POST", url: `${replyUrl}/extra`, headers: { authorization: "Bearer desktop-google-access" }, payload: answer })).statusCode).toBe(403);
+    } finally { await reader.cancel(); }
+  });
+});
+
+
+it.each(["cancel", "disconnect"])("cleans pending generation questions after %s", async (mode) => {
+  const identity = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+  let signal: AbortSignal | undefined;
+  const workspace: ApiHandler = async (_raw, _identity, generationSignal, _onProgress, onInteraction) => {
+    signal = generationSignal;
+    await onInteraction!({ kind: "question", question: "Which architecture?" });
+    return { statusCode: 200, body: {} };
+  };
+  const server = await createProductServer({ serveStatic: false, auth: authService({ cookieIdentity: identity }), apiHandlers: createHandlers({ workspace }) });
+  servers.push(server);
+  const address = await server.listen({ host: "127.0.0.1", port: 0 });
+  const response = await fetch(`${address}/api/projects/project-1/generations`, { method: "POST", headers: { accept: "application/x-ndjson", "content-type": "application/json" }, body: "{}" });
+  const reader = response.body!.getReader();
+  try {
+    const first = new TextDecoder().decode((await reader.read()).value);
+    const interaction = JSON.parse(first.trim()).interaction as { id: string };
+    const replyUrl = `/api/account/generation-interactions/${interaction.id}`;
+    if (mode === "cancel") {
+      expect((await server.inject({ method: "POST", url: replyUrl, payload: { kind: "cancel" } })).statusCode).toBe(204);
+      let tail = "";
+      while (true) { const chunk = await reader.read(); if (chunk.done) break; tail += new TextDecoder().decode(chunk.value); }
+      expect(JSON.parse(tail.trim())).toMatchObject({ type: "result", statusCode: 499 });
+    } else await reader.cancel();
+    await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+    expect((await server.inject({ method: "POST", url: replyUrl, payload: { kind: "answer", answer: "Too late", wasFreeform: true } })).statusCode).toBe(404);
+  } finally { await reader.cancel(); }
+});
+
+describe("queued edit interaction bridge", () => {
+  it("exposes only the requester task's dialogs and resumes the waiting provider to a candidate", async () => {
+    const actor = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+    const auth = authService();
+    auth.authenticate = async (cookie) => cookie === "owner" ? actor : cookie === "other" ? { ...actor, actorId: "actor-b" } : undefined;
+    const broker = new GenerationInteractionBroker();
+    const scope = broker.createTaskScope({ actorId: actor.actorId, taskId: "queued-edit" });
+    let candidate: { label: string } | undefined;
+    const worker = (async () => {
+      try {
+        const answer = await scope.onInteraction({ kind: "question", question: "Which label?", choices: ["Primary", "Secondary"], allowFreeform: false });
+        const permission = await scope.onInteraction({ kind: "permission", toolName: "edit", description: "Update the chosen label" });
+        scope.signal.throwIfAborted();
+        if (answer.kind === "answer" && permission.kind === "permission" && permission.approved) candidate = { label: answer.answer };
+      } finally { scope.close(); }
+    })();
+    const server = await createProductServer({ serveStatic: false, auth, apiHandlers: createHandlers(), generationInteractions: broker });
+    servers.push(server);
+    const pendingUrl = "/api/account/generation-interactions?taskId=queued-edit";
+    expect((await server.inject({ url: pendingUrl })).statusCode).toBe(401);
+    expect((await server.inject({ url: "/api/account/generation-interactions", headers: { cookie: "owner" } })).statusCode).toBe(400);
+    expect((await server.inject({ url: pendingUrl, headers: { cookie: "other" } })).json()).toEqual({ interactions: [] });
+    expect((await server.inject({ url: "/api/account/generation-interactions?taskId=other-task", headers: { cookie: "owner" } })).json()).toEqual({ interactions: [] });
+    const questionResponse = await server.inject({ url: pendingUrl, headers: { cookie: "owner" } });
+    expect(questionResponse.headers["cache-control"]).toBe("no-store");
+    const question = questionResponse.json().interactions[0] as { id: string };
+    expect(candidate).toBeUndefined();
+    const answer = { kind: "answer", answer: "Primary", wasFreeform: false };
+    expect((await server.inject({ method: "POST", url: `/api/account/generation-interactions/${question.id}`, headers: { cookie: "other" }, payload: answer })).statusCode).toBe(404);
+    expect((await server.inject({ method: "POST", url: `/api/account/generation-interactions/${question.id}`, headers: { cookie: "owner" }, payload: answer })).statusCode).toBe(204);
+    const permission = (await server.inject({ url: pendingUrl, headers: { cookie: "owner" } })).json().interactions[0] as { id: string; kind: string };
+    expect(permission.kind).toBe("permission"); expect(candidate).toBeUndefined();
+    expect((await server.inject({ method: "POST", url: `/api/account/generation-interactions/${permission.id}`, headers: { cookie: "owner" }, payload: { kind: "permission", approved: true } })).statusCode).toBe(204);
+    await worker; expect(candidate).toEqual({ label: "Primary" });
+    expect((await server.inject({ url: pendingUrl, headers: { cookie: "owner" } })).json()).toEqual({ interactions: [] });
+    expect((await server.inject({ method: "POST", url: `/api/account/generation-interactions/${question.id}`, headers: { cookie: "owner" }, payload: answer })).statusCode).toBe(404);
+  });
+
+  it("task cancellation and server shutdown abort pending SDK scopes and invalidate replies", async () => {
+    const actor = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+    const broker = new GenerationInteractionBroker();
+    const server = await createProductServer({ serveStatic: false, auth: authService({ cookieIdentity: actor }), apiHandlers: createHandlers(), generationInteractions: broker });
+    servers.push(server);
+    for (const mode of ["cancel", "shutdown"] as const) {
+      const scope = broker.createTaskScope({ actorId: actor.actorId, taskId: mode });
+      const waiting = scope.onInteraction({ kind: "question", question: "Continue editing?" }).catch((error: unknown) => error);
+      const id = broker.pending(actor.actorId, mode)[0]!.id;
+      if (mode === "cancel") broker.cancelTask(actor.actorId, mode); else await server.close();
+      expect(await waiting).toBeInstanceOf(Error); expect(scope.signal.aborted).toBe(true);
+      expect(broker.respond(actor.actorId, id, { kind: "answer", answer: "Late", wasFreeform: true })).toBe("unavailable");
+    }
+  });
+
+  it("aborts an active request dialog before HTTP shutdown waits for the streaming connection", async () => {
+    const actor = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+    let providerSignal: AbortSignal | undefined;
+    let completed = false;
+    const workspace: ApiHandler = async (_raw, _identity, signal, _progress, interaction) => {
+      providerSignal = signal;
+      await interaction!({ kind: "question", question: "Wait for a user answer" });
+      completed = true;
+      return { statusCode: 200, body: {} };
+    };
+    const server = await createProductServer({ serveStatic: false, auth: authService({ cookieIdentity: actor }), apiHandlers: createHandlers({ workspace }) });
+    servers.push(server);
+    const address = await server.listen({ host: "127.0.0.1", port: 0 });
+    const response = await fetch(`${address}/api/projects/project-1/generations`, { method: "POST", headers: { accept: "application/x-ndjson", "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(10_000) });
+    const reader = response.body!.getReader();
+    try {
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain("interaction");
+      const closing = server.close();
+      try { for (;;) { const chunk = await reader.read(); if (chunk.done) break; } }
+      catch (error) { expect(error).toBeInstanceOf(TypeError); expect((error as Error).message).toBe("terminated"); }
+      await closing;
+      expect(providerSignal?.aborted).toBe(true); expect(completed).toBe(false);
+    } finally { await reader.cancel().catch(() => {}); }
+  }, 15_000);
 });

@@ -1,3 +1,5 @@
+import { parseGenerationInteractionResponse, type GenerationInteraction, type GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
+import type { ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { ModelSettingsDraft, PublicModelSettings } from "./model-settings.js";
 import { parseGenerationProgress, readGenerationResponse, type PrototypeGenerationProgress } from "../../../product/src/client/generation-progress.js";
 
@@ -11,6 +13,7 @@ export interface AccountPrototypeInput {
   intent: string;
   prototypeId: string;
   artifactKind: string;
+  artifactEdit?: ArtifactEditInput;
 }
 
 export class CanvasAccountChangedError extends Error {
@@ -61,6 +64,7 @@ export class AccountModelClient {
   readonly #accessToken: () => Promise<string>;
   readonly #fetch: typeof fetch;
   readonly #currentActor: () => string | undefined;
+  readonly #interactions = new Map<string, { actorId: string | undefined; interaction: GenerationInteraction }>();
   #connection: { actorId: string | undefined; settings: AccountModelSettings } | undefined;
 
   constructor(origin: string, accessToken: () => Promise<string>, fetchImpl: typeof fetch = fetch, currentActor: () => string | undefined = () => undefined) {
@@ -170,7 +174,18 @@ export class AccountModelClient {
     this.#connection = undefined;
   }
 
-  async generatePrototype(input: AccountPrototypeInput, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }> {
+  async respondToGenerationInteraction(id: string, raw: GenerationInteractionResponse): Promise<void> {
+    const pending = this.#interactions.get(id);
+    if (pending === undefined) throw new Error("This generation request is no longer active.");
+    this.#assertActor(pending.actorId);
+    const response = parseGenerationInteractionResponse(raw, pending.interaction);
+    const request = await this.#request(`/api/account/generation-interactions/${encodeURIComponent(id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(response) });
+    this.#assertActor(pending.actorId);
+    if (this.#response(request).status !== 204) throw new Error("The generation response could not be sent. The request may have expired.");
+    this.#interactions.delete(id);
+  }
+
+  async generatePrototype(input: AccountPrototypeInput, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }> {
     const request = await this.#request("/api/account/model-connection/generate", {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/x-ndjson" },
@@ -179,9 +194,19 @@ export class AccountModelClient {
     });
     const response = this.#response(request);
     let result: Awaited<ReturnType<typeof readGenerationResponse>>;
+    const interactionIds = new Set<string>();
     try {
-      result = await readGenerationResponse(response, (progress) => { this.#assertActor(request.actorId); onProgress?.(progress); });
-    } finally { this.#assertActor(request.actorId); }
+      result = await readGenerationResponse(response, (progress) => { this.#assertActor(request.actorId); onProgress?.(progress); }, onInteraction === undefined ? undefined : (interaction) => {
+        this.#assertActor(request.actorId);
+        interactionIds.add(interaction.id);
+        this.#interactions.set(interaction.id, { actorId: request.actorId, interaction });
+        onInteraction(interaction);
+      });
+    } finally {
+      for (const id of interactionIds) this.#interactions.delete(id);
+      this.#assertActor(request.actorId);
+    }
+    if (result.statusCode === 499) throw new Error("Generation was cancelled.");
     if (result.statusCode >= 400) throw new Error(`Canvas account prototype generation failed with HTTP ${result.statusCode}.`);
     const body = record(result.body, "Account prototype response");
     if (typeof body["providerId"] !== "string" || body["document"] === undefined) throw new Error("Account prototype response is malformed.");

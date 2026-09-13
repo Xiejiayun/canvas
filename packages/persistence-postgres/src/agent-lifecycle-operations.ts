@@ -271,23 +271,18 @@ async function lockTaskAttemptByAttemptId(
   attemptId: string,
 ): Promise<{ tenantId: string; taskAttempt: DurableTaskAttempt }> {
   const locked = await tx.query(
-    `SELECT task.task_id
-     FROM agent_task task
-     JOIN agent_attempt attempt
-       ON attempt.task_id = task.task_id
-      AND attempt.attempt_number = task.current_attempt_number
-     WHERE attempt.attempt_id = $1
-     FOR UPDATE OF task, attempt`,
+    "SELECT task_id FROM agent_attempt WHERE attempt_id = $1",
     [attemptId],
   );
   const taskId = locked.rows[0]?.["task_id"];
   if (typeof taskId !== "string") reject("not_found", "agent attempt was not found", { attemptId });
-  const taskRecord = await getAgentTask(tx, taskId);
-  const attempt = await getAgentAttempt(tx, attemptId);
-  if (taskRecord === undefined || attempt === undefined) reject("corrupt_record", "locked lifecycle rows disappeared");
-  const taskAttempt = { task: taskRecord.durable, attempt };
-  assertLifecycleCoherent(taskAttempt);
-  return { tenantId: taskRecord.tenantId, taskAttempt };
+  // Resolve the immutable parent identity without locking the child first. Every
+  // blocking lifecycle mutation locks task -> current attempt in the same order.
+  const current = await lockTaskAttemptByTaskId(tx, taskId);
+  if (current.taskAttempt.attempt.attempt.id !== attemptId) {
+    reject("not_found", "agent attempt was not found", { attemptId });
+  }
+  return current;
 }
 
 async function lockTaskAttemptByTaskId(
@@ -295,21 +290,24 @@ async function lockTaskAttemptByTaskId(
   taskId: string,
 ): Promise<{ tenantId: string; taskAttempt: DurableTaskAttempt }> {
   const locked = await tx.query(
-    `SELECT task.task_id
-     FROM agent_task task
-     JOIN agent_attempt attempt
-       ON attempt.task_id = task.task_id
-      AND attempt.attempt_number = task.current_attempt_number
-     WHERE task.task_id = $1
-     FOR UPDATE OF task, attempt`,
+    `SELECT ${TASK_COLUMNS} FROM agent_task WHERE task_id = $1 FOR UPDATE`,
     [taskId],
   );
-  if (locked.rows[0] === undefined) reject("not_found", "agent task was not found", { taskId });
-  const taskRecord = await getAgentTask(tx, taskId);
-  const taskAttempt = await getCurrentAgentTaskAttempt(tx, taskId);
-  if (taskRecord === undefined || taskAttempt === undefined) {
-    reject("corrupt_record", "locked lifecycle rows disappeared");
-  }
+  const taskRow = locked.rows[0];
+  if (taskRow === undefined) reject("not_found", "agent task was not found", { taskId });
+  const taskRecord = rowToAgentTask(taskRow);
+  // A joined lock can retain the old attempt tuple after waiting for a concurrent
+  // retry, then lose its match against the refreshed task.current_attempt_number.
+  // Read the current child only after owning the parent, with a fresh statement.
+  const attempts = await tx.query(
+    `SELECT ${ATTEMPT_COLUMNS} FROM agent_attempt
+     WHERE task_id = $1 AND attempt_number = $2 FOR UPDATE`,
+    [taskId, taskRecord.durable.currentAttemptNumber],
+  );
+  const attemptRow = attempts.rows[0];
+  if (attemptRow === undefined) reject("corrupt_record", "locked task lost its current attempt", { taskId });
+  const taskAttempt = { task: taskRecord.durable, attempt: rowToAgentAttempt(attemptRow) };
+  assertLifecycleCoherent(taskAttempt);
   return { tenantId: taskRecord.tenantId, taskAttempt };
 }
 

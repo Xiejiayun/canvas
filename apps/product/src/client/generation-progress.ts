@@ -1,6 +1,8 @@
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 
 export type { PrototypeGenerationProgress };
+export type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
+import { parseGenerationInteraction, type GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 
 export interface GenerationResponse {
   ok: boolean;
@@ -40,11 +42,23 @@ export function parseGenerationProgress(value: unknown): PrototypeGenerationProg
     if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error("Generation source URL is invalid.");
     return { title, url };
   });
-  return { steps, sources };
+  let tools: PrototypeGenerationProgress["tools"];
+  if (input["tools"] !== undefined) {
+    if (!Array.isArray(input["tools"]) || input["tools"].length > 128) throw new Error("Generation tools are malformed.");
+    const toolIds = new Set<string>();
+    tools = input["tools"].map((raw) => {
+      const tool = record(raw);
+      const id = tool["id"], name = tool["name"], label = tool["label"], status = tool["status"];
+      if (typeof id !== "string" || !id || id.length > 200 || toolIds.has(id) || typeof name !== "string" || !name || name.length > 200 || typeof label !== "string" || !label || label.length > 1_000 || (status !== "active" && status !== "complete" && status !== "failed")) throw new Error("Generation tool is malformed.");
+      toolIds.add(id);
+      return { id, name, label, status };
+    });
+  }
+  return { steps, sources, ...(tools === undefined ? {} : { tools }) };
 }
 
 /** Accept old JSON responses and the opt-in progress stream with one terminal result. */
-export async function readGenerationResponse(response: GenerationResponse, onProgress?: (progress: PrototypeGenerationProgress) => void): Promise<{ statusCode: number; body: unknown }> {
+export async function readGenerationResponse(response: GenerationResponse, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ statusCode: number; body: unknown }> {
   if (!response.headers?.get("content-type")?.includes("application/x-ndjson")) {
     return { statusCode: response.status, body: await response.json() };
   }
@@ -60,6 +74,10 @@ export async function readGenerationResponse(response: GenerationResponse, onPro
     if (result !== undefined) throw new Error("Generation stream continued after its result.");
     const event = record(JSON.parse(text) as unknown);
     if (event["type"] === "progress") { const progress = parseGenerationProgress(event["progress"]); onProgress?.(progress); }
+    else if (event["type"] === "interaction") {
+      if (onInteraction === undefined) throw new Error("This client cannot answer generation questions or permission requests.");
+      onInteraction(parseGenerationInteraction(event["interaction"]));
+    }
     else if (event["type"] === "result" && Number.isSafeInteger(event["statusCode"]) && (event["statusCode"] as number) >= 200 && (event["statusCode"] as number) <= 599 && "body" in event) {
       result = { statusCode: event["statusCode"] as number, body: event["body"] };
     } else throw new Error("Generation stream event is malformed.");

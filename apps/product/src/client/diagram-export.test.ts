@@ -2,8 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { diagramToSvg } from "./diagram-export";
 import { createDiagramPrototype } from "./model";
+import { diagramEdgeAnchors } from "@societas/prototype-artifacts";
 
 describe("diagram SVG export", () => {
+  it("connects a containing group to the near side of its child so arrows remain visible", () => {
+    const nodes = createDiagramPrototype("contained", "Containment", { x: 0, y: 0 }).nodes;
+    const style = nodes[0]!;
+    const boundary = { ...style, id: "group", shape: "boundary" as const, x: 100, y: 100, width: 800, height: 500 };
+    const child = { ...style, id: "child", shape: "rounded" as const, x: 220, y: 300, width: 160, height: 80 };
+    expect(diagramEdgeAnchors(boundary, child)).toEqual({ start: { x: 100, y: 340 }, end: { x: 220, y: 340 } });
+    expect(diagramEdgeAnchors(child, boundary)).toEqual({ start: { x: 220, y: 340 }, end: { x: 100, y: 340 } });
+  });
   it("emits valid escaped SVG content", () => {
     const prototype = createDiagramPrototype("diagram-1", "System <edge> & flow", { x: 0, y: 0 });
     const firstNode = prototype.nodes[0];

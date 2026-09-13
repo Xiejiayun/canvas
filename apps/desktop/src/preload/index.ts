@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { generatePrototypeWithProgress } from "./generation-ipc.js";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 
 contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
@@ -37,7 +38,8 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
     getSettings: (): Promise<unknown> => ipcRenderer.invoke("models:get-settings") as Promise<unknown>,
     saveSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-settings", input) as Promise<unknown>,
     testConnection: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:test-connection", input) as Promise<unknown>,
-    generatePrototype: (input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void): Promise<unknown> => generatePrototypeWithProgress(ipcRenderer, input, onProgress),
+    generatePrototype: (input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<unknown> => generatePrototypeWithProgress(ipcRenderer, input, onProgress, onInteraction),
+    respondToGenerationInteraction: (id: string, response: GenerationInteractionResponse): Promise<void> => ipcRenderer.invoke("models:respond-generation-interaction", id, response) as Promise<void>,
     getAccountSettings: (): Promise<unknown> => ipcRenderer.invoke("models:get-account-settings") as Promise<unknown>,
     saveAccountSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-account-settings", input) as Promise<unknown>,
     removeAccountSettings: (): Promise<void> => ipcRenderer.invoke("models:remove-account-settings") as Promise<void>,

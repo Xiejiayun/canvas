@@ -29,8 +29,10 @@ import type {
   AgentLifecycleService,
   ClaimInput,
   ClaimedAttempt,
+  DurableTaskAttempt,
   ProviderSupervisor,
 } from "@societas/agent-lifecycle";
+import { AgentLifecycleRejected } from "@societas/agent-lifecycle";
 import type { AgentLifecycleHeartbeatPort } from "./heartbeat-port.js";
 
 // A cancelable timer handle. Injected so the runtime has no ambient clock/timers and is
@@ -63,6 +65,9 @@ export interface WorkerDeps {
   // Optional sink for heartbeat failures (e.g. lease_fenced): the provider keeps running
   // but a fenced heartbeat means the lease was lost; surfaced for observability only.
   onHeartbeatError?(error: unknown, attempt: ClaimedAttempt): void;
+  // A user cancellation can win while the provider is finishing. Verify that durable
+  // outcome before treating its rejected late finalization as a drained attempt.
+  getCurrentTaskAttempt?(taskId: ID): Promise<DurableTaskAttempt | undefined>;
 }
 
 function addMs(iso: ISODateTime, ms: number): ISODateTime {
@@ -140,7 +145,10 @@ export class AgentLifecycleWorker {
     }
     const work = this.#service
       .executeAndFinalize(outcome.taskAttempt, this.#supervisor())
-      .then(() => undefined);
+      .then(() => undefined)
+      .catch(async (error: unknown) => {
+        if (!await this.#wasDurablyCancelled(outcome.taskAttempt, error)) throw error;
+      });
     this.#inFlight = work;
     try {
       await work;
@@ -148,6 +156,21 @@ export class AgentLifecycleWorker {
       this.#inFlight = undefined;
     }
     return true;
+  }
+
+  async #wasDurablyCancelled(claimed: DurableTaskAttempt, error: unknown): Promise<boolean> {
+    if (!(error instanceof AgentLifecycleRejected) ||
+        !["completion_payload_conflict", "lease_fenced", "invalid_transition"].includes(error.rejection.code) ||
+        this.#deps.getCurrentTaskAttempt === undefined) return false;
+    const current = await this.#deps.getCurrentTaskAttempt(claimed.task.task.id);
+    const lease = claimed.attempt.lease;
+    return current?.task.task.id === claimed.task.task.id &&
+      current.task.task.status === "cancelled" &&
+      current.attempt.attempt.id === claimed.attempt.attempt.id &&
+      current.attempt.attempt.status === "cancelled" &&
+      lease !== undefined &&
+      current.attempt.completingFence?.leaseToken === lease.leaseToken &&
+      current.attempt.completingFence.leaseVersion === lease.leaseVersion;
   }
 
   #claimInput(): ClaimInput {

@@ -20,7 +20,7 @@ import {
   type SqlClient,
 } from "../src/index.js";
 import { agentAttempt, candidateRevisionDraft, createQueuedTaskInput } from "./fixtures.js";
-import { Barrier, sqlState, type PostgresContractHarness } from "./harness.js";
+import { Barrier, sqlState, waitForCondition, type PostgresContractHarness } from "./harness.js";
 
 async function counts(pool: { query(text: string): Promise<{ rows: Record<string, unknown>[] }> }) {
   const result = await pool.query(
@@ -1058,7 +1058,7 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
   });
 
   test("[AL19] retry is version-CAS atomic, creates exactly one next attempt, and rolls back", async () => {
-    await harness.withDatabase(async ({ createPool, lifecycleFacade, pool }) => {
+    await harness.withDatabase(async ({ client, createPool, lifecycleFacade, pool }) => {
       await lifecycleFacade.createQueuedTask(createQueuedTaskInput("task-al19"));
       const claimed = await lifecycleFacade.claimOrReclaim(claimInput("al19"));
       if (!claimed.claimed) throw new Error("expected claim");
@@ -1080,13 +1080,41 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
           "2026-07-16T00:02:00.000Z",
         ),
       };
-      const secondPool = createPool(2);
+      const secondPool = createPool(1);
+      let releaseWinner!: () => void;
+      const commitGate = new Promise<void>((resolve) => { releaseWinner = resolve; });
+      let winnerUpdated = false;
+      const heldClient: SqlClient = {
+        query: client.query.bind(client),
+        transaction: (fn) => client.transaction((tx) => fn({
+          async query(text, params) {
+            const result = await tx.query(text, params);
+            if (/^\s*UPDATE agent_task SET/u.test(text)) {
+              winnerUpdated = true;
+              await commitGate;
+            }
+            return result;
+          },
+        })),
+      };
+      let winner: Promise<unknown> | undefined;
+      let contender: Promise<unknown> | undefined;
       try {
         const secondFacade = new PostgresAgentLifecycleFacade(createPgSqlClient(secondPool));
-        const results = await Promise.allSettled([
-          lifecycleFacade.retryTask("task-al19", input),
-          secondFacade.retryTask("task-al19", structuredClone(input)),
-        ]);
+        const pid = Number((await secondPool.query("SELECT pg_backend_pid() AS pid")).rows[0]?.["pid"]);
+        winner = new PostgresAgentLifecycleFacade(heldClient).retryTask("task-al19", input);
+        void winner.catch(() => undefined);
+        await waitForCondition(() => winnerUpdated, () => "winning retry did not update the current attempt");
+        contender = secondFacade.retryTask("task-al19", structuredClone(input));
+        void contender.catch(() => undefined);
+        // Force the second READ COMMITTED statement to begin before the winner
+        // commits its new current_attempt_number, then wait on the task row lock.
+        await waitForCondition(async () => {
+          const status = await pool.query("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1", [pid]);
+          return status.rows[0]?.["wait_event_type"] === "Lock";
+        }, () => "contending retry did not block behind the winning transaction");
+        releaseWinner();
+        const results = await Promise.allSettled([winner, contender]);
         assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
         const rejected = results.find((result) => result.status === "rejected");
         assert.equal(
@@ -1094,6 +1122,8 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
           "expected_version_mismatch",
         );
       } finally {
+        releaseWinner();
+        await Promise.allSettled([winner, contender].filter((pending) => pending !== undefined));
         await secondPool.end();
       }
       const durable = await lifecycleFacade.getCurrentTaskAttempt("task-al19");
@@ -1157,6 +1187,47 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
         assert.equal((await lifecycleFacade.getCurrentTaskAttempt(taskId))?.task.task.status, "failed");
       });
     }
+  });
+
+  test("[AL19B] attempt finalizers wait for the parent before locking its child", async () => {
+    for (const operation of ["complete", "fail"] as const) await harness.withDatabase(async ({ createPool, lifecycleFacade, pool }) => {
+      const suffix = `al19-lock-${operation}`;
+      const taskId = `task-${suffix}`;
+      await lifecycleFacade.createQueuedTask(createQueuedTaskInput(taskId));
+      const claimed = await lifecycleFacade.claimOrReclaim(claimInput(suffix));
+      if (!claimed.claimed) throw new Error("expected claim");
+      const attemptId = claimed.taskAttempt.attempt.attempt.id;
+      const holder = await pool.connect();
+      const secondPool = createPool(1);
+      let finalizer: Promise<unknown> | undefined;
+      try {
+        const pid = Number((await secondPool.query("SELECT pg_backend_pid() AS pid")).rows[0]?.["pid"]);
+        await holder.query("BEGIN");
+        await holder.query("SELECT task_id FROM agent_task WHERE task_id = $1 FOR UPDATE", [taskId]);
+        const secondFacade = new PostgresAgentLifecycleFacade(createPgSqlClient(secondPool));
+        finalizer = operation === "complete"
+          ? secondFacade.completeAttempt(attemptId, completeInput(`lease-${suffix}`, 1, suffix), generatedCandidates(taskId, attemptId, suffix))
+          : secondFacade.failAttempt(attemptId, failInput(`lease-${suffix}`, 1, "failed"));
+        void finalizer.catch(() => undefined);
+        await waitForCondition(async () => {
+          const status = await pool.query("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1", [pid]);
+          return status.rows[0]?.["wait_event_type"] === "Lock";
+        }, () => `${operation} did not wait on its task row`);
+        // If the finalizer acquired the attempt first, a task-first mutation would
+        // deadlock here. NOWAIT turns that lock inversion into an immediate failure.
+        await holder.query("SELECT attempt_id FROM agent_attempt WHERE attempt_id = $1 FOR UPDATE NOWAIT", [attemptId]);
+        await holder.query("COMMIT");
+        await finalizer;
+        const current = await lifecycleFacade.getCurrentTaskAttempt(taskId);
+        assert.equal(current?.task.task.status, operation === "complete" ? "ready" : "failed");
+        assert.equal(current?.attempt.attempt.id, attemptId);
+      } finally {
+        try { await holder.query("ROLLBACK"); } catch { /* The holder may already have committed. */ }
+        await finalizer?.catch(() => undefined);
+        holder.release();
+        await secondPool.end();
+      }
+    });
   });
 
   test("[AL20] queued and running cancellation are atomic terminal transitions with one event", async () => {

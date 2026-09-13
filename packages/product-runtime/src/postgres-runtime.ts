@@ -69,7 +69,7 @@ import type { ProductRuntimeConfig } from "./config.js";
 import {
   AerialPrototypeGenerationProvider,
   deterministicPrototypeGenerationProvider,
-  type PrototypeGenerationProgress,
+  type GenerationInteractionHandler, type PrototypeGenerationProgress, type PrototypeGenerationProvider,
 } from "./prototype-generation-provider.js";
 import {
   AerialPrototypeSemanticEditProvider,
@@ -123,6 +123,8 @@ import type {
   RuntimeWorker,
 } from "./runtime.js";
 import { ProductAgentNodeExecutor } from "./agent-node-executor.js";
+import { AccountPrototypeSemanticEditProvider } from "./account-prototype-semantic-edit-provider.js";
+import { GenerationInteractionBroker } from "./generation-interaction-broker.js";
 import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.js";
 import { createProjectContextHandler } from "./project-context-handler.js";
 import { createResearchSourceHandler } from "./research-source-handler.js";
@@ -192,10 +194,16 @@ export interface PostgresRuntimeCompositionOptions {
   researchUrlImporter?: ResearchUrlImporter;
   youtubeTranscriptImporter?: YouTubeTranscriptImporter;
   webhookDeliveryClient?: Pick<SafeProjectWebhookDeliveryClient, "deliver">;
+  /** Trusted account-provider dependency for an embedding host or acceptance fixture; never supplied by HTTP callers. */
+  accountModels?: {
+    resolveRoute(actorId: string): Promise<{ providerId: string; modelOrAgentId: string } | undefined>;
+    providerFor(actorId: string): PrototypeGenerationProvider;
+  };
 }
 
 export interface PostgresRuntimeHttpFactory {
   build(input: {
+    generationInteractions?: GenerationInteractionBroker;
     githubCopilot?: GitHubCopilotIntegration;
     workspaceHandler: ProductRuntimeApiHandler;
     workflowGraphHandler: ProductRuntimeApiHandler;
@@ -215,6 +223,7 @@ export type ProductRuntimeApiHandler = (
   identity?: ProductRequestIdentity,
   signal?: AbortSignal,
   onProgress?: (progress: PrototypeGenerationProgress) => void,
+  onInteraction?: GenerationInteractionHandler,
 ) => Promise<{ statusCode: number; body: unknown; headers?: Record<string, string> }>;
 
 type ProductRuntimeApiResponse = Awaited<ReturnType<ProductRuntimeApiHandler>>;
@@ -343,6 +352,7 @@ function eventDraft(input: {
   taskId: string;
   attemptId: string;
   createdAt: string;
+  transition?: { status: "queued" | "cancelled"; leaseVersion: number };
 }): OutboxEventDraft {
   return {
     eventId: input.eventId,
@@ -353,7 +363,7 @@ function eventDraft(input: {
     actorId: input.config.agentActorId,
     correlationId: input.taskId,
     causationId: input.attemptId,
-    payload: { taskId: input.taskId, attemptId: input.attemptId },
+    payload: { taskId: input.taskId, attemptId: input.attemptId, ...input.transition },
     createdAt: input.createdAt,
   };
 }
@@ -374,13 +384,14 @@ class RealWorkerClock implements WorkerClock {
 }
 
 class CompositeRuntimeWorker implements RuntimeWorker {
-  constructor(private readonly workers: readonly RuntimeWorker[]) {}
+  constructor(private readonly workers: readonly RuntimeWorker[], private readonly beforeStop?: () => void) {}
 
   async run(): Promise<void> {
     await Promise.all(this.workers.map((worker) => worker.run()));
   }
 
   async stop(): Promise<void> {
+    this.beforeStop?.();
     await Promise.all(this.workers.map((worker) => worker.stop()));
   }
 }
@@ -406,6 +417,9 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     orchestrationStore: PostgresAgentOrchestrationStore,
     config: ProductRuntimeConfig,
     identity: ProductRuntimeIdentitySource = DEFAULT_IDENTITY_SOURCE,
+    private readonly accountEditProvider?: (task: AgentTask, attempt: AgentAttempt) => Promise<PrototypeSemanticEditProvider>,
+    private readonly generationInteractions?: GenerationInteractionBroker,
+    private readonly getCurrentTaskAttempt?: (taskId: string) => Promise<DurableTaskAttempt | undefined>,
   ) {
     this.#persistence = persistence;
     this.#artifactStore = artifactStore;
@@ -533,13 +547,41 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
 
   async generate(context: Parameters<AgentProviderPort["generate"]>[0]) {
     const task = context.task.task;
+    const interaction = task.requestedByActorId === undefined ? undefined : this.generationInteractions?.createTaskScope({ actorId: task.requestedByActorId, taskId: task.id });
+    try { return await this.#generate(context, interaction); }
+    finally { interaction?.close(); }
+  }
+
+  async #generate(context: Parameters<AgentProviderPort["generate"]>[0], interaction?: ReturnType<GenerationInteractionBroker["createTaskScope"]>) {
+    interaction?.signal.throwIfAborted();
+    const task = context.task.task;
     const attempt = context.attempt.attempt;
+    if (task.requestedByActorId !== undefined) {
+      // The claim can be cancelled before its response reaches this worker. Register
+      // the interaction scope first, then check durable authority: a cancellation
+      // before this read is observed here, and one after it aborts the live scope.
+      const current = await this.getCurrentTaskAttempt?.(task.id);
+      const claimedLease = context.attempt.lease;
+      if (current?.task.task.id !== task.id
+        || current.task.task.status !== "running"
+        || current.task.task.requestedByActorId !== task.requestedByActorId
+        || current.attempt.attempt.id !== attempt.id
+        || current.attempt.attempt.status !== "running"
+        || claimedLease === undefined
+        || current.attempt.lease?.leaseToken !== claimedLease.leaseToken
+        || current.attempt.lease.leaseVersion !== claimedLease.leaseVersion) {
+        throw new Error("The account editing task is no longer running under this worker's lease.");
+      }
+      interaction?.signal.throwIfAborted();
+    }
     const baseSnapshot = await this.#persistence.getLatestBoardSnapshot(task.boardId);
     if (baseSnapshot === undefined || baseSnapshot.boardSequence !== task.baseBoardRevision) {
       throw new Error("Prototype Candidate provider could not resolve the task base snapshot");
     }
     const promptContext = await this.#resolvePromptContext(task, baseSnapshot.document);
-    const orchestrationRunId = await this.#orchestrate(context, promptContext);
+    // Account edits are produced and validated by the selected provider. Do not label
+    // the legacy metadata-only orchestration as a review of a not-yet-created edit.
+    const orchestrationRunId = task.requestedByActorId === undefined ? await this.#orchestrate(context, promptContext) : undefined;
     const candidateSetId = `candidate-set:${task.id}:${attempt.attemptNumber}`;
     const revisionId = `candidate-revision:${task.id}:${attempt.attemptNumber}:1`;
     const operationId = `candidate-operation:${task.id}:${attempt.attemptNumber}:1`;
@@ -550,9 +592,10 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     });
     const selected = selectedElements.length > 0;
     const requestedScope = task.structuredIntent["scope"];
-    const semanticScope = requestedScope === "page" || requestedScope === "selection"
+    const semanticScope = requestedScope === "page" || requestedScope === "selection" || (requestedScope === "prototype" && task.requestedByActorId !== undefined)
       ? requestedScope
       : undefined;
+    if (task.requestedByActorId !== undefined && semanticScope === undefined) throw new Error("Account editing tasks require a prototype, page, or selection scope.");
     if (selected && semanticScope === undefined && !task.selectionProjection.allowedOperationTypes.includes("transformElements")) {
       throw new Error("selection-aware task does not allow transformElements");
     }
@@ -617,7 +660,10 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
         throw new Error("semantic Prototype task could not resolve its selected artifact revision");
       }
       const generatedAt = (attempt.startedAt ?? task.createdAt) as ISODateTime;
-      const semanticEdit = await this.#semanticEditProvider.edit({
+      const editProvider = task.requestedByActorId === undefined ? this.#semanticEditProvider : await this.accountEditProvider?.(task, attempt);
+      if (editProvider === undefined) throw new Error("The requesting account's model connection is unavailable.");
+      interaction?.signal.throwIfAborted();
+      const semanticEdit = await editProvider.edit({
         document: baseRevision.document,
         scope: semanticScope,
         ...(task.selectionProjection.selectedPageId === undefined
@@ -629,7 +675,11 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
           : task.capability,
         promptContext,
         now: generatedAt,
+        ...(task.requestedByActorId === undefined ? {} : { modelId: attempt.modelOrAgentId }),
+        ...(interaction === undefined ? {} : { signal: interaction.signal, onInteraction: interaction.onInteraction }),
       });
+      interaction?.signal.throwIfAborted();
+      if (task.requestedByActorId !== undefined && semanticEdit.providerId !== attempt.providerId) throw new Error("The account provider changed while the editing task was queued. Retry with the selected connection.");
       const proposedRevisionId = `prototype-revision:${task.id}:${attempt.attemptNumber}:1`;
       const bytes = canonicalDocumentBytes(semanticEdit.document);
       const contentHash = blobHash(bytes);
@@ -694,7 +744,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
         expectedRevision: element.elementRevision,
       })), ...artifactPreconditions],
       previewRefs,
-      validation: { status: "valid", messages: [semanticScope === undefined ? (selected ? "selection-aware deterministic Board proposal" : "deterministic local Demo provider") : semanticSummary ?? "semantic Prototype proposal", `reviewed by ${orchestrationRunId}`] },
+      validation: { status: "valid", messages: [semanticScope === undefined ? (selected ? "selection-aware deterministic Board proposal" : "deterministic local Demo provider") : semanticSummary ?? "semantic Prototype proposal", ...(orchestrationRunId === undefined ? ["Document and scope invariants validated before candidate readiness."] : [`reviewed by ${orchestrationRunId}`])] },
       provenance: {
         source: "agent-apply",
         taskId: task.id,
@@ -794,6 +844,7 @@ function trustedDeps(
   current: DurableTaskAttempt | undefined,
   config: ProductRuntimeConfig,
   identity: ProductRuntimeIdentitySource,
+  requestedByActorId?: string,
 ): AgentLifecycleTrustedDeps {
   const base: AgentLifecycleTrustedDeps = {
     callerActorId: config.callerActorId,
@@ -801,7 +852,8 @@ function trustedDeps(
     authorizeTask: (task) => config.devAuthEnabled
       && task.task.projectId === config.projectId
       && task.task.boardId === config.boardId
-      && task.task.actorId === config.agentActorId,
+      && task.task.actorId === config.agentActorId
+      && (task.task.requestedByActorId === undefined || task.task.requestedByActorId === config.callerActorId || (task.task.visibility === "shared" && request.kind !== "retry" && request.kind !== "cancel")),
   };
   if (request.kind === "create") {
     const createdAt = identity.now();
@@ -813,6 +865,7 @@ function trustedDeps(
         tenantId: config.tenantId,
         projectId: config.projectId,
         agentActorId: config.agentActorId,
+        ...(requestedByActorId === undefined ? {} : { requestedByActorId }),
         taskId,
         attemptId,
         now: createdAt,
@@ -827,7 +880,7 @@ function trustedDeps(
         canonicalRequestHash: hash({ boardId: request.boardId, body: request.body }),
         idempotencyScope: {
           tenantId: config.tenantId,
-          actorId: config.agentActorId,
+          actorId: requestedByActorId ?? config.agentActorId,
           boardId: request.boardId,
           operation: "agent-task:create",
         },
@@ -854,12 +907,13 @@ function trustedDeps(
         freshAttempt: attempt,
         outboxEvent: eventDraft({
           config,
-          eventId: identity.newId(),
+          eventId: `agent.task.queued.v1:${attempt.id}:0`,
           eventType: "agent.task.queued.v1",
           boardId: request.boardId,
           taskId: request.taskId,
           attemptId: attempt.id,
           createdAt,
+          transition: { status: "queued", leaseVersion: 0 },
         }),
       },
     };
@@ -872,12 +926,13 @@ function trustedDeps(
         now: createdAt,
         outboxEvent: eventDraft({
           config,
-          eventId: identity.newId(),
+          eventId: `agent.attempt.terminal.v1:${current.attempt.attempt.id}:${current.attempt.leaseVersion}`,
           eventType: "agent.attempt.terminal.v1",
           boardId: request.boardId,
           taskId: request.taskId,
           attemptId: current.attempt.attempt.id,
           createdAt,
+          transition: { status: "cancelled", leaseVersion: current.attempt.leaseVersion },
         }),
       },
     };
@@ -908,6 +963,8 @@ export function createPostgresLifecycleHandler(
   facade: AgentLifecycleTransportFacade,
   config: ProductRuntimeConfig,
   identity: ProductRuntimeIdentitySource = DEFAULT_IDENTITY_SOURCE,
+  generationInteractions?: GenerationInteractionBroker,
+  requestedByActorId?: string,
 ) {
   return async (raw: unknown) => {
     let decoded: DecodedAgentLifecycleRequest | undefined;
@@ -927,12 +984,16 @@ export function createPostgresLifecycleHandler(
     const current = decoded.kind === "create"
       ? undefined
       : await facade.getCurrentTaskAttempt(decoded.taskId);
-    return handleAgentLifecycleRequest(raw, {
+    const response = await handleAgentLifecycleRequest(raw, {
       facade: decoded.kind === "create"
         ? facade
         : cachedCurrentFacade(facade, decoded.taskId, current),
-      depsFor: (request) => trustedDeps(request, current, config, identity),
+      depsFor: (request) => trustedDeps(request, current, config, identity, requestedByActorId),
     });
+    if (decoded.kind === "cancel" && current !== undefined && response !== undefined && response.statusCode >= 200 && response.statusCode < 300) {
+      generationInteractions?.cancelTask(current.task.task.requestedByActorId ?? current.task.task.actorId, decoded.taskId);
+    }
+    return response;
   };
 }
 
@@ -1057,6 +1118,7 @@ export function createPostgresRuntimeComposition(
   httpFactory: PostgresRuntimeHttpFactory,
   options: PostgresRuntimeCompositionOptions = {},
 ): RuntimeComposition<PostgresRuntimePool> {
+  const generationInteractions = new GenerationInteractionBroker();
   return {
     async openPool() {
       const pool = new Pool({ connectionString: config.databaseUrl, max: config.databasePoolSize });
@@ -1125,6 +1187,18 @@ export function createPostgresRuntimeComposition(
         now,
       });
       const userModelConnectionHandler = createUserModelConnectionHandler(userModelConnections);
+      const accountModels = options.accountModels ?? {
+        async resolveRoute(actorId: string) {
+          const copilot = await copilotConnections?.status(actorId);
+          if (copilot?.selected) {
+            if (!copilot.authorized || !copilot.model) throw new Error("Reconnect GitHub Copilot before editing.");
+            return { providerId: "github-copilot", modelOrAgentId: copilot.model };
+          }
+          const connection = await userModelConnections.get(actorId);
+          return connection === undefined ? undefined : { providerId: "account-model-connection", modelOrAgentId: connection.model };
+        },
+        providerFor: (actorId: string) => userModelConnections.providerFor(actorId),
+      };
       const aerialOptions = {
         baseUrl: config.aerialBaseUrl,
         apiKeyFile: config.aerialApiKeyFile!,
@@ -1145,6 +1219,16 @@ export function createPostgresRuntimeComposition(
         semanticEditProvider,
         agentOrchestrationStore,
         config,
+        undefined,
+        async (task, attempt) => {
+          if (task.requestedByActorId === undefined) throw new Error("Account editing task is missing its authenticated requester.");
+          const route = await accountModels.resolveRoute(task.requestedByActorId);
+          if (route === undefined) throw new Error("Connect an account model before editing this artifact.");
+          if (route.providerId !== attempt.providerId || route.modelOrAgentId !== attempt.modelOrAgentId) throw new Error("The selected account model changed while this edit was queued. Retry with the selected model.");
+          return new AccountPrototypeSemanticEditProvider(accountModels.providerFor(task.requestedByActorId));
+        },
+        generationInteractions,
+        (taskId) => facade.getCurrentTaskAttempt(taskId),
       );
       const service = new AgentLifecycleService(facade, provider, {
         now,
@@ -1153,6 +1237,7 @@ export function createPostgresRuntimeComposition(
       const agentWorker = new AgentLifecycleWorker(service, {
         clock: new RealWorkerClock(),
         heartbeat: facade,
+        getCurrentTaskAttempt: (taskId) => facade.getCurrentTaskAttempt(taskId),
         mintLeaseToken: randomUUID,
         owner: config.workerOwner,
         leaseMs: config.workerLeaseMs,
@@ -1282,7 +1367,7 @@ export function createPostgresRuntimeComposition(
           tenantId: config.tenantId,
           actorId,
           enabledModelIds: config.enabledModelIds,
-        }, undefined, actorId === config.agentActorId ? generationProvider : userModelConnections.providerFor(actorId), uiRenderer);
+        }, undefined, actorId === config.agentActorId ? generationProvider : accountModels.providerFor(actorId), uiRenderer);
         const projectContextHandler = createProjectContextHandler(
           projectContextStore,
           projectContextSaveFacade,
@@ -1334,7 +1419,7 @@ export function createPostgresRuntimeComposition(
           actorId,
           authorizeProject,
         });
-        return (raw: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void) => {
+        return (raw: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: GenerationInteractionHandler) => {
           const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
             ? (raw as Record<string, unknown>)["path"]
             : undefined;
@@ -1343,12 +1428,12 @@ export function createPostgresRuntimeComposition(
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders\/[^/]+\/syntheses(?:\/|\?|$)/u.test(path)) return researchFolderSynthesisHandler(raw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/image-assets(?:\/|\?|$)/u.test(path)) return imageAssetHandler(raw);
-          return workspaceLifecycleHandler(raw, undefined, signal, onProgress);
+          return workspaceLifecycleHandler(raw, undefined, signal, onProgress, onInteraction);
         };
       };
-      const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity, signal, onProgress) => {
+      const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity, signal, onProgress, onInteraction) => {
         if (isUserModelConnectionRequest(raw)) {
-          return userModelConnectionHandler(raw, requestIdentity(config, suppliedIdentity), signal, onProgress);
+          return userModelConnectionHandler(raw, requestIdentity(config, suppliedIdentity), signal, onProgress, onInteraction);
         }
         if (isProjectWebhookRequest(raw)) {
           const identity = requestIdentity(config, suppliedIdentity);
@@ -1401,7 +1486,7 @@ export function createPostgresRuntimeComposition(
         if (isProjectMembershipRequest(raw, config.projectId)) {
           return projectAccessResponse(authorized.access);
         }
-        return requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId)(raw, signal, onProgress));
+        return requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId)(raw, signal, onProgress, onInteraction));
       };
       const serviceIdentity: ProductRequestIdentity = {
         actorId: config.agentActorId,
@@ -1569,17 +1654,46 @@ export function createPostgresRuntimeComposition(
             },
           )(raw));
         }
+        let callerConfig = authenticatedConfig(config, actorId);
+        const requestedByActorId = suppliedIdentity === undefined || actorId === config.agentActorId ? undefined : actorId;
+        let decoded: DecodedAgentLifecycleRequest | undefined;
+        try { decoded = decodeAgentLifecycleRequest(raw); } catch { /* The closed transport below returns the request error. */ }
+        if (requestedByActorId !== undefined && decoded !== undefined && (decoded.kind === "create" || decoded.kind === "retry")) {
+          const current = decoded.kind === "retry" ? await facade.getCurrentTaskAttempt(decoded.taskId) : undefined;
+          if (decoded.kind === "retry" && (current === undefined || (current.task.task.requestedByActorId !== undefined && current.task.task.requestedByActorId !== actorId))) return { statusCode: 404, body: { rejection: { code: "agent_task_not_found", message: "Agent task was not found." } } };
+          if (decoded.kind === "create" || current?.task.task.requestedByActorId !== undefined) {
+            try {
+              const route = await accountModels.resolveRoute(actorId);
+              if (route === undefined) return { statusCode: 422, body: { rejection: { code: "model_connection_required", message: "Connect an account model before editing this artifact." } } };
+              callerConfig = { ...callerConfig, ...route };
+            } catch (error) {
+              return { statusCode: 422, body: { rejection: { code: "model_connection_unavailable", message: error instanceof Error ? error.message : "The selected account model is unavailable." } } };
+            }
+          }
+        }
         return requiredRuntimeResponse(await createPostgresLifecycleHandler(
           facade,
-          authenticatedConfig(config, actorId),
+          callerConfig,
+          undefined,
+          generationInteractions,
+          requestedByActorId,
         )(raw));
       };
       const candidate = createPostgresCandidateHandler(resource.sql, config);
       const candidateHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
-        return authorized.status === "denied"
-          ? authorized.response
-          : requiredRuntimeResponse(await candidate(raw));
+        if (authorized.status === "denied") return authorized.response;
+        const path = typeof raw === "object" && raw !== null && "path" in raw && typeof raw.path === "string" ? raw.path : "";
+        const match = /\/candidate-sets\/([^/]+)\/(?:preview|apply)(?:\?|$)/u.exec(path);
+        if (match !== null) {
+          let candidateSetId: string;
+          try { candidateSetId = decodeURIComponent(match[1]!); } catch { return requiredRuntimeResponse(await candidate(raw)); }
+          const found = await resource.sql.query("SELECT task_id, visibility FROM candidate_set WHERE candidate_set_id = $1", [candidateSetId]);
+          const row = found.rows[0];
+          const task = row === undefined || typeof row["task_id"] !== "string" ? undefined : (await facade.getCurrentTaskAttempt(row["task_id"]))?.task.task;
+          if (task === undefined || task.projectId !== config.projectId || (task.requestedByActorId !== undefined && task.requestedByActorId !== authorized.identity.actorId && row?.["visibility"] !== "shared")) return { statusCode: 404, body: { rejection: { code: "candidate_set_not_found", message: "Candidate set was not found." } } };
+        }
+        return requiredRuntimeResponse(await candidate(raw));
       };
       const presenceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
@@ -1596,6 +1710,7 @@ export function createPostgresRuntimeComposition(
         return agentPresenceHandler(raw);
       };
       return {
+        generationInteractions,
         workspaceHandler,
         ...(githubCopilot === undefined ? {} : { githubCopilot }),
         workflowGraphHandler,
@@ -1611,7 +1726,7 @@ export function createPostgresRuntimeComposition(
           workflowScheduleWorker,
           workflowWorker,
           ...(webhookWorker === undefined ? [] : [webhookWorker]),
-        ]),
+        ], () => generationInteractions.close()),
         relay: new RelayLoop(pump, config.relayPollMs),
       };
     },

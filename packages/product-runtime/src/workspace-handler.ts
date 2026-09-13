@@ -37,7 +37,7 @@ import { buildUiPresentation } from "./ui-presentation.js";
 import { buildUiWorkbook } from "./ui-workbook.js";
 import {
   deterministicPrototypeGenerationProvider,
-  type PrototypeGenerationProgress,
+  type GenerationInteractionHandler, type PrototypeGenerationProgress,
   type PrototypeGenerationProvider,
   type PrototypeGenerationResult,
 } from "./prototype-generation-provider.js";
@@ -907,7 +907,7 @@ export function createWorkspaceReadHandler(
   generationProvider: PrototypeGenerationProvider = deterministicPrototypeGenerationProvider,
   uiRenderer?: UiDeliverableRenderer,
 ) {
-  return async (raw: unknown, _requestIdentity?: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void): Promise<HandlerResponse> => {
+  return async (raw: unknown, _requestIdentity?: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: GenerationInteractionHandler): Promise<HandlerResponse> => {
     const request = requestEnvelope(raw);
     if (request === undefined) {
       return rejection(400, "invalid_workspace_request", "Workspace request is malformed.");
@@ -1085,10 +1085,15 @@ export function createWorkspaceReadHandler(
             prototypeId: ids.prototypeId,
             intent: input.intent,
             promptContext,
+            referenceDocuments: [
+              ...referenceSources.map(({ label: name, document }) => ({ name, document })),
+              ...(variantBase === undefined ? [] : [{ name: "Variant base", document: variantBase.document }]),
+            ],
             ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
             now: createdAt,
             ...(signal === undefined ? {} : { signal }),
             ...(onProgress === undefined ? {} : { onProgress }),
+            ...(onInteraction === undefined ? {} : { onInteraction }),
           });
           signal?.throwIfAborted();
           document = generated.document;
@@ -1784,11 +1789,16 @@ export function createWorkspaceReadHandler(
           body: { schemaVersion: 1, format, filename, content: diagramToSvg(revision.document) },
         };
       }
-      const png = diagramToPng(revision.document);
-      return {
-        statusCode: 200,
-        body: { schemaVersion: 1, format, filename, dataUrl: `data:image/png;base64,${png.toString("base64")}` },
-      };
+      if (uiRenderer === undefined) return rejection(503, "diagram_renderer_unavailable", "Diagram PNG export requires the isolated Browser runner.");
+      try {
+        const png = await diagramToPng(revision.document, uiRenderer, signal);
+        return {
+          statusCode: 200,
+          body: { schemaVersion: 1, format, filename, dataUrl: `data:image/png;base64,${png.toString("base64")}` },
+        };
+      } catch {
+        return rejection(422, "diagram_render_failed", "The Diagram revision could not be rendered safely.");
+      }
     }
 
     return rejection(501, "workspace_route_not_available", "This product workspace route is not available yet.");

@@ -32,6 +32,7 @@ export interface AgentTask {
   projectId: string;
   boardId: string;
   actorId: string;
+  requestedByActorId?: string;
   capability: string;
   structuredIntent: Record<string, unknown>;
   rawPromptRef?: string;
@@ -353,10 +354,10 @@ export interface AgentArtifactResult {
 
 export interface LifecycleApi {
   createTask(boardId: string, input: CreateTaskInput): Promise<DurableTaskAttempt>;
-  getTask(boardId: string, taskId: string): Promise<DurableTaskAttempt>;
-  listEvents(boardId: string, taskId: string, afterSequence?: number): Promise<EventsResult>;
-  listCandidateSets(boardId: string, taskId: string): Promise<CandidateSet[]>;
-  listOrchestrationRuns(boardId: string, taskId: string): Promise<AgentOrchestrationRun[]>;
+  getTask(boardId: string, taskId: string, signal?: AbortSignal): Promise<DurableTaskAttempt>;
+  listEvents(boardId: string, taskId: string, afterSequence?: number, signal?: AbortSignal): Promise<EventsResult>;
+  listCandidateSets(boardId: string, taskId: string, signal?: AbortSignal): Promise<CandidateSet[]>;
+  listOrchestrationRuns(boardId: string, taskId: string, signal?: AbortSignal): Promise<AgentOrchestrationRun[]>;
   getOrchestrationRun(boardId: string, taskId: string, runId: string): Promise<AgentOrchestrationRun>;
   readOrchestrationArtifact(boardId: string, taskId: string, runId: string, artifactRef: string): Promise<AgentArtifactResult>;
   previewCandidate(boardId: string, candidateSetId: string): Promise<CandidatePreviewResult>;
@@ -480,7 +481,7 @@ function selection(value: unknown): SelectionProjection {
 function task(value: unknown): AgentTask {
   const parsed = record(value, "task");
   exact(parsed, [
-    "id", "projectId", "boardId", "actorId", "capability", "structuredIntent", "rawPromptRef",
+    "id", "projectId", "boardId", "actorId", "requestedByActorId", "capability", "structuredIntent", "rawPromptRef",
     "selectionProjection", "contextRevisionId", "designSystemRevisionId", "baseBoardRevision",
     "visibility", "status", "createdAt",
   ], "task");
@@ -489,6 +490,7 @@ function task(value: unknown): AgentTask {
     projectId: string(parsed["projectId"], "task.projectId"),
     boardId: string(parsed["boardId"], "task.boardId"),
     actorId: string(parsed["actorId"], "task.actorId"),
+    ...(parsed["requestedByActorId"] === undefined ? {} : { requestedByActorId: string(parsed["requestedByActorId"], "task.requestedByActorId") }),
     capability: string(parsed["capability"], "task.capability"),
     structuredIntent: jsonObject(parsed["structuredIntent"], "task.structuredIntent"),
     ...(optionalString(parsed["rawPromptRef"], "task.rawPromptRef") !== undefined
@@ -1087,26 +1089,26 @@ export function createLifecycleApi(fetcher: FetchLike = fetch): LifecycleApi {
         body: JSON.stringify(input),
       }));
     },
-    async getTask(boardId, taskId) {
-      return taskResponse(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}`));
+    async getTask(boardId, taskId, signal) {
+      return taskResponse(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}`, signal === undefined ? undefined : { signal }));
     },
-    async listEvents(boardId, taskId, afterSequence) {
+    async listEvents(boardId, taskId, afterSequence, signal) {
       const suffix = afterSequence === undefined ? "" : `?afterSequence=${safeInteger(afterSequence, "afterSequence")}`;
-      const body = record(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/events${suffix}`), "response");
+      const body = record(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/events${suffix}`, signal === undefined ? undefined : { signal }), "response");
       exact(body, ["events", "nextAfterSequence"], "response");
       if (!Array.isArray(body["events"])) throw new Error("response.events must be an array");
       const next = body["nextAfterSequence"];
       if (next !== null && !Number.isSafeInteger(next)) throw new Error("response.nextAfterSequence is invalid");
       return { events: body["events"].map(lifecycleEvent), nextAfterSequence: next as number | null };
     },
-    async listCandidateSets(boardId, taskId) {
-      const body = record(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/candidate-sets`), "response");
+    async listCandidateSets(boardId, taskId, signal) {
+      const body = record(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/candidate-sets`, signal === undefined ? undefined : { signal }), "response");
       exact(body, ["candidateSets"], "response");
       if (!Array.isArray(body["candidateSets"])) throw new Error("response.candidateSets must be an array");
       return body["candidateSets"].map(candidateSet);
     },
-    async listOrchestrationRuns(boardId, taskId) {
-      const body = record(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/orchestration-runs`), "response");
+    async listOrchestrationRuns(boardId, taskId, signal) {
+      const body = record(await request(`/api/boards/${pathSegment(boardId)}/agent-tasks/${pathSegment(taskId)}/orchestration-runs`, signal === undefined ? undefined : { signal }), "response");
       exact(body, ["runs"], "response");
       if (!Array.isArray(body["runs"])) throw new Error("response.runs must be an array");
       return body["runs"].map((run, index) => agentOrchestrationRun(run, `response.runs[${index}]`));

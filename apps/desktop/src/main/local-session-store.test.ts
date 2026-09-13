@@ -83,3 +83,13 @@ describe("LocalSessionStore", () => {
     }
   });
 });
+
+
+it("retains generated source files and tool history in desktop snapshots", () => {
+  const store = new LocalSessionStore(":memory:");
+  try {
+    const prototype = { id: "generated-1", kind: "web", sourceFiles: [{ path: "src/page.tsx", content: "export default function Page() { return <main>Canvas</main>; }" }], generationTools: [{ id: "edit-1", name: "edit", label: "Build the requested page", status: "complete" }] };
+    store.save({ sessionId: "sources", snapshot: { ...snapshot(), prototypes: [prototype] } });
+    expect(store.read("sources")?.snapshot.prototypes).toEqual([prototype]);
+  } finally { store.close(); }
+});

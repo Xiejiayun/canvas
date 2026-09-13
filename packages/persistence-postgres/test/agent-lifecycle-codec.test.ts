@@ -106,4 +106,6 @@ test("lifecycle row decoding maps unsafe BIGINT and stored JSON errors to corrup
     (error: unknown) =>
       error instanceof AgentLifecycleRejected && error.rejection.code === "corrupt_record",
   );
+  const owned = rowToAgentTask({ ...row, version: "1", payload: { ...payload, requestedByActorId: "authenticated-user" } });
+  assert.equal(owned.durable.task.requestedByActorId, "authenticated-user");
 });

@@ -1,4 +1,6 @@
 import { isDiagramType, type DemoGenerationKind } from "@societas/prototype-artifacts";
+import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 
 import { normalizeModelSettings, type ModelSettingsDraft, type ModelSettingsStore, type PublicModelSettings } from "./model-settings.js";
@@ -9,6 +11,7 @@ interface GeneratePrototypeInput {
   intent: string;
   prototypeId: string;
   artifactKind: Exclude<DemoGenerationKind, "blank">;
+  artifactEdit?: ArtifactEditInput;
 }
 
 export interface ModelConnectionResult {
@@ -26,6 +29,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 function generationInput(value: unknown): GeneratePrototypeInput {
   const input = record(value);
   if (input === undefined) throw new Error("Prototype generation input must be an object.");
+  if (Object.keys(input).some((key) => !["intent", "prototypeId", "artifactKind", "artifactEdit"].includes(key))) throw new Error("Prototype generation input contains an unsupported field.");
   const intent = input["intent"];
   const prototypeId = input["prototypeId"];
   const artifactKind = input["artifactKind"];
@@ -38,7 +42,7 @@ function generationInput(value: unknown): GeneratePrototypeInput {
   if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind)) {
     throw new Error("Requested artifact kind is unsupported.");
   }
-  return { intent: intent.trim(), prototypeId, artifactKind };
+  return { intent: intent.trim(), prototypeId, artifactKind, ...(input["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(input["artifactEdit"], prototypeId, artifactKind) }) };
 }
 
 export class DesktopModelService {
@@ -113,11 +117,16 @@ export class DesktopModelService {
     };
   }
 
-  async generatePrototype(value: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }> {
+  async respondToGenerationInteraction(id: string, response: GenerationInteractionResponse): Promise<void> {
+    if (this.#account === undefined) throw new Error("Canvas account server is not configured.");
+    await this.#account.respondToGenerationInteraction(id, response);
+  }
+
+  async generatePrototype(value: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }> {
     const input = generationInput(value);
     if (this.#settings.usesAccountSource()) {
       if (this.#account === undefined) throw new Error("Canvas account server is not configured.");
-      return this.#account.generatePrototype(input, onProgress, signal);
+      return this.#account.generatePrototype(input, onProgress, signal, onInteraction);
     }
     const settings = this.#settings.resolve();
     const provider = new OpenAiPrototypeGenerationProvider({
@@ -133,6 +142,7 @@ export class DesktopModelService {
       kind: input.artifactKind,
       prototypeId: input.prototypeId,
       intent: input.intent,
+      ...(input.artifactEdit === undefined ? {} : { artifactEdit: input.artifactEdit }),
       now: new Date().toISOString(),
       onProgress,
       signal,

@@ -87,6 +87,9 @@ function requireCreateDeps(deps: AgentLifecycleTrustedDeps) {
   })) {
     nonEmpty(value, name);
   }
+  if (create.requestedByActorId !== undefined && (nonEmpty(create.requestedByActorId, "requestedByActorId") !== deps.callerActorId)) {
+    throw new AgentLifecycleTrustedDepsError("task requester must match the authenticated caller");
+  }
   return create;
 }
 
@@ -126,6 +129,7 @@ function buildTask(body: CreateAgentTaskBody, boardId: string, deps: AgentLifecy
     projectId: create.projectId,
     boardId,
     actorId: create.agentActorId,
+    ...(create.requestedByActorId === undefined ? {} : { requestedByActorId: create.requestedByActorId }),
     capability: body.capability,
     structuredIntent: structuredClone(body.structuredIntent),
     ...(body.rawPromptRef === undefined ? {} : { rawPromptRef: body.rawPromptRef }),
@@ -153,7 +157,7 @@ function buildTask(body: CreateAgentTaskBody, boardId: string, deps: AgentLifecy
   validateAgentAttempt(attempt);
   if (
     create.idempotencyScope.tenantId !== create.tenantId
-    || create.idempotencyScope.actorId !== create.agentActorId
+    || create.idempotencyScope.actorId !== (create.requestedByActorId ?? create.agentActorId)
     || create.idempotencyScope.boardId !== boardId
   ) {
     throw new AgentLifecycleTrustedDepsError(

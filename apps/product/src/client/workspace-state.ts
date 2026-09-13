@@ -100,6 +100,7 @@ export type WorkspaceAction =
   | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string }
   | { type: "generationProgressed"; placeholderId: string; phase: GenerationProgressUpdate }
   | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
+  | { type: "artifactEditResolved"; placeholderId: string; prototype: Prototype; basePrototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
   | { type: "generationFailed"; placeholderId: string; message: string }
   | { type: "conversationAdded"; entry: ConversationEntry }
   | { type: "keepSelected"; artifactRevisionId?: string; version?: number }
@@ -388,10 +389,15 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
     ...(steps === undefined ? {} : {
       generationSteps: sources === undefined ? steps.map((step) => ({ ...step, status: "complete" as const })) : structuredClone(steps),
       generationSources: structuredClone(sources ?? []),
+      ...((prototype.generationTools ?? pending?.generationTools) === undefined ? {} : { generationTools: structuredClone(prototype.generationTools ?? pending?.generationTools) }),
       generationProgress: 100,
       generationLabel: "Completed",
     }),
   };
+}
+
+function localEditContent(prototype: Prototype): string {
+  return JSON.stringify(Object.fromEntries(Object.entries(prototype).filter(([key]) => !["x", "y", "locked", "frameId", "bookmarked", "activePageId"].includes(key))));
 }
 
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
@@ -474,7 +480,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         prototypes,
         frames: structuredClone(action.snapshot.frames ?? []),
         conversations: action.snapshot.conversations.map((entry) => entry.role === "assistant" && completed?.generationSteps !== undefined
-          ? { ...entry, generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [] } } : entry),
+          ? { ...entry, generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }) } } : entry),
         selection: resolved === undefined ? { nodeIds: [] } : { prototypeId: resolved.id, nodeIds: [] },
         focusedPrototypeId: resolved?.id,
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
@@ -596,10 +602,26 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const prototypes = placeWithoutOverlaps(state.prototypes.map((prototype) => prototype.id === action.placeholderId ? completed : prototype));
       return record({
         ...state,
-        conversations: [...state.conversations, action.prompt, { ...action.response, ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [] } }) }],
+        conversations: [...state.conversations, action.prompt, { ...action.response, ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }) } }) }],
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
         selection: { prototypeId: action.prototype.id, nodeIds: [] },
       }, prototypes, "Generated structured draft");
+    }
+    case "artifactEditResolved": {
+      const current = state.prototypes.find((prototype) => prototype.id === action.basePrototype.id);
+      const pending = state.prototypes.find((prototype) => prototype.id === action.placeholderId);
+      if (pending === undefined || !state.busyGenerationIds.includes(action.placeholderId)) return state;
+      const removePending = (prototypes: Prototype[]) => prototypes.filter((prototype) => prototype.id !== action.placeholderId);
+      const baseState = { ...state, prototypes: removePending(state.prototypes), past: state.past.map((snapshot) => ({ ...snapshot, prototypes: removePending(snapshot.prototypes) })), future: state.future.map((snapshot) => ({ ...snapshot, prototypes: removePending(snapshot.prototypes) })), busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId) };
+      if (current === undefined || action.prototype.id !== current.id || localEditContent(current) !== localEditContent(action.basePrototype)) {
+        return withComputedSyncStatus({ ...baseState, selection: current === undefined ? { nodeIds: [] } : { prototypeId: current.id, nodeIds: [] }, conversations: [...state.conversations, action.prompt, { ...action.response, text: "This artifact changed while the edit was running. Submit the edit again using its latest content." }] });
+      }
+      const completed = completedGeneration({ ...action.prototype, x: current.x, y: current.y, locked: current.locked, frameId: current.frameId, bookmarked: current.bookmarked, ...((current.kind === "mobile" || current.kind === "web") && (action.prototype.kind === "mobile" || action.prototype.kind === "web") && action.prototype.pages.some((page) => page.id === current.activePageId) ? { activePageId: current.activePageId } : {}) }, pending)!;
+      return record({
+        ...baseState,
+        conversations: [...state.conversations, action.prompt, { ...action.response, ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }) } }) }],
+        selection: { prototypeId: completed.id, nodeIds: [] },
+      }, baseState.prototypes.map((prototype) => prototype.id === completed.id ? completed : prototype), "Edited local draft", [], true);
     }
     case "generationFailed": return withComputedSyncStatus({
       ...state,
