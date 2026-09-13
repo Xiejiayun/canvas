@@ -48,6 +48,26 @@ describe("Web and Mobile prototype experience", () => {
     expect(loaded.syncStatus).toBe("local");
   });
 
+  it("creates a durable reference without requiring model progress and preserves its experience", async () => {
+    const document = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "http-example", now: NOW });
+    const adapter = createHttpProductAdapter({ projectId: "project-1", fetch: async (url, options) => {
+      expect(url).toBe("/api/projects/project-1/generations");
+      expect(new Headers(options?.headers).get("accept")).toBe("application/x-ndjson");
+      expect(JSON.parse(String(options?.body))).toMatchObject({ kind: "web", referenceScenario: "booking" });
+      return new Response(JSON.stringify({
+        boardId: "board-1", boardRevision: 2, contextRevisionId: "context-1",
+        drafts: [{
+          generationId: "generation-1",
+          revision: { revisionId: "revision-1", revisionNumber: 1, status: "draft", document },
+          placement: { elementId: "element-1", transform: { x: 0, y: 0 } },
+        }],
+      }), { status: 201, headers: { "content-type": "application/json" } });
+    } });
+    const snapshot = await adapter.createWorkspace({ intent: "Booking reference", preset: "web", referenceScenario: "booking", placeholderId: "request-1", anchor: { x: 0, y: 0 } });
+    expect(prototypeDocumentForContext(snapshot.prototypes[0]!)).toEqual(document);
+    expect(snapshot.prototypes[0]?.generationSteps).toBeUndefined();
+  });
+
   it("declares the supported UI semantics on both durable save and Keep", async () => {
     const document = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "http-example", now: NOW });
     const revision = { revisionId: "revision-1", revisionNumber: 1, status: "draft", document };

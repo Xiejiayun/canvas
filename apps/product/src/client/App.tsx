@@ -6,7 +6,7 @@ import type { ArtifactReferencePin, ProjectContextRevision } from "@societas/pro
 import { nextClientId } from "./client-id";
 import type { AuthUser } from "./auth-client";
 import { createLifecycleApi, LifecycleApiError, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
-import { createRendererSpikeSnapshot, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationPhase, type WorkspaceSnapshot } from "./model";
+import { createRendererSpikeSnapshot, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationProgressUpdate, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
 import { isCanvasDesktop, type DesktopAccountState, type DesktopSessionSummary } from "./desktop-runtime";
@@ -71,11 +71,13 @@ function initialWorkspaceView(): WorkspaceView {
   return new URLSearchParams(window.location.search).get("view") === "workflow" ? "workflow" : "canvas";
 }
 
-function recommendedPreset(intent: string): EntryPreset | undefined {
+// eslint-disable-next-line react-refresh/only-export-components -- prompt routing has direct regression coverage
+export function recommendedPreset(intent: string): EntryPreset | undefined {
   const normalized = intent.toLowerCase();
+  if (diagramTypeForIntent(intent) !== undefined || normalized.includes("diagram")) return "custom";
   if (normalized.includes("mobile") || normalized.includes("ios") || normalized.includes("android")) return "mobile";
   if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("website")) return "web";
-  if (diagramTypeForIntent(intent) !== undefined || normalized.includes("diagram") || intent.includes("图")) return "custom";
+  if (intent.includes("图")) return "custom";
   return undefined;
 }
 
@@ -534,7 +536,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       }),
       placeholderId,
       anchor,
-      onProgress: (phase: GenerationPhase) => dispatch({ type: "generationProgressed", placeholderId, phase }),
+      onProgress: (phase: GenerationProgressUpdate) => dispatch({ type: "generationProgressed", placeholderId, phase }),
     };
     setWorkspaceView("canvas");
     dispatch({ type: "enterWorkspace", placeholderId, anchor });

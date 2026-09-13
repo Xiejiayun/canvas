@@ -14,6 +14,25 @@ function deferred<T>() {
 }
 
 describe("AccountModelClient", () => {
+  it("streams account-owned TODOs before the artifact and rejects updates after account changes", async () => {
+    let actor = "account-a";
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const progress = { steps: [{ id: "search", label: "Search official documentation", status: "active" }], sources: [] };
+    const updates = vi.fn();
+    const client = new AccountModelClient("https://canvas.example.com", async () => "account-token", async (_input, init) => {
+      expect(new Headers(init?.headers).get("accept")).toBe("application/x-ndjson");
+      return new Response(new ReadableStream<Uint8Array>({ start(value) { controller = value; } }), { headers: { "content-type": "application/x-ndjson" } });
+    }, () => actor);
+    const pending = client.generatePrototype(GENERATION, updates).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(controller).toBeDefined());
+    controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ type: "progress", progress })}\n`));
+    await vi.waitFor(() => expect(updates).toHaveBeenCalledTimes(1));
+    actor = "account-b";
+    controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ type: "progress", progress })}\n`));
+    expect(await pending).toBeInstanceOf(CanvasAccountChangedError);
+    expect(updates).toHaveBeenCalledTimes(1);
+  });
+
   it("authenticates account settings and generation without exposing a saved provider key", async () => {
     const calls: Array<{ url: string; authorization: string | null; body?: unknown }> = [];
     const connection = { version: 1, protocol: "openai-responses", baseUrl: "https://models.example.com/v1", model: "model-1", timeoutMs: 180_000, hasApiKey: true, verifiedAt: "2026-09-04T00:00:00.000Z", updatedAt: "2026-09-04T00:00:00.000Z" };

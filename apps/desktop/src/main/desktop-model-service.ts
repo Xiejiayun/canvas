@@ -1,5 +1,5 @@
 import { isDiagramType, type DemoGenerationKind } from "@societas/prototype-artifacts";
-import { OpenAiPrototypeGenerationProvider } from "@societas/product-runtime/prototype-generation-provider";
+import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 
 import { normalizeModelSettings, type ModelSettingsDraft, type ModelSettingsStore, type PublicModelSettings } from "./model-settings.js";
 import { AccountModelClient, CanvasAccountChangedError, type AccountModelSettings } from "./account-model-client.js";
@@ -113,11 +113,11 @@ export class DesktopModelService {
     };
   }
 
-  async generatePrototype(value: unknown): Promise<{ document: unknown; providerId: string }> {
+  async generatePrototype(value: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }> {
     const input = generationInput(value);
     if (this.#settings.usesAccountSource()) {
       if (this.#account === undefined) throw new Error("Canvas account server is not configured.");
-      return this.#account.generatePrototype(input);
+      return this.#account.generatePrototype(input, onProgress, signal);
     }
     const settings = this.#settings.resolve();
     const provider = new OpenAiPrototypeGenerationProvider({
@@ -134,6 +134,8 @@ export class DesktopModelService {
       prototypeId: input.prototypeId,
       intent: input.intent,
       now: new Date().toISOString(),
+      onProgress,
+      signal,
     });
   }
 

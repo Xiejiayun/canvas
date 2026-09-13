@@ -9,7 +9,7 @@ import { DesktopGoogleOAuthService } from "./desktop-google-oauth.js";
 import { DesktopModelService } from "./desktop-model-service.js";
 import { applicationMenuTemplate } from "./application-menu.js";
 import { ModelSettingsStore, type CredentialCipher, type ModelSettingsDraft } from "./model-settings.js";
-import { isExternalUrl } from "./navigation.js";
+import { isExternalUrl, shouldCancelGenerationNavigation } from "./navigation.js";
 import { AccountModelClient } from "./account-model-client.js";
 import { DesktopCopilotService } from "./desktop-copilot-service.js";
 import type { GitHubCopilotDraft } from "../../../product/src/client/github-copilot-client.js";
@@ -224,7 +224,22 @@ if (!ownsInstance) {
   ipcMain.handle("models:get-settings", () => modelService().getSettings());
   ipcMain.handle("models:save-settings", (_event, input: unknown) => modelService().saveSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:test-connection", (_event, input: unknown) => modelService().testConnection(input));
-  ipcMain.handle("models:generate-prototype", (_event, input: unknown) => modelService().generatePrototype(input));
+  ipcMain.handle("models:generate-prototype", async (event, input: unknown, requestId?: unknown) => {
+    if (requestId !== undefined && (typeof requestId !== "string" || requestId.length > 100)) throw new Error("Generation request id is invalid.");
+    const controller = new AbortController();
+    const cancel = () => controller.abort(new Error("Canvas generation window closed or navigated."));
+    const navigate = (details: { isMainFrame: boolean; isSameDocument: boolean }) => { if (shouldCancelGenerationNavigation(details)) cancel(); };
+    event.sender.once("destroyed", cancel);
+    event.sender.on("did-start-navigation", navigate);
+    try {
+      return await modelService().generatePrototype(input, (progress) => {
+        if (requestId !== undefined && !controller.signal.aborted && !event.sender.isDestroyed()) event.senderFrame?.send("models:generation-progress", { requestId, progress });
+      }, controller.signal);
+    } finally {
+      event.sender.removeListener("destroyed", cancel);
+      event.sender.removeListener("did-start-navigation", navigate);
+    }
+  });
   ipcMain.handle("models:get-account-settings", () => modelService().getAccountSettings());
   ipcMain.handle("models:save-account-settings", (_event, input: unknown) => modelService().saveAccountSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:remove-account-settings", () => modelService().removeAccountSettings());

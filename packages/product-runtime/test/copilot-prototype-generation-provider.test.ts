@@ -11,7 +11,7 @@ import {
   type CopilotSdkClient,
   type CopilotSdkSession,
 } from "../src/copilot-prototype-generation-provider.js";
-import type { PrototypeGenerationInput } from "../src/prototype-generation-provider.js";
+import type { PrototypeGenerationInput, PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 
 const input: PrototypeGenerationInput = {
@@ -21,18 +21,26 @@ const input: PrototypeGenerationInput = {
   now: "2026-09-13T00:00:00.000Z",
 };
 
-test("Copilot shares the responsive recipe, strict schema and actionable form quality repairs", async () => {
+test("Copilot research plans retain the responsive recipe and bounded form quality repairs", async () => {
   const sdk = mockSdk();
+  sdk.tasks = [{ label: "Research accessible booking patterns", kind: "web-search" }, { label: "Build the responsive booking flow", kind: "artifact" }];
+  sdk.onTask = async () => { sdk.search(); };
+  const snapshots: PrototypeGenerationProgress[] = [];
+  let submissions = 0;
   const fixture = generatedExperienceFixture();
   const invalid = structuredClone(fixture);
   (invalid.pages[1]!.nodes[2]! as Record<string, unknown>)["label"] = null;
-  sdk.onSend = async () => { await sdk.submit(sdk.prompts.length === 1 ? invalid : fixture); return undefined; };
-  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", intent: "Book a community session" });
+  sdk.onSend = async () => { await sdk.submit(++submissions === 1 ? invalid : fixture); return undefined; };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", intent: "Book a community session", onProgress: (progress) => snapshots.push(progress) });
   assert.match(JSON.stringify(sdk.configuration?.systemMessage), /browser simulations/);
   assert.match(JSON.stringify(sdk.configuration?.tools?.[0]?.parameters), /successPageKey/);
-  assert.match(sdk.prompts[1]!, /accessible-label/);
+  assert.equal(submissions, 2);
+  assert.match(sdk.prompts.at(-1)!, /accessible-label/);
   assert.equal(result.document.kind === "ui" ? result.document.experience?.brief.originalPrompt : undefined, "Book a community session");
   assert.equal(result.document.kind === "ui" ? result.document.experience?.flows[0]?.completionPageId : undefined, "copilot-artifact:page:3");
+  assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
+  assert.deepEqual(result.progress?.sources, [{ title: "docs.github.com", url: "https://docs.github.com/en/copilot/overview" }]);
+  assert.deepEqual(snapshots.at(-1), result.progress);
   await assertCleaned(sdk);
 });
 const artifact = {
@@ -62,6 +70,16 @@ function mockSdk() {
       calls.push("send");
       const prompt = typeof message === "string" ? message : message.prompt;
       prompts.push(prompt);
+      if (state.automatePlan && prompt.includes("Plan the request now.")) {
+        await state.invoke("plan_canvas_tasks", { tasks: state.tasks });
+        return undefined;
+      }
+      if (state.automatePlan && /Task kind: (analyze|web-search)/u.test(prompt)) {
+        const taskId = /TODO (task-\d+)/u.exec(prompt)?.[1];
+        await state.onTask(taskId!);
+        await state.invoke("complete_canvas_task", { taskId, summary: "Established the components and their relationships." });
+        return undefined;
+      }
       return await state.onSend(prompt);
     },
     abort: async () => { calls.push("abort"); },
@@ -80,14 +98,22 @@ function mockSdk() {
     prompts,
     client,
     session,
+    automatePlan: true,
+    tasks: [{ label: "Identify the browser, API, and database", kind: "analyze" }, { label: "Draw their request and data paths", kind: "artifact" }],
+    onTask: async (_taskId: string) => { void _taskId; },
     get clientOptions() { return clientOptions; },
     get configuration() { return configuration; },
-    onSend: async (_prompt: string): Promise<Awaited<ReturnType<CopilotSdkSession["sendAndWait"]>>> => undefined,
+    onSend: async (_prompt: string): Promise<Awaited<ReturnType<CopilotSdkSession["sendAndWait"]>>> => { void _prompt; return undefined; },
     createClient: (options: CopilotClientOptions) => { clientOptions = options; return client; },
-    submit: async (value: unknown) => {
-      const tool = configuration?.tools?.[0];
+    invoke: async (name: string, value: unknown) => {
+      const tool = configuration?.tools?.find((candidate) => candidate.name === name);
       assert.ok(tool?.handler);
       return await tool.handler(value, { sessionId: session.sessionId, toolName: tool.name, toolCallId: "submit-1", arguments: value } as ToolInvocation);
+    },
+    submit: async (value: unknown) => state.invoke("submit_canvas_artifact", value),
+    search: (success = true, content = JSON.stringify({ text: { annotations: [{ url_citation: { title: "docs.github.com", url: "https://docs.github.com/en/copilot/overview" } }] } })) => {
+      configuration?.onEvent?.({ id: "search-start", timestamp: input.now, parentId: null, type: "tool.execution_start", data: { toolCallId: "search-1", toolName: "web_search", mcpServerName: "github-mcp-server", mcpToolName: "web_search", arguments: { query: "GitHub Copilot" } } });
+      configuration?.onEvent?.({ id: "search-complete", timestamp: input.now, parentId: "search-start", type: "tool.execution_complete", data: { toolCallId: "search-1", success, result: { content } } });
     },
   };
   return state;
@@ -107,7 +133,7 @@ async function assertCleaned(sdk: ReturnType<typeof mockSdk>, expectedSession = 
   await assert.rejects(access(sdk.clientOptions.baseDirectory), { code: "ENOENT" });
 }
 
-test("Copilot submits a locally validated editable graph using only its terminal submission tool", async () => {
+test("Copilot plans prompt-specific TODOs and executes them before submitting a validated graph", async () => {
   const sdk = mockSdk();
   sdk.onSend = async () => {
     await access(sdk.clientOptions!.baseDirectory!);
@@ -132,8 +158,9 @@ test("Copilot submits a locally validated editable graph using only its terminal
   assert.equal(sdk.configuration?.workingDirectory, sdk.clientOptions?.baseDirectory);
   assert.equal(sdk.configuration?.configDirectory, sdk.clientOptions?.baseDirectory);
   assert.equal(sdk.configuration?.enableConfigDiscovery, false);
-  assert.deepEqual(sdk.configuration?.availableTools, ["submit_canvas_artifact"]);
-  assert.equal(sdk.configuration?.tools?.length, 1);
+  assert.deepEqual(sdk.configuration?.availableTools, ["submit_canvas_artifact", "plan_canvas_tasks", "complete_canvas_task", "mcp:web_search"]);
+  assert.deepEqual(sdk.configuration?.githubMcpToolConfig, { additionalTools: ["web_search"] });
+  assert.equal(sdk.configuration?.tools?.length, 3);
   assert.equal(sdk.configuration?.tools?.[0]?.skipPermission, true);
   assert.equal(sdk.configuration?.tools?.[0]?.isTerminal, true);
   assert.deepEqual(sdk.configuration?.mcpServers, {});
@@ -141,7 +168,8 @@ test("Copilot submits a locally validated editable graph using only its terminal
   assert.deepEqual(sdk.configuration?.pluginDirectories, []);
   assert.deepEqual(sdk.configuration?.memory, { enabled: false });
   assert.match(sdk.prompts[0]!, /Show the browser, server, and database/);
-  assert.deepEqual(sdk.calls, ["start", "create", "send", "disconnect", "delete", "stop"]);
+  assert.deepEqual(sdk.calls, ["start", "create", "send", "send", "send", "disconnect", "delete", "stop"]);
+  assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
   await assertCleaned(sdk);
 });
 
@@ -158,17 +186,140 @@ test("Copilot rejects a conflicting explicit model before reading credentials or
   assert.equal(sdk.clientOptions, undefined);
 });
 
+test("Copilot streams ordered TODO snapshots and native search sources before the artifact", async () => {
+  const sdk = mockSdk();
+  sdk.tasks = [{ label: "Search official Copilot documentation", kind: "web-search" }, { label: "Diagram the documented Copilot request flow", kind: "artifact" }];
+  const snapshots: PrototypeGenerationProgress[] = [];
+  sdk.onTask = async () => {
+    assert.equal(snapshots.at(-1)?.steps[0]?.status, "active");
+    assert.equal(snapshots.at(-1)?.steps[1]?.status, "pending");
+    sdk.search();
+  };
+  sdk.onSend = async () => {
+    assert.equal(snapshots.at(-1)?.steps[0]?.status, "complete");
+    assert.equal(snapshots.at(-1)?.steps[1]?.status, "active");
+    await sdk.submit(artifact);
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) });
+  assert.equal(snapshots[0]?.steps[0]?.id, "planning");
+  assert.deepEqual(result.progress?.sources, [{ title: "docs.github.com", url: "https://docs.github.com/en/copilot/overview" }]);
+  assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
+  assert.ok(snapshots.some((progress) => progress.sources.length === 1 && progress.steps[0]?.status === "active"));
+  await assertCleaned(sdk);
+});
+
+test("Copilot cannot claim search completion from failed or empty native results", async () => {
+  for (const empty of [false, true]) {
+    const sdk = mockSdk();
+    sdk.tasks = [{ label: "Search current Copilot documentation", kind: "web-search" }, { label: "Draw the verified architecture", kind: "artifact" }];
+    sdk.onTask = async () => { sdk.search(empty, empty ? "Search unavailable" : "https://docs.github.com/en/copilot"); };
+    const snapshots: PrototypeGenerationProgress[] = [];
+    sdk.onSend = async () => { await sdk.invoke("complete_canvas_task", { taskId: "task-1", summary: "Remembered facts" }); return undefined; };
+    await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) }), /web search did not complete/);
+    assert.deepEqual(snapshots.at(-1)?.steps.map((step) => step.status), ["failed", "pending"]);
+    assert.deepEqual(snapshots.at(-1)?.sources, []);
+    await assertCleaned(sdk);
+  }
+});
+
+test("Copilot permits only its native search during the active research TODO", async () => {
+  const sdk = mockSdk();
+  sdk.tasks = [{ label: "Search official architecture references", kind: "web-search" }, { label: "Draw the sourced diagram", kind: "artifact" }];
+  const permission = { kind: "mcp" as const, serverName: "github-mcp-server", toolName: "web_search", toolTitle: "Search the web", readOnly: true };
+  const check = async (toolName: string) => sdk.configuration!.onPermissionRequest!({ ...permission, toolName }, { sessionId: sdk.session.sessionId });
+  sdk.onTask = async () => {
+    assert.deepEqual(await check("web_search"), { kind: "approve-once" });
+    assert.equal((await check("create_issue")).kind, "reject");
+    assert.equal((await sdk.configuration!.onPermissionRequest!({ ...permission, serverName: "another-server" }, { sessionId: sdk.session.sessionId })).kind, "reject");
+    sdk.search();
+  };
+  sdk.onSend = async () => {
+    assert.equal((await check("web_search")).kind, "reject");
+    await sdk.submit(artifact);
+    return undefined;
+  };
+  await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
+  await assertCleaned(sdk);
+});
+
+test("Copilot closes Planning progress when session creation fails", async () => {
+  const sdk = mockSdk();
+  sdk.client.createSession = async () => { throw new Error("private upstream startup output"); };
+  const snapshots: PrototypeGenerationProgress[] = [];
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) }), /GitHub Copilot request failed/);
+  assert.equal(snapshots.at(-1)?.steps[0]?.status, "failed");
+  await assertCleaned(sdk, false);
+});
+
+test("Copilot rejects premature artifacts, changed plans, and out-of-order task completion", async () => {
+  const sdk = mockSdk();
+  sdk.automatePlan = false;
+  sdk.onSend = async () => {
+    if (sdk.prompts.length === 1) {
+      assert.match(JSON.stringify(await sdk.submit(artifact)), /Complete the planned TODOs/);
+      await sdk.invoke("plan_canvas_tasks", { tasks: sdk.tasks });
+    } else if (sdk.prompts.length === 2) {
+      assert.match(JSON.stringify(await sdk.invoke("plan_canvas_tasks", { tasks: sdk.tasks })), /already fixed/);
+      assert.match(JSON.stringify(await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Skip analysis" })), /only the current/);
+      assert.match(JSON.stringify(await sdk.submit(artifact)), /Complete the planned TODOs/);
+      await sdk.invoke("complete_canvas_task", { taskId: "task-1", summary: "Browser calls API; API queries database." });
+    } else await sdk.submit(artifact);
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
+  assert.equal(result.document.name, artifact.name);
+  await assertCleaned(sdk);
+});
+
+test("Copilot rejects malformed plans without generating an artifact", async () => {
+  const sdk = mockSdk();
+  sdk.tasks = [{ label: "Create output too early", kind: "artifact" }, { label: "Analyze later", kind: "analyze" }];
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), /valid TODO plan/);
+  assert.equal(sdk.prompts.length, 2);
+  await assertCleaned(sdk);
+});
+
+test("Copilot source display ignores unsafe links from web results", async () => {
+  const sdk = mockSdk();
+  sdk.tasks = [{ label: "Search official architecture references", kind: "web-search" }, { label: "Produce the verified diagram", kind: "artifact" }];
+  sdk.onTask = async () => { sdk.search(true, JSON.stringify({ text: { annotations: ["https://user:secret@example.com/private", "https://127.0.0.1/private", "javascript:alert(1)", "https://docs.github.com/en/copilot"].map((url) => ({ url_citation: { url } })) } })); };
+  sdk.onSend = async () => { await sdk.submit(artifact); return undefined; };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
+  assert.deepEqual(result.progress?.sources, [{ title: "docs.github.com", url: "https://docs.github.com/en/copilot" }]);
+  await assertCleaned(sdk);
+});
+
+test("Copilot attributes structured web results only to native URL citations", async () => {
+  const sdk = mockSdk();
+  sdk.tasks = [{ label: "Search the SDK documentation", kind: "web-search" }, { label: "Draw the documented architecture", kind: "artifact" }];
+  sdk.onTask = async () => {
+    sdk.search(true, JSON.stringify({
+      type: "output_text",
+      text: {
+        value: JSON.stringify({ url_citation: { title: "Synthesized citation", url: "https://example.com/synthesized" }, markdown: "[Invented path](https://docs.github.com/incorrect-path)\u30103:5\u2020source\u3011" }),
+        annotations: [{ url_citation: { title: "Set up the Copilot SDK", url: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup" } }],
+      },
+      bing_searches: [{ url: "https://www.bing.com/search?q=private-query" }],
+    }));
+  };
+  sdk.onSend = async () => { await sdk.submit(artifact); return undefined; };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
+  assert.deepEqual(result.progress?.sources, [{ title: "Set up the Copilot SDK", url: "https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup" }]);
+  await assertCleaned(sdk);
+});
+
 test("Copilot repairs an invalid reference exactly once using the same graph validator", async () => {
   const sdk = mockSdk();
   const invalid = structuredClone(artifact);
   invalid.edges[0]!.sourceNodeKey = "missing";
-  sdk.onSend = async () => { await sdk.submit(sdk.prompts.length === 1 ? invalid : artifact); return undefined; };
+  sdk.onSend = async () => { await sdk.submit(sdk.prompts.length === 3 ? invalid : artifact); return undefined; };
   await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
 
-  assert.equal(sdk.prompts.length, 2);
-  assert.match(sdk.prompts[1]!, /Repair the complete editable graph/);
-  assert.match(sdk.prompts[1]!, /references unknown key missing/);
-  assert.match(sdk.prompts[1]!, /Previous graph:/);
+  assert.equal(sdk.prompts.length, 4);
+  assert.match(sdk.prompts[3]!, /Repair the complete editable graph/);
+  assert.match(sdk.prompts[3]!, /references unknown key missing/);
+  assert.match(sdk.prompts[3]!, /Previous graph:/);
   await assertCleaned(sdk);
 });
 
@@ -177,10 +328,10 @@ test("Copilot applies UI layout quality validation before accepting a submission
   const ui = generatedExperienceFixture();
   const invalid = structuredClone(ui);
   invalid.pages[0]!.nodes[1]!.x = -10;
-  sdk.onSend = async () => { await sdk.submit(sdk.prompts.length === 1 ? invalid : ui); return undefined; };
+  sdk.onSend = async () => { await sdk.submit(sdk.prompts.length === 3 ? invalid : ui); return undefined; };
   const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web" });
   assert.equal(result.document.kind, "ui");
-  assert.match(sdk.prompts[1]!, /must stay inside its page/);
+  assert.match(sdk.prompts[3]!, /must stay inside its page/);
   assert.ok((sdk.configuration?.tools?.[0]?.parameters as Record<string, unknown>)["properties"]);
   await assertCleaned(sdk);
 });
@@ -190,7 +341,7 @@ test("Copilot validates terminal JSON fallback rather than accepting arbitrary a
   sdk.onSend = async () => assistant(`\`\`\`json\n${JSON.stringify(artifact)}\n\`\`\``);
   const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
   assert.equal(result.document.name, "Service architecture");
-  assert.equal(sdk.prompts.length, 1);
+  assert.equal(sdk.prompts.length, 3);
   await assertCleaned(sdk);
 });
 
@@ -198,7 +349,7 @@ test("Copilot rejects repeatedly invalid documents and never returns a fixture",
   const sdk = mockSdk();
   sdk.onSend = async () => { await sdk.submit({ ...artifact, diagramType: "flowchart" }); return undefined; };
   await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), /valid editable artifact after one repair/);
-  assert.equal(sdk.prompts.length, 2);
+  assert.equal(sdk.prompts.length, 4);
   assert.ok(sdk.calls.includes("abort"));
   await assertCleaned(sdk);
 });
@@ -206,7 +357,7 @@ test("Copilot rejects repeatedly invalid documents and never returns a fixture",
 test("Copilot rejects empty completion without an artifact", async () => {
   const sdk = mockSdk();
   await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), /valid editable artifact/);
-  assert.equal(sdk.prompts.length, 2);
+  assert.equal(sdk.prompts.length, 4);
   await assertCleaned(sdk);
 });
 

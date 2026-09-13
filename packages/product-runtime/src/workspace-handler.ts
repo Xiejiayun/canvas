@@ -37,7 +37,9 @@ import { buildUiPresentation } from "./ui-presentation.js";
 import { buildUiWorkbook } from "./ui-workbook.js";
 import {
   deterministicPrototypeGenerationProvider,
+  type PrototypeGenerationProgress,
   type PrototypeGenerationProvider,
+  type PrototypeGenerationResult,
 } from "./prototype-generation-provider.js";
 
 export interface WorkspaceReadPort {
@@ -905,7 +907,7 @@ export function createWorkspaceReadHandler(
   generationProvider: PrototypeGenerationProvider = deterministicPrototypeGenerationProvider,
   uiRenderer?: UiDeliverableRenderer,
 ) {
-  return async (raw: unknown): Promise<HandlerResponse> => {
+  return async (raw: unknown, _requestIdentity?: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void): Promise<HandlerResponse> => {
     const request = requestEnvelope(raw);
     if (request === undefined) {
       return rejection(400, "invalid_workspace_request", "Workspace request is malformed.");
@@ -1014,6 +1016,7 @@ export function createWorkspaceReadHandler(
         revision: PrototypeArtifactRevisionRecord;
       } | undefined;
       let providerId = input.referenceScenario === undefined ? generationProvider.id : "reference-example";
+      let progress: PrototypeGenerationProgress | undefined;
       if (revision !== undefined && (referenceScenarioOf(revision.document) !== input.referenceScenario || (input.referenceScenario !== undefined && (revision.document.kind !== "ui" || revision.document.preset !== input.kind)))) {
         return rejection(409, "generation_reference_identity_conflict", "Generation key was reused with a different reference scenario or preset.");
       }
@@ -1074,7 +1077,8 @@ export function createWorkspaceReadHandler(
         const createdAt = identity.now();
         let document: PrototypeArtifactDocument;
         try {
-          const generated = input.referenceScenario !== undefined && (input.kind === "web" || input.kind === "mobile")
+          signal?.throwIfAborted();
+          const generated: PrototypeGenerationResult = input.referenceScenario !== undefined && (input.kind === "web" || input.kind === "mobile")
             ? { document: createUiReferencePrototype({ scenario: input.referenceScenario, preset: input.kind, prototypeId: ids.prototypeId, now: createdAt }), providerId: "reference-example" }
             : await generationProvider.generate({
             kind: input.kind,
@@ -1083,12 +1087,17 @@ export function createWorkspaceReadHandler(
             promptContext,
             ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
             now: createdAt,
+            ...(signal === undefined ? {} : { signal }),
+            ...(onProgress === undefined ? {} : { onProgress }),
           });
+          signal?.throwIfAborted();
           document = generated.document;
           if (input.referenceScenario !== undefined && document.kind === "ui" && document.experience !== undefined) document.experience.brief.originalPrompt = input.intent;
           providerId = generated.providerId;
+          progress = generated.progress;
           validatePrototypeArtifactDocument(document);
         } catch {
+          if (signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
           return rejection(502, "generation_provider_failed", "The configured generation provider could not produce a valid draft.");
         }
         if (document.prototypeId !== ids.prototypeId || document.kind === "blank") {
@@ -1177,6 +1186,7 @@ export function createWorkspaceReadHandler(
       }
 
       if (revisionWrite !== undefined || boardWrite !== undefined) {
+        if (signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
         const result = await products.commitDraftSave({
           ...(revisionWrite === undefined ? {} : { revision: revisionWrite }),
           ...(boardWrite === undefined ? {} : { board: boardWrite }),
@@ -1203,6 +1213,7 @@ export function createWorkspaceReadHandler(
             status: "completed",
             provider: providerId,
             ...(input.referenceScenario === undefined ? {} : { referenceScenario: input.referenceScenario }),
+            ...(progress === undefined ? {} : { progress }),
             ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
             intent: input.intent,
             kind: input.kind,

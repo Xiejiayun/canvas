@@ -1,5 +1,6 @@
 import { generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
 import type { ArtifactReferencePin } from "@societas/project-context";
+import type { PrototypeGenerationProgress } from "./generation-progress";
 
 export type { DiagramType } from "@societas/prototype-artifacts";
 
@@ -10,10 +11,11 @@ export type PrototypeStatus = "generating" | "draft" | "kept" | "failed" | "inte
 export type CanvasTool = "select" | "text" | "shape" | "connector" | "asset";
 export type PromptScope = "canvas" | "prototype" | "page" | "selection" | "generate-here";
 export type GenerationPhase = "understanding" | "structuring" | "validating" | "rendering";
+export type GenerationProgressUpdate = GenerationPhase | PrototypeGenerationProgress;
 export type GenerationStepStatus = "pending" | "active" | "complete" | "failed";
 
 export interface GenerationStep {
-  id: GenerationPhase;
+  id: string;
   label: string;
   status: GenerationStepStatus;
 }
@@ -36,6 +38,16 @@ export function generationProgressForPhase(phase: GenerationPhase): { generation
       label: item.label,
       status: index < activeIndex ? "complete" : index === activeIndex ? "active" : "pending",
     })),
+  };
+}
+
+export function generationProgressFields(progress: PrototypeGenerationProgress) {
+  const active = progress.steps.find((step) => step.status === "active" || step.status === "failed");
+  return {
+    generationSteps: structuredClone(progress.steps),
+    generationSources: structuredClone(progress.sources),
+    generationLabel: active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Planning the request" : "Completed"),
+    generationProgress: progress.steps.length === 0 ? 0 : Math.round(progress.steps.filter((step) => step.status === "complete").length / progress.steps.length * 100),
   };
 }
 
@@ -192,6 +204,7 @@ interface PrototypeBase {
   generationLabel?: string;
   generationProgress?: number;
   generationSteps?: GenerationStep[];
+  generationSources?: PrototypeGenerationProgress["sources"];
 }
 
 interface UiPrototypeBase extends PrototypeBase {
@@ -258,6 +271,7 @@ export interface ConversationEntry {
   role: "user" | "assistant" | "system";
   text: string;
   createdAt: string;
+  generationProgress?: PrototypeGenerationProgress;
 }
 
 export interface WorkspaceSnapshot {
@@ -281,7 +295,7 @@ export interface EntryRequest {
   diagramType?: DiagramType;
   placeholderId: string;
   anchor: Point;
-  onProgress?(phase: GenerationPhase): void;
+  onProgress?(progress: GenerationProgressUpdate): void;
 }
 
 export interface GenerationRequest {
@@ -296,7 +310,7 @@ export interface GenerationRequest {
   createVariant?: boolean;
   modelId?: string;
   variantBaseRevisionId?: string;
-  onProgress?(phase: GenerationPhase): void;
+  onProgress?(progress: GenerationProgressUpdate): void;
 }
 
 const MOBILE_SIZE: Size = { width: 390, height: 844 };

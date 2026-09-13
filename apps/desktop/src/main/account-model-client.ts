@@ -1,4 +1,5 @@
 import type { ModelSettingsDraft, PublicModelSettings } from "./model-settings.js";
+import { parseGenerationProgress, readGenerationResponse, type PrototypeGenerationProgress } from "../../../product/src/client/generation-progress.js";
 
 export interface AccountModelSettings extends PublicModelSettings {
   version: number;
@@ -169,17 +170,21 @@ export class AccountModelClient {
     this.#connection = undefined;
   }
 
-  async generatePrototype(input: AccountPrototypeInput): Promise<{ document: unknown; providerId: string }> {
+  async generatePrototype(input: AccountPrototypeInput, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }> {
     const request = await this.#request("/api/account/model-connection/generate", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", accept: "application/x-ndjson" },
       body: JSON.stringify(input),
+      ...(signal === undefined ? {} : { signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]) }),
     });
     const response = this.#response(request);
-    if (!response.ok) throw new Error(`Canvas account prototype generation failed with HTTP ${response.status}.`);
-    const body = await this.#body(request, "Account prototype response");
-    this.#assertActor(request.actorId);
+    let result: Awaited<ReturnType<typeof readGenerationResponse>>;
+    try {
+      result = await readGenerationResponse(response, (progress) => { this.#assertActor(request.actorId); onProgress?.(progress); });
+    } finally { this.#assertActor(request.actorId); }
+    if (result.statusCode >= 400) throw new Error(`Canvas account prototype generation failed with HTTP ${result.statusCode}.`);
+    const body = record(result.body, "Account prototype response");
     if (typeof body["providerId"] !== "string" || body["document"] === undefined) throw new Error("Account prototype response is malformed.");
-    return { document: structuredClone(body["document"]), providerId: body["providerId"] };
+    return { document: structuredClone(body["document"]), providerId: body["providerId"], ...(body["progress"] === undefined ? {} : { progress: parseGenerationProgress(body["progress"]) }) };
   }
 }

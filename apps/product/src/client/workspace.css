@@ -275,7 +275,7 @@
 .codex-progress { margin-top: 14px; padding: 13px 14px; border: 1px solid #dbe3f3; border-radius: 14px; background: #fff; box-shadow: 0 8px 20px rgb(15 23 42 / 6%); }
 .codex-progress > header { display: flex; align-items: center; gap: 9px; }
 .codex-progress-mark { display: grid; width: 24px; height: 24px; place-items: center; border-radius: 8px; background: #eff6ff; color: #2563eb; }
-.codex-progress:not(.failed) .codex-progress-mark svg, .codex-progress li.active svg { animation: workspaceSpin .9s linear infinite; }
+.codex-progress.running .codex-progress-mark svg, .codex-progress li.active svg { animation: workspaceSpin .9s linear infinite; }
 .codex-progress > header > div { display: grid; gap: 1px; }
 .codex-progress strong { color: #0f172a; font-size: 11px; }
 .codex-progress header small { color: #64748b; font-size: 9px; }
@@ -288,6 +288,10 @@
 .codex-progress li.active > span:first-child { color: #2563eb; }
 .codex-progress li.failed, .codex-progress.failed .codex-progress-mark { color: #b91c1c; }
 .codex-progress > p { margin: 11px 0 0 23px; color: #64748b; font-size: 9.5px; }
+.generation-sources { margin-top: 12px; border-top: 1px solid #e2e8f0; padding-top: 10px; }
+.generation-sources ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.generation-sources li { display: block; }
+.generation-sources a { color: #2563eb; overflow-wrap: anywhere; }
 .agent-activity { display: grid; gap: 10px; margin-top: 14px; padding: 13px 14px; border: 1px solid #cbd9f0; border-radius: 14px; background: linear-gradient(180deg, #f8fbff, #fff); box-shadow: 0 8px 24px rgb(37 99 235 / 8%); }
 .agent-activity > header { display: flex; align-items: center; gap: 9px; }
 .agent-status { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 8px; background: #dbeafe; color: #2563eb; }

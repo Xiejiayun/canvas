@@ -195,3 +195,41 @@ test("a failed OpenAI save keeps Copilot selected", async () => {
   await assert.rejects(service.save(identity.actorId, 0, { protocol: "openai-responses", baseUrl: "http://127.0.0.1:18181/v1", model: "gpt-test", timeoutMs: 180_000 }), /HTTP 401/u);
   assert.equal(deactivated, false);
 });
+
+test("account Copilot generation forwards trusted progress and abort signals through the closed handler", async () => {
+  const controller = new AbortController();
+  const progress = {
+    steps: [{ id: "research", label: "Research the requested app", status: "complete" as const }],
+    sources: [{ title: "Source", url: "https://example.com/research" }],
+  };
+  const observed: unknown[] = [];
+  let providerCalls = 0;
+  const service = new UserModelConnectionService(new MemoryStore(), {
+    tenantId: "tenant-1", allowLoopbackHttp: true,
+    copilot: {
+      deactivate: async () => {},
+      resolveProvider: async (actorId) => {
+        assert.equal(actorId, identity.actorId);
+        return {
+          id: "github-copilot",
+          generate: async (input) => {
+            providerCalls++;
+            assert.equal(input.signal, controller.signal);
+            input.onProgress?.(progress);
+            return { ...await deterministicPrototypeGenerationProvider.generate(input), providerId: "github-copilot", progress };
+          },
+        };
+      },
+    },
+  });
+  const handler = createUserModelConnectionHandler(service);
+  const request = { method: "POST", path: "/api/account/model-connection/generate", body: { intent: "Research and build", prototypeId: "prototype-1", artifactKind: "web" } };
+  const response = await handler(request, identity, controller.signal, (event) => observed.push(event));
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual((response.body as { progress: unknown }).progress, progress);
+  assert.deepEqual(observed, [progress]);
+  assert.equal((await handler({ ...request, onProgress: "untrusted" }, identity)).statusCode, 400);
+  assert.equal((await handler({ ...request, body: { ...request.body, onProgress: "untrusted" } }, identity)).statusCode, 400);
+  assert.equal((await handler(request)).statusCode, 401);
+  assert.equal(providerCalls, 1);
+});

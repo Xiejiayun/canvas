@@ -255,17 +255,19 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   </form>;
 }
 
-function CodexProgress({ prototype }: { prototype: Prototype }) {
+function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationLabel"> }) {
   const steps = prototype.generationSteps ?? [];
   const completed = steps.filter((step) => step.status === "complete").length;
   const failed = prototype.status === "failed";
-  return <section className={`codex-progress${failed ? " failed" : ""}`} aria-live="polite">
-    <header><span className="codex-progress-mark">{failed ? <X size={14} /> : <LoaderCircle size={14} />}</span><div><strong>{failed ? "Generation stopped" : "Working"}</strong><small>{completed} of {steps.length} steps</small></div></header>
+  const working = prototype.status === "generating";
+  return <section className={`codex-progress${failed ? " failed" : working ? " running" : ""}`} aria-live="polite">
+    <header><span className="codex-progress-mark">{failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : <Check size={14} />}</span><div><strong>{failed ? "Generation stopped" : working ? "Working" : "Completed"}</strong><small>{completed} of {steps.length} steps</small></div></header>
     <ol>{steps.map((step) => <li key={step.id} className={step.status}>
       <span aria-hidden="true">{step.status === "complete" ? <Check size={13} /> : step.status === "active" ? <LoaderCircle size={13} /> : step.status === "failed" ? <X size={13} /> : <Circle size={10} />}</span>
       <span>{step.label}</span>
     </li>)}</ol>
     <p>{prototype.generationLabel}</p>
+    {(prototype.generationSources?.length ?? 0) === 0 ? null : <div className="generation-sources"><strong>Sources</strong><ul>{prototype.generationSources!.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul></div>}
   </section>;
 }
 
@@ -392,7 +394,8 @@ function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate,
 
 export function CanvasAssistant({ state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void }) {
   const activeId = state.busyGenerationIds.at(-1);
-  const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId);
+  const latestPrototype = state.prototypes.at(-1);
+  const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId) ?? (latestPrototype?.status === "failed" ? latestPrototype : undefined);
   const messages = state.conversations.slice(-8);
   const orchestration = operator.orchestrationRuns.at(-1);
   const activityAt = messages[0]?.createdAt ?? operator.selected?.task.task.createdAt ?? orchestration?.run.createdAt ?? state.history.at(-1)?.createdAt;
@@ -414,8 +417,8 @@ export function CanvasAssistant({ state, operator, projectContext, workspaceAcce
         {creator === undefined ? null : <div className="assistant-created"><span>{creator.slice(0, 1).toUpperCase()}</span><p>Canvas created by <strong>{creator}</strong>{activityAt === undefined ? null : <time dateTime={activityAt}>{UI_DATE_FORMATTER.format(new Date(activityAt))}</time>}</p></div>}
         {messages.map((message) => message.role === "user"
           ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
-          : <details className="assistant-review" key={message.id} open><summary><span><Check size={14} />Reviewed</span><span>{reviewedStepCount} step{reviewedStepCount === 1 ? "" : "s"}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article></details>)}
-        {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span><LoaderCircle size={14} />Working</span><span>{activeGeneration.generationSteps?.length ?? 0} steps<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
+          : <details className="assistant-review" key={message.id} open><summary><span><Check size={14} />Reviewed</span><span>{message.generationProgress?.steps.length ?? reviewedStepCount} steps<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources }} />}</details>)}
+        {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? "Generation stopped" : "Working"}</span><span>{activeGeneration.generationSteps?.length ?? 0} steps<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
         {operator.selected === undefined ? null : <details className={`assistant-review${agentWorking ? " working" : agentFailed ? " failed" : ""}`} open><summary><span>{agentWorking ? <LoaderCircle size={14} /> : agentFailed ? <X size={14} /> : <Check size={14} />}{agentWorking ? "Working" : agentFailed ? "Needs attention" : "Reviewed"}</span><span>{orchestrationStepCount} step{orchestrationStepCount === 1 ? "" : "s"}<ChevronDown size={13} /></span></summary><AgentActivity operator={operator} mutationDisabled={workspaceAccess?.capabilities.edit !== true} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} /></details>}
       </>}
     </div>

@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { isExternalUrl } from "./navigation";
+import { isExternalUrl, shouldCancelGenerationNavigation } from "./navigation";
 
 describe("desktop external navigation policy", () => {
+  it("cancels generation only when navigation replaces the main renderer document", () => {
+    expect(shouldCancelGenerationNavigation({ isMainFrame: false, isSameDocument: false })).toBe(false);
+    expect(shouldCancelGenerationNavigation({ isMainFrame: true, isSameDocument: true })).toBe(false);
+    expect(shouldCancelGenerationNavigation({ isMainFrame: true, isSameDocument: false })).toBe(true);
+  });
   it.each([
     "https://example.com/docs",
     "mailto:hello@example.com",
