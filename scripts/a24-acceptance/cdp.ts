@@ -180,6 +180,11 @@ export class CdpBrowser {
           else p.resolve(msg.result);
         }
         if (msg.method) {
+          // Each performance cohort replaces the previous, edited fixture.
+          if (msg.method === "Page.javascriptDialogOpening" && msg.params?.type === "beforeunload" && msg.sessionId === this.sessionId) {
+            void this.send("Page.handleJavaScriptDialog", { accept: true }, msg.sessionId)
+              .catch((error: Error) => this.rejectOutstanding(error));
+          }
           for (const event of this.pendingEvents) {
             if (event.method !== msg.method || (event.sessionId !== undefined && event.sessionId !== msg.sessionId)) continue;
             this.pendingEvents.delete(event);
