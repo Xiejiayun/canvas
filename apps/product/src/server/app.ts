@@ -8,8 +8,10 @@ import {
   assertPublicModelEndpoint,
   normalizeModelConnectionDraft,
   probeModelConnection,
+  type GitHubCopilotIntegration,
 } from "@societas/product-runtime";
 import { OpenAiPrototypeGenerationProvider } from "@societas/product-runtime/prototype-generation-provider";
+import { registerGitHubCopilotRoutes } from "./github-copilot.js";
 
 import {
   registerGoogleAuthRoutes,
@@ -68,6 +70,7 @@ export interface ProductHttpBoundaryOptions {
 }
 
 export interface ProductServerOptions {
+  githubCopilot?: GitHubCopilotIntegration;
   apiHandlers?: ProductApiHandlers;
   logger?: boolean;
   runtime?: ProductRuntimeReadiness;
@@ -921,7 +924,10 @@ export async function createProductServer(
         httpBoundary.handlerExecutionTimeoutMs,
       );
   const app = Fastify({
-    logger: options.logger ?? false,
+    logger: options.logger ? { serializers: { req(request: FastifyRequest) {
+      const url = request.url ?? "";
+      return { method: request.method, url: url.startsWith("/api/auth/github-copilot/") ? url.split("?", 1)[0] : url, hostname: request.hostname, remoteAddress: request.ip };
+    } } } : false,
     routerOptions: { maxParamLength: 512 },
     trustProxy: httpBoundary.trustProxyHops === 0 ? false : httpBoundary.trustProxyHops,
     requestTimeout: httpBoundary.requestTimeoutMs,
@@ -932,6 +938,7 @@ export async function createProductServer(
   app.server.maxHeadersCount = httpBoundary.maxHeadersCount;
   registerHttpBoundary(app, httpBoundary);
   registerAnonymousModelRoutes(app, httpBoundary.production, options.modelFetch ?? fetch);
+  registerGitHubCopilotRoutes(app, options.auth, options.githubCopilot);
 
   app.get("/health", async () => ({ status: "ok" as const }));
   app.get("/ready", async (_request, reply) => {

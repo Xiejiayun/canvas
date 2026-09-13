@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+
+import {
+  UserModelConnectionStoreError,
+  type ConnectGitHubCopilotInput,
+  type SaveGitHubCopilotSettingsInput,
+  type StoredGitHubCopilotConnection,
+} from "@societas/persistence-postgres";
+import { generateDemoPrototype } from "@societas/prototype-artifacts";
+
+import {
+  GitHubCopilotConnectionService,
+  githubCopilotCredentialAad,
+  type GitHubCopilotConnectionServiceOptions,
+  type GitHubCopilotConnectionStorePort,
+  type GitHubCopilotCredential,
+  type GitHubCopilotSdkPort,
+} from "../src/github-copilot-connection.js";
+import { ModelCredentialCipher } from "../src/model-connection.js";
+
+const NOW = "2026-09-13T00:00:00.000Z";
+const FUTURE = "2026-09-13T02:00:00.000Z";
+const cipher = new ModelCredentialCipher(Buffer.alloc(32, 7));
+
+class MemoryStore implements GitHubCopilotConnectionStorePort {
+  readonly values = new Map<string, StoredGitHubCopilotConnection>();
+  key(tenantId: string, actorId: string) { return JSON.stringify([tenantId, actorId]); }
+  async get(tenantId: string, actorId: string) { return structuredClone(this.values.get(this.key(tenantId, actorId))); }
+  async connect(input: ConnectGitHubCopilotInput) {
+    const key = this.key(input.tenantId, input.actorId);
+    const current = this.values.get(key);
+    if ((current?.version ?? 0) !== input.expectedVersion) throw new UserModelConnectionStoreError("conflicting_record", "conflict");
+    if (input.expectedAuthorizationId !== undefined && (current?.authorizationId ?? null) !== input.expectedAuthorizationId) throw new UserModelConnectionStoreError("conflicting_record", "conflict");
+    const sameUser = current?.githubUser.id === input.githubUser.id;
+    const saved: StoredGitHubCopilotConnection = {
+      tenantId: input.tenantId, actorId: input.actorId, version: input.expectedVersion + 1, authorizationId: randomUUID(), credentialVersion: randomUUID(),
+      githubUser: structuredClone(input.githubUser), credentialEnvelope: structuredClone(input.credentialEnvelope),
+      selected: sameUser ? current!.selected : false, model: sameUser ? current!.model : "",
+      timeoutMs: sameUser ? current!.timeoutMs : 180_000,
+      ...(sameUser && current?.verifiedAt !== undefined ? { verifiedAt: current.verifiedAt } : {}),
+      createdAt: current?.createdAt ?? input.now, updatedAt: input.now,
+    };
+    this.values.set(key, saved);
+    return structuredClone(saved);
+  }
+  async saveSettings(input: SaveGitHubCopilotSettingsInput) {
+    const key = this.key(input.tenantId, input.actorId);
+    const current = this.values.get(key);
+    if (current?.version !== input.expectedVersion || current.authorizationId !== input.expectedAuthorizationId) throw new UserModelConnectionStoreError("conflicting_record", "conflict");
+    const saved = { ...current, version: current.version + 1, selected: true, model: input.model, timeoutMs: input.timeoutMs, verifiedAt: input.verifiedAt, updatedAt: input.verifiedAt };
+    this.values.set(key, saved);
+    return structuredClone(saved);
+  }
+  async replaceCredential(tenantId: string, actorId: string, expectedCredentialVersion: string, credentialEnvelope: Record<string, unknown>) {
+    const current = this.values.get(this.key(tenantId, actorId));
+    if (current?.credentialVersion !== expectedCredentialVersion) return false;
+    current.credentialVersion = randomUUID();
+    current.credentialEnvelope = structuredClone(credentialEnvelope);
+    return true;
+  }
+  async disconnect(tenantId: string, actorId: string, expectedVersion: number) {
+    const key = this.key(tenantId, actorId);
+    if ((this.values.get(key)?.version ?? 0) !== expectedVersion) throw new UserModelConnectionStoreError("conflicting_record", "conflict");
+    this.values.delete(key);
+  }
+  async deactivate(tenantId: string, actorId: string) {
+    const current = this.values.get(this.key(tenantId, actorId));
+    if (current?.selected === true) { current.selected = false; current.version += 1; }
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function fixture(options: Partial<GitHubCopilotConnectionServiceOptions> = {}, store = new MemoryStore()) {
+  const tokens: string[] = [];
+  const sdk: GitHubCopilotSdkPort = {
+    async listModels(input) { tokens.push(await input.tokenProvider()); return [{ id: "model-1", name: "Model One" }]; },
+    async testConnection(input) { tokens.push(await input.tokenProvider()); },
+    createProvider(input) {
+      return {
+        id: "github-copilot",
+        async generate(request) {
+          tokens.push(await input.tokenProvider());
+          return { providerId: "github-copilot", document: generateDemoPrototype(request) };
+        },
+      };
+    },
+  };
+  const service = new GitHubCopilotConnectionService(store, { tenantId: "tenant-1", cipher, now: () => NOW, sdk, ...options });
+  return { service, store, tokens, sdk };
+}
+
+async function connect(service: GitHubCopilotConnectionService, credential: GitHubCopilotCredential = { accessToken: "private-access" }, version = 0) {
+  return service.connect("actor-1", { githubUser: { id: "123", login: "owner" }, credential }, version);
+}
+
+test("Copilot status is redacted and actor-bound, and selection requires real generation", async () => {
+  const { service, store, tokens } = fixture();
+  assert.deepEqual(await service.status("actor-1"), { version: 0, authorized: false, selected: false, model: "", timeoutMs: 180_000 });
+  const connected = await connect(service);
+  assert.equal(connected.authorized, true);
+  assert.equal(connected.selected, false);
+  assert.equal(JSON.stringify(connected).includes("private-access"), false);
+  assert.equal(JSON.stringify([...store.values.values()]).includes("private-access"), false);
+  assert.equal((await service.status("actor-2")).authorized, false);
+  assert.equal(await service.resolveProvider("actor-1"), undefined);
+  const tested = await service.test("actor-1", { model: "", timeoutMs: 180_000 });
+  assert.deepEqual(tested.models, ["model-1"]);
+  assert.equal(tested.model, "model-1");
+  assert.equal((await service.status("actor-1")).selected, false);
+  const saved = await service.save("actor-1", 1, { model: "model-1", timeoutMs: 60_000 });
+  assert.equal(saved.version, 2);
+  assert.equal(saved.selected, true);
+  const provider = await service.resolveProvider("actor-1");
+  assert.ok(provider);
+  const generated = await provider.generate({ kind: "mobile", prototypeId: "prototype-1", intent: "Create a running app", now: NOW });
+  assert.equal(generated.document.kind, "ui");
+  assert.ok(tokens.length >= 5 && tokens.every((token) => token === "private-access"));
+  await service.deactivate("actor-1");
+  assert.equal(await service.resolveProvider("actor-1"), undefined);
+  assert.equal((await service.status("actor-1")).authorized, true);
+  assert.equal((await service.status("actor-1")).model, "model-1");
+});
+
+test("Copilot preserves credentials on false-positive model listing and sanitizes SDK failures", async () => {
+  const base = fixture();
+  const { service } = fixture({ sdk: { ...base.sdk, async testConnection() { throw new Error("upstream private-access"); } } }, base.store);
+  await connect(service);
+  await assert.rejects(() => service.save("actor-1", 1, { model: "model-1", timeoutMs: 60_000 }), (error: unknown) =>
+    error instanceof Error && /generation test failed/u.test(error.message) && !error.message.includes("private-access"));
+  assert.equal((await service.status("actor-1")).selected, false);
+  assert.equal((await service.status("actor-1")).version, 1);
+  await assert.rejects(() => service.test("actor-1", { model: "not-authorized", timeoutMs: 60_000 }), /available/u);
+  await assert.rejects(() => service.test("actor-1", { model: "model-1", timeoutMs: 60_000, accessToken: "injected" }), /unsupported/u);
+});
+
+test("Copilot credentials cannot be copied across actor or tenant boundaries", async () => {
+  const { service, store } = fixture();
+  await connect(service);
+  const original = await store.get("tenant-1", "actor-1");
+  assert.ok(original);
+  assert.throws(() => cipher.decrypt(original.credentialEnvelope, githubCopilotCredentialAad("tenant-2", "actor-1")));
+  store.values.set(store.key("tenant-1", "actor-2"), { ...original, actorId: "actor-2" });
+  await assert.rejects(() => service.status("actor-2"), /Connect GitHub again/u);
+});
+
+test("concurrent calls refresh once without changing the public settings version", async () => {
+  const entered = deferred<void>();
+  const completion = deferred<GitHubCopilotCredential>();
+  let refreshes = 0;
+  const { service, store, tokens } = fixture({
+    async refreshCredential() { refreshes += 1; entered.resolve(); return completion.promise; },
+  });
+  await connect(service, { accessToken: "expired-access", expiresAt: NOW, refreshToken: "refresh-secret" });
+  const previous = await store.get("tenant-1", "actor-1");
+  const first = service.listModels("actor-1");
+  await entered.promise;
+  const second = service.listModels("actor-1");
+  completion.resolve({ accessToken: "fresh-access", expiresAt: FUTURE, refreshToken: "new-refresh" });
+  await Promise.all([first, second]);
+  assert.equal(refreshes, 1);
+  assert.deepEqual(tokens, ["fresh-access", "fresh-access"]);
+  assert.equal((await service.status("actor-1")).version, 1);
+  assert.notEqual((await store.get("tenant-1", "actor-1"))?.credentialVersion, previous?.credentialVersion);
+});
+
+test("refresh across server instances uses the persisted winner rather than a stale token", async () => {
+  const store = new MemoryStore();
+  const enteredA = deferred<void>();
+  const enteredB = deferred<void>();
+  const resultA = deferred<GitHubCopilotCredential>();
+  const resultB = deferred<GitHubCopilotCredential>();
+  const first = fixture({ async refreshCredential() { enteredA.resolve(); return resultA.promise; } }, store);
+  const second = fixture({ async refreshCredential() { enteredB.resolve(); return resultB.promise; } }, store);
+  await connect(first.service, { accessToken: "expired", expiresAt: NOW, refreshToken: "refresh" });
+  const pendingA = first.service.listModels("actor-1");
+  const pendingB = second.service.listModels("actor-1");
+  await Promise.all([enteredA.promise, enteredB.promise]);
+  resultA.resolve({ accessToken: "winner", expiresAt: FUTURE });
+  await pendingA;
+  resultB.resolve({ accessToken: "loser", expiresAt: FUTURE });
+  await pendingB;
+  assert.deepEqual(first.tokens, ["winner"]);
+  assert.deepEqual(second.tokens, ["winner"]);
+});
+
+test("a refresh cannot resurrect a disconnected account or overwrite a new authorization", async () => {
+  for (const reconnect of [false, true]) {
+    const entered = deferred<void>();
+    const completion = deferred<GitHubCopilotCredential>();
+    const { service, store, tokens } = fixture({ async refreshCredential() { entered.resolve(); return completion.promise; } });
+    await connect(service, { accessToken: "expired", expiresAt: NOW, refreshToken: "refresh" });
+    const pending = service.listModels("actor-1");
+    const outcome = pending.then(() => "ok", () => "failed");
+    await entered.promise;
+    await service.disconnect("actor-1", 1);
+    if (reconnect) await connect(service, { accessToken: "new-authorization" });
+    completion.resolve({ accessToken: "stale-refresh", expiresAt: FUTURE });
+    assert.equal(await outcome, reconnect ? "ok" : "failed");
+    if (reconnect) assert.deepEqual(tokens, ["new-authorization"]);
+    else assert.equal(await store.get("tenant-1", "actor-1"), undefined);
+  }
+});
+
+test("expired authorization without a usable refresh token is reported as disconnected access", async () => {
+  const { service, tokens } = fixture();
+  await connect(service, { accessToken: "expired", expiresAt: NOW });
+  assert.equal((await service.status("actor-1")).authorized, false);
+  await assert.rejects(() => service.listModels("actor-1"), /authorization/u);
+  assert.deepEqual(tokens, []);
+});
+
+test("an already-resolved provider cannot generate under a replacement account authorization", async () => {
+  const { service } = fixture();
+  await connect(service);
+  await service.save("actor-1", 1, { model: "model-1", timeoutMs: 60_000 });
+  const provider = await service.resolveProvider("actor-1");
+  assert.ok(provider);
+  await service.disconnect("actor-1", 2);
+  await connect(service, { accessToken: "replacement-authorization" });
+  await service.save("actor-1", 1, { model: "model-1", timeoutMs: 60_000 });
+  await assert.rejects(() => provider.generate({ kind: "mobile", prototypeId: "prototype-1", intent: "Build an app", now: NOW }), /connection changed/u);
+});
+
+test("saving cannot select a model verified under an authorization that changed during its probe", async () => {
+  for (const reconnect of [false, true]) {
+    const base = fixture();
+    const entered = deferred<void>();
+    const finish = deferred<void>();
+    const { service } = fixture({ sdk: { ...base.sdk, async testConnection() { entered.resolve(); await finish.promise; } } }, base.store);
+    await connect(service);
+    const saving = service.save("actor-1", 1, { model: "model-1", timeoutMs: 60_000 });
+    await entered.promise;
+    if (reconnect) await service.disconnect("actor-1", 1);
+    await connect(service, { accessToken: "replacement" }, reconnect ? 0 : 1);
+    finish.resolve();
+    await assert.rejects(() => saving, (error: unknown) => error instanceof UserModelConnectionStoreError && error.code === "conflicting_record");
+    assert.equal((await service.status("actor-1")).selected, false);
+  }
+});

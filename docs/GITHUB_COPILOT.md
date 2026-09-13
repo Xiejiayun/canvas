@@ -1,0 +1,85 @@
+# GitHub Copilot connections
+
+Canvas Web can use a signed-in user's GitHub Copilot subscription for editable Web, Mobile, and Diagram prototype generation. Users sign in to Canvas with Google, open **Model connection → GitHub Copilot**, authorize their GitHub account, choose a model, test the connection, and select **Use Copilot**. Account login and Copilot authorization are separate.
+
+OpenAI-compatible settings remain saved when Copilot is selected. Saving an OpenAI connection switches generation back without removing the Copilot authorization. Disconnect removes the stored Copilot credentials and pending authorization attempts. A user can also revoke the OAuth App in their GitHub settings.
+
+This connection covers prototype generation using the selected Copilot model. Background research, image workflows, and desktop-local SDK execution are unchanged. An explicit request for a different model is rejected rather than recording incorrect model provenance.
+
+## OAuth App
+
+Create a GitHub OAuth App under the intended owning account:
+
+| Field | Production value for this deployment |
+|---|---|
+| Application name | `Canvas Copilot` |
+| Homepage | `https://canvas.jeremyxie.com/` |
+| Redirect URI | `https://canvas.jeremyxie.com/api/auth/github-copilot/callback` |
+
+Copy its client ID and generate a client secret. Register the exact callback for each intended environment. A local callback uses `http://127.0.0.1:3000/api/auth/github-copilot/callback`; both it and Google login must match the local `PRODUCT_PUBLIC_ORIGIN`.
+
+## Server configuration
+
+| Variable | Meaning |
+|---|---|
+| `GITHUB_COPILOT_CLIENT_ID` | OAuth App client ID |
+| `GITHUB_COPILOT_CLIENT_SECRET` | Secret supplied through the server environment |
+| `GITHUB_COPILOT_CLIENT_SECRET_FILE` | Alternative secret-file path; use exactly one secret source |
+| `GITHUB_COPILOT_REDIRECT_URI` | Exact registered callback on `PRODUCT_PUBLIC_ORIGIN` |
+| `MODEL_CONNECTION_ENCRYPTION_KEY_FILE` | Existing 32-byte model-credential encryption key |
+
+Omit all Copilot variables to leave the feature disabled. Partial configuration, a missing encryption key, missing Canvas Google authentication, cross-origin callbacks, and non-HTTPS production callbacks fail startup. No user GitHub token or app secret is a frontend configuration value.
+
+For local development, `.env.copilot.local` is ignored by Git and Docker. It holds only the three OAuth App values. Other server settings (database, Google login, encryption-key path, and public origin) must also be configured. From the repository root, after building:
+
+```powershell
+node --env-file-if-exists=.env --env-file=.env.copilot.local apps/product/dist/server/index.js
+```
+
+The local file is not uploaded or automatically applied to production.
+
+## Automatic deployment to the existing Canvas app
+
+`.github/workflows/deploy-canvas.yml` deploys pushes to `main`; manual dispatch is also restricted to `main`. It verifies the workspace, builds Product and Browser Runner images, pushes them to ACR, and updates both containers by digest in one revision. It waits for that exact revision and checks the public routes. A failed rollout restores the previous template. Opening a pull request does not deploy production.
+
+The existing target is resource group `jiaxie_group`, Container App `canvas`, registry `jiaxie`, and Key Vault `jiaxie-canvas-kv` in the personal Azure subscription. The deployment script patches the existing application template and preserves its custom domain, identities, probes, environment, and secret-volume files, including the manually configured Supabase CA. It does not run the separate infrastructure-bootstrap workflow or recreate resources using its naming convention.
+
+Configure these repository variables:
+
+| Variable | Value/source |
+|---|---|
+| `AZURE_CLIENT_ID` | Separate `canvas-github-actions` managed identity client ID |
+| `AZURE_TENANT_ID` | Deployment subscription's tenant |
+| `AZURE_SUBSCRIPTION_ID` | Subscription containing the existing Canvas app |
+| `AZURE_RESOURCE_GROUP` | `jiaxie_group` |
+| `AZURE_CONTAINER_APP` | `canvas` |
+| `AZURE_CONTAINER_REGISTRY` | `jiaxie` |
+| `COPILOT_CLIENT_ID` | GitHub OAuth App client ID |
+
+GitHub Actions variable names cannot start with `GITHUB_`; the application runtime still receives `GITHUB_COPILOT_CLIENT_ID`.
+
+The deployment identity has a federated credential with issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`, and exact subject `repo:Xiejiayun/canvas:ref:refs/heads/main`. Its roles are Container Apps Contributor on this app and AcrPush plus Reader on this registry. It has no reusable client secret and no Key Vault data-access role.
+
+Store **`github-copilot-client-secret`** in the existing Key Vault. The deployment derives its vault and runtime identity from the app's existing Google secret reference and adds a reference to this new secret. Product reads `/mnt/product-secrets/github-copilot-client-secret`; the secret value never enters GitHub variables, workflow parameters, source code, or image layers. The callback uses the existing Product HTTPS origin.
+
+After merging the reviewed pull request, verify:
+
+1. The callback without valid state redirects to a safe Copilot error; it does not return a route-not-found response.
+2. A signed-in user can connect GitHub and see their GitHub account label.
+3. The model list reflects that account's entitlement; **Test connection** performs real inference.
+4. A selected model generates an editable UI and a Diagram that save and reopen normally.
+5. Reconnect, disconnect, and switching back to OpenAI behave correctly.
+
+## Runtime and credential boundaries
+
+The official `@github/copilot-sdk` is pinned to 1.0.13. Its platform packages supply the runtime, including Linux musl for the existing Alpine image. Keep optional platform dependencies when installing/deploying. Each operation creates an isolated SDK runtime/session using the actor's explicit token, `mode: "empty"`, an isolated temporary directory, and no ambient tools, plugins, skills, or credentials. Prototype generation exposes only a schema-bound artifact-submission tool and applies the existing Canvas document/quality validation with one repair attempt.
+
+OAuth uses PKCE, a ten-minute one-use database attempt, browser-binding HttpOnly cookie, current Canvas actor, and authorization/version checks. Callback query strings and raw upstream errors are excluded from application logs/responses. User credentials are encrypted with actor/tenant-specific associated data. Refresh and reconnect use separate revisions so a stale refresh or authorization callback cannot recreate or overwrite a disconnected/replaced connection.
+
+The Canvas backend receives and can use the user's Copilot credentials. Encryption limits exposure at rest; it does not make the backend technically unable to act as that user. Copilot usage and eligibility follow the user's GitHub plan and organization policies.
+
+## Verification boundary
+
+Unit and HTTP tests use synthetic credentials and injected SDK/GitHub responses. Database contracts run against an isolated PostgreSQL container. SDK process/session startup can be verified without user credentials, but actual authorization and model inference require a real user's GitHub consent and a deployed callback.
+
+During initial implementation the npm registry was unavailable due TLS failures. Exact published SDK and runtime files were recovered into ignored `node_modules` from npm CDN metadata and the matching official CLI release, with file SHA-256 checks. The committed lock uses official npm archive URLs and source-backed SRI where available; no unavailable archive integrity was fabricated. Run a normal frozen install in the deployment environment in addition to the local tests/build.

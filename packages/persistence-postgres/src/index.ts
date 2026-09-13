@@ -232,3 +232,13 @@ export type {
   StoredImageArtifactRevision,
   WriteImageArtifactRevisionInput,
 } from "./image-artifact-store.js";
+export { PostgresGitHubCopilotConnectionStore } from "./github-copilot-connection-store.js";
+export type {
+  ConnectGitHubCopilotInput,
+  CreateGitHubCopilotOAuthAttemptInput,
+  GitHubCopilotConnectionStorePort,
+  GitHubCopilotOAuthAttempt,
+  GitHubCopilotOAuthAttemptStorePort,
+  SaveGitHubCopilotSettingsInput,
+  StoredGitHubCopilotConnection,
+} from "./github-copilot-connection-store.js";

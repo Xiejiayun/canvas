@@ -1,5 +1,6 @@
 import type { GoogleAuthStore, ProductRequestIdentity } from "./google-auth-store.js";
 import type { ProjectApiTokenAuthenticationPort } from "./project-api-token.js";
+import type { GitHubCopilotIntegration } from "./github-copilot-oauth.js";
 
 export interface RuntimePool {
   close(): Promise<void>;
@@ -30,6 +31,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
   migrate(pool: TPool): Promise<void>;
   recover(pool: TPool): Promise<void>;
   buildLifecycle(pool: TPool): Promise<{
+    githubCopilot?: GitHubCopilotIntegration;
     workspaceHandler: RuntimeApiHandler;
     workflowGraphHandler: RuntimeApiHandler;
     workflowRunHandler: RuntimeApiHandler;
@@ -43,6 +45,7 @@ export interface RuntimeComposition<TPool extends RuntimePool> {
     relay: RuntimeRelay;
   }>;
   buildHttp(input: {
+    githubCopilot?: GitHubCopilotIntegration;
     workspaceHandler: RuntimeApiHandler;
     workflowGraphHandler: RuntimeApiHandler;
     workflowRunHandler: RuntimeApiHandler;
@@ -91,6 +94,7 @@ export class ProductRuntime<TPool extends RuntimePool> {
       this.#worker = lifecycle.worker;
       this.#relay = lifecycle.relay;
       this.#http = await this.#composition.buildHttp({
+        ...(lifecycle.githubCopilot === undefined ? {} : { githubCopilot: lifecycle.githubCopilot }),
         workspaceHandler: lifecycle.workspaceHandler,
         workflowGraphHandler: lifecycle.workflowGraphHandler,
         workflowRunHandler: lifecycle.workflowRunHandler,

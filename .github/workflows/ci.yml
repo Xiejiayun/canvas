@@ -42,6 +42,9 @@ jobs:
       - name: Verify workspace
         run: pnpm verify
 
+      - name: Verify existing Canvas deployment tooling
+        run: node --test scripts/test/canvas_deployment.test.mjs
+
       - name: Capture hosted renderer performance evidence
         env:
           A26_PERFORMANCE_AUTHORITY: hosted-report
@@ -58,3 +61,6 @@ jobs:
 
       - name: Build container image
         run: docker build --tag societas-canvas:${{ github.sha }} .
+
+      - name: Verify packaged Copilot runtime
+        run: docker run --rm -i --entrypoint node societas-canvas:${{ github.sha }} --input-type=module < scripts/verify_copilot_runtime.mjs

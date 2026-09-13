@@ -18,6 +18,7 @@ import {
   type ModelEndpointResolver,
 } from "./model-connection.js";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProvider } from "./prototype-generation-provider.js";
+import type { GitHubCopilotConnectionService } from "./github-copilot-connection.js";
 
 export interface UserModelConnectionStorePort {
   get(tenantId: string, actorId: string): Promise<StoredUserModelConnection | undefined>;
@@ -26,6 +27,7 @@ export interface UserModelConnectionStorePort {
 }
 
 export interface UserModelConnectionServiceOptions {
+  copilot?: Pick<GitHubCopilotConnectionService, "resolveProvider" | "deactivate">;
   tenantId: string;
   cipher?: ModelCredentialCipher;
   allowLoopbackHttp: boolean;
@@ -59,6 +61,7 @@ export class UserModelConnectionService {
   readonly #fetch: typeof fetch;
   readonly #now: () => string;
   readonly #resolveHost: ModelEndpointResolver | undefined;
+  readonly #copilot: UserModelConnectionServiceOptions["copilot"];
 
   constructor(store: UserModelConnectionStorePort, options: UserModelConnectionServiceOptions) {
     this.#store = store;
@@ -68,6 +71,7 @@ export class UserModelConnectionService {
     this.#fetch = options.fetchImpl ?? fetch;
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#resolveHost = options.resolveHost;
+    this.#copilot = options.copilot;
   }
 
   async get(actorId: string): Promise<PublicModelConnection | undefined> {
@@ -150,6 +154,7 @@ export class UserModelConnectionService {
       verifiedAt: now,
       updatedAt: now,
     });
+    await this.#copilot?.deactivate(actorId);
     return publicConnection(saved);
   }
 
@@ -161,6 +166,8 @@ export class UserModelConnectionService {
     return {
       id: "account-model-connection",
       generate: async (input) => {
+        const copilot = await this.#copilot?.resolveProvider(actorId);
+        if (copilot !== undefined) return copilot.generate(input);
         const connection = await this.#store.get(this.#tenantId, actorId);
         if (connection === undefined) throw new Error("Model connection is required.");
         if (!this.#allowLoopbackHttp) await assertPublicModelEndpoint(connection.baseUrl, this.#resolveHost);
