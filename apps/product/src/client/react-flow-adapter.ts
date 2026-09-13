@@ -2,6 +2,30 @@ import type { Node, NodeChange } from "@xyflow/react";
 
 const NODE_DRAG_THRESHOLD_PX = 3;
 
+export function preserveNodeMeasurements<NodeType extends Node>(current: NodeType[], mapped: NodeType[]): NodeType[] {
+  const previous = new Map(current.map((node) => [node.id, node]));
+  return mapped.map((node) => {
+    const existing = previous.get(node.id);
+    const measured = existing?.measured;
+    if (node.measured !== undefined || existing === undefined || existing.type !== node.type
+      || existing.width !== node.width || existing.height !== node.height
+      || typeof measured?.width !== "number" || !Number.isFinite(measured.width) || measured.width <= 0
+      || typeof measured.height !== "number" || !Number.isFinite(measured.height) || measured.height <= 0) return node;
+    return { ...node, measured };
+  });
+}
+
+export function canvasNodesInitialized(nodes: Iterable<{ hidden?: boolean; measured?: Node["measured"]; internals: { handleBounds?: unknown } }>): boolean {
+  let visibleNode = false;
+  for (const node of nodes) {
+    if (node.hidden) continue;
+    visibleNode = true;
+    if (!node.internals.handleBounds || typeof node.measured?.width !== "number" || node.measured.width <= 0 || !Number.isFinite(node.measured.width)
+      || typeof node.measured.height !== "number" || node.measured.height <= 0 || !Number.isFinite(node.measured.height)) return false;
+  }
+  return visibleNode;
+}
+
 export function shouldDispatchNodeSelection(selectedNodeIds: string[], nodeId: string, additive: boolean): boolean {
   return additive || selectedNodeIds.length !== 1 || selectedNodeIds[0] !== nodeId;
 }
