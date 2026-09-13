@@ -18,7 +18,7 @@
     "start": "pnpm --filter @societas/product start",
     "test": "pnpm test:azure && pnpm test:performance && pnpm --recursive --if-present run test",
     "test:azure": "node --test scripts/test/verify_azure_deployment.test.mjs scripts/test/validate_azure_inputs.test.mjs",
-    "test:performance": "tsx --test scripts/a24-acceptance/renderer-evidence.test.ts scripts/a24-acceptance/cdp.test.ts",
+    "test:performance": "tsx --test scripts/a24-acceptance/*.test.ts",
     "test:postgres": "pnpm --filter @societas/persistence-postgres test:postgres && pnpm --filter @societas/product-runtime test:postgres",
     "typecheck": "pnpm --recursive --if-present run typecheck",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"

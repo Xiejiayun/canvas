@@ -19,6 +19,8 @@ import { build, preview, type PreviewServer } from "vite";
 
 import { countSelectableObjects, createRendererSpikeSnapshot } from "../../apps/product/src/client/model.ts";
 import { CdpBrowser } from "./cdp.ts";
+import { finalizeRendererCapture, writeRendererFailure } from "./renderer-failure.ts";
+import { RENDERER_PERFORMANCE_PROBE_SCRIPT } from "./renderer-probe.ts";
 import {
   CANVAS_DEDICATED_RUNNER_PROFILE,
   CANVAS_PERFORMANCE_BUDGET,
@@ -48,6 +50,8 @@ const TARGET_INPUT_CADENCE_MS = 16;
 const INPUT_DISPATCHES_PER_ANIMATION = 16;
 const requestedAuthority = process.env.A26_PERFORMANCE_AUTHORITY;
 const runId = new Date().toISOString().replace(/[:.]/g, "-");
+const outputDirectory = join(OUTPUT_ROOT, runId);
+const captureContext: { runId: string; phase: string; gitSha?: string; gitDirty?: boolean } = { runId, phase: "configuration" };
 
 interface Check {
   name: string;
@@ -183,110 +187,7 @@ async function openFixture(browser: CdpBrowser, baseUrl: string): Promise<{ visi
   await browser.evaluate(`(() => { const session = document.querySelector('.session-card'); if (session) session.click(); return true; })()`);
   await pollUntil(browser, `!!document.querySelector('.infinite-canvas .react-flow__pane')`, 15_000);
   await pollUntil(browser, `document.querySelectorAll('[data-render-object]').length > 0`, 15_000);
-  await browser.evaluate(`
-    window.__canvasPerfLongTasks = [];
-    window.__canvasPerfLongTaskObserverSupported = false;
-    try {
-      window.__canvasPerfLongTaskObserver = new PerformanceObserver((list) => {
-        for (const entry of list.getEntries()) {
-          window.__canvasPerfLongTasks.push({ startTimeMs: entry.startTime, durationMs: entry.duration });
-        }
-      });
-      window.__canvasPerfLongTaskObserver.observe({ entryTypes: ['longtask'] });
-      window.__canvasPerfLongTaskObserverSupported = true;
-    } catch {}
-    window.__canvasPerfStart = (marker, feedback) => {
-      const target = feedback.objectId === undefined
-        ? document.querySelector(feedback.selector)
-        : [...document.querySelectorAll('[data-render-object]')].find((element) => element.getAttribute('data-render-object') === feedback.objectId);
-      if (!target) throw new Error('Performance feedback target was not found');
-      const readFeedback = () => {
-        if (feedback.kind === 'selection') return target.classList.contains('selected');
-        if (feedback.kind === 'transform') return target.getAttribute('style') ?? '';
-        return target instanceof HTMLElement
-          ? target.style.left + '|' + target.style.top + '|' + target.style.transform
-          : (target.getAttribute('transform') ?? '');
-      };
-      const sample = {
-        marker,
-        startedAt: performance.now(),
-        readFeedback,
-        eventTimes: [],
-        frameTimestampsMs: [],
-        initialFeedback: readFeedback(),
-        inputAt: undefined,
-        feedbackAt: undefined,
-        feedbackChanged: false,
-        feedbackFramePending: false,
-        active: true,
-      };
-      const checkFeedback = () => {
-        if (sample.inputAt !== undefined && readFeedback() !== sample.initialFeedback) sample.feedbackChanged = true;
-      };
-      const mutationObserver = new MutationObserver(checkFeedback);
-      mutationObserver.observe(target, { attributes: true, attributeFilter: ['class', 'style', 'transform'], subtree: true });
-      const onInput = (event) => {
-        if (event.type !== feedback.eventType) return;
-        sample.eventTimes.push({ type: event.type, timeStamp: event.timeStamp });
-        if (sample.inputAt === undefined) {
-          sample.inputAt = event.timeStamp;
-          performance.mark(marker + ':input', { startTime: event.timeStamp });
-        }
-      };
-      addEventListener(feedback.eventType, onInput, true);
-      sample.cleanup = () => {
-        removeEventListener(feedback.eventType, onInput, true);
-        mutationObserver.disconnect();
-      };
-      const frame = (time) => {
-        if (!sample.active) return;
-        sample.frameTimestampsMs.push(time);
-        checkFeedback();
-        if (sample.feedbackChanged && sample.feedbackAt === undefined) {
-          if (sample.feedbackFramePending) {
-            sample.feedbackAt = time;
-            performance.mark(marker + ':feedback', { startTime: time });
-          } else {
-            sample.feedbackFramePending = true;
-          }
-        }
-        sample.frameRequest = requestAnimationFrame(frame);
-      };
-      sample.frameRequest = requestAnimationFrame(frame);
-      window.__canvasPerfSample = sample;
-      return true;
-    };
-    window.__canvasPerfStop = () => {
-      const sample = window.__canvasPerfSample;
-      sample.active = false;
-      cancelAnimationFrame(sample.frameRequest);
-      sample.cleanup();
-      const endedAt = performance.now();
-      const frameIntervalsMs = sample.frameTimestampsMs.slice(1).map((time, index) => time - sample.frameTimestampsMs[index]);
-      if (window.__canvasPerfLongTaskObserver) {
-        for (const entry of window.__canvasPerfLongTaskObserver.takeRecords()) {
-          window.__canvasPerfLongTasks.push({ startTimeMs: entry.startTime, durationMs: entry.duration });
-        }
-      }
-      return {
-        marker: sample.marker,
-        startedAt: sample.startedAt,
-        endedAt,
-        eventTimes: sample.eventTimes,
-        frameTimestampsMs: sample.frameTimestampsMs,
-        frameIntervalsMs,
-        inputAt: sample.inputAt,
-        feedbackAt: sample.feedbackAt,
-        feedbackVerified: sample.inputAt !== undefined && sample.feedbackAt !== undefined,
-        feedbackChanged: sample.feedbackChanged,
-        initialFeedback: sample.initialFeedback,
-        finalFeedback: sample.readFeedback(),
-        longTasks: window.__canvasPerfLongTasks.filter((entry) => entry.startTimeMs < endedAt && entry.startTimeMs + entry.durationMs > sample.startedAt),
-        longTaskObserverSupported: window.__canvasPerfLongTaskObserverSupported,
-      };
-    };
-    true;
-  `);
+  await browser.evaluate(RENDERER_PERFORMANCE_PROBE_SCRIPT);
   await new Promise((resolve) => setTimeout(resolve, 500));
   return await browser.evaluate<{ visibleObjects: number; flowNodes: number; dclMs: number; nearPrototypeMounted: boolean; farPrototypeMounted: boolean }>(`({
     visibleObjects: document.querySelectorAll('[data-render-object]').length,
@@ -347,6 +248,7 @@ async function measure(
   iteration: number,
 ): Promise<InteractionTrace> {
   const marker = `canvas-perf:${cohortId}:${interaction}:${String(iteration + 1).padStart(2, "0")}`;
+  captureContext.phase = marker;
   const points = await coordinates(browser);
   if (points.objects.length === 0) throw new Error("No visible renderer object is available for interaction measurement");
   const direction = iteration % 2 === 0 ? 1 : -1;
@@ -388,7 +290,7 @@ async function measure(
   const probe = await browser.evaluate<ProbeResult>(`window.__canvasPerfStop()`);
   if (!probe.longTaskObserverSupported) throw new Error("Chromium does not support the Long Tasks observer required by the gate");
   if (!probe.feedbackVerified || probe.inputAt === undefined || probe.feedbackAt === undefined) {
-    throw new Error(`${marker} produced no verified visual feedback (object=${objectPoint.id} selected=${objectPoint.selected} handle=${objectPoint.dragHandle} hit=${objectPoint.dragHit} events=${probe.eventTimes.length} changed=${probe.feedbackChanged} initial=${String(probe.initialFeedback)} final=${String(probe.finalFeedback)})`);
+    throw Object.assign(new Error(`${marker} produced no verified visual feedback (object=${objectPoint.id} selected=${objectPoint.selected} handle=${objectPoint.dragHandle} hit=${objectPoint.dragHit} events=${probe.eventTimes.length} changed=${probe.feedbackChanged} initial=${String(probe.initialFeedback)} final=${String(probe.finalFeedback)})`), { probe, objectPoint });
   }
   const responseDuration = probe.feedbackAt - probe.inputAt;
   if (!Number.isFinite(responseDuration) || responseDuration < 0) {
@@ -428,6 +330,7 @@ const DIAGNOSTIC_REPLAY_TRACE_CATEGORIES = [
 ] as const;
 
 async function runCohort(browser: CdpBrowser, baseUrl: string, cohortId: string): Promise<{ trace: CohortTrace; measuredUserTimingTrace: Buffer; diagnosticReplayTraces: Buffer[]; readiness: Awaited<ReturnType<typeof openFixture>> }> {
+  captureContext.phase = `${cohortId}:readiness`;
   const readiness = await openFixture(browser, baseUrl);
   const samples: InteractionTrace[] = [];
   for (const interaction of ["select", "zoom", "drag", "pan"] as const) {
@@ -436,6 +339,7 @@ async function runCohort(browser: CdpBrowser, baseUrl: string, cohortId: string)
     }
   }
   let measuredUserTimingTrace: Buffer = Buffer.alloc(0);
+  let measuredError: Error | undefined;
   await browser.startTracing([...MEASURED_TRACE_CATEGORIES]);
   try {
     for (const interaction of ["select", "zoom", "drag", "pan"] as const) {
@@ -444,21 +348,34 @@ async function runCohort(browser: CdpBrowser, baseUrl: string, cohortId: string)
         samples.push(await measure(browser, cohortId, interaction, iteration));
       }
     }
+  } catch (error) {
+    measuredError = error instanceof Error ? error : new Error(String(error));
+    throw measuredError;
   } finally {
-    measuredUserTimingTrace = await browser.stopTracing();
+    await finalizeRendererCapture(measuredError, async () => {
+      await writeFile(join(outputDirectory, `partial-samples-${cohortId}.json`), JSON.stringify({ schema: "canvas-performance-partial-samples@1", runId, cohortId, readiness, samples }));
+      measuredUserTimingTrace = await browser.stopTracing();
+      await writeFile(join(outputDirectory, `measured-user-timing-${cohortId}.raw.json.gz`), await gzipAsync(measuredUserTimingTrace));
+    });
   }
   const diagnosticReplayTraces: Buffer[] = [];
   for (const interaction of ["select", "zoom", "drag", "pan"] as const) {
     console.log(`Tracing cohort ${cohortId} ${interaction} diagnostic replay (${TRACE_REPLAY_SAMPLES} samples)`);
     for (let iteration = 0; iteration < TRACE_REPLAY_SAMPLES; iteration += 1) {
+      let replayError: Error | undefined;
       await browser.startTracing([...DIAGNOSTIC_REPLAY_TRACE_CATEGORIES]);
       try {
         await measure(browser, `${cohortId}-trace`, interaction, iteration);
       } catch (error) {
         console.error(`Cohort ${cohortId} ${interaction} diagnostic trace replay failed before finalization:`, error);
-        throw error;
+        replayError = error instanceof Error ? error : new Error(String(error));
+        throw replayError;
       } finally {
-        diagnosticReplayTraces.push(await browser.stopTracing());
+        await finalizeRendererCapture(replayError, async () => {
+          const captured = await browser.stopTracing();
+          diagnosticReplayTraces.push(captured);
+          await writeFile(join(outputDirectory, `diagnostic-replay-${cohortId}-${interaction}-${iteration + 1}.raw.json.gz`), await gzipAsync(captured));
+        });
       }
     }
     console.log(`Captured cohort ${cohortId} ${interaction} diagnostic trace replay`);
@@ -479,12 +396,15 @@ function addMetricChecks(checks: Check[], cohortId: string, summary: ReturnType<
 }
 
 async function main(): Promise<void> {
+  await mkdir(outputDirectory, { recursive: true });
   if (!Number.isInteger(WARMUP_SAMPLES) || WARMUP_SAMPLES < 0) throw new Error("A26_PERFORMANCE_WARMUPS must be a non-negative integer");
   if (!Number.isInteger(MEASURED_SAMPLES) || MEASURED_SAMPLES < CANVAS_PERFORMANCE_BUDGET.minimumSamples) {
     throw new Error(`A26_PERFORMANCE_SAMPLES must be an integer of at least ${CANVAS_PERFORMANCE_BUDGET.minimumSamples}`);
   }
   const gitSha = git(["rev-parse", "HEAD"]);
+  captureContext.gitSha = gitSha;
   const gitDirty = git(["status", "--porcelain"]).length > 0;
+  captureContext.gitDirty = gitDirty;
   const cpuList = cpus();
   const observedCpuModel = cpuList[0]?.model ?? "unknown";
   const githubHosted = process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT !== "self-hosted";
@@ -506,15 +426,18 @@ async function main(): Promise<void> {
     blocking: true,
     detail: `prototypes=${snapshot.prototypes.length} objects=${objectCount} sha256=${sha256(fixtureJson)}`,
   }];
+  captureContext.phase = "build";
   const target = await startTarget();
-  const browser = new CdpBrowser({ headless: true, viewport: { width: 1600, height: 1000 } });
-  const outputDirectory = join(OUTPUT_ROOT, runId);
+  captureContext.phase = "browser-launch";
+  let browser: CdpBrowser | undefined;
   const cohorts: Array<Record<string, unknown>> = [];
   try {
+    browser = new CdpBrowser({ headless: true, viewport: { width: 1600, height: 1000 } });
     await browser.launch();
     await mkdir(outputDirectory, { recursive: true });
     for (const cohortId of COHORT_IDS) {
       const { trace, measuredUserTimingTrace, diagnosticReplayTraces, readiness } = await runCohort(browser, target.baseUrl, cohortId);
+      captureContext.phase = `${cohortId}:evidence`;
       const summary = summarizeCohort(trace);
       const traceBody = JSON.stringify({ schema: "canvas-performance-samples@1", runId, fixtureSha256: sha256(fixtureJson), ...trace });
       const compressed = await gzipAsync(traceBody, { level: 9 });
@@ -642,12 +565,17 @@ async function main(): Promise<void> {
     console.log(`\nEvidence: ${join(outputDirectory, "evidence.json")}`);
     if (checks.some((check) => check.blocking && !check.ok)) process.exitCode = 1;
   } finally {
-    await browser.close();
+    await browser?.close();
     await target.server?.close();
   }
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
   console.error("Canvas performance harness failed:", error);
   process.exitCode = 1;
+  await writeRendererFailure(outputDirectory, captureContext, error).then(() => {
+    console.error(`Failure evidence: ${join(outputDirectory, "failure.json")}`);
+  }).catch((writeError) => {
+    console.error("Could not persist renderer failure diagnostics:", writeError);
+  });
 });
