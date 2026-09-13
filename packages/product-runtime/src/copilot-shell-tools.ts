@@ -12,6 +12,7 @@ import { createSessionPoolShellTools } from "./copilot-session-pool-tools.js";
 const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_OUTPUT = 64 * 1024;
 const DOCKER_TIMEOUT = 30_000;
+const CAPABILITY_TIMEOUT = 5_000;
 const DEFAULT_IMAGE = "canvas-copilot-tools:1";
 const DOCKER_ENV = new Set(["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"]);
 
@@ -58,6 +59,52 @@ export interface CopilotShellToolsOptions {
   directory: string;
   signal: AbortSignal;
   onInteraction?: GenerationInteractionHandler;
+  /** Trusted host configuration; never taken from a model tool argument. */
+  environment?: NodeJS.ProcessEnv;
+}
+
+export interface CopilotShellTools {
+  tools: Tool[];
+  toolNames: string[];
+  backend: "none" | "docker" | "session-pool";
+  beforeWorkspaceAccess(): Promise<void>;
+  close(): Promise<void>;
+}
+
+function dockerEnvironment(environment: NodeJS.ProcessEnv): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(environment).filter(([key]) => DOCKER_ENV.has(key.toUpperCase())));
+}
+
+type DockerCapabilityProbe = (image: string, environment: NodeJS.ProcessEnv, signal: AbortSignal) => Promise<boolean>;
+
+async function dockerAvailable(image: string, environment: NodeJS.ProcessEnv, signal: AbortSignal): Promise<boolean> {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/u.test(image)) return false;
+  const probe = (args: string[]) => new Promise<boolean>((resolveProbe) => {
+    const child = spawn("docker", args, { env: dockerEnvironment(environment), windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    let output = "", settled = false;
+    const finish = (available: boolean) => { if (settled) return; settled = true; clearTimeout(timer); signal.removeEventListener("abort", abort); resolveProbe(available); };
+    const abort = () => { child.kill(); finish(false); };
+    const timer = setTimeout(abort, CAPABILITY_TIMEOUT);
+    child.on("error", () => finish(false));
+    child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); if (output.length > 1024) abort(); });
+    child.on("close", (code) => finish(code === 0 && output.trim() === "linux"));
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  });
+  const available = await Promise.all([probe(["info", "--format", "{{.OSType}}"]), probe(["image", "inspect", image, "--format", "{{.Os}}"])]);
+  return available.every(Boolean);
+}
+
+/** Advertise executable tools only after verifying a configured isolated backend. */
+export async function resolveCopilotShellTools(options: CopilotShellToolsOptions, probe: DockerCapabilityProbe = dockerAvailable): Promise<CopilotShellTools> {
+  options.signal.throwIfAborted();
+  const environment = options.environment ?? process.env;
+  if (environment["CANVAS_COPILOT_SESSION_POOL_ENDPOINT"] !== undefined) return createCopilotShellTools(options);
+  const available = await probe(environment["CANVAS_COPILOT_SHELL_IMAGE"] ?? DEFAULT_IMAGE, environment, options.signal);
+  options.signal.throwIfAborted();
+  if (available) return createCopilotShellTools(options);
+  let closed = false;
+  return { tools: [], toolNames: [], backend: "none", beforeWorkspaceAccess: async () => { options.signal.throwIfAborted(); if (closed) throw new Error("This workspace is closed."); }, close: async () => { closed = true; } };
 }
 
 interface Shell {
@@ -91,18 +138,20 @@ function result(value: unknown, failed = false): ToolResultObject {
 }
 
 /** Fixed container isolation; unavailable Docker/image never falls back to a host shell. */
-export function createCopilotShellTools(options: CopilotShellToolsOptions): { tools: Tool[]; toolNames: string[]; beforeWorkspaceAccess(): Promise<void>; close(): Promise<void> } {
-  if (process.env["CANVAS_COPILOT_SESSION_POOL_ENDPOINT"] !== undefined) return createSessionPoolShellTools(options);
+export function createCopilotShellTools(options: CopilotShellToolsOptions): CopilotShellTools {
+  const configuration = options.environment ?? process.env;
+  if (configuration["CANVAS_COPILOT_SESSION_POOL_ENDPOINT"] !== undefined) return { ...createSessionPoolShellTools(options, { endpoint: configuration["CANVAS_COPILOT_SESSION_POOL_ENDPOINT"] }), backend: "session-pool" };
   const directory = resolve(options.directory);
   const container = `canvas-copilot-${randomUUID()}`;
-  const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => DOCKER_ENV.has(key.toUpperCase())));
-  const image = process.env["CANVAS_COPILOT_SHELL_IMAGE"] ?? DEFAULT_IMAGE;
+  const environment = dockerEnvironment(configuration);
+  const image = configuration["CANVAS_COPILOT_SHELL_IMAGE"] ?? DEFAULT_IMAGE;
   const shells = new Map<string, Shell>();
   let baseline: Files = Object.create(null) as Files;
   let initialized: Promise<void> | undefined;
   let closed = false;
   let closing: Promise<void> | undefined;
   let busy = false;
+  let allocationAttempted = false;
 
   function docker(args: string[]): ChildProcessWithoutNullStreams {
     return spawn("docker", args, { env: environment, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -111,6 +160,7 @@ export function createCopilotShellTools(options: CopilotShellToolsOptions): { to
   function command(args: string[], input?: string, limit = MAX_OUTPUT, allowMissing = false): Promise<string> {
     return new Promise((resolveCommand, reject) => {
       const child = docker(args);
+      if (args[0] === "run") child.once("spawn", () => { allocationAttempted = true; });
       const output: Buffer[] = [];
       let diagnostic = "";
       let length = 0;
@@ -271,12 +321,12 @@ export function createCopilotShellTools(options: CopilotShellToolsOptions): { to
     closing = (async () => {
       // A late docker run must settle before removing its container.
       if (initialized !== undefined) await initialized.catch(() => {});
-      try { if (initialized !== undefined) await command(["rm", "--force", container], undefined, MAX_OUTPUT, true); }
+      try { if (allocationAttempted) await command(["rm", "--force", container], undefined, MAX_OUTPUT, true); }
       finally { for (const shell of shells.values()) { clearTimeout(shell.timer); if (!shell.done) shell.process.kill(); } }
     })();
     return closing;
   }
   function abort(): void { void close().catch(() => {}); }
   options.signal.addEventListener("abort", abort, { once: true });
-  return { tools, toolNames: tools.map((tool) => tool.name), beforeWorkspaceAccess, close };
+  return { tools, toolNames: tools.map((tool) => tool.name), backend: "docker", beforeWorkspaceAccess, close };
 }

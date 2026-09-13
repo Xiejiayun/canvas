@@ -1,5 +1,7 @@
 # Copilot tool integration verification
 
+This is the retained local acceptance record before the latest-main release. The current release integrates `75fbc17` and will publish its PR, deployment and real-production outcomes in the final HTML report. Session-pool activation is deferred by the user; the earlier pool activation plan is not part of this release.
+
 This record covers the uncommitted `user/jiaxie/copilot-tools-e2e` changes based on `3c4468b`, including all seven subsequently deployed upstream changes from `b7ca041`, using Copilot SDK 1.0.13 and its bundled runtime 1.0.83. The upstream integration preserves node measurements, virtualization and renderer readiness; six files match upstream exactly and the overlapping canvas file retains the new shared diagram anchors. Its 17 targeted checks and Product typecheck passed (`output/upstream-integration/result.json`). This record distinguishes implementation coverage from actual execution evidence. It does not claim a production deployment or live Azure Dynamic Sessions activation.
 
 ## Tool coverage
@@ -32,7 +34,7 @@ Native host shells are excluded because a same-name SDK override can dispatch th
 | Product image | Assembled the current portable client/server build with the exact unchanged locked dependencies from the verified deployed image. Container smoke passed: SDK 1.0.13/runtime 1.0.83/protocol 3 and isolated session creation. Evidence: `output/copilot-tools-e2e/product-image.json`, `product-image-build.log`, `product-runtime-smoke.json`. Standard Docker build still stops at external npm TLS negotiation during Corepack bootstrap; no certificate validation is disabled |
 | Hosted terminals | Actual HTTP supervisor and two local containers verified with an Azure routing emulator. This proves local adapter/supervisor behavior, not Azure allocation, identity, Hyper-V isolation or stop semantics |
 
-Final `pnpm verify` completed successfully again after integrating `b7ca041` (lint, recursive typechecks, tests, Web/server/Desktop builds); log: `output/copilot-tools-e2e/pnpm-verify-upstream-final.log`. The earlier full run is retained in `pnpm-verify-final.log`. The final cancellation race fix also passed a separate real PostgreSQL test and runtime typecheck. Desktop packaging/smoke and both container smoke checks were rerun against the refreshed builds. `git diff --check` passed. The production activation and exact rollback plan are in [copilot-session-activation.md](copilot-session-activation.md).
+The earlier `pnpm verify` completed successfully after integrating `b7ca041` (lint, recursive typechecks, tests, Web/server/Desktop builds); log: `output/copilot-tools-e2e/pnpm-verify-upstream-final.log`. The earlier full run is retained in `pnpm-verify-final.log`. The cancellation race fix also passed a separate real PostgreSQL test and runtime typecheck. Desktop packaging/smoke and both container smoke checks were rerun against those builds. Current release checks must run again after the `75fbc17` integration and subsequent fixes.
 
 ## Azure activation boundary
 
@@ -40,4 +42,4 @@ The target subscription is explicitly `a79d7fcd-8b10-426b-82e2-6a1655a9096e`, re
 
 The pool is configured for at most two concurrent sessions, zero ready instances, disabled egress and 300-second idle expiry. The executor image exists locally as `canvas-copilot-session:1`; it has not been published. No Azure resources or production revisions have been changed. See [the hosted runtime instructions](copilot-session-pool.md) for the two Product settings and credential boundaries.
 
-Local implementation and acceptance are complete. Full hosted completion remains open until image publication, the new billable pool and production configuration are explicitly authorized and verified on Azure. Earlier interrupted editing runs remain separate from the passing supervised run; no product cause was established for those interruptions. An independent real SDK + Docker probe also completed three sequential cycles without inference or abnormal exit.
+Earlier interrupted editing runs remain separate from the passing supervised run; no product cause was established for those interruptions. An independent real SDK + Docker probe also completed three sequential cycles without inference or abnormal exit. The current release uses the existing environment and does not require creating the deferred pool.

@@ -104,6 +104,25 @@ async function tableCount(database: TestDatabase, table: string): Promise<number
   return Number((result.rows[0] as { count: unknown }).count);
 }
 
+function afterMissingLineageRead(client: SqlClient, concurrentCommit: () => Promise<void>): SqlClient {
+  let interleaved = false;
+  return {
+    query: client.query.bind(client),
+    transaction: (fn) => client.transaction((tx) => fn({
+      async query(text, params) {
+        const result = await tx.query(text, params);
+        if (!interleaved && text.includes("FROM undo_lineage") && result.rowCount === 0) {
+          interleaved = true;
+          // The missing-row FOR UPDATE locks nothing. Commit the other caller
+          // before this READ COMMITTED transaction's next statement.
+          await concurrentCommit();
+        }
+        return result;
+      },
+    })),
+  };
+}
+
 export function registerUndoLineageContracts(harness: PostgresContractHarness): void {
   test("[UL01] fresh recovery folds an undo/redo history into durable lineage", async () => {
     await harness.withDatabase(async (database) => {
@@ -379,13 +398,13 @@ export function registerUndoLineageContracts(harness: PostgresContractHarness): 
       const secondPool = database.createPool(2);
       try {
         const { createPgSqlClient } = await import("../src/index.js");
-        const storeA = new PostgresUndoLineageStore(database.client);
         const storeB = new PostgresUndoLineageStore(createPgSqlClient(secondPool));
-
-        const [a, b] = await Promise.all([
-          storeA.registerOriginal({ originalTransactionId: "tx-race" }),
-          storeB.registerOriginal({ originalTransactionId: "tx-race" }),
-        ]);
+        let b: Awaited<ReturnType<typeof storeB.registerOriginal>> | undefined;
+        const storeA = new PostgresUndoLineageStore(afterMissingLineageRead(database.client, async () => {
+          b = await storeB.registerOriginal({ originalTransactionId: "tx-race" });
+        }));
+        const a = await storeA.registerOriginal({ originalTransactionId: "tx-race" });
+        assert.notEqual(b, undefined, "the concurrent registration must commit between the two reads");
 
         // Both callers return the actual durable record (not a hard-coded
         // 'active'), matching the single committed row exactly.
@@ -402,18 +421,23 @@ export function registerUndoLineageContracts(harness: PostgresContractHarness): 
 
   test("[UL12] a register losing the race to an already-undone lineage returns the undone record", async () => {
     await harness.withDatabase(async (database) => {
-      const store = new PostgresUndoLineageStore(database.client);
-      await store.registerOriginal({ originalTransactionId: "tx-original" });
-      await store.recordUndo({
-        originalTransactionId: "tx-original",
-        undoTransactionId: "tx-undo",
-      });
+      const secondPool = database.createPool(2);
+      try {
+        const { createPgSqlClient } = await import("../src/index.js");
+        const winner = new PostgresUndoLineageStore(createPgSqlClient(secondPool));
+        const store = new PostgresUndoLineageStore(afterMissingLineageRead(database.client, async () => {
+          await winner.registerOriginal({ originalTransactionId: "tx-original" });
+          await winner.recordUndo({ originalTransactionId: "tx-original", undoTransactionId: "tx-undo" });
+        }));
 
-      // A late register for the same original must observe the durable undone
-      // state rather than reporting stale 'active'.
-      const late = await store.registerOriginal({ originalTransactionId: "tx-original" });
-      assert.equal(late.state, "undone");
-      assert.deepEqual(late, await store.getLineage("tx-original"));
+        // Both the registration and undo commit between this caller's reads.
+        // The replay must return the latest durable state, not stale 'active'.
+        const late = await store.registerOriginal({ originalTransactionId: "tx-original" });
+        assert.equal(late.state, "undone");
+        assert.deepEqual(late, await store.getLineage("tx-original"));
+        assert.equal(await tableCount(database, "undo_lineage"), 1);
+        assert.equal(await tableCount(database, "undo_transaction_role"), 2);
+      } finally { await secondPool.end(); }
     });
   });
 

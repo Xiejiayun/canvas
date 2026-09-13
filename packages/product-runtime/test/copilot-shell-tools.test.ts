@@ -6,7 +6,46 @@ import test from "node:test";
 
 import type { ToolInvocation, ToolResultObject } from "@github/copilot-sdk";
 
-import { createCopilotShellTools } from "../src/copilot-shell-tools.js";
+import { createCopilotShellTools, resolveCopilotShellTools } from "../src/copilot-shell-tools.js";
+
+test("missing Docker offers no executable tools and keeps the file workspace usable", async () => {
+  const controller = new AbortController();
+  const shell = await resolveCopilotShellTools({ directory: tmpdir(), signal: controller.signal, environment: { PATH: "", NODE_ENV: "production" } });
+  assert.equal(shell.backend, "none");
+  assert.deepEqual(shell.tools, []);
+  assert.deepEqual(shell.toolNames, []);
+  await shell.beforeWorkspaceAccess();
+  await shell.close();
+  await assert.rejects(shell.beforeWorkspaceAccess(), /closed/);
+});
+
+test("available local Docker and an explicit session pool retain their isolated controls", async () => {
+  const controller = new AbortController();
+  let probes = 0;
+  const docker = await resolveCopilotShellTools({ directory: tmpdir(), signal: controller.signal, environment: { CANVAS_COPILOT_SHELL_IMAGE: "verified-tools:1" } }, async (image) => { probes += 1; assert.equal(image, "verified-tools:1"); return true; });
+  assert.equal(docker.backend, "docker");
+  assert.ok(docker.toolNames.includes("canvas_bash"));
+  await docker.close();
+  const pool = await resolveCopilotShellTools({ directory: tmpdir(), signal: controller.signal, environment: { CANVAS_COPILOT_SESSION_POOL_ENDPOINT: "https://pool.env.japaneast.azurecontainerapps.io" } }, async () => { probes += 1; return false; });
+  assert.equal(pool.backend, "session-pool");
+  assert.deepEqual(pool.toolNames, docker.toolNames);
+  assert.equal(probes, 1);
+  await pool.close();
+});
+
+test("an unavailable Docker process never triggers container cleanup after failed initialization", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "canvas-no-docker-"));
+  const shell = createCopilotShellTools({ directory, signal: new AbortController().signal, environment: { PATH: "" } });
+  try {
+    const tool = shell.tools.find((candidate) => candidate.name === "canvas_bash")!;
+    const args = { command: "node --version" };
+    const result = await tool.handler!(args, { sessionId: "test", toolName: tool.name, toolCallId: "missing-docker", arguments: args } as ToolInvocation) as ToolResultObject;
+    assert.equal(result.resultType, "failure");
+    assert.match(result.textResultForLlm, /requires a reachable Docker daemon/);
+    await shell.beforeWorkspaceAccess();
+    await shell.close();
+  } finally { await shell.close(); await rm(directory, { recursive: true, force: true }); }
+});
 
 test("confined shell controls validate inputs before attempting Docker", async () => {
   const directory = await mkdtemp(join(tmpdir(), "canvas-shell-unit-"));

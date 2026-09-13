@@ -259,14 +259,20 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       },
     };
     const webPageHtml = "<title>Runtime Web guide</title><main>Safe URL provenance survives restart.</main>";
+    let accountModelConnected = true;
     const runtimeOptions = {
       // This lifecycle fixture explicitly supplies the caller's deterministic account model.
       // Production routing still requires an actual saved account connection.
       accountModels: {
         async resolveRoute(actorId: string) {
-          return actorId === config.callerActorId ? { providerId: deterministicPrototypeGenerationProvider.id, modelOrAgentId: config.modelOrAgentId } : undefined;
+          return accountModelConnected && actorId === config.callerActorId ? { providerId: deterministicPrototypeGenerationProvider.id, modelOrAgentId: config.modelOrAgentId } : undefined;
         },
-        providerFor(_actorId: string) { return deterministicPrototypeGenerationProvider; },
+        providerFor(actorId: string) {
+          return accountModelConnected && actorId === config.callerActorId ? deterministicPrototypeGenerationProvider : {
+            id: "unconfigured-account-fixture",
+            async generate() { throw new Error("Connect an account model before generating artifacts."); },
+          };
+        },
       },
       researchUrlImporter: {
         async importWebPage(url: string) {
@@ -1647,7 +1653,9 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       },
     };
     // Human generation still requires its account model; the deterministic provider belongs to the service.
-    assert.equal((await workspaceHandler(generationRequest)).statusCode, 502);
+    accountModelConnected = false;
+    try { assert.equal((await workspaceHandler(generationRequest)).statusCode, 502); }
+    finally { accountModelConnected = true; }
     const generated = await generateWorkspace(generationRequest);
     assert.equal(generated.statusCode, 201);
     const generatedBody = objectBody(generated) as {

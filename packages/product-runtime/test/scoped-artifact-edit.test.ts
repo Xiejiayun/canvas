@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DiagramPrototypeDocument, UiPrototypeDocument } from "@societas/prototype-artifacts";
-import { validateScopedArtifactEdit } from "../src/scoped-artifact-edit.js";
+import { createUiReferencePrototype, evaluateUiPrototype, renderUiPrototypeHtml, validatePrototypeArtifactDocument, type DiagramPrototypeDocument, type UiPrototypeDocument } from "@societas/prototype-artifacts";
+import { PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "../src/scoped-artifact-edit.js";
 import { AccountPrototypeSemanticEditProvider } from "../src/account-prototype-semantic-edit-provider.js";
+import { buildDocument } from "../src/prototype-generation-provider.js";
+import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 
 const now = "2026-09-13T12:00:00.000Z";
 const diagram: DiagramPrototypeDocument = {
@@ -18,6 +20,129 @@ const ui: UiPrototypeDocument = {
     details: { id: "details", name: "Details", width: 400, height: 300, rootNodeIds: ["description"], nodes: { description: { id: "description", type: "text", text: "Details", fontSize: 16, x: 20, y: 20, width: 200, height: 50 } } },
   }, sourceFiles: [{ path: "style.css", content: "body { color: black; }" }],
 };
+
+function responsiveDocument(): UiPrototypeDocument {
+  const fixture = generatedExperienceFixture();
+  Object.assign(fixture.pages[1]!.nodes[2]!, { inputType: "select", fieldName: "slot", options: [{ value: "morning", label: "Morning" }] });
+  Object.assign(fixture.pages[0]!.nodes[1]!, { presentation: { background: "#ffffff", color: "#172033", borderColor: "#172033", radius: 4, fontSize: 24, fontFamily: "Arial", fontWeight: 600, lineHeight: 1.5, align: "left" }, visibleWhen: { key: "query", operator: "includes", value: "Community" } });
+  const document = buildDocument(fixture, { kind: "web", prototypeId: "responsive-edit", intent: "Book a community session", now });
+  assert.equal(document.kind, "ui");
+  document.sourceFiles = [{ path: "README.md", content: "Keep the authored source.\n" }];
+  return document;
+}
+
+test("canonical edit schema declares persisted responsive UI semantics without creation-key conversion", () => {
+  const document = responsiveDocument();
+  validatePrototypeArtifactDocument(document);
+  const declared = (value: object, raw: unknown, label: string): Record<string, unknown> => {
+    const schema = raw as { properties?: Record<string, unknown> } | undefined;
+    assert.ok(schema?.properties, `${label} must have an explicit object schema.`);
+    for (const key of Object.keys(value)) assert.ok(Object.hasOwn(schema.properties, key), `${label}.${key} is absent from the edit schema.`);
+    return schema.properties;
+  };
+  const root = declared(document, PERSISTED_ARTIFACT_EDIT_SCHEMA, "document");
+  const experience = declared(document.experience!, root["experience"], "experience");
+  declared(document.experience!.brief, experience["brief"], "brief");
+  for (const flow of document.experience!.flows) declared(flow, (experience["flows"] as { items: unknown }).items, "flow");
+  const pageSchema = (root["pages"] as { additionalProperties: unknown }).additionalProperties;
+  for (const page of Object.values(document.pages)) {
+    const pageProperties = declared(page, pageSchema, "page");
+    const nodeSchema = (pageProperties["nodes"] as { additionalProperties: unknown }).additionalProperties;
+    for (const node of Object.values(page.nodes)) {
+      const properties = declared(node, nodeSchema, "node");
+      if (node.presentation) declared(node.presentation, properties["presentation"], "presentation");
+      if (node.visibleWhen) declared(node.visibleWhen, properties["visibleWhen"], "visibleWhen");
+      if (node.type === "input") for (const option of node.options ?? []) declared(option, (properties["options"] as { items: unknown }).items, "option");
+      if (node.type === "button" && node.action) {
+        const branch = (properties["action"] as { anyOf: Array<{ properties: { type: { const: string } } }> }).anyOf.find((entry) => entry.properties.type.const === node.action!.type);
+        declared(node.action, branch, "action");
+      }
+    }
+  }
+});
+
+test("responsive canonical selection edits preserve experience, inputs, other pages and sources on tall pages", () => {
+  const base = responsiveDocument();
+  const pageId = base.pageOrder[0]!;
+  const page = base.pages[pageId]!;
+  page.height = 8_000;
+  page.nodes[page.rootNodeIds[0]!]!.height = 8_000;
+  const selected = Object.values(page.nodes).find((node) => node.type === "text")!;
+  const next = structuredClone(base);
+  const changed = next.pages[pageId]!.nodes[selected.id]!;
+  assert.equal(changed.type, "text");
+  Object.assign(changed, { text: "A longer responsive heading wraps naturally in the browser", width: 90, height: 10 });
+  const edit = { document: base, scope: "selection" as const, pageId, semanticObjectIds: [selected.id] };
+  const result = validateScopedArtifactEdit(edit, next, now);
+  assert.equal(result.kind, "ui");
+  assert.deepEqual(result.experience, base.experience);
+  assert.deepEqual(result.sourceFiles, base.sourceFiles);
+  assert.deepEqual(result.pages[base.pageOrder[1]!], base.pages[base.pageOrder[1]!]);
+  const html = renderUiPrototypeHtml(result, { mode: "print" });
+  assert.match(html, /A longer responsive heading wraps naturally/u);
+  assert.match(html, /deliverable-responsive/u);
+  next.experience!.tokens["ink"] = "#ffffff";
+  assert.throws(() => validateScopedArtifactEdit(edit, next, now), /artifact fields outside/u);
+});
+
+test("fixed canonical edits measure the effective presentation font size", () => {
+  const next = structuredClone(ui);
+  const title = next.pages.home!.nodes.title!;
+  assert.equal(title.type, "text");
+  Object.assign(title, { text: "Compact", width: 350, height: 30, presentation: { fontSize: 64 } });
+  const edit = { document: ui, scope: "selection" as const, pageId: "home", semanticObjectIds: ["title"] };
+  assert.throws(() => validateScopedArtifactEdit(edit, next, now), /needs at least/u);
+  title.height = 90;
+  assert.equal(validateScopedArtifactEdit(edit, next, now).kind, "ui");
+});
+
+test("switching responsive content to a fixed artboard rechecks untouched text boxes", () => {
+  const base = structuredClone(ui);
+  base.experience = { version: 1, platform: "web", layout: "responsive", tokens: {}, brief: { originalPrompt: "Read the page", audience: "Readers", primaryTask: "Read the page", artDirection: "Clear typography", assumptions: [] }, flows: [{ name: "Read home", entryPageId: "home", completionPageId: "home" }] };
+  Object.assign(base.pages.home!.nodes.title!, { text: "First line\nSecond line", fontSize: 20, height: 10 });
+  validatePrototypeArtifactDocument(base);
+  assert.equal(evaluateUiPrototype(base).findings.filter((finding) => finding.severity === "error").length, 0);
+  const next = structuredClone(base);
+  next.experience!.layout = "fixed";
+  const edit = { document: base, scope: "prototype" as const, semanticObjectIds: [] };
+  assert.throws(() => validateScopedArtifactEdit(edit, next, now), /text node title needs at least/u);
+  next.pages.home!.nodes.title!.height = 56;
+  const result = validateScopedArtifactEdit(edit, next, now);
+  assert.equal(result.kind, "ui");
+  assert.equal(result.experience?.layout, "fixed");
+  assert.deepEqual(result.pages.details, base.pages.details);
+  assert.deepEqual(result.sourceFiles, base.sourceFiles);
+});
+
+for (const lineHeight of [undefined, 3]) test(`fixed canonical edits respect ${lineHeight ?? "default"} shared renderer line height`, () => {
+  const next = structuredClone(ui);
+  const title = next.pages.home!.nodes.title!;
+  Object.assign(title, { text: "First line\nSecond line", fontSize: 20, height: lineHeight === undefined ? 53 : 60, ...(lineHeight === undefined ? {} : { presentation: { lineHeight } }) });
+  const edit = { document: ui, scope: "selection" as const, pageId: "home", semanticObjectIds: ["title"] };
+  assert.throws(() => validateScopedArtifactEdit(edit, next, now), /needs at least/u);
+  title.height = lineHeight === undefined ? 56 : 120;
+  assert.equal(validateScopedArtifactEdit(edit, next, now).kind, "ui");
+});
+
+test("canonical edits reject newly introduced UI quality errors and grandfather existing findings", () => {
+  const base = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "quality-edit", now });
+  assert.equal(evaluateUiPrototype(base).findings.filter((finding) => finding.severity === "error").length, 0);
+  const pageId = base.pageOrder[0]!;
+  const selected = Object.values(base.pages[pageId]!.nodes).find((node) => node.id.endsWith(":wordmark"))!;
+  assert.equal(selected.type, "text");
+  const next = structuredClone(base);
+  next.pages[pageId]!.nodes[selected.id]!.presentation = { ...selected.presentation, color: "#ffffff" };
+  assert.ok(evaluateUiPrototype(next).findings.some((finding) => finding.code === "contrast-text" && finding.severity === "error" && finding.nodeId === selected.id));
+  assert.throws(() => validateScopedArtifactEdit({ document: base, scope: "selection", pageId, semanticObjectIds: [selected.id] }, next, now), /introduces UI quality failures: contrast-text/u);
+
+  const legacy = structuredClone(next);
+  const renamed = next.pages[pageId]!.nodes[selected.id]!;
+  assert.equal(renamed.type, "text");
+  renamed.text = "Neighbourhood sessions";
+  const result = validateScopedArtifactEdit({ document: legacy, scope: "selection", pageId, semanticObjectIds: [selected.id] }, next, now);
+  assert.equal(result.kind, "ui");
+  assert.deepEqual(result.pages[base.pageOrder[1]!], legacy.pages[base.pageOrder[1]!]);
+});
 
 test("selection edit changes the requested label and retains IDs, connections and source files", () => {
   const next = structuredClone(diagram);

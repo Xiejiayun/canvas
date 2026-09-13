@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { validatePrototypeArtifactDocument, type PrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { evaluateUiPrototype, validatePrototypeArtifactDocument, type PrototypeArtifactDocument } from "@societas/prototype-artifacts";
 import type { PrototypeGenerationInput } from "./prototype-generation-provider.js";
 import { minimumGeneratedTextHeight } from "./generated-text-fit.js";
 
@@ -7,9 +7,35 @@ type ArtifactEdit = NonNullable<PrototypeGenerationInput["artifactEdit"]>;
 const text = { type: "string" } as const;
 const number = { type: "number" } as const;
 const ids = { type: "array", items: text } as const;
+const closedObject = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", additionalProperties: false, properties, required });
+const presentation = closedObject({
+  background: text, color: text, borderColor: text, radius: number, fontSize: number,
+  fontFamily: text, fontWeight: number, lineHeight: number, align: { enum: ["left", "center", "right"] },
+});
+const visibleWhen = closedObject({ key: text, operator: { enum: ["equals", "not-equals", "includes"] }, value: text }, ["key", "operator", "value"]);
+const action = { anyOf: [
+  closedObject({ type: { const: "back" } }, ["type"]),
+  closedObject({ type: { const: "reset" }, formId: text }, ["type"]),
+  closedObject({ type: { const: "set-state" }, key: text, value: text }, ["type", "key", "value"]),
+  closedObject({ type: { const: "submit" }, formId: text, successPageId: text }, ["type", "formId", "successPageId"]),
+] };
+const experience = closedObject({
+  version: { const: 1 }, platform: { enum: ["web", "mobile-web", "ios", "android"] }, layout: { enum: ["fixed", "responsive"] },
+  language: text, designSystemRevisionId: text,
+  tokens: { type: "object", additionalProperties: { type: ["string", "number"] } },
+  brief: closedObject({ originalPrompt: text, audience: text, primaryTask: text, artDirection: text, assumptions: ids }, ["originalPrompt", "audience", "primaryTask", "artDirection", "assumptions"]),
+  flows: { type: "array", items: closedObject({ name: text, entryPageId: text, completionPageId: text }, ["name", "entryPageId", "completionPageId"]) },
+  initialState: { type: "object", additionalProperties: text },
+}, ["version", "platform", "layout", "tokens", "brief", "flows"]);
 const node = {
   type: "object", additionalProperties: false,
-  properties: { id: text, type: text, x: number, y: number, width: number, height: number, parentId: text, layout: text, childIds: ids, fill: text, gap: number, padding: number, text, fontSize: number, color: text, label: text, navigateToPageId: text, placeholder: text, alt: text, assetId: text },
+  properties: {
+    id: text, type: text, x: number, y: number, width: number, height: number, parentId: text,
+    layout: text, childIds: ids, fill: text, gap: number, padding: number, text, fontSize: number, color: text,
+    label: text, navigateToPageId: text, placeholder: text, alt: text, assetId: text, presentation, visibleWhen, action,
+    inputType: { enum: ["text", "email", "tel", "date", "number", "search", "select"] }, fieldName: text, formId: text,
+    required: { type: "boolean" }, helpText: text, options: { type: "array", items: closedObject({ value: text, label: text }, ["value", "label"]) },
+  },
   required: ["id", "type", "x", "y", "width", "height"],
 } as const;
 const nodeMap = { type: "object", additionalProperties: node } as const;
@@ -20,10 +46,10 @@ export const PERSISTED_ARTIFACT_EDIT_SCHEMA = {
   properties: {
     schemaVersion: { const: 1 }, kind: { enum: ["ui", "diagram"] }, prototypeId: text, name: text, createdAt: text, updatedAt: text,
     sourceFiles: { type: "array", items: { type: "object", additionalProperties: false, properties: { path: text, content: text }, required: ["path", "content"] } },
-    preset: { enum: ["mobile", "web"] },
+    preset: { enum: ["mobile", "web"] }, experience,
     defaultViewport: { type: "object", additionalProperties: false, properties: { width: number, height: number }, required: ["width", "height"] },
     pageOrder: ids,
-    pages: { type: "object", additionalProperties: { type: "object", additionalProperties: false, properties: { id: text, name: text, width: number, height: number, rootNodeIds: ids, nodes: nodeMap }, required: ["id", "name", "width", "height", "rootNodeIds", "nodes"] } },
+    pages: { type: "object", additionalProperties: { type: "object", additionalProperties: false, properties: { id: text, name: text, width: number, height: number, rootNodeIds: ids, nodes: nodeMap, state: { enum: ["normal", "loading", "empty", "error", "success"] } }, required: ["id", "name", "width", "height", "rootNodeIds", "nodes"] } },
     diagramType: text, nodeOrder: ids, nodes: nodeMap, edgeOrder: ids,
     edges: { type: "object", additionalProperties: { type: "object", additionalProperties: false, properties: { id: text, sourceNodeId: text, targetNodeId: text, kind: text, label: text }, required: ["id", "sourceNodeId", "targetNodeId", "kind"] } },
   },
@@ -72,18 +98,20 @@ export function validateScopedArtifactEdit(edit: ArtifactEdit, candidate: unknow
   }
   if (base.kind === "ui" && next.kind === "ui") {
     const layoutProblems: string[] = [];
+    const becameFixed = base.experience?.layout === "responsive" && next.experience?.layout !== "responsive";
     for (const [pageId, page] of Object.entries(next.pages)) for (const value of Object.values(page.nodes)) {
       const previousPage = base.pages[pageId];
       const nodeChanged = !isDeepStrictEqual(value, previousPage?.nodes[value.id]);
       const bounds = (node: { x: number; y: number; width: number; height: number } | undefined) => node === undefined ? undefined : [node.x, node.y, node.width, node.height];
       const parent = value.parentId === undefined ? undefined : page.nodes[value.parentId];
       const previousParent = value.parentId === undefined ? undefined : previousPage?.nodes[value.parentId];
-      const geometryAffected = nodeChanged || page.width !== previousPage?.width || page.height !== previousPage?.height || !isDeepStrictEqual(bounds(parent), bounds(previousParent));
+      const geometryAffected = becameFixed || nodeChanged || page.width !== previousPage?.width || page.height !== previousPage?.height || !isDeepStrictEqual(bounds(parent), bounds(previousParent));
       if (!geometryAffected) continue;
       if (value.x < 0 || value.y < 0 || value.x + value.width > page.width || value.y + value.height > page.height) layoutProblems.push(`Changed node ${value.id} must stay inside its page.`);
       if (parent !== undefined && (value.x < parent.x || value.y < parent.y || value.x + value.width > parent.x + parent.width || value.y + value.height > parent.y + parent.height)) layoutProblems.push(`Changed node ${value.id} must stay inside parent ${parent.id} using page-absolute coordinates.`);
-      if (nodeChanged && value.type === "text") {
-        const minimumHeight = minimumGeneratedTextHeight(value.text, value.fontSize, value.width);
+      // Responsive text takes its height from browser flow; authored boxes only constrain fixed artboards.
+      if ((nodeChanged || becameFixed) && value.type === "text" && next.experience?.layout !== "responsive") {
+        const minimumHeight = minimumGeneratedTextHeight(value.text, value.presentation?.fontSize ?? value.fontSize, value.width, value.presentation?.lineHeight);
         if (value.height + 1 < minimumHeight) layoutProblems.push(`Changed text node ${value.id} needs at least ${minimumHeight}px height at its current width and font size.`);
       }
     }
@@ -103,6 +131,10 @@ export function validateScopedArtifactEdit(edit: ArtifactEdit, candidate: unknow
         for (const [id, value] of Object.entries(page.nodes)) if (!selected.has(id)) unchanged(updated.nodes[id], value, `object ${id} outside the selection`);
       }
     }
+    const qualityKey = (finding: { code: string; pageId?: string; nodeId?: string }) => `${finding.code}:${finding.pageId ?? ""}:${finding.nodeId ?? ""}`;
+    const existing = new Set(evaluateUiPrototype(base).findings.filter((finding) => finding.severity === "error").map(qualityKey));
+    const introduced = evaluateUiPrototype(next).findings.filter((finding) => finding.severity === "error" && !existing.has(qualityKey(finding)));
+    if (introduced.length > 0) throw new Error(`Scoped edit introduces UI quality failures: ${introduced.slice(0, 12).map((finding) => `${finding.code} ${finding.nodeId ?? finding.pageId ?? ""}: ${finding.message}`).join("; ")}`);
   } else if (base.kind === "diagram" && next.kind === "diagram") {
     if (edit.scope === "page") throw new Error("Diagram edits do not have page scope.");
     preserveRetainedIds(base.nodes, next.nodes);

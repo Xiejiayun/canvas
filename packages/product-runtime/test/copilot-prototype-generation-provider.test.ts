@@ -14,6 +14,7 @@ import {
 } from "../src/copilot-prototype-generation-provider.js";
 import { buildDocument, type PrototypeGenerationInput, type PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
+import { createCopilotShellTools, resolveCopilotShellTools, type CopilotShellToolsOptions } from "../src/copilot-shell-tools.js";
 
 const input: PrototypeGenerationInput = {
   kind: "architecture",
@@ -121,7 +122,7 @@ function mockSdk() {
 }
 
 function options(sdk: ReturnType<typeof mockSdk>) {
-  return { tokenProvider: async () => "test-private-token", model: "test-model", timeoutMs: 2_000, createClient: sdk.createClient };
+  return { tokenProvider: async () => "test-private-token", model: "test-model", timeoutMs: 2_000, createClient: sdk.createClient, createShellTools: (input: CopilotShellToolsOptions) => resolveCopilotShellTools({ ...input, environment: {} }, async () => false) };
 }
 
 async function assertCleaned(sdk: ReturnType<typeof mockSdk>, expectedSession = true): Promise<void> {
@@ -133,6 +134,80 @@ async function assertCleaned(sdk: ReturnType<typeof mockSdk>, expectedSession = 
   assert.ok(sdk.clientOptions?.baseDirectory);
   await assert.rejects(access(sdk.clientOptions.baseDirectory), { code: "ENOENT" });
 }
+
+for (const editing of [false, true]) test(`Copilot completes ${editing ? "a scoped file edit" : "file creation"} when production has no Docker or session pool`, async () => {
+  const sdk = mockSdk();
+  sdk.tasks = [{ label: "Prepare the requested editable graph", kind: "workspace" }, { label: "Submit the validated graph", kind: "artifact" }];
+  const original = buildDocument(artifact, input);
+  if (original.kind !== "diagram") throw new Error("Diagram required");
+  original.sourceFiles = [{ path: "architecture.txt", content: "Retain this source exactly." }];
+  const selectedId = original.nodeOrder[0]!;
+  const edited = structuredClone(original);
+  edited.nodes[selectedId]!.label = "Updated browser";
+  sdk.onSend = async (prompt) => {
+    const configuration = sdk.configuration!;
+    const available = configuration.availableTools as string[];
+    const excluded = configuration.excludedTools as string[];
+    assert.ok(available.includes("builtin:create"));
+    assert.ok(available.includes("mcp:web_search"));
+    assert.ok(excluded.includes("builtin:bash"));
+    assert.ok(excluded.includes("builtin:powershell"));
+    assert.ok(!configuration.tools?.some((tool) => tool.name.includes("bash")));
+    assert.ok(!available.some((name) => name.includes("bash")));
+    assert.match(JSON.stringify(configuration.systemMessage), /Terminal execution is unavailable/);
+    assert.doesNotMatch(JSON.stringify(configuration.systemMessage), /shell uses isolated Linux Bash/iu);
+    const skill = await readFile(join(configuration.skillDirectories![0]!, "canvas-artifact", "SKILL.md"), "utf8");
+    assert.doesNotMatch(skill, /canvas_\w*bash/);
+    assert.match(skill, /Do not plan or claim terminal commands/);
+    if (prompt.includes("Task kind: workspace")) {
+      await writeFile(join(configuration.workingDirectory!, "artifact.json"), JSON.stringify(editing ? edited : artifact));
+      if (!editing) await writeFile(join(configuration.workingDirectory!, "deliverables", "architecture.txt"), "Prepared without terminal execution.");
+      configuration.onEvent?.({ id: "file-start", timestamp: input.now, parentId: null, type: "tool.execution_start", data: { toolCallId: "file-write", toolName: "create", arguments: { path: "artifact.json" } } });
+      configuration.onEvent?.({ id: "file-end", timestamp: input.now, parentId: "file-start", type: "tool.execution_complete", data: { toolCallId: "file-write", success: true, result: { content: "File written." } } });
+      assert.deepEqual(await sdk.invoke("complete_canvas_task", { taskId: "task-1", summary: "Prepared the editable graph and its source file." }), { resultType: "success", textResultForLlm: "Task result accepted. Wait for the application to start the next TODO." });
+    } else {
+      await sdk.invoke("validate_canvas_artifact", { path: "artifact.json" });
+      assert.deepEqual(await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" }), { resultType: "success", textResultForLlm: "Canvas artifact accepted." });
+    }
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider({ ...options(sdk), createShellTools: (options) => resolveCopilotShellTools({ ...options, environment: { PATH: "", NODE_ENV: "production" } }) }).generate({ ...input, ...(editing ? { artifactEdit: { document: original, scope: "selection" as const, semanticObjectIds: [selectedId] } } : {}) });
+  assert.equal(result.document.prototypeId, input.prototypeId);
+  assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
+  assert.deepEqual(result.document.sourceFiles, editing ? original.sourceFiles : [{ path: "architecture.txt", content: "Prepared without terminal execution." }]);
+  if (editing) {
+    assert.equal(result.document.kind === "diagram" ? result.document.nodes[selectedId]?.label : undefined, "Updated browser");
+    assert.deepEqual(result.document.kind === "diagram" ? result.document.edges : undefined, original.edges);
+  }
+  await assertCleaned(sdk);
+});
+
+for (const backend of ["docker", "session-pool"] as const) test(`Copilot advertises terminal workflow when ${backend} is enabled`, async () => {
+  const sdk = mockSdk();
+  sdk.onSend = async () => {
+    assert.ok((sdk.configuration?.availableTools as string[]).includes("canvas_bash"));
+    assert.match(JSON.stringify(sdk.configuration?.systemMessage), /Shell uses isolated Linux Bash/);
+    assert.match(await readFile(join(sdk.configuration!.skillDirectories![0]!, "canvas-artifact", "SKILL.md"), "utf8"), /Use canvas_bash/);
+    await sdk.submit(artifact);
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider({ ...options(sdk), createShellTools: (options) => resolveCopilotShellTools({ ...options, environment: backend === "docker" ? {} : { CANVAS_COPILOT_SESSION_POOL_ENDPOINT: "https://pool.env.japaneast.azurecontainerapps.io" } }, async () => true) }).generate(input);
+  assert.equal(result.document.prototypeId, input.prototypeId);
+  await assertCleaned(sdk);
+});
+
+test("a failed Docker process launch does not discard an otherwise valid artifact", async () => {
+  const sdk = mockSdk();
+  sdk.onTask = async () => {
+    const result = await sdk.invoke("canvas_bash", { command: "node --version" });
+    assert.equal(typeof result === "object" && result !== null && "resultType" in result ? result.resultType : undefined, "failure");
+  };
+  sdk.onSend = async () => { assert.deepEqual(await sdk.submit(artifact), { resultType: "success", textResultForLlm: "Canvas artifact accepted." }); return undefined; };
+  const result = await new CopilotPrototypeGenerationProvider({ ...options(sdk), createShellTools: async (options) => createCopilotShellTools({ ...options, environment: { PATH: "" } }) }).generate(input);
+  assert.equal(result.document.prototypeId, input.prototypeId);
+  assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
+  await assertCleaned(sdk);
+});
 
 test("Copilot plans prompt-specific TODOs and executes them before submitting a validated graph", async () => {
   const sdk = mockSdk();
@@ -555,6 +630,7 @@ test("Copilot generation does not reuse a client, token, or temporary profile ac
   let count = 0;
   const provider = new CopilotPrototypeGenerationProvider({
     model: "model", timeoutMs: 2_000,
+    createShellTools: options(first).createShellTools,
     tokenProvider: async () => `token-${++count}`,
     createClient: (configuration) => (configuration.gitHubToken === "token-1" ? first : second).createClient(configuration),
   });

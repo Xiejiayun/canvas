@@ -176,7 +176,7 @@ test("exported React entry mounts through the browser document rather than the a
       if (name === "react-dom/client") return { createRoot(element: unknown) { mounted = element; return { render() {} }; } };
       if (name === "react/jsx-runtime") return { jsx: (component: unknown) => ({ component }), jsxs: (component: unknown) => ({ component }) };
       if (name === "./prototype") return { default: revision().document };
-      if (name === "react" || name === "./styles.css") return {};
+      if (name === "react" || name === "./styles.css" || name === "./runtime.js") return {};
       throw new Error(`Unexpected generated import: ${name}`);
     },
   });

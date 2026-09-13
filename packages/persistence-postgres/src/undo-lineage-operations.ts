@@ -140,9 +140,17 @@ export async function registerOriginal(
   );
   const roleRow = roleResult.rows[0] as { role: unknown } | undefined;
   if (roleRow !== undefined) {
+    const existingRole = requireStringColumn(roleRow.role, "undoTransactionRole.role");
+    if (existingRole === "original") {
+      // READ COMMITTED may see another registration's role after the first
+      // missing-row read. Its lineage committed atomically with that role;
+      // reload and lock the actual state instead of rejecting an exact replay.
+      const committed = await loadLineage(tx, input.originalTransactionId, true);
+      if (committed !== undefined) return committed;
+    }
     reject("lineage_conflict", "transaction is already used by another lineage role", {
       transactionId: input.originalTransactionId,
-      existingRole: requireStringColumn(roleRow.role, "undoTransactionRole.role"),
+      existingRole,
     });
   }
 

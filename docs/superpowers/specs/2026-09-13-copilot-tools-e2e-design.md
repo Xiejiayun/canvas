@@ -1,5 +1,9 @@
 # Copilot tools and complete Canvas workflows
 
+## Current release scope
+
+The latest user instruction authorizes integration with latest main, further optimization, PR creation targeting main, merge after successful review/checks, deployment through the existing production workflow, real production verification and an HTML results report. A new Azure session pool and a separate activation/rollback exercise are explicitly deferred. Unsupported terminals must therefore be absent from the model's advertised capabilities; native research, files, questions, editing and artifact delivery remain available. Earlier local/cloud preparation records are historical evidence, not current deployment authorization or proof of live success.
+
 The user authorized choosing and implementing the best complete integration of the tools identified in the Copilot SDK audit. Success means useful tool execution connected to editable, persisted, previewable and downloadable Canvas results, with real end-to-end evidence. A longer allowlist alone is insufficient.
 
 ## Architecture

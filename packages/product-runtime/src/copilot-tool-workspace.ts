@@ -59,7 +59,7 @@ export async function assertWorkspaceFiles(directory: string): Promise<void> {
   await visit(directory, 0);
 }
 
-export const CANVAS_WORKFLOW_SKILL = `---
+export function canvasWorkflowSkill(shellAvailable = false): string { return `---
 name: canvas-artifact
 description: Research, create, validate and refine editable Canvas diagrams and UI artifacts in the current generation workspace.
 ---
@@ -73,12 +73,14 @@ Use the user's language. Read request.json and context.md for the request and pi
 3. Use ask_user when a consequential choice is missing. The application will show the question and return the user's answer.
 4. Delegate independent research or review with task using canvas-researcher or canvas-reviewer. Only the parent agent may complete the application's TODOs or submit its final artifact.
 5. Write the candidate graph to artifact.json with create/edit/apply_patch. For creation use the schema's human-readable keys. When editing an existing artifact, preserve its canonical IDs, kind, creation time and everything outside the declared scope; the seeded artifact.json is the original document. Call validate_canvas_artifact with that path, fix all reported errors, then submit_canvas_artifact_file in the final artifact task. Direct submit_canvas_artifact is also supported when no file candidate has been validated.
-6. Use canvas_bash for executable checks in the isolated Linux container, with canvas_read_bash, canvas_write_bash, canvas_stop_bash and canvas_list_bash for command control. Paths are relative to /workspace. There is no network or host credential access. Nonzero exits are failures. Finish background commands before submitting files.
+6. ${shellAvailable ? "Use canvas_bash for executable checks in the isolated Linux container, with canvas_read_bash, canvas_write_bash, canvas_stop_bash and canvas_list_bash for command control. Paths are relative to /workspace. There is no network or host credential access. Nonzero exits are failures. Finish background commands before submitting files." : "Terminal execution is unavailable in this runtime. Use native file tools to prepare artifacts and source deliverables, then validate_canvas_artifact for graph checks. Do not plan or claim terminal commands or executable verification."}
 7. Place additional user-requested source deliverables under deliverables/. They are retained with the Canvas document. Do not place logs, credentials, dependencies or temporary research copies there. Deliverable files must be UTF-8 text with relative portable paths.
 8. Check connections, labels, readable layout, complete content and UI navigation before final submission. The application handles persistence, history, preview and downloads.
-`;
+`; }
 
-export async function prepareToolWorkspace(directory: string, skillsDirectory: string, input: PrototypeGenerationInput): Promise<void> {
+export const CANVAS_WORKFLOW_SKILL = canvasWorkflowSkill();
+
+export async function prepareToolWorkspace(directory: string, skillsDirectory: string, input: PrototypeGenerationInput, shellAvailable = false): Promise<void> {
   await mkdir(directory, { recursive: true });
   await mkdir(join(skillsDirectory, "canvas-artifact"), { recursive: true });
   const schema = prototypeGenerationSchema(input);
@@ -86,7 +88,7 @@ export async function prepareToolWorkspace(directory: string, skillsDirectory: s
     writeFile(join(directory, "request.json"), JSON.stringify({ kind: input.kind, intent: input.intent, prototypeId: input.prototypeId, ...(input.artifactEdit === undefined ? {} : { edit: { scope: input.artifactEdit.scope, pageId: input.artifactEdit.pageId, semanticObjectIds: input.artifactEdit.semanticObjectIds } }) }, null, 2)),
     writeFile(join(directory, "artifact.schema.json"), JSON.stringify(schema, null, 2)),
     writeFile(join(directory, "context.md"), input.promptContext?.text ?? "Use the supplied user request. No additional project context was attached.\n"),
-    writeFile(join(skillsDirectory, "canvas-artifact", "SKILL.md"), CANVAS_WORKFLOW_SKILL),
+    writeFile(join(skillsDirectory, "canvas-artifact", "SKILL.md"), canvasWorkflowSkill(shellAvailable)),
     mkdir(join(directory, "deliverables"), { recursive: true }),
   ]);
   if (input.artifactEdit !== undefined) {

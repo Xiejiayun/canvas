@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PromptContextProjection } from "@societas/project-context";
+import { renderUiPrototypeHtml, type UiPrototypeDocument } from "@societas/prototype-artifacts";
 
-import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider, buildDocument } from "../src/prototype-generation-provider.js";
+import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider, UI_SCHEMA, buildDocument } from "../src/prototype-generation-provider.js";
+import { AccountPrototypeSemanticEditProvider } from "../src/account-prototype-semantic-edit-provider.js";
+import { PERSISTED_ARTIFACT_EDIT_SCHEMA } from "../src/scoped-artifact-edit.js";
 import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 
 function promptContext(): PromptContextProjection {
@@ -77,6 +80,65 @@ function manyPageArtifact(pageCount: number) {
   return value;
 }
 
+for (const protocol of ["openai-responses", "openai-chat-completions"] as const) {
+  test(`${protocol} keeps strict creation and non-strict canonical account edits with bounded repair`, async () => {
+    const requests: Record<string, unknown>[] = [];
+    let phase: "create" | "repair" | "reject" = "create";
+    let editAttempts = 0;
+    const provider = new OpenAiPrototypeGenerationProvider({
+      baseUrl: "https://openai.example.test/v1", model: "gpt-5.4-mini", timeoutMs: 5_000, protocol,
+      fetchImpl: async (url, init) => {
+        assert.equal(String(url), `https://openai.example.test/v1/${protocol === "openai-responses" ? "responses" : "chat/completions"}`);
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        requests.push(body);
+        const format = protocol === "openai-responses"
+          ? (body["text"] as { format: Record<string, unknown> }).format
+          : (body["response_format"] as { json_schema: Record<string, unknown> }).json_schema;
+        assert.equal(format["strict"], phase === "create");
+        assert.deepEqual(format["schema"], phase === "create" ? UI_SCHEMA : PERSISTED_ARTIFACT_EDIT_SCHEMA);
+        let value: unknown = generatedExperienceFixture();
+        if (phase !== "create") {
+          const edited = structuredClone(candidate);
+          if (phase === "repair" && editAttempts++ === 0) edited.pages[edited.pageOrder[1]!]!.name = "Out-of-scope page rename";
+          if (phase === "reject") edited.prototypeId = "foreign-artifact";
+          value = edited;
+        }
+        return Response.json(protocol === "openai-responses"
+          ? { output: [{ content: [{ type: "output_text", text: JSON.stringify(value) }] }] }
+          : { choices: [{ message: { content: JSON.stringify(value) } }] });
+      },
+    });
+    const input = { kind: "web" as const, prototypeId: "structured-edit", intent: "Book a community session", now: "2026-09-13T00:00:00.000Z" };
+    const created = await provider.generate(input);
+    assert.equal(created.document.kind, "ui");
+    const original = created.document;
+    original.sourceFiles = [{ path: "README.md", content: "Preserve the user source.\n" }];
+    const pageId = original.pageOrder[0]!;
+    const title = Object.values(original.pages[pageId]!.nodes).find((node) => node.type === "text")!;
+    const candidate: UiPrototypeDocument = structuredClone(original);
+    const changed = candidate.pages[pageId]!.nodes[title.id]!;
+    assert.equal(changed.type, "text");
+    changed.text = "Community starts here";
+    delete candidate.sourceFiles;
+    const account = new AccountPrototypeSemanticEditProvider(provider);
+    const edit = { document: original, scope: "selection" as const, pageId, semanticObjectIds: [title.id], intent: "Rename the selected heading", now: input.now };
+    phase = "repair";
+    const result = await account.edit(edit);
+    assert.equal(requests.length, 3);
+    const repairPrompt = protocol === "openai-responses" ? requests[2]!["input"] : (requests[2]!["messages"] as { content: string }[]).at(-1)!.content;
+    assert.match(String(repairPrompt), /outside the edit scope/u);
+    assert.equal(result.document.kind, "ui");
+    assert.deepEqual(result.document.experience, original.experience);
+    assert.deepEqual(result.document.pageOrder, original.pageOrder);
+    assert.deepEqual(result.document.pages[original.pageOrder[1]!], original.pages[original.pageOrder[1]!]);
+    assert.deepEqual(result.document.sourceFiles, original.sourceFiles);
+    assert.deepEqual(result.previewRefs, [title.id]);
+    phase = "reject";
+    await assert.rejects(account.edit(edit), /artifact identity/u);
+    assert.equal(requests.length, 5, "Repeated invalid canonical output stops after the existing single repair.");
+  });
+}
+
 test("generated UI uses page-absolute child positions and rejects parent-relative overlap", () => {
   const value = structuredClone(artifact);
   const root = value.pages[0]!.nodes[0]!;
@@ -91,11 +153,37 @@ test("generated UI uses page-absolute child positions and rejects parent-relativ
 
 test("generated UI rejects the clipped multiword status observed in real preview", () => {
   const value = structuredClone(artifact);
+  value.experience.layout = "fixed";
   Object.assign(value.pages[0]!.nodes[2]!, { text: "On track for the next review", fontSize: 24, width: 240, height: 34 });
-  const input = { kind: "web" as const, prototypeId: "text-fit-ui", intent: "A clear dashboard", now: "2026-09-13T00:00:00.000Z" };
+  const input = { kind: "web" as const, prototypeId: "text-fit-ui", intent: "A clear dashboard on a fixed artboard", now: "2026-09-13T00:00:00.000Z" };
   assert.throws(() => buildDocument(value, input), /too small for its content/);
   value.pages[0]!.nodes[2]!.height = 72;
   assert.equal(buildDocument(value, input).kind, "ui");
+});
+
+test("responsive generated text can grow beyond its unused authored height", () => {
+  const value = structuredClone(artifact);
+  Object.assign(value.pages[0]!.nodes[2]!, { text: "On track for the next review", fontSize: 24, width: 240, height: 34 });
+  const document = buildDocument(value, { kind: "web", prototypeId: "responsive-text-fit", intent: "A clear dashboard", now: "2026-09-13T00:00:00.000Z" });
+  assert.equal(document.kind, "ui");
+  const html = renderUiPrototypeHtml(document, { mode: "print" });
+  assert.match(html, /deliverable-responsive/u);
+  const styles = /class="deliverable-node text" style="([^"]*)" data-node-id="responsive-text-fit:page:1:node:3"/u.exec(html)?.[1];
+  assert.ok(styles, "The shared renderer must include the generated status text.");
+  assert.doesNotMatch(styles, /(?:^|;)height:/u, "Responsive text uses its content height, not the authored fixed box.");
+});
+
+test("fixed generated text uses its authored line height before accepting a box", () => {
+  const value = structuredClone(artifact);
+  value.experience.layout = "fixed";
+  Object.assign(value.pages[0]!.nodes[2]!, { text: "First line\nSecond line", fontSize: 20, height: 60, presentation: { lineHeight: 3 } });
+  value.pages[0]!.nodes[3]!.y = 320;
+  const input = { kind: "web" as const, prototypeId: "fixed-line-height", intent: "A dashboard on a fixed artboard", now: "2026-09-13T00:00:00.000Z" };
+  assert.throws(() => buildDocument(value, input), /too small for its content/u);
+  value.pages[0]!.nodes[2]!.height = 120;
+  const document = buildDocument(value, input);
+  assert.equal(document.kind, "ui");
+  assert.match(renderUiPrototypeHtml(document, { mode: "print" }), /line-height:3/u);
 });
 
 test("Aerial provider calls the local Responses API and closes output into a UI artifact", async () => {

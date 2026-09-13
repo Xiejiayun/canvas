@@ -76,10 +76,16 @@ The implementation audit exposed two additional gaps required by the original co
 - [x] Verify real scoped Copilot edit and add-node flows, actual candidate review/application and durable readback.
 - [x] Finish final repository/container checks and prepare remaining cloud activation as a concrete reviewable action; do not label a locally simulated Azure gateway as live Azure evidence.
 
-## 7. Hosted activation awaiting authorization
+## 7. Latest-main optimization and release
 
-- [ ] Obtain explicit authorization for image publication, production update and the new billable session pool described in `docs/copilot-session-activation.md`.
-- [ ] Recheck the production baseline, publish and verify immutable image digests, provision the four scoped resources and update Product with its actual pool endpoint.
-- [ ] Verify live Azure allocation, managed-identity authorization, command/file exchange, stop/cleanup and connected-account generation before closing the full goal.
+The user subsequently authorized fetching latest main, continued optimization, a PR targeting main, merge after validation, production deployment and real production verification, followed by an HTML report. New session-pool activation and a separate activation/rollback exercise are deferred. The optional pool implementation remains disabled; this release must operate correctly using the capabilities available in the existing environment.
+
+- [x] Preserve previous work in a local checkpoint and rebase onto current main `75fbc17`, retaining responsive Web/Mobile flows and all tool/edit behavior.
+- [x] Detect usable terminal capability before model/session setup; omit unavailable terminal tools and instructions, and avoid cleanup masking a valid artifact after a failed startup.
+- [x] Extend canonical edit schemas for responsive experience, actions, state and presentation; preserve unselected data and apply text-fit checks to actual rendering semantics.
+- [ ] Run focused regressions, full `pnpm verify`, real PostgreSQL contracts and independent review on the final tree.
+- [ ] Push the reviewed branch, create a PR targeting main, inspect exact-head CI, resolve findings, and merge when clean.
+- [ ] Follow the existing main-triggered deployment to a ready production revision and verify the real public and authenticated product paths without local auth fixtures.
+- [ ] Deliver a standalone HTML report with optimization rationale, concrete test/release results, evidence links and explicit limits.
 
 Final local evidence and its limits: `docs/copilot-tools-e2e-verification.md`.

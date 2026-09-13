@@ -1,7 +1,7 @@
-/** Conservative wrapping estimate for the Canvas 1.3 line-height contract.
+/** Conservative wrapping estimate using the shared UI renderer's effective line height.
  * It catches undersized generated boxes before preview; rendered QA remains authoritative.
  */
-export function minimumGeneratedTextHeight(text: string, fontSize: number, width: number): number {
+export function minimumGeneratedTextHeight(text: string, fontSize: number, width: number, lineHeight = 1.4): number {
   const advance = (character: string): number => {
     if (/\p{Mark}/u.test(character)) return 0;
     if (/\s/u.test(character)) return fontSize * 0.34;
@@ -25,5 +25,5 @@ export function minimumGeneratedTextHeight(text: string, fontSize: number, width
       }
     }
   }
-  return Math.ceil(Math.max(1, lines) * fontSize * 1.3);
+  return Math.ceil(Math.max(1, lines) * fontSize * lineHeight);
 }

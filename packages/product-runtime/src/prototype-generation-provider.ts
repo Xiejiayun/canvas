@@ -103,7 +103,6 @@ const textProperty = { type: "string", minLength: 1 } as const;
 const nullableTextProperty = { type: ["string", "null"] } as const;
 const numberProperty = { type: "number" } as const;
 const nullableNumberProperty = { type: ["number", "null"] } as const;
-const keyArrayProperty = { type: "array", items: textProperty } as const;
 export const MAX_GENERATED_UI_NODES_PER_PAGE = 64;
 
 const uiNodeBaseProperties = {
@@ -542,9 +541,9 @@ function validateGeneratedUiQuality(document: UiPrototypeDocument, requestedPres
       if (fontSize !== undefined && (fontSize < 12 || fontSize > 80)) {
         throw new Error(`Generated artifact: text node ${node.id} must use a readable 12-80px font size`);
       }
-      if (node.type === "text") {
+      if (node.type === "text" && document.experience?.layout !== "responsive") {
         const renderedFontSize = fontSize ?? node.fontSize;
-        const minimumHeight = minimumGeneratedTextHeight(node.text, renderedFontSize, node.width);
+        const minimumHeight = minimumGeneratedTextHeight(node.text, renderedFontSize, node.width, node.presentation?.lineHeight);
         if (node.height + 1 < minimumHeight) layoutProblems.push(`Text node ${node.id} is too small for its content at ${renderedFontSize}px. Increase height to at least ${minimumHeight}px, widen the box, or reduce font size without losing content.`);
       }
       if (node.type === "image") {
@@ -716,6 +715,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const schemaFormat = {
         name: ui ? "canvas_ui_artifact" : "canvas_diagram_artifact",
+        // Persisted artifacts have optional fields and arbitrary ID maps that strict output cannot express.
         strict: input.artifactEdit === undefined,
         schema: prototypeGenerationSchema(input),
       };

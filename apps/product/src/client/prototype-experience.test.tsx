@@ -4,12 +4,31 @@ import { describe, expect, it } from "vitest";
 
 import { IntentEntry } from "./App";
 import { PrototypeDesignReview } from "./PrototypeDesignReview";
-import { createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
+import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
+import type { CanvasDesktopBridge } from "./desktop-runtime";
 import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
 
 const NOW = "2026-09-13T10:00:00.000Z";
 
 describe("Web and Mobile prototype experience", () => {
+  it.each(["web", "mobile"] as const)("preserves responsive %s actions, state and source files through a canonical scoped model edit", async (preset) => {
+    const document = createUiReferencePrototype({ scenario: "booking", preset, prototypeId: "responsive-edit", now: NOW });
+    document.sourceFiles = [{ path: "src/booking.tsx", content: "export const booking = 'preserved';" }];
+    const prototype = prototypeFromRevisionResponse({ revisionId: "development:responsive-edit", revisionNumber: 1, status: "draft", document });
+    const pageId = document.pageOrder.find((id) => id.endsWith(":contact"))!;
+    const field = Object.values(document.pages[pageId]!.nodes).find((node) => node.type === "input" && node.fieldName === "bookingEmail")!;
+    const edited = structuredClone(document);
+    const editedField = edited.pages[pageId]!.nodes[field.id]!;
+    if (editedField.type !== "input") throw new Error("Expected input");
+    editedField.label = "Verified email";
+    let sent: unknown;
+    const bridge = { models: { generatePrototype: async (input: unknown) => { sent = input; return { document: edited, providerId: "github-copilot" }; } } } as unknown as CanvasDesktopBridge;
+    const result = await createDesktopProductAdapter(bridge).generate({ prompt: "Rename only the email field label", scope: "selection", placeholderId: "progress-only", anchor: { x: 900, y: 0 }, currentPrototype: prototype, pageId, selectedNodeIds: [field.id] });
+    expect(sent).toEqual({ intent: "Rename only the email field label", prototypeId: document.prototypeId, artifactKind: preset, artifactEdit: { document, scope: "selection", pageId, semanticObjectIds: [field.id] } });
+    expect(result.id).toBe(prototype.id);
+    expect(prototypeDocumentForContext(result)).toEqual(edited);
+  });
+
   for (const scenario of ["booking", "work-items"] as const) for (const preset of ["web", "mobile"] as const) {
     it(`preserves the complete ${scenario} ${preset} artifact through the client`, () => {
       const document = createUiReferencePrototype({ scenario, preset, prototypeId: "experience", now: NOW });
