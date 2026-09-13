@@ -9,7 +9,7 @@ import type { CanvasCommentAnchor, CanvasCommentThread } from "./canvas-comments
 import { prototypeFocusBounds } from "./canvas-viewport";
 import { prototypeSize, type CanvasFrame, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
 import { presenceColor, type AgentJobPresence, type ProjectMemberPresence } from "./project-presence";
-import { canvasNodesInitialized, canonicalNodeChanges, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, preserveNodeMeasurements, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype, type NodePreviewProjection } from "./react-flow-adapter";
+import { canvasNodesInitialized, canonicalNodeChanges, consumeCanvasNavigationTarget, consumeCompletedPrototypeFit, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, preserveNodeMeasurements, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype, type NodePreviewProjection } from "./react-flow-adapter";
 import type { WorkspaceAction, WorkspaceState } from "./workspace-state";
 
 export interface CanvasNavigationTarget { nodeId: string; requestId: number }
@@ -372,7 +372,8 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
   const lastPresenceViewportAt = useRef(0);
   const lastFittedPrototypeId = useRef<string | undefined>(undefined);
   const lastFittedGenerationId = useRef<string | undefined>(undefined);
-  const lastResolvedFitSignature = useRef<string | undefined>(undefined);
+  const lastResolvedPrototypeId = useRef<string | undefined>(undefined);
+  const lastNavigationRequest = useRef<number | undefined>(undefined);
   useEffect(() => () => activeNodeDragCleanup.current?.(), []);
   const startNodeDrag = useCallback((event: ReactPointerEvent, prototypeId: string, pageId: string | undefined, node: { id: string; x: number; y: number }) => {
     if (readOnly || event.button !== 0) return;
@@ -544,18 +545,16 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     void flow.current.fitView({ nodes: [generating], padding: 0.22, maxZoom: 1 });
   }, [mappedNodes, state.busyGenerationIds]);
   useEffect(() => {
-    if (state.busyGenerationIds.length > 0 || flow.current === undefined || state.selection.prototypeId === undefined) return;
+    if (flow.current === undefined || state.selection.prototypeId === undefined) return;
     const selected = mappedNodes.find((node) => node.id === state.selection.prototypeId);
-    if (selected === undefined || !isPrototypeFlowNode(selected) || selected.data.prototype.status === "generating") return;
-    const signature = `${selected.id}:${selected.data.prototype.version}:${selected.width}:${selected.height}`;
-    if (lastResolvedFitSignature.current === signature) return;
-    lastResolvedFitSignature.current = signature;
+    if (selected === undefined || !isPrototypeFlowNode(selected)) return;
+    if (!consumeCompletedPrototypeFit(lastResolvedPrototypeId, selected.data.prototype, state.busyGenerationIds.length > 0)) return;
     fitPrototype(selected, { padding: 0.12, maxZoom: 1 });
   }, [fitPrototype, mappedNodes, state.busyGenerationIds, state.selection.prototypeId]);
 
   useEffect(() => {
     if (navigationTarget === undefined || flow.current === undefined) return;
-    const target = mappedNodes.find((node) => node.id === navigationTarget.nodeId);
+    const target = consumeCanvasNavigationTarget(lastNavigationRequest, navigationTarget, mappedNodes);
     if (target !== undefined) void flow.current.fitView({ nodes: [target], padding: target.type === "frame" ? 0.12 : 0.2, maxZoom: target.type === "frame" ? 0.85 : 1 });
   }, [mappedNodes, navigationTarget]);
 

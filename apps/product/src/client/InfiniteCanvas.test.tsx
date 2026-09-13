@@ -5,9 +5,45 @@ import type { Node } from "@xyflow/react";
 import { clampZoom, fitViewport } from "./canvas-viewport";
 import { BlankView, canvasMiniMapNodeColor, shouldShowPresenceTray, uiNodeViewPropsEqual } from "./InfiniteCanvas";
 import { createBlankPrototype, createMobilePrototype, createPlaceholder, generationProgressForPhase } from "./model";
-import { canonicalNodeChanges, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype } from "./react-flow-adapter";
+import { canonicalNodeChanges, consumeCanvasNavigationTarget, consumeCompletedPrototypeFit, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype } from "./react-flow-adapter";
 
 describe("infinite canvas viewport", () => {
+  it("consumes navigation once across presence-driven node remaps and permits a new explicit request", () => {
+    const lastRequest = { current: undefined as number | undefined };
+    const request = { nodeId: "qa", requestId: 1 };
+    let fitCalls = 0;
+    for (let update = 0; update < 10; update += 1) {
+      const mappedNodes: Node[] = [{ id: "qa", position: { x: 0, y: 0 }, data: {} }, { id: "presence:other", position: { x: update, y: 0 }, data: {} }];
+      if (consumeCanvasNavigationTarget(lastRequest, request, mappedNodes)) fitCalls += 1;
+    }
+    expect(fitCalls).toBe(1);
+    expect(consumeCanvasNavigationTarget(lastRequest, { ...request, requestId: 2 }, [{ id: "qa", position: { x: 0, y: 0 }, data: {} }])?.id).toBe("qa");
+    expect(consumeCanvasNavigationTarget(lastRequest, request, [{ id: "qa", position: { x: 0, y: 0 }, data: {} }])).toBeUndefined();
+  });
+
+  it("leaves navigation pending until its target arrives, then consumes it once", () => {
+    const lastRequest = { current: undefined as number | undefined };
+    const request = { nodeId: "delayed", requestId: 7 };
+    expect(consumeCanvasNavigationTarget(lastRequest, request, [])).toBeUndefined();
+    expect(lastRequest.current).toBeUndefined();
+    const nodes: Node[] = [{ id: "delayed", position: { x: 0, y: 0 }, data: {} }];
+    expect(consumeCanvasNavigationTarget(lastRequest, request, nodes)?.id).toBe("delayed");
+    expect(consumeCanvasNavigationTarget(lastRequest, request, [...nodes])).toBeUndefined();
+  });
+
+  it("focuses completed generation once without refitting later revisions or size changes", () => {
+    const lastPrototype = { current: undefined as string | undefined };
+    const prototype = createBlankPrototype("qa", "QA", { x: 0, y: 0 });
+    expect(consumeCompletedPrototypeFit(lastPrototype, { ...prototype, status: "generating" }, true)).toBe(false);
+    expect(consumeCompletedPrototypeFit(lastPrototype, prototype, true)).toBe(false);
+    expect(consumeCompletedPrototypeFit(lastPrototype, prototype, false)).toBe(true);
+    const revised = { ...prototype, version: 2, width: 1200, height: 800 };
+    expect(consumeCompletedPrototypeFit(lastPrototype, revised, false)).toBe(false);
+    expect(consumeCompletedPrototypeFit(lastPrototype, { ...prototype, id: "newly-generated" }, false)).toBe(true);
+    expect(consumeCompletedPrototypeFit(lastPrototype, { ...prototype, status: "generating" }, true)).toBe(false);
+    expect(consumeCompletedPrototypeFit(lastPrototype, prototype, false)).toBe(true);
+  });
+
   it("clamps zoom to the supported range", () => {
     expect(clampZoom(0.01)).toBe(0.1);
     expect(clampZoom(1.25)).toBe(1.25);
