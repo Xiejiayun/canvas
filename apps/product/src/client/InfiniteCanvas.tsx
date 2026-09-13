@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
-import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
+import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesInitialized, useNodesState, useReactFlow, useStore, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
 import { Bot, Bookmark, ChevronDown, ChevronRight, ImageIcon, MessageSquareText, MousePointer2 } from "lucide-react";
 
@@ -74,6 +74,13 @@ type CanvasFlowNode = PrototypeFlowNode | FrameFlowNode | CommentFlowNode | Pres
 
 function isPrototypeFlowNode(node: CanvasFlowNode): node is PrototypeFlowNode {
   return node.type === "prototype";
+}
+
+function CanvasInitializationState() {
+  const nodesInitialized = useNodesInitialized();
+  const { viewportInitialized } = useReactFlow();
+  const paneSized = useStore((state) => state.width > 0 && state.height > 0);
+  return <span hidden data-canvas-initialized={nodesInitialized && viewportInitialized && paneSized} />;
 }
 
 async function fitReadableBounds(instance: ReactFlowInstance<CanvasFlowNode>, bounds: ReturnType<typeof prototypeFocusBounds>, padding: number, maxZoom: number): Promise<void> {
@@ -617,7 +624,7 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
         onPresenceViewport?.(viewport);
       }
     }} onMoveEnd={(_, viewport) => { if (presenceStatus !== "disabled") onPresenceViewport?.(viewport); dispatch({ type: "setViewport", viewport }); }}
-  ><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
+  ><CanvasInitializationState /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
     <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(241 245 249 / 72%)" />
     <Controls showInteractive={false} position="bottom-right" />
   </ReactFlow>{shouldShowPresenceTray(presenceStatus, collaborators.length, agentJobs.length) ? <aside className="canvas-presence-tray" aria-label="Live collaboration">

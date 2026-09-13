@@ -21,6 +21,7 @@ import { countSelectableObjects, createRendererSpikeSnapshot } from "../../apps/
 import { CdpBrowser } from "./cdp.ts";
 import { finalizeRendererCapture, writeRendererFailure } from "./renderer-failure.ts";
 import { RENDERER_PERFORMANCE_PROBE_SCRIPT } from "./renderer-probe.ts";
+import { waitForRendererReadiness, type RendererReadiness } from "./renderer-readiness.ts";
 import {
   CANVAS_DEDICATED_RUNNER_PROFILE,
   CANVAS_PERFORMANCE_BUDGET,
@@ -179,7 +180,7 @@ async function pollUntil(browser: CdpBrowser, expression: string, timeoutMs: num
   throw new Error(`Timed out waiting for: ${expression}`);
 }
 
-async function openFixture(browser: CdpBrowser, baseUrl: string): Promise<{ visibleObjects: number; flowNodes: number; dclMs: number; nearPrototypeMounted: boolean; farPrototypeMounted: boolean }> {
+async function openFixture(browser: CdpBrowser, baseUrl: string): Promise<RendererReadiness & { dclMs: number }> {
   await browser.navigate(`${baseUrl}/?rendererSpike=1`);
   await pollUntil(browser, `document.readyState === 'complete'`, 20_000);
   const dclMs = await browser.evaluate<number>(`Math.round(performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd ?? -1)`);
@@ -188,14 +189,7 @@ async function openFixture(browser: CdpBrowser, baseUrl: string): Promise<{ visi
   await pollUntil(browser, `!!document.querySelector('.infinite-canvas .react-flow__pane')`, 15_000);
   await pollUntil(browser, `document.querySelectorAll('[data-render-object]').length > 0`, 15_000);
   await browser.evaluate(RENDERER_PERFORMANCE_PROBE_SCRIPT);
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  return await browser.evaluate<{ visibleObjects: number; flowNodes: number; dclMs: number; nearPrototypeMounted: boolean; farPrototypeMounted: boolean }>(`({
-    visibleObjects: document.querySelectorAll('[data-render-object]').length,
-    flowNodes: document.querySelectorAll('.react-flow__node').length,
-    nearPrototypeMounted: !!document.querySelector('.react-flow__node[data-id="spike:mobile:1"]'),
-    farPrototypeMounted: !!document.querySelector('.react-flow__node[data-id="spike:web:3"]'),
-    dclMs: ${dclMs},
-  })`);
+  return { ...await waitForRendererReadiness(browser), dclMs };
 }
 
 async function coordinates(browser: CdpBrowser): Promise<CanvasCoordinates> {
