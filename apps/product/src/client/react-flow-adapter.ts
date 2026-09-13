@@ -2,6 +2,31 @@ import type { Node, NodeChange } from "@xyflow/react";
 
 const NODE_DRAG_THRESHOLD_PX = 3;
 
+export function consumeCanvasNavigationTarget<NodeType extends Node>(
+  lastRequest: { current: number | undefined },
+  request: { nodeId: string; requestId: number } | undefined,
+  nodes: NodeType[],
+): NodeType | undefined {
+  if (request === undefined || (lastRequest.current !== undefined && request.requestId <= lastRequest.current)) return undefined;
+  const target = nodes.find((node) => node.id === request.nodeId);
+  if (target !== undefined) lastRequest.current = request.requestId;
+  return target;
+}
+
+export function consumeCompletedPrototypeFit(
+  lastPrototype: { current: string | undefined },
+  prototype: { id: string; status: string },
+  generationPending: boolean,
+): boolean {
+  if (prototype.status === "generating") {
+    lastPrototype.current = undefined;
+    return false;
+  }
+  if (generationPending || lastPrototype.current === prototype.id) return false;
+  lastPrototype.current = prototype.id;
+  return true;
+}
+
 export function preserveNodeMeasurements<NodeType extends Node>(current: NodeType[], mapped: NodeType[]): NodeType[] {
   const previous = new Map(current.map((node) => [node.id, node]));
   return mapped.map((node) => {

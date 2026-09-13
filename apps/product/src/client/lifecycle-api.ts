@@ -1041,6 +1041,14 @@ function conflictReport(value: unknown): CandidateConflictReport {
 
 function rejection(value: unknown, status: number): LifecycleApiError {
   const body = record(value, "errorBody");
+  if (body["error"] !== undefined) {
+    exact(body, ["error"], "errorBody");
+    if (status === 401 && body["error"] === "authentication_required") return new LifecycleApiError(status, "authentication_required", "Sign in to continue.");
+    if (status === 404 && body["error"] === "not_found") return new LifecycleApiError(status, "not_found", "The requested item was not found.");
+    const error = record(body["error"], "error");
+    exact(error, ["code", "message"], "error");
+    return new LifecycleApiError(status, string(error["code"], "error.code"), string(error["message"], "error.message"));
+  }
   exact(body, ["rejection"], "errorBody");
   const parsed = record(body["rejection"], "rejection");
   exact(parsed, ["code", "message", "path", "detail"], "rejection");

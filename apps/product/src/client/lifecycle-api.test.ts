@@ -470,6 +470,31 @@ describe("Agent lifecycle API and reducer", () => {
     } satisfies Partial<LifecycleApiError>);
   });
 
+  it.each([
+    [429, "rate_limit_exceeded", "Too many write requests."],
+    [503, "rate_limit_capacity_exceeded", "Request admission is temporarily unavailable."],
+    [403, "origin_not_allowed", "Cookie-authenticated mutations require the Product origin."],
+  ])("surfaces the service HTTP boundary error at status %s", async (status, code, message) => {
+    const api = createLifecycleApi(async () => response({ error: { code, message } }, status));
+    await expect(api.retryTask("board-1", "task-1", 4)).rejects.toMatchObject({ name: "LifecycleApiError", status, code, message });
+  });
+
+  it.each([
+    [401, "authentication_required", "Sign in to continue."],
+    [404, "not_found", "The requested item was not found."],
+  ])("surfaces the service shorthand boundary error at status %s", async (status, code, message) => {
+    const api = createLifecycleApi(async () => response({ error: code }, status));
+    await expect(api.retryTask("board-1", "task-1", 4)).rejects.toMatchObject({ name: "LifecycleApiError", status, code, message });
+  });
+
+  it("keeps successful responses and boundary error envelopes closed", async () => {
+    const error = { code: "rate_limit_exceeded", message: "Too many write requests." };
+    const successful = createLifecycleApi(async () => response({ error }, 200));
+    await expect(successful.retryTask("board-1", "task-1", 4)).rejects.toThrow("response has unexpected field 'error'");
+    const extra = createLifecycleApi(async () => response({ error: { ...error, unexpected: true } }, 429));
+    await expect(extra.retryTask("board-1", "task-1", 4)).rejects.toThrow("error has unexpected field 'unexpected'");
+  });
+
   it("decodes clean and stale candidate previews with operations and drift", async () => {
     const candidate = {
       id: "set-1",

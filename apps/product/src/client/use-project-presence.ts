@@ -190,6 +190,7 @@ export function useProjectPresence(input: {
   }, []);
 
   const setViewport = useCallback((viewport: Viewport) => {
+    if (liveViewport.current.x === viewport.x && liveViewport.current.y === viewport.y && liveViewport.current.zoom === viewport.zoom) return;
     liveViewport.current = viewport;
     local.current = { ...local.current, viewport };
     if (viewportTimer.current !== undefined) return;
