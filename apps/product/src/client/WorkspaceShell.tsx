@@ -360,6 +360,7 @@ function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate,
   if (task === undefined || attempt === undefined) return null;
   const active = task.status === "created" || task.status === "planning" || task.status === "queued" || task.status === "running";
   const failed = task.status === "failed" || task.status === "timed_out" || task.status === "cancelled";
+  const applyingCandidate = Object.values(operator.candidateActions).some((action) => action.busy === "apply");
   let artifactReferences: ArtifactReferencePin[] = [];
   try { artifactReferences = validateArtifactReferencePins(task.structuredIntent["artifactReferences"]); } catch { artifactReferences = []; }
   return <section className="agent-activity" aria-label="Canvas Agent activity">
@@ -390,7 +391,7 @@ function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate,
         {preview?.preview.drifts.length ? <p className="candidate-warning">{preview.preview.drifts.length} conflict signal{preview.preview.drifts.length === 1 ? "" : "s"}</p> : null}
         {action?.conflict === undefined ? null : <p className="candidate-warning">Apply blocked by {action.conflict.conflicts.length} conflict{action.conflict.conflicts.length === 1 ? "" : "s"}.</p>}
         {action?.error === undefined ? null : <p className="candidate-warning">{action.error.message}</p>}
-        {action?.applied === undefined ? <footer><button type="button" disabled={action?.busy !== undefined} onClick={() => onPreviewCandidate(candidate)}>Preview</button><button type="button" disabled={mutationDisabled || preview?.preview.verdict !== "clean" || action?.conflict !== undefined || action?.busy !== undefined} onClick={() => onApplyCandidate(candidate)}>Apply</button></footer> : <p className="candidate-applied"><Check size={13} />Applied</p>}
+        {action?.applied === undefined ? <footer><button type="button" disabled={action?.busy !== undefined} onClick={() => onPreviewCandidate(candidate)}>Preview</button><button type="button" disabled={mutationDisabled || applyingCandidate || preview?.preview.verdict !== "clean" || action?.conflict !== undefined || action?.busy !== undefined} onClick={() => onApplyCandidate(candidate)}>Apply</button></footer> : <p className="candidate-applied"><Check size={13} />Applied</p>}
       </article>;
     })}
     {operator.rejection === undefined ? null : <p className="candidate-warning">{operator.rejection.message}</p>}

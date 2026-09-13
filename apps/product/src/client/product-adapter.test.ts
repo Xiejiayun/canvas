@@ -5,6 +5,7 @@ import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProduct
 import type { GenerationProgressUpdate } from "./model";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { PrototypeGenerationProgress } from "./generation-progress";
+import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
 
 const revision = {
   revisionId: "revision-1",
@@ -69,6 +70,46 @@ const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisio
 const workspaceMeta = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" } };
 
 describe("HTTP product adapter", () => {
+  it("saves Undo and Redo content against the latest durable revision while enforcing compare-and-swap", async () => {
+    let head = { ...structuredClone(diagramRevision), status: "kept", document: { ...structuredClone(diagramRevision.document), sourceFiles: [{ path: "qa-notes.txt", content: "Keep source bytes" }] } };
+    const requestedRevisions: string[] = [];
+    const adapter = createHttpProductAdapter({ fetch: async (input, init) => {
+      if (input.endsWith("/workspace")) return response({ ...workspaceMeta, prototypes: [{ elementId: "element-1", transform: { x: 5, y: 6 }, width: 960, height: 620, revision: head }] });
+      const requestedRevision = decodeURIComponent(input.match(/\/drafts\/([^/]+)\/save$/u)![1]!);
+      requestedRevisions.push(requestedRevision);
+      if (requestedRevision !== head.revisionId) return response({ code: "stale_revision", message: "Save must use the current revision." }, 409);
+      const sent = JSON.parse(String(init?.body));
+      const nextNumber = head.revisionNumber + 1;
+      head = { ...head, revisionId: `revision-${nextNumber}`, revisionNumber: nextNumber, status: "draft", document: { ...sent.document, updatedAt: `2026-07-22T08:0${nextNumber}:00.000Z` } };
+      return response({ ...generationMeta, boardRevision: 7 + nextNumber, draft: head });
+    } });
+    let state = createInitialWorkspaceState(await adapter.loadWorkspace());
+    const prototypeId = state.prototypes[0]!.id;
+    const originalLabel = head.document.nodes.runtime.label;
+    const save = async () => {
+      const prototype = state.prototypes[0]!;
+      const editSequence = state.editSequenceByPrototype[prototypeId]!;
+      state = workspaceReducer(state, { type: "saveDraftStarted", prototypeId, editSequence });
+      state = workspaceReducer(state, { type: "saveDraftResolved", prototypeId, editSequence, ...await adapter.saveDraft(prototype) });
+      expect(state.syncStatus).toBe("saved");
+      expect(state.prototypes[0]).toMatchObject({ artifactRevisionId: head.revisionId, artifactUpdatedAt: head.document.updatedAt, status: "draft", version: head.revisionNumber });
+    };
+    state = workspaceReducer(state, { type: "updateDiagramNode", nodeId: "runtime", label: "Manual QA" });
+    await save();
+    expect(head.document.nodes.runtime.label).toBe("Manual QA");
+    state = workspaceReducer(state, { type: "undo" });
+    await save();
+    expect(head.document.nodes.runtime.label).toBe(originalLabel);
+    state = workspaceReducer(state, { type: "redo" });
+    await save();
+    expect(head.document.nodes.runtime.label).toBe("Manual QA");
+    state = workspaceReducer(state, { type: "undo" });
+    await save();
+    expect(head.document.nodes.runtime.label).toBe(originalLabel);
+    expect(requestedRevisions).toEqual(["revision-diagram", "revision-2", "revision-3", "revision-4"]);
+    expect(head.document.sourceFiles).toEqual([{ path: "qa-notes.txt", content: "Keep source bytes" }]);
+  });
+
   it("updates the prompt plan before receiving a durable draft and retains its sources", async () => {
     const progress = { steps: [{ id: "official-docs", label: "Search official GitHub architecture docs", status: "complete" as const }], sources: [{ title: "GitHub docs", url: "https://docs.github.com/" }] };
     let controller!: ReadableStreamDefaultController<Uint8Array>;

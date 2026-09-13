@@ -206,6 +206,10 @@ test("deploys the existing production app only from main and keeps bootstrap dep
   assert.match(workflow, /Restore previous template on deployment failure/u);
   assert.match(workflow, /docker run --rm -i --entrypoint node "\$PRODUCT_IMAGE" --input-type=module < scripts\/verify_copilot_runtime\.mjs/u);
   assert.ok(workflow.indexOf("scripts/verify_copilot_runtime.mjs") < workflow.indexOf("az rest --subscription"));
+  assert.match(workflow, /docker run --rm -i --network none --entrypoint node "\$BROWSER_RUNNER_IMAGE" --input-type=module < scripts\/verify_diagram_renderer\.mjs/u);
+  assert.ok(workflow.indexOf("scripts/verify_diagram_renderer.mjs") < workflow.indexOf("az rest --subscription"));
+  assert.match(workflow, /docker run --rm -i --network none --entrypoint node "\$BROWSER_RUNNER_IMAGE" --input-type=module < scripts\/verify_ui_renderer\.mjs/u);
+  assert.ok(workflow.indexOf("scripts/verify_ui_renderer.mjs") < workflow.indexOf("az rest --subscription"));
   assert.ok(workflow.indexOf("pnpm verify") < workflow.indexOf("azure/login@"));
   assert.doesNotMatch(workspaceFile(".github/workflows/deploy-azure.yml"), /\n {2}push:/u);
 });

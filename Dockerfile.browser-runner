@@ -19,8 +19,13 @@ RUN pnpm --filter @societas/browser-runner build \
 
 FROM mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48 AS runtime
 
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends librsvg2-bin \
+  && rm -rf /var/lib/apt/lists/*
+
 ENV BROWSER_RUNNER_ALLOW_PRIVATE_NETWORK=false
 ENV BROWSER_RUNNER_MAX_SESSIONS=4
+ENV BROWSER_RUNNER_UI_ENGINE=firefox
 ENV HOME=/tmp/browser-runner-home
 ENV HOST=127.0.0.1
 ENV NODE_ENV=production

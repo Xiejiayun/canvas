@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, scopedPromptTargetError, shouldWarnBeforeWorkspaceUnload } from "./App";
+import { App, artifactRevisionCandidateTargets, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, scopedPromptTargetError, shouldWarnBeforeWorkspaceUnload } from "./App";
 import { AccessRequestScreen } from "./WorkspaceAccessGate";
 import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
@@ -20,6 +20,20 @@ it("shows a failed edit request even when no task could be selected", () => {
 });
 
 describe("prompt artifact routing", () => {
+  it("uses scoped reconciliation only for the selected candidate's artifact-revision-only task", () => {
+    const { candidate, taskAttempt } = agentUiFixture();
+    const task = taskAttempt.task.task;
+    expect(artifactRevisionCandidateTargets(candidate, task)).toBeUndefined();
+    task.selectionProjection.allowedOperationTypes = ["replaceArtifactRevision"];
+    expect(artifactRevisionCandidateTargets(candidate, task)).toEqual(["element-1"]);
+    expect(artifactRevisionCandidateTargets({ ...candidate, taskId: "other-task" }, task)).toBeUndefined();
+    expect(artifactRevisionCandidateTargets(candidate, undefined)).toBeUndefined();
+    for (const operations of [[], ["replaceArtifactRevision", "transformElements"], ["transformElements"]]) {
+      task.selectionProjection.allowedOperationTypes = operations;
+      expect(artifactRevisionCandidateTargets(candidate, task)).toBeUndefined();
+    }
+  });
+
   it("rejects missing and stale edit targets without routing them to artifact creation", () => {
     const state = createInitialWorkspaceState();
     state.prototypes = [];
@@ -585,6 +599,28 @@ describe("A25 product client", () => {
     expect(conflicted).toContain(">conflict<");
     expect(conflicted).toContain("Apply blocked by 1 conflict.");
     expect(conflicted).toContain('<button type="button" disabled="">Apply</button>');
+  });
+
+  it("disables every Candidate Apply button while one Candidate is applying", () => {
+    const fixture = agentUiFixture();
+    const other = { ...fixture.candidate, id: "candidate-2" };
+    const render = (applying: boolean) => renderToStaticMarkup(<CanvasAssistant
+      state={fixture.state}
+      operator={{ ...initialOperatorState, selected: fixture.taskAttempt, candidateSets: [fixture.candidate, other], candidateActions: {
+        [fixture.candidate.id]: { preview: fixture.preview, ...(applying ? { busy: "apply" as const } : {}) },
+        [other.id]: { preview: fixture.preview },
+      } }}
+      workspaceAccess={{ projectId: "project-1", actor: { actorId: "owner-1", email: "owner@example.com", displayName: "Owner" }, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } }}
+      dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined}
+      onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined}
+      onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()}
+    />);
+    const idleButtons = [...render(false).matchAll(/<button\b([^>]*)>Apply<\/button>/gu)];
+    const busyButtons = [...render(true).matchAll(/<button\b([^>]*)>Apply<\/button>/gu)];
+    expect(idleButtons).toHaveLength(2);
+    expect(idleButtons.every((match) => !match[1]!.includes("disabled"))).toBe(true);
+    expect(busyButtons).toHaveLength(2);
+    expect(busyButtons.every((match) => match[1]!.includes("disabled"))).toBe(true);
   });
 
   it("renders immutable artifact history with exact revision preview and downloads", () => {

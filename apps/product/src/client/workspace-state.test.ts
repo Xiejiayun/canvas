@@ -157,6 +157,61 @@ describe("workspace reducer", () => {
     expect((redone.prototypes[0]?.kind === "mobile" ? redone.prototypes[0].pages[0]?.nodes[0]?.text : undefined)).toBe("Edited headline");
   });
 
+  it("undoes and redoes only the edited artifact after an unrelated Candidate Apply and selection change", () => {
+    const initialSnapshot = durableSnapshot();
+    initialSnapshot.boardId = "board-1";
+    initialSnapshot.boardRevision = 1;
+    const first = initialSnapshot.prototypes[0]!;
+    first.boardElementId = "element-a";
+    const second = { ...createMobilePrototype("artifact-b", "Artifact B", { x: 2000, y: 0 }), boardElementId: "element-b", artifactRevisionId: "b-r1" };
+    initialSnapshot.prototypes.push(second);
+    let state = createInitialWorkspaceState(initialSnapshot);
+    state = workspaceReducer(state, { type: "renamePrototype", value: "Manual A" });
+    const editSequence = state.editSequenceByPrototype[first.id]!;
+    state = workspaceReducer(state, { type: "saveDraftStarted", prototypeId: first.id, editSequence });
+    state = workspaceReducer(state, { type: "saveDraftResolved", prototypeId: first.id, editSequence, prototype: { ...state.prototypes[0]!, artifactRevisionId: "a-r2", version: 2 }, boardRevision: 2 });
+    state = workspaceReducer(state, { type: "selectPrototype", prototypeId: second.id });
+    state = workspaceReducer(state, {
+      type: "artifactRevisionsReconciled", basePrototypes: [second],
+      snapshot: { ...initialSnapshot, boardRevision: 3, prototypes: [state.prototypes[0]!, { ...second, title: "Applied B", artifactRevisionId: "b-r2", version: 2 }] },
+      response: { id: "applied-b", role: "assistant", text: "Applied B", createdAt: "now" },
+    });
+    const appliedSecond = state.prototypes[1]!;
+    const undone = workspaceReducer(state, { type: "undo" });
+    expect(undone.prototypes[0]).toMatchObject({ title: first.title, artifactRevisionId: "a-r2", version: 2 });
+    expect(undone.prototypes[1]).toBe(appliedSecond);
+    expect(undone.pendingSavePrototypeIds).toEqual([first.id]);
+    expect(undone.selection.prototypeId).toBe(second.id);
+    const undoSequence = undone.editSequenceByPrototype[first.id]!;
+    const savingUndo = workspaceReducer(undone, { type: "saveDraftStarted", prototypeId: first.id, editSequence: undoSequence });
+    const savedUndo = workspaceReducer(savingUndo, { type: "saveDraftResolved", prototypeId: first.id, editSequence: undoSequence, prototype: { ...undone.prototypes[0]!, artifactRevisionId: "a-r3", version: 3 } });
+    const redone = workspaceReducer(workspaceReducer(savedUndo, { type: "selectPrototype" }), { type: "redo" });
+    expect(redone.prototypes[0]).toMatchObject({ title: "Manual A", artifactRevisionId: "a-r3", version: 3 });
+    expect(redone.prototypes[1]).toEqual(appliedSecond);
+    expect(redone.pendingSavePrototypeIds).toEqual([first.id]);
+    expect(redone.editSequenceByPrototype[second.id]).toBeUndefined();
+  });
+
+  it("scopes history membership changes without removing unrelated current surfaces", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const original = initial.prototypes[0]!;
+    const duplicated = workspaceReducer(initial, { type: "duplicateSelection", idSuffix: "copy" });
+    const copy = duplicated.prototypes[1]!;
+    const later = createMobilePrototype("later", "Created later", { x: 4000, y: 0 });
+    const current = { ...duplicated, prototypes: [...duplicated.prototypes, later] };
+    const undone = workspaceReducer(current, { type: "undo" });
+    expect(undone.prototypes.map((prototype) => prototype.id)).toEqual([original.id, later.id]);
+    expect(undone.prototypes[1]).toBe(later);
+    const redone = workspaceReducer(undone, { type: "redo" });
+    expect(redone.prototypes.map((prototype) => prototype.id)).toEqual([original.id, copy.id, later.id]);
+    expect(redone.prototypes[2]).toBe(later);
+    const selected = workspaceReducer(redone, { type: "selectPrototype", prototypeId: original.id });
+    const deleted = workspaceReducer(selected, { type: "deleteSelection" });
+    const restored = workspaceReducer(deleted, { type: "undo" });
+    expect(restored.prototypes.map((prototype) => prototype.id)).toEqual([original.id, copy.id, later.id]);
+    expect(restored.prototypes[2]).toBe(later);
+  });
+
   it("keeps or reverts the selected draft", () => {
     const initial = createInitialWorkspaceState(snapshot());
     const kept = workspaceReducer(initial, { type: "keepSelected" });
@@ -289,6 +344,143 @@ describe("workspace reducer", () => {
       x: 32,
       y: 24,
     });
+  });
+
+  it("applies an artifact revision without importing or rearranging unrelated board surfaces", () => {
+    const snapshot = durableSnapshot();
+    snapshot.boardId = "board-1";
+    snapshot.boardRevision = 3;
+    snapshot.contextRevisionId = "context-3";
+    snapshot.projectName = "Independent QA session";
+    const qa = snapshot.prototypes[0]!;
+    qa.boardElementId = "qa-element";
+    qa.x = 87;
+    qa.y = 42;
+    qa.generationSources = [{ title: "GitHub", url: "https://github.com/github/copilot-sdk" }];
+    if (qa.kind !== "mobile") throw new Error("Expected UI fixture");
+    const selectedNodeId = qa.pages[0]!.nodes[1]!.id;
+    const initial = createInitialWorkspaceState(snapshot);
+    const selected = { ...initial, selection: { prototypeId: qa.id, nodeIds: [selectedNodeId] }, focusedPrototypeId: qa.id, viewport: { x: 25, y: 30, zoom: 0.8 } };
+    const older = { ...createMobilePrototype("older", "Older board surface", { x: 0, y: 0 }), boardElementId: "older-element", artifactRevisionId: "older-revision" };
+    const revised = structuredClone({ ...qa, artifactRevisionId: "revision-4", version: 4, title: "Edited QA artifact", x: 0, y: 0, sourceFiles: [{ path: "qa-notes.txt", content: "updated source" }] });
+    revised.pages[0]!.nodes[1]!.text = "Applied node text";
+    delete revised.generationSources;
+    const reconciled = workspaceReducer(selected, {
+      type: "artifactRevisionsReconciled",
+      snapshot: { ...snapshot, projectName: older.title, boardRevision: 4, contextRevisionId: "context-4", prototypes: [older, revised] },
+      basePrototypes: [qa],
+      response: { id: "applied", role: "assistant", text: "Applied the reviewed Candidate to the Canvas.", createdAt: "now" },
+    });
+
+    expect(reconciled.prototypes).toHaveLength(1);
+    expect(reconciled.prototypes[0]).toMatchObject({ id: qa.id, boardElementId: "qa-element", artifactRevisionId: "revision-4", version: 4, title: "Edited QA artifact", x: 87, y: 42, pages: revised.pages, sourceFiles: revised.sourceFiles, generationSources: qa.generationSources });
+    expect(reconciled).toMatchObject({ projectName: "Independent QA session", intent: selected.intent, boardRevision: 4, contextRevisionId: "context-4", selection: selected.selection, focusedPrototypeId: qa.id, viewport: selected.viewport, syncStatus: "saved" });
+    expect(reconciled.frames).toEqual(selected.frames);
+    expect(reconciled.conversations.at(-1)?.id).toBe("applied");
+  });
+
+  it("ignores artifact Apply responses for another session, board, or an older board sequence", () => {
+    const snapshot = durableSnapshot();
+    snapshot.boardId = "board-1";
+    snapshot.boardRevision = 4;
+    snapshot.prototypes[0]!.boardElementId = "element-1";
+    const initial = createInitialWorkspaceState(snapshot);
+    const action = { type: "artifactRevisionsReconciled" as const, snapshot, basePrototypes: snapshot.prototypes, response: { id: "applied", role: "assistant" as const, text: "Applied", createdAt: "now" } };
+    for (const state of [
+      { ...initial, projectId: "another-project" },
+      { ...initial, boardId: "another-board" },
+      { ...initial, boardRevision: 5 },
+      createInitialWorkspaceState(),
+      { ...initial, prototypes: [{ ...snapshot.prototypes[0]!, id: "another-artifact", boardElementId: "another-element" }] },
+    ]) expect(workspaceReducer(state, action)).toBe(state);
+  });
+
+  it("keeps newer local edits and prevents a stale pending save from replacing applied revision state", () => {
+    const snapshot = durableSnapshot();
+    snapshot.boardId = "board-1";
+    snapshot.boardRevision = 3;
+    const qa = snapshot.prototypes[0]!;
+    qa.boardElementId = "qa-element";
+    const initial = createInitialWorkspaceState(snapshot);
+    const edited = workspaceReducer(initial, { type: "renamePrototype", value: "New local edit" });
+    const sequence = edited.editSequenceByPrototype[qa.id]!;
+    const saving = workspaceReducer(edited, { type: "saveDraftStarted", prototypeId: qa.id, editSequence: sequence });
+    const reconciled = workspaceReducer(saving, {
+      type: "artifactRevisionsReconciled",
+      snapshot: { ...snapshot, boardRevision: 4, prototypes: [{ ...qa, artifactRevisionId: "revision-4", title: "Applied candidate" }] },
+      basePrototypes: [qa],
+      response: { id: "applied", role: "assistant", text: "Applied the reviewed Candidate to the Canvas.", createdAt: "now" },
+    });
+    expect(reconciled.prototypes[0]).toMatchObject({ title: "New local edit", artifactRevisionId: qa.artifactRevisionId });
+    expect(reconciled.pendingSavePrototypeIds).toEqual([qa.id]);
+    expect(reconciled.saveErrorPrototypeIds).toEqual([qa.id]);
+    expect(reconciled.saveInFlight).toBeUndefined();
+    expect(reconciled.syncStatus).toBe("error");
+    expect(reconciled.conversations.at(-1)?.text).toContain("local edits were kept");
+    expect(workspaceReducer(reconciled, { type: "saveDraftResolved", prototypeId: qa.id, editSequence: sequence, prototype: { ...qa, artifactRevisionId: "stale-save" } })).toBe(reconciled);
+  });
+
+  it("retains unrelated pending edits and the active page while applying only targeted revisions", () => {
+    const snapshot = durableSnapshot();
+    snapshot.boardId = "board-1";
+    snapshot.boardRevision = 3;
+    const qa = snapshot.prototypes[0]!;
+    qa.boardElementId = "qa-element";
+    if (qa.kind !== "mobile") throw new Error("Expected UI fixture");
+    qa.activePageId = qa.pages.at(-1)!.id;
+    const other = { ...createMobilePrototype("other", "Other session surface", { x: 2000, y: 0 }), artifactRevisionId: "other-r1", boardElementId: "other-element" };
+    snapshot.prototypes.push(other);
+    const initial = createInitialWorkspaceState(snapshot);
+    const edited = workspaceReducer(initial, { type: "movePrototype", prototypeId: other.id, x: 2400, y: 100 });
+    const reconciled = workspaceReducer(edited, {
+      type: "artifactRevisionsReconciled",
+      snapshot: { ...snapshot, boardRevision: 4, prototypes: [{ ...qa, activePageId: qa.pages[0]!.id, artifactRevisionId: "qa-r4" }, other] },
+      basePrototypes: [qa],
+      response: { id: "applied", role: "assistant", text: "Applied", createdAt: "now" },
+    });
+    expect(reconciled.prototypes[0]).toMatchObject({ artifactRevisionId: "qa-r4", activePageId: qa.activePageId });
+    expect(reconciled.prototypes[1]).toEqual(edited.prototypes[1]);
+    expect(reconciled.pendingSavePrototypeIds).toEqual([other.id]);
+    expect(reconciled.editSequenceByPrototype).toEqual(edited.editSequenceByPrototype);
+    expect(reconciled.syncStatus).toBe("local");
+  });
+
+  it("acknowledges an unrelated delayed save without rolling back board metadata after scoped Apply", () => {
+    const snapshot = durableSnapshot();
+    snapshot.boardId = "board-1";
+    snapshot.boardRevision = 4;
+    snapshot.contextRevisionId = "context-4";
+    const qa = snapshot.prototypes[0]!;
+    qa.boardElementId = "qa-element";
+    const other = { ...createMobilePrototype("other", "Other surface", { x: 2000, y: 0 }), artifactRevisionId: "other-r1", boardElementId: "other-element" };
+    snapshot.prototypes.push(other);
+    const initial = createInitialWorkspaceState(snapshot);
+    const edited = workspaceReducer(initial, { type: "movePrototype", prototypeId: other.id, x: 2400, y: 100 });
+    const sequence = edited.editSequenceByPrototype[other.id]!;
+    const saving = workspaceReducer(edited, { type: "saveDraftStarted", prototypeId: other.id, editSequence: sequence });
+    const reconciled = workspaceReducer(saving, {
+      type: "artifactRevisionsReconciled",
+      snapshot: { ...snapshot, boardRevision: 6, contextRevisionId: "context-6", prototypes: [{ ...qa, artifactRevisionId: "qa-r6" }, other] },
+      basePrototypes: [qa],
+      response: { id: "applied", role: "assistant", text: "Applied", createdAt: "now" },
+    });
+    for (const boardId of ["board-1", undefined]) {
+      const acknowledged = workspaceReducer(reconciled, {
+        type: "saveDraftResolved", prototypeId: other.id, editSequence: sequence,
+        prototype: { ...other, artifactRevisionId: "other-r2", version: 2 },
+        boardId, boardRevision: 5, contextRevisionId: "context-5",
+      });
+      expect(acknowledged).toMatchObject({ boardId: "board-1", boardRevision: 6, contextRevisionId: "context-6", pendingSavePrototypeIds: [], syncStatus: "saved" });
+      expect(acknowledged.saveInFlight).toBeUndefined();
+      expect(acknowledged.prototypes[0]?.artifactRevisionId).toBe("qa-r6");
+      expect(acknowledged.prototypes[1]).toMatchObject({ x: 2400, y: 100, artifactRevisionId: "other-r2", version: 2 });
+    }
+    const newer = workspaceReducer(reconciled, {
+      type: "saveDraftResolved", prototypeId: other.id, editSequence: sequence,
+      prototype: { ...other, artifactRevisionId: "other-r3", version: 3 },
+      boardId: "board-1", boardRevision: 7, contextRevisionId: "context-7",
+    });
+    expect(newer).toMatchObject({ boardRevision: 7, contextRevisionId: "context-7", pendingSavePrototypeIds: [], syncStatus: "saved" });
   });
 
   it("surfaces failed durable saves and retries only after another edit", () => {

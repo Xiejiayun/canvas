@@ -31,6 +31,7 @@ export interface SelectionState {
 
 interface PrototypeHistorySnapshot {
   prototypes: Prototype[];
+  prototypeIds: string[];
   label: string;
 }
 
@@ -86,6 +87,7 @@ export type WorkspaceAction =
   | { type: "enterWorkspace"; placeholderId: string; anchor: Point }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
   | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot }
+  | { type: "artifactRevisionsReconciled"; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[]; response: ConversationEntry }
   | { type: "workspaceFailed"; placeholderId: string; message: string }
   | { type: "setTool"; tool: CanvasTool }
   | { type: "setPromptScope"; scope: PromptScope }
@@ -251,6 +253,37 @@ function clonePrototypes(prototypes: Prototype[]): Prototype[] {
   return structuredClone(prototypes);
 }
 
+function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: Prototype[]): Prototype[] {
+  const targets = new Set(snapshot.prototypeIds);
+  const historicalById = new Map(snapshot.prototypes.map((prototype) => [prototype.id, prototype]));
+  const latestById = new Map(current.map((prototype) => [prototype.id, prototype]));
+  const restore = (historical: Prototype): Prototype => {
+    const prototype = structuredClone(historical);
+    const latest = latestById.get(prototype.id);
+    if (latest?.artifactRevisionId === undefined) return prototype;
+    // Only this history action's targets restore content against their current durable revisions.
+    return {
+      ...prototype,
+      artifactRevisionId: latest.artifactRevisionId,
+      artifactCreatedAt: latest.artifactCreatedAt,
+      artifactUpdatedAt: latest.artifactUpdatedAt,
+      version: latest.version,
+      status: latest.status,
+    };
+  };
+  const restored = current.flatMap((prototype) => {
+    if (!targets.has(prototype.id)) return [prototype];
+    const historical = historicalById.get(prototype.id);
+    return historical === undefined ? [] : [restore(historical)];
+  });
+  snapshot.prototypes.forEach((prototype, index) => {
+    if (targets.has(prototype.id) && !latestById.has(prototype.id)) {
+      restored.splice(Math.min(index, restored.length), 0, restore(prototype));
+    }
+  });
+  return restored;
+}
+
 function computedSyncStatus(state: WorkspaceState): WorkspaceState["syncStatus"] {
   if (state.saveErrorPrototypeIds.length > 0) return "error";
   if (state.saveInFlight !== undefined || state.busyGenerationIds.length > 0) return "saving";
@@ -290,12 +323,16 @@ function record(
   localOnlyChange = false,
 ): WorkspaceState {
   const presentIds = new Set(prototypes.map((prototype) => prototype.id));
+  const beforeById = new Map(state.prototypes.map((prototype) => [prototype.id, prototype]));
+  const afterById = new Map(prototypes.map((prototype) => [prototype.id, prototype]));
+  const prototypeIds = [...new Set([...beforeById.keys(), ...afterById.keys()])].filter((id) =>
+    beforeById.get(id) !== afterById.get(id) && JSON.stringify(beforeById.get(id)) !== JSON.stringify(afterById.get(id)));
   const next = {
     ...state,
     prototypes,
     pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((prototypeId) => presentIds.has(prototypeId)),
     hasLocalOnlyChanges: state.hasLocalOnlyChanges || localOnlyChange,
-    past: [...state.past.slice(-39), { prototypes: clonePrototypes(state.prototypes), label }],
+    past: [...state.past.slice(-39), { prototypes: clonePrototypes(state.prototypes), prototypeIds, label }],
     future: [],
     history: [{ id: `${Date.now()}:${state.history.length}`, label, createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
   };
@@ -514,6 +551,55 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         hasLocalOnlyChanges: false,
       });
     }
+    case "artifactRevisionsReconciled": {
+      if (
+        state.projectId !== action.snapshot.projectId
+        || state.boardId === undefined
+        || state.boardId !== action.snapshot.boardId
+        || (state.boardRevision !== undefined && (action.snapshot.boardRevision ?? -1) < state.boardRevision)
+      ) return state;
+      const bases = new Map(action.basePrototypes.filter((prototype) => prototype.boardElementId !== undefined).map((prototype) => [prototype.boardElementId, prototype]));
+      if (!state.prototypes.some((prototype) => bases.get(prototype.boardElementId)?.id === prototype.id)) return state;
+      const authoritative = new Map(action.snapshot.prototypes.map((prototype) => [prototype.boardElementId, prototype]));
+      const conflictedIds: string[] = [];
+      const prototypes = state.prototypes.map((current) => {
+        const base = bases.get(current.boardElementId);
+        if (base?.id !== current.id) return current;
+        const revised = authoritative.get(current.boardElementId);
+        if (
+          revised?.id !== current.id
+          || localEditContent(current) !== localEditContent(base)
+          || state.pendingSavePrototypeIds.includes(current.id)
+          || state.saveInFlight?.prototypeId === current.id
+        ) {
+          conflictedIds.push(current.id);
+          return current;
+        }
+        return completedGeneration({
+          ...revised,
+          generationSources: revised.generationSources ?? current.generationSources,
+          generationTools: revised.generationTools ?? current.generationTools,
+          x: current.x,
+          y: current.y,
+          locked: current.locked,
+          frameId: current.frameId,
+          bookmarked: current.bookmarked,
+          ...((current.kind === "mobile" || current.kind === "web") && (revised.kind === "mobile" || revised.kind === "web") && revised.pages.some((page) => page.id === current.activePageId) ? { activePageId: current.activePageId } : {}),
+        }, current)!;
+      });
+      return withComputedSyncStatus({
+        ...state,
+        boardRevision: action.snapshot.boardRevision,
+        contextRevisionId: action.snapshot.contextRevisionId,
+        prototypes,
+        saveErrorPrototypeIds: [...new Set([...state.saveErrorPrototypeIds, ...conflictedIds])],
+        saveInFlight: state.saveInFlight !== undefined && conflictedIds.includes(state.saveInFlight.prototypeId) ? undefined : state.saveInFlight,
+        conversations: [...state.conversations, conflictedIds.length === 0 ? action.response : {
+          ...action.response,
+          text: "The Candidate was applied, but this artifact could not be refreshed. Your local edits were kept; reload the latest artifact revision before continuing to edit.",
+        }],
+      });
+    }
     case "workspaceFailed": return withComputedSyncStatus({
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId
@@ -692,11 +778,14 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         current.status = action.prototype.status;
       }
       const hasNewerEdit = state.editSequenceByPrototype[action.prototypeId] !== action.editSequence;
+      const staleBoardMetadata = (action.boardId === undefined || action.boardId === state.boardId)
+        && action.boardRevision !== undefined && state.boardRevision !== undefined
+        && action.boardRevision < state.boardRevision;
       return withComputedSyncStatus({
         ...state,
         boardId: action.boardId ?? state.boardId,
-        boardRevision: action.boardRevision ?? state.boardRevision,
-        contextRevisionId: action.contextRevisionId ?? state.contextRevisionId,
+        boardRevision: staleBoardMetadata ? state.boardRevision : action.boardRevision ?? state.boardRevision,
+        contextRevisionId: staleBoardMetadata ? state.contextRevisionId : action.contextRevisionId ?? state.contextRevisionId,
         prototypes,
         pendingSavePrototypeIds: hasNewerEdit
           ? state.pendingSavePrototypeIds
@@ -888,24 +977,30 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "undo": {
       const previous = state.past.at(-1);
       if (previous === undefined) return state;
+      const prototypes = restoreHistoryPrototypes(previous, state.prototypes);
+      const presentIds = new Set(prototypes.map((prototype) => prototype.id));
       const next = {
         ...state,
-        prototypes: clonePrototypes(previous.prototypes),
+        prototypes,
+        pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => presentIds.has(id)),
         past: state.past.slice(0, -1),
-        future: [{ prototypes: clonePrototypes(state.prototypes), label: previous.label }, ...state.future],
+        future: [{ prototypes: clonePrototypes(state.prototypes), prototypeIds: previous.prototypeIds, label: previous.label }, ...state.future],
       };
-      return queueDraftSaves(next, state.selection.prototypeId === undefined ? [] : [state.selection.prototypeId]);
+      return queueDraftSaves(next, previous.prototypeIds);
     }
     case "redo": {
       const next = state.future[0];
       if (next === undefined) return state;
+      const prototypes = restoreHistoryPrototypes(next, state.prototypes);
+      const presentIds = new Set(prototypes.map((prototype) => prototype.id));
       const updated = {
         ...state,
-        prototypes: clonePrototypes(next.prototypes),
-        past: [...state.past, { prototypes: clonePrototypes(state.prototypes), label: next.label }],
+        prototypes,
+        pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => presentIds.has(id)),
+        past: [...state.past, { prototypes: clonePrototypes(state.prototypes), prototypeIds: next.prototypeIds, label: next.label }],
         future: state.future.slice(1),
       };
-      return queueDraftSaves(updated, state.selection.prototypeId === undefined ? [] : [state.selection.prototypeId]);
+      return queueDraftSaves(updated, next.prototypeIds);
     }
     case "setProjectName": return withComputedSyncStatus({ ...state, projectName: action.value, hasLocalOnlyChanges: true });
     case "setSyncStatus": return { ...state, syncStatus: action.status };
