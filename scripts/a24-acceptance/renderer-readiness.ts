@@ -2,6 +2,7 @@ import type { CdpBrowser } from "./cdp.ts";
 
 export interface RendererReadiness {
   initialized: boolean;
+  virtualizationEnabled: boolean;
   viewportTransform: string;
   paneWidth: number;
   paneHeight: number;
@@ -28,6 +29,7 @@ export async function waitForRendererReadiness(browser: Pick<CdpBrowser, "evalua
       const viewport = canvas?.querySelector('.react-flow__viewport');
       return {
         initialized: canvas?.querySelector('[data-canvas-initialized]')?.getAttribute('data-canvas-initialized') === 'true',
+        virtualizationEnabled: canvas?.querySelector('[data-canvas-virtualization-enabled]')?.getAttribute('data-canvas-virtualization-enabled') === 'true',
         viewportTransform: viewport?.getAttribute('style') ?? '',
         paneWidth: pane?.clientWidth ?? 0,
         paneHeight: pane?.clientHeight ?? 0,

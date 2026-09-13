@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
-import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesInitialized, useNodesState, useReactFlow, useStore, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
+import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, useReactFlow, useStore, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
 import { Bot, Bookmark, ChevronDown, ChevronRight, ImageIcon, MessageSquareText, MousePointer2 } from "lucide-react";
 
@@ -7,7 +7,7 @@ import type { CanvasCommentAnchor, CanvasCommentThread } from "./canvas-comments
 import { prototypeFocusBounds } from "./canvas-viewport";
 import { prototypeSize, type CanvasFrame, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
 import { presenceColor, type AgentJobPresence, type ProjectMemberPresence } from "./project-presence";
-import { canonicalNodeChanges, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype, type NodePreviewProjection } from "./react-flow-adapter";
+import { canvasNodesInitialized, canonicalNodeChanges, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, preserveNodeMeasurements, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype, type NodePreviewProjection } from "./react-flow-adapter";
 import type { WorkspaceAction, WorkspaceState } from "./workspace-state";
 
 export interface CanvasNavigationTarget { nodeId: string; requestId: number }
@@ -76,11 +76,12 @@ function isPrototypeFlowNode(node: CanvasFlowNode): node is PrototypeFlowNode {
   return node.type === "prototype";
 }
 
-function CanvasInitializationState() {
-  const nodesInitialized = useNodesInitialized();
+function CanvasInitializationState({ virtualizationEnabled }: { virtualizationEnabled: boolean }) {
+  // React Flow's cached nodesInitialized flag can be true before handle bounds exist.
+  const nodesInitialized = useStore((state) => canvasNodesInitialized(state.nodeLookup.values()));
   const { viewportInitialized } = useReactFlow();
   const paneSized = useStore((state) => state.width > 0 && state.height > 0);
-  return <span hidden data-canvas-initialized={nodesInitialized && viewportInitialized && paneSized} />;
+  return <span hidden data-canvas-initialized={nodesInitialized && viewportInitialized && paneSized} data-canvas-virtualization-enabled={virtualizationEnabled} />;
 }
 
 async function fitReadableBounds(instance: ReactFlowInstance<CanvasFlowNode>, bounds: ReturnType<typeof prototypeFocusBounds>, padding: number, maxZoom: number): Promise<void> {
@@ -517,7 +518,7 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     setNodes((current) => applyNodeChanges(canonicalNodeChanges(changes), current));
   }, [setNodes]);
 
-  useEffect(() => setNodes(mappedNodes), [mappedNodes, setNodes]);
+  useEffect(() => setNodes((current) => preserveNodeMeasurements(current, mappedNodes)), [mappedNodes, setNodes]);
   const fitPrototype = useCallback((prototypeNode: PrototypeFlowNode, options: { padding: number; maxZoom: number }) => {
     const instance = flow.current;
     if (instance === undefined) return;
@@ -624,7 +625,7 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
         onPresenceViewport?.(viewport);
       }
     }} onMoveEnd={(_, viewport) => { if (presenceStatus !== "disabled") onPresenceViewport?.(viewport); dispatch({ type: "setViewport", viewport }); }}
-  ><CanvasInitializationState /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
+  ><CanvasInitializationState virtualizationEnabled={!editorActive} /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
     <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(241 245 249 / 72%)" />
     <Controls showInteractive={false} position="bottom-right" />
   </ReactFlow>{shouldShowPresenceTray(presenceStatus, collaborators.length, agentJobs.length) ? <aside className="canvas-presence-tray" aria-label="Live collaboration">
