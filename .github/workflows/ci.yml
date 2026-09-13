@@ -40,6 +40,9 @@ jobs:
       - name: Install pinned Chromium
         run: pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium
 
+      - name: Configure Chromium sandbox
+        run: bash scripts/setup_ci_chromium_sandbox.sh
+
       - name: Verify workspace
         run: pnpm verify
 
@@ -47,13 +50,14 @@ jobs:
         run: node --test scripts/test/canvas_deployment.test.mjs
 
       - name: Capture hosted renderer performance evidence
+        id: renderer-performance
         env:
           A26_PERFORMANCE_AUTHORITY: hosted-report
         run: pnpm performance:canvas
 
       - name: Upload renderer performance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
+        if: ${{ always() && (steps.renderer-performance.outcome == 'success' || steps.renderer-performance.outcome == 'failure') }}
+        uses: actions/upload-artifact@v5
         with:
           name: canvas-performance-${{ github.sha }}-${{ github.run_attempt }}
           path: output/performance/canvas/
