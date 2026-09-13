@@ -84,6 +84,11 @@ export interface LaunchOptions {
   viewport?: { width: number; height: number };
 }
 
+export interface NavigationOptions {
+  /** Discard unsaved changes only when reloading this harness's owned fixture. */
+  acceptBeforeUnload?: boolean;
+}
+
 export class CdpBrowser {
   private proc?: ChildProcess;
   private ws?: WebSocket;
@@ -262,8 +267,29 @@ export class CdpBrowser {
     }
   }
 
-  async navigate(url: string): Promise<void> {
-    await this.send("Page.navigate", { url }, this.sessionId);
+  async navigate(url: string, options: NavigationOptions = {}): Promise<void> {
+    if (options.acceptBeforeUnload !== true) {
+      await this.send("Page.navigate", { url }, this.sessionId);
+      return;
+    }
+    const ws = this.ws;
+    if (ws === undefined) throw new Error("CDP not connected");
+    const sessionId = this.sessionId;
+    let rejectDialog: (error: unknown) => void;
+    const dialogFailure = new Promise<never>((_resolve, reject) => { rejectDialog = reject; });
+    const onDialog = (event: MessageEvent) => {
+      const message = JSON.parse(typeof event.data === "string" ? event.data : "{}") as {
+        method?: string; sessionId?: string; params?: { type?: string };
+      };
+      if (message.method !== "Page.javascriptDialogOpening" || message.sessionId !== sessionId || message.params?.type !== "beforeunload") return;
+      void this.send("Page.handleJavaScriptDialog", { accept: true }, sessionId).catch(rejectDialog);
+    };
+    ws.addEventListener("message", onDialog);
+    try {
+      await Promise.race([this.send("Page.navigate", { url }, sessionId), dialogFailure]);
+    } finally {
+      ws.removeEventListener("message", onDialog);
+    }
   }
 
   /** Evaluate an expression in the page and return the JSON value. */

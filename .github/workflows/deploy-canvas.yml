@@ -16,8 +16,7 @@ concurrency:
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
-    # Keep the verification environment aligned with CI's sandbox-capable runner.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
@@ -56,6 +55,8 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium
+          bash scripts/setup_ci_chromium_sandbox.sh
+          pnpm exec tsx --test scripts/a24-acceptance/cdp.test.ts
           node --test scripts/test/canvas_deployment.test.mjs
           pnpm verify
 

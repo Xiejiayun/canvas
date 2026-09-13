@@ -15,8 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    # Chromium's user-namespace sandbox is supported on this pinned runner.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Check out repository
@@ -42,6 +41,9 @@ jobs:
 
       - name: Configure Chromium sandbox
         run: bash scripts/setup_ci_chromium_sandbox.sh
+
+      - name: Verify performance fixture navigation
+        run: pnpm exec tsx --test scripts/a24-acceptance/cdp.test.ts
 
       - name: Verify workspace
         run: pnpm verify
