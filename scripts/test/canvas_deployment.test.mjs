@@ -1,0 +1,180 @@
+/* global Response, URL, structuredClone */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { prepareCanvasDeployment, validateCanvasDeploymentEnvironment, verifyCanvasDeploymentEndpoints } from "../canvas_deployment.mjs";
+
+function workspaceFile(path) {
+  return readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+}
+const DEPLOYMENT_IDENTITY = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/canvas-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/runtime";
+const DEPLOYMENT_OPTIONS = {
+  subscriptionId: "11111111-2222-3333-4444-555555555555",
+  resourceGroup: "canvas-rg",
+  containerApp: "canvas",
+  productImage: `registry.azurecr.io/canvas-product@sha256:${"a".repeat(64)}`,
+  browserRunnerImage: `registry.azurecr.io/canvas-browser-runner@sha256:${"b".repeat(64)}`,
+  revisionSuffix: "release-123-1",
+  copilotClientId: "public-copilot-client",
+};
+
+function existingCanvas() {
+  return {
+    id: "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/canvas-rg/providers/Microsoft.App/containerApps/canvas",
+    name: "canvas",
+    identity: { userAssignedIdentities: { [DEPLOYMENT_IDENTITY]: { clientId: "readonly" } } },
+    properties: {
+      latestRevisionName: "canvas--previous",
+      latestReadyRevisionName: "canvas--previous",
+      provisioningState: "Succeeded",
+      configuration: {
+        activeRevisionsMode: "Single",
+        ingress: { fqdn: "canvas.region.azurecontainerapps.io", customDomains: [{ name: "canvas.example.com", certificateId: "keep-certificate" }] },
+        secrets: [
+          { name: "google-client-secret", keyVaultUrl: "https://canvas-kv.vault.azure.net/secrets/google-client-secret/version-1", identity: DEPLOYMENT_IDENTITY },
+          { name: "redacted-direct-secret" },
+        ],
+      },
+      template: {
+        revisionSuffix: "previous",
+        containers: [
+          { name: "product", image: `registry.azurecr.io/canvas-product@sha256:${"c".repeat(64)}`, env: [{ name: "PRODUCT_PUBLIC_ORIGIN", value: "https://canvas.example.com" }, { name: "DATABASE_URL", secretRef: "database-url" }, { name: "MODEL_CONNECTION_ENCRYPTION_KEY_FILE", value: "/mnt/product-secrets/model-connection-encryption-key" }], volumeMounts: [{ mountPath: "/mnt/product-secrets", volumeName: "product-secrets" }], probes: [{ type: "Readiness", httpGet: { path: "/ready", port: 3000 } }], resources: { cpu: 1, memory: "2Gi" } },
+          { name: "browser-runner", image: `registry.azurecr.io/canvas-browser-runner@sha256:${"d".repeat(64)}`, env: [{ name: "BROWSER_RUNNER_TOKEN_FILE", value: "/mnt/runner-secrets/browser-runner-token" }], volumeMounts: [{ mountPath: "/mnt/runner-secrets", volumeName: "runner-secrets" }] },
+        ],
+        volumes: [
+          { name: "product-secrets", storageType: "Secret", secrets: [{ path: "supabase-ca.crt", secretRef: "supabase-ca" }, { path: "model-connection-encryption-key", secretRef: "model-connection-encryption-key" }] },
+          { name: "runner-secrets", storageType: "Secret", secrets: [{ path: "browser-runner-token", secretRef: "browser-runner-token" }] },
+        ],
+        scale: { minReplicas: 1, maxReplicas: 1 },
+      },
+    },
+  };
+}
+
+test("updates both existing images and Copilot files without rewriting secrets, ingress, identity or readonly fields", () => {
+  const app = existingCanvas();
+  const before = structuredClone(app);
+  const prepared = prepareCanvasDeployment(app, DEPLOYMENT_OPTIONS);
+  assert.deepEqual(app, before);
+  assert.deepEqual(Object.keys(prepared.patch), ["properties"]);
+  assert.deepEqual(Object.keys(prepared.patch.properties), ["template"]);
+  const template = prepared.patch.properties.template;
+  assert.equal(template.containers[0].image, DEPLOYMENT_OPTIONS.productImage);
+  assert.equal(template.containers[1].image, DEPLOYMENT_OPTIONS.browserRunnerImage);
+  assert.deepEqual(template.containers[0].probes, before.properties.template.containers[0].probes);
+  assert.deepEqual(template.containers[0].resources, before.properties.template.containers[0].resources);
+  assert.deepEqual(template.containers[0].env.slice(0, 3), before.properties.template.containers[0].env);
+  assert.deepEqual(template.containers[1].env, before.properties.template.containers[1].env);
+  assert.deepEqual(template.volumes[1], before.properties.template.volumes[1]);
+  assert.deepEqual(template.volumes[0].secrets.slice(0, 2), before.properties.template.volumes[0].secrets);
+  assert.deepEqual(template.containers[0].env.at(-1), { name: "GITHUB_COPILOT_REDIRECT_URI", value: "https://canvas.example.com/api/auth/github-copilot/callback" });
+  assert.equal(prepared.metadata.secretReference, `github-copilot-client-secret=keyvaultref:https://canvas-kv.vault.azure.net/secrets/github-copilot-client-secret,identityref:${DEPLOYMENT_IDENTITY}`);
+  assert.deepEqual(prepared.rollback, { properties: { template: { ...before.properties.template, revisionSuffix: "rollback-release-123-1" } } });
+  assert.doesNotMatch(JSON.stringify(prepared), /redacted-direct-secret|keep-certificate|readonly|provisioningState/u);
+});
+
+test("repeated deployment preserves one Copilot environment binding and one volume file", () => {
+  const app = existingCanvas();
+  const first = prepareCanvasDeployment(app, DEPLOYMENT_OPTIONS);
+  app.properties.template = first.patch.properties.template;
+  const second = prepareCanvasDeployment(app, { ...DEPLOYMENT_OPTIONS, revisionSuffix: "release-124-1" });
+  const template = second.patch.properties.template;
+  assert.equal(template.containers[0].env.filter((entry) => entry.name === "GITHUB_COPILOT_CLIENT_ID").length, 1);
+  assert.equal(template.volumes[0].secrets.filter((entry) => entry.secretRef === "github-copilot-client-secret").length, 1);
+});
+
+test("requires a successfully provisioned ready baseline for rollback", () => {
+  for (const properties of [
+    { provisioningState: "Failed" },
+    { latestRevisionName: "canvas--failed-latest" },
+    { latestReadyRevisionName: undefined },
+    { latestRevisionName: "", latestReadyRevisionName: "" },
+  ]) {
+    const app = existingCanvas();
+    Object.assign(app.properties, properties);
+    assert.throws(() => prepareCanvasDeployment(app, DEPLOYMENT_OPTIONS), /ready before preparing a rollback/u);
+  }
+});
+
+test("rejects resources outside the configured subscription, group or app and tolerates ARM id casing", () => {
+  for (const overrides of [
+    { subscriptionId: "99999999-2222-3333-4444-555555555555" },
+    { resourceGroup: "another-group" },
+    { containerApp: "another-app" },
+  ]) assert.throws(() => prepareCanvasDeployment(existingCanvas(), { ...DEPLOYMENT_OPTIONS, ...overrides }), /does not match the configured/u);
+  const app = existingCanvas();
+  app.id = app.id.toUpperCase();
+  app.name = app.name.toUpperCase();
+  const prepared = prepareCanvasDeployment(app, DEPLOYMENT_OPTIONS);
+  assert.equal(prepared.metadata.resourceId, existingCanvas().id);
+  assert.equal(prepared.metadata.revisionName, "canvas--release-123-1");
+});
+
+test("rejects mutable or foreign images and unexpected existing app layouts before creating an update", () => {
+  assert.throws(() => prepareCanvasDeployment(existingCanvas(), { ...DEPLOYMENT_OPTIONS, productImage: "registry.azurecr.io/canvas-product:latest" }), /digest-pinned/u);
+  assert.throws(() => prepareCanvasDeployment(existingCanvas(), { ...DEPLOYMENT_OPTIONS, productImage: DEPLOYMENT_OPTIONS.productImage.replace("registry", "other") }), /existing registry/u);
+  for (const modify of [
+    (app) => { app.properties.configuration.activeRevisionsMode = "Multiple"; },
+    (app) => { app.properties.template.containers[0].name = "unexpected"; },
+    (app) => { app.properties.template.containers[0].env[0].value = "https://foreign.example.com"; },
+    (app) => { app.properties.template.volumes[0].storageType = "EmptyDir"; },
+    (app) => { app.properties.configuration.secrets[0].keyVaultUrl = undefined; },
+    (app) => { app.properties.configuration.secrets[0].identity = "unassigned-identity"; },
+    (app) => { app.properties.template.volumes[0].secrets.push({ secretRef: "unrelated", path: "github-copilot-client-secret" }); },
+  ]) {
+    const app = existingCanvas();
+    modify(app);
+    assert.throws(() => prepareCanvasDeployment(app, DEPLOYMENT_OPTIONS));
+  }
+});
+
+test("validates explicit production deployment variables without selecting a fallback subscription or environment", () => {
+  const env = {
+    AZURE_CLIENT_ID: "11111111-2222-3333-4444-555555555555",
+    AZURE_TENANT_ID: "11111111-2222-3333-4444-555555555555",
+    AZURE_SUBSCRIPTION_ID: "11111111-2222-3333-4444-555555555555",
+    AZURE_RESOURCE_GROUP: "canvas_group",
+    AZURE_CONTAINER_APP: "canvas",
+    AZURE_CONTAINER_REGISTRY: "registry",
+    COPILOT_CLIENT_ID: "public-client-id",
+  };
+  validateCanvasDeploymentEnvironment(env);
+  for (const key of Object.keys(env)) assert.throws(() => validateCanvasDeploymentEnvironment({ ...env, [key]: "" }), new RegExp(key, "u"));
+  assert.throws(() => validateCanvasDeploymentEnvironment({ ...env, AZURE_CLIENT_ID: "private-credential-value" }), (error) => !error.message.includes("private-credential-value"));
+});
+
+test("verifies deployed health, Google configuration and protected Copilot endpoints without authenticating a user", async () => {
+  const routes = new Map([
+    ["/health", () => Response.json({ status: "ok" })],
+    ["/ready", () => Response.json({ status: "ready" })],
+    ["/api/auth/config", () => Response.json({ googleEnabled: true, developmentAuth: false })],
+    ["/api/account/github-copilot", () => Response.json({ error: { code: "authentication_required" } }, { status: 401 })],
+    ["/api/auth/github-copilot/callback", () => new Response(null, { status: 302, headers: { location: "/?copilotError=session_expired" } })],
+  ]);
+  const fetchImpl = async (url, options) => {
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.headers, undefined);
+    return routes.get(url.pathname)();
+  };
+  await verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl);
+  routes.set("/api/account/github-copilot", () => Response.json({}, { status: 404 }));
+  await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl), /HTTP 404/u);
+});
+
+test("deploys the existing production app only from main and keeps bootstrap deployment manual", () => {
+  const workflow = workspaceFile(".github/workflows/deploy-canvas.yml");
+  assert.match(workflow, /on:\s+push:\s+branches:\s+- main\s+workflow_dispatch:/u);
+  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/u);
+  assert.doesNotMatch(workflow, /\n\s+environment:/u);
+  assert.doesNotMatch(workflow, /pull_request|deployment (?:group|sub) create|\.bicep|secrets\./u);
+  assert.match(workflow, /id-token: write/u);
+  assert.match(workflow, /canvas-product@\$\{\{ steps\.product\.outputs\.digest \}\}/u);
+  assert.match(workflow, /canvas-browser-runner@\$\{\{ steps\.runner\.outputs\.digest \}\}/u);
+  assert.match(workflow, /az containerapp secret set/u);
+  for (const [command] of workflow.matchAll(/az (?:acr|containerapp|rest)\b[^\n]*/gu)) assert.match(command, /--subscription "\$AZURE_SUBSCRIPTION_ID"/u);
+  assert.match(workflow, /Restore previous template on deployment failure/u);
+  assert.match(workflow, /docker run --rm -i --entrypoint node "\$PRODUCT_IMAGE" --input-type=module < scripts\/verify_copilot_runtime\.mjs/u);
+  assert.ok(workflow.indexOf("scripts/verify_copilot_runtime.mjs") < workflow.indexOf("az rest --subscription"));
+  assert.ok(workflow.indexOf("pnpm verify") < workflow.indexOf("azure/login@"));
+  assert.doesNotMatch(workspaceFile(".github/workflows/deploy-azure.yml"), /\n {2}push:/u);
+});

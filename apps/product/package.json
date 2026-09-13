@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@github/copilot-sdk": "1.0.13",
     "@fastify/static": "9.3.0",
     "@fontsource-variable/inter": "^5.2.8",
     "@radix-ui/react-tooltip": "^1.2.12",

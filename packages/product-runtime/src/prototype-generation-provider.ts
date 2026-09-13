@@ -151,7 +151,7 @@ const UI_NODE_SCHEMA = {
   ],
 } as const;
 
-const UI_SCHEMA = {
+export const UI_SCHEMA = {
   type: "object",
   additionalProperties: false,
   properties: {
@@ -182,7 +182,7 @@ const UI_SCHEMA = {
   required: ["name", "preset", "pages"],
 } as const;
 
-const DIAGRAM_SCHEMA = {
+export const DIAGRAM_SCHEMA = {
   type: "object",
   additionalProperties: false,
   properties: {
@@ -229,7 +229,7 @@ const DIAGRAM_SCHEMA = {
   required: ["name", "diagramType", "nodeOrderKeys", "nodes", "edgeOrderKeys", "edges"],
 } as const;
 
-const AESTHETIC_SYSTEM_PROMPT = `You construct complete editable Prototype graphs for an infinite-canvas product builder.
+export const AESTHETIC_SYSTEM_PROMPT = `You construct complete editable Prototype graphs for an infinite-canvas product builder.
 Return the full page and node topology, dimensions, coordinates, hierarchy, navigation, or diagram edges.
 Every key must be unique within its scope and every reference must resolve.
 For UI artifacts, return every page needed by the user's intent, with 4-18 nodes per page. The product does not impose a page-count cap. For diagrams, preserve the requested diagram type and return 3-24 nodes and at most 48 edges.
@@ -558,7 +558,7 @@ function buildDiagramDocument(value: unknown, input: DemoGenerationInput): Diagr
   };
 }
 
-function buildDocument(value: unknown, input: DemoGenerationInput): PrototypeArtifactDocument {
+export function buildDocument(value: unknown, input: DemoGenerationInput): PrototypeArtifactDocument {
   const document = input.kind === "mobile" || input.kind === "web"
     ? buildUiDocument(value, input)
     : buildDiagramDocument(value, input);
@@ -567,6 +567,15 @@ function buildDocument(value: unknown, input: DemoGenerationInput): PrototypeArt
     validateGeneratedUiQuality(document, input.kind);
   }
   return document;
+}
+
+export function prototypeGenerationRequest(input: PrototypeGenerationInput): string {
+  const ui = input.kind === "mobile" || input.kind === "web";
+  return `Requested artifact: ${input.kind}\nUser intent: ${input.intent}\n${input.promptContext === undefined ? "" : `Pinned Project context:\n${input.promptContext.text}\n`}Construct the complete editable ${ui ? "multi-page UI" : "diagram"} graph.`;
+}
+
+export function prototypeGenerationRepair(requestContext: string, validationMessage: string, generatedText: string): string {
+  return `${requestContext}\n\nRepair the complete editable graph below. Return the entire corrected graph, not a patch.\nValidation error: ${validationMessage}\nPrevious graph:\n${generatedText}`;
 }
 
 export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationProvider {
@@ -598,7 +607,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
   async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {
     const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
     const ui = input.kind === "mobile" || input.kind === "web";
-    const requestContext = `Requested artifact: ${input.kind}\nUser intent: ${input.intent}\n${input.promptContext === undefined ? "" : `Pinned Project context:\n${input.promptContext.text}\n`}Construct the complete editable ${ui ? "multi-page UI" : "diagram"} graph.`;
+    const requestContext = prototypeGenerationRequest(input);
     let requestInput = requestContext;
     let lastError: unknown;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -646,7 +655,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         lastError = error;
         if (attempt === 2) break;
         const message = error instanceof Error ? error.message : String(error);
-        requestInput = `${requestContext}\n\nRepair the complete editable graph below. Return the entire corrected graph, not a patch.\nValidation error: ${message}\nPrevious graph:\n${generatedText}`;
+        requestInput = prototypeGenerationRepair(requestContext, message, generatedText);
       }
     }
     throw lastError;

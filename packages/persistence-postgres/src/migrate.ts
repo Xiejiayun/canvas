@@ -2074,6 +2074,45 @@ const MIGRATIONS: readonly Migration[] = [
        )`,
     ],
   },
+  {
+    version: 33,
+    name: "github_copilot_connections",
+    statements: [
+      `CREATE SEQUENCE github_copilot_connection_version AS BIGINT MAXVALUE 9007199254740991 NO CYCLE`,
+      `CREATE TABLE user_github_copilot_connection (
+         tenant_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL,
+         version BIGINT NOT NULL DEFAULT nextval('github_copilot_connection_version') CHECK (version >= 1 AND version <= 9007199254740991),
+         authorization_id TEXT NOT NULL CHECK (authorization_id <> ''),
+         credential_version TEXT NOT NULL CHECK (credential_version <> ''),
+         github_user_id TEXT NOT NULL CHECK (github_user_id <> ''),
+         github_login TEXT NOT NULL CHECK (github_login <> ''),
+         credential_envelope JSONB NOT NULL CHECK (jsonb_typeof(credential_envelope) = 'object'),
+         selected BOOLEAN NOT NULL DEFAULT false,
+         model_id TEXT CHECK (model_id <> ''),
+         timeout_ms BIGINT NOT NULL CHECK (timeout_ms >= 5000 AND timeout_ms <= 300000),
+         verified_at TIMESTAMPTZ,
+         created_at TIMESTAMPTZ NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, actor_id),
+         CHECK (tenant_id <> '' AND actor_id <> ''),
+         CHECK (NOT selected OR (model_id IS NOT NULL AND verified_at IS NOT NULL)),
+         CHECK (created_at <= updated_at AND (verified_at IS NULL OR (created_at <= verified_at AND verified_at <= updated_at)))
+       )`,
+      `CREATE TABLE github_copilot_oauth_attempt (
+         tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
+         actor_id TEXT NOT NULL CHECK (actor_id <> ''),
+         state_hash TEXT NOT NULL CHECK (state_hash <> ''),
+         browser_token_hash TEXT NOT NULL CHECK (browser_token_hash <> ''),
+         code_verifier TEXT NOT NULL CHECK (char_length(code_verifier) BETWEEN 43 AND 128),
+         expected_version BIGINT NOT NULL CHECK (expected_version >= 0),
+         expected_authorization_id TEXT CHECK (expected_authorization_id <> ''),
+         expires_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, state_hash)
+       )`,
+      `CREATE INDEX github_copilot_oauth_attempt_expiry_idx ON github_copilot_oauth_attempt (expires_at)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

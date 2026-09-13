@@ -55,6 +55,7 @@ import { registerProjectApiTokenContracts } from "./project-api-token.contracts.
 import { registerProjectWebhookContracts } from "./project-webhook.contracts.js";
 import { registerWorkflowScheduleContracts } from "./workflow-schedule.contracts.js";
 import { registerUserModelConnectionContracts } from "./user-model-connection.contracts.js";
+import { registerGitHubCopilotConnectionContracts } from "./github-copilot-connection.contracts.js";
 
 const harness = new PostgresContractHarness();
 const CONCURRENT_ITERATIONS = 10;
@@ -90,6 +91,7 @@ registerProjectApiTokenContracts(harness);
 registerProjectWebhookContracts(harness);
 registerWorkflowScheduleContracts(harness);
 registerUserModelConnectionContracts(harness);
+registerGitHubCopilotConnectionContracts(harness);
 
 test("[OS01] v4 initializes from existing MAX and assigns the next sequence", async () => {
   await harness.withDatabase(async (database) => {

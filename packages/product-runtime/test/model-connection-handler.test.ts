@@ -7,6 +7,7 @@ import {
   createUserModelConnectionHandler,
   ModelCredentialCipher,
   UserModelConnectionService,
+  deterministicPrototypeGenerationProvider,
 } from "../src/index.js";
 
 class MemoryStore {
@@ -145,4 +146,39 @@ test("account model connection routes require a signed-in human identity", async
 
   assert.equal((await handler({ method: "GET", path: "/api/account/model-connection" }, undefined)).statusCode, 401);
   assert.equal((await handler({ method: "GET", path: "/api/account/model-connection" }, { ...identity, authMethod: "service" })).statusCode, 404);
+});
+
+test("account generation uses selected Copilot without an OpenAI row and switches back after saving OpenAI", async () => {
+  const store = new MemoryStore();
+  let selected = true;
+  const service = new UserModelConnectionService(store, {
+    tenantId: "tenant-1", allowLoopbackHttp: true, fetchImpl: modelFetch(),
+    copilot: {
+      resolveProvider: async (actorId) => {
+        assert.equal(actorId, identity.actorId);
+        return selected ? { id: "github-copilot", generate: async (input) => ({ ...await deterministicPrototypeGenerationProvider.generate(input), providerId: "github-copilot" }) } : undefined;
+      },
+      deactivate: async (actorId) => { assert.equal(actorId, identity.actorId); selected = false; },
+    },
+  });
+  const input = { intent: "A mobile running app", prototypeId: "prototype-1", artifactKind: "mobile" };
+  assert.equal((await service.generate(identity.actorId, input)).providerId, "github-copilot");
+  assert.equal(store.values.size, 0);
+  await service.save(identity.actorId, 0, { protocol: "openai-responses", baseUrl: "http://127.0.0.1:18181/v1", model: "gpt-test", timeoutMs: 180_000 });
+  assert.equal(selected, false);
+  assert.equal((await service.generate(identity.actorId, input)).providerId, "account-model-connection");
+  selected = true;
+  assert.equal((await service.generate(identity.actorId, input)).providerId, "github-copilot");
+  assert.equal((await service.get(identity.actorId))?.model, "gpt-test");
+});
+
+test("a failed OpenAI save keeps Copilot selected", async () => {
+  let deactivated = false;
+  const service = new UserModelConnectionService(new MemoryStore(), {
+    tenantId: "tenant-1", allowLoopbackHttp: true,
+    fetchImpl: async () => new Response("", { status: 401 }),
+    copilot: { resolveProvider: async () => undefined, deactivate: async () => { deactivated = true; } },
+  });
+  await assert.rejects(service.save(identity.actorId, 0, { protocol: "openai-responses", baseUrl: "http://127.0.0.1:18181/v1", model: "gpt-test", timeoutMs: 180_000 }), /HTTP 401/u);
+  assert.equal(deactivated, false);
 });

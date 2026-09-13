@@ -15,6 +15,7 @@
     "test:postgres": "tsx --test --test-concurrency=1 \"test-postgres/**/*.test.ts\""
   },
   "dependencies": {
+    "@github/copilot-sdk": "1.0.13",
     "@societas/agent-contracts": "workspace:*",
     "@societas/agent-lifecycle": "workspace:*",
     "@societas/agent-lifecycle-contracts": "workspace:*",

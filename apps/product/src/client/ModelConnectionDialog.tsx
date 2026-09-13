@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, KeyRound, LoaderCircle, PlugZap, ShieldCheck, X } from "lucide-react";
 
+import { GitHubCopilotConnection } from "./GitHubCopilotConnection";
+import { saveModelConnection } from "./model-connection-client";
+import type { GitHubCopilotApi, GitHubCopilotCallback, GitHubCopilotState } from "./github-copilot-client";
 import type {
   AccountModelSettings,
   DesktopModelConnectionResult,
@@ -25,15 +28,27 @@ export function ModelConnectionDialog({
   open,
   models,
   accountAvailable = false,
+  accountOnly = false,
+  copilot,
+  copilotState,
+  copilotCallback,
+  onCopilotChanged,
   onClose,
   onSaved,
 }: {
   open: boolean;
   models: ModelConnectionApi;
   accountAvailable?: boolean;
+  accountOnly?: boolean;
+  copilot?: GitHubCopilotApi;
+  copilotState?: GitHubCopilotState;
+  copilotCallback?: GitHubCopilotCallback;
+  onCopilotChanged?(state: GitHubCopilotState): void;
   onClose(): void;
   onSaved?(settings: DesktopModelSettings): void;
 }) {
+  const [chosenProvider, setProvider] = useState<"openai" | "github-copilot">();
+  const provider = chosenProvider ?? (copilot !== undefined && (copilotState?.connection.selected || copilotCallback !== undefined) ? "github-copilot" : "openai");
   const [settings, setSettings] = useState<DesktopModelSettings>(DEFAULT_SETTINGS);
   const [apiKey, setApiKey] = useState("");
   const [clearApiKey, setClearApiKey] = useState(false);
@@ -114,41 +129,36 @@ export function ModelConnectionDialog({
       setStatus("idle");
     });
   };
-  const save = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const deactivateCopilot = async () => {
+    if (copilot === undefined || !accountAvailable || copilotState?.connection.selected !== true) return;
+    await copilot.deactivate();
+    onCopilotChanged?.(await copilot.getConnection());
+  };
+  const persist = (scope: "account" | "local") => {
+    if (status !== "idle" || verified !== signature(draft())) return;
     setStatus("saving");
     setError(undefined);
     setMessage(undefined);
-    void models.saveSettings(draft()).then((value) => {
+    void saveModelConnection(models, draft(), scope, deactivateCopilot).then((value) => {
       setSettings(value);
+      if (scope === "account") setAccountSettings(value as AccountModelSettings);
       onSaved?.(value);
       setApiKey("");
       setClearApiKey(false);
       setVerified(undefined);
-      setMessage("Model settings saved securely.");
+      setMessage(scope === "account" ? "Model connection encrypted and saved to your account." : "Model settings saved securely.");
       setStatus("idle");
     }, (reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "Model settings could not be saved.");
       setStatus("idle");
     });
   };
+  const save = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    persist(accountOnly ? "account" : "local");
+  };
   const saveToAccount = () => {
-    if (models.saveAccountSettings === undefined) return;
-    setStatus("saving");
-    setError(undefined);
-    setMessage(undefined);
-    void models.saveAccountSettings(draft()).then((value) => {
-      setAccountSettings(value);
-      onSaved?.(value);
-      setApiKey("");
-      setClearApiKey(false);
-      setVerified(undefined);
-      setMessage("Model connection encrypted and saved to your account.");
-      setStatus("idle");
-    }, (reason: unknown) => {
-      setError(reason instanceof Error ? reason.message : "Model connection could not be saved to your account.");
-      setStatus("idle");
-    });
+    persist("account");
   };
   const removeFromAccount = () => {
     if (models.removeAccountSettings === undefined || accountSettings === undefined) return;
@@ -156,7 +166,8 @@ export function ModelConnectionDialog({
     setError(undefined);
     void models.removeAccountSettings().then(() => {
       setAccountSettings(undefined);
-      setMessage("Account model connection removed. Local settings were kept.");
+      if (accountOnly) { setSettings(DEFAULT_SETTINGS); onSaved?.(DEFAULT_SETTINGS); }
+      setMessage(accountOnly ? "Account model connection removed." : "Account model connection removed. Local settings were kept.");
       setStatus("idle");
     }, (reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "Account model connection could not be removed.");
@@ -168,8 +179,9 @@ export function ModelConnectionDialog({
   const currentSignature = signature(draft());
   return <div className="desktop-settings-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="desktop-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="model-connection-title">
-      <header><div><span><PlugZap size={18} /></span><div><h2 id="model-connection-title">Model connection</h2><p>Use a local or hosted OpenAI-compatible API.</p></div></div><button type="button" onClick={onClose} aria-label="Close model settings"><X size={17} /></button></header>
-      <form onSubmit={save}>
+      <header><div><span><PlugZap size={18} /></span><div><h2 id="model-connection-title">Model connection</h2><p>{copilot === undefined ? "Use a local or hosted OpenAI-compatible API." : "Connect an OpenAI-compatible API or GitHub Copilot."}</p></div></div><button type="button" onClick={onClose} aria-label="Close model settings"><X size={17} /></button></header>
+      {copilot === undefined ? null : <div className="desktop-account-content" style={{ paddingBottom: 0 }}><label><span>Provider</span><select value={provider} disabled={busy} onChange={(event) => setProvider(event.target.value as typeof provider)}><option value="openai">OpenAI-compatible API</option><option value="github-copilot">GitHub Copilot</option></select><small>Selecting a provider takes effect after saving its connection.</small></label></div>}
+      {provider === "github-copilot" && copilot !== undefined ? <GitHubCopilotConnection api={copilot} accountAvailable={accountAvailable} initialState={copilotState} callback={copilotCallback} onChanged={(value) => onCopilotChanged?.(value)} /> : <form onSubmit={save}>
         <label><span>API protocol</span><select value={settings.protocol} onChange={(event) => changeSettings((current) => ({ ...current, protocol: event.target.value as DesktopModelSettings["protocol"] }))}><option value="openai-chat-completions">Chat Completions</option><option value="openai-responses">Responses API</option></select><small>Choose the protocol implemented by your model server.</small></label>
         <label><span>Base URL</span><input required type="url" value={settings.baseUrl} onChange={(event) => changeSettings((current) => ({ ...current, baseUrl: event.target.value }))} placeholder="https://provider.example.com/v1" /><small>Loopback HTTP is allowed locally. Remote endpoints must use HTTPS.</small></label>
         <label><span>Model ID</span><input required list="model-connection-options" value={settings.model} onChange={(event) => changeSettings((current) => ({ ...current, model: event.target.value }))} placeholder="Select after testing or enter an ID" /><datalist id="model-connection-options">{availableModels.map((model) => <option key={model} value={model} />)}</datalist></label>
@@ -180,12 +192,12 @@ export function ModelConnectionDialog({
         {error === undefined ? null : <p className="desktop-settings-error" role="alert">{error}</p>}
         {message === undefined ? null : <p className="desktop-settings-success" role="status"><CheckCircle2 size={15} />{message}</p>}
         <footer>
-          {accountAvailable && accountSettings !== undefined && models.removeAccountSettings !== undefined ? <button type="button" className="secondary" disabled={busy} onClick={removeFromAccount}>Remove account copy</button> : null}
+          {accountAvailable && accountSettings !== undefined && models.removeAccountSettings !== undefined ? <button type="button" className="secondary" disabled={busy} onClick={removeFromAccount}>{accountOnly ? "Remove account connection" : "Remove account copy"}</button> : null}
           <button type="button" className="secondary" disabled={busy || settings.baseUrl.trim() === ""} onClick={testConnection}>{status === "testing" ? <LoaderCircle size={15} className="spin" /> : <PlugZap size={15} />}Test connection</button>
-          {accountAvailable && models.saveAccountSettings !== undefined ? <button type="button" disabled={busy || settings.model.trim() === "" || verified !== currentSignature} onClick={saveToAccount}>Save to account</button> : null}
-          <button type="submit" disabled={busy || settings.model.trim() === "" || verified !== currentSignature}>{status === "saving" ? <LoaderCircle size={15} className="spin" /> : null}Save locally</button>
+          {accountAvailable && models.saveAccountSettings !== undefined ? <button type={accountOnly ? "submit" : "button"} disabled={busy || settings.model.trim() === "" || verified !== currentSignature} onClick={accountOnly ? undefined : saveToAccount}>Save to account</button> : null}
+          {accountOnly ? null : <button type="submit" disabled={busy || settings.model.trim() === "" || verified !== currentSignature}>{status === "saving" ? <LoaderCircle size={15} className="spin" /> : null}Save locally</button>}
         </footer>
-      </form>
+      </form>}
     </section>
   </div>;
 }

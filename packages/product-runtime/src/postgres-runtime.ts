@@ -177,6 +177,9 @@ import {
   UserModelConnectionService,
 } from "./model-connection-handler.js";
 import { loadModelCredentialCipher } from "./model-connection.js";
+import { PostgresGitHubCopilotConnectionStore } from "@societas/persistence-postgres";
+import { GitHubCopilotConnectionService } from "./github-copilot-connection.js";
+import { GitHubCopilotOAuthClient, GitHubCopilotOAuthService, type GitHubCopilotIntegration } from "./github-copilot-oauth.js";
 
 export interface PostgresRuntimePool extends RuntimePool {
   pool: Pool;
@@ -191,6 +194,7 @@ export interface PostgresRuntimeCompositionOptions {
 
 export interface PostgresRuntimeHttpFactory {
   build(input: {
+    githubCopilot?: GitHubCopilotIntegration;
     workspaceHandler: ProductRuntimeApiHandler;
     workflowGraphHandler: ProductRuntimeApiHandler;
     workflowRunHandler: ProductRuntimeApiHandler;
@@ -1077,7 +1081,20 @@ export function createPostgresRuntimeComposition(
       const modelCredentialCipher = config.modelConnectionEncryptionKeyFile === undefined
         ? undefined
         : await loadModelCredentialCipher(config.modelConnectionEncryptionKeyFile);
+      let githubCopilot: GitHubCopilotIntegration | undefined;
+      let copilotConnections: GitHubCopilotConnectionService | undefined;
+      if (config.githubCopilot !== undefined) {
+        if (modelCredentialCipher === undefined) throw new Error("GitHub Copilot requires account credential encryption.");
+        const store = new PostgresGitHubCopilotConnectionStore(resource.sql);
+        const client = await GitHubCopilotOAuthClient.create(config.githubCopilot);
+        copilotConnections = new GitHubCopilotConnectionService(store, {
+          tenantId: config.tenantId, cipher: modelCredentialCipher, now,
+          refreshCredential: (credential) => client.refreshCredential(credential),
+        });
+        githubCopilot = { connections: copilotConnections, oauth: new GitHubCopilotOAuthService(store, copilotConnections, client, config.tenantId) };
+      }
       const userModelConnections = new UserModelConnectionService(userModelConnectionStore, {
+        ...(copilotConnections === undefined ? {} : { copilot: copilotConnections }),
         tenantId: config.tenantId,
         ...(modelCredentialCipher === undefined ? {} : { cipher: modelCredentialCipher }),
         allowLoopbackHttp: config.nodeEnv !== "production",
@@ -1555,6 +1572,7 @@ export function createPostgresRuntimeComposition(
       };
       return {
         workspaceHandler,
+        ...(githubCopilot === undefined ? {} : { githubCopilot }),
         workflowGraphHandler,
         workflowRunHandler,
         workflowScheduleHandler,

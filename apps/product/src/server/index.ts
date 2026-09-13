@@ -45,6 +45,7 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
         developmentActorId: config.callerActorId,
       });
       const app = await createProductServer({
+        ...(input.githubCopilot === undefined ? {} : { githubCopilot: input.githubCopilot }),
         logger: true,
         runtime: { isReady: input.isReady },
         auth,

@@ -1,4 +1,12 @@
+export interface GitHubCopilotConfig {
+  clientId: string;
+  clientSecret?: string;
+  clientSecretFile?: string;
+  redirectUri: string;
+}
+
 export interface ProductRuntimeConfig {
+  githubCopilot?: GitHubCopilotConfig;
   nodeEnv: "development" | "test" | "production";
   host: string;
   port: number;
@@ -277,6 +285,34 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   if (rawNodeEnv === "production" && modelConnectionEncryptionKeyFile === undefined) {
     throw new Error("ProductRuntime config: MODEL_CONNECTION_ENCRYPTION_KEY_FILE is required in production");
   }
+  const copilotClientId = optional(env, "GITHUB_COPILOT_CLIENT_ID");
+  const copilotClientSecret = optional(env, "GITHUB_COPILOT_CLIENT_SECRET");
+  const copilotClientSecretFile = optional(env, "GITHUB_COPILOT_CLIENT_SECRET_FILE");
+  const copilotRedirect = optional(env, "GITHUB_COPILOT_REDIRECT_URI");
+  let githubCopilot: GitHubCopilotConfig | undefined;
+  if ([copilotClientId, copilotClientSecret, copilotClientSecretFile, copilotRedirect].some((part) => part !== undefined)) {
+    if (!copilotClientId || !copilotRedirect || (copilotClientSecret === undefined) === (copilotClientSecretFile === undefined)) {
+      throw new Error("ProductRuntime config: GitHub Copilot requires client ID, redirect URI, and exactly one client secret source");
+    }
+    let callback: URL;
+    try { callback = new URL(copilotRedirect); } catch { throw new Error("ProductRuntime config: GITHUB_COPILOT_REDIRECT_URI must be an absolute URL"); }
+    const localHttp = callback.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(callback.hostname);
+    if (
+      (callback.protocol !== "https:" && !(rawNodeEnv !== "production" && localHttp))
+      || callback.origin !== publicOrigin
+      || callback.pathname !== "/api/auth/github-copilot/callback"
+      || callback.username || callback.password || callback.search || callback.hash
+    ) throw new Error("ProductRuntime config: GitHub Copilot redirect must use the callback path on PRODUCT_PUBLIC_ORIGIN and production HTTPS");
+    if (!googleAuthEnabled || modelConnectionEncryptionKeyFile === undefined) {
+      throw new Error("ProductRuntime config: GitHub Copilot requires Canvas Google login and MODEL_CONNECTION_ENCRYPTION_KEY_FILE");
+    }
+    githubCopilot = {
+      clientId: copilotClientId,
+      redirectUri: callback.toString(),
+      ...(copilotClientSecret === undefined ? {} : { clientSecret: copilotClientSecret }),
+      ...(copilotClientSecretFile === undefined ? {} : { clientSecretFile: copilotClientSecretFile }),
+    };
+  }
   const accessRestricted = authAllowedEmails.length > 0 || authAllowedDomains.length > 0;
   if (accessRestricted && workspaceOwnerEmails.some((email) => {
     const domain = email.slice(email.lastIndexOf("@") + 1);
@@ -331,6 +367,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   const imageModelId = optional(env, "IMAGE_MODEL_ID") ?? (providerMode === "fake" ? "deterministic-image-v1" : undefined);
   return {
     nodeEnv: rawNodeEnv,
+    ...(githubCopilot === undefined ? {} : { githubCopilot }),
     host: nonEmpty(env, "HOST", "0.0.0.0"),
     port: port(env),
     databaseUrl: nonEmpty(env, "DATABASE_URL"),
