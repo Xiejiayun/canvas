@@ -130,6 +130,9 @@ jobs:
       - name: Install pinned Chromium
         run: pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium
 
+      - name: Configure Chromium sandbox
+        run: bash scripts/setup_ci_chromium_sandbox.sh
+
       - name: Verify workspace
         run: pnpm verify
 
