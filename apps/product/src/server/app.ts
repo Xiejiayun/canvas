@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PassThrough } from "node:stream";
 import { isDiagramType } from "@societas/prototype-artifacts";
 import {
   assertPublicModelEndpoint,
@@ -10,7 +11,7 @@ import {
   probeModelConnection,
   type GitHubCopilotIntegration,
 } from "@societas/product-runtime";
-import { OpenAiPrototypeGenerationProvider } from "@societas/product-runtime/prototype-generation-provider";
+import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 import { registerGitHubCopilotRoutes } from "./github-copilot.js";
 
 import {
@@ -29,6 +30,7 @@ export type ApiHandler = (
   raw: unknown,
   identity?: ProductRequestIdentity,
   signal?: AbortSignal,
+  onProgress?: (progress: PrototypeGenerationProgress) => void,
 ) => Promise<ApiHandlerResponse>;
 
 export interface ProductApiHandlers {
@@ -185,9 +187,20 @@ async function executeApiHandler(
   raw: unknown,
   identity: ProductRequestIdentity | undefined,
   timeoutMs: number,
+  signal?: AbortSignal,
+  onProgress?: (progress: PrototypeGenerationProgress) => void,
 ): Promise<ApiHandlerResponse> {
   const controller = new AbortController();
+  const abort = () => controller.abort(signal?.reason);
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let rejectAborted: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectAborted = () => reject(controller.signal.reason);
+    if (controller.signal.aborted) rejectAborted();
+    else controller.signal.addEventListener("abort", rejectAborted, { once: true });
+  });
   const deadline = new Promise<never>((_resolve, reject) => {
     timeout = setTimeout(() => {
       const error = new ApiHandlerExecutionTimeoutError(timeoutMs);
@@ -196,9 +209,17 @@ async function executeApiHandler(
     }, timeoutMs);
   });
   try {
-    return await Promise.race([handler(raw, identity, controller.signal), deadline]);
+    return await Promise.race([
+      controller.signal.aborted
+        ? Promise.reject(controller.signal.reason)
+        : onProgress === undefined ? handler(raw, identity, controller.signal) : handler(raw, identity, controller.signal, onProgress),
+      deadline,
+      aborted,
+    ]);
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
+    signal?.removeEventListener("abort", abort);
+    if (rejectAborted !== undefined) controller.signal.removeEventListener("abort", rejectAborted);
   }
 }
 
@@ -216,9 +237,9 @@ function handlerExecutionTimeoutResponse(): ApiHandlerResponse {
 }
 
 function withApiHandlerExecutionDeadline(handler: ApiHandler, timeoutMs: number): ApiHandler {
-  return async (raw, identity) => {
+  return async (raw, identity, signal, onProgress) => {
     try {
-      return await executeApiHandler(handler, raw, identity, timeoutMs);
+      return await executeApiHandler(handler, raw, identity, timeoutMs, signal, onProgress);
     } catch (error) {
       if (error instanceof ApiHandlerExecutionTimeoutError) return handlerExecutionTimeoutResponse();
       throw error;
@@ -380,6 +401,35 @@ async function callApiHandler(
       .header("cache-control", "no-store")
       .code(401)
       .send({ error: "authentication_required" });
+  }
+  const acceptsProgress = request.headers.accept?.split(",").some((value) => value.trim().split(";", 1)[0] === "application/x-ndjson") === true;
+  const generationRoute = request.method === "POST"
+    && (/^\/api\/projects\/[^/]+\/generations$/u.test(requestPath(request))
+      || requestPath(request) === "/api/account/model-connection/generate");
+  if (generationRoute) reply.header("vary", "Accept");
+  if (acceptsProgress && generationRoute) {
+    const stream = new PassThrough();
+    const controller = new AbortController();
+    const disconnect = () => {
+      if (!reply.raw.writableEnded) controller.abort(new Error("Generation client disconnected."));
+      stream.destroy();
+    };
+    reply.raw.once("close", disconnect);
+    const write = (value: unknown) => {
+      if (!controller.signal.aborted && !stream.destroyed && !stream.writableEnded) stream.write(`${JSON.stringify(value)}\n`);
+    };
+    reply.header("content-type", "application/x-ndjson; charset=utf-8").header("cache-control", "no-store").header("x-accel-buffering", "no");
+    void (async () => {
+      try {
+        const response = await handler(raw, identity, controller.signal, (progress) => write({ type: "progress", progress }));
+        write({ type: "result", statusCode: response.statusCode, body: response.body });
+      } catch {
+        write({ type: "result", statusCode: 500, body: { error: { code: "generation_failed", message: "Generation could not be completed." } } });
+      } finally {
+        stream.end();
+      }
+    })();
+    return reply.send(stream);
   }
   const response = await handler(raw, identity);
   for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);

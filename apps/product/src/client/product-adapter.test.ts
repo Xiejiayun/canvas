@@ -1,7 +1,10 @@
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { createHttpProductAdapter, createLlmProductAdapter } from "./product-adapter";
+import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter } from "./product-adapter";
+import type { GenerationProgressUpdate } from "./model";
+import type { CanvasDesktopBridge } from "./desktop-runtime";
+import type { PrototypeGenerationProgress } from "./generation-progress";
 
 const revision = {
   revisionId: "revision-1",
@@ -66,6 +69,26 @@ const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisio
 const workspaceMeta = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" } };
 
 describe("HTTP product adapter", () => {
+  it("updates the prompt plan before receiving a durable draft and retains its sources", async () => {
+    const progress = { steps: [{ id: "official-docs", label: "Search official GitHub architecture docs", status: "complete" as const }], sources: [{ title: "GitHub docs", url: "https://docs.github.com/" }] };
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const adapter = createHttpProductAdapter({ fetch: async (_input, init) => {
+      expect(new Headers(init?.headers).get("accept")).toBe("application/x-ndjson");
+      return new Response(new ReadableStream<Uint8Array>({ start(value) { controller = value; } }), { headers: { "content-type": "application/x-ndjson" } });
+    } });
+    const updates = vi.fn();
+    const pending = adapter.createWorkspace({ intent: "Research GitHub docs and draw the architecture", preset: "mobile", placeholderId: "pending", anchor: { x: 0, y: 0 }, onProgress: updates });
+    const send = (event: unknown) => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+    const activeProgress = { ...progress, steps: progress.steps.map((step) => ({ ...step, status: "active" as const })), sources: [] };
+    send({ type: "progress", progress: activeProgress });
+    await vi.waitFor(() => expect(updates).toHaveBeenCalledWith(activeProgress));
+    send({ type: "result", statusCode: 201, body: { ...generationMeta, generation: { progress }, drafts: [{ generationId: "generation-1", revision, placement: { elementId: "element-1", transform: { x: 0, y: 0 } } }] } });
+    controller.close();
+    const snapshot = await pending;
+    expect(snapshot.prototypes[0]?.generationSteps).toEqual(progress.steps);
+    expect(snapshot.prototypes[0]?.generationSources).toEqual(progress.sources);
+  });
+
   it("maps the entry preset to a durable generation and decodes its Draft", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const adapter = createHttpProductAdapter({
@@ -507,7 +530,34 @@ describe("HTTP product adapter", () => {
   });
 });
 
+describe("desktop product adapter", () => {
+  it("forwards IPC progress while waiting for the model and retains the accepted plan", async () => {
+    const document = generateDemoPrototype({ kind: "diagram", prototypeId: "desktop-result", intent: "Architecture diagram", now: "2026-09-13T00:00:00.000Z" });
+    const progress: PrototypeGenerationProgress = { steps: [{ id: "diagram", label: "Draw the requested service architecture", status: "complete" }], sources: [] };
+    let finish!: (result: { document: unknown; providerId: string }) => void;
+    const bridge = { models: { generatePrototype: async (_input: unknown, onProgress?: (value: PrototypeGenerationProgress) => void) => {
+      onProgress?.(progress);
+      return new Promise<{ document: unknown; providerId: string }>((resolve) => { finish = resolve; });
+    } } } as unknown as CanvasDesktopBridge;
+    const updates = vi.fn();
+    const pending = createDesktopProductAdapter(bridge).generate({ prompt: "Architecture diagram", scope: "canvas", placeholderId: "desktop-result", anchor: { x: 0, y: 0 }, selectedNodeIds: [], onProgress: updates });
+    await vi.waitFor(() => expect(updates).toHaveBeenCalledWith(progress));
+    finish({ document, providerId: "github-copilot" });
+    expect((await pending).generationSteps).toEqual(progress.steps);
+  });
+});
+
 describe("development LLM product adapter", () => {
+  it.each(["Use native web search and create an architecture diagram", "请联网搜索并画架构图"])("routes an explicit researched diagram before generic web terms: %s", async (prompt) => {
+    let sent: unknown;
+    const adapter = createLlmProductAdapter({ fetch: async (_input, init) => {
+      sent = JSON.parse(String(init?.body));
+      return response({ document: diagramRevision.document, providerId: "github-copilot" });
+    } });
+    await adapter.generate({ prompt, scope: "canvas", placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] });
+    expect(sent).toMatchObject({ artifactKind: "architecture" });
+  });
+
   it.each(["mobile", "web"] as const)("routes %s creation through the configured LLM", async (preset) => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const prototypeId = `llm-${preset}`;
@@ -543,7 +593,7 @@ describe("development LLM product adapter", () => {
 
   it("turns validated LLM Diagram data into the editable client model", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
-    const phases: string[] = [];
+    const phases: GenerationProgressUpdate[] = [];
     const adapter = createLlmProductAdapter({
       fetch: async (input, init) => {
         calls.push({ input, init });

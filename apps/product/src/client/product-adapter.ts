@@ -16,6 +16,7 @@ import {
   createMobilePrototype,
   createWebPrototype,
   diagramNodeShape,
+  generationProgressFields,
   type EntryRequest,
   type CanvasFrame,
   type CanvasOrganizationRequest,
@@ -23,6 +24,7 @@ import {
   type DiagramNode,
   type DiagramType,
   type GenerationPhase,
+  type GenerationProgressUpdate,
   type GenerationRequest,
   type Prototype,
   type UiNode,
@@ -30,6 +32,7 @@ import {
   type WorkspaceSnapshot,
 } from "./model";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
+import { parseGenerationProgress, readGenerationResponse, type GenerationResponse, type PrototypeGenerationProgress } from "./generation-progress";
 
 export interface ProductAdapter {
   loadWorkspace(): Promise<WorkspaceSnapshot>;
@@ -139,6 +142,10 @@ function finishFixtureGeneration(request: { onProgress?(phase: GenerationPhase):
   reportProgress(request, "validating");
   reportProgress(request, "rendering");
   return prototype;
+}
+
+function assertCompletedProgress(progress: PrototypeGenerationProgress | undefined): void {
+  if (progress?.steps.some((step) => step.status !== "complete")) throw new Error("Generation returned before its TODO plan was completed.");
 }
 
 function generatedPrototype(request: EntryRequest): Prototype {
@@ -346,12 +353,13 @@ async function generateLlmPrototype(
   artifactKind: "mobile" | "web" | "diagram" | DiagramType,
   connection: unknown,
   endpoint: string,
-  onProgress?: (phase: GenerationPhase) => void,
+  onProgress?: (progress: GenerationProgressUpdate) => void,
 ): Promise<Prototype> {
   onProgress?.("structuring");
+  let progress: PrototypeGenerationProgress | undefined;
   const response = await fetcher(endpoint, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", accept: "application/x-ndjson" },
     body: JSON.stringify({
       intent,
       prototypeId: placeholderId,
@@ -360,15 +368,18 @@ async function generateLlmPrototype(
       ...(connection === undefined ? {} : { connection }),
     }),
   });
-  const body = object(await response.json());
-  if (!response.ok) {
+  const result = await readGenerationResponse(response, (update) => { progress = update; onProgress?.(update); });
+  const body = object(result.body);
+  if (result.statusCode >= 400) {
     const error = body["error"];
     const message = typeof error === "object" && error !== null && typeof object(error)["message"] === "string"
       ? object(error)["message"] as string
-      : `LLM artifact generation failed (${response.status}).`;
+      : `LLM artifact generation failed (${result.statusCode}).`;
     throw new Error(message);
   }
   const document = body["document"];
+  if (body["progress"] !== undefined) { progress = parseGenerationProgress(body["progress"]); onProgress?.(progress); }
+  assertCompletedProgress(progress);
   onProgress?.("validating");
   validatePrototypeArtifactDocument(document);
   const placement = document.kind === "diagram"
@@ -384,7 +395,7 @@ async function generateLlmPrototype(
     document: document as PrototypeArtifactDocument as unknown as ArtifactDocument,
   }, placement);
   onProgress?.("rendering");
-  return prototype;
+  return { ...prototype, ...(progress === undefined ? {} : generationProgressFields(progress)) };
 }
 
 export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}): ProductAdapter {
@@ -456,12 +467,18 @@ export function createDesktopProductAdapter(bridge: CanvasDesktopBridge): Produc
         if (typeof intent !== "string" || typeof prototypeId !== "string" || typeof artifactKind !== "string") {
           throw new Error("Desktop artifact generation request is invalid.");
         }
-        const result = await bridge.models.generatePrototype({
-          intent,
-          prototypeId,
-          artifactKind,
-        });
-        return { ok: true, status: 200, json: async () => result };
+        let closed = false;
+        const encoder = new TextEncoder();
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            const send = (value: unknown) => { if (!closed) controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`)); };
+            void bridge.models.generatePrototype({ intent, prototypeId, artifactKind }, (progress) => send({ type: "progress", progress })).then(
+              (body) => send({ type: "result", statusCode: 200, body }),
+              (error: unknown) => send({ type: "result", statusCode: 502, body: { error: { message: error instanceof Error ? error.message : "Desktop generation failed." } } }),
+            ).finally(() => { if (!closed) { closed = true; controller.close(); } });
+          },
+          cancel() { closed = true; },
+        }), { headers: { "content-type": "application/x-ndjson" } });
       } catch (error) {
         return {
           ok: false,
@@ -473,7 +490,7 @@ export function createDesktopProductAdapter(bridge: CanvasDesktopBridge): Produc
   });
 }
 
-type FetchLike = (input: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+type FetchLike = (input: string, init?: RequestInit) => Promise<GenerationResponse>;
 
 interface HttpAdapterOptions {
   projectId?: string;
@@ -870,18 +887,19 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
   const projectId = options.projectId ?? "project-demo";
   const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
   const now = options.now ?? (() => new Date().toISOString());
-  const request = async (path: string, init?: RequestInit) => {
+  const request = async (path: string, init?: RequestInit, onProgress?: (progress: PrototypeGenerationProgress) => void) => {
     const response = await fetcher(`/api/projects/${encodeURIComponent(projectId)}${path}`, init);
-    const body = await response.json();
-    if (!response.ok) {
+    const result = await readGenerationResponse(response, onProgress);
+    const body = result.body;
+    if (result.statusCode >= 400) {
       const rejection = object(body)["rejection"];
       const parsed = typeof rejection === "object" && rejection !== null ? object(rejection) : {};
-      const message = typeof parsed["message"] === "string" ? parsed["message"] : `Product API request failed (${response.status}).`;
+      const message = typeof parsed["message"] === "string" ? parsed["message"] : `Product API request failed (${result.statusCode}).`;
       const code = typeof parsed["code"] === "string" ? parsed["code"] : "product_api_failed";
       const detail = typeof parsed["detail"] === "object" && parsed["detail"] !== null && !Array.isArray(parsed["detail"])
         ? parsed["detail"] as Record<string, unknown>
         : undefined;
-      throw new ProductApiError(message, response.status, code, detail);
+      throw new ProductApiError(message, result.statusCode, code, detail);
     }
     return object(body);
   };
@@ -895,10 +913,11 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     artifactReferences: GenerationRequest["artifactReferences"] = [],
     modelId?: string,
     variantBaseRevisionId?: string,
-    onProgress?: (phase: GenerationPhase) => void,
+    onProgress?: (progress: GenerationProgressUpdate) => void,
   ) => {
     onProgress?.("structuring");
-    const body = await request("/generations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+    let progress: PrototypeGenerationProgress | undefined;
+    const body = await request("/generations", { method: "POST", headers: { "content-type": "application/json", accept: "application/x-ndjson" }, body: JSON.stringify({
       idempotencyKey,
       intent,
       kind,
@@ -908,7 +927,10 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       artifactReferences,
       ...(modelId === undefined ? {} : { modelId }),
       ...(variantBaseRevisionId === undefined ? {} : { variantBaseRevisionId }),
-    }) });
+    }) }, (update) => { progress = update; onProgress?.(update); });
+    const terminalProgress = typeof body["generation"] === "object" && body["generation"] !== null ? object(body["generation"])["progress"] : undefined;
+    if (terminalProgress !== undefined) { progress = parseGenerationProgress(terminalProgress); onProgress?.(progress); }
+    assertCompletedProgress(progress);
     const drafts = body["drafts"];
     if (!Array.isArray(drafts) || drafts[0] === undefined) throw new Error("Product API returned no generated Draft.");
     onProgress?.("validating");
@@ -916,7 +938,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     const prototype = prototypeFromRevision(generated.revision, generated.placement, generated.generationId);
     onProgress?.("rendering");
     return {
-      prototype,
+      prototype: { ...prototype, ...(progress === undefined ? {} : generationProgressFields(progress)) },
       boardId: string(body["boardId"]),
       boardRevision: safeInteger(body["boardRevision"]),
       contextRevisionId: string(body["contextRevisionId"]),

@@ -8,8 +8,14 @@ import {
   type ProductApiHandlers,
 } from "./app";
 import type { ProductAuthService } from "./google-auth";
+import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 
 const servers: Awaited<ReturnType<typeof createProductServer>>[] = [];
+
+const generationProgress: PrototypeGenerationProgress = {
+  steps: [{ id: "research", label: "Research the requested product", status: "active" }],
+  sources: [{ title: "GitHub Docs", url: "https://docs.github.com/" }],
+};
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map(async (server) => server.close()));
@@ -1565,5 +1571,103 @@ describe("product server", () => {
     expect(response.headers["content-type"]).toContain("application/json");
     expect(response.json()).toEqual({ error: "not_found" });
     expect(response.body).not.toContain("<html");
+  });
+});
+
+describe("generation progress streams", () => {
+  it.each(["/api/projects/project-1/generations", "/api/account/model-connection/generate"])("streams trusted progress and the terminal result for %s", async (url) => {
+    const identity = { actorId: "google:user", email: "user@example.test", displayName: "User", authMethod: "google" as const };
+    const body = { generation: { status: "completed", progress: generationProgress } };
+    const workspace: ApiHandler = vi.fn(async (raw, actor, signal, onProgress) => {
+      expect(raw).toEqual({ method: "POST", path: url, body: { intent: "Research and design" } });
+      expect(actor).toEqual(identity);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      onProgress?.(generationProgress);
+      return { statusCode: 201, body };
+    });
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), auth: authService({ cookieIdentity: identity }), serveStatic: false });
+    servers.push(server);
+    const response = await server.inject({ method: "POST", url, payload: { intent: "Research and design" }, headers: { accept: "application/x-ndjson" } });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toContain("application/x-ndjson");
+    expect(response.headers["vary"]).toBe("Accept");
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    expect(response.body.trim().split("\n").map((line) => JSON.parse(line))).toEqual([
+      { type: "progress", progress: generationProgress },
+      { type: "result", statusCode: 201, body },
+    ]);
+    const legacy = await server.inject({ method: "POST", url, payload: { intent: "Research and design" } });
+    expect(legacy.statusCode).toBe(201);
+    expect(legacy.headers["content-type"]).toContain("application/json");
+    expect(legacy.headers["vary"]).toBe("Accept");
+    expect(legacy.json()).toEqual(body);
+  });
+
+  it("requires authentication before opening a progress stream", async () => {
+    const workspace = vi.fn(async () => ({ statusCode: 200, body: {} }));
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), auth: authService(), serveStatic: false });
+    servers.push(server);
+    for (const url of ["/api/projects/project-1/generations", "/api/account/model-connection/generate"]) {
+      const response = await server.inject({ method: "POST", url, payload: {}, headers: { accept: "application/x-ndjson" } });
+      expect(response.statusCode).toBe(401);
+      expect(response.headers["content-type"]).toContain("application/json");
+    }
+    expect(workspace).not.toHaveBeenCalled();
+  });
+
+  it("delivers progress before completion and aborts execution when the client disconnects", async () => {
+    let observedSignal: AbortSignal | undefined;
+    const workspace: ApiHandler = async (_raw, _identity, signal, onProgress) => {
+      observedSignal = signal;
+      onProgress?.(generationProgress);
+      return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    };
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+    servers.push(server);
+    const address = await server.listen({ port: 0, host: "127.0.0.1" });
+    const controller = new AbortController();
+    try {
+      const response = await fetch(`${address}/api/projects/project-1/generations`, { method: "POST", headers: { accept: "application/x-ndjson", "content-type": "application/json" }, body: "{}", signal: controller.signal });
+      const reader = response.body!.getReader();
+      const first = await reader.read();
+      expect(new TextDecoder().decode(first.value)).toContain('"type":"progress"');
+      expect(observedSignal?.aborted).toBe(false);
+      controller.abort();
+      await vi.waitFor(() => expect(observedSignal?.aborted).toBe(true));
+    } finally {
+      controller.abort();
+    }
+  });
+
+  it("ends a timed-out stream with a 504 result and cancels its provider", async () => {
+    let observedSignal: AbortSignal | undefined;
+    const workspace: ApiHandler = async (_raw, _identity, signal, onProgress) => {
+      observedSignal = signal;
+      onProgress?.(generationProgress);
+      return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    };
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false, httpBoundary: httpBoundary({ handlerExecutionTimeoutMs: 20 }) });
+    servers.push(server);
+    const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept: "application/x-ndjson" } });
+    const events = response.body.trim().split("\n").map((line) => JSON.parse(line));
+    expect(events[0]).toEqual({ type: "progress", progress: generationProgress });
+    expect(events[1]).toMatchObject({ type: "result", statusCode: 504, body: { error: { code: "handler_execution_timeout" } } });
+    expect(events).toHaveLength(2);
+    expect(observedSignal?.aborted).toBe(true);
+  });
+
+  it("emits one terminal failure without exposing internal exception details", async () => {
+    const workspace: ApiHandler = async (_raw, _identity, _signal, onProgress) => {
+      onProgress?.(generationProgress);
+      throw new Error("private-provider-token");
+    };
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+    servers.push(server);
+    const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept: "application/x-ndjson" } });
+    const events = response.body.trim().split("\n").map((line) => JSON.parse(line));
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ type: "result", statusCode: 500, body: { error: { code: "generation_failed" } } });
+    expect(response.body).not.toContain("private-provider-token");
   });
 });

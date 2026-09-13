@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, shouldWarnBeforeWorkspaceUnload } from "./App";
+import { App, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, shouldWarnBeforeWorkspaceUnload } from "./App";
 import { AccessRequestScreen } from "./WorkspaceAccessGate";
 import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
@@ -12,6 +12,17 @@ import { ShareLinksDrawer, SharedLinkPage } from "./share-links";
 import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
 const NOW = "2026-07-31T08:00:00.000Z";
+
+describe("prompt artifact routing", () => {
+  it("preserves requested diagrams when the prompt also requests web search", () => {
+    expect(recommendedPreset("Use web search to research GitHub Actions, then create an architecture diagram")).toBe("custom");
+    expect(recommendedPreset("Search for mobile app authentication and draw a sequence diagram")).toBe("custom");
+    expect(recommendedPreset("请联网搜索官方文档并画架构图")).toBe("custom");
+    expect(recommendedPreset("Create a mobile wellness app")).toBe("mobile");
+    expect(recommendedPreset("Create a web dashboard")).toBe("web");
+    expect(recommendedPreset("Create a web dashboard with 图片")).toBe("web");
+  });
+});
 
 describe("renderer acceptance access boundary", () => {
   it("grants fixture edit access only for the loopback acceptance route", () => {
@@ -455,6 +466,23 @@ describe("A25 product client", () => {
     expect(markup).toContain("Ask Canvas to create or change something");
     expect(markup).toContain("Context preview");
     expect(markup).not.toContain("Build with Canvas");
+  });
+
+  it("shows the actual Copilot TODO history and source links after completion or failure", () => {
+    const progress = { steps: [{ id: "research", label: "Find official GitHub architecture references", status: "complete" as const }], sources: [{ title: "GitHub documentation", url: "https://docs.github.com/" }] };
+    let state = createInitialWorkspaceState();
+    state = workspaceReducer(state, { type: "conversationAdded", entry: { id: "answer", role: "assistant", text: "Created the architecture diagram", createdAt: NOW, generationProgress: progress } });
+    const render = (value: WorkspaceState) => renderToStaticMarkup(<CanvasAssistant state={value} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+    const markup = render(state);
+    expect(markup).toContain("Find official GitHub architecture references");
+    expect(markup).toContain("1 of 1 steps");
+    expect(markup).toContain('href="https://docs.github.com/"');
+    expect(markup).toContain("Completed");
+    state = workspaceReducer(state, { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating" });
+    state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase: { ...progress, steps: [{ ...progress.steps[0]!, status: "active" }] } });
+    state = workspaceReducer(state, { type: "generationFailed", placeholderId: "pending", message: "Native search unavailable" });
+    expect(render(state)).toContain("Native search unavailable");
+    expect(render(state)).toContain("Generation stopped");
   });
 
   it("groups completed Canvas responses under a truthful Reviewed timeline", () => {

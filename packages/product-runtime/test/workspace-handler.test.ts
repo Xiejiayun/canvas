@@ -13,6 +13,7 @@ import {
   type PrototypeArtifactRevisionRecord,
 } from "@societas/prototype-artifacts";
 import type { PromptContextProjection } from "@societas/project-context";
+import type { PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 
 import {
   createWorkspaceReadHandler,
@@ -1003,4 +1004,62 @@ test("HTML, ZIP, PPTX, DOCX, and XLSX export fail closed for non-UI revisions", 
   });
   assert.equal(xlsx.statusCode, 422);
   assert.equal((xlsx.body as { rejection: { code: string } }).rejection.code, "artifact_not_exportable");
+});
+
+test("Generation forwards trusted progress and returns completed TODOs while saving the draft", async () => {
+  const setup = await durablePort();
+  const controller = new AbortController();
+  const progress: PrototypeGenerationProgress = {
+    steps: [{ id: "research", label: "Research the requested app", status: "complete" }],
+    sources: [{ title: "Source", url: "https://example.com/research" }],
+  };
+  const observed: PrototypeGenerationProgress[] = [];
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" }, { now: () => SAVED_AT }, {
+    id: "github-copilot",
+    async generate(input) {
+      assert.equal(input.signal, controller.signal);
+      input.onProgress?.(progress);
+      return { document: generateDemoPrototype(input), providerId: "github-copilot", progress };
+    },
+  });
+  const request = {
+    method: "POST", path: "/api/projects/project-demo/generations",
+    body: { idempotencyKey: "copilot-progress", intent: "Research and build an app", kind: "web", scope: "project", anchor: { x: 800, y: 120 } },
+  };
+  const response = await handler(request, undefined, controller.signal, (event) => observed.push(event));
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(observed, [progress]);
+  const generation = (response.body as { generation: { generationId: string; progress: PrototypeGenerationProgress } }).generation;
+  assert.deepEqual(generation.progress, progress);
+  assert.equal(setup.savedRevisions.length, 1);
+  const reloaded = await handler({ method: "GET", path: `/api/projects/project-demo/generations/${generation.generationId}/drafts` });
+  assert.equal(reloaded.statusCode, 200);
+  assert.equal((reloaded.body as { drafts: unknown[] }).drafts.length, 1);
+  const replay = await handler({ ...request, onProgress: "untrusted" }, undefined, controller.signal, (event) => observed.push(event));
+  assert.equal(replay.statusCode, 201);
+  assert.deepEqual(observed, [progress]);
+  assert.equal(setup.savedRevisions.length, 1);
+  const invalid = await handler({ ...request, body: { ...request.body, onProgress: "untrusted" } });
+  assert.equal(invalid.statusCode, 400);
+});
+
+test("Generation cannot save a provider result after cancellation", async () => {
+  const setup = await durablePort();
+  const controller = new AbortController();
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" }, { now: () => SAVED_AT }, {
+    id: "github-copilot",
+    async generate(input) {
+      assert.equal(input.signal, controller.signal);
+      controller.abort(new Error("Client disconnected"));
+      return { document: generateDemoPrototype(input), providerId: "github-copilot" };
+    },
+  });
+  const response = await handler({
+    method: "POST", path: "/api/projects/project-demo/generations",
+    body: { idempotencyKey: "cancelled-copilot", intent: "Research and build an app", kind: "web", scope: "project", anchor: { x: 800, y: 120 } },
+  }, undefined, controller.signal);
+  assert.equal(response.statusCode, 499);
+  assert.deepEqual(setup.savedRevisions, []);
+  assert.deepEqual(setup.commands, []);
+  assert.equal((await setup.persistence.getLatestBoardSnapshot("board-demo"))?.boardSequence, 4);
 });

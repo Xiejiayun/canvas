@@ -21,11 +21,19 @@ import type { PromptContextProjection } from "@societas/project-context";
 export interface PrototypeGenerationInput extends DemoGenerationInput {
   promptContext?: PromptContextProjection;
   modelId?: string;
+  signal?: AbortSignal;
+  onProgress?(progress: PrototypeGenerationProgress): void;
+}
+
+export interface PrototypeGenerationProgress {
+  steps: Array<{ id: string; label: string; status: "pending" | "active" | "complete" | "failed" }>;
+  sources: Array<{ title: string; url: string }>;
 }
 
 export interface PrototypeGenerationResult {
   document: PrototypeArtifactDocument;
   providerId: string;
+  progress?: PrototypeGenerationProgress;
 }
 
 export interface PrototypeGenerationProvider {

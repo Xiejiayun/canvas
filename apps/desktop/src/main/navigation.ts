@@ -8,3 +8,7 @@ export function isExternalUrl(rawUrl: string): boolean {
     return false;
   }
 }
+
+export function shouldCancelGenerationNavigation(details: { isMainFrame: boolean; isSameDocument: boolean }): boolean {
+  return details.isMainFrame && !details.isSameDocument;
+}
