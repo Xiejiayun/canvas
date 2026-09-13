@@ -298,7 +298,7 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
     }
 
     const path = requestPath(request);
-    const accountBearerMutation = path.startsWith("/api/account/model-connection")
+    const accountBearerMutation = /^\/api\/account\/(?:model-connection(?:\/(?:test|generate))?|github-copilot(?:\/(?:models|test|deactivate))?)$/u.test(path)
       && /^Bearer [^\s]+$/u.test(request.headers.authorization ?? "");
     if (
       boundary.production
@@ -594,11 +594,17 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
   });
 }
 
-function authenticateAccountOnRequest(auth: ProductAuthService) {
+function authenticateAccountOnRequest(auth: ProductAuthService | undefined) {
   return async (request: FastifyRequest, reply: FastifyReply) => {
-    const identity = await auth.authenticate(request.headers.cookie)
-      ?? await auth.authenticateGoogleAccessToken?.(request.headers.authorization);
-    if (identity === undefined) {
+    let identity;
+    try {
+      identity = request.headers.authorization === undefined
+        ? await auth?.authenticate(request.headers.cookie)
+        : await auth?.authenticateGoogleAccessToken?.(request.headers.authorization);
+    } catch {
+      return reply.header("cache-control", "no-store").code(503).send({ error: "authentication_unavailable" });
+    }
+    if (identity?.authMethod !== "google") {
       return reply
         .header("cache-control", "no-store")
         .header("www-authenticate", 'Bearer realm="canvas-account"')
@@ -627,7 +633,7 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   const accountRoute = (method: "GET" | "POST" | "PUT" | "DELETE", path: string) => app.route({
     method,
     url: path,
-    ...(auth === undefined ? {} : { onRequest: authenticateAccountOnRequest(auth) }),
+    onRequest: authenticateAccountOnRequest(auth),
     handler: async (request, reply) => callApiHandler(handlers.workspace, {
       method: request.method,
       path: request.raw.url,

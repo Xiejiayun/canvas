@@ -13,10 +13,13 @@ function version(value: unknown): number {
 }
 
 export function registerGitHubCopilotRoutes(app: FastifyInstance, auth?: ProductAuthService, services?: GitHubCopilotIntegration): void {
-  const signedIn = async (request: FastifyRequest, reply: FastifyReply): Promise<string | undefined> => {
+  const signedIn = async (request: FastifyRequest, reply: FastifyReply, allowGoogleBearer: boolean): Promise<string | undefined> => {
     let identity;
-    try { identity = await auth?.authenticate(request.headers.cookie); }
-    catch {
+    try {
+      identity = allowGoogleBearer && request.headers.authorization !== undefined
+        ? await auth?.authenticateGoogleAccessToken?.(request.headers.authorization)
+        : await auth?.authenticate(request.headers.cookie);
+    } catch {
       void reply.code(503).send({ error: { code: "authentication_unavailable", message: "Canvas could not verify your session. Try again." } });
       return undefined;
     }
@@ -26,8 +29,8 @@ export function registerGitHubCopilotRoutes(app: FastifyInstance, auth?: Product
     }
     return identity.actorId;
   };
-  const operation = (run: (actorId: string, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) => async (request: FastifyRequest, reply: FastifyReply) => {
-    const actorId = await signedIn(request, reply);
+  const operation = (run: (actorId: string, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>, allowGoogleBearer = true) => async (request: FastifyRequest, reply: FastifyReply) => {
+    const actorId = await signedIn(request, reply, allowGoogleBearer);
     if (actorId === undefined) return reply;
     if (services === undefined) return reply.code(503).send({ error: { code: "not_configured", message: "GitHub Copilot is not configured on this server." } });
     try { return await run(actorId, request, reply); } catch (error) {
@@ -40,7 +43,7 @@ export function registerGitHubCopilotRoutes(app: FastifyInstance, auth?: Product
   };
 
   app.get("/api/account/github-copilot", async (request, reply) => {
-    const actorId = await signedIn(request, reply);
+    const actorId = await signedIn(request, reply, true);
     if (actorId === undefined) return reply;
     try {
       return { enabled: services !== undefined, connection: services === undefined
@@ -55,7 +58,7 @@ export function registerGitHubCopilotRoutes(app: FastifyInstance, auth?: Product
     body(request.body, []);
     const started = await services!.oauth.start(actorId);
     return reply.header("set-cookie", started.stateCookie).send({ authorizationUrl: started.authorizationUrl });
-  }));
+  }, false));
 
   app.get("/api/auth/github-copilot/callback", async (request, reply) => {
     let location = "/?copilot=connected";

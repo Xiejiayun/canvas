@@ -305,9 +305,11 @@ describe("Google authentication", () => {
       headers: { authorization: "Bearer desktop-google-access" },
     });
     expect(account.statusCode).toBe(200);
+    const identity = store.identities.get("desktop-subject");
+    expect(identity).toBeDefined();
     expect(handler).toHaveBeenLastCalledWith(
       { method: "GET", path: "/api/account/model-connection" },
-      { actorId: "google:desktop-subject", email: "owner@example.com", displayName: "Desktop Owner", authMethod: "google" },
+      { actorId: identity!.actorId, email: "owner@example.com", displayName: "Desktop Owner", authMethod: "google" },
       expect.any(AbortSignal),
     );
     expect((await server.inject({
@@ -315,5 +317,62 @@ describe("Google authentication", () => {
       url: "/api/projects/project-1/workspace",
       headers: { authorization: "Bearer desktop-google-access" },
     })).statusCode).toBe(401);
+  });
+
+  it.each(["web-first", "desktop-first"] as const)("resolves browser and native Google login to one canonical actor (%s)", async (order) => {
+    const store = new MemoryGoogleAuthStore();
+    const profiles = new Map([
+      ["Bearer first-google-access", { sub: "google-subject-1", email: "owner@example.com", email_verified: true, name: "Canvas Owner" }],
+      ["Bearer second-google-access", { sub: "google-subject-2", email: "second@example.com", email_verified: true, name: "Second Owner" }],
+    ]);
+    const auth = service(store, {
+      allowedEmails: ["owner@example.com", "second@example.com"],
+      fetchImpl: vi.fn(async (input, init) => {
+        expect(String(input)).toBe("https://openidconnect.googleapis.com/v1/userinfo");
+        const profile = profiles.get(new Headers(init?.headers).get("authorization") ?? "");
+        return profile === undefined ? new Response(null, { status: 401 }) : Response.json(profile);
+      }) as typeof fetch,
+    });
+    const webLogin = async () => {
+      const started = beginState(await auth.beginGoogleLogin());
+      return auth.completeGoogleLogin({ code: "web-code", state: started.state }, started.cookie);
+    };
+    const firstBearer = order === "desktop-first" ? await auth.authenticateGoogleAccessToken!("Bearer first-google-access") : undefined;
+    const web = await webLogin();
+    const native = firstBearer ?? await auth.authenticateGoogleAccessToken!("Bearer first-google-access");
+    expect(native).toEqual(web.identity);
+    expect(native!.actorId).not.toBe("google:google-subject-1");
+    expect(native!.actorId).toBe(store.identities.get("google-subject-1")?.actorId);
+    const sessionToken = cookieValue(web.sessionCookie, "canvas_session");
+    expect(await auth.authenticate(`canvas_session=${sessionToken}`)).toEqual(native);
+
+    const other = await auth.authenticateGoogleAccessToken!("Bearer second-google-access");
+    expect(other?.actorId).toBe(store.identities.get("google-subject-2")?.actorId);
+    expect(other?.actorId).not.toBe(native!.actorId);
+    expect(await auth.authenticateGoogleAccessToken!("Bearer second-google-access")).toEqual(other);
+    expect(await auth.authenticateGoogleAccessToken!("Bearer first-google-access")).toEqual(native);
+    expect(store.identities.size).toBe(2);
+    expect(store.sessions.size).toBe(1);
+  });
+
+  it("does not create canonical identities for unverified, disallowed, or invalid Google bearer credentials", async () => {
+    const store = new MemoryGoogleAuthStore();
+    const upsert = vi.spyOn(store, "upsertIdentity");
+    const fetchImpl = vi.fn(async () => Response.json({ sub: "subject", email: "owner@example.com", email_verified: false }));
+    const auth = service(store, { fetchImpl: fetchImpl as typeof fetch });
+    for (const profile of [
+      { sub: "subject", email: "owner@example.com", email_verified: false },
+      { sub: "subject", email: "not-allowed@example.net", email_verified: true },
+      { sub: "", email: "owner@example.com", email_verified: true },
+    ]) {
+      fetchImpl.mockResolvedValueOnce(Response.json(profile));
+      expect(await auth.authenticateGoogleAccessToken!("Bearer invalid-profile")).toBeUndefined();
+    }
+    expect(upsert).not.toHaveBeenCalled();
+    const calls = fetchImpl.mock.calls.length;
+    expect(await auth.authenticateGoogleAccessToken!("Basic invalid")).toBeUndefined();
+    expect(await auth.authenticateGoogleAccessToken!(`Bearer ${mintProjectApiTokenSecret(() => Buffer.alloc(32, 8))}`)).toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(calls);
+    expect(store.identities.size).toBe(0);
   });
 });

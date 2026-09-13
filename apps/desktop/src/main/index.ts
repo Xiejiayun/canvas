@@ -11,6 +11,8 @@ import { applicationMenuTemplate } from "./application-menu.js";
 import { ModelSettingsStore, type CredentialCipher, type ModelSettingsDraft } from "./model-settings.js";
 import { isExternalUrl } from "./navigation.js";
 import { AccountModelClient } from "./account-model-client.js";
+import { DesktopCopilotService } from "./desktop-copilot-service.js";
+import type { GitHubCopilotDraft } from "../../../product/src/client/github-copilot-client.js";
 
 declare const CANVAS_GOOGLE_CLIENT_ID: string;
 declare const CANVAS_ACCOUNT_ORIGIN: string;
@@ -20,6 +22,7 @@ const developmentRenderer = join(moduleDirectory, "../../../product/dist/desktop
 const packagedRenderer = join(process.resourcesPath, "renderer/index.html");
 let localSessions: LocalSessionStore | undefined;
 let desktopModels: DesktopModelService | undefined;
+let desktopCopilot: DesktopCopilotService | undefined;
 let desktopAccounts: DesktopAccountStore | undefined;
 let googleOAuth: DesktopGoogleOAuthService | undefined;
 let accountMutationQueue = Promise.resolve();
@@ -40,6 +43,11 @@ function modelService(): DesktopModelService {
 function accountStore(): DesktopAccountStore {
   if (desktopAccounts === undefined) throw new Error("Desktop account store is not ready.");
   return desktopAccounts;
+}
+
+function copilotService(): DesktopCopilotService {
+  if (desktopCopilot === undefined) throw new Error("Canvas account server is not configured.");
+  return desktopCopilot;
 }
 
 function googleAuth(): DesktopGoogleOAuthService {
@@ -220,6 +228,13 @@ if (!ownsInstance) {
   ipcMain.handle("models:get-account-settings", () => modelService().getAccountSettings());
   ipcMain.handle("models:save-account-settings", (_event, input: unknown) => modelService().saveAccountSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:remove-account-settings", () => modelService().removeAccountSettings());
+  ipcMain.handle("copilot:get-connection", () => copilotService().getConnection());
+  ipcMain.handle("copilot:start-authorization", () => copilotService().startAuthorization());
+  ipcMain.handle("copilot:get-models", () => copilotService().getModels());
+  ipcMain.handle("copilot:test-connection", (_event, input: GitHubCopilotDraft) => copilotService().testConnection(input));
+  ipcMain.handle("copilot:save-connection", (_event, version: number, input: GitHubCopilotDraft) => copilotService().saveConnection(version, input));
+  ipcMain.handle("copilot:disconnect", (_event, version: number) => copilotService().disconnect(version));
+  ipcMain.handle("copilot:deactivate", () => copilotService().deactivate());
   ipcMain.handle("accounts:get-state", () => accountStore().state());
   ipcMain.handle("accounts:save-google-client", (_event, clientId: unknown) => serializeAccountMutation(() => {
     const state = accountStore().saveClientId(clientId);
@@ -268,18 +283,28 @@ if (!ownsInstance) {
     };
     desktopAccounts = new DesktopAccountStore(join(userData, "account"), cipher, CANVAS_GOOGLE_CLIENT_ID);
     googleOAuth = new DesktopGoogleOAuthService({ openExternal: async (url) => { await shell.openExternal(url); } });
-    const accountModels = CANVAS_ACCOUNT_ORIGIN === ""
-      ? undefined
-      : new AccountModelClient(CANVAS_ACCOUNT_ORIGIN, async () => {
-          const credentials = accountStore().credentials();
-          if (credentials === undefined) throw new Error("Sign in again to use account model settings.");
-          if (Date.parse(credentials.accessTokenExpiresAt) > Date.now() + 60_000) return credentials.accessToken;
-          if (credentials.refreshToken === undefined) throw new Error("Google session expired. Sign in again.");
-          const refreshed = await googleAuth().refreshAccessToken(accountStore().clientId(), credentials.refreshToken);
-          accountStore().updateAccessToken(refreshed.accessToken, refreshed.accessTokenExpiresAt);
-          return refreshed.accessToken;
-        });
-    desktopModels = new DesktopModelService(new ModelSettingsStore(join(userData, "settings"), cipher), fetch, accountModels);
+    const accountAccessToken = async () => {
+      const credentials = accountStore().credentials();
+      if (credentials === undefined) throw new Error("Sign in again to use account model settings.");
+      if (Date.parse(credentials.accessTokenExpiresAt) > Date.now() + 60_000) return credentials.accessToken;
+      if (credentials.refreshToken === undefined) throw new Error("Google session expired. Sign in again.");
+      const refreshed = await googleAuth().refreshAccessToken(accountStore().clientId(), credentials.refreshToken);
+      const current = accountStore().credentials();
+      if (current?.account.actorId !== credentials.account.actorId || current?.refreshToken !== credentials.refreshToken) {
+        throw new Error("Canvas account changed. Retry with the current account.");
+      }
+      accountStore().updateAccessToken(refreshed.accessToken, refreshed.accessTokenExpiresAt);
+      return refreshed.accessToken;
+    };
+    const accountModels = CANVAS_ACCOUNT_ORIGIN === "" ? undefined : new AccountModelClient(
+      CANVAS_ACCOUNT_ORIGIN, accountAccessToken, fetch, () => accountStore().state().account?.actorId,
+    );
+    const modelSettings = new ModelSettingsStore(join(userData, "settings"), cipher);
+    desktopCopilot = CANVAS_ACCOUNT_ORIGIN === "" ? undefined : new DesktopCopilotService(
+      CANVAS_ACCOUNT_ORIGIN, accountAccessToken, modelSettings, async (url) => { await shell.openExternal(url); },
+      fetch, () => accountStore().state().account?.actorId,
+    );
+    desktopModels = new DesktopModelService(modelSettings, fetch, accountModels, desktopCopilot);
     localSessions.setActiveAccount(desktopAccounts.state().account?.actorId);
     installApplicationMenu();
     installNativeDownloads();
@@ -292,6 +317,7 @@ if (!ownsInstance) {
     localSessions?.close();
     localSessions = undefined;
     desktopModels = undefined;
+    desktopCopilot = undefined;
     desktopAccounts = undefined;
     googleOAuth = undefined;
   });

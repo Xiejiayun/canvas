@@ -152,8 +152,12 @@ export class ModelSettingsStore {
     return existsSync(this.#accountSourcePath);
   }
 
-  setAccountSource(enabled: boolean): void {
-    if (enabled) this.#writeAtomic(this.#accountSourcePath, "account\n");
+  usesCopilotSource(): boolean {
+    return this.usesAccountSource() && readFileSync(this.#accountSourcePath, "utf8").trim() === "github-copilot";
+  }
+
+  setAccountSource(enabled: boolean, provider?: "github-copilot"): void {
+    if (enabled) this.#writeAtomic(this.#accountSourcePath, `${provider ?? "account"}\n`);
     else rmSync(this.#accountSourcePath, { force: true });
   }
 

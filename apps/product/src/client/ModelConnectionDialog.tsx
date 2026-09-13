@@ -29,6 +29,10 @@ export function ModelConnectionDialog({
   models,
   accountAvailable = false,
   accountOnly = false,
+  accountId,
+  accountEmail,
+  desktop = false,
+  onConnectAccount,
   copilot,
   copilotState,
   copilotCallback,
@@ -40,6 +44,10 @@ export function ModelConnectionDialog({
   models: ModelConnectionApi;
   accountAvailable?: boolean;
   accountOnly?: boolean;
+  accountId?: string;
+  accountEmail?: string;
+  desktop?: boolean;
+  onConnectAccount?(): void;
   copilot?: GitHubCopilotApi;
   copilotState?: GitHubCopilotState;
   copilotCallback?: GitHubCopilotCallback;
@@ -134,6 +142,10 @@ export function ModelConnectionDialog({
     await copilot.deactivate();
     onCopilotChanged?.(await copilot.getConnection());
   };
+  const updateCopilotConnection = (value: GitHubCopilotState) => {
+    onCopilotChanged?.(value);
+    if (desktop && !value.connection.selected) void models.getSettings().then(setSettings, () => undefined);
+  };
   const persist = (scope: "account" | "local") => {
     if (status !== "idle" || verified !== signature(draft())) return;
     setStatus("saving");
@@ -181,7 +193,7 @@ export function ModelConnectionDialog({
     <section className="desktop-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="model-connection-title">
       <header><div><span><PlugZap size={18} /></span><div><h2 id="model-connection-title">Model connection</h2><p>{copilot === undefined ? "Use a local or hosted OpenAI-compatible API." : "Connect an OpenAI-compatible API or GitHub Copilot."}</p></div></div><button type="button" onClick={onClose} aria-label="Close model settings"><X size={17} /></button></header>
       {copilot === undefined ? null : <div className="desktop-account-content" style={{ paddingBottom: 0 }}><label><span>Provider</span><select value={provider} disabled={busy} onChange={(event) => setProvider(event.target.value as typeof provider)}><option value="openai">OpenAI-compatible API</option><option value="github-copilot">GitHub Copilot</option></select><small>Selecting a provider takes effect after saving its connection.</small></label></div>}
-      {provider === "github-copilot" && copilot !== undefined ? <GitHubCopilotConnection api={copilot} accountAvailable={accountAvailable} initialState={copilotState} callback={copilotCallback} onChanged={(value) => onCopilotChanged?.(value)} /> : <form onSubmit={save}>
+      {provider === "github-copilot" && copilot !== undefined ? <GitHubCopilotConnection key={accountId ?? "anonymous"} api={copilot} accountAvailable={accountAvailable} accountId={accountId} accountEmail={accountEmail} desktop={desktop} onSignIn={onConnectAccount} initialState={copilotState} callback={copilotCallback} onChanged={updateCopilotConnection} /> : <form onSubmit={save}>
         <label><span>API protocol</span><select value={settings.protocol} onChange={(event) => changeSettings((current) => ({ ...current, protocol: event.target.value as DesktopModelSettings["protocol"] }))}><option value="openai-chat-completions">Chat Completions</option><option value="openai-responses">Responses API</option></select><small>Choose the protocol implemented by your model server.</small></label>
         <label><span>Base URL</span><input required type="url" value={settings.baseUrl} onChange={(event) => changeSettings((current) => ({ ...current, baseUrl: event.target.value }))} placeholder="https://provider.example.com/v1" /><small>Loopback HTTP is allowed locally. Remote endpoints must use HTTPS.</small></label>
         <label><span>Model ID</span><input required list="model-connection-options" value={settings.model} onChange={(event) => changeSettings((current) => ({ ...current, model: event.target.value }))} placeholder="Select after testing or enter an ID" /><datalist id="model-connection-options">{availableModels.map((model) => <option key={model} value={model} />)}</datalist></label>

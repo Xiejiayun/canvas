@@ -5,6 +5,7 @@ import { createProductServer, type ProductHttpBoundaryOptions, type ProductServe
 import type { ProductAuthService, ProductRequestIdentity } from "./google-auth";
 
 const GOOGLE: ProductRequestIdentity = { actorId: "canvas-account-1", email: "canvas@example.test", displayName: "Canvas User", authMethod: "google" };
+const DESKTOP_GOOGLE: ProductRequestIdentity = { actorId: "desktop-account-2", email: "desktop@example.test", displayName: "Desktop User", authMethod: "google" };
 const CONNECTION: PublicGitHubCopilotConnection = {
   version: 3, authorized: true, selected: true, githubUser: { id: "123", login: "github-user" }, model: "model-1", timeoutMs: 180_000,
 };
@@ -19,10 +20,11 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()));
 });
 
-function authService(identity: ProductRequestIdentity | undefined): ProductAuthService {
+function authService(identity: ProductRequestIdentity | undefined, googleAccessIdentity?: ProductRequestIdentity): ProductAuthService {
   return {
     publicConfig: () => ({ googleEnabled: true, developmentAuth: false, accessRestricted: false }),
     authenticate: vi.fn(async () => identity),
+    authenticateGoogleAccessToken: vi.fn(async (header) => header === "Bearer desktop-google-access" ? googleAccessIdentity : undefined),
     authenticateApiToken: vi.fn(async () => undefined),
     beginGoogleLogin: async () => { throw new Error("unused"); },
     completeGoogleLogin: async () => { throw new Error("unused"); },
@@ -109,11 +111,11 @@ describe("GitHub Copilot HTTP routes", () => {
     expect(auth.authenticateApiToken).not.toHaveBeenCalled();
   });
 
-  it("enforces the production origin on every mutation, including requests carrying bearer headers", async () => {
+  it("enforces the production origin on cookie mutations and never exempts OAuth start for a bearer header", async () => {
     const services = integration();
     const app = await server({ githubCopilot: services, httpBoundary: PRODUCTION_BOUNDARY });
     for (const request of MUTATIONS) {
-      for (const headers of [{}, { origin: "https://attacker.example" }, { authorization: "Bearer unrelated-api-token" }]) {
+      for (const headers of [{}, { origin: "https://attacker.example" }]) {
         const response = await app.inject({ ...request, headers });
         expect(response.statusCode).toBe(403);
         expect(response.json().error.code).toBe("origin_not_allowed");
@@ -121,9 +123,115 @@ describe("GitHub Copilot HTTP routes", () => {
     }
     expect(services.oauth.start).not.toHaveBeenCalled();
     expect(services.connections.save).not.toHaveBeenCalled();
+    const nativeStart = await app.inject({ ...MUTATIONS[0], headers: { authorization: "Bearer desktop-google-access" } });
+    expect(nativeStart.statusCode).toBe(403);
+    expect(nativeStart.json().error.code).toBe("origin_not_allowed");
     const allowed = await app.inject({ ...MUTATIONS[0], headers: { origin: PRODUCTION_BOUNDARY.publicOrigin! } });
     expect(allowed.statusCode).toBe(200);
     expect(services.oauth.start).toHaveBeenCalledWith(GOOGLE.actorId);
+  });
+
+  it.each([false, true])("accepts native Google bearer reads and mutations independently of cookies (%s)", async (withCookie) => {
+    const services = integration();
+    const auth = authService(GOOGLE, DESKTOP_GOOGLE);
+    const app = await server({ auth, githubCopilot: services, httpBoundary: PRODUCTION_BOUNDARY });
+    const headers = { authorization: "Bearer desktop-google-access", ...(withCookie ? { cookie: "canvas_session=other-account" } : {}) };
+    const reads = [{ method: "GET" as const, url: "/api/account/github-copilot" }, { method: "GET" as const, url: "/api/account/github-copilot/models" }];
+    for (const request of [...reads, ...MUTATIONS.slice(1)]) {
+      const response = await app.inject({ ...request, headers });
+      expect(response.statusCode).toBe(request.method === "DELETE" || request.url.endsWith("/deactivate") ? 204 : 200);
+    }
+    expect(services.connections.status).toHaveBeenCalledWith(DESKTOP_GOOGLE.actorId);
+    expect(services.connections.listModels).toHaveBeenCalledWith(DESKTOP_GOOGLE.actorId);
+    expect(services.connections.test).toHaveBeenCalledWith(DESKTOP_GOOGLE.actorId, DRAFT);
+    expect(services.connections.save).toHaveBeenCalledWith(DESKTOP_GOOGLE.actorId, 2, DRAFT);
+    expect(services.connections.disconnect).toHaveBeenCalledWith(DESKTOP_GOOGLE.actorId, 3);
+    expect(services.connections.deactivate).toHaveBeenCalledWith(DESKTOP_GOOGLE.actorId);
+    expect(auth.authenticate).not.toHaveBeenCalled();
+    expect(auth.authenticateApiToken).not.toHaveBeenCalled();
+    expect(auth.authenticateGoogleAccessToken).toHaveBeenCalledTimes(6);
+  });
+
+  it("never falls back to a valid cookie when an explicit bearer is invalid or malformed", async () => {
+    const services = integration();
+    const auth = authService(GOOGLE, DESKTOP_GOOGLE);
+    const app = await server({ auth, githubCopilot: services, httpBoundary: PRODUCTION_BOUNDARY });
+    for (const authorization of ["Bearer expired-google-access", "Bearer malformed token", "Basic invalid"]) {
+      for (const request of [{ method: "GET" as const, url: "/api/account/github-copilot" }, { method: "GET" as const, url: "/api/account/github-copilot/models" }, ...MUTATIONS.slice(1)]) {
+        const response = await app.inject({ ...request, headers: { authorization, cookie: "canvas_session=valid", origin: PRODUCTION_BOUNDARY.publicOrigin! } });
+        expect(response.statusCode).toBe(401);
+        expect(response.json().error.code).toBe("authentication_required");
+      }
+    }
+    const crossSite = await app.inject({ ...MUTATIONS[2], headers: { authorization: "Bearer expired-google-access", cookie: "canvas_session=valid" } });
+    expect(crossSite.statusCode).toBe(401);
+    expect(auth.authenticate).not.toHaveBeenCalled();
+    expect(auth.authenticateApiToken).not.toHaveBeenCalled();
+    for (const method of Object.values(services.connections)) expect(method).not.toHaveBeenCalled();
+  });
+
+  it.each(["development", "api_token", "service"] as const)("rejects a bearer verifier returning a %s identity", async (authMethod) => {
+    const services = integration();
+    const auth = authService(GOOGLE, { ...DESKTOP_GOOGLE, authMethod });
+    const app = await server({ auth, githubCopilot: services, httpBoundary: PRODUCTION_BOUNDARY });
+    for (const request of [{ method: "GET" as const, url: "/api/account/github-copilot" }, MUTATIONS[2]]) {
+      const response = await app.inject({ ...request, headers: { authorization: "Bearer desktop-google-access", cookie: "canvas_session=valid" } });
+      expect(response.statusCode).toBe(401);
+    }
+    expect(auth.authenticate).not.toHaveBeenCalled();
+    expect(auth.authenticateApiToken).not.toHaveBeenCalled();
+    expect(services.connections.status).not.toHaveBeenCalled();
+    expect(services.connections.save).not.toHaveBeenCalled();
+  });
+
+  it("keeps the bearer CSRF exemption limited to the exact account routes", async () => {
+    const services = integration();
+    const auth = authService(GOOGLE, DESKTOP_GOOGLE);
+    const app = await server({ auth, githubCopilot: services, httpBoundary: PRODUCTION_BOUNDARY });
+    for (const url of ["/api/account/github-copilot-extra", "/api/account/github-copilot/test/extra", "/api/account/model-connection-extra", "/api/account/model-connection/generate/extra", "/api/auth/github-copilot/start"]) {
+      const response = await app.inject({ method: "POST", url, payload: {}, headers: { authorization: "Bearer desktop-google-access", cookie: "canvas_session=valid" } });
+      expect(response.statusCode).toBe(403);
+      expect(response.json().error.code).toBe("origin_not_allowed");
+    }
+    expect(auth.authenticateGoogleAccessToken).not.toHaveBeenCalled();
+    expect(auth.authenticate).not.toHaveBeenCalled();
+  });
+
+  it("keeps OAuth start and callback cookie-only even with a valid native bearer", async () => {
+    const services = integration();
+    const auth = authService(undefined, DESKTOP_GOOGLE);
+    const app = await server({ auth, githubCopilot: services, httpBoundary: PRODUCTION_BOUNDARY });
+    const headers = { authorization: "Bearer desktop-google-access", origin: PRODUCTION_BOUNDARY.publicOrigin! };
+    const start = await app.inject({ ...MUTATIONS[0], headers });
+    expect(start.statusCode).toBe(401);
+    const callback = await app.inject({ method: "GET", url: "/api/auth/github-copilot/callback?code=unused", headers });
+    expect(callback.headers.location).toBe("/?copilotError=session_expired");
+    expect(services.oauth.start).not.toHaveBeenCalled();
+    expect(services.oauth.complete).not.toHaveBeenCalled();
+    expect(auth.authenticateGoogleAccessToken).not.toHaveBeenCalled();
+
+    vi.mocked(auth.authenticate).mockResolvedValue(GOOGLE);
+    const cookieHeaders = { ...headers, cookie: "canvas_session=web-account; canvas_copilot_state=state" };
+    expect((await app.inject({ ...MUTATIONS[0], headers: cookieHeaders })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/api/auth/github-copilot/callback?code=web-code", headers: cookieHeaders })).headers.location).toBe("/?copilot=connected");
+    expect(services.oauth.start).toHaveBeenCalledWith(GOOGLE.actorId);
+    expect(services.oauth.complete).toHaveBeenCalledWith(GOOGLE.actorId, { code: "web-code" }, cookieHeaders.cookie);
+    expect(auth.authenticateGoogleAccessToken).not.toHaveBeenCalled();
+  });
+
+  it("redacts bearer verification failures without falling back to the browser session", async () => {
+    const services = integration();
+    const auth = authService(GOOGLE, DESKTOP_GOOGLE);
+    vi.mocked(auth.authenticateGoogleAccessToken!).mockRejectedValue(new Error(PRIVATE_ERROR));
+    const app = await server({ auth, githubCopilot: services, httpBoundary: PRODUCTION_BOUNDARY });
+    for (const request of [{ method: "GET" as const, url: "/api/account/github-copilot" }, ...MUTATIONS.slice(1)]) {
+      const response = await app.inject({ ...request, headers: { authorization: "Bearer desktop-google-access", cookie: "canvas_session=valid" } });
+      expect(response.statusCode).toBe(503);
+      expect(response.body).not.toContain(PRIVATE_ERROR);
+    }
+    expect(auth.authenticate).not.toHaveBeenCalled();
+    expect(services.connections.status).not.toHaveBeenCalled();
+    expect(services.connections.save).not.toHaveBeenCalled();
   });
 
   it("starts OAuth for the authenticated actor and returns only the authorization URL plus a protected state cookie", async () => {

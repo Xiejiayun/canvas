@@ -127,4 +127,20 @@ describe("DesktopModelService", () => {
     expect(settings.usesAccountSource()).toBe(false);
     expect(settings.resolve().apiKey).toBe("local-secret");
   });
+
+  it("does not clear the new account's Copilot selection when an old settings request finishes", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-model-service-"));
+    directories.push(directory);
+    const settings = new ModelSettingsStore(directory, cipher);
+    settings.setAccountSource(true);
+    let actor = "account-a";
+    const account = new AccountModelClient("https://canvas.example.com", async () => "google-access", async () => {
+      actor = "account-b";
+      settings.setAccountSource(true, "github-copilot");
+      return new Response(null, { status: 404 });
+    }, () => actor);
+    const service = new DesktopModelService(settings, fetch, account);
+    await expect(service.getSettings()).rejects.toThrow("Canvas account changed");
+    expect(settings.usesCopilotSource()).toBe(true);
+  });
 });

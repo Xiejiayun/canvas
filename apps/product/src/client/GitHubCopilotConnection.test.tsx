@@ -69,4 +69,16 @@ describe("GitHub Copilot connection settings", () => {
     expect(desktop).toContain("Save locally");
     expect(desktop).toMatch(/<button type="button"[^>]*>Save to account<\/button>/u);
   });
+
+  it("shows desktop Copilot controls and the matching Google account instruction", () => {
+    const markup = renderToStaticMarkup(<ModelConnectionDialog open desktop models={createBrowserModelConnectionClient()} accountAvailable accountId="canvas-actor" accountEmail="person@example.com" copilot={createGitHubCopilotClient()} copilotState={CONNECTED} onClose={() => undefined} />);
+    expect(markup).toContain("Provider");
+    expect(markup).toContain("Connect in your browser");
+    expect(markup).toContain("same Google account (person@example.com)");
+    for (const action of ["Refresh connection", "Reconnect GitHub", "Test connection", "Use Copilot", "Disconnect"]) expect(markup).toContain(action);
+    expect(markup).not.toContain('type="password"');
+    const requested = renderToStaticMarkup(<ModelConnectionDialog open models={createBrowserModelConnectionClient()} copilot={createGitHubCopilotClient()} copilotCallback={{ settings: true }} onConnectAccount={() => undefined} onClose={() => undefined} />);
+    expect(requested).toContain("Sign in to Canvas");
+    expect(requested).not.toContain("GitHub connected.");
+  });
 });

@@ -57,6 +57,15 @@ jobs:
           }
       - run: pnpm verify
       - run: pnpm desktop:package:windows
+      - name: Verify packaged Windows app and Copilot connection
+        run: pnpm --filter @societas/desktop smoke:windows
+      - name: Upload packaged app verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canvas-windows-verification-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: output/windows-desktop/*/validation/
       - name: Write SHA-256 manifest
         shell: pwsh
         run: |

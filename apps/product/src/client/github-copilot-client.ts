@@ -23,7 +23,7 @@ export interface GitHubCopilotModel { id: string; name: string }
 
 export interface GitHubCopilotApi {
   getConnection(): Promise<GitHubCopilotState>;
-  startAuthorization(): Promise<string>;
+  startAuthorization(): Promise<string | void>;
   getModels(): Promise<GitHubCopilotModel[]>;
   testConnection(connection: GitHubCopilotDraft): Promise<{ ok: true; models: string[]; message: string }>;
   saveConnection(expectedVersion: number, connection: GitHubCopilotDraft): Promise<GitHubCopilotState>;
@@ -31,7 +31,10 @@ export interface GitHubCopilotApi {
   deactivate(): Promise<void>;
 }
 
-export type GitHubCopilotCallback = { connected: true } | { error: string };
+export type GitHubCopilotCallback = { connected: true } | { error: string } | { settings: true };
+
+const SETTINGS_INTENT_KEY = "canvas.github-copilot.settings";
+const SETTINGS_INTENT_TTL_MS = 30 * 60_000;
 
 const CALLBACK_ERRORS: Record<string, string> = {
   access_denied: "GitHub authorization was cancelled. You can connect again when ready.",
@@ -41,17 +44,63 @@ const CALLBACK_ERRORS: Record<string, string> = {
   not_configured: "GitHub Copilot is not configured on this server yet.",
 };
 
-export function readGitHubCopilotCallback(url: URL): { callback?: GitHubCopilotCallback; cleanUrl: URL } {
+export function readGitHubCopilotCallback(url: URL, storage?: Pick<Storage, "getItem">, now = Date.now()): { callback?: GitHubCopilotCallback; cleanUrl: URL } {
   const cleanUrl = new URL(url);
   const error = cleanUrl.searchParams.get("copilotError");
   const connected = cleanUrl.searchParams.get("copilot") === "connected";
+  let pendingSettings = false;
+  try { const expiresAt = Number(storage?.getItem(SETTINGS_INTENT_KEY)); pendingSettings = expiresAt > now && expiresAt <= now + SETTINGS_INTENT_TTL_MS; } catch { /* Browsers can disable session storage. */ }
+  const settings = cleanUrl.searchParams.get("copilotSettings") === "1" || pendingSettings;
   cleanUrl.searchParams.delete("copilot");
   cleanUrl.searchParams.delete("copilotError");
+  cleanUrl.searchParams.delete("copilotSettings");
   return {
     cleanUrl,
     ...(error === null
-      ? connected ? { callback: { connected: true as const } } : {}
+      ? connected ? { callback: { connected: true as const } } : settings ? { callback: { settings: true as const } } : {}
       : { callback: { error: CALLBACK_ERRORS[error] ?? "GitHub authorization failed. Please connect again." } }),
+  };
+}
+
+export function preserveGitHubCopilotSettingsIntent(storage: Pick<Storage, "setItem" | "removeItem">, pending: boolean, now = Date.now()): void {
+  try {
+    if (pending) storage.setItem(SETTINGS_INTENT_KEY, String(now + SETTINGS_INTENT_TTL_MS));
+    else storage.removeItem(SETTINGS_INTENT_KEY);
+  } catch { /* The URL still opens settings when storage is unavailable. */ }
+}
+
+export async function startGitHubCopilotAuthorization(api: GitHubCopilotApi, navigate: (url: string) => void, isCurrent = () => true): Promise<"redirected" | "external" | "stale"> {
+  const url = await api.startAuthorization();
+  if (!isCurrent()) return "stale";
+  if (typeof url === "string") { navigate(url); return "redirected"; }
+  return "external";
+}
+
+export function createGitHubCopilotRefresh(api: GitHubCopilotApi, callbacks: {
+  onConnection(state: GitHubCopilotState): void;
+  onModels(models: GitHubCopilotModel[], state: GitHubCopilotState): void;
+}, now: () => number = Date.now) {
+  let active = true;
+  let pending = false;
+  let lastRefresh = -Infinity;
+  const refresh = async (): Promise<boolean> => {
+    if (!active || pending) return false;
+    pending = true;
+    lastRefresh = now();
+    try {
+      const state = await api.getConnection();
+      if (!active) return false;
+      callbacks.onConnection(state);
+      const models = state.enabled && state.connection.authorized ? await api.getModels() : [];
+      if (!active) return false;
+      callbacks.onModels(models, state);
+      return true;
+    } finally { pending = false; }
+  };
+  return {
+    refresh,
+    refreshOnFocus: () => now() - lastRefresh < 5_000 ? Promise.resolve(false) : refresh(),
+    dispose() { active = false; },
   };
 }
 

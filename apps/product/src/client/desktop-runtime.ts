@@ -1,4 +1,5 @@
 import type { WorkspaceSnapshot } from "./model";
+import type { GitHubCopilotApi } from "./github-copilot-client";
 
 export interface DesktopSessionSummary {
   sessionId: string;
@@ -66,6 +67,7 @@ export interface DesktopAccountState {
 }
 
 export interface CanvasDesktopBridge {
+  readonly copilot: GitHubCopilotApi;
   readonly platform: "win32" | "darwin" | "linux";
   getVersion(): Promise<string>;
   readonly sessions: {

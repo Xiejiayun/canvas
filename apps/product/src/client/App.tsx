@@ -11,7 +11,7 @@ import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
 import { isCanvasDesktop, type DesktopAccountState, type DesktopSessionSummary } from "./desktop-runtime";
 import { createBrowserModelConnectionClient } from "./model-connection-client";
-import { createGitHubCopilotClient, readGitHubCopilotCallback, type GitHubCopilotCallback, type GitHubCopilotState } from "./github-copilot-client";
+import { createGitHubCopilotClient, preserveGitHubCopilotSettingsIntent, readGitHubCopilotCallback, type GitHubCopilotCallback, type GitHubCopilotState } from "./github-copilot-client";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
@@ -197,15 +197,23 @@ export function IntentEntry({
 }
 
 export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot, authUser, initialWorkspaceAccess, onSignOut, onConnectGoogle }: AppProps) {
+  const [desktopAccountState, setDesktopAccountState] = useState<DesktopAccountState>();
+  const effectiveAuthUser = authUser ?? desktopAccountState?.account;
   const browserModels = useMemo(() => createBrowserModelConnectionClient(fetch, { development: import.meta.env.DEV }), []);
-  const copilotApi = useMemo(() => createGitHubCopilotClient(), []);
+  const browserCopilotApi = useMemo(() => createGitHubCopilotClient(), []);
+  const copilotApi = isCanvasDesktop() ? window.canvasDesktop!.copilot : browserCopilotApi;
   const [copilotAccountState, setCopilotAccountState] = useState<{ actorId: string; state: GitHubCopilotState }>();
-  const copilotState = copilotAccountState?.actorId === authUser?.actorId ? copilotAccountState?.state : undefined;
+  const copilotState = copilotAccountState?.actorId === effectiveAuthUser?.actorId ? copilotAccountState?.state : undefined;
   const setCopilotState = useCallback((value: GitHubCopilotState | undefined) => {
-    setCopilotAccountState(value === undefined || authUser === undefined ? undefined : { actorId: authUser.actorId, state: value });
-  }, [authUser]);
-  const [copilotCallback, setCopilotCallback] = useState<GitHubCopilotCallback | undefined>(() => typeof window === "undefined" || isCanvasDesktop() ? undefined : readGitHubCopilotCallback(new URL(window.location.href)).callback);
-  const copilotSelected = !isCanvasDesktop() && authUser !== undefined && copilotState?.enabled === true && copilotState.connection.authorized && copilotState.connection.selected && Boolean(copilotState.connection.model?.trim());
+    setCopilotAccountState(value === undefined || effectiveAuthUser === undefined ? undefined : { actorId: effectiveAuthUser.actorId, state: value });
+  }, [effectiveAuthUser]);
+  const [copilotCallback, setCopilotCallback] = useState<GitHubCopilotCallback | undefined>(() => {
+    if (typeof window === "undefined" || isCanvasDesktop()) return undefined;
+    const url = new URL(window.location.href);
+    try { return readGitHubCopilotCallback(url, window.sessionStorage).callback; }
+    catch { return readGitHubCopilotCallback(url).callback; }
+  });
+  const copilotSelected = effectiveAuthUser !== undefined && copilotState?.enabled === true && copilotState.connection.authorized && copilotState.connection.selected && Boolean(copilotState.connection.model?.trim());
   browserModels.setAccountEnabled(authUser !== undefined);
   const modelApi = isCanvasDesktop() ? window.canvasDesktop!.models : browserModels;
   const adapter = useMemo(
@@ -237,9 +245,15 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const [activeDesktopSessionId, setActiveDesktopSessionId] = useState<string>();
   const [modelSettingsOpen, setModelSettingsOpen] = useState(copilotCallback !== undefined);
   const [modelConfigured, setModelConfigured] = useState<boolean>();
+  const modelSettingsRequest = useRef(0);
   const effectiveModelConfigured = copilotSelected || modelConfigured;
+  const onCopilotChanged = useCallback((value: GitHubCopilotState | undefined) => {
+    setCopilotState(value);
+    if (!isCanvasDesktop()) return;
+    const request = ++modelSettingsRequest.current;
+    void window.canvasDesktop!.models.getSettings().then((settings) => { if (request === modelSettingsRequest.current) setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== ""); }, () => { if (request === modelSettingsRequest.current) setModelConfigured(false); });
+  }, [setCopilotState]);
   const [desktopAccountOpen, setDesktopAccountOpen] = useState(false);
-  const [desktopAccountState, setDesktopAccountState] = useState<DesktopAccountState>();
   const openModelSettings = useCallback(() => {
     setCopilotCallback(undefined);
     setDesktopAccountOpen(false);
@@ -256,7 +270,6 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const desktopSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const desktopSessionLoadRequest = useRef(0);
   const warnBeforeWorkspaceUnload = !isCanvasDesktop() && shouldWarnBeforeWorkspaceUnload(state);
-  const effectiveAuthUser = authUser ?? desktopAccountState?.account;
   const desktopBridge = typeof window === "undefined" ? undefined : window.canvasDesktop;
   const effectiveSignOut = authUser !== undefined
     ? onSignOut
@@ -310,18 +323,24 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
 
   useEffect(() => {
     let active = true;
+    const request = ++modelSettingsRequest.current;
     void modelApi.getSettings().then((settings) => {
-      if (active) setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== "");
-    }, () => { if (active) setModelConfigured(false); });
-    return () => { active = false; };
-  }, [authUser, modelApi]);
+      if (active && request === modelSettingsRequest.current) setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== "");
+    }, () => { if (active && request === modelSettingsRequest.current) setModelConfigured(false); });
+    return () => { active = false; modelSettingsRequest.current += 1; };
+  }, [effectiveAuthUser, modelApi]);
 
   useEffect(() => {
-    if (isCanvasDesktop() || authUser === undefined) return;
+    if (effectiveAuthUser === undefined) return;
     let active = true;
-    void copilotApi.getConnection().then((value) => { if (active) setCopilotState(value); }, () => { if (active) setCopilotState(undefined); });
+    void copilotApi.getConnection().then((value) => { if (active) onCopilotChanged(value); }, () => { if (active) onCopilotChanged(undefined); });
     return () => { active = false; };
-  }, [authUser, copilotApi, setCopilotState]);
+  }, [effectiveAuthUser, copilotApi, onCopilotChanged]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || isCanvasDesktop() || copilotCallback === undefined) return;
+    try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, "settings" in copilotCallback && effectiveAuthUser === undefined); } catch { /* Storage can be disabled. */ }
+  }, [copilotCallback, effectiveAuthUser]);
 
   useEffect(() => {
     if (typeof window === "undefined" || isCanvasDesktop()) return;
@@ -938,5 +957,5 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const content = state.stage === "entry"
     ? <IntentEntry state={state} dispatch={dispatch} authUser={effectiveAuthUser} onSignOut={effectiveSignOut} sessions={isCanvasDesktop() ? desktopSessions : undefined} activeSessionId={activeDesktopSessionId} modelConfigured={effectiveModelConfigured} onConnectGoogle={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} onCreate={createWorkspace} onNewSession={newSession} onOpenSettings={openModelSettings} onOpenSession={openSession} onOpenWorkflow={isCanvasDesktop() ? undefined : () => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />
     : <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell state={state} operator={operator} view={workspaceView} authUser={effectiveAuthUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={effectiveSignOut} onOpenDesktopAccount={isCanvasDesktop() ? openDesktopAccount : undefined} onOpenDesktopSettings={isCanvasDesktop() ? openModelSettings : undefined} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => { if (typeof window !== "undefined") { const url = new URL(window.location.href); url.searchParams.delete("view"); window.history.replaceState(window.history.state, "", url); } setWorkspaceView("canvas"); dispatch({ type: "returnHome" }); }} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
-  return <>{content}{!modelSettingsOpen ? null : <Suspense fallback={null}><ModelConnectionDialog key={effectiveAuthUser?.actorId ?? "anonymous"} open models={modelApi} accountAvailable={effectiveAuthUser !== undefined} accountOnly={!isCanvasDesktop() && authUser !== undefined} copilot={isCanvasDesktop() ? undefined : copilotApi} copilotState={copilotState} copilotCallback={copilotCallback} onCopilotChanged={setCopilotState} onSaved={(settings) => setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== "")} onClose={() => setModelSettingsOpen(false)} /></Suspense>}{!isCanvasDesktop() || !desktopAccountOpen ? null : <Suspense fallback={null}><DesktopAccountDialog open onState={(accountState) => { setDesktopAccountState(accountState); void modelApi.getSettings().then((settings) => setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== ""), () => undefined); }} onClose={() => setDesktopAccountOpen(false)} /></Suspense>}</>;
+  return <>{content}{!modelSettingsOpen ? null : <Suspense fallback={null}><ModelConnectionDialog key={effectiveAuthUser?.actorId ?? "anonymous"} open models={modelApi} accountAvailable={effectiveAuthUser !== undefined} accountOnly={!isCanvasDesktop() && authUser !== undefined} copilot={copilotApi} desktop={isCanvasDesktop()} accountId={effectiveAuthUser?.actorId} accountEmail={effectiveAuthUser?.email} onConnectAccount={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} copilotState={copilotState} copilotCallback={copilotCallback} onCopilotChanged={onCopilotChanged} onSaved={(settings) => { modelSettingsRequest.current += 1; setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== ""); }} onClose={() => { setModelSettingsOpen(false); if (!isCanvasDesktop()) { try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, false); } catch { /* Storage can be disabled. */ } } }} /></Suspense>}{!isCanvasDesktop() || !desktopAccountOpen ? null : <Suspense fallback={null}><DesktopAccountDialog open onState={setDesktopAccountState} onClose={() => setDesktopAccountOpen(false)} /></Suspense>}</>;
 }

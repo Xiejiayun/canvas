@@ -12,6 +12,18 @@ export interface AccountPrototypeInput {
   artifactKind: string;
 }
 
+export class CanvasAccountChangedError extends Error {
+  constructor() {
+    super("Canvas account changed. Reload model settings.");
+    this.name = "CanvasAccountChangedError";
+  }
+}
+
+interface AccountResponse {
+  response: Response;
+  actorId: string | undefined;
+}
+
 export function normalizeCanvasAccountOrigin(value: string): string {
   if (value.trim() === "") throw new Error("Canvas account server is not configured.");
   let url: URL;
@@ -47,58 +59,95 @@ export class AccountModelClient {
   readonly #origin: string;
   readonly #accessToken: () => Promise<string>;
   readonly #fetch: typeof fetch;
-  #connection: AccountModelSettings | undefined;
+  readonly #currentActor: () => string | undefined;
+  #connection: { actorId: string | undefined; settings: AccountModelSettings } | undefined;
 
-  constructor(origin: string, accessToken: () => Promise<string>, fetchImpl: typeof fetch = fetch) {
+  constructor(origin: string, accessToken: () => Promise<string>, fetchImpl: typeof fetch = fetch, currentActor: () => string | undefined = () => undefined) {
     this.#origin = normalizeCanvasAccountOrigin(origin);
     this.#accessToken = accessToken;
     this.#fetch = fetchImpl;
+    this.#currentActor = currentActor;
   }
 
-  async #request(path: string, init: RequestInit = {}): Promise<Response> {
-    const token = await this.#accessToken();
-    const response = await this.#fetch(`${this.#origin}${path}`, {
-      ...init,
-      headers: { ...Object.fromEntries(new Headers(init.headers)), authorization: `Bearer ${token}` },
-      redirect: "error",
-      signal: init.signal ?? AbortSignal.timeout(300_000),
-    });
+  #assertActor(actorId: string | undefined): void {
+    if (this.#currentActor() !== actorId) throw new CanvasAccountChangedError();
+  }
+
+  #cachedConnection(): AccountModelSettings | undefined {
+    if (this.#connection?.actorId !== this.#currentActor()) this.#connection = undefined;
+    return this.#connection?.settings;
+  }
+
+  #response(request: AccountResponse): Response {
+    this.#assertActor(request.actorId);
+    return request.response;
+  }
+
+  async #body(request: AccountResponse, label: string): Promise<Record<string, unknown>> {
+    let value: unknown;
+    try { value = await request.response.json(); }
+    finally { this.#assertActor(request.actorId); }
+    return record(value, label);
+  }
+
+  async #request(path: string, init: RequestInit = {}): Promise<AccountResponse> {
+    const actorId = this.#currentActor();
+    this.#cachedConnection();
+    let token: string;
+    try { token = await this.#accessToken(); }
+    finally { this.#assertActor(actorId); }
+    let response: Response;
+    try {
+      response = await this.#fetch(`${this.#origin}${path}`, {
+        ...init,
+        credentials: "omit",
+        headers: { ...Object.fromEntries(new Headers(init.headers)), authorization: `Bearer ${token}` },
+        redirect: "error",
+        signal: init.signal ?? AbortSignal.timeout(300_000),
+      });
+    } finally { this.#assertActor(actorId); }
     if (response.status === 401) throw new Error("Canvas account authentication expired. Sign in again.");
-    return response;
+    return { response, actorId };
   }
 
   async getSettings(): Promise<AccountModelSettings | undefined> {
-    const response = await this.#request("/api/account/model-connection");
+    const request = await this.#request("/api/account/model-connection");
+    const response = this.#response(request);
     if (response.status === 404) {
       this.#connection = undefined;
       return undefined;
     }
     if (!response.ok) throw new Error(`Canvas account model connection failed with HTTP ${response.status}.`);
-    const value = accountSettings(record(await response.json(), "Account model response")["connection"]);
-    this.#connection = value;
+    const value = accountSettings((await this.#body(request, "Account model response"))["connection"]);
+    this.#assertActor(request.actorId);
+    this.#connection = { actorId: request.actorId, settings: value };
     return structuredClone(value);
   }
 
   async saveSettings(connection: ModelSettingsDraft): Promise<AccountModelSettings> {
-    const response = await this.#request("/api/account/model-connection", {
+    const request = await this.#request("/api/account/model-connection", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ expectedVersion: this.#connection?.version ?? 0, connection }),
+      body: JSON.stringify({ expectedVersion: this.#cachedConnection()?.version ?? 0, connection }),
     });
+    const response = this.#response(request);
     if (!response.ok) throw new Error(`Canvas account model connection save failed with HTTP ${response.status}.`);
-    const value = accountSettings(record(await response.json(), "Account model response")["connection"]);
-    this.#connection = value;
+    const value = accountSettings((await this.#body(request, "Account model response"))["connection"]);
+    this.#assertActor(request.actorId);
+    this.#connection = { actorId: request.actorId, settings: value };
     return structuredClone(value);
   }
 
   async testConnection(connection: ModelSettingsDraft): Promise<{ ok: true; models: string[]; message: string }> {
-    const response = await this.#request("/api/account/model-connection/test", {
+    const request = await this.#request("/api/account/model-connection/test", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ connection }),
     });
+    const response = this.#response(request);
     if (!response.ok) throw new Error(`Canvas account model connection test failed with HTTP ${response.status}.`);
-    const body = record(await response.json(), "Account model test response");
+    const body = await this.#body(request, "Account model test response");
+    this.#assertActor(request.actorId);
     if (body["ok"] !== true || !Array.isArray(body["models"]) || typeof body["message"] !== "string") {
       throw new Error("Account model test response is malformed.");
     }
@@ -106,25 +155,30 @@ export class AccountModelClient {
   }
 
   async removeSettings(): Promise<void> {
-    const connection = this.#connection ?? await this.getSettings();
+    const actorId = this.#currentActor();
+    const connection = this.#cachedConnection() ?? await this.getSettings();
+    this.#assertActor(actorId);
     if (connection === undefined) return;
-    const response = await this.#request("/api/account/model-connection", {
+    const request = await this.#request("/api/account/model-connection", {
       method: "DELETE",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ expectedVersion: connection.version }),
     });
+    const response = this.#response(request);
     if (response.status !== 204) throw new Error(`Canvas account model connection removal failed with HTTP ${response.status}.`);
     this.#connection = undefined;
   }
 
   async generatePrototype(input: AccountPrototypeInput): Promise<{ document: unknown; providerId: string }> {
-    const response = await this.#request("/api/account/model-connection/generate", {
+    const request = await this.#request("/api/account/model-connection/generate", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
     });
+    const response = this.#response(request);
     if (!response.ok) throw new Error(`Canvas account prototype generation failed with HTTP ${response.status}.`);
-    const body = record(await response.json(), "Account prototype response");
+    const body = await this.#body(request, "Account prototype response");
+    this.#assertActor(request.actorId);
     if (typeof body["providerId"] !== "string" || body["document"] === undefined) throw new Error("Account prototype response is malformed.");
     return { document: structuredClone(body["document"]), providerId: body["providerId"] };
   }

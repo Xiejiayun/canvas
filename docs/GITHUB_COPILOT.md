@@ -1,10 +1,18 @@
 # GitHub Copilot connections
 
-Canvas Web can use a signed-in user's GitHub Copilot subscription for editable Web, Mobile, and Diagram prototype generation. Users sign in to Canvas with Google, open **Model connection → GitHub Copilot**, authorize their GitHub account, choose a model, test the connection, and select **Use Copilot**. Account login and Copilot authorization are separate.
+Canvas Web and Windows Desktop can use a signed-in user's GitHub Copilot subscription for editable Web, Mobile, and Diagram prototype generation. Users sign in to Canvas with Google, open **Model connection → GitHub Copilot**, authorize their GitHub account, choose a model, test the connection, and select **Use Copilot**. Account login and Copilot authorization are separate.
 
 OpenAI-compatible settings remain saved when Copilot is selected. Saving an OpenAI connection switches generation back without removing the Copilot authorization. Disconnect removes the stored Copilot credentials and pending authorization attempts. A user can also revoke the OAuth App in their GitHub settings.
 
 This connection covers prototype generation using the selected Copilot model. Background research, image workflows, and desktop-local SDK execution are unchanged. An explicit request for a different model is rejected rather than recording incorrect model provenance.
+
+## Windows Desktop
+
+Desktop 0.1.1 adds the same account connection to **Model Settings → GitHub Copilot**. **Connect GitHub** opens the configured Canvas website in the system browser. Sign into that website with the same Google account shown in the desktop app, then authorize GitHub. Return to Canvas Desktop and select **Refresh connection**, choose a model, test it, and select **Use Copilot**. An authorization belonging to a different Canvas account will not appear in the desktop account.
+
+The desktop main process sends its Google bearer token only to the configured Canvas account origin. Neither Google nor GitHub tokens are placed in the browser URL or exposed through the renderer bridge. GitHub OAuth still uses the server's cookie-bound flow, and both the Client Secret and GitHub credentials remain on the server. Copilot generation requires internet access and uses the server SDK; local OpenAI-compatible connections remain available via **Save locally**. A saved Copilot selection survives restarting the app and does not silently fall back to a local provider during a server outage.
+
+Build with `CANVAS_ACCOUNT_ORIGIN=https://canvas.jeremyxie.com` and the existing public Google Desktop OAuth client ID in `CANVAS_GOOGLE_CLIENT_ID`. No GitHub Client Secret is a desktop build setting. Deploy the desktop bearer account endpoints before using this package with production.
 
 ## OAuth App
 
@@ -58,7 +66,7 @@ Configure these repository variables:
 
 GitHub Actions variable names cannot start with `GITHUB_`; the application runtime still receives `GITHUB_COPILOT_CLIENT_ID`.
 
-The deployment identity has a federated credential with issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`, and exact subject `repo:Xiejiayun/canvas:ref:refs/heads/main`. Its roles are Container Apps Contributor on this app and AcrPush plus Reader on this registry. It has no reusable client secret and no Key Vault data-access role.
+The deployment identity has a federated credential with issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`, and exact subject `repo:Xiejiayun@1501768/canvas@1302555105:ref:refs/heads/main`. GitHub uses immutable account/repository IDs for this repository's OIDC subject; verify the actual subject before configuring another repository. Its roles are Container Apps Contributor on this app and the linked `canvas-env` environment, Managed Identity Operator only on the existing `canvas-runtime` identity, plus AcrPush and Reader on this registry. The environment-scoped assignment supplies the read/join permission required by Container App updates; this role does not grant environment write or delete permission. The identity-scoped assignment allows updates that retain the app's existing user-assigned identity reference. It has no reusable client secret and no Key Vault data-access role.
 
 Store **`github-copilot-client-secret`** in the existing Key Vault. The deployment derives its vault and runtime identity from the app's existing Google secret reference and adds a reference to this new secret. Product reads `/mnt/product-secrets/github-copilot-client-secret`; the secret value never enters GitHub variables, workflow parameters, source code, or image layers. The callback uses the existing Product HTTPS origin.
 
