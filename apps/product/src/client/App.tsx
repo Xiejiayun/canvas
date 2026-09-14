@@ -184,7 +184,6 @@ export function IntentEntry({
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [sessionQuery, setSessionQuery] = useState("");
   const workspaceOwner = authUser?.displayName ?? "Personal";
-  const workspaceLabel = authUser === undefined ? "Personal workspace" : `${workspaceOwner}'s workspace`;
   const recentCreatedAt = state.history.at(-1)?.createdAt;
   const availableSessions = sessions ?? (hasSession && state.projectId !== undefined ? [{
     sessionId: state.projectId,
@@ -209,9 +208,6 @@ export function IntentEntry({
           <span className="brand-symbol"><CanvasBrandIcon size={36} /></span>
           <span><span className="brand-title"><strong>Canvas</strong><span className="brand-version" aria-label={`Canvas version ${canvasVersion}`}>v{canvasVersion}</span></span><small>Agent workspace</small></span>
         </header>
-        <div className="workspace-switcher" aria-label={workspaceLabel}>
-          <span>{workspaceOwner.slice(0, 1).toUpperCase()}</span><strong>{workspaceLabel}</strong>
-        </div>
         <div className="session-actions">
           <label className="session-search"><Search size={15} /><input type="search" name="session-search" autoComplete="off" value={sessionQuery} onChange={(event) => setSessionQuery(event.target.value)} placeholder="Search…" aria-label="Search sessions" /></label>
           <button className="new-session" type="button" aria-label="New session" title="New session" disabled={openingSession} onClick={newSession}><Plus size={17} /></button>

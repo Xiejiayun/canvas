@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Sparkles, Trash2, Type, Undo2, UserRound, X } from "lucide-react";
+import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, Type, Undo2, UserRound, X } from "lucide-react";
 import {
   MAX_ARTIFACT_REFERENCE_PINS,
   buildPromptContextProjection,
@@ -162,7 +162,7 @@ export function CanvasToolDock({ state, selected, readOnly, draftActionPending, 
   const canConnect = selected?.kind === "diagram" || (connectionSource?.kind === "component" && connectionSource.controlType !== "input" && sourcePage !== undefined && targetPage !== undefined && sourcePage.id !== targetPage.id);
   return <div className="canvas-tool-dock" role="group" aria-label="Canvas tools">
     <button className={state.tool === "select" ? "active" : ""} type="button" title="Select · V" aria-label="Select" aria-pressed={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={17} /></button>
-    <button type="button" title={`Ask Canvas · ${modifierLabel} K`} aria-label="Ask Canvas" disabled={readOnly} onClick={onFocusPrompt}><Sparkles size={17} /></button>
+    <button type="button" title={`Ask Canvas · ${modifierLabel} K`} aria-label="Ask Canvas" disabled={readOnly} onClick={onFocusPrompt}><CanvasBrandIcon size={17} /></button>
     <span className="dock-divider" aria-hidden="true" />
     <details className="dock-menu" hidden={htmlApp}><summary aria-label="Insert objects" title="Insert objects"><Plus size={17} /><ChevronDown size={11} /></summary><div className="dock-menu-panel">
       <button type="button" aria-label="Add text" disabled={readOnly || htmlApp} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onAddNode("text"); }}><Type size={16} /><span>Add text</span></button>
@@ -447,7 +447,7 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
       }} />)}
       <GeneratedSourceFiles files={isHtmlPrototype(selectedSourcePrototype) ? [...selectedSourcePrototype.html.files, ...(selectedSourcePrototype.sourceFiles ?? [])] : selectedSourcePrototype?.sourceFiles} title={selectedSourcePrototype?.title} />
       {operator.selected === undefined && operator.rejection !== undefined ? <p className="candidate-warning" role="alert">{operator.rejection.message}</p> : null}
-      {!hasActivity ? <div className="assistant-empty"><Sparkles size={18} /><strong>Build with Canvas</strong><p>{isHtmlPrototype(selectedSourcePrototype) ? "Describe how this App should look or behave. Select Prototype scope to ask Canvas to revise its source, then review the interactive result." : "Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects."}</p></div> : <>
+      {!hasActivity ? <div className="assistant-empty"><CanvasBrandIcon size={18} /><strong>Build with Canvas</strong><p>{isHtmlPrototype(selectedSourcePrototype) ? "Describe how this App should look or behave. Select Prototype scope to ask Canvas to revise its source, then review the interactive result." : "Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects."}</p></div> : <>
         <div className="assistant-day"><span>{activityDay}</span></div>
         {creator === undefined ? null : <div className="assistant-created"><span>{creator.slice(0, 1).toUpperCase()}</span><p>Canvas created by <strong>{creator}</strong>{activityAt === undefined ? null : <time dateTime={activityAt}>{UI_DATE_FORMATTER.format(new Date(activityAt))}</time>}</p></div>}
         {messages.map((message) => message.role === "user"
