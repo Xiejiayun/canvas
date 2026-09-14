@@ -15,6 +15,8 @@ import {
 import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 import { GenerationInteractionBroker } from "./generation-interactions.js";
 import { registerGitHubCopilotRoutes } from "./github-copilot.js";
+import { GenerationFailure, generationFailureDetails } from "@societas/product-runtime/generation-failure";
+import { createGenerationLog } from "./generation-logging.js";
 
 import {
   registerGoogleAuthRoutes,
@@ -414,6 +416,19 @@ async function callApiHandler(
     && (/^\/api\/projects\/[^/]+\/generations$/u.test(requestPath(request))
       || requestPath(request) === "/api/account/model-connection/generate");
   if (generationRoute) reply.header("vary", "Accept");
+  const generationLog = generationRoute ? createGenerationLog(request, GENERATION_INTERACTIONS.get(request.server)!.timeoutMs) : undefined;
+  if (generationLog !== undefined) reply.header("x-generation-id", generationLog.diagnosticId);
+  const failedGeneration = (error: unknown, cancelled: boolean): ApiHandlerResponse => {
+    const failure = generationFailureDetails(error);
+    return {
+      statusCode: cancelled ? 499 : error instanceof GenerationFailure ? 502 : 500,
+      body: { error: cancelled
+        ? { code: "generation_cancelled", message: "Generation was cancelled." }
+        : error instanceof GenerationFailure
+          ? { code: failure.code, message: failure.message, ...(failure.diagnostic === undefined ? {} : { detail: failure.diagnostic }) }
+          : { code: "generation_failed", message: "Generation could not be completed." } },
+    };
+  };
   if (acceptsProgress && generationRoute) {
     const stream = new PassThrough();
     const controller = new AbortController();
@@ -434,10 +449,16 @@ async function callApiHandler(
     );
     void (async () => {
       try {
-        const response = await handler(raw, identity, controller.signal, (progress) => { if (!controller.signal.aborted) write({ type: "progress", progress }); }, scope?.onInteraction);
+        const response = generationLog!.finish(await handler(raw, identity, controller.signal, (progress) => {
+          if (!controller.signal.aborted) {
+            generationLog!.progress(progress);
+            write({ type: "progress", progress });
+          }
+        }, scope?.onInteraction));
         write({ type: "result", statusCode: response.statusCode, body: response.body });
-      } catch {
-        write({ type: "result", statusCode: controller.signal.aborted ? 499 : 500, body: { error: { code: controller.signal.aborted ? "generation_cancelled" : "generation_failed", message: controller.signal.aborted ? "Generation was cancelled." : "Generation could not be completed." } } });
+      } catch (error) {
+        const response = generationLog!.finish(failedGeneration(error, controller.signal.aborted));
+        write({ type: "result", statusCode: response.statusCode, body: response.body });
       } finally {
         scope?.close();
         stream.end();
@@ -445,7 +466,13 @@ async function callApiHandler(
     })();
     return reply.send(stream);
   }
-  const response = await handler(raw, identity);
+  let response: ApiHandlerResponse;
+  try { response = await handler(raw, identity); }
+  catch (error) {
+    if (generationLog === undefined) throw error;
+    response = failedGeneration(error, false);
+  }
+  response = generationLog?.finish(response) ?? response;
   for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
   return reply.code(response.statusCode).send(response.body);
 }

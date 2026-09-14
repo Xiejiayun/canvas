@@ -7,6 +7,7 @@ import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider, U
 import { AccountPrototypeSemanticEditProvider } from "../src/account-prototype-semantic-edit-provider.js";
 import { PERSISTED_ARTIFACT_EDIT_SCHEMA } from "../src/scoped-artifact-edit.js";
 import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
+import { generationFailureDetails } from "../src/generation-failure.js";
 
 function promptContext(): PromptContextProjection {
   return {
@@ -134,8 +135,16 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     assert.deepEqual(result.document.sourceFiles, original.sourceFiles);
     assert.deepEqual(result.previewRefs, [title.id]);
     phase = "reject";
-    await assert.rejects(account.edit(edit), /artifact identity/u);
+    await assert.rejects(account.edit(edit), (error: unknown) => {
+      const details = generationFailureDetails(error);
+      assert.equal(details.code, "generation_artifact_invalid");
+      assert.equal(details.diagnostic?.stage, "artifact_validation");
+      assert.equal(details.diagnostic?.attempt, 2);
+      return true;
+    });
     assert.equal(requests.length, 5, "Repeated invalid canonical output stops after the existing single repair.");
+    const identityRepairPrompt = protocol === "openai-responses" ? requests[4]!["input"] : (requests[4]!["messages"] as { content: string }[]).at(-1)!.content;
+    assert.match(String(identityRepairPrompt), /artifact identity/u);
   });
 }
 
@@ -329,7 +338,14 @@ test("Aerial provider fails closed on an upstream error", async () => {
     prototypeId: "prototype-2",
     intent: "Design a reliable API",
     now: "2026-07-19T00:00:00.000Z",
-  }), /HTTP 503/);
+  }), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_upstream_rejected");
+    assert.equal(details.diagnostic?.httpStatus, 503);
+    assert.equal(details.diagnostic?.stage, "request");
+    assert.equal(details.diagnostic?.attempt, 1);
+    return true;
+  });
 });
 
 test("Aerial provider asks the model to repair an invalid graph before closing it", async () => {

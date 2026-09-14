@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { GenerationFailure, generationFailureDetails, generationFailureDiagnostic, isGenerationFailureCode } from "../src/generation-failure.js";
+import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationInput } from "../src/prototype-generation-provider.js";
+
+const input: PrototypeGenerationInput = { kind: "architecture", prototypeId: "failure-test", intent: "private user prompt", now: "2026-09-14T00:00:00.000Z" };
+
+test("generation failures copy only safe operational metadata and keep it immutable", () => {
+  const raw = { provider: "copilot-sdk" as const, stage: "task" as const, taskKind: "workspace" as const, model: "gpt-5.6-sol", stepIndex: 2, attempt: 2, elapsedMs: 180_003, timeoutMs: 180_000, message: "private error", cause: new Error("secret"), prompt: "private prompt", token: "secret", stack: "private trace" };
+  const failure = new GenerationFailure("generation_task_incomplete", raw);
+  raw.model = "changed-model";
+  assert.deepEqual(generationFailureDetails(failure), {
+    code: "generation_task_incomplete",
+    message: "The generation provider did not complete the active TODO.",
+    diagnostic: { provider: "copilot-sdk", stage: "task", model: "gpt-5.6-sol", taskKind: "workspace", stepIndex: 2, attempt: 2, elapsedMs: 180_003, timeoutMs: 180_000 },
+  });
+  assert.equal(Object.isFrozen(failure), true);
+  assert.equal(Object.isFrozen(failure.diagnostic), true);
+});
+
+test("unknown errors and forged provider failures cannot supply public messages or log fields", () => {
+  for (const error of [new Error("Bearer secret-token"), { code: "generation_timeout", message: "private error", diagnostic: { provider: "copilot-sdk", stage: "task", token: "secret" } }, null]) {
+    assert.deepEqual(generationFailureDetails(error), { code: "generation_provider_failed", message: "The configured generation provider could not produce a valid draft." });
+  }
+  assert.deepEqual(generationFailureDetails(new GenerationFailure("generation_provider_failed")), { code: "generation_provider_failed", message: "The configured generation provider could not produce a valid draft." });
+  assert.equal(isGenerationFailureCode("generation_timeout"), true);
+  assert.equal(isGenerationFailureCode("Bearer secret-token"), false);
+  assert.equal(isGenerationFailureCode("toString"), false);
+});
+
+test("HTTP diagnostic parsing rejects secret-bearing model identifiers and invalid scalar values", () => {
+  for (const model of ["Bearer secret", "https://host.test/model?key=secret", "github_pat_private", "ghp_private", "sk-secret", "x".repeat(97)]) {
+    assert.deepEqual(generationFailureDiagnostic({ provider: "openai-compatible", stage: "request", model, stepIndex: -1, attempt: Infinity, elapsedMs: NaN, timeoutMs: "secret", httpStatus: 600, taskKind: "secret task label", error: "private" }), { provider: "openai-compatible", stage: "request" });
+  }
+  assert.equal(generationFailureDiagnostic({ provider: "secret", stage: "request" }), undefined);
+  assert.equal(generationFailureDiagnostic({ provider: "copilot-sdk", stage: "private user content" }), undefined);
+});
+
+for (const phase of ["authentication", "request", "response", "artifact_validation"] as const) test(`OpenAI diagnostics redact provider data from ${phase} failures`, async () => {
+  let calls = 0;
+  const provider = new OpenAiPrototypeGenerationProvider({
+    protocol: "openai-responses", baseUrl: "https://private-host.test?key=secret", model: "gpt-5.6-sol", timeoutMs: 1_000, apiKeyFile: "private-key-path",
+    readApiKey: async () => { if (phase === "authentication") throw new Error("private-key-path secret-token"); return "secret-token"; },
+    fetchImpl: (async () => {
+      calls += 1;
+      if (phase === "request") throw new TypeError("secret-token upstream response");
+      if (phase === "response") return new Response("secret-token invalid JSON");
+      return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify({ private: "secret-token invalid artifact" }) }] }] });
+    }) as typeof fetch,
+  });
+  await assert.rejects(provider.generate(input), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, phase === "authentication" ? "generation_provider_authentication_failed" : phase === "response" ? "generation_response_invalid" : phase === "artifact_validation" ? "generation_artifact_invalid" : "generation_provider_failed");
+    assert.equal(details.diagnostic?.provider, "openai-compatible");
+    assert.equal(details.diagnostic?.stage, phase);
+    assert.equal(details.diagnostic?.attempt, phase === "authentication" ? undefined : phase === "artifact_validation" ? 2 : 1);
+    assert.doesNotMatch(JSON.stringify(details), /secret-token|private-host|private-key-path|private user prompt|cause|stack/);
+    return true;
+  });
+  assert.equal(calls, phase === "authentication" ? 0 : phase === "artifact_validation" ? 2 : 1);
+});
+
+test("OpenAI request timeouts preserve elapsed time and configured timeout", async () => {
+  const provider = new OpenAiPrototypeGenerationProvider({
+    protocol: "openai-responses", baseUrl: "https://provider.example.test", model: "gpt-5.6-sol", timeoutMs: 10,
+    fetchImpl: (async (_url, options) => new Promise<Response>((_resolve, reject) => {
+      const watchdog = setTimeout(() => reject(new Error("Timeout was not enforced")), 1_000);
+      options!.signal!.addEventListener("abort", () => { clearTimeout(watchdog); reject(options!.signal!.reason); }, { once: true });
+    })) as typeof fetch,
+  });
+  await assert.rejects(provider.generate(input), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_timeout");
+    assert.equal(details.diagnostic?.stage, "request");
+    assert.equal(details.diagnostic?.timeoutMs, 10);
+    assert.equal(details.diagnostic?.attempt, 1);
+    assert.ok((details.diagnostic?.elapsedMs ?? -1) >= 0);
+    return true;
+  });
+});

@@ -18,7 +18,8 @@ import {
   type PublicModelConnection,
   type ModelEndpointResolver,
 } from "./model-connection.js";
-import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationProgress, type PrototypeGenerationProvider } from "./prototype-generation-provider.js";
+import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationInput, type PrototypeGenerationProgress, type PrototypeGenerationProvider } from "./prototype-generation-provider.js";
+import { GenerationFailure, generationFailureDetails } from "./generation-failure.js";
 import type { GitHubCopilotConnectionService } from "./github-copilot-connection.js";
 
 export interface UserModelConnectionStorePort {
@@ -196,7 +197,7 @@ export class UserModelConnectionService {
     if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind)) {
       throw new TypeError("Requested prototype kind is unsupported.");
     }
-    return this.providerFor(actorId).generate({
+    const generationInput: PrototypeGenerationInput = {
       kind: artifactKind as Exclude<DemoGenerationKind, "blank">,
       prototypeId: prototypeId.trim(),
       intent: intent.trim(),
@@ -205,7 +206,9 @@ export class UserModelConnectionService {
       ...(signal === undefined ? {} : { signal }),
       ...(onProgress === undefined ? {} : { onProgress }),
       ...(onInteraction === undefined ? {} : { onInteraction }),
-    });
+    };
+    try { return await this.providerFor(actorId).generate(generationInput); }
+    catch (error) { throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_provider_failed"); }
   }
 }
 
@@ -285,6 +288,10 @@ export function createUserModelConnectionHandler(service: UserModelConnectionSer
       }
       return response(405, { rejection: { code: "method_not_allowed", message: "Method not allowed." } });
     } catch (error) {
+      if (request.method === "POST" && pathname === "/api/account/model-connection/generate" && !(error instanceof TypeError)) {
+        const failure = generationFailureDetails(error);
+        return response(502, { rejection: { code: failure.code, message: failure.message, ...(failure.diagnostic === undefined ? {} : { detail: failure.diagnostic }) } });
+      }
       if (error instanceof UserModelConnectionStoreError) {
         const status = error.code === "missing_record" ? 404 : error.code === "conflicting_record" ? 409 : 400;
         return response(status, { rejection: { code: `model_connection_${error.code}`, message: error.message, ...(error.detail === undefined ? {} : { detail: error.detail }) } });

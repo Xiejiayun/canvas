@@ -17,6 +17,7 @@ import {
 } from "@societas/prototype-artifacts";
 import type { PromptContextProjection } from "@societas/project-context";
 import type { PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
+import { GenerationFailure } from "../src/generation-failure.js";
 
 import {
   createWorkspaceReadHandler,
@@ -475,6 +476,30 @@ test("Generation resolves pinned Project Memory and exact artifact references be
   assert.match(captured?.promptContext?.text ?? "", /Build clearly/u);
   assert.deepEqual(designReads, [["project-demo", "design-7"]]);
   assert.deepEqual(captured?.promptContext?.resolvedDesignSystem, { revisionId: "design-7", tokens: { accent: "#4338ca" }, omittedTokenNames: [] });
+});
+
+test("Generation preserves safe failure categories without saving a draft or revealing provider errors", async () => {
+  for (const error of [
+    new GenerationFailure("generation_task_incomplete", { provider: "copilot-sdk", model: "gpt-test", stage: "task", stepIndex: 2, taskKind: "workspace", elapsedMs: 1700, timeoutMs: 180000 }),
+    new TypeError("private-provider-token and raw response"),
+  ]) {
+    const setup = await durablePort();
+    let commits = 0;
+    const commit = setup.product.commitDraftSave;
+    setup.product.commitDraftSave = async (input) => { commits += 1; return commit(input); };
+    const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" }, undefined, {
+      id: "provider", async generate() { throw error; },
+    });
+    const result = await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: {
+      idempotencyKey: "failed-generation", intent: "Create a running app", kind: "mobile", scope: "project", anchor: { x: 10, y: 20 }, contextRevisionId: "context-demo", artifactReferences: [],
+    } });
+    assert.equal(result.statusCode, 502);
+    const rejection = (result.body as { rejection: { code: string; detail?: unknown } }).rejection;
+    assert.equal(rejection.code, error instanceof GenerationFailure ? "generation_task_incomplete" : "generation_provider_failed");
+    assert.deepEqual(rejection.detail, error instanceof GenerationFailure ? error.diagnostic : undefined);
+    assert.equal(commits, 0);
+    assert.doesNotMatch(JSON.stringify(result), /private-provider-token|raw response/);
+  }
 });
 
 test("Generation rejects stale Context and artifact pins before provider execution", async () => {

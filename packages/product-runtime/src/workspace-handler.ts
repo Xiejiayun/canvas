@@ -35,6 +35,7 @@ import type { UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import { buildUiDocument } from "./ui-document.js";
 import { buildUiPresentation } from "./ui-presentation.js";
 import { buildUiWorkbook } from "./ui-workbook.js";
+import { GenerationFailure, generationFailureDetails } from "./generation-failure.js";
 import {
   deterministicPrototypeGenerationProvider,
   type GenerationInteractionHandler, type PrototypeGenerationProgress,
@@ -1076,6 +1077,7 @@ export function createWorkspaceReadHandler(
         }
         const createdAt = identity.now();
         let document: PrototypeArtifactDocument;
+        let providerReturned = false;
         try {
           signal?.throwIfAborted();
           const generated: PrototypeGenerationResult = input.referenceScenario !== undefined && (input.kind === "web" || input.kind === "mobile")
@@ -1095,18 +1097,21 @@ export function createWorkspaceReadHandler(
             ...(onProgress === undefined ? {} : { onProgress }),
             ...(onInteraction === undefined ? {} : { onInteraction }),
           });
+          providerReturned = true;
           signal?.throwIfAborted();
           document = generated.document;
           if (input.referenceScenario !== undefined && document.kind === "ui" && document.experience !== undefined) document.experience.brief.originalPrompt = input.intent;
           providerId = generated.providerId;
           progress = generated.progress;
           validatePrototypeArtifactDocument(document);
-        } catch {
+        } catch (error) {
           if (signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
-          return rejection(502, "generation_provider_failed", "The configured generation provider could not produce a valid draft.");
+          const failure = generationFailureDetails(providerReturned && !(error instanceof GenerationFailure) ? new GenerationFailure("generation_artifact_invalid") : error);
+          return rejection(502, failure.code, failure.message, failure.diagnostic);
         }
         if (document.prototypeId !== ids.prototypeId || document.kind === "blank") {
-          return rejection(502, "generation_provider_failed", "The configured generation provider returned invalid artifact identity.");
+          const failure = generationFailureDetails(new GenerationFailure("generation_artifact_invalid"));
+          return rejection(502, failure.code, failure.message);
         }
         if (variantBase !== undefined && variantBase.document.kind !== document.kind) {
           return rejection(409, "generation_variant_kind_conflict", "Variant output kind does not match its immutable base revision.");

@@ -102,8 +102,10 @@ test("repeated UI quality failure never falls back to a template or loops indefi
   const button = fixture.pages[0]!.nodes[3]! as Record<string, unknown>;
   button["navigateToPageKey"] = null;
   let calls = 0;
-  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000, fetchImpl: async () => { calls++; return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(fixture) }] }] }); } });
-  await assert.rejects(provider.generate(input), /action-target|flow-unreachable/);
+  let repairRequest = "";
+  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000, fetchImpl: async (_url, options) => { calls++; if (calls === 2) repairRequest = String(options?.body); return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(fixture) }] }] }); } });
+  await assert.rejects(provider.generate(input), { code: "generation_artifact_invalid" });
+  assert.match(repairRequest, /action-target|flow-unreachable/);
   assert.equal(calls, 2);
 });
 
@@ -115,7 +117,8 @@ test("provider graph conversion rejects arbitrary executable or silently discard
 
 test("new UI generation requires an experience and responsive layout while honoring an explicit fixed artboard request", () => {
   const fixture = generatedExperienceFixture();
-  const { experience: _experience, ...legacyResponse } = fixture;
+  const { experience, ...legacyResponse } = fixture;
+  assert.ok(experience);
   assert.throws(() => buildDocument(legacyResponse, input), /experience is required for new UI generation/);
   fixture.experience.layout = "fixed";
   assert.throws(() => buildDocument(fixture, input), /must use responsive layout/);

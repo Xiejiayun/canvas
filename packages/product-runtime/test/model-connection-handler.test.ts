@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { GenerationFailure } from "../src/generation-failure.js";
 import { test } from "node:test";
 
 import type { StoredUserModelConnection } from "@societas/persistence-postgres";
@@ -144,6 +145,20 @@ test("account model connection saves encrypted credentials and returns only reda
   assert.equal((generated.body as { document?: { kind?: string } }).document?.kind, "ui");
   const other = await handler({ method: "GET", path: "/api/account/model-connection" }, { ...identity, actorId: "google:user-2" });
   assert.equal(other.statusCode, 404);
+});
+
+test("account generation preserves typed failures and sanitizes provider TypeErrors", async () => {
+  for (const error of [new GenerationFailure("generation_timeout", { provider: "copilot-sdk", stage: "task", model: "gpt-test", timeoutMs: 180000, elapsedMs: 180000 }), new TypeError("private-provider-token")]) {
+    const service = new UserModelConnectionService(new MemoryStore(), { tenantId: "tenant-1", allowLoopbackHttp: false });
+    service.providerFor = () => ({ id: "provider", async generate() { throw error; } });
+    const handler = createUserModelConnectionHandler(service);
+    const result = await handler({ method: "POST", path: "/api/account/model-connection/generate", body: { intent: "Run", prototypeId: "local-run", artifactKind: "mobile" } }, identity);
+    assert.equal(result.statusCode, 502);
+    assert.equal((result.body as { rejection: { code: string } }).rejection.code, error instanceof GenerationFailure ? "generation_timeout" : "generation_provider_failed");
+    assert.doesNotMatch(JSON.stringify(result), /private-provider-token/);
+    const invalid = await handler({ method: "POST", path: "/api/account/model-connection/generate", body: { intent: "", prototypeId: "local-run", artifactKind: "mobile" } }, identity);
+    assert.equal(invalid.statusCode, 400);
+  }
 });
 
 test("account model connection routes require a signed-in human identity", async () => {

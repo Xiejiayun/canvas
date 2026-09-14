@@ -57,8 +57,10 @@ describe("DesktopModelService", () => {
     candidate.nodes[selectedId]!.label = "Edited service";
     delete candidate.sourceFiles;
     let outsideScope = false;
+    const requests: string[] = [];
     const service = new DesktopModelService(settings, async (_url, init) => {
       const payload = JSON.parse(String(init?.body));
+      requests.push(payload.input);
       expect(payload.input).toContain(`Selected object IDs: ["${selectedId}"]`);
       expect(payload.text.format.schema.properties.prototypeId).toBeDefined();
       const returned = structuredClone(candidate);
@@ -69,7 +71,9 @@ describe("DesktopModelService", () => {
     const result = await service.generatePrototype(input);
     expect(result.document).toMatchObject({ prototypeId: document.prototypeId, sourceFiles: document.sourceFiles, nodes: { [selectedId]: { id: selectedId, label: "Edited service" } } });
     outsideScope = true;
-    await expect(service.generatePrototype(input)).rejects.toThrow("outside the selection");
+    await expect(service.generatePrototype(input)).rejects.toMatchObject({ code: "generation_artifact_invalid", diagnostic: { stage: "artifact_validation", attempt: 2 } });
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).toContain("outside the selection");
   });
 
   it("discovers a model and verifies the configured Chat Completions endpoint", async () => {
