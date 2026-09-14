@@ -667,7 +667,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     candidateApplyInFlight.current = undefined;
     const inferredDiagramType = diagramTypeForIntent(intent);
     const placeholderId = nextClientId("prototype");
-    const navigationRequest = invalidateCanvasNavigation();
+    const navigationRequest = usesWebCanvases ? invalidateCanvasNavigation() : canvasNavigationRequest.current;
     const anchor = { x: 0, y: 0 };
     const request = {
       intent,
