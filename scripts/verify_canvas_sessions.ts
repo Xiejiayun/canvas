@@ -2,7 +2,8 @@
  * Run: pnpm exec tsx scripts/verify_canvas_sessions.ts
  * Requires Docker and cached Chromium (or A26_CHROMIUM_PATH).
  * Uses the real App, HTTP Product server, PostgreSQL and Chromium renderer.
- * Only Google identity is a loopback fixture; reference examples need no model credential.
+ * Google identity and model selection are loopback fixtures; exact sample prompts
+ * are routed to built-in references at the isolated server boundary without model credentials.
  */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -25,6 +26,12 @@ const { Pool } = requireRuntime("pg");
 const output = resolve(process.env.CANVAS_SESSIONS_OUTPUT ?? "output/playwright/canvas-sessions");
 const owner: ProductRequestIdentity = { actorId: "google:canvas-sessions-owner", email: "canvas-sessions@example.invalid", displayName: "Canvas sessions acceptance", authMethod: "google" };
 const access = { projectId: "project-demo", actor: owner, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
+const referenceExamples = [
+  { intent: "Web service booking reference example", scenario: "booking", preset: "web" },
+  { intent: "Web work items reference example", scenario: "work-items", preset: "web" },
+  { intent: "Mobile work items reference example", scenario: "work-items", preset: "mobile" },
+  { intent: "Mobile service booking reference example", scenario: "booking", preset: "mobile" },
+] as const;
 interface CanvasSummary { canvasId: string; title: string; prototypeCount: number; updatedAt: string }
 interface WorkspaceRead { boardId: string; prototypes: Array<{ revision: { artifactId: string; revisionId: string; document: UiPrototypeDocument } }> }
 interface GenerationGate { entered: boolean; continued: boolean; blocked: Promise<void>; release(): void }
@@ -56,7 +63,7 @@ async function main() {
   const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
   const pool = new Pool({ connectionString: container.getConnectionUri() });
   const renderer = await createCopilotLiveRenderer();
-  const report: Record<string, unknown> = { status: "running", authentication: "Loopback Google identity fixture; OAuth not exercised", persistence: "isolated PostgreSQL 16", generation: "built-in reference examples through real HTTP and Chromium rendering" };
+  const report: Record<string, unknown> = { status: "running", authentication: "Loopback Google identity fixture; OAuth not exercised", persistence: "isolated PostgreSQL 16", generation: "normal homepage prompt submission with model-selection fixture; exact sample prompts route to built-in references at the isolated HTTP handler, then use real PostgreSQL and Chromium rendering" };
   const checkpoint = async (stage: string) => {
     Object.assign(report, { stage, checkpointAt: new Date().toISOString() });
     await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2));
@@ -93,6 +100,12 @@ async function main() {
   async function home(count: number) {
     await browser!.evaluate("document.querySelector('[aria-label=\"Back to sessions\"]').click()");
     await assertLists(count);
+  }
+  async function createFromPrompt(intent: string) {
+    await waitFor("window.__acceptanceModelSettingsRead === true");
+    await browser!.evaluate(`(() => { const input = document.querySelector('[aria-label="Creation prompt"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(intent)}); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await waitFor(`document.querySelector('[aria-label="Creation prompt"]')?.defaultValue === ${JSON.stringify(intent)} && document.querySelector('[aria-label="Create session"]')?.disabled === false`);
+    await browser!.evaluate("document.querySelector('[aria-label=\"Creation prompt\"]').form.requestSubmit()");
   }
   async function open(canvas: CanvasSummary, from: "history" | "recent") {
     const selector = from === "history" ? ".session-card" : ".home-recent-card";
@@ -132,6 +145,11 @@ async function main() {
           await gate.blocked;
           gate.continued = true;
         }
+        if (generation && typeof raw === "object" && raw !== null && "body" in raw && typeof raw.body === "object" && raw.body !== null) {
+          const body = raw.body as Record<string, unknown>;
+          const example = referenceExamples.find((item) => item.intent === body.intent && item.preset === body.kind && body.scope === "project");
+          if (example !== undefined) return input.workspaceHandler({ ...raw, body: { ...body, referenceScenario: example.scenario } }, ...rest);
+        }
         return input.workspaceHandler(raw, ...rest);
       };
       const handlers: ProductApiHandlers = { workspace: workspaceHandler, workflowGraph: input.workflowGraphHandler, workflowRun: input.workflowRunHandler, workflowSchedule: input.workflowScheduleHandler, candidateApply: input.candidateHandler, agentLifecycle: input.handler, presence: input.presenceHandler, boardCommand: absent, undoRedo: absent };
@@ -149,7 +167,18 @@ async function main() {
     assert.equal((await list()).length, 1, "An existing nonempty legacy Board must be discoverable.");
 
     const entry = resolve(output, "browser-entry.tsx");
-    await writeFile(entry, `import React from "react";import {createRoot} from "react-dom/client";import {App} from "/src/client/App.tsx";import "@fontsource-variable/inter";import "/src/client/styles.css";createRoot(document.getElementById("root")!).render(<App authUser={${JSON.stringify(owner)}} initialWorkspaceAccess={${JSON.stringify(access)}}/>);`, "utf8");
+    await writeFile(entry, `import React from "react";import {createRoot} from "react-dom/client";import {App} from "/src/client/App.tsx";import "@fontsource-variable/inter";import "/src/client/styles.css";
+const realFetch = window.fetch.bind(window);
+window.fetch = (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+  const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+  if (url.origin === location.origin && url.pathname === "/api/account/model-connection" && method === "GET") {
+    window.__acceptanceModelSettingsRead = true;
+    return Promise.resolve(new Response(JSON.stringify({ connection: { protocol: "openai-responses", baseUrl: location.origin + "/acceptance-model-not-called", model: "reference-fixture", timeoutMs: 180000, hasApiKey: false, version: 1, verifiedAt: "2026-09-14T00:00:00.000Z", updatedAt: "2026-09-14T00:00:00.000Z" } }), { headers: { "content-type": "application/json" } }));
+  }
+  return realFetch(input, init);
+};
+createRoot(document.getElementById("root")!).render(<App authUser={${JSON.stringify(owner)}} initialWorkspaceAccess={${JSON.stringify(access)}}/>);`, "utf8");
     vite = await createServer({ configFile: resolve(root, "apps/product/vite.config.ts"), root: resolve(root, "apps/product"), resolve: { dedupe: ["react", "react-dom", "@fontsource-variable/inter"] }, server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] }, fs: { allow: [root] }, proxy: { "/api": { target: backend, changeOrigin: true } } }, plugins: [{ name: "canvas-sessions-acceptance", configureServer(server) { server.middlewares.use("/canvas-sessions", async (_request, response) => { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/canvas-sessions", `<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${entry.replaceAll("\\", "/")}"></script></body></html>`)); }); } }] });
     await vite.listen();
     const address = vite.httpServer!.address(); assert.ok(address !== null && typeof address !== "string");
@@ -165,11 +194,10 @@ async function main() {
     await waitFor("document.querySelector('.home-shell') !== null", 120_000);
     await assertLists(1);
     await screenshot("01-legacy-listed.png");
-    const creations = ["Open Service booking Web example", "Open Work items Web example", "Open Work items Mobile example"];
     const createdIds: string[] = [];
-    for (const [index, label] of creations.entries()) {
+    for (const [index, example] of referenceExamples.slice(0, 3).entries()) {
       const gate = index === 0 ? holdNextGeneration() : undefined;
-      await browser.evaluate(`document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)}).click()`);
+      await createFromPrompt(example.intent);
       if (gate !== undefined) {
         await waitFor("document.querySelectorAll('.prototype-frame.generating').length === 1 && new URL(location.href).searchParams.has('canvasId')");
         const deadline = Date.now() + 20_000;
@@ -270,7 +298,7 @@ async function main() {
     }
     assert.deepEqual(await Promise.all(canvases.map((canvas) => boards.getLatestBoardSnapshot(canvas.canvasId))), snapshots, "Restart and reopening must preserve exact saved Board snapshots.");
     failNextGeneration = true;
-    await browser.evaluate("document.querySelector('[aria-label=\"Open Service booking Mobile example\"]').click()");
+    await createFromPrompt(referenceExamples[3].intent);
     await waitFor(`document.querySelector('.prototype-frame.failed')?.textContent.includes(${JSON.stringify(expectedGenerationError)}) === true`);
     assert.equal(injectedGenerationFailures, 1);
     const failedCanvasId = await browser.evaluate<string>("new URL(location.href).searchParams.get('canvasId')");

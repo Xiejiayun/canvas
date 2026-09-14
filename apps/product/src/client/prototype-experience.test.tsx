@@ -132,10 +132,11 @@ describe("Web and Mobile prototype experience", () => {
     expect(linked.pages[page.id]!.nodes[submit.id]).not.toHaveProperty("action");
   });
 
-  it("exposes all four examples and reports the limits of automated design review", () => {
+  it("keeps reference examples off the home page and reports the limits of automated design review", () => {
     const initial = createInitialWorkspaceState();
-    const home = renderToStaticMarkup(<IntentEntry state={initial} dispatch={() => undefined} onCreate={() => undefined} onOpenSession={() => undefined} onOpenExample={() => undefined} />);
-    for (const scenario of ["Service booking", "Work items"]) for (const platform of ["Web", "Mobile"]) expect(home).toContain(`Open ${scenario} ${platform} example`);
+    const home = renderToStaticMarkup(<IntentEntry state={initial} dispatch={() => undefined} onCreate={() => undefined} onOpenSession={() => undefined} />);
+    expect(home).not.toContain("Explore an app prototype");
+    for (const scenario of ["Service booking", "Work items"]) for (const platform of ["Web", "Mobile"]) expect(home).not.toContain(`Open ${scenario} ${platform} example`);
     const document = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "review", now: NOW });
     const prototype = prototypeFromRevisionResponse({ revisionId: "revision-1", revisionNumber: 1, status: "draft", document });
     if (prototype.kind !== "web") throw new Error("Expected Web");

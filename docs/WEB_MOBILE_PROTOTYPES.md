@@ -2,9 +2,9 @@
 
 Canvas can create responsive browser prototypes with a recorded design brief, semantic design variables, local interactions and review findings. Web and Mobile examples use the same artifact, editor, Preview and export paths as generated applications.
 
-## Try the examples
+## Create a prototype
 
-Run `pnpm dev`, open the reported local URL, and choose **Service booking** or **Work items** on the home screen. Each example has Web and Mobile variants and opens without a model connection. Free-form generation still uses the selected model.
+Run `pnpm dev`, open the reported local URL, configure a model connection, and describe the Web or Mobile application in the home-screen prompt. For example, ask for a Web service-booking app or a Mobile work-item review app. Canvas uses the selected model to generate the prototype. The home screen has no reference-example launcher; existing canvases remain available in **Recent** and the session history.
 
 Use **Design review** in the canvas toolbar to inspect the audience, primary task, visual direction, assumptions, required flows and design variables. Select an object on the canvas to edit its text, field label, input type, required state, typography or supported navigation. A direct style edit detaches only the edited property from its token reference.
 
@@ -67,13 +67,15 @@ pnpm test:postgres
 pnpm exec tsx scripts/verify_web_mobile_prototypes.ts
 ```
 
-For the actual editor flow, start a local product server and run the editor verification script with the URL option documented in that script:
+For the actual editor flow, start a local product server and run the editor verification script with its optional local URL argument:
 
 ```powershell
 pnpm --filter @societas/product exec vite --host 127.0.0.1 --port 5187 --strictPort
-pnpm exec tsx scripts/verify_web_mobile_editor.ts
+pnpm exec tsx scripts/verify_web_mobile_editor.ts http://127.0.0.1:5187
 ```
 
-The standalone harness renders all reference pages at 320, 390, 1440 and 1920 CSS px widths, checks 200% text, runs both complete tasks and their recovery paths, builds and exercises the exported React archives, and verifies image/PDF export and print/live parity. The editor harness exercises the home examples, object editing, Preview, keyboard dismissal and downloaded HTML. Both write screenshots, logs and machine-readable results under `output/web-mobile-prototypes/`.
+The standalone harness renders all reference pages at 320, 390, 1440 and 1920 CSS px widths, checks 200% text, runs both complete tasks and their recovery paths, builds and exercises the exported React archives, and verifies image/PDF export and print/live parity. The editor harness supplies Service booking and Work items reference snapshots through the existing `App.initialSnapshot` prop in a browser-only test entry, then exercises object editing, Preview, keyboard dismissal and downloaded HTML. These fixtures require no model connection and do not add a product entry point. Both harnesses write screenshots, logs and machine-readable results under `output/web-mobile-prototypes/`.
+
+`pnpm exec tsx scripts/verify_canvas_sessions.ts` separately verifies durable session creation, history and saving through the normal home-screen prompt. It uses isolated Google identity and model-selection fixtures, maps exact sample prompts to reference documents at its test server boundary, and retains the real HTTP, PostgreSQL and Chromium rendering path. It requires Docker and cached Chromium; it does not exercise OAuth or model inference.
 
 Evidence records source hashes and detects source changes during a run. A failed or stale run is diagnostic evidence, never a passing result. Refer to [the acceptance record](WEB_MOBILE_PROTOTYPES_ACCEPTANCE.md) for the verified source and final results.

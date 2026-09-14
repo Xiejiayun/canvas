@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -29,7 +29,10 @@ async function snapshot(): Promise<{ aggregate: string; files: Record<string, st
 async function capture(page: Page, name: string): Promise<void> { const filename = path.join(OUTPUT, `${name}.png`); const bytes = await page.screenshot({ path: filename, fullPage: true, animations: "disabled" }); screenshots.push({ path: relative(filename), sha256: `sha256:${hash(bytes)}`, viewport: page.viewportSize() }); }
 async function check(name: string, action: () => Promise<unknown>): Promise<void> { try { const details = await action(); checks.push({ name, passed: true, ...(details === undefined ? {} : { details }) }); console.log(`PASS ${name}`); } catch (error) { const message = error instanceof Error ? error.stack ?? error.message : String(error); checks.push({ name, passed: false, details: message }); console.error(`FAIL ${name}: ${message}`); if (activePage !== undefined && !activePage.isClosed()) { const filename = name.replaceAll(/[^a-z0-9-]+/gi, "-"); await capture(activePage, `failure-${filename}`); await writeFile(path.join(OUTPUT, `failure-${filename}.txt`), await activePage.locator("body").innerText()); } } }
 async function openExample(page: Page, scenario: "Service booking" | "Work items", preset: "Web" | "Mobile"): Promise<void> {
-  await page.goto(ORIGIN); await page.getByRole("button", { name: `Open ${scenario} ${preset} example`, exact: true }).click();
+  const url = new URL(ORIGIN);
+  url.searchParams.set("editorFixtureScenario", scenario === "Service booking" ? "booking" : "work-items");
+  url.searchParams.set("editorFixturePreset", preset.toLowerCase());
+  await page.goto(url.href);
   await page.locator(".prototype-frame.kept,.prototype-frame.draft").waitFor(); await page.getByRole("button", { name: "Preview", exact: true }).waitFor();
   assert.match(await page.locator(".sync-badge").innerText(), /^local$/i);
   assert.equal(await page.getByRole("dialog", { name: /Model/ }).count(), 0);
@@ -45,6 +48,25 @@ async function selectObject(page: Page, title: string): Promise<void> {
 
 async function main(): Promise<void> {
   await mkdir(OUTPUT, { recursive: true }); const startedAt = new Date().toISOString(); const source = await snapshot();
+  // This browser-only entry supplies App's existing initialSnapshot prop; no product route or sample launcher is added.
+  const fixtureRoot = path.join(ROOT, "apps/product/.vite");
+  await mkdir(fixtureRoot, { recursive: true });
+  const fixtureDirectory = await mkdtemp(path.join(fixtureRoot, "editor-acceptance-"));
+  const fixtureEntry = path.join(fixtureDirectory, "entry.tsx");
+  await writeFile(fixtureEntry, `import React from "react";
+import { createRoot } from "react-dom/client";
+import { App } from "/src/client/App.tsx";
+import { createLlmProductAdapter } from "/src/client/product-adapter.ts";
+import "@fontsource-variable/inter";
+import "/src/client/styles.css";
+const params = new URLSearchParams(location.search);
+const scenario = params.get("editorFixtureScenario");
+const preset = params.get("editorFixturePreset");
+const snapshot = (scenario === "booking" || scenario === "work-items") && (preset === "web" || preset === "mobile")
+  ? await createLlmProductAdapter({ fetch: async () => { throw new Error("Editor fixtures must not call a model"); } }).createWorkspace({ intent: preset + " " + scenario + " reference example", preset, referenceScenario: scenario, placeholderId: "editor-reference", anchor: { x: 0, y: 0 } })
+  : undefined;
+createRoot(document.getElementById("root")!).render(<App initialSnapshot={snapshot} />);
+`, "utf8");
   const executablePath = [process.env["CHROMIUM_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((value) => value !== undefined && existsSync(value)); assert.ok(executablePath);
   const browser = await chromium.launch({ headless: true, executablePath });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", acceptDownloads: true });
@@ -52,6 +74,7 @@ async function main(): Promise<void> {
   await context.route("**/*", async (route) => {
     const request = route.request(); const url = new URL(request.url());
     if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) { writes.push({ method: request.method(), url: request.url() }); await route.abort(); }
+    else if (url.origin === new URL(ORIGIN).origin && url.pathname === "/src/client/main.tsx") await route.fulfill({ contentType: "application/javascript", body: `import ${JSON.stringify(`/@fs/${fixtureEntry.replaceAll("\\", "/")}`)};` });
     else if (url.origin === new URL(ORIGIN).origin || ["file:", "blob:", "data:"].includes(url.protocol)) await route.continue();
     else { external.push(request.url()); await route.abort(); }
   });
@@ -61,7 +84,7 @@ async function main(): Promise<void> {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       for (const scenario of ["Service booking", "Work items"] as const) for (const preset of ["Web", "Mobile"] as const) {
-        await check(`${width}/${scenario}/${preset}/open-without-model-and-preview`, async () => {
+        await check(`${width}/${scenario}/${preset}/fixture-without-model-and-preview`, async () => {
           await page.goto(ORIGIN); await capture(page, `home-${scenario.replaceAll(" ", "-").toLowerCase()}-${preset.toLowerCase()}-${width}`); await openExample(page, scenario, preset);
           if (scenario === "Work items") assert.equal(await page.locator('[data-render-object$=":filter"] select').inputValue(), "all", "Canvas must display the declared initial filter state");
           assert.ok(await page.getByRole("button", { name: "Preview", exact: true }).isEnabled());
@@ -111,9 +134,12 @@ async function main(): Promise<void> {
     await check("no-external-resource-requests", async () => assert.deepEqual(external, []));
     await check("no-runtime-errors", async () => assert.deepEqual(errors, []));
   } finally {
-    await browser.close(); const finalSource = await snapshot();
+    await browser.close();
+    assert.equal(path.dirname(fixtureDirectory), fixtureRoot);
+    await rm(fixtureDirectory, { recursive: true, force: true });
+    const finalSource = await snapshot();
     if (source.aggregate !== finalSource.aggregate) checks.push({ name: "source-stable-during-run", passed: false, details: "Relevant client/runtime sources changed; rerun after changes settle." });
-    const evidence = { schemaVersion: 1, startedAt, completedAt: new Date().toISOString(), origin: ORIGIN, gitHead: execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(), source, finalSource, status: checks.every((item) => item.passed) ? "passed" : "failed", checks, screenshots, downloads, blockedNetworkWrites: writes, externalRequests: external, runtimeErrors: errors, limitations: ["Uses a fresh local browser context and original sample data; no business or model request is sent.", "This verifies development-local UI editing, Preview, and browser download. Connected server persistence has a separate integration acceptance.", "Mobile checks cover a 390 CSS px browser viewport, not a native device."] };
+    const evidence = { schemaVersion: 1, startedAt, completedAt: new Date().toISOString(), origin: ORIGIN, gitHead: execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(), source, finalSource, status: checks.every((item) => item.passed) ? "passed" : "failed", checks, screenshots, downloads, blockedNetworkWrites: writes, externalRequests: external, runtimeErrors: errors, limitations: ["Uses a fresh local browser context and reference snapshots injected through App's existing initialSnapshot prop; no business or model request is sent.", "This verifies development-local UI editing, Preview, and browser download. Connected server persistence has a separate integration acceptance.", "Mobile checks cover a 390 CSS px browser viewport, not a native device."] };
     await writeFile(path.join(OUTPUT, "evidence.json"), `${JSON.stringify(evidence, null, 2)}\n`); console.log(`Editor evidence ${evidence.status}: ${checks.filter((item) => item.passed).length}/${checks.length}`); if (evidence.status !== "passed") process.exitCode = 1;
   }
 }
