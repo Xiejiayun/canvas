@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Client } from "pg";
 
 import {
   CanvasCommentStoreError,
@@ -39,6 +40,45 @@ function expectStoreError(code: CanvasCommentStoreError["code"]): (error: unknow
 }
 
 export function registerCanvasCommentContracts(harness: PostgresContractHarness): void {
+  test("[CC06] database cleanup waits for a pool's delayed client disconnect and preserves idle errors", async () => {
+    let disconnectRequested!: () => void;
+    let allowDisconnect!: () => void;
+    const requested = new Promise<void>((resolve) => { disconnectRequested = resolve; });
+    const allowed = new Promise<void>((resolve) => { allowDisconnect = resolve; });
+    const errors: string[] = [];
+    const cleanup = harness.withDatabase(async (database) => {
+      const secondPool = database.createPool(1);
+      secondPool.on("error", (error) => { errors.push(error.message); });
+      secondPool.on("connect", (client) => {
+        const connection = client as typeof client & Pick<Client, "end">;
+        const end = connection.end.bind(connection);
+        connection.end = ((callback?: () => void) => {
+          disconnectRequested();
+          return allowed.then(() => callback === undefined ? end() : end(callback));
+        }) as typeof connection.end;
+      });
+      try {
+        await secondPool.query("SELECT 1");
+      } finally {
+        await secondPool.end();
+      }
+    }, { migrate: false });
+    try {
+      await Promise.race([requested, cleanup.then(() => { throw new Error("cleanup completed without closing the client"); })]);
+      // Pool.end() can resolve before its client has disconnected. Keep that
+      // socket open long enough to detect a premature forced database drop.
+      const completedEarly = await Promise.race([
+        cleanup.then(() => true),
+        new Promise<false>((resolve) => setTimeout(() => resolve(false), 250)),
+      ]);
+      assert.equal(completedEarly, false, "database cleanup must wait for PostgreSQL clients to disconnect");
+    } finally {
+      allowDisconnect();
+      await cleanup;
+    }
+    assert.deepEqual(errors, [], "database cleanup must not cause or suppress idle pool errors");
+  });
+
   test("[CC05] legacy and separate boards isolate listing, replay, replies, status changes, and orphan reconciliation", async () => {
     await harness.withDatabase(async (database) => {
       const store = new PostgresCanvasCommentStore(database.client);
