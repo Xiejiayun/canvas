@@ -25,7 +25,9 @@ export function workspaceToolPath(directory: string, value: unknown): unknown {
 export async function resolveWorkspacePath(directory: string, value: unknown): Promise<string> {
   if (typeof value !== "string" || !value.trim() || value.length > 4096 || /[\0\r\n$%]/u.test(value) || value.startsWith("~")) throw new Error("A literal workspace-relative file path is required.");
   const root = await realpath(directory);
-  const path = resolve(root, value);
+  const requested = resolve(directory, value);
+  // Preserve paths under the trusted workspace alias when resolving its real root.
+  const path = isWithinDirectory(directory, requested) ? resolve(root, relative(directory, requested)) : requested;
   if (!isWithinDirectory(root, path)) throw new Error("Tool files must stay inside this generation's workspace.");
   const parts = relative(root, path).split(sep).filter(Boolean);
   let cursor = root;
