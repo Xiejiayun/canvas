@@ -268,7 +268,6 @@
 .assistant-header > i { width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 0 4px #dcfce7; }
 .assistant-thread { min-height: 0; overflow-y: auto; padding: 18px; background: linear-gradient(180deg, #fff, #f8fafc); scrollbar-color: #cbd5e1 transparent; scrollbar-width: thin; }
 .assistant-empty { display: grid; justify-items: start; gap: 8px; padding: 14px; border: 1px solid #dbe3f3; border-radius: 14px; background: #fff; box-shadow: 0 8px 20px rgb(15 23 42 / 5%); }
-.assistant-empty > svg { color: #2563eb; }
 .assistant-empty strong { color: #0f172a; font-size: 12px; }
 .assistant-empty p { margin: 0; color: #64748b; font-size: 11px; line-height: 1.55; }
 .assistant-message { display: grid; gap: 4px; margin-bottom: 14px; }
