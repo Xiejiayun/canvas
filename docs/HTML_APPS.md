@@ -6,7 +6,11 @@ New Web and Mobile App requests generate native HTML/CSS/JavaScript source. The 
 
 Describe the App in the home composer or create a Web/Mobile artifact in a workspace. The model returns an entrypoint and a portable file tree. Canvas displays that entrypoint in a sandboxed browser viewport. Use **Interact with …** to operate the App on the Canvas, or open **Preview**.
 
-**App source** opens the file editor. Choose a source file, make the change, then select **Save source**. The ordinary draft-save and Keep/history flows preserve those files. Desktop/Mobile controls change the viewport; they do not rewrite responsive CSS. For AI changes, select the entire prototype and describe the change. HTML Apps do not expose the old node/page geometry editing controls.
+Select the App, then choose **Edit App** in the Canvas toolbar. **Content** lets you choose a page, click its text in the edit preview or select it from **Page content**, and change the text, color, background, font size, alignment and bold formatting. Choose **Save changes** to update the Canvas. **Reset edits** discards unsaved changes. Undo/Redo, draft saves, Keep/history, reload and exports all use the edited original source.
+
+The edit preview pauses App scripts and navigation so clicks select content. **Open interactive preview** runs the saved App normally. Text created at runtime by JavaScript can be changed through **Source** or **Ask Canvas**. Text with inline markup is edited in separate text runs so links, emphasis and other child elements remain intact. Content editing does not convert the App into a node graph.
+
+**Source** retains the full file editor: choose a file, edit it, then select **Save source**. Desktop/Mobile controls change the viewport; they do not rewrite responsive CSS. For AI changes, select the entire prototype and describe the change.
 
 The renderer supports ordinary browser layout, inline SVG, local stylesheets and CSS imports, classic JavaScript, local JavaScript modules, and local source resources. Relative HTML links navigate within the App. Bitmap images and fonts can be embedded as data URLs. Files requiring a compiler, such as JSX/TypeScript, or npm dependencies must be compiled to browser source first; Canvas does not claim to run a package build for these documents.
 
