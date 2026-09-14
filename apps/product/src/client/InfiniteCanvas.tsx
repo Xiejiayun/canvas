@@ -2,7 +2,7 @@ import { diagramEdgeAnchors as diagramAnchors } from "@societas/prototype-artifa
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, useReactFlow, useStore, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
-import { Bot, Bookmark, ChevronDown, ChevronRight, ImageIcon, MessageSquareText, MousePointer2 } from "lucide-react";
+import { Bot, Bookmark, ChevronDown, ChevronRight, CircleAlert, ImageIcon, MessageSquareText, MousePointer2 } from "lucide-react";
 import { resolveUiPresentation, type UiExperience } from "@societas/prototype-artifacts";
 
 import type { CanvasCommentAnchor, CanvasCommentThread } from "./canvas-comments";
@@ -281,10 +281,11 @@ export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, r
     if (!readOnly) startNodeDrag(event, prototype.id, undefined, selectedNode);
   }, [dispatch, prototype.id, readOnly, selectedNodeIds, startNodeDrag]);
   if (prototype.status === "generating" || prototype.status === "failed") {
+    const failed = prototype.status === "failed";
     return <div className={`blank-surface generation-surface nodrag ${prototype.status}`} style={{ width: size.width, height: size.height }}>
-      <section className="canvas-generation-placeholder" aria-live="polite">
-        <span className="canvas-generation-spinner" aria-hidden="true" />
-        <div><strong>{prototype.status === "failed" ? "Generation stopped" : "Canvas is working"}</strong><p>{prototype.generationLabel ?? "Preparing the canvas"}</p></div>
+      <section className="canvas-generation-placeholder" role={failed ? "alert" : "status"}>
+        {failed ? <CircleAlert className="canvas-generation-error" size={32} aria-hidden="true" /> : <span className="canvas-generation-spinner" aria-hidden="true" />}
+        <div><strong>{failed ? "Generation stopped" : "Creating"}</strong><p>{prototype.generationLabel ?? (failed ? "The request could not be completed." : "Analyzing your request")}</p></div>
       </section>
     </div>;
   }
@@ -294,10 +295,11 @@ export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, r
 
 function PrototypeNodeComponent({ data, selected }: NodeProps<PrototypeFlowNode>) {
   const { prototype, focused, selectedNodeIds, nodePreview, readOnly, dispatch, startNodeDrag, presenceSelections } = data;
+  const showGenerationState = prototype.status === "generating" || prototype.status === "failed";
   return <article className={`prototype-frame ${prototype.kind} ${prototype.status}${selected ? " selected" : ""}${focused ? " focused" : ""}`} data-prototype={prototype.id} onDoubleClick={(event) => { event.stopPropagation(); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }}>
     {presenceSelections.length === 0 ? null : <div className="remote-selection-stack" aria-label={`${presenceSelections.length} collaborators selecting this surface`}>{presenceSelections.slice(0, 3).map((presence) => <span key={presence.actorId} style={{ "--presence-color": presence.color } as CSSProperties} title={`${presence.displayName} selected ${presence.nodeCount === 0 ? "this surface" : `${presence.nodeCount} object${presence.nodeCount === 1 ? "" : "s"}`}`}>{presence.displayName.slice(0, 1).toUpperCase()}</span>)}</div>}
-    <header className="prototype-chrome" title="Drag boundary"><div><strong>{prototype.title}</strong><span>{prototype.kind} · v{prototype.version}{prototype.variantModelRoute === undefined ? "" : ` · ${prototype.variantModelRoute.displayName}`}</span></div><div className="prototype-status"><span>{prototype.status}</span>{prototype.variantBranchId === undefined ? null : <span>Variant</span>}{prototype.locked ? <span>Locked</span> : null}</div></header>
-    {prototype.status === "generating" || prototype.status === "failed" ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.kind === "mobile" ? <KonstaProvider theme="ios"><div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></KonstaProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
+    <header className="prototype-chrome" title="Drag boundary"><div><strong>{prototype.title}</strong>{showGenerationState ? null : <span>{prototype.kind} · v{prototype.version}{prototype.variantModelRoute === undefined ? "" : ` · ${prototype.variantModelRoute.displayName}`}</span>}</div><div className="prototype-status"><span>{prototype.status === "generating" ? "Creating" : prototype.status}</span>{prototype.variantBranchId === undefined ? null : <span>Variant</span>}{prototype.locked ? <span>Locked</span> : null}</div></header>
+    {showGenerationState ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.kind === "mobile" ? <KonstaProvider theme="ios"><div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></KonstaProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
   </article>;
 }
 

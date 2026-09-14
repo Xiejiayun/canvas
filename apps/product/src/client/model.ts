@@ -1,4 +1,4 @@
-import { diagramSvgNodeShape, diagramSvgNodeStyle, generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
+import { DIAGRAM_TYPE_LABELS, diagramSvgNodeShape, diagramSvgNodeStyle, generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
 import type { ArtifactReferencePin } from "@societas/project-context";
 import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "./generation-progress";
@@ -21,25 +21,11 @@ export interface GenerationStep {
   status: GenerationStepStatus;
 }
 
-const GENERATION_PHASES: Array<{ id: GenerationPhase; label: string; progress: number }> = [
-  { id: "understanding", label: "Understanding the request", progress: 10 },
-  { id: "structuring", label: "Structuring editable content", progress: 45 },
-  { id: "validating", label: "Validating generated content", progress: 75 },
-  { id: "rendering", label: "Rendering the editable canvas", progress: 92 },
-];
-
-export function generationProgressForPhase(phase: GenerationPhase): { generationLabel: string; generationProgress: number; generationSteps: GenerationStep[] } {
-  const activeIndex = GENERATION_PHASES.findIndex((item) => item.id === phase);
-  const active = GENERATION_PHASES[activeIndex] ?? GENERATION_PHASES[0]!;
-  return {
-    generationLabel: active.label,
-    generationProgress: active.progress,
-    generationSteps: GENERATION_PHASES.map((item, index) => ({
-      id: item.id,
-      label: item.label,
-      status: index < activeIndex ? "complete" : index === activeIndex ? "active" : "pending",
-    })),
-  };
+export function generationStatusForPhase(phase: GenerationPhase): { generationLabel: string } {
+  // Lifecycle notifications describe activity, never a model-authored TODO plan.
+  if (phase === "validating") return { generationLabel: "Checking the result" };
+  if (phase === "rendering") return { generationLabel: "Preparing the canvas" };
+  return { generationLabel: "Analyzing your request" };
 }
 
 export function generationProgressFields(progress: PrototypeGenerationProgress) {
@@ -48,7 +34,7 @@ export function generationProgressFields(progress: PrototypeGenerationProgress) 
     generationSteps: structuredClone(progress.steps),
     generationSources: structuredClone(progress.sources),
     ...(progress.tools === undefined ? {} : { generationTools: structuredClone(progress.tools) }),
-    generationLabel: active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Planning the request" : "Completed"),
+    generationLabel: active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Analyzing your request" : "Completed"),
     generationProgress: progress.steps.length === 0 ? 0 : Math.round(progress.steps.filter((step) => step.status === "complete").length / progress.steps.length * 100),
   };
 }
@@ -267,6 +253,7 @@ export interface EntryRequest {
 
 export interface GenerationRequest {
   prompt: string;
+  artifactKind?: "mobile" | "web" | "diagram" | DiagramType;
   scope: PromptScope;
   placeholderId: string;
   anchor: Point;
@@ -476,12 +463,19 @@ export function createBlankPrototype(id: string, intent: string, anchor: Point, 
   };
 }
 
-export function createPlaceholder(id: string, anchor: Point, label: string): BlankPrototype {
+export function generationPlaceholderForKind(kind: PrototypeKind | DiagramType): { label: string; size: Size } {
+  if (kind === "mobile") return { label: "Mobile prototype", size: { width: 390, height: 844 } };
+  if (kind === "web") return { label: "Web prototype", size: { width: 1200, height: 760 } };
+  if (kind === "blank") return { label: "Canvas", size: { width: 960, height: 640 } };
+  return { label: kind === "diagram" ? "Diagram" : `${DIAGRAM_TYPE_LABELS[kind]} diagram`, size: { width: 1120, height: 640 } };
+}
+
+export function createPlaceholder(id: string, anchor: Point, label: string, size: Size = { width: 1120, height: 640 }): BlankPrototype {
   return {
-    ...createBlankPrototype(id, label, anchor, { width: 480, height: 320 }),
+    ...createBlankPrototype(id, label, anchor, size),
     title: label,
     status: "generating",
-    ...generationProgressForPhase("understanding"),
+    ...generationStatusForPhase("understanding"),
   };
 }
 

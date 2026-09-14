@@ -449,7 +449,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
       const normalizedPrompt = request.prompt.toLowerCase();
       const requestedKind = modifyingArtifact
         ? request.currentPrototype?.kind === "diagram" ? request.currentPrototype.diagramType : request.currentPrototype?.kind
-        : inferredDiagramType
+        : request.artifactKind ?? inferredDiagramType
           ?? (normalizedPrompt.includes("diagram") || request.prompt.includes("图") ? "diagram" : undefined)
           ?? (normalizedPrompt.includes("mobile") || normalizedPrompt.includes("app") ? "mobile" : undefined)
           ?? (normalizedPrompt.includes("web") || normalizedPrompt.includes("dashboard") || normalizedPrompt.includes("site") ? "web" : undefined);
@@ -1055,7 +1055,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     },
     async generate(generation) {
       const modifiesExisting = generation.scope === "prototype" || generation.scope === "page" || generation.scope === "selection";
-      const kind = modifiesExisting && generation.currentPrototype?.kind === "mobile" ? "mobile" : modifiesExisting && generation.currentPrototype?.kind === "web" ? "web" : modifiesExisting && generation.currentPrototype?.kind === "diagram" ? generation.currentPrototype.diagramType : generationKind(generation.prompt);
+      const kind = modifiesExisting && generation.currentPrototype?.kind === "mobile" ? "mobile" : modifiesExisting && generation.currentPrototype?.kind === "web" ? "web" : modifiesExisting && generation.currentPrototype?.kind === "diagram" ? generation.currentPrototype.diagramType : generation.artifactKind ?? generationKind(generation.prompt);
       const scope = generation.scope === "canvas" || generation.scope === "generate-here" ? "project" : generation.scope;
       return (await create(
         generation.prompt,

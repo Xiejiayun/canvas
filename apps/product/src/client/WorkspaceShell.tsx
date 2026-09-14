@@ -266,13 +266,17 @@ function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "g
   const completed = steps.filter((step) => step.status === "complete").length;
   const failed = prototype.status === "failed";
   const working = prototype.status === "generating";
+  const statusLabel = failed ? "Generation stopped" : working ? "Working" : "Completed";
+  const label = prototype.generationLabel ?? (working && steps.length === 0 ? "Analyzing your request" : undefined);
+  const showLabel = Boolean(label) && label !== statusLabel && !steps.some((step) => step.label === label);
+  if (steps.length === 0 && !showLabel && (prototype.generationTools?.length ?? 0) === 0 && (prototype.generationSources?.length ?? 0) === 0) return null;
   return <section className={`codex-progress${failed ? " failed" : working ? " running" : ""}`} aria-live="polite">
-    <header><span className="codex-progress-mark">{failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : <Check size={14} />}</span><div><strong>{failed ? "Generation stopped" : working ? "Working" : "Completed"}</strong><small>{completed} of {steps.length} steps</small></div></header>
-    <ol>{steps.map((step) => <li key={step.id} className={step.status}>
+    {steps.length === 0 ? null : <header><span className="codex-progress-mark">{failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : <Check size={14} />}</span><div><strong>{statusLabel}</strong><small>{completed} of {steps.length} steps</small></div></header>}
+    {steps.length === 0 ? null : <ol>{steps.map((step) => <li key={step.id} className={step.status}>
       <span aria-hidden="true">{step.status === "complete" ? <Check size={13} /> : step.status === "active" ? <LoaderCircle size={13} /> : step.status === "failed" ? <X size={13} /> : <Circle size={10} />}</span>
       <span>{step.label}</span>
-    </li>)}</ol>
-    <p>{prototype.generationLabel}</p>
+    </li>)}</ol>}
+    {showLabel ? <p>{label}</p> : null}
     {(prototype.generationTools?.length ?? 0) === 0 ? null : <details className="generation-tools"><summary>Recent tool activity</summary><ul>{prototype.generationTools!.slice(-12).map((tool) => <li key={tool.id} className={tool.status}><span>{tool.label}</span><small>{tool.status}</small></li>)}</ul></details>}
     {(prototype.generationSources?.length ?? 0) === 0 ? null : <div className="generation-sources"><strong>Sources</strong><ul>{prototype.generationSources!.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul></div>}
   </section>;
@@ -413,7 +417,6 @@ export function CanvasAssistant({ generationInteractions = [], onGenerationInter
     ? "Today"
     : activityDate.toDateString() === new Date().toDateString() ? "Today" : UI_DATE_FORMATTER.format(activityDate);
   const creator = workspaceAccess?.actor.displayName;
-  const reviewedStepCount = state.prototypes.at(-1)?.generationSteps?.length ?? Math.max(1, state.history.length);
   const orchestrationStepCount = orchestration?.run.phaseDag.length ?? 1;
   const agentWorking = ["created", "planning", "queued", "running"].includes(operator.selected?.task.task.status ?? "");
   const agentFailed = ["failed", "timed_out", "cancelled"].includes(operator.selected?.task.task.status ?? "");
@@ -432,8 +435,8 @@ export function CanvasAssistant({ generationInteractions = [], onGenerationInter
         {creator === undefined ? null : <div className="assistant-created"><span>{creator.slice(0, 1).toUpperCase()}</span><p>Canvas created by <strong>{creator}</strong>{activityAt === undefined ? null : <time dateTime={activityAt}>{UI_DATE_FORMATTER.format(new Date(activityAt))}</time>}</p></div>}
         {messages.map((message) => message.role === "user"
           ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
-          : <details className="assistant-review" key={message.id} open><summary><span><Check size={14} />Reviewed</span><span>{message.generationProgress?.steps.length ?? reviewedStepCount} steps<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools }} />}</details>)}
-        {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? "Generation stopped" : "Working"}</span><span>{activeGeneration.generationSteps?.length ?? 0} steps<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
+          : <details className="assistant-review" key={message.id} open><summary><span><Check size={14} />Reviewed</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools }} />}</details>)}
+        {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? "Generation stopped" : "Working"}</span><span>{(activeGeneration.generationSteps?.length ?? 0) > 0 ? `${activeGeneration.generationSteps!.length} steps` : null}<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
         {operator.selected === undefined ? null : <details className={`assistant-review${agentWorking ? " working" : agentFailed ? " failed" : ""}`} open><summary><span>{agentWorking ? <LoaderCircle size={14} /> : agentFailed ? <X size={14} /> : <Check size={14} />}{agentWorking ? "Working" : agentFailed ? "Needs attention" : "Reviewed"}</span><span>{orchestrationStepCount} step{orchestrationStepCount === 1 ? "" : "s"}<ChevronDown size={13} /></span></summary><AgentActivity operator={operator} mutationDisabled={workspaceAccess?.capabilities.edit !== true} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} /></details>}
       </>}
     </div>

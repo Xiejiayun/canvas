@@ -2,7 +2,8 @@ import {
   canvasLightDiagramNodeStyle,
   countSelectableObjects,
   createPlaceholder,
-  generationProgressForPhase,
+  generationPlaceholderForKind,
+  generationStatusForPhase,
   generationProgressFields,
   prototypeSize,
   type CanvasTool,
@@ -15,6 +16,7 @@ import {
   type Point,
   type PromptScope,
   type Prototype,
+  type PrototypeKind,
   type Size,
   type UiNode,
   type UiNodeEdit,
@@ -84,7 +86,7 @@ export type WorkspaceAction =
   | { type: "newSession" }
   | { type: "openSession" }
   | { type: "returnHome" }
-  | { type: "enterWorkspace"; placeholderId: string; anchor: Point }
+  | { type: "enterWorkspace"; placeholderId: string; anchor: Point; kind?: PrototypeKind | DiagramType }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
   | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot }
   | { type: "artifactRevisionsReconciled"; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[]; response: ConversationEntry }
@@ -99,7 +101,7 @@ export type WorkspaceAction =
   | { type: "clearNodeSelection" }
   | { type: "movePrototype"; prototypeId: string; x: number; y: number }
   | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
-  | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string }
+  | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size }
   | { type: "generationProgressed"; placeholderId: string; phase: GenerationProgressUpdate }
   | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
   | { type: "artifactEditResolved"; placeholderId: string; prototype: Prototype; basePrototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
@@ -424,7 +426,7 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
   return {
     ...prototype,
     ...(steps === undefined ? {} : {
-      generationSteps: sources === undefined ? steps.map((step) => ({ ...step, status: "complete" as const })) : structuredClone(steps),
+      generationSteps: structuredClone(steps),
       generationSources: structuredClone(sources ?? []),
       ...((prototype.generationTools ?? pending?.generationTools) === undefined ? {} : { generationTools: structuredClone(prototype.generationTools ?? pending?.generationTools) }),
       generationProgress: 100,
@@ -480,7 +482,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       selection: state.prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: state.prototypes[0].id, nodeIds: [] },
     };
     case "enterWorkspace": {
-      const placeholder = createPlaceholder(action.placeholderId, action.anchor, "Generating draft");
+      const presentation = generationPlaceholderForKind(action.kind ?? "diagram");
+      const placeholder = createPlaceholder(action.placeholderId, action.anchor, presentation.label, presentation.size);
       return {
         ...state,
         stage: "workspace",
@@ -666,7 +669,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       }
     }, "Moved node");
     case "generationStarted": {
-      const placeholder = createPlaceholder(action.placeholderId, action.anchor, action.label);
+      const placeholder = createPlaceholder(action.placeholderId, action.anchor, action.label, action.size);
       return {
         ...state,
         prototypes: [...state.prototypes, placeholder],
@@ -679,8 +682,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId && prototype.status === "generating"
         ? { ...prototype, ...(typeof action.phase !== "string" ? generationProgressFields(action.phase)
-          : prototype.generationSources !== undefined ? { generationLabel: generationProgressForPhase(action.phase).generationLabel }
-          : generationProgressForPhase(action.phase)) }
+          : prototype.generationSteps !== undefined ? {}
+          : generationStatusForPhase(action.phase)) }
         : prototype),
     };
     case "generationResolved": {

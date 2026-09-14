@@ -70,6 +70,8 @@ describe("prompt artifact routing", () => {
     expect(recommendedPreset("Create a mobile wellness app")).toBe("mobile");
     expect(recommendedPreset("Create a web dashboard")).toBe("web");
     expect(recommendedPreset("Create a web dashboard with 图片")).toBe("web");
+    expect(recommendedPreset("Create a shopping app")).toBe("mobile");
+    expect(recommendedPreset("Create a web app")).toBe("web");
   });
 });
 
@@ -501,20 +503,68 @@ describe("A25 product client", () => {
     }
   });
 
-  it("keeps Canvas Chat visible with Codex-style generation progress", () => {
+  it("shows request analysis without a TODO list before a plan arrives", () => {
     const state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating Diagram" });
+    const pending = state.prototypes.at(-1)!;
+    delete pending.generationSteps;
+    pending.generationLabel = "Analyzing your request";
     const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} workspaceAccess={{ projectId: "project-1", actor: { actorId: "owner-1", email: "owner@example.com", displayName: "Owner" }, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } }} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
 
     expect(markup).toContain("Canvas Chat");
     expect(markup).toContain("Canvas created by");
     expect(markup).toContain("Owner");
     expect(markup).toContain("Working");
-    expect(markup).toContain("4 steps");
-    expect(markup).toContain("0 of 4 steps");
-    expect(markup).toContain("Understanding the request");
+    expect(markup.match(/Analyzing your request/g)).toHaveLength(1);
+    expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);
+    expect(markup).not.toContain("<ol");
+    expect(markup).not.toContain("Structuring editable content");
     expect(markup).toContain("Ask Canvas to create or change something");
     expect(markup).toContain("Context preview");
     expect(markup).not.toContain("Build with Canvas");
+  });
+
+  it("keeps an empty planning snapshot as a waiting state with no step counts", () => {
+    let state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating Diagram" });
+    state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase: { steps: [], sources: [], tools: [{ id: "plan", name: "update_plan", label: "Read the service requirements", status: "complete" }] } });
+    const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+
+    expect(markup).toContain(state.prototypes.at(-1)!.generationLabel);
+    expect(markup).toContain("Read the service requirements");
+    expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);
+    expect(markup).not.toContain("<ol");
+  });
+
+  it("renders only the actual TODO labels, statuses and count after planning", () => {
+    let state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating Diagram" });
+    state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase: { steps: [
+      { id: "boundaries", label: "Identify the checkout service boundaries", status: "complete" },
+      { id: "diagram", label: "Draw payment and inventory dependencies", status: "active" },
+      { id: "review", label: "Check the order failure paths", status: "pending" },
+    ], sources: [] } });
+    const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+
+    expect(markup).toContain("3 steps");
+    expect(markup).toContain("1 of 3 steps");
+    for (const step of state.prototypes.at(-1)!.generationSteps!) {
+      expect(markup.split(step.label)).toHaveLength(2);
+      expect(markup).toMatch(new RegExp(`<li class="${step.status}">[\\s\\S]*?<span>${step.label}</span></li>`));
+    }
+    expect(markup).not.toContain("Understanding the request");
+    expect(markup).not.toContain("Structuring editable content");
+    expect(markup).not.toContain("Validating generated content");
+    expect(markup).not.toContain("Rendering the editable canvas");
+  });
+
+  it("shows failure before planning without inventing a failed TODO", () => {
+    let state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating Diagram" });
+    delete state.prototypes.at(-1)!.generationSteps;
+    state = workspaceReducer(state, { type: "generationFailed", placeholderId: "pending", message: "Model connection unavailable" });
+    const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+
+    expect(markup.match(/Generation stopped/g)).toHaveLength(1);
+    expect(markup.match(/Model connection unavailable/g)).toHaveLength(1);
+    expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);
+    expect(markup).not.toContain("<ol");
   });
 
   it("shows the actual Copilot TODO history and source links after completion or failure", () => {
@@ -543,8 +593,26 @@ describe("A25 product client", () => {
     expect(markup).toContain("Canvas created by");
     expect(markup).toContain("Map the service boundary");
     expect(markup).toContain("Reviewed");
-    expect(markup).toContain("1 step");
+    expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);
     expect(markup).toContain("Created a reviewable architecture draft.");
+  });
+
+  it("does not borrow another artifact's TODO count for history without a plan", () => {
+    const state = createInitialWorkspaceState();
+    const prototype = createWebPrototype("unrelated", "Unrelated dashboard", { x: 0, y: 0 });
+    prototype.generationSteps = [{ id: "dashboard", label: "Arrange the dashboard widgets", status: "complete" }];
+    state.prototypes = [prototype];
+    state.conversations = [
+      { id: "without-plan", role: "assistant", text: "Updated the service description.", createdAt: NOW },
+      { id: "empty-plan", role: "assistant", text: "No artifact changes were needed.", createdAt: NOW, generationProgress: { steps: [], sources: [] } },
+    ];
+    const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+
+    expect(markup).toContain("Updated the service description.");
+    expect(markup).toContain("No artifact changes were needed.");
+    expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);
+    expect(markup).not.toContain("Arrange the dashboard widgets");
+    expect(markup).not.toContain("<ol");
   });
 
   it("renders Agent progress and the reviewable Candidate write set", () => {

@@ -9,7 +9,7 @@ import { loadTaskInteractions, replaceTaskInteractions } from "./generation-inte
 import { nextClientId } from "./client-id";
 import type { AuthUser } from "./auth-client";
 import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
-import { createRendererSpikeSnapshot, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationProgressUpdate, type WorkspaceSnapshot } from "./model";
+import { createRendererSpikeSnapshot, generationPlaceholderForKind, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationProgressUpdate, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
 import { isCanvasDesktop, type DesktopAccountState, type DesktopSessionSummary } from "./desktop-runtime";
@@ -80,6 +80,7 @@ export function recommendedPreset(intent: string): EntryPreset | undefined {
   if (diagramTypeForIntent(intent) !== undefined || normalized.includes("diagram")) return "custom";
   if (normalized.includes("mobile") || normalized.includes("ios") || normalized.includes("android")) return "mobile";
   if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("website")) return "web";
+  if (/\bapp\b/.test(normalized)) return "mobile";
   if (intent.includes("图")) return "custom";
   return undefined;
 }
@@ -607,7 +608,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       onInteraction: (interaction: GenerationInteraction) => receiveGenerationInteraction(placeholderId, interaction),
     };
     setWorkspaceView("canvas");
-    dispatch({ type: "enterWorkspace", placeholderId, anchor });
+    dispatch({ type: "enterWorkspace", placeholderId, anchor, kind: preset === "custom" ? inferredDiagramType ?? "diagram" : preset });
     void adapter.createWorkspace(request).then(
       (snapshot) => afterNextPaint(() => dispatch({ type: "workspaceLoaded", placeholderId, snapshot })),
       (error: unknown) => dispatch({ type: "workspaceFailed", placeholderId, message: error instanceof Error ? error.message : "Generation failed." }),
@@ -748,17 +749,23 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       && submitAgentTask(prompt, artifactReferences, selected)
     ) return;
     const localEdit = selected !== undefined && (state.promptScope === "prototype" || state.promptScope === "page" || state.promptScope === "selection") ? selected : undefined;
-    const selectedSize = selected === undefined ? { width: 520, height: 360 } : prototypeSize(selected);
+    const preset = recommendedPreset(prompt);
+    const artifactKind = preset === "mobile" || preset === "web" ? preset : diagramTypeForIntent(prompt) ?? "diagram";
+    const presentation = localEdit === undefined
+      ? generationPlaceholderForKind(artifactKind)
+      : { label: localEdit.title, size: prototypeSize(localEdit) };
+    const selectedSize = selected === undefined ? presentation.size : prototypeSize(selected);
     const placeholderId = nextClientId("prototype");
     const preferredAnchor = selected === undefined
       ? { x: (640 - state.viewport.x) / state.viewport.zoom, y: (300 - state.viewport.y) / state.viewport.zoom }
       : { x: selected.x + selectedSize.width + 96, y: selected.y };
     const anchor = state.promptScope === "generate-here"
       ? preferredAnchor
-      : nextAutomaticPrototypeAnchor(state.prototypes, preferredAnchor, selectedSize);
-    dispatch({ type: "generationStarted", placeholderId, anchor, label: localEdit === undefined ? "Generating draft" : "Editing draft" });
+      : nextAutomaticPrototypeAnchor(state.prototypes, preferredAnchor, presentation.size);
+    dispatch({ type: "generationStarted", placeholderId, anchor, label: presentation.label, size: presentation.size });
     void adapter.generate({
       prompt,
+      ...(localEdit === undefined ? { artifactKind } : {}),
       scope: state.promptScope,
       placeholderId,
       anchor,
@@ -796,7 +803,7 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
           const anchor = nextAutomaticPrototypeAnchor(planned, preferredAnchor, size);
           planned.push({ ...selected, id: placeholderId, x: anchor.x, y: anchor.y });
           preferredAnchor = { x: anchor.x + size.width + 96, y: anchor.y };
-          dispatch({ type: "generationStarted", placeholderId, anchor, label: `Generating with ${model.displayName}` });
+          dispatch({ type: "generationStarted", placeholderId, anchor, label: `${selected.title} · ${model.displayName}`, size });
           return { model, placeholderId, anchor };
         });
         for (const { model, placeholderId, anchor } of variants) {

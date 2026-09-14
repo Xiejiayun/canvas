@@ -24,6 +24,25 @@ function durableSnapshot(): WorkspaceSnapshot {
 }
 
 describe("workspace reducer", () => {
+  it.each([
+    ["architecture", "Architecture diagram", { width: 1120, height: 640 }],
+    ["web", "Web prototype", { width: 1200, height: 760 }],
+    ["mobile", "Mobile prototype", { width: 390, height: 844 }],
+  ] as const)("reserves a %s surface before the model returns its content", (kind, title, size) => {
+    const state = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 }, kind });
+    expect(state.prototypes[0]).toMatchObject({ title, status: "generating", ...size });
+    expect(state.prototypes[0]?.generationSteps).toBeUndefined();
+  });
+
+  it("uses the planned surface size when reserving space beside existing content", () => {
+    const state = createInitialWorkspaceState(snapshot());
+    const size = { width: 1200, height: 760 };
+    const anchor = nextAutomaticPrototypeAnchor(state.prototypes, { x: 100, y: 100 }, size);
+    const pending = workspaceReducer(state, { type: "generationStarted", placeholderId: "pending", anchor, label: "Web prototype", size });
+    expect(pending.prototypes.at(-1)).toMatchObject({ title: "Web prototype", ...anchor, ...size });
+    expect(pending.prototypes[0]).toEqual(state.prototypes[0]);
+  });
+
   it("applies local edits to the original surface and undoes without restoring the progress placeholder", () => {
     const loaded = createInitialWorkspaceState(snapshot());
     const basePrototype = structuredClone(loaded.prototypes[0]!);
@@ -112,21 +131,44 @@ describe("workspace reducer", () => {
     expect(workspaceReducer(active, { type: "sessionLoaded", snapshot: snapshot() })).toBe(active);
   });
 
-  it("tracks real generation phases as Todo progress and marks the active failure", () => {
+  it.each(["understanding", "structuring", "validating", "rendering"] as const)("keeps the %s lifecycle phase out of the TODO plan", (phase) => {
     const initial = createInitialWorkspaceState(snapshot());
     const started = workspaceReducer(initial, { type: "generationStarted", placeholderId: "pending", anchor: { x: 900, y: 0 }, label: "Generating Diagram" });
-    const validating = workspaceReducer(started, { type: "generationProgressed", placeholderId: "pending", phase: "validating" });
-    const pending = validating.prototypes.find((prototype) => prototype.id === "pending");
+    const progressed = workspaceReducer(started, { type: "generationProgressed", placeholderId: "pending", phase });
+    const pending = progressed.prototypes.find((prototype) => prototype.id === "pending");
 
-    expect(pending).toMatchObject({ generationProgress: 75, generationLabel: "Validating generated content" });
-    expect(pending?.generationSteps?.map((step) => step.status)).toEqual(["complete", "complete", "active", "pending"]);
+    expect(started.prototypes.at(-1)?.generationSteps).toBeUndefined();
+    expect(pending?.generationLabel).toBeTruthy();
+    expect(pending?.generationSteps).toBeUndefined();
+    expect(pending?.generationProgress).toBeUndefined();
 
-    const failed = workspaceReducer(validating, { type: "generationFailed", placeholderId: "pending", message: "Schema mismatch" });
+    const failed = workspaceReducer(progressed, { type: "generationFailed", placeholderId: "pending", message: "Schema mismatch" });
     const failedPrototype = failed.prototypes.find((prototype) => prototype.id === "pending");
-    expect(failedPrototype).toMatchObject({ status: "failed", generationLabel: "Schema mismatch", generationProgress: 75 });
-    expect(failedPrototype?.generationSteps?.[2]?.status).toBe("failed");
+    expect(failedPrototype).toMatchObject({ status: "failed", generationLabel: "Schema mismatch" });
+    expect(failedPrototype?.generationSteps).toBeUndefined();
+    expect(failedPrototype?.generationProgress).toBeUndefined();
     expect(failed.busyGenerationIds).toEqual([]);
     expect(failed.syncStatus).toBe("local");
+  });
+
+  it("waits for the model plan during initial creation and records no invented history without one", () => {
+    const started = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 } });
+    expect(started.prototypes[0]?.generationSteps).toBeUndefined();
+    const completed = workspaceReducer(started, { type: "generationResolved", placeholderId: "pending", prototype: createMobilePrototype("result", "Booking", { x: 0, y: 0 }), prompt: { id: "prompt", role: "user", text: "Create a booking app", createdAt: "now" }, response: { id: "answer", role: "assistant", text: "Done", createdAt: "now" } });
+    expect(completed.prototypes[0]?.generationSteps).toBeUndefined();
+    expect(completed.conversations[1]?.generationProgress).toBeUndefined();
+  });
+
+  it("preserves the active intent-specific task when generic lifecycle events arrive", () => {
+    const progress = { steps: [{ id: "booking", label: "设计预约时段选择和确认流程", status: "active" as const }], sources: [] };
+    let state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating" });
+    state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase: progress });
+    for (const phase of ["structuring", "validating", "rendering"] as const) {
+      state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase });
+      expect(state.prototypes[0]?.generationSteps).toEqual(progress.steps);
+      expect(state.prototypes[0]?.generationLabel).toBe(progress.steps[0]!.label);
+      expect(state.prototypes[0]?.generationProgress).toBe(0);
+    }
   });
 
   it("keeps the workspace usable after initial generation fails", () => {

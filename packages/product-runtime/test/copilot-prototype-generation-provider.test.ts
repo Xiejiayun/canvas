@@ -313,11 +313,41 @@ test("Copilot streams ordered TODO snapshots and native search sources before th
     return undefined;
   };
   const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) });
-  assert.equal(snapshots[0]?.steps[0]?.id, "planning");
+  assert.deepEqual(snapshots[0]?.steps, []);
+  assert.deepEqual(snapshots[1]?.steps, sdk.tasks.map((task, index) => ({ id: `task-${index + 1}`, label: task.label, status: "pending" })));
   assert.deepEqual(result.progress?.sources, [{ title: "docs.github.com", url: "https://docs.github.com/en/copilot/overview" }]);
   assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
   assert.ok(snapshots.some((progress) => progress.sources.length === 1 && progress.steps[0]?.status === "active"));
   await assertCleaned(sdk);
+});
+
+test("Copilot preserves different model-authored TODO labels for two intents (mock SDK)", async () => {
+  const cases = [
+    {
+      kind: "architecture" as const,
+      intent: "Show how a browser request reaches the API and database",
+      tasks: [{ label: "Identify the browser, API, and database boundaries", kind: "analyze" }, { label: "Draw the request and query paths", kind: "artifact" }],
+      output: artifact,
+    },
+    {
+      kind: "web" as const,
+      intent: "设计一个社区活动报名网站，包含活动详情和报名表单",
+      tasks: [{ label: "梳理社区活动详情与报名所需信息", kind: "analyze" }, { label: "制作活动详情与报名表单页面", kind: "artifact" }],
+      output: generatedExperienceFixture(),
+    },
+  ];
+  for (const example of cases) {
+    const sdk = mockSdk();
+    sdk.tasks = example.tasks;
+    const snapshots: PrototypeGenerationProgress[] = [];
+    sdk.onSend = async () => { await sdk.submit(example.output); return undefined; };
+    const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: example.kind, intent: example.intent, onProgress: (progress) => snapshots.push(progress) });
+    assert.ok(sdk.prompts[0]!.includes(example.intent));
+    assert.deepEqual(snapshots[0]?.steps, []);
+    assert.deepEqual(result.progress?.steps.map((step) => step.label), example.tasks.map((task) => task.label));
+    assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
+    await assertCleaned(sdk);
+  }
 });
 
 test("Copilot cannot claim search completion from failed or empty native results", async () => {
@@ -504,12 +534,13 @@ test("a full-artifact file edit can update a retained source without changing th
   await assertCleaned(sdk);
 });
 
-test("Copilot closes Planning progress when session creation fails", async () => {
+test("Copilot does not invent a failed TODO when session creation fails before planning", async () => {
   const sdk = mockSdk();
   sdk.client.createSession = async () => { throw new Error("private upstream startup output"); };
   const snapshots: PrototypeGenerationProgress[] = [];
   await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) }), { code: "generation_session_failed" });
-  assert.equal(snapshots.at(-1)?.steps[0]?.status, "failed");
+  assert.ok(snapshots.length > 0);
+  assert.ok(snapshots.every((progress) => progress.steps.length === 0));
   await assertCleaned(sdk, false);
 });
 
@@ -536,8 +567,11 @@ test("Copilot rejects premature artifacts, changed plans, and out-of-order task 
 test("Copilot rejects malformed plans without generating an artifact", async () => {
   const sdk = mockSdk();
   sdk.tasks = [{ label: "Create output too early", kind: "artifact" }, { label: "Analyze later", kind: "analyze" }];
-  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), /valid TODO plan/);
+  const snapshots: PrototypeGenerationProgress[] = [];
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) }), /valid TODO plan/);
   assert.equal(sdk.prompts.length, 2);
+  assert.ok(snapshots.length > 0);
+  assert.ok(snapshots.every((progress) => progress.steps.length === 0));
   await assertCleaned(sdk);
 });
 

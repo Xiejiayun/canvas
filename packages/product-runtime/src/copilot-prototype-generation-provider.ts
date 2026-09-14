@@ -338,14 +338,14 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
       const searchCalls = new Map<string, number>();
       const toolCalls = new Map<string, { taskIndex: number; name: string; url?: string }>();
       const agents = new Map<string, number>();
-      const progress: PrototypeGenerationProgress = { steps: [{ id: "planning", label: "Planning the request", status: "active" }], sources: [], tools: [] };
+      const progress: PrototypeGenerationProgress = { steps: [], sources: [], tools: [] };
       const publish = () => { latestProgress = structuredClone(progress); input.onProgress?.(structuredClone(progress)); };
       const fail = (message: string) => ({ resultType: "failure" as const, textResultForLlm: message });
       const success = (message: string) => ({ resultType: "success" as const, textResultForLlm: message });
       publish();
       const plan: Tool = {
         name: PLAN_TOOL,
-        description: "Submit two to six specific TODOs based on the user's request. Include web-search for requested research or facts that need verification. Only the final task is artifact. This ends the planning turn.",
+        description: "After analyzing the user's intent, submit two to six concrete TODOs in the user's language. Each label must name work specific to the requested result, not a generic workflow phase. Include web-search for requested research or facts that need verification. Only the final task is artifact. This ends the planning turn.",
         parameters: {
           type: "object", additionalProperties: false, required: ["tasks"],
           properties: {
@@ -521,7 +521,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         diagnostics.details.stage = "planning";
         for (let attempt = 0; attempt < 2 && tasks.length === 0; attempt += 1) {
           diagnostics.details.attempt = attempt + 1;
-          await context.wait(() => session.sendAndWait({ prompt: `${requestContext}\n\nPlan the request now. Call ${PLAN_TOOL}; do not generate the artifact yet.` }, context.remainingMs()));
+          await context.wait(() => session.sendAndWait({ prompt: `${requestContext}\n\nPlan the request now. First analyze the user's intent, desired result, and constraints. Then call ${PLAN_TOOL} with concrete work items specific to this request, in the user's language. Do not use generic understand/structure/validate/render phases as TODOs. Do not generate the artifact yet.` }, context.remainingMs()));
         }
         if (tasks.length === 0) throw diagnostics.failure("generation_plan_invalid");
         for (activeTask = 0; activeTask < tasks.length; activeTask += 1) {

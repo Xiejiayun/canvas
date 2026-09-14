@@ -2,7 +2,7 @@ import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
-import type { GenerationProgressUpdate } from "./model";
+import { generationPlaceholderForKind, type GenerationProgressUpdate } from "./model";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { PrototypeGenerationProgress } from "./generation-progress";
 import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
@@ -67,6 +67,25 @@ function response(body: unknown, status = 200) {
 }
 
 const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" };
+
+it.each(["web", "mobile"] as const)("sends the %s output selected for the chat placeholder through both model transports", async (artifactKind) => {
+  const prompt = "Create a dashboard with 图片";
+  const presentation = generationPlaceholderForKind(artifactKind);
+  const document = generateDemoPrototype({ kind: artifactKind, prototypeId: "planned-output", intent: prompt, now: "2026-09-14T00:00:00Z" });
+  const request = { prompt, artifactKind, scope: "canvas" as const, placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] };
+  const state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: request.placeholderId, anchor: request.anchor, label: presentation.label, size: presentation.size });
+  expect(state.prototypes[0]?.title).toBe(presentation.label);
+  const local = createLlmProductAdapter({ fetch: async (_url, init) => {
+    expect(JSON.parse(String(init?.body)).artifactKind).toBe(artifactKind);
+    return response({ document, providerId: "test-model" });
+  } });
+  const http = createHttpProductAdapter({ fetch: async (_url, init) => {
+    expect(JSON.parse(String(init?.body)).kind).toBe(artifactKind);
+    return response({ ...generationMeta, drafts: [{ generationId: "generation-1", revision: { revisionId: "planned-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "planned-element", transform: request.anchor } }] }, 201);
+  } });
+  expect((await local.generate(request)).kind).toBe(artifactKind);
+  expect((await http.generate(request)).kind).toBe(artifactKind);
+});
 const workspaceMeta = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" } };
 
 describe("HTTP product adapter", () => {
@@ -110,24 +129,36 @@ describe("HTTP product adapter", () => {
     expect(head.document.sourceFiles).toEqual([{ path: "qa-notes.txt", content: "Keep source bytes" }]);
   });
 
-  it("updates the prompt plan before receiving a durable draft and retains its sources", async () => {
+  it("waits for the streamed model plan before showing TODOs and retains its sources", async () => {
     const progress = { steps: [{ id: "official-docs", label: "Search official GitHub architecture docs", status: "complete" as const }], sources: [{ title: "GitHub docs", url: "https://docs.github.com/" }] };
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     const adapter = createHttpProductAdapter({ fetch: async (_input, init) => {
       expect(new Headers(init?.headers).get("accept")).toBe("application/x-ndjson");
       return new Response(new ReadableStream<Uint8Array>({ start(value) { controller = value; } }), { headers: { "content-type": "application/x-ndjson" } });
     } });
-    const updates = vi.fn();
+    let state = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 } });
+    const updates = vi.fn((phase: GenerationProgressUpdate) => {
+      state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase });
+    });
     const pending = adapter.createWorkspace({ intent: "Research GitHub docs and draw the architecture", preset: "mobile", placeholderId: "pending", anchor: { x: 0, y: 0 }, onProgress: updates });
+    expect(state.prototypes[0]?.generationSteps).toBeUndefined();
+    expect(state.prototypes[0]?.generationProgress).toBeUndefined();
     const send = (event: unknown) => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+    send({ type: "progress", progress: { steps: [], sources: [] } });
+    await vi.waitFor(() => expect(updates).toHaveBeenCalledWith({ steps: [], sources: [] }));
+    expect(state.prototypes[0]?.generationSteps).toEqual([]);
     const activeProgress = { ...progress, steps: progress.steps.map((step) => ({ ...step, status: "active" as const })), sources: [] };
     send({ type: "progress", progress: activeProgress });
     await vi.waitFor(() => expect(updates).toHaveBeenCalledWith(activeProgress));
+    expect(state.prototypes[0]?.generationSteps).toEqual(activeProgress.steps);
+    expect(state.prototypes[0]?.generationLabel).toBe(activeProgress.steps[0]!.label);
     send({ type: "result", statusCode: 201, body: { ...generationMeta, generation: { progress }, drafts: [{ generationId: "generation-1", revision, placement: { elementId: "element-1", transform: { x: 0, y: 0 } } }] } });
     controller.close();
     const snapshot = await pending;
     expect(snapshot.prototypes[0]?.generationSteps).toEqual(progress.steps);
     expect(snapshot.prototypes[0]?.generationSources).toEqual(progress.sources);
+    expect(state.prototypes[0]?.generationSteps).toEqual(progress.steps);
+    expect(state.prototypes[0]?.generationLabel).toBe("Completed");
   });
 
   it("maps the entry preset to a durable generation and decodes its Draft", async () => {

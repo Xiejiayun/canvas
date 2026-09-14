@@ -107,14 +107,19 @@
 .blank-surface::before { position: absolute; width: 160%; height: 1px; background: linear-gradient(90deg, transparent, rgb(37 99 235 / 18%), transparent); content: ""; animation: generationScan 2.4s ease-in-out infinite; }
 .blank-surface.editable { position: relative; background: #fafbfc; color: #8b919d; }
 .blank-surface.editable::before { display: none; }
-.blank-surface.generation-surface { background-color: #fff; background-image: linear-gradient(rgb(37 99 235 / 4.5%) 1px, transparent 1px), linear-gradient(90deg, rgb(37 99 235 / 4.5%) 1px, transparent 1px); background-size: 20px 20px; color: #111827; font-family: "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: normal; }
+.blank-surface.generation-surface { box-sizing: border-box; padding: 48px 32px; background-color: #fff; background-image: linear-gradient(rgb(37 99 235 / 4.5%) 1px, transparent 1px), linear-gradient(90deg, rgb(37 99 235 / 4.5%) 1px, transparent 1px); background-size: 20px 20px; color: #111827; font-family: "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: normal; }
 .blank-surface.generation-surface::before { display: none; }
-.canvas-generation-placeholder { display: flex; min-width: 260px; align-items: center; gap: 12px; padding: 16px 18px; border: 1px solid #dbe3f3; border-radius: 14px; background: rgb(255 255 255 / 96%); box-shadow: 0 12px 30px rgb(15 23 42 / 9%); }
-.canvas-generation-spinner { width: 22px; height: 22px; flex: none; border: 2px solid #dbeafe; border-top-color: #2563eb; border-radius: 50%; animation: workspaceSpin .9s linear infinite; }
-.canvas-generation-placeholder > div { display: grid; gap: 3px; }
-.canvas-generation-placeholder strong { color: #0f172a; font-size: 12px; }
-.canvas-generation-placeholder p { margin: 0; color: #64748b; font-size: 10px; }
-.generation-surface.failed .canvas-generation-spinner { border-color: #fecaca; border-top-color: #dc2626; animation: none; }
+.canvas-generation-placeholder { display: flex; width: min(640px, 100%); min-width: 0; flex-direction: column; align-items: center; gap: 20px; text-align: center; }
+.canvas-generation-spinner { box-sizing: border-box; width: 32px; height: 32px; flex: none; border: 3px solid #dbeafe; border-top-color: #2563eb; border-radius: 50%; animation: workspaceSpin .9s linear infinite; }
+.canvas-generation-error { flex: none; color: #dc2626; }
+.canvas-generation-placeholder > div { display: grid; width: 100%; min-width: 0; gap: 10px; }
+.canvas-generation-placeholder strong { color: #0f172a; font-size: 20px; line-height: 1.4; }
+.canvas-generation-placeholder p { margin: 0; color: #64748b; font-size: 16px; line-height: 1.7; overflow-wrap: anywhere; white-space: normal; }
+.generation-surface.failed .canvas-generation-placeholder p { color: #b91c1c; }
+.prototype-frame.generating .prototype-chrome > div:first-child, .prototype-frame.failed .prototype-chrome > div:first-child { flex: 1; }
+.prototype-frame.generating .prototype-chrome strong, .prototype-frame.failed .prototype-chrome strong { max-width: none; font-size: 15px; }
+.prototype-frame.generating .prototype-status, .prototype-frame.failed .prototype-status { flex: none; margin-left: 16px; }
+.prototype-frame.generating .prototype-chrome span, .prototype-frame.failed .prototype-chrome span { font-family: inherit; font-size: 11px; letter-spacing: normal; text-transform: none; }
 .diagram-surface { display: block; background-color: #fff; background-image: radial-gradient(circle, #d9e2ee 1px, transparent 1px); background-size: 20px 20px; font-family: Inter, "Segoe UI", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif; }
 .diagram-node { cursor: move; }
 .diagram-node rect, .diagram-node ellipse, .diagram-node polygon, .diagram-node path, .diagram-node circle { fill: var(--diagram-node-fill); stroke: var(--diagram-node-stroke); stroke-width: 1.5; filter: drop-shadow(0 2px 6px rgb(15 23 42 / 9%)); }

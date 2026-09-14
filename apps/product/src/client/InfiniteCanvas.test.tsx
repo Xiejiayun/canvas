@@ -4,7 +4,7 @@ import type { Node } from "@xyflow/react";
 
 import { clampZoom, fitViewport } from "./canvas-viewport";
 import { BlankView, canvasMiniMapNodeColor, shouldShowPresenceTray, uiNodeViewPropsEqual } from "./InfiniteCanvas";
-import { createBlankPrototype, createMobilePrototype, createPlaceholder, generationProgressForPhase } from "./model";
+import { createBlankPrototype, createMobilePrototype, createPlaceholder, generationStatusForPhase } from "./model";
 import { canonicalNodeChanges, consumeCanvasNavigationTarget, consumeCompletedPrototypeFit, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype } from "./react-flow-adapter";
 
 describe("infinite canvas viewport", () => {
@@ -196,13 +196,43 @@ describe("infinite canvas viewport", () => {
   it("keeps the canvas placeholder lightweight while progress lives in Canvas Chat", () => {
     const prototype = {
       ...createPlaceholder("pending", { x: 0, y: 0 }, "Generating Diagram"),
-      ...generationProgressForPhase("validating"),
+      ...generationStatusForPhase("validating"),
     };
     const markup = renderToStaticMarkup(<BlankView prototype={prototype} />);
 
-    expect(markup).toContain("Canvas is working");
-    expect(markup).toContain("Validating generated content");
+    expect(markup).toContain("Creating");
+    expect(markup).toContain("Checking the result");
     expect(markup).not.toContain("Overall progress");
+  });
+
+  it("shows request analysis while waiting for a real task plan", () => {
+    const prototype = createPlaceholder("pending", { x: 0, y: 0 }, "Architecture diagram");
+    delete prototype.generationLabel;
+    const markup = renderToStaticMarkup(<BlankView prototype={prototype} />);
+
+    expect(markup).toContain('role="status"');
+    expect(markup).toContain("Analyzing your request");
+    expect(markup).toContain('class="canvas-generation-spinner"');
+    expect(markup).not.toContain("Preparing the canvas");
+    expect(markup).not.toContain("<ol");
+    expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);
+  });
+
+  it("keeps the full current task text visible and stops the spinner on failure", () => {
+    const task = "分析订单支付和库存服务之间的依赖关系，并绘制包含失败处理与重试路径的架构图";
+    const prototype = createPlaceholder("pending", { x: 0, y: 0 }, "Architecture diagram");
+    prototype.generationLabel = task;
+    prototype.generationSteps = [{ id: "dependencies", label: task, status: "active" }];
+    const working = renderToStaticMarkup(<BlankView prototype={prototype} />);
+    expect(working.split(task)).toHaveLength(2);
+    expect(working).toContain("Creating");
+
+    const failed = renderToStaticMarkup(<BlankView prototype={{ ...prototype, status: "failed", generationLabel: "模型连接中断，请重新连接账户后重试。" }} />);
+    expect(failed).toContain('role="alert"');
+    expect(failed).toContain("Generation stopped");
+    expect(failed).toContain("模型连接中断，请重新连接账户后重试。");
+    expect(failed).not.toContain("canvas-generation-spinner");
+    expect(failed).not.toContain(task);
   });
 
   it("renders Presence cursors in the minimap without treating them as prototypes", () => {
