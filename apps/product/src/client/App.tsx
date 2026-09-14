@@ -143,7 +143,6 @@ export function IntentEntry({
   onOpenSettings,
   modelConfigured,
   onConnectGoogle,
-  onOpenExample,
   sessionsLoading = false,
   sessionsMessage,
   onReloadSessions,
@@ -162,7 +161,6 @@ export function IntentEntry({
   onOpenSettings?(): void;
   modelConfigured?: boolean;
   onConnectGoogle?(): void;
-  onOpenExample?(scenario: "booking" | "work-items", preset: "web" | "mobile"): void;
   sessionsLoading?: boolean;
   sessionsMessage?: string;
   onReloadSessions?(): void;
@@ -236,7 +234,6 @@ export function IntentEntry({
             {["Compare AI coding agents", "Visualize multi-agent orchestration", "Explain ReAct loop failure modes", "Design an MCP server integration", "Map permission trust tiers"].map((example) => <button type="button" key={example} onClick={() => dispatch({ type: "setIntent", value: example })}><Sparkles size={13} />{example}</button>)}
           </div>
         </div>
-        {onOpenExample === undefined ? null : <section className="prototype-examples" aria-labelledby="prototype-examples-title"><header><h2 id="prototype-examples-title">Explore an app prototype</h2><p>Editable examples with responsive layouts and local sample interactions.</p></header><div>{([{ id: "booking", name: "Service booking", detail: "Discover, schedule and confirm an appointment." }, { id: "work-items", name: "Work items", detail: "Search, review and resolve a request." }] as const).map((example) => <article key={example.id}><strong>{example.name}</strong><p>{example.detail}</p><div><button type="button" onClick={() => onOpenExample(example.id, "web")} aria-label={`Open ${example.name} Web example`}>Web app</button><button type="button" onClick={() => onOpenExample(example.id, "mobile")} aria-label={`Open ${example.name} Mobile example`}>Mobile app</button></div></article>)}</div></section>}
         <section className="home-recent" aria-labelledby="home-recent-title">
           <header><h2 id="home-recent-title">Recent</h2><span>{availableSessions.length === 0 ? "No canvases" : `${availableSessions.length} canvas${availableSessions.length === 1 ? "" : "es"}`}</span></header>
           {availableSessions.length > 0 ? <div className="home-recent-grid">{availableSessions.slice(0, 6).map((session) => <button className="home-recent-card" type="button" key={session.sessionId} disabled={openingSession} onClick={() => onOpenSession(session.sessionId)}>
@@ -674,13 +671,13 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return () => window.clearTimeout(timer);
   }, [adapter, effectiveWorkspaceAccess, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
 
-  const startWorkspace = (intent: string, preset: EntryPreset, referenceScenario?: "booking" | "work-items") => {
+  const startWorkspace = (intent: string, preset: EntryPreset) => {
     if (openingSession) return;
     if (usesWebCanvases && pendingCanvasChanges) {
       setNavigationMessage("Open the current canvas and finish saving it before starting another canvas.");
       return;
     }
-    if (referenceScenario === undefined && effectiveModelConfigured !== true) {
+    if (effectiveModelConfigured !== true) {
       openModelSettings();
       return;
     }
@@ -694,7 +691,6 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const request = {
       intent,
       preset,
-      ...(referenceScenario === undefined ? {} : { referenceScenario }),
       ...(preset !== "custom" ? {} : {
         customOutput: "software-diagram" as const,
         ...(inferredDiagramType === undefined ? {} : { diagramType: inferredDiagramType }),
@@ -741,11 +737,6 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     event.preventDefault();
     const intent = state.intent.trim();
     startWorkspace(intent, recommendedPreset(intent) ?? "web");
-  };
-  const openExample = (scenario: "booking" | "work-items", preset: "web" | "mobile") => {
-    const intent = `${preset === "web" ? "Web" : "Mobile"} ${scenario === "booking" ? "service booking" : "work items"} reference example`;
-    dispatch({ type: "setIntent", value: intent });
-    startWorkspace(intent, preset, scenario);
   };
 
   const rejectLifecycle = (error: unknown) => {
@@ -1297,7 +1288,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   }, [newSession, openDesktopAccount, openModelSettings]);
 
   const content = state.stage === "entry"
-    ? <IntentEntry state={state} dispatch={dispatch} authUser={effectiveAuthUser} onSignOut={effectiveSignOut} sessions={isCanvasDesktop() ? desktopSessions : usesWebCanvases ? webSessions.map((session) => ({ sessionId: session.canvasId, title: session.title, updatedAt: session.updatedAt, prototypeCount: session.prototypeCount })) : undefined} activeSessionId={isCanvasDesktop() ? activeDesktopSessionId : state.boardId} sessionsLoading={usesWebCanvases && sessionsLoading} sessionsMessage={navigationMessage ?? sessionsMessage} onReloadSessions={usesWebCanvases ? () => { setSessionsLoading(true); setSessionsMessage(undefined); setNavigationMessage(undefined); void reloadCanvasSessions(); } : undefined} openingSession={openingSession} modelConfigured={effectiveModelConfigured} onConnectGoogle={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} onCreate={createWorkspace} onOpenExample={openExample} onNewSession={newSession} onOpenSettings={openModelSettings} onOpenSession={openSession} onOpenWorkflow={isCanvasDesktop() ? undefined : () => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />
+    ? <IntentEntry state={state} dispatch={dispatch} authUser={effectiveAuthUser} onSignOut={effectiveSignOut} sessions={isCanvasDesktop() ? desktopSessions : usesWebCanvases ? webSessions.map((session) => ({ sessionId: session.canvasId, title: session.title, updatedAt: session.updatedAt, prototypeCount: session.prototypeCount })) : undefined} activeSessionId={isCanvasDesktop() ? activeDesktopSessionId : state.boardId} sessionsLoading={usesWebCanvases && sessionsLoading} sessionsMessage={navigationMessage ?? sessionsMessage} onReloadSessions={usesWebCanvases ? () => { setSessionsLoading(true); setSessionsMessage(undefined); setNavigationMessage(undefined); void reloadCanvasSessions(); } : undefined} openingSession={openingSession} modelConfigured={effectiveModelConfigured} onConnectGoogle={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} onCreate={createWorkspace} onNewSession={newSession} onOpenSettings={openModelSettings} onOpenSession={openSession} onOpenWorkflow={isCanvasDesktop() ? undefined : () => { setWorkspaceView("workflow"); dispatch({ type: "openSession" }); }} />
     : <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell generationInteractions={generationInteractions} onGenerationInteractionResponse={respondToGenerationInteraction} state={state} operator={operator} view={workspaceView} authUser={effectiveAuthUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={effectiveSignOut} onOpenDesktopAccount={isCanvasDesktop() ? openDesktopAccount : undefined} onOpenDesktopSettings={isCanvasDesktop() ? openModelSettings : undefined} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => { if (typeof window !== "undefined") { const url = new URL(window.location.href); url.searchParams.delete("view"); window.history.replaceState(window.history.state, "", url); } if (usesWebCanvases) setSessionsLoading(true); setWorkspaceView("canvas"); dispatch({ type: "returnHome" }); }} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
   return <>{content}{!modelSettingsOpen ? null : <Suspense fallback={null}><ModelConnectionDialog key={effectiveAuthUser?.actorId ?? "anonymous"} open models={modelApi} accountAvailable={effectiveAuthUser !== undefined} accountOnly={!isCanvasDesktop() && authUser !== undefined} copilot={copilotApi} desktop={isCanvasDesktop()} accountId={effectiveAuthUser?.actorId} accountEmail={effectiveAuthUser?.email} onConnectAccount={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} copilotState={copilotState} copilotCallback={copilotCallback} onCopilotChanged={onCopilotChanged} onSaved={(settings) => { modelSettingsRequest.current += 1; setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== ""); }} onClose={() => { setModelSettingsOpen(false); if (!isCanvasDesktop()) { try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, false); } catch { /* Storage can be disabled. */ } } }} /></Suspense>}{!isCanvasDesktop() || !desktopAccountOpen ? null : <Suspense fallback={null}><DesktopAccountDialog open onState={setDesktopAccountState} onClose={() => setDesktopAccountOpen(false)} /></Suspense>}</>;
 }
