@@ -2113,6 +2113,30 @@ const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX github_copilot_oauth_attempt_expiry_idx ON github_copilot_oauth_attempt (expires_at)`,
     ],
   },
+  {
+    version: 34,
+    name: "canvas_sessions_and_board_comments",
+    statements: [
+      `CREATE TABLE canvas (
+         canvas_id TEXT PRIMARY KEY CHECK (length(btrim(canvas_id)) BETWEEN 1 AND 240),
+         tenant_id TEXT NOT NULL CHECK (length(btrim(tenant_id)) BETWEEN 1 AND 240),
+         project_id TEXT NOT NULL CHECK (length(btrim(project_id)) BETWEEN 1 AND 240),
+         title TEXT NOT NULL CHECK (length(btrim(title)) BETWEEN 1 AND 320),
+         intent TEXT NOT NULL CHECK (length(intent) <= 20000),
+         created_by TEXT NOT NULL CHECK (length(btrim(created_by)) BETWEEN 1 AND 240),
+         created_at TIMESTAMPTZ NOT NULL
+       )`,
+      `CREATE INDEX canvas_project_idx ON canvas (tenant_id, project_id, created_at DESC, canvas_id)`,
+      `ALTER TABLE canvas_comment_thread ADD COLUMN board_id TEXT CHECK (board_id <> '')`,
+      `CREATE INDEX canvas_comment_thread_board_status_idx
+         ON canvas_comment_thread (tenant_id, project_id, board_id, status, updated_at DESC, thread_id)`,
+      `ALTER TABLE canvas_comment_write_idempotency ADD COLUMN board_id TEXT CHECK (board_id <> '')`,
+      `ALTER TABLE canvas_comment_write_idempotency DROP CONSTRAINT canvas_comment_write_idempotency_pkey`,
+      `ALTER TABLE canvas_comment_write_idempotency
+         ADD CONSTRAINT canvas_comment_write_idempotency_scope_key
+         UNIQUE NULLS NOT DISTINCT (tenant_id, project_id, board_id, actor_id, idempotency_key)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

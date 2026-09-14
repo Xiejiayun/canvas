@@ -39,6 +39,7 @@ import type { GenerationInteraction, GenerationInteractionResponse } from "@soci
 import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import { parseGenerationProgress, readGenerationResponse, type GenerationResponse, type PrototypeGenerationProgress } from "./generation-progress";
+import { withBoardScope } from "./canvas-sessions";
 
 export interface ProductAdapter {
   respondToGenerationInteraction?(id: string, response: GenerationInteractionResponse): Promise<void>;
@@ -519,6 +520,7 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<GenerationRespon
 
 interface HttpAdapterOptions {
   projectId?: string;
+  boardId?: string;
   fetch?: FetchLike;
   now?: () => string;
 }
@@ -857,13 +859,17 @@ export function workspaceSnapshotFromBody(
   const frameValues = body["frames"];
   const frames = Array.isArray(frameValues) ? frameValues.map(canvasFrame) : [];
   const board = object(body["board"]);
+  const canvas = body["canvas"] === undefined ? undefined : object(body["canvas"]);
+  if (canvas !== undefined && (canvas["projectId"] !== projectId || canvas["canvasId"] !== body["boardId"])) throw new Error("Workspace canvas belongs to another scope.");
+  const intent = canvas === undefined ? "" : canvas["intent"];
+  if (typeof intent !== "string") throw new Error("Workspace canvas prompt is invalid.");
   return {
     projectId,
     boardId: string(body["boardId"]),
     boardRevision: safeInteger(board["boardRevision"]),
     contextRevisionId: string(board["contextRevisionId"]),
-    projectName: current?.projectName ?? prototypes[0]?.title ?? "Untitled project",
-    intent: current?.intent ?? "",
+    projectName: current?.projectName ?? (canvas === undefined ? undefined : string(canvas["title"])) ?? prototypes[0]?.title ?? "Untitled project",
+    intent: current?.intent ?? intent,
     prototypes,
     frames,
     conversations: current?.conversations ?? [],
@@ -939,7 +945,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
   const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
   const now = options.now ?? (() => new Date().toISOString());
   const request = async (path: string, init?: RequestInit, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void) => {
-    const response = await fetcher(`/api/projects/${encodeURIComponent(projectId)}${path}`, init);
+    const response = await fetcher(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}${path}`, options.boardId), init);
     const result = await readGenerationResponse(response, onProgress, onInteraction);
     const body = result.body;
     if (result.statusCode >= 400) {
@@ -998,7 +1004,11 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       contextRevisionId: string(body["contextRevisionId"]),
     };
   };
-  const load = async (): Promise<WorkspaceSnapshot> => workspaceSnapshotFromBody(await request("/workspace"), projectId);
+  const load = async (): Promise<WorkspaceSnapshot> => {
+    const snapshot = workspaceSnapshotFromBody(await request("/workspace"), projectId);
+    if (options.boardId !== undefined && snapshot.boardId !== options.boardId) throw new Error("Loaded workspace belongs to another canvas.");
+    return snapshot;
+  };
   return {
     loadWorkspace: load,
     async loadArtifactHistory(artifactId) {

@@ -31,6 +31,7 @@ export interface WorkflowGraphHandlerConfig {
   projectId: string;
   boardId: string;
   actorId: string;
+  idempotencyScope?: string;
   authorizeProject(projectId: string): boolean;
 }
 
@@ -237,7 +238,7 @@ export function createWorkflowGraphHandler(
     }
     if (envelope.method === "GET" && requestedGraphId !== undefined && !save) {
       const document = await port.getCurrentGraph(projectId, requestedGraphId);
-      return document === undefined
+      return document === undefined || document.boardId !== config.boardId
         ? rejection(404, "workflow_graph_not_found", "Workflow graph was not found.")
         : { statusCode: 200, body: graphBody(document) };
     }
@@ -247,7 +248,7 @@ export function createWorkflowGraphHandler(
       if (input === undefined) {
         return rejection(400, "invalid_workflow_graph", "Create input must contain blocks, edges, and idempotencyKey.");
       }
-      const id = graphId(projectId, config.actorId, input.idempotencyKey);
+      const id = graphId(projectId, config.actorId, config.idempotencyScope === undefined ? input.idempotencyKey : `${config.idempotencyScope}\0${input.idempotencyKey}`);
       const existing = await port.getGraphRevision(projectId, id, 1);
       if (existing !== undefined) {
         const candidate = { ...structuredClone(existing), blocks: input.blocks, edges: input.edges };
@@ -295,7 +296,7 @@ export function createWorkflowGraphHandler(
         return rejection(400, "invalid_workflow_graph", "Save input must contain expectedVersion, blocks, edges, and idempotencyKey.");
       }
       const base = await port.getGraphRevision(projectId, requestedGraphId, input.expectedVersion);
-      if (base === undefined) {
+      if (base === undefined || base.boardId !== config.boardId) {
         return rejection(404, "workflow_graph_not_found", "Expected workflow graph revision was not found.");
       }
       const targetVersion = input.expectedVersion + 1;

@@ -14,7 +14,7 @@ import type { ProductRequestIdentity } from "./google-auth-store.js";
 import type { ProjectAccess } from "./project-access.js";
 
 export interface CanvasCommentPort {
-  listThreads(tenantId: string, projectId: string): Promise<CanvasCommentThread[]>;
+  listThreads(tenantId: string, projectId: string, boardId?: string): Promise<CanvasCommentThread[]>;
   createThread(input: CreateCanvasCommentThreadInput): Promise<CanvasCommentMutationResult>;
   reply(input: ReplyCanvasCommentInput): Promise<CanvasCommentMutationResult>;
   changeStatus(input: ChangeCanvasCommentStatusInput): Promise<CanvasCommentMutationResult>;
@@ -29,6 +29,7 @@ export interface CanvasCommentHandlerIdentitySource {
 export interface CanvasCommentHandlerConfig {
   tenantId: string;
   projectId: string;
+  boardId?: string;
   getLiveElementIds(): Promise<readonly string[] | undefined>;
 }
 
@@ -198,6 +199,7 @@ export function createCanvasCommentHandler(
           await comments.markMissingElementAnchorsOrphaned({
             tenantId: config.tenantId,
             projectId: config.projectId,
+            ...(config.boardId === undefined ? {} : { boardId: config.boardId }),
             liveElementIds,
             actor: { actorId: "system:board", displayName: "Canvas" },
             occurredAt: identitySource.now(),
@@ -206,7 +208,7 @@ export function createCanvasCommentHandler(
         }
         return {
           statusCode: 200,
-          body: { comments: (await comments.listThreads(config.tenantId, config.projectId)).map(threadView) },
+          body: { comments: (await comments.listThreads(config.tenantId, config.projectId, config.boardId)).map(threadView) },
           headers: NO_STORE,
         };
       }
@@ -227,6 +229,7 @@ export function createCanvasCommentHandler(
         const result = await comments.createThread({
           tenantId: config.tenantId,
           projectId: config.projectId,
+          ...(config.boardId === undefined ? {} : { boardId: config.boardId }),
           threadId: identitySource.newId(),
           messageId: identitySource.newId(),
           eventId: identitySource.newId(),
@@ -246,6 +249,7 @@ export function createCanvasCommentHandler(
         const result = await comments.reply({
           tenantId: config.tenantId,
           projectId: config.projectId,
+          ...(config.boardId === undefined ? {} : { boardId: config.boardId }),
           threadId: target.threadId,
           messageId: identitySource.newId(),
           eventId: identitySource.newId(),
@@ -264,6 +268,7 @@ export function createCanvasCommentHandler(
       const result = await comments.changeStatus({
         tenantId: config.tenantId,
         projectId: config.projectId,
+        ...(config.boardId === undefined ? {} : { boardId: config.boardId }),
         threadId: target.threadId,
         eventId: identitySource.newId(),
         actor,

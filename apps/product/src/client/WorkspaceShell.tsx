@@ -954,10 +954,10 @@ export function WorkspaceShell({ generationInteractions, onGenerationInteraction
   }, []);
   const refreshComments = useCallback(async () => {
     if (state.projectId === undefined) return;
-    const threads = await loadCanvasComments(state.projectId);
+    const threads = await loadCanvasComments(state.projectId, state.boardId);
     setCommentThreads(threads);
     setActiveCommentId((current) => current !== undefined && threads.some((thread) => thread.threadId === current) ? current : threads.find((thread) => thread.status === "open")?.threadId ?? threads[0]?.threadId);
-  }, [state.projectId]);
+  }, [state.projectId, state.boardId]);
   const runComment = (key: string, action: () => Promise<CanvasCommentThread>) => {
     if (commentBusy !== undefined) return;
     setCommentBusy(key);
@@ -970,13 +970,13 @@ export function WorkspaceShell({ generationInteractions, onGenerationInteraction
   useEffect(() => {
     if (!collaborationAvailable || state.projectId === undefined || workspaceAccess === undefined) return;
     let active = true;
-    void loadCanvasComments(state.projectId).then((threads) => {
+    void loadCanvasComments(state.projectId, state.boardId).then((threads) => {
       if (!active) return;
       setCommentThreads(threads);
       setActiveCommentId((current) => current !== undefined && threads.some((thread) => thread.threadId === current) ? current : threads.find((thread) => thread.status === "open")?.threadId ?? threads[0]?.threadId);
     }, (error: unknown) => { if (active) setCommentMessage(error instanceof Error ? error.message : "Comments could not be loaded."); });
     return () => { active = false; };
-  }, [collaborationAvailable, state.boardRevision, state.projectId, workspaceAccess]);
+  }, [collaborationAvailable, state.boardId, state.boardRevision, state.projectId, workspaceAccess]);
 
   useEffect(() => {
     if (!serverFeaturesAvailable || !historyOpen || historyArtifactId === undefined) return;
@@ -1080,11 +1080,11 @@ export function WorkspaceShell({ generationInteractions, onGenerationInteraction
       const anchor = pendingCommentAnchor;
       if (anchor === undefined) return;
       runComment("create", async () => {
-        const created = await createCanvasComment(state.projectId!, { anchor, body, idempotencyKey: nextClientId("comment-create") });
+        const created = await createCanvasComment(state.projectId!, { anchor, body, idempotencyKey: nextClientId("comment-create") }, state.boardId);
         setPendingCommentAnchor(undefined);
         return created;
       });
-    }} onReply={(thread, body) => runComment(`reply:${thread.threadId}`, () => replyToCanvasComment(state.projectId!, thread.threadId, body, nextClientId("comment-reply")))} onChangeStatus={(thread) => runComment(`status:${thread.threadId}`, () => changeCanvasCommentStatus(state.projectId!, thread.threadId, thread.status, thread.status === "open" ? "resolved" : "open", nextClientId("comment-status")))} onRefresh={() => {
+    }} onReply={(thread, body) => runComment(`reply:${thread.threadId}`, () => replyToCanvasComment(state.projectId!, thread.threadId, body, nextClientId("comment-reply"), state.boardId))} onChangeStatus={(thread) => runComment(`status:${thread.threadId}`, () => changeCanvasCommentStatus(state.projectId!, thread.threadId, thread.status, thread.status === "open" ? "resolved" : "open", nextClientId("comment-status"), state.boardId))} onRefresh={() => {
       if (commentBusy !== undefined) return;
       setCommentBusy("refresh");
       setCommentMessage(undefined);

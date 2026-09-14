@@ -33,6 +33,7 @@ import {
   PostgresAgentOrchestrationStore,
   PostgresA26BlobStore,
   PostgresCanvasCommentStore,
+  PostgresCanvasStore,
   PostgresCandidateApplyFacade,
   PostgresCandidatePreviewFacade,
   PostgresImageArtifactStore,
@@ -54,6 +55,7 @@ import {
   PostgresUserModelConnectionStore,
   recoverUndoLineageProjection,
   type SqlClient,
+  type CanvasSummary,
 } from "@societas/persistence-postgres";
 import { Pool } from "pg";
 import type { PrototypeArtifactDocument } from "@societas/prototype-artifacts";
@@ -77,6 +79,7 @@ import {
   type PrototypeSemanticEditProvider,
 } from "./prototype-semantic-edit-provider.js";
 import { buildWorkspaceProjection, createWorkspaceReadHandler } from "./workspace-handler.js";
+import { canvasBoardScope, canvasView, createCanvasCollectionHandler, isCanvasCollectionRequest, withoutCanvasBoardQuery } from "./canvas-handler.js";
 import { HttpUiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import { createWorkflowGraphHandler } from "./workflow-graph-handler.js";
 import { ProductWorkflowBlockExecutor } from "./workflow-block-executor.js";
@@ -270,6 +273,7 @@ export async function ensureWorkspaceBaseline(
   identity: ProductRuntimeIdentitySource = DEFAULT_IDENTITY_SOURCE,
 ): Promise<void> {
   await sql.transaction(async (tx) => {
+    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`project-canvas-context:${config.projectId}`]);
     // Match normal Board/context writes: lock the Board before its Project context.
     await tx.query(
       "INSERT INTO board_head (board_id, current_sequence) VALUES ($1, 0) ON CONFLICT (board_id) DO NOTHING",
@@ -1135,6 +1139,7 @@ export function createPostgresRuntimeComposition(
       const facade = new PostgresAgentLifecycleFacade(resource.sql);
       const adapter = new PostgresPersistenceAdapter(resource.sql);
       const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
+      const canvasStore = new PostgresCanvasStore(resource.sql);
       const workflowGraphStore = new PostgresWorkflowGraphStore(resource.sql);
       const workflowRunStore = new PostgresWorkflowRunStore(resource.sql, {
         tenantId: config.tenantId,
@@ -1153,7 +1158,7 @@ export function createPostgresRuntimeComposition(
       const projectWebhookStore = new PostgresProjectWebhookStore(resource.sql);
       const canvasCommentStore = new PostgresCanvasCommentStore(resource.sql);
       const userModelConnectionStore = new PostgresUserModelConnectionStore(resource.sql);
-      const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql);
+      const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql, { shareAcrossProjectBoards: true, legacyBoardId: config.boardId });
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
       const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
@@ -1328,23 +1333,71 @@ export function createPostgresRuntimeComposition(
         { tenantId: config.tenantId, projectId: config.projectId },
         { now, newId: randomUUID },
       );
-      const canvasCommentHandler = createCanvasCommentHandler(
+      const canvasCommentHandlerFor = (boardId: string) => createCanvasCommentHandler(
         canvasCommentStore,
         {
           tenantId: config.tenantId,
           projectId: config.projectId,
+          ...(boardId === config.boardId ? {} : { boardId }),
           getLiveElementIds: async () => {
-            const snapshot = await adapter.getLatestBoardSnapshot(config.boardId);
+            const snapshot = await adapter.getLatestBoardSnapshot(boardId);
             return snapshot === undefined ? undefined : Object.keys(snapshot.document.elements);
           },
         },
         { now, newId: randomUUID },
       );
-      const projectPresenceHandler = createProjectPresenceHandler(
-        new ProjectPresenceCoordinator(),
-        { projectId: config.projectId, boardId: config.boardId },
+      const presenceCoordinator = new ProjectPresenceCoordinator();
+      const projectPresenceHandlerFor = (boardId: string) => createProjectPresenceHandler(
+        presenceCoordinator,
+        { projectId: config.projectId, boardId },
       );
       const agentPresenceHandler = createPresenceRequestHandler({ port: adapter });
+      const canvasSummary = async (boardId: string): Promise<CanvasSummary | undefined> => {
+        const snapshot = await adapter.getLatestBoardSnapshot(boardId);
+        if (snapshot === undefined || snapshot.document.projectId !== config.projectId) return undefined;
+        const record = await canvasStore.get(config.tenantId, config.projectId, boardId);
+        if (record === undefined && boardId !== config.boardId) return undefined;
+        const prototypes = Object.values(snapshot.document.elements).filter((element) => element.type === "ui" || element.type === "diagram");
+        const first = prototypes[0];
+        const firstRevision = first === undefined ? undefined : await artifactStore.getRevision(first.artifactRevisionId);
+        return {
+          ...(record ?? { tenantId: config.tenantId, projectId: config.projectId, canvasId: boardId, title: firstRevision?.document.name ?? "Previous canvas", intent: "", createdBy: firstRevision?.createdBy ?? config.agentActorId, createdAt: snapshot.document.createdAt }),
+          updatedAt: record !== undefined && record.createdAt > snapshot.createdAt ? record.createdAt : snapshot.createdAt,
+          prototypeCount: prototypes.length,
+        };
+      };
+      const resolveBoard = async (raw: unknown) => {
+        const scope = canvasBoardScope(raw, config.boardId);
+        if (scope === undefined) return undefined;
+        if (scope.boardId !== config.boardId && await canvasStore.get(config.tenantId, config.projectId, scope.boardId) === undefined) return undefined;
+        const snapshot = await adapter.getLatestBoardSnapshot(scope.boardId);
+        return snapshot?.document.projectId === config.projectId ? scope : undefined;
+      };
+      const boardNotFound = () => ({ statusCode: 404, body: { rejection: { code: "workspace_not_found", message: "Canvas was not found." } } });
+      const canvasCollection = (actorId: string) => createCanvasCollectionHandler({
+        async list() {
+          const canvases = await canvasStore.list(config.tenantId, config.projectId);
+          const legacySnapshot = await adapter.getLatestBoardSnapshot(config.boardId);
+          if (legacySnapshot !== undefined && Object.keys(legacySnapshot.document.elements).length > 0 && !canvases.some((canvas) => canvas.canvasId === config.boardId)) {
+            const legacy = await canvasSummary(config.boardId);
+            if (legacy !== undefined) canvases.push(legacy);
+          }
+          return canvases.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.canvasId.localeCompare(right.canvasId));
+        },
+        async create(input) {
+          if (input.canvasId === config.boardId) throw Object.assign(new Error("The original Canvas already exists."), { code: "invalid_input" });
+          const result = await resource.sql.transaction(async (tx) => {
+            const bound = bindSqlClientToTransaction(tx);
+            const existing = await new PostgresPersistenceAdapter(bound).getLatestBoardSnapshot(input.canvasId);
+            if (existing !== undefined && existing.document.projectId !== config.projectId) throw Object.assign(new Error("Canvas id is unavailable."), { code: "idempotency_conflict" });
+            await ensureWorkspaceBaseline(bound, { ...config, boardId: input.canvasId });
+            return new PostgresCanvasStore(bound).create({ ...input, tenantId: config.tenantId, projectId: config.projectId });
+          });
+          const canvas = await canvasSummary(result.canvas.canvasId);
+          if (canvas === undefined) throw new Error("Created Canvas could not be read.");
+          return { canvas, replayed: result.replayed };
+        },
+      }, { projectId: config.projectId, actorId, now });
       const authorizeRequest = async (
         raw: unknown,
         suppliedIdentity: ProductRequestIdentity | undefined,
@@ -1359,11 +1412,12 @@ export function createPostgresRuntimeComposition(
         }
         return { status: "allowed", identity, access: authorization.access };
       };
-      const workspaceHandlerFor = (actorId: string) => {
+      const workspaceHandlerFor = (actorId: string, boardId: string) => {
         const authorizeProject = (projectId: string) => projectId === config.projectId;
         const workspaceLifecycleHandler = createWorkspaceReadHandler(workspacePort, {
           projectId: config.projectId,
-          boardId: config.boardId,
+          boardId,
+          ...(boardId === config.boardId ? {} : { idempotencyScope: boardId }),
           tenantId: config.tenantId,
           actorId,
           enabledModelIds: config.enabledModelIds,
@@ -1374,7 +1428,7 @@ export function createPostgresRuntimeComposition(
           {
             tenantId: config.tenantId,
             projectId: config.projectId,
-            boardId: config.boardId,
+            boardId,
             actorId,
             authorizeProject,
             now,
@@ -1469,24 +1523,36 @@ export function createPostgresRuntimeComposition(
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
           const access = await projectAccess.resolve(identity);
+          const scope = await resolveBoard(raw);
+          if (scope === undefined) return boardNotFound();
           return access === undefined
             ? projectAccessDeniedResponse({ status: "not_found" })
-            : canvasCommentHandler(raw, identity, access);
+            : canvasCommentHandlerFor(scope.boardId)(raw, identity, access);
         }
         if (isProjectPresenceRequest(raw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
           const access = await projectAccess.resolve(identity);
+          const scope = await resolveBoard(raw);
+          if (scope === undefined) return boardNotFound();
           return access === undefined
             ? projectAccessDeniedResponse({ status: "not_found" })
-            : projectPresenceHandler(raw, identity, access);
+            : projectPresenceHandlerFor(scope.boardId)(raw, identity, access);
         }
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
         if (isProjectMembershipRequest(raw, config.projectId)) {
           return projectAccessResponse(authorized.access);
         }
-        return requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId)(raw, signal, onProgress, onInteraction));
+        if (isCanvasCollectionRequest(raw)) return canvasCollection(authorized.identity.actorId)(raw);
+        const scope = await resolveBoard(raw);
+        if (scope === undefined) return boardNotFound();
+        const result = requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId, scope.boardId)(raw, signal, onProgress, onInteraction));
+        if (result.statusCode === 200 && typeof result.body === "object" && result.body !== null && "board" in result.body) {
+          const canvas = await canvasSummary(scope.boardId);
+          if (canvas !== undefined) return { ...result, body: { ...result.body, canvas: canvasView(canvas) } };
+        }
+        return result;
       };
       const serviceIdentity: ProductRequestIdentity = {
         actorId: config.agentActorId,
@@ -1588,16 +1654,28 @@ export function createPostgresRuntimeComposition(
       const workflowGraphHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
+        const scope = await resolveBoard(raw);
+        if (scope === undefined) return boardNotFound();
         return requiredRuntimeResponse(await createWorkflowGraphHandler(workflowGraphStore, {
           projectId: config.projectId,
-          boardId: config.boardId,
+          boardId: scope.boardId,
+          ...(scope.boardId === config.boardId ? {} : { idempotencyScope: scope.boardId }),
           actorId: authorized.identity.actorId,
           authorizeProject: (projectId) => projectId === config.projectId,
-        })(raw));
+        })(withoutCanvasBoardQuery(raw)));
+      };
+      const scopedWorkflowRequest = (raw: unknown, boardId: string): unknown => {
+        const request = withoutCanvasBoardQuery(raw);
+        if (boardId === config.boardId || typeof request !== "object" || request === null || !("body" in request)) return request;
+        const body = request.body;
+        if (typeof body !== "object" || body === null || !("idempotencyKey" in body) || typeof body.idempotencyKey !== "string") return request;
+        return { ...request, body: { ...body, idempotencyKey: `${boardId}:${body.idempotencyKey}` } };
       };
       const workflowRunHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
+        const scope = await resolveBoard(raw);
+        if (scope === undefined) return boardNotFound();
         return requiredRuntimeResponse(await createWorkflowRunHandler({
           graphReader: workflowGraphStore,
           runStore: workflowRunStore,
@@ -1605,6 +1683,7 @@ export function createPostgresRuntimeComposition(
           engine: workflowEngine,
         }, {
           projectId: config.projectId,
+          boardId: scope.boardId,
           actorId: authorized.identity.actorId,
           authorizeProject: (projectId) => projectId === config.projectId,
           modelRoutes: config.enabledModelIds.map((modelId) => ({
@@ -1618,22 +1697,28 @@ export function createPostgresRuntimeComposition(
               ...(config.imageModelId === undefined ? {} : { modelId: config.imageModelId }),
             },
           },
-        })(raw));
+        })(scopedWorkflowRequest(raw, scope.boardId)));
       };
       const workflowScheduleHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
+        const scope = await resolveBoard(raw);
+        if (scope === undefined) return boardNotFound();
         return createWorkflowScheduleHandler({
           schedules: workflowScheduleStore,
           graphs: workflowGraphStore,
         }, {
           tenantId: config.tenantId,
           projectId: config.projectId,
-        })(raw, authorized.identity, authorized.access);
+          boardId: scope.boardId,
+        })(scopedWorkflowRequest(raw, scope.boardId), authorized.identity, authorized.access);
       };
       const lifecycleApiHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
+        const scope = await resolveBoard(raw);
+        if (scope === undefined) return boardNotFound();
+        raw = withoutCanvasBoardQuery(raw);
         const actorId = authorized.identity.actorId;
         const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? (raw as Record<string, unknown>)["path"]
@@ -1646,15 +1731,15 @@ export function createPostgresRuntimeComposition(
             blobStore,
             {
               projectId: config.projectId,
-              boardId: config.boardId,
+              boardId: scope.boardId,
               callerActorId: actorId,
               agentActorId: config.agentActorId,
-              authorizeBoard: (boardId) => boardId === config.boardId,
+              authorizeBoard: (boardId) => boardId === scope.boardId,
               now,
             },
           )(raw));
         }
-        let callerConfig = authenticatedConfig(config, actorId);
+        let callerConfig = authenticatedConfig({ ...config, boardId: scope.boardId }, actorId);
         const requestedByActorId = suppliedIdentity === undefined || actorId === config.agentActorId ? undefined : actorId;
         let decoded: DecodedAgentLifecycleRequest | undefined;
         try { decoded = decodeAgentLifecycleRequest(raw); } catch { /* The closed transport below returns the request error. */ }
@@ -1683,6 +1768,9 @@ export function createPostgresRuntimeComposition(
       const candidateHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
+        const scope = await resolveBoard(raw);
+        if (scope === undefined) return boardNotFound();
+        raw = withoutCanvasBoardQuery(raw);
         const path = typeof raw === "object" && raw !== null && "path" in raw && typeof raw.path === "string" ? raw.path : "";
         const match = /\/candidate-sets\/([^/]+)\/(?:preview|apply)(?:\?|$)/u.exec(path);
         if (match !== null) {
@@ -1691,23 +1779,15 @@ export function createPostgresRuntimeComposition(
           const found = await resource.sql.query("SELECT task_id, visibility FROM candidate_set WHERE candidate_set_id = $1", [candidateSetId]);
           const row = found.rows[0];
           const task = row === undefined || typeof row["task_id"] !== "string" ? undefined : (await facade.getCurrentTaskAttempt(row["task_id"]))?.task.task;
-          if (task === undefined || task.projectId !== config.projectId || (task.requestedByActorId !== undefined && task.requestedByActorId !== authorized.identity.actorId && row?.["visibility"] !== "shared")) return { statusCode: 404, body: { rejection: { code: "candidate_set_not_found", message: "Candidate set was not found." } } };
+          if (task === undefined || task.projectId !== config.projectId || task.boardId !== scope.boardId || (task.requestedByActorId !== undefined && task.requestedByActorId !== authorized.identity.actorId && row?.["visibility"] !== "shared")) return { statusCode: 404, body: { rejection: { code: "candidate_set_not_found", message: "Candidate set was not found." } } };
         }
         return requiredRuntimeResponse(await candidate(raw));
       };
       const presenceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
-        const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
-          ? (raw as Record<string, unknown>)["path"]
-          : undefined;
-        const boardId = typeof path === "string"
-          ? /^\/api\/boards\/([^/]+)\/presence\//u.exec(path)?.[1]
-          : undefined;
-        if (boardId !== config.boardId) {
-          return { statusCode: 404, body: { rejection: { code: "resource_not_found", message: "Resource not found." } } };
-        }
-        return agentPresenceHandler(raw);
+        if (await resolveBoard(raw) === undefined) return boardNotFound();
+        return agentPresenceHandler(withoutCanvasBoardQuery(raw));
       };
       return {
         generationInteractions,

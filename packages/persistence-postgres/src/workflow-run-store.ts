@@ -550,7 +550,7 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
         ],
       );
       if (this.outboxContext !== undefined) {
-        await appendOutboxEvent(tx, workflowCreatedOutboxEvent(this.outboxContext, input.run));
+        await appendOutboxEvent(tx, workflowCreatedOutboxEvent({ ...this.outboxContext, boardId: graph.boardId }, input.run));
       }
       return structuredClone(snapshot);
     });
@@ -769,7 +769,7 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
         ],
       );
       if (this.outboxContext !== undefined) {
-        await appendOutboxEvent(tx, workflowOutboxEvent(this.outboxContext, stored.run, event, snapshot));
+        await appendOutboxEvent(tx, workflowOutboxEvent({ ...this.outboxContext, boardId: stored.graph.boardId }, stored.run, event, snapshot));
       }
       return structuredClone(snapshot);
     });

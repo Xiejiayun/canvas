@@ -122,6 +122,30 @@ test("empty source drains as a deterministic no-op", async () => {
   assert.equal(subject.snapshot().boardReadModel.boardRevision, 0);
 });
 
+test("interleaved canvas events drain and recover without mixing board revisions", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const first = await port.appendOutboxEvent(event(1));
+  const other = event(1);
+  other.eventId = "other-board-event";
+  other.boardId = "board-2";
+  const otherTransaction = (other.payload as Record<string, unknown>)["transaction"] as BoardTransaction;
+  otherTransaction.boardId = "board-2";
+  otherTransaction.transactionId = "other-board-transaction";
+  const second = await port.appendOutboxEvent(other);
+  const third = await port.appendOutboxEvent(event(2));
+  const subject = pump(port);
+  assert.equal((await subject.drain()).status, "drained");
+  const snapshot = subject.snapshot();
+  assert.equal(snapshot.boardReadModels.get("board-1")?.boardRevision, 2);
+  assert.equal(snapshot.boardReadModels.get("board-2")?.boardRevision, 1);
+  assert.equal(snapshot.boardReadModels.get("board-2")?.document.elements["element-2"], undefined);
+  const recovered = pump(new InMemoryPersistenceAdapter());
+  await recovered.recover([first, second, third]);
+  assert.equal(recovered.snapshot().boardReadModels.get("board-1")?.boardRevision, 2);
+  assert.equal(recovered.snapshot().boardReadModels.get("board-2")?.boardRevision, 1);
+  assert.equal((await recovered.drain()).status, "drained");
+});
+
 test("one drain projects a sorted batch and advances the cursor", async () => {
   const port = new InMemoryPersistenceAdapter();
   await port.appendOutboxEvent(event(1));
