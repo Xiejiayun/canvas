@@ -75,16 +75,40 @@ const APP_BRIDGE = String.raw`
   });
 })();`;
 
+const CONTENT_EDITOR_BRIDGE = String.raw`
+(() => {
+  const select = event => {
+    event.preventDefault(); event.stopImmediatePropagation();
+    const target=event.target instanceof Element ? event.target.closest("[data-canvas-content-id]") : null;
+    if(!target) return;
+    for(const selected of document.querySelectorAll("[data-canvas-content-selected]")) selected.removeAttribute("data-canvas-content-selected");
+    target.setAttribute("data-canvas-content-selected", "true");
+    parent.postMessage({type:"canvas-html-content-select",channel:contentEditorChannel,id:target.getAttribute("data-canvas-content-id")},"*");
+  };
+  window.addEventListener("click",select,true);
+  window.addEventListener("submit",event=>{event.preventDefault();event.stopImmediatePropagation()},true);
+  window.addEventListener("keydown",event=>{if(event.key==="Enter" || event.key===" ") select(event)},true);
+  window.addEventListener("DOMContentLoaded",()=>{
+    const style=document.createElement("style");
+    style.textContent="[data-canvas-content-id]{cursor:text!important}[data-canvas-content-id]:hover{outline:2px dashed #6366f1!important;outline-offset:3px!important}[data-canvas-content-selected]{outline:2px solid #4f46e5!important;outline-offset:3px!important}";
+    document.head.append(style);
+    for(const target of document.querySelectorAll("[data-canvas-content-id]")) target.setAttribute("tabindex","0");
+  });
+})();`;
+
 /**
  * Prepare canonical browser source without evaluating authored JavaScript in the host.
  * Original files remain unchanged. The export itself encloses the App in an opaque iframe.
  */
-export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument): string {
+export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument, options: { contentEditorChannel?: string } = {}): string {
   validatePrototypeArtifactDocument(document);
   const bundle = prepareHtmlSources(document);
   const bootstrap = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(HTML_APP_CSP)}"><script type="importmap">${scriptJson({imports:bundle.imports})}</script>`;
   const pages = Object.fromEntries(Object.entries(bundle.pages).map(([path, html]) => [path, prependHtmlHead(html, bootstrap)]));
-  const source = `const pages=${scriptJson(pages)},resources=${scriptJson(bundle.resources)},bridge=${scriptJson(APP_BRIDGE)};` + String.raw`
+  const editorChannel = options.contentEditorChannel;
+  if (editorChannel !== undefined && (!editorChannel || editorChannel.length > 200)) throw new Error("Content editor channel must contain 1–200 characters.");
+  const editorSetup = editorChannel === undefined ? "" : `const contentEditorChannel=${scriptJson(editorChannel)};`;
+  const source = `const pages=${scriptJson(pages)},resources=${scriptJson(bundle.resources)},bridge=${scriptJson(editorSetup + (editorChannel === undefined ? "" : CONTENT_EDITOR_BRIDGE) + APP_BRIDGE)};` + String.raw`
 const frame=document.getElementById("canvas-html-app");
 function show(target) {
   let url,path;
@@ -100,6 +124,7 @@ window.addEventListener("message",event=>{
   if(event.data.type==="canvas-html-navigate" && typeof event.data.target==="string") show(event.data.target);
   if(event.data.type==="canvas-html-ready") { frame.dataset.canvasHtmlReady="true"; document.documentElement.dataset.canvasHtmlReady="true"; }
   if(event.data.type==="canvas-html-runtime-error" && typeof event.data.message==="string") frame.dataset.canvasHtmlError=event.data.message.slice(0,1000);
+` + (editorChannel === undefined ? "" : `  if(event.data.type==="canvas-html-content-select" && event.data.channel===${scriptJson(editorChannel)} && typeof event.data.id==="string") parent.postMessage({type:"canvas-html-content-select",channel:${scriptJson(editorChannel)},id:event.data.id},"*");\n`) + String.raw`
 });
 ` + `show(${scriptJson(document.entrypoint.split("/").map(encodeURIComponent).join("/"))});`;
   const output = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${escapeHtml(HTML_APP_CSP)}"><title>${escapeHtml(document.name)}</title><style>html,body{margin:0;width:100%;height:100%;background:white}#canvas-html-app{display:block;width:100%;height:100vh;border:0}</style></head><body><iframe id="canvas-html-app" title="${escapeHtml(document.name)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe><script>(()=>{${source}})();</script></body></html>`;

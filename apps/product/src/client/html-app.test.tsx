@@ -1,4 +1,4 @@
-import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { getHtmlContentTargets, renderHtmlPrototypeHtml, updateHtmlContent, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
@@ -130,8 +130,11 @@ describe("native HTML App client lifecycle", () => {
     expect(preview).toContain('aria-label="Preview viewport"');
     expect(preview).toContain('sandbox="allow-scripts allow-forms"');
     const editor = renderToStaticMarkup(<HtmlAppEditor prototype={input} readOnly={false} saveStatus="saved" projectId="project-1" onClose={vi.fn()} onPreview={vi.fn()} onSave={vi.fn()} onResize={vi.fn()} />);
-    expect(editor).toContain('aria-label="App source file"');
-    expect(editor).toContain("Save source");
+    expect(editor).toContain('aria-label="Page content"');
+    expect(editor).toContain('aria-label="Text content"');
+    expect(editor).toContain('title="Editable App content"');
+    expect(editor).toContain("Save changes");
+    expect(editor).toContain(">Source</button>");
     expect(editor).toContain("revision-1/export.zip");
     const history = await createHttpProductAdapter({ projectId: "project-1", fetch: async () => ({ ok: true, status: 200, json: async () => ({ schemaVersion: 1, artifact: { artifactId: "app-1", projectId: "project-1", kind: "html", currentRevisionId: "revision-1", createdBy: "human-1", createdAt: NOW }, revisions: [{ revisionId: "revision-1", artifactId: "app-1", projectId: "project-1", revisionNumber: 1, status: "draft", document: app(), contentHash: "a".repeat(64), createdBy: "human-1", createdAt: NOW }] }) }) }).loadArtifactHistory("app-1");
     expect(prototypeDocumentForContext(history.revisions[0]!.prototype)).toEqual(app());
@@ -146,9 +149,37 @@ describe("native HTML App client lifecycle", () => {
     const initial = state();
     const markup = renderToStaticMarkup(<CanvasToolDock state={initial} selected={initial.prototypes[0]} readOnly={false} draftActionPending={false} modifierLabel="Ctrl" dispatch={vi.fn()} onFocusPrompt={vi.fn()} onAddNode={vi.fn()} onKeep={vi.fn()} onRevert={vi.fn()} onReview={vi.fn()} />);
     expect(markup).toContain('aria-label="Add text" disabled=""');
-    expect(markup).toContain('aria-label="App source"');
+    expect(markup).toContain('aria-label="Edit App"');
+    expect(markup).toContain("<span>Edit App</span>");
     expect(markup).not.toContain('aria-label="Ask Canvas" disabled');
     expect(workspaceReducer(initial, { type: "setPromptScope", scope: "page" }).promptScope).toBe("prototype");
     expect(workspaceReducer(initial, { type: "addNode", node: { id: "node", kind: "text", label: "orphan", x: 0, y: 0, width: 100, height: 20, fill: "white", color: "black" } })).toBe(initial);
+  });
+
+  it("keeps content edits in canonical source through undo/redo without changing scripts or assets", () => {
+    const initial = state();
+    const html = prototype().html;
+    const entry = html.files.find((file) => file.path === html.entrypoint)!;
+    const heading = getHtmlContentTargets(entry.content).find((target) => target.tagName === "h1")!;
+    const editedSource = updateHtmlContent(entry.content, heading.id, { text: "Edited 海岸 & <Studio>", styles: { color: "#123456", fontSize: "48px" } });
+    const edited = workspaceReducer(initial, { type: "updateHtmlSource", prototypeId: "app-1", html: { ...html, files: html.files.map((file) => file.path === html.entrypoint ? { ...file, content: editedSource } : file) } });
+    const document = prototypeDocumentForContext(edited.prototypes[0]!);
+    expect(document.kind).toBe("html");
+    if (document.kind !== "html") throw new Error("Expected HTML");
+    expect(document.files.filter((file) => file.path !== html.entrypoint)).toEqual(app().files.filter((file) => file.path !== html.entrypoint));
+    expect(document.files[0]!.content).toContain("Edited 海岸 &amp; &lt;Studio&gt;");
+    expect(edited.pendingSavePrototypeIds).toContain("app-1");
+    const undone = workspaceReducer(edited, { type: "undo" });
+    expect(prototypeDocumentForContext(undone.prototypes[0]!)).toEqual(app());
+    expect(prototypeDocumentForContext(workspaceReducer(undone, { type: "redo" }).prototypes[0]!)).toEqual(document);
+  });
+
+  it("makes the content editor read-only for viewers", () => {
+    const editor = renderToStaticMarkup(<HtmlAppEditor prototype={prototype()} readOnly saveStatus="saved" onClose={vi.fn()} onPreview={vi.fn()} onSave={vi.fn()} onResize={vi.fn()} />);
+    expect(editor).toMatch(/aria-label="Text content"[^>]*readOnly=""/u);
+    expect(editor).toMatch(/aria-label="Text color"[^>]*readOnly=""/u);
+    expect(editor).toMatch(/aria-label="Text alignment"[^>]*disabled=""/u);
+    expect(editor).toMatch(/disabled=""[^>]*>[^]*?Save changes/u);
+    expect(editor).not.toContain("allow-same-origin");
   });
 });

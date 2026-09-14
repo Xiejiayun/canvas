@@ -3,11 +3,72 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import test from "node:test";
 import { chromium } from "playwright";
-import { generateDemoHtmlPrototype, renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../src/index.js";
+import { generateDemoHtmlPrototype, getHtmlContentTargets, renderHtmlContentEditorHtml, renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../src/index.js";
 
 function executablePath(): string | undefined {
   return [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((path): path is string => !!path && existsSync(path));
 }
+
+test("content editor selects authored text through the opaque wrapper while disabling App scripts and navigation", { timeout: 60_000 }, async () => {
+  const document: HtmlPrototypeDocument = {
+    schemaVersion: 1, kind: "html", prototypeId: "content-editor", name: "Content editor", preset: "web", defaultViewport: { width: 900, height: 700 }, entrypoint: "index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
+    files: [
+      { path: "index.html", content: '<!doctype html><html><head><style>h1{color:red!important}</style></head><body><h1 onclick="this.textContent=\'Inline handler executed\'">Editable title</h1><a href="second.html">Stay on this page</a><script>document.querySelector("h1").textContent="Authored script executed";</script></body></html>' },
+      { path: "second.html", content: '<!doctype html><html><body><h1>Second page</h1></body></html>' },
+    ],
+  };
+  const preview = renderHtmlContentEditorHtml(document, "index.html", "trusted-test-channel");
+  const expected = getHtmlContentTargets(document.files[0]!.content)[0]!;
+  const hostHtml = '<!doctype html><html><head><title>Content editor host</title></head><body><iframe id="editor" sandbox="allow-scripts allow-forms" style="width:900px;height:700px"></iframe></body></html>';
+  const server = createServer((request, response) => {
+    response.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "host_session=host-secret; SameSite=Lax" });
+    response.end(request.url === "/interactive" ? renderHtmlPrototypeHtml(document) : hostHtml);
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address === "object");
+  const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
+  try {
+    const page = await browser.newPage();
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:${address.port}/`);
+    await page.evaluate(`(() => {
+      const frame = document.querySelector("#editor");
+      window.addEventListener("message", event => {
+        if (event.source === frame.contentWindow && event.data?.type === "canvas-html-content-select") document.body.dataset.selection = JSON.stringify(event.data);
+      });
+      frame.srcdoc = ${JSON.stringify(preview)};
+    })()`);
+    const wrapper = page.frameLocator("#editor"), app = wrapper.frameLocator("#canvas-html-app");
+    await wrapper.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+    const outer = await (await page.locator("#editor").elementHandle())!.contentFrame(); assert.ok(outer);
+    if (outer.childFrames().length === 0) {
+      // Chromium can render nested srcdoc without exposing its frame to DevTools.
+      // Reopen the unchanged outer document once after attachment, as in product acceptance.
+      await page.evaluate('(() => { const frame = document.querySelector("#editor"); frame.srcdoc = frame.srcdoc; })()');
+    }
+    await app.locator("body").waitFor();
+    const heading = app.getByRole("heading", { name: "Editable title" });
+    await heading.click();
+    const inner = await (await wrapper.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(inner);
+    await page.waitForFunction("document.body.dataset.selection !== undefined");
+    assert.deepEqual(JSON.parse((await page.locator("body").getAttribute("data-selection"))!), { type: "canvas-html-content-select", channel: "trusted-test-channel", id: expected.id });
+    assert.equal(await heading.getAttribute("data-canvas-content-selected"), "true");
+    assert.equal(await inner.evaluate<string>('getComputedStyle(document.querySelector("h1")).color'), "rgb(255, 0, 0)");
+    await app.getByRole("link", { name: "Stay on this page" }).click();
+    assert.equal(await wrapper.locator("#canvas-html-app").getAttribute("data-canvas-html-path"), "index.html");
+    await heading.focus(); await page.keyboard.press("Enter");
+    await page.waitForFunction(`JSON.parse(document.body.dataset.selection ?? "{}").id === ${JSON.stringify(expected.id)}`);
+    const isolated = await inner.evaluate<boolean>("(() => { let blocked = false; try { void parent.document.cookie; } catch { blocked = true; } return blocked; })()");
+    assert.equal(isolated, true);
+    await page.evaluate("delete document.body.dataset.selection");
+    await page.evaluate('document.querySelector("#editor").contentWindow.postMessage({ type: "canvas-html-content-select", channel: "trusted-test-channel", id: "spoofed" }, "*")');
+    await outer.evaluate("new Promise(resolve => requestAnimationFrame(() => resolve()))");
+    assert.equal(await page.locator("body").getAttribute("data-selection"), null, "Wrapper ignores messages whose source is not its own inner frame");
+    assert.deepEqual(errors, []);
+    await page.goto(`http://127.0.0.1:${address.port}/interactive`);
+    await page.frameLocator("#canvas-html-app").getByRole("heading", { name: "Authored script executed" }).waitFor();
+  } finally { await browser.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
 
 test("native source works in an opaque browser frame with modules, CSS imports, SVG, local fetch and page navigation", { timeout: 60_000 }, async () => {
   const document: HtmlPrototypeDocument = {

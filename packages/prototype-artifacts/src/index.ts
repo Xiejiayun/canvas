@@ -8,4 +8,5 @@ export * from "./ui-reference-prototypes.js";
 export * from "./ui-quality.js";
 export * from "./ui-renderer.js";
 export * from "./html-renderer.js";
+export * from "./html-content-edit.js";
 export * from "./diagram-svg.js";

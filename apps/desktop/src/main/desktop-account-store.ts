@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 
 import type { CredentialCipher } from "./model-settings.js";
+import { validateGoogleClientId } from "./desktop-account-config.js";
+export { validateGoogleClientId } from "./desktop-account-config.js";
 
 export interface DesktopGoogleAccount {
   actorId: string;
@@ -33,15 +35,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
-}
-
-export function validateGoogleClientId(value: unknown): string {
-  if (typeof value !== "string") throw new Error("Google OAuth client ID must be a string.");
-  const clientId = value.trim();
-  if (clientId.length > 320 || !/^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/u.test(clientId)) {
-    throw new Error("Enter a valid Google OAuth Desktop client ID.");
-  }
-  return clientId;
 }
 
 function account(value: unknown): DesktopGoogleAccount {
