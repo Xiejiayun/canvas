@@ -3,6 +3,8 @@ import { createGenerationFetch } from "@societas/product-runtime/generation-fetc
 import type { ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { ModelSettingsDraft, PublicModelSettings } from "./model-settings.js";
 import { parseGenerationProgress, readGenerationResponse, type PrototypeGenerationProgress } from "../../../product/src/client/generation-progress.js";
+import { normalizeCanvasAccountOrigin } from "./desktop-account-config.js";
+export { normalizeCanvasAccountOrigin } from "./desktop-account-config.js";
 
 export interface AccountModelSettings extends PublicModelSettings {
   version: number;
@@ -27,21 +29,6 @@ export class CanvasAccountChangedError extends Error {
 interface AccountResponse {
   response: Response;
   actorId: string | undefined;
-}
-
-export function normalizeCanvasAccountOrigin(value: string): string {
-  if (value.trim() === "") throw new Error("Canvas account server is not configured.");
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error("Canvas account server must be an absolute URL.");
-  }
-  const loopback = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]");
-  if ((!loopback && url.protocol !== "https:") || url.username !== "" || url.password !== "" || (url.pathname !== "" && url.pathname !== "/") || url.search !== "" || url.hash !== "") {
-    throw new Error("Canvas account server must use HTTPS or loopback HTTP without path, credentials, query, or fragment.");
-  }
-  return url.origin;
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {

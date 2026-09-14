@@ -1,7 +1,6 @@
 import { defineConfig } from "tsup";
 
-import { validateGoogleClientId } from "./src/main/desktop-account-store";
-import { normalizeCanvasAccountOrigin } from "./src/main/account-model-client";
+import { normalizeCanvasAccountOrigin, validateGoogleClientId } from "./src/main/desktop-account-config";
 
 const configuredGoogleClientId = process.env["CANVAS_GOOGLE_CLIENT_ID"]?.trim() ?? "";
 const embeddedGoogleClientId = configuredGoogleClientId === "" ? "" : validateGoogleClientId(configuredGoogleClientId);
