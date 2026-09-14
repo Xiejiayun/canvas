@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,7 +114,7 @@ test("generated React/Vite TypeScript project builds with its pinned dependency 
   source.document = createUiReferencePrototype({ scenario: "booking", preset: "mobile", prototypeId: "mobile-booking", now: NOW });
   const deliverable = buildUiDeliverable(source);
   const entries = archiveEntries(deliverable.zip.bytes);
-  const directory = await mkdtemp(join(tmpdir(), "canvas-ui-deliverable-"));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "canvas-ui-deliverable-")));
   try {
     for (const [path, bytes] of entries) {
       const target = join(directory, ...path.split("/"));
