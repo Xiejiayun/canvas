@@ -33,6 +33,8 @@ export interface OutboxRelayPumpSnapshot {
   cursor?: OutboxRelayPumpCursor;
   collectedEventIds: ID[];
   boardReadModel: BoardReadModel;
+  /** Independent projections keyed by Board ID; boardReadModel is the last updated one. */
+  boardReadModels: ReadonlyMap<ID, BoardReadModel>;
   lineageStore: UndoLineageReadView;
 }
 

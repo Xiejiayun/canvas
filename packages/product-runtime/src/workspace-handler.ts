@@ -72,6 +72,8 @@ export interface WorkspaceReadConfig {
   tenantId?: ID;
   actorId?: ID;
   enabledModelIds?: ID[];
+  /** Omitted for the original board to preserve existing generation identities. */
+  idempotencyScope?: ID;
 }
 
 export interface WorkspaceIdentitySource {
@@ -772,9 +774,6 @@ async function writeEditedDraft(
   const unsupported = experienceWriteRejection(revision.document, document, uiExperienceVersion);
   if (unsupported !== undefined) return { status: "rejected", response: unsupported };
   const documentChanged = document !== undefined && !documentMatchesRevision(document, revision);
-  if (!documentChanged && placement === undefined) {
-    return { status: "saved", artifact, revision };
-  }
 
   const artifactId = artifact.artifactId;
   const createdAt = identity.now();
@@ -812,8 +811,11 @@ async function writeEditedDraft(
   const placedElements = Object.values(snapshot.document.elements)
     .filter((element): element is Extract<BoardElement, { type: "ui" | "diagram" }> =>
       (element.type === "ui" || element.type === "diagram") && element.artifactId === artifactId);
-  if (placement !== undefined && placedElements.length === 0) {
+  if (placedElements.length === 0) {
     return { status: "rejected", response: rejection(409, "draft_placement_not_found", "Draft is not placed on this Canvas.") };
+  }
+  if (!documentChanged && placement === undefined) {
+    return { status: "saved", artifact, revision };
   }
   const placementHash = placement === undefined ? "unchanged" : contentHash(placement);
   const key = digest(`${revision.revisionId}\0${nextRevisionId}\0${placementHash}`);
@@ -953,10 +955,11 @@ export function createWorkspaceReadHandler(
       if (snapshot === undefined || snapshot.document.projectId !== projectId) {
         return rejection(404, "workspace_not_found", "Project workspace was not found.");
       }
-      const planned = canvasOrganizationOperations(projectId, input);
+      const operationScope = config.idempotencyScope === undefined ? projectId : `${projectId}\0${config.idempotencyScope}`;
+      const planned = canvasOrganizationOperations(operationScope, input);
       const invalidState = canvasOrganizationStateRejection(snapshot.document, input, planned.frameId);
       if (invalidState !== undefined) return invalidState;
-      const key = digest(`${projectId}\0canvas-organization\0${input.idempotencyKey}`);
+      const key = digest(`${operationScope}\0canvas-organization\0${input.idempotencyKey}`);
       const acceptedAt = identity.now();
       const result = await products.applyCommand({
         commandId: `command:${key}`,
@@ -1009,7 +1012,7 @@ export function createWorkspaceReadHandler(
       if (snapshot === undefined || snapshot.document.projectId !== projectId) {
         return rejection(404, "workspace_not_found", "Project workspace was not found.");
       }
-      const ids = generatedIds(projectId, input.idempotencyKey);
+      const ids = generatedIds(config.idempotencyScope === undefined ? projectId : `${projectId}\0${config.idempotencyScope}`, input.idempotencyKey);
       let revision = await products.getRevision(ids.revisionId);
       let artifact = await products.getArtifact(ids.artifactId);
       let revisionWrite: {
@@ -1380,6 +1383,7 @@ export function createWorkspaceReadHandler(
       const elementIds = Object.values(snapshot.document.elements)
         .filter((element) => (element.type === "ui" || element.type === "diagram") && element.artifactId === artifact.artifactId)
         .map((element) => element.id);
+      if (elementIds.length === 0 && artifact.deletedAt === undefined) return rejection(404, "draft_not_found", "Draft was not found on this Canvas.");
       if (elementIds.length > 0) {
         const key = digest(`${projectId}\0${revision.revisionId}\0discard`);
         const acceptedAt = identity.now();
@@ -1597,6 +1601,11 @@ export function createWorkspaceReadHandler(
       const artifact = artifactId === undefined ? undefined : await products.getArtifact(artifactId);
       if (artifact === undefined || artifact.projectId !== projectId) {
         return rejection(404, "artifact_not_found", "Prototype was not found.");
+      }
+      const snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      if (snapshot === undefined || !Object.values(snapshot.document.elements).some((element) =>
+        (element.type === "ui" || element.type === "diagram") && element.artifactId === artifact.artifactId)) {
+        return rejection(404, "artifact_not_found", "Prototype was not found on this Canvas.");
       }
       return {
         statusCode: 200,

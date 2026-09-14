@@ -39,6 +39,43 @@ function expectStoreError(code: CanvasCommentStoreError["code"]): (error: unknow
 }
 
 export function registerCanvasCommentContracts(harness: PostgresContractHarness): void {
+  test("[CC05] legacy and separate boards isolate listing, replay, replies, status changes, and orphan reconciliation", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresCanvasCommentStore(database.client);
+      const legacy = await store.createThread(createInput());
+      const boardA = { ...createInput({ threadId: "thread-a", messageId: "message-a", eventId: "event-a" }), boardId: "board-a" };
+      const boardB = { ...createInput({ threadId: "thread-b", messageId: "message-b", eventId: "event-b" }), boardId: "board-b" };
+      const createdA = await store.createThread(boardA);
+      const createdB = await store.createThread(boardB);
+      assert.equal(createdA.replayed, false);
+      assert.equal(createdB.replayed, false);
+      assert.equal((await store.createThread(boardA)).replayed, true);
+      assert.equal(createdA.thread.boardId, "board-a");
+      assert.deepEqual(await store.listThreads("tenant-1", "project-1"), [legacy.thread]);
+      assert.deepEqual(await store.listThreads("tenant-1", "project-1", "board-a"), [createdA.thread]);
+      assert.deepEqual(await store.listThreads("tenant-1", "project-1", "board-b"), [createdB.thread]);
+      assert.deepEqual(await store.listThreads("tenant-2", "project-1", "board-a"), []);
+      assert.deepEqual(await store.listThreads("tenant-1", "project-2", "board-a"), []);
+      const reply = { tenantId: "tenant-1", projectId: "project-1", boardId: "board-a", threadId: "thread-a", messageId: "reply-a", eventId: "reply-event-a", actor: OWNER, body: "Only board A", expectedStatus: "open" as const, idempotencyKey: "shared-reply", createdAt: LATER };
+      assert.equal((await store.reply(reply)).thread.messages.length, 2);
+      assert.equal((await store.reply(reply)).replayed, true);
+      await assert.rejects(store.reply({ ...reply, boardId: "board-b" }), expectStoreError("missing_record"));
+      const { boardId: _scope, ...legacyReply } = reply;
+      await assert.rejects(store.reply(legacyReply), expectStoreError("missing_record"));
+      const resolution = { tenantId: "tenant-1", projectId: "project-1", boardId: "board-a", threadId: "thread-a", eventId: "resolve-a", actor: OWNER, expectedStatus: "open" as const, status: "resolved" as const, idempotencyKey: "shared-status", changedAt: LATER };
+      assert.equal((await store.changeStatus(resolution)).thread.status, "resolved");
+      await assert.rejects(store.changeStatus({ ...resolution, boardId: "board-b" }), expectStoreError("missing_record"));
+      const orphaned = await store.markMissingElementAnchorsOrphaned({ tenantId: "tenant-1", projectId: "project-1", boardId: "board-b", liveElementIds: [], actor: OWNER, occurredAt: LATEST, newEventId: () => "orphan-b" });
+      assert.equal(orphaned, 1);
+      const reloaded = new PostgresCanvasCommentStore(database.client);
+      assert.equal((await reloaded.listThreads("tenant-1", "project-1", "board-b"))[0]?.orphaned, true);
+      assert.equal((await reloaded.listThreads("tenant-1", "project-1", "board-a"))[0]?.orphaned, false);
+      assert.deepEqual(await reloaded.listThreads("tenant-1", "project-1"), [legacy.thread]);
+      const writes = await database.client.query("SELECT board_id, count(*)::int AS count FROM canvas_comment_write_idempotency GROUP BY board_id ORDER BY board_id NULLS FIRST");
+      assert.deepEqual(writes.rows, [{ board_id: null, count: 1 }, { board_id: "board-a", count: 3 }, { board_id: "board-b", count: 1 }]);
+    });
+  });
+
   test("[CC01] creates an anchored thread once, replays exactly, and isolates Project reads", async () => {
     await harness.withDatabase(async (database) => {
       const store = new PostgresCanvasCommentStore(database.client);

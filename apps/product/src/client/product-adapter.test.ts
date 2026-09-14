@@ -68,6 +68,18 @@ function response(body: unknown, status = 200) {
 
 const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" };
 
+it("loads the selected canvas with durable metadata and rejects another board", async () => {
+  const body = { boardId: "canvas-1", board: { boardRevision: 2, contextRevisionId: "context-1" }, prototypes: [], canvas: { canvasId: "canvas-1", projectId: "project-1", title: "Saved title", intent: "Saved prompt" } };
+  const fetcher = vi.fn(async () => response(body));
+  const adapter = createHttpProductAdapter({ projectId: "project-1", boardId: "canvas-1", fetch: fetcher });
+  expect(await adapter.loadWorkspace()).toMatchObject({ boardId: "canvas-1", projectName: "Saved title", intent: "Saved prompt" });
+  expect(fetcher).toHaveBeenCalledWith("/api/projects/project-1/workspace?boardId=canvas-1", undefined);
+  body.canvas.intent = "";
+  expect((await adapter.loadWorkspace()).intent).toBe("");
+  body.boardId = "another-board";
+  await expect(adapter.loadWorkspace()).rejects.toThrow("another scope");
+});
+
 it.each(["web", "mobile"] as const)("sends the %s output selected for the chat placeholder through both model transports", async (artifactKind) => {
   const prompt = "Create a dashboard with 图片";
   const presentation = generationPlaceholderForKind(artifactKind);

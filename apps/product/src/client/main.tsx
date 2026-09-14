@@ -33,7 +33,7 @@ createRoot(root).render(
       : sharedLinkId === undefined
       ? import.meta.env.DEV
         ? <App />
-        : <AuthGate anonymous={(signIn) => <App onConnectGoogle={signIn} />}>{(user, signOut) => <WorkspaceAccessGate user={user} onSignOut={signOut}>{(access) => <App authUser={user} initialWorkspaceAccess={access} onSignOut={signOut} />}</WorkspaceAccessGate>}</AuthGate>
+        : <AuthGate anonymous={(signIn) => <App key="anonymous" onConnectGoogle={signIn} />}>{(user, signOut) => <WorkspaceAccessGate user={user} onSignOut={signOut}>{(access) => <App key={user.actorId} authUser={user} initialWorkspaceAccess={access} onSignOut={signOut} />}</WorkspaceAccessGate>}</AuthGate>
       : import.meta.env.DEV
         ? <Suspense fallback={<div className="session-loading">Opening shared view…</div>}><SharedLinkPage linkId={sharedLinkId} user={{ actorId: "development-local", email: "local@development.invalid", displayName: "Local Developer", authMethod: "development" }} onSignOut={async () => undefined} /></Suspense>
         : <AuthGate>{(user, signOut) => <Suspense fallback={<div className="session-loading">Opening shared view…</div>}><SharedLinkPage linkId={sharedLinkId} user={user} onSignOut={signOut} /></Suspense>}</AuthGate>}

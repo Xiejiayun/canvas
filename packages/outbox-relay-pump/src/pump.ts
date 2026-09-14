@@ -19,6 +19,13 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
+function transactionBoardId(event: OutboxEvent): string | undefined {
+  if (event.eventType !== "board.transaction.accepted") return undefined;
+  const transaction = typeof event.payload === "object" && event.payload !== null && !Array.isArray(event.payload) ? event.payload["transaction"] : undefined;
+  return typeof transaction === "object" && transaction !== null && !Array.isArray(transaction)
+    && typeof transaction["boardId"] === "string" ? transaction["boardId"] : event.boardId;
+}
+
 function cloneBoardReadModel(model: BoardReadModel): BoardReadModel {
   return {
     boardSequence: model.boardSequence,
@@ -52,6 +59,7 @@ export class OutboxRelayProjectionPump {
   readonly #allPublishedEventIds: string[] = [];
   #cursor: OutboxRelayPumpCursor | undefined;
   #boardReadModel: BoardReadModel;
+  readonly #boardReadModels = new Map<string, BoardReadModel>();
 
   constructor(options: OutboxRelayProjectionPumpOptions) {
     this.#boardProjectionOptions = options.boardProjectionOptions;
@@ -82,6 +90,7 @@ export class OutboxRelayProjectionPump {
       {
         collectedEventIds: this.#events.map((event) => event.eventId),
         boardReadModel: cloneBoardReadModel(this.#boardReadModel),
+        boardReadModels: new Map([...this.#boardReadModels].map(([id, model]) => [id, cloneBoardReadModel(model)])),
         lineageStore: {
           getLineage: (originalTransactionId) =>
             this.#lineageStore.getLineage(originalTransactionId),
@@ -157,15 +166,20 @@ export class OutboxRelayProjectionPump {
 
     const stored = clone(event);
     const candidate = [...this.#events, stored];
+    const boardId = transactionBoardId(stored);
+    const baseBoardId = this.#boardProjectionOptions?.readModelOptions?.baseDocument?.id;
     const boardProjection = projectBoardReadModelFromOutbox(
-      candidate,
-      this.#boardProjectionOptions,
+      candidate.filter((item) => transactionBoardId(item) === boardId),
+      baseBoardId === undefined || baseBoardId === boardId ? this.#boardProjectionOptions : undefined,
     );
     await projectUndoLineageFromOutbox(candidate, { store: this.#lineageStore });
 
     this.#events.push(stored);
     this.#fingerprints.set(stored.eventId, fingerprint);
     this.#cursor = { eventId: stored.eventId, sequence: stored.sequence };
-    this.#boardReadModel = boardProjection.readModel;
+    if (boardProjection.transactions.length > 0) {
+      this.#boardReadModel = boardProjection.readModel;
+      this.#boardReadModels.set(boardProjection.readModel.document.id, boardProjection.readModel);
+    }
   }
 }

@@ -87,6 +87,7 @@ export type WorkspaceAction =
   | { type: "openSession" }
   | { type: "returnHome" }
   | { type: "enterWorkspace"; placeholderId: string; anchor: Point; kind?: PrototypeKind | DiagramType }
+  | { type: "canvasCreated"; placeholderId: string; projectId: string; boardId: string }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
   | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot }
   | { type: "artifactRevisionsReconciled"; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[]; response: ConversationEntry }
@@ -457,11 +458,15 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const selected = prototypes.reduce<Prototype | undefined>((best, prototype) => best === undefined || countSelectableObjects([prototype]) > countSelectableObjects([best]) ? prototype : best, undefined);
       return withComputedSyncStatus({
         ...state,
+        past: [],
+        future: [],
+        history: [],
         projectId: action.snapshot.projectId,
         boardId: action.snapshot.boardId,
         boardRevision: action.snapshot.boardRevision,
         contextRevisionId: action.snapshot.contextRevisionId,
         projectName: action.snapshot.projectName,
+        intent: action.snapshot.intent,
         prototypes,
         frames: structuredClone(action.snapshot.frames ?? []),
         conversations: action.snapshot.conversations,
@@ -487,6 +492,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return {
         ...state,
         stage: "workspace",
+        projectId: undefined,
+        boardId: undefined,
+        boardRevision: undefined,
+        contextRevisionId: undefined,
+        past: [],
+        future: [],
+        history: [],
         projectName: state.intent.trim().slice(0, 42) || "Untitled project",
         prototypes: [placeholder],
         frames: [],
@@ -500,7 +512,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         syncStatus: "saving",
       };
     }
+    case "canvasCreated": return state.busyGenerationIds.includes(action.placeholderId)
+      ? { ...state, projectId: action.projectId, boardId: action.boardId }
+      : state;
     case "workspaceLoaded": {
+      if (!state.busyGenerationIds.includes(action.placeholderId)) return state;
       const pending = state.prototypes.find((prototype) => prototype.id === action.placeholderId);
       const completed = completedGeneration(action.snapshot.prototypes[0], pending);
       const prototypes = placeWorkspacePrototypes([
@@ -533,6 +549,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       });
     }
     case "workspaceReconciled": {
+      if (state.boardId !== action.snapshot.boardId || state.projectId !== action.snapshot.projectId) return state;
       const prototypes = placeWorkspacePrototypes(action.snapshot.prototypes);
       const selectedId = state.selection.prototypeId;
       return withComputedSyncStatus({

@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, artifactRevisionCandidateTargets, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, scopedPromptTargetError, shouldWarnBeforeWorkspaceUnload } from "./App";
+import { App, IntentEntry, artifactRevisionCandidateTargets, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, scopedPromptTargetError, shouldWarnBeforeWorkspaceUnload } from "./App";
 import { AccessRequestScreen } from "./WorkspaceAccessGate";
 import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
@@ -330,6 +330,22 @@ function orchestrationUiFixture(): { run: AgentOrchestrationRun; output: AgentAr
 }
 
 describe("A25 product client", () => {
+  it("renders the full canvas catalog in history and the latest six in Recent", () => {
+    const sessions = Array.from({ length: 8 }, (_, i) => ({ sessionId: `canvas-${i}`, title: `Canvas ${i}`, updatedAt: NOW, prototypeCount: i + 1 }));
+    const markup = renderToStaticMarkup(<IntentEntry state={createInitialWorkspaceState()} sessions={sessions} activeSessionId="canvas-2" dispatch={() => undefined} onCreate={() => undefined} onOpenSession={() => undefined} />);
+    expect([...markup.matchAll(/class="session-card"/gu)]).toHaveLength(8);
+    expect([...markup.matchAll(/class="home-recent-card"/gu)]).toHaveLength(6);
+    expect(markup).toContain("8 canvases");
+    expect(markup).toContain('aria-current="page"');
+  });
+
+  it("shows catalog failures with retry instead of disguising them as an empty history", () => {
+    const markup = renderToStaticMarkup(<IntentEntry state={createInitialWorkspaceState()} sessions={[]} sessionsMessage="Canvases could not be loaded." onReloadSessions={() => undefined} dispatch={() => undefined} onCreate={() => undefined} onOpenSession={() => undefined} />);
+    expect(markup).toContain('role="alert"');
+    expect(markup).toContain("Try again");
+    expect(markup).not.toContain("No sessions yet.");
+  });
+
   it("renders session history beside the search-style prompt", () => {
     const markup = renderToStaticMarkup(<App />);
 

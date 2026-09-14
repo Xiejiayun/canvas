@@ -24,6 +24,37 @@ function durableSnapshot(): WorkspaceSnapshot {
 }
 
 describe("workspace reducer", () => {
+  it("rejects a previous board response during the new canvas creation window", () => {
+    const creating = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending-B", anchor: { x: 0, y: 0 } });
+    const lateA = workspaceReducer(creating, { type: "workspaceReconciled", snapshot: { ...snapshot(), boardId: "A" } });
+    expect(lateA).toBe(creating);
+    const bound = workspaceReducer(lateA, { type: "canvasCreated", placeholderId: "pending-B", projectId: "project-1", boardId: "B" });
+    expect(bound.boardId).toBe("B");
+    expect(bound.busyGenerationIds).toEqual(["pending-B"]);
+    const home = workspaceReducer(bound, { type: "returnHome" });
+    const reopened = workspaceReducer(home, { type: "openSession" });
+    expect(reopened.prototypes[0]?.id).toBe("pending-B");
+    const loaded = workspaceReducer(reopened, { type: "workspaceLoaded", placeholderId: "pending-B", snapshot: { ...snapshot(), boardId: "B" } });
+    expect(loaded.prototypes.map((p) => p.id)).toEqual(snapshot().prototypes.map((p) => p.id));
+  });
+
+  it("cannot restore a previous canvas from a late creation result after navigation", () => {
+    const creating = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "old-pending", anchor: { x: 0, y: 0 } });
+    const fresh = workspaceReducer(creating, { type: "newSession" });
+    const opened = workspaceReducer(fresh, { type: "sessionLoaded", snapshot: { ...snapshot(), boardId: "other-board" } });
+    expect(workspaceReducer(opened, { type: "workspaceLoaded", placeholderId: "old-pending", snapshot: snapshot() })).toBe(opened);
+  });
+
+  it("clears old board identity and undo history before creating another canvas", () => {
+    const current = createInitialWorkspaceState({ ...snapshot(), boardId: "old-board", boardRevision: 9 });
+    current.past = [{ prototypes: current.prototypes, prototypeIds: current.prototypes.map((p) => p.id), label: "Old edit" }];
+    const next = workspaceReducer(current, { type: "enterWorkspace", placeholderId: "new-pending", anchor: { x: 0, y: 0 } });
+    expect(next.boardId).toBeUndefined();
+    expect(next.boardRevision).toBeUndefined();
+    expect(next.past).toEqual([]);
+    expect(workspaceReducer(next, { type: "undo" }).prototypes).toEqual(next.prototypes);
+  });
+
   it.each([
     ["architecture", "Architecture diagram", { width: 1120, height: 640 }],
     ["web", "Web prototype", { width: 1200, height: 760 }],

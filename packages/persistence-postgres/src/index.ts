@@ -232,6 +232,8 @@ export type {
   StoredImageArtifactRevision,
   WriteImageArtifactRevisionInput,
 } from "./image-artifact-store.js";
+export { CanvasStoreError, PostgresCanvasStore } from "./canvas-store.js";
+export type { CanvasRecord, CanvasSummary } from "./canvas-store.js";
 export { PostgresGitHubCopilotConnectionStore } from "./github-copilot-connection-store.js";
 export type {
   ConnectGitHubCopilotInput,
