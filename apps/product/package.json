@@ -7,7 +7,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "vite build && tsup src/server/index.ts --format esm --platform node --target node24 --out-dir dist/server --clean false",
+    "build": "vite build && tsup src/server/index.ts --format esm --platform node --target node24 --out-dir dist/server --clean false && node scripts/verify-server-bundle.mjs dist/server/index.js",
     "build:desktop": "vite build --mode desktop --outDir dist/desktop",
     "dev": "vite",
     "lint": "eslint .",
@@ -31,7 +31,8 @@
     "lucide-react": "^1.24.0",
     "pg": "^8.13.1",
     "react": "19.2.7",
-    "react-dom": "19.2.7"
+    "react-dom": "19.2.7",
+    "undici": "7.29.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.2",

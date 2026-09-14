@@ -71,6 +71,10 @@ importers:
         version: 1.61.1
 
   apps/desktop:
+    dependencies:
+      undici:
+        specifier: 7.29.0
+        version: 7.29.0
     devDependencies:
       '@societas/product':
         specifier: workspace:*
@@ -144,6 +148,9 @@ importers:
       react-dom:
         specifier: 19.2.7
         version: 19.2.7(react@19.2.7)
+      undici:
+        specifier: 7.29.0
+        version: 7.29.0
     devDependencies:
       '@tailwindcss/vite':
         specifier: ^4.3.2

@@ -99,6 +99,7 @@ jobs:
         run: |
           docker pull "$PRODUCT_IMAGE"
           docker run --rm -i --entrypoint node "$PRODUCT_IMAGE" --input-type=module < scripts/verify_copilot_runtime.mjs
+          docker run --rm -i --network none --entrypoint node "$PRODUCT_IMAGE" --input-type=module < apps/product/scripts/verify-server-bundle.mjs
 
       - name: Build and push Browser Runner
         id: runner

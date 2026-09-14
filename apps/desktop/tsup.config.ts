@@ -15,7 +15,7 @@ export default defineConfig([
       CANVAS_GOOGLE_CLIENT_ID: JSON.stringify(embeddedGoogleClientId),
       CANVAS_ACCOUNT_ORIGIN: JSON.stringify(embeddedAccountOrigin),
     },
-    external: ["electron", "node:sqlite"],
+    external: ["electron", "node:sqlite", "undici"],
     format: ["esm"],
     noExternal: [/^@societas\//],
     outDir: "dist",
