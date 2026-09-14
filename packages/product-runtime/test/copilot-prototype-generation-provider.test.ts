@@ -15,6 +15,7 @@ import {
 import { buildDocument, type PrototypeGenerationInput, type PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 import { createCopilotShellTools, resolveCopilotShellTools, type CopilotShellToolsOptions } from "../src/copilot-shell-tools.js";
+import { GenerationFailure, generationFailureDetails } from "../src/generation-failure.js";
 
 const input: PrototypeGenerationInput = {
   kind: "architecture",
@@ -409,6 +410,64 @@ test("Copilot asks the client a question and uses its answer in the final artifa
   await assertCleaned(sdk);
 });
 
+test("overlapping Copilot questions do not leave a stale user-input stage after both answers", async () => {
+  const sdk = mockSdk();
+  const answers: Array<() => void> = [];
+  sdk.onTask = async () => {
+    const ask = sdk.configuration!.onUserInputRequest!;
+    const first = ask({ question: "First private question?", allowFreeform: true }, { sessionId: sdk.session.sessionId });
+    const second = ask({ question: "Second private question?", allowFreeform: true }, { sessionId: sdk.session.sessionId });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(answers.length, 2);
+    answers[0]!();
+    await first;
+    answers[1]!();
+    await second;
+    throw new Error("private SDK failure after both answers");
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({
+    ...input,
+    onInteraction: async () => new Promise((resolve) => { answers.push(() => resolve({ kind: "answer", answer: "Private answer", wasFreeform: true })); }),
+  }), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_session_failed");
+    assert.equal(details.diagnostic?.stage, "task");
+    assert.equal(details.diagnostic?.stepIndex, 1);
+    assert.equal(details.diagnostic?.taskKind, "analyze");
+    assert.doesNotMatch(JSON.stringify(details), /private/iu);
+    return true;
+  });
+  await assertCleaned(sdk);
+});
+
+test("Copilot timeout records when a user answer is still pending", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const sdk = mockSdk();
+  let questionStarted!: () => void;
+  const waitingForQuestion = new Promise<void>((resolve) => { questionStarted = resolve; });
+  sdk.onTask = async () => {
+    await sdk.configuration!.onUserInputRequest!({ question: "Private pending question?", allowFreeform: true }, { sessionId: sdk.session.sessionId });
+  };
+  const rejected = assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({
+    ...input,
+    onInteraction: async () => { questionStarted(); return new Promise(() => {}); },
+  }), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_timeout");
+    assert.equal(details.diagnostic?.stage, "user_input");
+    assert.equal(details.diagnostic?.stepIndex, 1);
+    assert.equal(details.diagnostic?.taskKind, "analyze");
+    assert.equal(details.diagnostic?.timeoutMs, 2_000);
+    assert.equal(details.diagnostic?.elapsedMs, 2_000);
+    assert.doesNotMatch(JSON.stringify(details), /private/iu);
+    return true;
+  });
+  await waitingForQuestion;
+  context.mock.timers.tick(2_000);
+  await rejected;
+  await assertCleaned(sdk);
+});
+
 test("Copilot edits the seeded canonical file without rekeying IDs or changing unselected content", async () => {
   const sdk = mockSdk();
   const original = buildDocument(artifact, input);
@@ -449,7 +508,7 @@ test("Copilot closes Planning progress when session creation fails", async () =>
   const sdk = mockSdk();
   sdk.client.createSession = async () => { throw new Error("private upstream startup output"); };
   const snapshots: PrototypeGenerationProgress[] = [];
-  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) }), /GitHub Copilot request failed/);
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) }), { code: "generation_session_failed" });
   assert.equal(snapshots.at(-1)?.steps[0]?.status, "failed");
   await assertCleaned(sdk, false);
 });
@@ -550,7 +609,13 @@ test("Copilot validates terminal JSON fallback rather than accepting arbitrary a
 test("Copilot rejects repeatedly invalid documents and never returns a fixture", async () => {
   const sdk = mockSdk();
   sdk.onSend = async () => { await sdk.submit({ ...artifact, diagramType: "flowchart" }); return undefined; };
-  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), /valid editable artifact after one repair/);
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_artifact_invalid");
+    assert.equal(details.diagnostic?.stage, "artifact_validation");
+    assert.equal(details.diagnostic?.attempt, 2);
+    return true;
+  });
   assert.equal(sdk.prompts.length, 4);
   assert.ok(sdk.calls.includes("abort"));
   await assertCleaned(sdk);
@@ -567,9 +632,77 @@ test("Copilot SDK failures never expose upstream credentials and still clean up"
   const sdk = mockSdk();
   sdk.onSend = async () => { throw new Error("Authorization failed for test-private-token"); };
   await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), (error: unknown) => {
-    assert.ok(error instanceof Error);
-    assert.match(error.message, /GitHub Copilot request failed/);
-    assert.doesNotMatch(error.message, /test-private-token/);
+    assert.ok(error instanceof GenerationFailure);
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_session_failed");
+    assert.equal(details.diagnostic?.stage, "task");
+    assert.equal(details.diagnostic?.stepIndex, 2);
+    assert.equal(details.diagnostic?.taskKind, "artifact");
+    assert.equal(details.diagnostic?.attempt, 1);
+    assert.equal(details.diagnostic?.timeoutMs, 2_000);
+    assert.equal(details.diagnostic?.model, "test-model");
+    assert.doesNotMatch(JSON.stringify(details), /test-private-token|Authorization|cause|stack/);
+    return true;
+  });
+  await assertCleaned(sdk);
+});
+
+test("Copilot reports the incomplete workspace TODO without exposing generated labels or prompts", async () => {
+  const sdk = mockSdk();
+  sdk.tasks = [
+    { label: "Analyze the requested application", kind: "analyze" },
+    { label: "private-user-prompt Build the app", kind: "workspace" },
+    { label: "Submit the editable app", kind: "artifact" },
+  ];
+  const snapshots: PrototypeGenerationProgress[] = [];
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) }), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_task_incomplete");
+    assert.equal(details.diagnostic?.stage, "task");
+    assert.equal(details.diagnostic?.stepIndex, 2);
+    assert.equal(details.diagnostic?.taskKind, "workspace");
+    assert.equal(details.diagnostic?.attempt, 2);
+    assert.doesNotMatch(JSON.stringify(details), /private-user-prompt|Show the browser/);
+    return true;
+  });
+  assert.deepEqual(snapshots.at(-1)?.steps.map((step) => step.status), ["complete", "failed", "pending"]);
+  assert.equal(sdk.prompts.length, 4);
+  await assertCleaned(sdk);
+});
+
+for (const phase of ["authentication", "startup", "session"] as const) test(`Copilot preserves safe diagnostics for an early ${phase} failure`, async () => {
+  const sdk = mockSdk();
+  const fail = async (): Promise<never> => { throw new Error("Bearer private-upstream-token https://secret-endpoint.example.test?key=secret"); };
+  if (phase === "startup") sdk.client.start = fail;
+  if (phase === "session") sdk.client.createSession = fail;
+  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), ...(phase === "authentication" ? { tokenProvider: fail } : {}) }).generate(input), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, phase === "authentication" ? "generation_provider_authentication_failed" : phase === "startup" ? "generation_provider_startup_failed" : "generation_session_failed");
+    assert.equal(details.diagnostic?.stage, phase);
+    assert.equal(details.diagnostic?.model, "test-model");
+    assert.equal(details.diagnostic?.timeoutMs, 2_000);
+    assert.ok((details.diagnostic?.elapsedMs ?? -1) >= 0);
+    assert.doesNotMatch(JSON.stringify(details), /Bearer|private-upstream-token|secret-endpoint|stack|cause/);
+    return true;
+  });
+  if (phase === "authentication") assert.deepEqual(sdk.calls, []);
+  else await assertCleaned(sdk, false);
+});
+
+test("Copilot refuses delivery and reports cleanup when shell cleanup fails", async () => {
+  const sdk = mockSdk();
+  sdk.onSend = async () => { await sdk.submit(artifact); return undefined; };
+  await assert.rejects(new CopilotPrototypeGenerationProvider({
+    ...options(sdk),
+    createShellTools: async (input) => ({
+      ...await options(sdk).createShellTools(input),
+      close: async () => { throw new Error("secret cleanup response"); },
+    }),
+  }).generate(input), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_cleanup_failed");
+    assert.equal(details.diagnostic?.stage, "cleanup");
+    assert.doesNotMatch(JSON.stringify(details), /secret cleanup response/);
     return true;
   });
   await assertCleaned(sdk);
@@ -578,7 +711,17 @@ test("Copilot SDK failures never expose upstream credentials and still clean up"
 test("Copilot timeout aborts the active session and stops the owned client", async () => {
   const sdk = mockSdk();
   sdk.onSend = async () => new Promise(() => {});
-  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), timeoutMs: 2_000 }).generate(input), /timed out/);
+  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), timeoutMs: 2_000 }).generate(input), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_timeout");
+    assert.equal(details.diagnostic?.stage, "task");
+    assert.equal(details.diagnostic?.stepIndex, 2);
+    assert.equal(details.diagnostic?.taskKind, "artifact");
+    assert.equal(details.diagnostic?.attempt, 1);
+    assert.equal(details.diagnostic?.timeoutMs, 2_000);
+    assert.ok((details.diagnostic?.elapsedMs ?? -1) >= 1_900);
+    return true;
+  });
   assert.ok(sdk.calls.includes("send"));
   assert.ok(sdk.calls.includes("abort"));
   await assertCleaned(sdk);
@@ -609,7 +752,7 @@ test("Copilot cleans up startup failure and force stops after graceful shutdown 
   const sdk = mockSdk();
   sdk.client.start = async () => { throw new Error("test-private-token startup failed"); };
   sdk.client.stop = async () => { sdk.calls.push("stop"); return [new Error("stop failed")]; };
-  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), /request failed/);
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), { code: "generation_provider_startup_failed" });
   assert.ok(sdk.calls.includes("forceStop"));
   await assertCleaned(sdk, false);
 });

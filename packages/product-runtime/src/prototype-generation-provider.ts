@@ -25,6 +25,7 @@ import {
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import { minimumGeneratedTextHeight } from "./generated-text-fit.js";
 import { artifactEditRequest, PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "./scoped-artifact-edit.js";
+import { GenerationFailure, type GenerationFailureCode, type GenerationFailureDiagnostic } from "./generation-failure.js";
 export type { GenerationInteraction, GenerationInteractionRequest, GenerationInteractionResponse, GenerationInteractionHandler } from "./generation-interaction.js";
 
 export interface PrototypeGenerationInput extends DemoGenerationInput {
@@ -707,61 +708,77 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
   }
 
   async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {
-    const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
-    const ui = input.kind === "mobile" || input.kind === "web";
-    const requestContext = prototypeGenerationRequest(input);
-    let requestInput = requestContext;
-    let lastError: unknown;
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const schemaFormat = {
-        name: ui ? "canvas_ui_artifact" : "canvas_diagram_artifact",
-        // Persisted artifacts have optional fields and arbitrary ID maps that strict output cannot express.
-        strict: input.artifactEdit === undefined,
-        schema: prototypeGenerationSchema(input),
-      };
-      const responsesProtocol = this.#protocol === "openai-responses";
-      const response = await this.#fetch(`${this.#baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {
-        method: "POST",
-        headers: {
-          ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }),
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(responsesProtocol ? {
-            model: input.modelId ?? this.#model,
-            instructions: AESTHETIC_SYSTEM_PROMPT,
-            input: requestInput,
-            text: { format: { type: "json_schema", ...schemaFormat } },
-            reasoning: { effort: "low" },
-            store: false,
-          } : {
-            model: input.modelId ?? this.#model,
-            messages: [
-              { role: "system", content: AESTHETIC_SYSTEM_PROMPT },
-              { role: "user", content: requestInput },
-            ],
-            response_format: {
-              type: "json_schema",
-              json_schema: schemaFormat,
-            },
-          }),
-        signal: AbortSignal.timeout(this.#timeoutMs),
-      });
-      if (!response.ok) throw new Error(`OpenAI-compatible prototype generation failed with HTTP ${response.status}`);
-      const payload = await response.json() as AerialResponse | ChatCompletionsResponse;
-      const generatedText = responsesProtocol
-        ? outputText(payload as AerialResponse)
-        : chatOutputText(payload as ChatCompletionsResponse);
-      try {
-        const document = buildDocument(JSON.parse(generatedText), input);
-        return { document, providerId: this.id };
-      } catch (error) {
-        lastError = error;
-        if (attempt === 2) break;
-        const message = error instanceof Error ? error.message : String(error);
-        requestInput = prototypeGenerationRepair(requestContext, message, generatedText);
+    const startedAt = Date.now();
+    const diagnostic: GenerationFailureDiagnostic = { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "authentication", timeoutMs: this.#timeoutMs };
+    const failure = (code: GenerationFailureCode) => new GenerationFailure(code, { ...diagnostic, elapsedMs: Math.max(0, Date.now() - startedAt) });
+    let requestSignal: AbortSignal | undefined;
+    try {
+      const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
+      const ui = input.kind === "mobile" || input.kind === "web";
+      const requestContext = prototypeGenerationRequest(input);
+      let requestInput = requestContext;
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        diagnostic.attempt = attempt;
+        const schemaFormat = {
+          name: ui ? "canvas_ui_artifact" : "canvas_diagram_artifact",
+          // Persisted artifacts have optional fields and arbitrary ID maps that strict output cannot express.
+          strict: input.artifactEdit === undefined,
+          schema: prototypeGenerationSchema(input),
+        };
+        const responsesProtocol = this.#protocol === "openai-responses";
+        diagnostic.stage = "request";
+        requestSignal = AbortSignal.timeout(this.#timeoutMs);
+        const response = await this.#fetch(`${this.#baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {
+          method: "POST",
+          headers: {
+            ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(responsesProtocol ? {
+              model: input.modelId ?? this.#model,
+              instructions: AESTHETIC_SYSTEM_PROMPT,
+              input: requestInput,
+              text: { format: { type: "json_schema", ...schemaFormat } },
+              reasoning: { effort: "low" },
+              store: false,
+            } : {
+              model: input.modelId ?? this.#model,
+              messages: [
+                { role: "system", content: AESTHETIC_SYSTEM_PROMPT },
+                { role: "user", content: requestInput },
+              ],
+              response_format: {
+                type: "json_schema",
+                json_schema: schemaFormat,
+              },
+            }),
+          signal: requestSignal,
+        });
+        if (!response.ok) {
+          diagnostic.httpStatus = response.status;
+          throw failure("generation_upstream_rejected");
+        }
+        diagnostic.stage = "response";
+        const payload = await response.json() as AerialResponse | ChatCompletionsResponse;
+        const generatedText = responsesProtocol
+          ? outputText(payload as AerialResponse)
+          : chatOutputText(payload as ChatCompletionsResponse);
+        try {
+          diagnostic.stage = "artifact_validation";
+          const document = buildDocument(JSON.parse(generatedText), input);
+          return { document, providerId: this.id };
+        } catch (error) {
+          if (attempt === 2) break;
+          const message = error instanceof Error ? error.message : String(error);
+          requestInput = prototypeGenerationRepair(requestContext, message, generatedText);
+        }
       }
+      throw failure("generation_artifact_invalid");
+    } catch (error) {
+      if (error instanceof GenerationFailure) throw error;
+      if (requestSignal?.aborted) throw failure("generation_timeout");
+      throw failure(diagnostic.stage === "authentication" ? "generation_provider_authentication_failed" : diagnostic.stage === "response" ? "generation_response_invalid" : "generation_provider_failed");
     }
-    throw lastError;
   }
 }
 

@@ -10,6 +10,7 @@
     "./prototype-generation-provider": "./src/prototype-generation-provider.ts",
     "./artifact-edit-input": "./src/artifact-edit-input.ts",
     "./generation-interaction": "./src/generation-interaction.ts",
+    "./generation-failure": "./src/generation-failure.ts",
     "./generation-interaction-broker": "./src/generation-interaction-broker.ts"
   },
   "scripts": {

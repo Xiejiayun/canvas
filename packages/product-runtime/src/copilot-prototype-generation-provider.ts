@@ -8,6 +8,7 @@ import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts
 import { canvasResearchAgents, canvasToolPolicy, CANVAS_NATIVE_TOOLS, GITHUB_RESEARCH_TOOLS, nativeToolName } from "./copilot-tool-policy.js";
 import { buildWorkspaceArtifact, CANVAS_WORKSPACE_GUIDANCE, prepareToolWorkspace, readWorkspaceArtifact, withWorkspaceSources } from "./copilot-tool-workspace.js";
 import { resolveCopilotShellTools, type CopilotShellTools, type CopilotShellToolsOptions } from "./copilot-shell-tools.js";
+import { GenerationFailure, type GenerationFailureCode, type GenerationFailureDiagnostic, type GenerationFailureStage } from "./generation-failure.js";
 
 import {
   AESTHETIC_SYSTEM_PROMPT,
@@ -51,7 +52,25 @@ const PROCESS_ENV_KEYS = new Set([
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY",
 ]);
 
-class CopilotFailure extends Error {}
+function copilotDiagnostics(timeoutMs: number, model?: string) {
+  const startedAt = Date.now();
+  let pendingQuestions = 0;
+  const details: GenerationFailureDiagnostic = { provider: "copilot-sdk", stage: "configuration", timeoutMs, ...(model === undefined ? {} : { model }) };
+  return {
+    details,
+    beginUserInput: () => { pendingQuestions += 1; },
+    endUserInput: () => { pendingQuestions -= 1; },
+    failure: (code: GenerationFailureCode, stage: GenerationFailureStage = pendingQuestions > 0 ? "user_input" : details.stage) => new GenerationFailure(code, { ...details, stage, elapsedMs: Math.max(0, Date.now() - startedAt) }),
+  };
+}
+
+function copilotFailureCode(stage: GenerationFailureStage): GenerationFailureCode {
+  if (stage === "authentication") return "generation_provider_authentication_failed";
+  if (stage === "startup") return "generation_provider_startup_failed";
+  if (stage === "artifact_validation" || stage === "finalization") return "generation_artifact_invalid";
+  if (stage === "cleanup") return "generation_cleanup_failed";
+  return "generation_session_failed";
+}
 
 function isolatedEnvironment(directory: string): Record<string, string | undefined> {
   const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => PROCESS_ENV_KEYS.has(key.toUpperCase())));
@@ -60,7 +79,7 @@ function isolatedEnvironment(directory: string): Record<string, string | undefin
 
 async function removeIsolatedDirectory(directory: string): Promise<void> {
   // Only remove a task-owned directory returned by mkdtemp under the OS temporary directory.
-  if (dirname(resolve(directory)) !== resolve(tmpdir())) throw new CopilotFailure("GitHub Copilot session cleanup failed");
+  if (dirname(resolve(directory)) !== resolve(tmpdir())) throw new Error("GitHub Copilot session cleanup failed");
   await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
@@ -95,11 +114,11 @@ interface CopilotOperation {
   signal: AbortSignal;
 }
 
-async function withCopilot<T>(options: CopilotConnectionOptions, operation: (context: CopilotOperation) => Promise<T>): Promise<T> {
-  if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0) throw new CopilotFailure("GitHub Copilot timeout must be a positive integer");
+async function withCopilot<T>(options: CopilotConnectionOptions, operation: (context: CopilotOperation) => Promise<T>, diagnostics = copilotDiagnostics(options.timeoutMs)): Promise<T> {
+  if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0) throw diagnostics.failure("generation_configuration_invalid");
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new CopilotFailure("GitHub Copilot request timed out")), options.timeoutMs);
-  const cancel = () => controller.abort(new CopilotFailure("GitHub Copilot request was cancelled"));
+  const timer = setTimeout(() => controller.abort(diagnostics.failure("generation_timeout")), options.timeoutMs);
+  const cancel = () => controller.abort(diagnostics.failure("generation_cancelled"));
   options.signal?.addEventListener("abort", cancel, { once: true });
   if (options.signal?.aborted) cancel();
   const expiresAt = Date.now() + options.timeoutMs;
@@ -109,8 +128,10 @@ async function withCopilot<T>(options: CopilotConnectionOptions, operation: (con
   let closed = false;
   let succeeded = false;
   try {
+    diagnostics.details.stage = "authentication";
     const token = (await waitFor(options.tokenProvider, controller.signal)).trim();
-    if (token.length === 0) throw new CopilotFailure("GitHub Copilot is not connected");
+    if (token.length === 0) throw diagnostics.failure("generation_provider_not_connected");
+    diagnostics.details.stage = "startup";
     directory = await mkdtemp(join(tmpdir(), "canvas-copilot-"));
     const workingDirectory = join(directory, "workspace");
     const stateDirectory = join(directory, "runtime");
@@ -150,6 +171,7 @@ async function withCopilot<T>(options: CopilotConnectionOptions, operation: (con
       skillsDirectory,
       signal: controller.signal,
       createSession: (configuration) => waitFor(async () => {
+        diagnostics.details.stage = "session";
         const created = await ownedClient.createSession({
           ...configuration,
           workingDirectory,
@@ -169,7 +191,7 @@ async function withCopilot<T>(options: CopilotConnectionOptions, operation: (con
           await cleanupWithin(() => created.disconnect());
           await cleanupWithin(() => ownedClient.forceStop());
           await removeIsolatedDirectory(directory!);
-          throw new CopilotFailure("GitHub Copilot request was cancelled");
+          throw diagnostics.failure("generation_cancelled");
         }
         session = created;
         return created;
@@ -180,9 +202,9 @@ async function withCopilot<T>(options: CopilotConnectionOptions, operation: (con
     return result;
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
-    if (error instanceof CopilotFailure) throw error;
+    if (error instanceof GenerationFailure) throw error;
     // SDK errors can contain upstream responses, subprocess output, or credentials.
-    throw new CopilotFailure("GitHub Copilot request failed. Reconnect GitHub Copilot and try again.");
+    throw diagnostics.failure(copilotFailureCode(diagnostics.details.stage));
   } finally {
     closed = true;
     clearTimeout(timer);
@@ -205,7 +227,7 @@ async function withCopilot<T>(options: CopilotConnectionOptions, operation: (con
       catch { cleanupFailed = true; }
     }
     // eslint-disable-next-line no-unsafe-finally -- Incomplete credential cleanup must prevent delivery of a successful result.
-    if (cleanupFailed) throw new CopilotFailure("GitHub Copilot session cleanup failed");
+    if (cleanupFailed) throw diagnostics.failure("generation_cleanup_failed", "cleanup");
   }
 }
 
@@ -290,13 +312,15 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
   }
 
   async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {
+    const diagnostics = copilotDiagnostics(this.#options.timeoutMs, this.#options.model);
     if (input.modelId !== undefined && input.modelId !== this.#options.model) {
-      throw new CopilotFailure("GitHub Copilot generation must use the model selected in the connection settings");
+      throw diagnostics.failure("generation_model_mismatch");
     }
     const signal = input.signal ?? this.#options.signal;
     let latestProgress: PrototypeGenerationProgress | undefined;
     try {
     return await withCopilot({ ...this.#options, ...(signal === undefined ? {} : { signal }) }, async (context) => {
+      diagnostics.details.stage = "workspace";
       const shell = await (this.#options.createShellTools ?? resolveCopilotShellTools)({ directory: context.directory, signal: context.signal, ...(input.onInteraction === undefined ? {} : { onInteraction: input.onInteraction }) });
       const shellAvailable = shell.backend !== "none";
       let document: PrototypeGenerationResult["document"] | undefined;
@@ -430,10 +454,15 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           enableFileHooks: false,
           toolSearch: { enabled: true, deferThreshold: 40 },
           onUserInputRequest: async (request) => {
-            if (input.onInteraction === undefined) throw new CopilotFailure("This generation needs a user answer. Use a Canvas client that supports interactive generation.");
-            const answer = await context.wait(() => input.onInteraction!({ kind: "question", question: request.question, ...(request.choices?.length ? { choices: request.choices } : {}), allowFreeform: request.allowFreeform ?? true }));
-            if (answer.kind !== "answer") throw new CopilotFailure("The user cancelled the generation question.");
-            return { answer: answer.answer, wasFreeform: answer.wasFreeform };
+            diagnostics.beginUserInput();
+            try {
+              if (input.onInteraction === undefined) throw diagnostics.failure("generation_user_input_required", "user_input");
+              const answer = await context.wait(() => input.onInteraction!({ kind: "question", question: request.question, ...(request.choices?.length ? { choices: request.choices } : {}), allowFreeform: request.allowFreeform ?? true }));
+              if (answer.kind !== "answer") throw diagnostics.failure("generation_user_input_cancelled", "user_input");
+              return { answer: answer.answer, wasFreeform: answer.wasFreeform };
+            } finally {
+              diagnostics.endUserInput();
+            }
           },
           onEvent: (event) => {
             if (event.type === "subagent.started") agents.set(event.data.toolCallId, activeTask);
@@ -489,12 +518,18 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           },
         });
         const requestContext = prototypeGenerationRequest(input);
+        diagnostics.details.stage = "planning";
         for (let attempt = 0; attempt < 2 && tasks.length === 0; attempt += 1) {
+          diagnostics.details.attempt = attempt + 1;
           await context.wait(() => session.sendAndWait({ prompt: `${requestContext}\n\nPlan the request now. Call ${PLAN_TOOL}; do not generate the artifact yet.` }, context.remainingMs()));
         }
-        if (tasks.length === 0) throw new CopilotFailure("GitHub Copilot did not create a valid TODO plan.");
+        if (tasks.length === 0) throw diagnostics.failure("generation_plan_invalid");
         for (activeTask = 0; activeTask < tasks.length; activeTask += 1) {
           const task = tasks[activeTask]!;
+          diagnostics.details.stage = "task";
+          diagnostics.details.stepIndex = activeTask + 1;
+          diagnostics.details.taskKind = task.kind;
+          diagnostics.details.attempt = 1;
           const step = progress.steps[activeTask]!;
           step.status = "active";
           taskCompleted = false;
@@ -505,6 +540,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           publish();
           let prompt = `Execute only TODO ${step.id}: ${task.label}\nTask kind: ${task.kind}. ${task.kind === "artifact" ? `If you created a candidate graph file, call ${SUBMIT_FILE_TOOL} with its path (usually artifact.json). Otherwise call ${SUBMIT_TOOL} with the complete validated graph. Follow the user's requested submission workflow.` : `Call ${COMPLETE_TOOL} with taskId "${step.id}" and a concise result when done.`}`;
           for (let attempt = 0; attempt < 2; attempt += 1) {
+            diagnostics.details.attempt = attempt + 1;
             const response = await context.wait(() => session.sendAndWait({ prompt }, context.remainingMs()));
             if (task.kind === "artifact") {
               const content = terminalJson(response?.data.content);
@@ -519,14 +555,16 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
             if (task.kind === "artifact" && submissions >= 2) break;
             prompt = task.kind === "artifact" ? prototypeGenerationRepair(requestContext, validationMessage, generatedText) : `Finish the active TODO ${step.id}: ${task.label}. ${task.kind === "web-search" ? "A successful native web_search is required." : "Analyze the requested information."} Call ${COMPLETE_TOOL} with its exact taskId and result.`;
           }
-          if (!taskCompleted) throw new CopilotFailure(task.kind === "artifact" ? "GitHub Copilot did not return a valid editable artifact after one repair attempt" : task.kind === "web-search" ? "GitHub Copilot web search did not complete. Check Copilot search access and try again." : "GitHub Copilot did not complete the active TODO.");
+          if (!taskCompleted) throw diagnostics.failure(task.kind === "artifact" ? "generation_artifact_invalid" : task.kind === "web-search" ? "generation_web_search_incomplete" : "generation_task_incomplete", task.kind === "artifact" ? "artifact_validation" : "task");
           step.status = "complete";
           publish();
         }
-        if (document === undefined) throw new CopilotFailure("GitHub Copilot did not produce an editable artifact.");
-        if (agents.size > 0) throw new CopilotFailure("Delegated work is still running; the Canvas artifact cannot be finalized.");
+        diagnostics.details.stage = "finalization";
+        if (document === undefined) throw diagnostics.failure("generation_artifact_missing");
+        if (agents.size > 0) throw diagnostics.failure("generation_delegation_incomplete");
         await shell.beforeWorkspaceAccess();
         document = await withWorkspaceSources(context.directory, input, document) as PrototypeGenerationResult["document"];
+        diagnostics.details.stage = "artifact_validation";
         if (input.artifactEdit !== undefined) document = buildDocument(document, input);
         validatePrototypeArtifactDocument(document);
         return { document, providerId: this.id, progress: structuredClone(progress) };
@@ -536,16 +574,23 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         publish();
         throw error;
       } finally {
-        await shell.close();
+        const previousStage = diagnostics.details.stage;
+        diagnostics.details.stage = "cleanup";
+        try { await shell.close(); }
+        catch {
+          // eslint-disable-next-line no-unsafe-finally -- Preserve the existing rejection when task-owned shell cleanup fails.
+          throw diagnostics.failure("generation_cleanup_failed", "cleanup");
+        }
+        finally { diagnostics.details.stage = previousStage; }
       }
-    });
+    }, diagnostics);
     } catch (error) {
       if (latestProgress !== undefined && !latestProgress.steps.some((step) => step.status === "failed")) {
         const failed = latestProgress.steps.find((step) => step.status === "active") ?? latestProgress.steps.at(-1);
         if (failed !== undefined) failed.status = "failed";
         try { input.onProgress?.(latestProgress); } catch { /* Preserve the sanitized generation error when its consumer has disconnected. */ }
       }
-      throw error;
+      throw error instanceof GenerationFailure ? error : diagnostics.failure(copilotFailureCode(diagnostics.details.stage));
     }
   }
 }
@@ -559,6 +604,7 @@ export async function listCopilotModels(options: CopilotConnectionOptions): Prom
 }
 
 export async function testCopilotConnection(options: CopilotPrototypeGenerationProviderOptions): Promise<void> {
+  const diagnostics = copilotDiagnostics(options.timeoutMs, options.model);
   await withCopilot(options, async (context) => {
     const session = await context.createSession({
       model: options.model,
@@ -566,7 +612,8 @@ export async function testCopilotConnection(options: CopilotPrototypeGenerationP
       tools: [],
       systemMessage: { mode: "replace", content: "This is a connection test. Reply exactly CANVAS_COPILOT_OK." },
     });
+    diagnostics.details.stage = "request";
     const response = await context.wait(() => session.sendAndWait({ prompt: "Reply exactly CANVAS_COPILOT_OK." }, context.remainingMs()));
-    if (response?.data.content.trim() !== "CANVAS_COPILOT_OK") throw new CopilotFailure("GitHub Copilot connection test did not return the expected response");
-  });
+    if (response?.data.content.trim() !== "CANVAS_COPILOT_OK") throw diagnostics.failure("generation_response_invalid", "response");
+  }, diagnostics);
 }

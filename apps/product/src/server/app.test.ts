@@ -10,6 +10,7 @@ import {
 import type { ProductAuthService } from "./google-auth";
 import { GenerationInteractionBroker } from "./generation-interactions";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { GenerationFailure, generationFailureDetails } from "@societas/product-runtime/generation-failure";
 
 const servers: Awaited<ReturnType<typeof createProductServer>>[] = [];
 
@@ -1576,6 +1577,82 @@ describe("product server", () => {
 });
 
 describe("generation progress streams", () => {
+  function captureGenerationLogs(server: Awaited<ReturnType<typeof createProductServer>>) {
+    const logs: Array<Record<string, unknown>> = [];
+    server.addHook("onRequest", async (request) => {
+      const capture = (fields: unknown) => { if (typeof fields === "object" && fields !== null) logs.push(fields as Record<string, unknown>); };
+      request.log = Object.assign(Object.create(request.log) as typeof request.log, { info: vi.fn(capture), warn: vi.fn(capture) });
+    });
+    return logs;
+  }
+
+  it.each(["application/x-ndjson", "application/json"])("logs business failure and safe correlation for %s", async (accept) => {
+    const failure = generationFailureDetails(new GenerationFailure("generation_timeout", {
+      provider: "copilot-sdk", model: "gpt-test", stage: "task", stepIndex: 2, taskKind: "workspace", elapsedMs: 180000, timeoutMs: 180000,
+    }));
+    const workspace: ApiHandler = async (_raw, _identity, _signal, onProgress) => {
+      onProgress?.({ steps: [{ id: "private-id", label: "private-prompt", status: "complete" }, { id: "private-task", label: "private-content", status: "active" }], sources: [{ title: "private-source", url: "https://example.test/?token=private-secret" }] });
+      return { statusCode: 502, body: { rejection: { code: failure.code, message: failure.message, detail: { ...failure.diagnostic, token: "private-secret", stack: "private-stack" } } } };
+    };
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+    servers.push(server);
+    const logs = captureGenerationLogs(server);
+    const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: { intent: "private-prompt" }, headers: { accept } });
+    expect(response.statusCode).toBe(accept === "application/x-ndjson" ? 200 : 502);
+    const finished = logs.filter((entry) => entry["event"] === "generation.finished");
+    expect(finished).toHaveLength(1);
+    expect(finished[0]).toMatchObject({ statusCode: 502, outcome: "failed", failureCode: "generation_timeout", provider: "copilot-sdk", model: "gpt-test", stage: "task", stepIndex: 2, taskKind: "workspace", timeoutMs: 180000, providerElapsedMs: 180000 });
+    expect(finished[0]?.["diagnosticId"]).toBe(response.headers["x-generation-id"]);
+    expect(finished[0]?.["requestId"]).toMatch(/^req-/);
+    expect(response.body).toContain(String(response.headers["x-generation-id"]));
+    const terminalBody = accept === "application/x-ndjson" ? JSON.parse(response.body.trim().split("\n").at(-1)!).body : response.json();
+    expect(JSON.stringify(terminalBody)).not.toMatch(/private-secret|private-stack/);
+    expect(JSON.stringify(logs)).not.toMatch(/private-/);
+  });
+
+  it("records timeout inside HTTP 200 and ignores late completion", async () => {
+    let finishLate: ((response: ApiHandlerResponse) => void) | undefined;
+    const workspace: ApiHandler = async () => new Promise((resolve) => { finishLate = resolve; });
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false, httpBoundary: httpBoundary({ handlerExecutionTimeoutMs: 20 }) });
+    servers.push(server);
+    const logs = captureGenerationLogs(server);
+    const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept: "application/x-ndjson" } });
+    finishLate?.({ statusCode: 200, body: { status: "complete" } });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(response.statusCode).toBe(200);
+    expect(logs.filter((entry) => entry["event"] === "generation.finished")).toEqual([expect.objectContaining({ statusCode: 504, outcome: "failed", failureCode: "handler_execution_timeout", timeoutMs: 20 })]);
+  });
+
+  it("isolates concurrent generations and deduplicates repeated progress", async () => {
+    const workspace: ApiHandler = async (_raw, _identity, _signal, onProgress) => {
+      onProgress?.(generationProgress);
+      onProgress?.(generationProgress);
+      await new Promise((resolve) => setImmediate(resolve));
+      return { statusCode: 201, body: { generation: { status: "completed" } } };
+    };
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+    servers.push(server);
+    const logs = captureGenerationLogs(server);
+    const responses = await Promise.all([1, 2].map(() => server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept: "application/x-ndjson" } })));
+    expect(new Set(responses.map((response) => response.headers["x-generation-id"])).size).toBe(2);
+    for (const response of responses) {
+      const events = logs.filter((entry) => entry["diagnosticId"] === response.headers["x-generation-id"]);
+      expect(events.map((entry) => entry["event"])).toEqual(["generation.started", "generation.step", "generation.finished"]);
+      expect(events.at(-1)).toMatchObject({ outcome: "completed", statusCode: 201 });
+    }
+  });
+
+  it("does not log raw thrown exceptions or arbitrary handler failure fields", async () => {
+    const workspace: ApiHandler = async () => { throw new Error("private-provider-token"); };
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+    servers.push(server);
+    const logs = captureGenerationLogs(server);
+    const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept: "application/x-ndjson" } });
+    expect(logs.filter((entry) => entry["event"] === "generation.finished")).toEqual([expect.objectContaining({ outcome: "failed", failureCode: "generation_failed", statusCode: 500 })]);
+    expect(JSON.stringify(logs)).not.toContain("private-provider-token");
+    expect(response.body).not.toContain("private-provider-token");
+  });
+
   it.each(["/api/projects/project-1/generations", "/api/account/model-connection/generate"])("streams trusted progress and the terminal result for %s", async (url) => {
     const identity = { actorId: "google:user", email: "user@example.test", displayName: "User", authMethod: "google" as const };
     const body = { generation: { status: "completed", progress: generationProgress } };
@@ -1626,6 +1703,7 @@ describe("generation progress streams", () => {
     };
     const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
     servers.push(server);
+    const logs = captureGenerationLogs(server);
     const address = await server.listen({ port: 0, host: "127.0.0.1" });
     const controller = new AbortController();
     try {
@@ -1636,6 +1714,7 @@ describe("generation progress streams", () => {
       expect(observedSignal?.aborted).toBe(false);
       controller.abort();
       await vi.waitFor(() => expect(observedSignal?.aborted).toBe(true));
+      await vi.waitFor(() => expect(logs.filter((entry) => entry["event"] === "generation.finished")).toEqual([expect.objectContaining({ statusCode: 499, outcome: "cancelled" })]));
     } finally {
       controller.abort();
     }

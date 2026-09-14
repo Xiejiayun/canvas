@@ -1,5 +1,9 @@
 # Azure deployment
 
+For historical console and system logs on an already deployed Container Apps
+environment, use the scoped [diagnostics setup](DIAGNOSTICS.md). It adds log
+retention without redeploying the foundation or workloads.
+
 This directory provisions the Canvas Demo on Azure without discovering or
 assuming any existing Azure resources. The subscription, tenant, region,
 resource prefix, environment, domain, budget, identities, and GitHub federation
