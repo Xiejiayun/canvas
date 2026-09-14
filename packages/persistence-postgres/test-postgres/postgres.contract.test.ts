@@ -334,7 +334,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v33 with required relations", async () => {
+test("[01] fresh migration installs v1 through v34 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -373,6 +373,7 @@ test("[01] fresh migration installs v1 through v33 with required relations", asy
         { version: 31, name: "workflow_schedules" },
         { version: 32, name: "user_model_connections" },
         { version: 33, name: "github_copilot_connections" },
+        { version: 34, name: "personal_workspaces" },
       ],
     );
     const requiredRelations = [
@@ -443,6 +444,7 @@ test("[01] fresh migration installs v1 through v33 with required relations", asy
       "workflow_schedule_trigger",
       "user_github_copilot_connection",
       "github_copilot_oauth_attempt",
+      "user_personal_workspace",
     ];
     const relations = await database.pool.query(
       `SELECT relname

@@ -43,6 +43,11 @@ on:
           - fake
           - aerial
         default: fake
+      google_access_restricted:
+        description: Require the Google email allowlist; false allows any verified Google account
+        required: true
+        type: boolean
+        default: false
       aerial_base_url:
         description: Required HTTPS Aerial/Copilot-compatible endpoint when provider_mode is aerial
         required: false
@@ -117,6 +122,7 @@ jobs:
           CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
           CUSTOM_DOMAIN_CERTIFICATE_ID: ${{ inputs.custom_domain_certificate_id }}
           ENVIRONMENT_NAME: ${{ inputs.environment_name }}
+          GOOGLE_ACCESS_RESTRICTED: ${{ inputs.google_access_restricted }}
           IMAGE_MODEL_ID: ${{ inputs.image_model_id }}
           MONTHLY_BUDGET_USD: ${{ inputs.monthly_budget_usd }}
           OWNER_TAG: ${{ inputs.owner_tag }}
@@ -222,6 +228,7 @@ jobs:
         env:
           KEY_VAULT_NAME: ${{ steps.foundation.outputs.key_vault_name }}
           PROVIDER_MODE: ${{ inputs.provider_mode }}
+          GOOGLE_ACCESS_RESTRICTED: ${{ inputs.google_access_restricted }}
         run: |
           set -euo pipefail
           required_secrets=(
@@ -230,11 +237,11 @@ jobs:
             google-client-id
             google-client-secret
             workspace-owner-emails
-            auth-allowed-emails
             webhook-signing-root
             model-connection-encryption-key
             browser-runner-token
           )
+          if [[ "$GOOGLE_ACCESS_RESTRICTED" == "true" ]]; then required_secrets+=(auth-allowed-emails); fi
           if [[ "$PROVIDER_MODE" == "aerial" ]]; then required_secrets+=(aerial-api-key); fi
           missing_secrets=()
           for secret_name in "${required_secrets[@]}"; do
@@ -428,6 +435,7 @@ jobs:
           CUSTOM_DOMAIN_CERTIFICATE_ID: ${{ inputs.custom_domain_certificate_id }}
           ENVIRONMENT_NAME: ${{ inputs.environment_name }}
           LOGIN_SERVER: ${{ steps.foundation.outputs.login_server }}
+          GOOGLE_ACCESS_RESTRICTED: ${{ inputs.google_access_restricted }}
           MCP_DIGEST: ${{ steps.build_mcp.outputs.digest }}
           IMAGE_MODEL_ID: ${{ inputs.image_model_id }}
           PRODUCT_DIGEST: ${{ steps.build_product.outputs.digest }}
@@ -455,6 +463,7 @@ jobs:
             --arg mcpImage "$mcp_image" \
             --arg revisionSuffix "$revision_suffix" \
             --arg providerMode "$PROVIDER_MODE" \
+            --argjson googleAccessRestricted "$GOOGLE_ACCESS_RESTRICTED" \
             --arg aerialBaseUrl "$AERIAL_BASE_URL" \
             --arg imageModelId "$IMAGE_MODEL_ID" \
             --arg customDomain "$CUSTOM_DOMAIN" \
@@ -471,6 +480,7 @@ jobs:
                 mcpImage: { value: $mcpImage },
                 revisionSuffix: { value: $revisionSuffix },
                 providerMode: { value: $providerMode },
+                googleAccessRestricted: { value: $googleAccessRestricted },
                 imageModelId: { value: $imageModelId },
                 customDomain: { value: $customDomain },
                 customDomainCertificateId: { value: $customDomainCertificateId }
@@ -514,6 +524,7 @@ jobs:
           node scripts/verify_azure_deployment.mjs
           --product-url "${{ steps.workload.outputs.product_url }}"
           --mcp-url "${{ steps.workload.outputs.mcp_url }}"
+          --google-access-restricted "${{ inputs.google_access_restricted }}"
           --timeout-ms 300000
           --interval-ms 5000
           --request-timeout-ms 15000

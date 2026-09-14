@@ -12,6 +12,11 @@ function positiveInteger(value, name) {
   return parsed;
 }
 
+function boolean(value, name) {
+  if (value !== "true" && value !== "false") throw new Error(`${name} must be true or false`);
+  return value === "true";
+}
+
 function baseUrl(value, name) {
   let parsed;
   try {
@@ -37,6 +42,7 @@ export function parseVerifierArgs(argv) {
   const supported = new Set([
     "--product-url",
     "--mcp-url",
+    "--google-access-restricted",
     "--timeout-ms",
     "--interval-ms",
     "--request-timeout-ms",
@@ -56,6 +62,7 @@ export function parseVerifierArgs(argv) {
   return {
     productUrl: baseUrl(productUrl, "--product-url"),
     mcpUrl: baseUrl(mcpUrl, "--mcp-url"),
+    googleAccessRestricted: boolean(values.get("--google-access-restricted") ?? "false", "--google-access-restricted"),
     timeoutMs: positiveInteger(values.get("--timeout-ms") ?? String(DEFAULT_TIMEOUT_MS), "--timeout-ms"),
     intervalMs: positiveInteger(values.get("--interval-ms") ?? String(DEFAULT_INTERVAL_MS), "--interval-ms"),
     requestTimeoutMs: positiveInteger(
@@ -109,16 +116,16 @@ function status(expected) {
   };
 }
 
-function googleAuthConfig(body) {
+function googleAuthConfig(body, googleAccessRestricted) {
   if (
     typeof body !== "object"
     || body === null
     || Array.isArray(body)
     || body.googleEnabled !== true
     || body.developmentAuth !== false
-    || body.accessRestricted !== true
+    || body.accessRestricted !== googleAccessRestricted
   ) {
-    throw new Error("expected Google auth enabled, development auth disabled, and restricted access");
+    throw new Error(`expected Google auth enabled, development auth disabled, and accessRestricted=${googleAccessRestricted}`);
   }
 }
 
@@ -129,6 +136,8 @@ function sleep(ms) {
 export async function verifyAzureDeployment(options, dependencies = {}) {
   const productUrl = baseUrl(options.productUrl, "productUrl");
   const mcpUrl = baseUrl(options.mcpUrl, "mcpUrl");
+  const googleAccessRestricted = options.googleAccessRestricted ?? false;
+  if (typeof googleAccessRestricted !== "boolean") throw new Error("googleAccessRestricted must be a boolean");
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -143,7 +152,7 @@ export async function verifyAzureDeployment(options, dependencies = {}) {
   const checks = [
     { label: "Product health", url: `${productUrl}/health`, validate: status("ok") },
     { label: "Product readiness", url: `${productUrl}/ready`, validate: status("ready") },
-    { label: "Google auth config", url: `${productUrl}/api/auth/config`, validate: googleAuthConfig },
+    { label: "Google auth config", url: `${productUrl}/api/auth/config`, validate: (body) => googleAuthConfig(body, googleAccessRestricted) },
     { label: "MCP health", url: `${mcpUrl}/health`, validate: status("ok") },
     { label: "MCP readiness", url: `${mcpUrl}/ready`, validate: status("ready") },
   ];

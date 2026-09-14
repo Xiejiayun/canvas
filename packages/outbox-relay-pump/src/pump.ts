@@ -1,4 +1,5 @@
 import {
+  BOARD_TRANSACTION_ACCEPTED,
   projectBoardReadModelFromOutbox,
   type BoardReadModel,
 } from "@societas/outbox-projection";
@@ -34,6 +35,13 @@ function cloneBoardReadModel(model: BoardReadModel): BoardReadModel {
   };
 }
 
+function transactionBoardId(event: OutboxEvent): string | undefined {
+  if (event.eventType !== BOARD_TRANSACTION_ACCEPTED || typeof event.payload !== "object" || event.payload === null || Array.isArray(event.payload)) return undefined;
+  const transaction = event.payload["transaction"];
+  if (typeof transaction !== "object" || transaction === null || Array.isArray(transaction)) return undefined;
+  return typeof transaction["boardId"] === "string" ? transaction["boardId"] : undefined;
+}
+
 function withCursor<T extends object>(
   value: T,
   cursor: OutboxRelayPumpCursor | undefined,
@@ -50,16 +58,20 @@ export class OutboxRelayProjectionPump {
   readonly #events: OutboxEvent[] = [];
   readonly #fingerprints = new Map<string, string>();
   readonly #allPublishedEventIds: string[] = [];
+  readonly #boardReadModels = new Map<string, BoardReadModel>();
+  readonly #emptyBoardReadModel: BoardReadModel;
   #cursor: OutboxRelayPumpCursor | undefined;
-  #boardReadModel: BoardReadModel;
+  #optionsBoardId: string | undefined;
 
   constructor(options: OutboxRelayProjectionPumpOptions) {
     this.#boardProjectionOptions = options.boardProjectionOptions;
     this.#lineageStore = options.lineageStore ?? new InMemoryUndoLineageStore();
-    this.#boardReadModel = projectBoardReadModelFromOutbox(
+    this.#emptyBoardReadModel = projectBoardReadModelFromOutbox(
       [],
       this.#boardProjectionOptions,
     ).readModel;
+    this.#optionsBoardId = this.#boardProjectionOptions?.readModelOptions?.baseDocument?.id;
+    if (this.#optionsBoardId !== undefined) this.#boardReadModels.set(this.#optionsBoardId, this.#emptyBoardReadModel);
     this.#relay = new OutboxRelay({
       port: options.port,
       clock: options.clock,
@@ -77,11 +89,16 @@ export class OutboxRelayProjectionPump {
     this.#relay.resume();
   }
 
-  snapshot(): OutboxRelayPumpSnapshot {
+  snapshot(boardId?: string): OutboxRelayPumpSnapshot {
+    if (boardId === undefined && this.#boardReadModels.size > 1) throw new Error("Specify boardId when reading a pump with multiple boards.");
+    const boardReadModel = boardId === undefined
+      ? this.#boardReadModels.values().next().value ?? this.#emptyBoardReadModel
+      : this.#boardReadModels.get(boardId);
+    if (boardReadModel === undefined) throw new Error(`Unknown board: ${boardId}`);
     return withCursor(
       {
         collectedEventIds: this.#events.map((event) => event.eventId),
-        boardReadModel: cloneBoardReadModel(this.#boardReadModel),
+        boardReadModel: cloneBoardReadModel(boardReadModel),
         lineageStore: {
           getLineage: (originalTransactionId) =>
             this.#lineageStore.getLineage(originalTransactionId),
@@ -157,15 +174,22 @@ export class OutboxRelayProjectionPump {
 
     const stored = clone(event);
     const candidate = [...this.#events, stored];
+    const boardId = transactionBoardId(stored);
     const boardProjection = projectBoardReadModelFromOutbox(
-      candidate,
-      this.#boardProjectionOptions,
+      candidate.filter((item) => item.eventType !== BOARD_TRANSACTION_ACCEPTED || transactionBoardId(item) === boardId),
+      this.#optionsBoardId === undefined || this.#optionsBoardId === boardId ? this.#boardProjectionOptions : undefined,
     );
+    if (boardId !== undefined && stored.boardId !== undefined && stored.boardId !== boardId) {
+      throw new Error("Outbox event boardId must match its transaction boardId.");
+    }
     await projectUndoLineageFromOutbox(candidate, { store: this.#lineageStore });
 
     this.#events.push(stored);
     this.#fingerprints.set(stored.eventId, fingerprint);
     this.#cursor = { eventId: stored.eventId, sequence: stored.sequence };
-    this.#boardReadModel = boardProjection.readModel;
+    if (boardId !== undefined) {
+      this.#optionsBoardId ??= boardId;
+      this.#boardReadModels.set(boardId, boardProjection.readModel);
+    }
   }
 }

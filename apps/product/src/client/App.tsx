@@ -19,6 +19,7 @@ import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, Workspa
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
 import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
+import { clearWorkspaceBrowserCache } from "./workspace-browser-cache";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
 const ModelConnectionDialog = lazy(() => import("./ModelConnectionDialog").then((module) => ({ default: module.ModelConnectionDialog })));
@@ -236,7 +237,18 @@ export function IntentEntry({
   );
 }
 
-export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot, authUser, initialWorkspaceAccess, onSignOut, onConnectGoogle }: AppProps) {
+export function App(props: AppProps) {
+  if (!isCanvasDesktop() && props.authUser !== undefined && props.initialWorkspaceAccess?.actor.actorId !== props.authUser.actorId) {
+    return <main className="session-loading">Checking workspace access…</main>;
+  }
+  const scope = isCanvasDesktop() ? "desktop" : JSON.stringify([props.authUser?.actorId ?? null, props.initialWorkspaceAccess?.projectId ?? null]);
+  const initialSnapshot = !isCanvasDesktop() && props.authUser !== undefined && props.initialSnapshot?.projectId !== props.initialWorkspaceAccess?.projectId ? undefined : props.initialSnapshot;
+  return <AccountWorkspace key={scope} {...props} initialSnapshot={initialSnapshot} />;
+}
+
+function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot, authUser, initialWorkspaceAccess, onSignOut, onConnectGoogle }: AppProps) {
+  const accountActorId = authUser?.actorId;
+  const accountProjectId = initialWorkspaceAccess?.projectId;
   const [desktopAccountState, setDesktopAccountState] = useState<DesktopAccountState>();
   const effectiveAuthUser = authUser ?? desktopAccountState?.account;
   const browserModels = useMemo(() => createBrowserModelConnectionClient(fetch, { development: import.meta.env.DEV }), []);
@@ -259,19 +271,26 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const adapter = useMemo(
     () => injectedAdapter ?? (isCanvasDesktop()
       ? createDesktopProductAdapter(window.canvasDesktop!)
-      : authUser === undefined
+      : accountActorId === undefined
         ? createLlmProductAdapter({
             connection: () => browserModels.generationConnection(),
             endpoint: import.meta.env.DEV ? "/api/dev/prototype-generation" : "/api/local/prototype-generation",
           })
-        : createHttpProductAdapter()),
-    [authUser, browserModels, injectedAdapter],
+        : createHttpProductAdapter({ projectId: accountProjectId! })),
+    [accountActorId, accountProjectId, browserModels, injectedAdapter],
   );
   const lifecycleApi = useMemo(() => injectedLifecycleApi ?? createLifecycleApi(), [injectedLifecycleApi]);
   const workflows = useMemo(() => workflowApi ?? createWorkflowApi(), [workflowApi]);
   const rendererSnapshot = useMemo(() => rendererSpikeSnapshot(), []);
   const initial = initialSnapshot ?? rendererSnapshot;
   const [state, dispatch] = useReducer(workspaceReducer, initial, createInitialWorkspaceState);
+  useEffect(() => {
+    if (accountActorId === undefined || accountProjectId === undefined || isCanvasDesktop()) return;
+    return () => {
+      try { clearWorkspaceBrowserCache(accountProjectId, window.localStorage); } catch { /* Storage may be unavailable. */ }
+      try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, false); } catch { /* Storage may be unavailable. */ }
+    };
+  }, [accountActorId, accountProjectId]);
   const [operator, dispatchOperator] = useReducer(operatorReducer, initialOperatorState);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(initialWorkspaceView);
   const [generationInteractions, setGenerationInteractions] = useState<PendingGenerationInteraction[]>([]);
@@ -527,9 +546,11 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
       });
       return () => { active = false; };
     }
+    let active = true;
     void adapter.loadWorkspace().then((snapshot) => {
-      dispatch({ type: "sessionLoaded", snapshot });
+      if (active) dispatch({ type: "sessionLoaded", snapshot });
     }, () => undefined);
+    return () => { active = false; };
   }, [adapter, initialSnapshot, rendererSnapshot]);
 
   useEffect(() => {

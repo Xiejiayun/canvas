@@ -99,6 +99,21 @@ function baseDocument(): BoardDocument {
   };
 }
 
+function boardEvent(boardId: string, revision: number, intent?: "undo" | "redo"): OutboxEventDraft {
+  const value = event(revision, intent === "undo" ? "undo" : "human");
+  const tx = transaction(revision, intent === "undo" ? "undo" : "human");
+  tx.boardId = boardId;
+  tx.transactionId = `${boardId}:transaction-${revision}`;
+  tx.operations = [{
+    operationId: `${boardId}:operation-${revision}`, schemaVersion: 1, type: "createElement",
+    element: shape(`${boardId}:element-${revision}`) as never,
+  }];
+  return {
+    ...value, eventId: `${boardId}:event-${revision}`, projectId: `project:${boardId}`, boardId,
+    payload: { transaction: tx, ...(intent === undefined ? {} : { requestedIntent: `${intent}:${boardId}:transaction-1` }) } as unknown as OutboxEvent["payload"],
+  };
+}
+
 function pump(
   port: OutboxRelayPort,
   options: { maxAttempts?: number } = {},
@@ -163,6 +178,89 @@ test("recovery hydrates published history before projecting a new pending event"
   assert.deepEqual(result.publishedEventIds, ["event-2"]);
   assert.deepEqual(subject.snapshot().collectedEventIds, ["event-1", "event-2"]);
   assert.equal(subject.snapshot().boardReadModel.boardRevision, 2);
+});
+
+test("interleaved boards retain separate projections and one global cursor across restart", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const first = await port.appendOutboxEvent(boardEvent("board-a", 1));
+  await port.appendOutboxEvent(boardEvent("board-b", 1));
+  await port.appendOutboxEvent(boardEvent("board-a", 2, "undo"));
+  await port.appendOutboxEvent(boardEvent("board-b", 2, "undo"));
+  const subject = new OutboxRelayProjectionPump({ port, clock: () => "2026-07-16T15:00:00.000Z" });
+  const drained = await subject.drain();
+  assert.equal(drained.status, "drained");
+  assert.deepEqual(drained.cursor, { eventId: "board-b:event-2", sequence: 4 });
+  assert.throws(() => subject.snapshot(), /boardId/);
+  assert.throws(() => subject.snapshot("missing-board"), /Unknown board/);
+  for (const boardId of ["board-a", "board-b"]) {
+    const snapshot = subject.snapshot(boardId);
+    assert.equal(snapshot.boardReadModel.document.id, boardId);
+    assert.equal(snapshot.boardReadModel.boardRevision, 2);
+    assert.deepEqual(Object.keys(snapshot.boardReadModel.document.elements), [`${boardId}:element-1`, `${boardId}:element-2`]);
+    assert.deepEqual(snapshot.collectedEventIds, drained.publishedEventIds);
+    assert.deepEqual(snapshot.cursor, drained.cursor);
+    assert.equal(await snapshot.lineageStore.isUndone(`${boardId}:transaction-1`), true);
+  }
+  delete subject.snapshot("board-a").boardReadModel.document.elements["board-a:element-1"];
+  assert.ok(subject.snapshot("board-a").boardReadModel.document.elements["board-a:element-1"]);
+  await subject.recover([first]);
+  await assert.rejects(subject.recover([{ ...first, boardId: "board-b" }]), (error: unknown) =>
+    error instanceof OutboxRelayPumpRejected && error.rejection.code === "duplicate_event");
+  await assert.rejects(subject.recover([{ ...first, eventId: "late-event", sequence: 4 }]), (error: unknown) =>
+    error instanceof OutboxRelayPumpRejected && error.rejection.code === "non_monotonic_sequence");
+  assert.deepEqual(subject.snapshot("board-a").cursor, drained.cursor);
+
+  const restarted = new OutboxRelayProjectionPump({ port, clock: () => "2026-07-16T15:00:00.000Z" });
+  await restarted.recover(await port.listOutboxEventsAfter());
+  for (const boardId of ["board-a", "board-b"]) {
+    assert.deepEqual(restarted.snapshot(boardId).boardReadModel.document, subject.snapshot(boardId).boardReadModel.document);
+  }
+  await port.appendOutboxEvent(boardEvent("board-b", 3, "redo"));
+  const resumed = await restarted.drain();
+  assert.equal(resumed.status, "drained");
+  assert.deepEqual(resumed.publishedEventIds, ["board-b:event-3"]);
+  assert.deepEqual(resumed.cursor, { eventId: "board-b:event-3", sequence: 5 });
+  assert.equal(restarted.snapshot("board-a").boardReadModel.boardRevision, 2);
+  assert.equal(restarted.snapshot("board-b").boardReadModel.boardRevision, 3);
+  assert.equal(await restarted.snapshot("board-a").lineageStore.isUndone("board-a:transaction-1"), true);
+  assert.equal(await restarted.snapshot("board-b").lineageStore.isUndone("board-b:transaction-1"), false);
+});
+
+test("a configured board base and entity state are never copied to another board", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  await port.appendOutboxEvent(boardEvent("board-1", 1));
+  await port.appendOutboxEvent(boardEvent("board-2", 1));
+  const subject = new OutboxRelayProjectionPump({ port, clock: () => "2026-07-16T15:00:00.000Z",
+    boardProjectionOptions: { readModelOptions: { baseDocument: baseDocument(), entityStates: [{ entityType: "context", entityId: "context-1", revisionId: "private-context-revision" }] } },
+  });
+  assert.equal((await subject.drain()).status, "drained");
+  assert.equal(subject.snapshot("board-1").boardReadModel.document.projectId, "project-1");
+  assert.equal(subject.snapshot("board-1").boardReadModel.entityRevisionId("context", "context-1"), "private-context-revision");
+  assert.equal(subject.snapshot("board-2").boardReadModel.document.id, "board-2");
+  assert.equal(subject.snapshot("board-2").boardReadModel.entityRevisionId("context", "context-1"), undefined);
+});
+
+test("non-board receipts preserve every board and a mismatched board envelope advances none", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const first = boardEvent("board-a", 1);
+  delete first.boardId;
+  await port.appendOutboxEvent(first);
+  await port.appendOutboxEvent({ ...boardEvent("board-a", 1), eventId: "task-event", eventType: "agent.task.changed", payload: {} });
+  await port.appendOutboxEvent(boardEvent("board-b", 1));
+  const subject = new OutboxRelayProjectionPump({ port, clock: () => "2026-07-16T15:00:00.000Z" });
+  const drained = await subject.drain();
+  assert.equal(drained.status, "drained");
+  assert.deepEqual(subject.snapshot("board-a").collectedEventIds, ["board-a:event-1", "task-event", "board-b:event-1"]);
+  assert.equal(subject.snapshot("board-a").boardReadModel.boardRevision, 1);
+  assert.equal(subject.snapshot("board-b").boardReadModel.boardRevision, 1);
+  await port.appendOutboxEvent({ ...boardEvent("board-a", 2), boardId: "board-b" });
+  const failed = await subject.drain();
+  assert.equal(failed.status, "failed");
+  assert.match(String(failed.error), /event boardId must match its transaction boardId/);
+  assert.deepEqual(failed.cursor, drained.cursor);
+  assert.equal(subject.snapshot("board-a").boardReadModel.boardRevision, 1);
+  assert.equal(subject.snapshot("board-b").boardReadModel.boardRevision, 1);
+  assert.equal(await subject.snapshot("board-a").lineageStore.getLineage("board-a:transaction-2"), undefined);
 });
 
 test("mark retry redelivers publish without double projection", async () => {

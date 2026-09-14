@@ -9,12 +9,28 @@ import type { JobPresenceStatus } from "@societas/presence-projection";
 
 import {
   createPresenceRequestHandler,
+  decodePresenceRequest,
   handlePresenceRequest,
   type PresenceTransportResponse,
 } from "../src/index.js";
 
 const BOARD_ID = "board-1";
 const BOARD_PATH = `/api/boards/${BOARD_ID}/presence`;
+
+test("personal board presence decodes board, job and member IDs without accepting path separators", () => {
+  assert.deepEqual(decodePresenceRequest({ method: "GET", path: "/api/boards/board%3Aone/presence/jobs" }), {
+    kind: "listActiveJobs", boardId: "board:one",
+  });
+  assert.deepEqual(decodePresenceRequest({ method: "GET", path: "/api/boards/board%3Aone/presence/jobs/job%3Aone" }), {
+    kind: "getJobPresence", boardId: "board:one", jobId: "job:one",
+  });
+  assert.deepEqual(decodePresenceRequest({ method: "GET", path: "/api/boards/board%3Aone/presence/members/google%3Aone" }), {
+    kind: "listJobsForMember", boardId: "board:one", memberId: "google:one",
+  });
+  for (const segment of ["bad%", "bad%ZZ", "board%2Fother"]) {
+    assert.throws(() => decodePresenceRequest({ method: "GET", path: `/api/boards/${segment}/presence/jobs` }));
+  }
+});
 
 function presenceEvent(
   sequence: number,

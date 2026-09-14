@@ -50,7 +50,7 @@ The local file is not uploaded or automatically applied to production.
 
 `.github/workflows/deploy-canvas.yml` deploys pushes to `main`; manual dispatch is also restricted to `main`. It verifies the workspace, builds Product and Browser Runner images, pushes them to ACR, and updates both containers by digest in one revision. It waits for that exact revision and checks the public routes. A failed rollout restores the previous template. Opening a pull request does not deploy production.
 
-The existing target is resource group `jiaxie_group`, Container App `canvas`, registry `jiaxie`, and Key Vault `jiaxie-canvas-kv` in the personal Azure subscription. The deployment script patches the existing application template and preserves its custom domain, identities, probes, environment, and secret-volume files, including the manually configured Supabase CA. It does not run the separate infrastructure-bootstrap workflow or recreate resources using its naming convention.
+The existing target is resource group `jiaxie_group`, Container App `canvas`, registry `jiaxie`, and Key Vault `jiaxie-canvas-kv` in the personal Azure subscription. The deployment script patches the existing application template and preserves its custom domain, identities, probes, and secret-volume files, including the manually configured Supabase CA. It applies the selected Google login policy while preserving other environment settings and the original rollback template. It does not run the separate infrastructure-bootstrap workflow or recreate resources using its naming convention.
 
 Configure these repository variables:
 
@@ -63,6 +63,7 @@ Configure these repository variables:
 | `AZURE_CONTAINER_APP` | `canvas` |
 | `AZURE_CONTAINER_REGISTRY` | `jiaxie` |
 | `COPILOT_CLIENT_ID` | GitHub OAuth App client ID |
+| `GOOGLE_ACCESS_RESTRICTED` | Lowercase `false` (default) opens Google login by removing both allowlists; `true` retains an existing non-empty allowlist. `WORKSPACE_OWNER_EMAILS` remains configured. |
 
 GitHub Actions variable names cannot start with `GITHUB_`; the application runtime still receives `GITHUB_COPILOT_CLIENT_ID`.
 

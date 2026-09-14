@@ -29,6 +29,7 @@ jobs:
       AZURE_CONTAINER_APP: ${{ vars.AZURE_CONTAINER_APP }}
       AZURE_CONTAINER_REGISTRY: ${{ vars.AZURE_CONTAINER_REGISTRY }}
       COPILOT_CLIENT_ID: ${{ vars.COPILOT_CLIENT_ID }}
+      GOOGLE_ACCESS_RESTRICTED: ${{ vars.GOOGLE_ACCESS_RESTRICTED || 'false' }}
     defaults:
       run:
         shell: bash

@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, LoaderCircle, LockKeyhole } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowRight, LoaderCircle } from "lucide-react";
+import { CanvasBrandIcon } from "./CanvasBrandIcon";
 
 export interface AuthUser {
   actorId: string;
@@ -77,10 +78,11 @@ export function AuthGate({ children, anonymous }: {
   anonymous?: (signIn?: () => void) => ReactNode;
 }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
+  const latestRequest = useRef(0);
 
-  useEffect(() => {
-    let active = true;
-    void Promise.all([
+  const refreshSession = useCallback(async () => {
+    const request = ++latestRequest.current;
+    await Promise.all([
       fetch("/api/auth/config", { cache: "no-store", credentials: "same-origin" }),
       fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" }),
     ]).then(async ([configResponse, meResponse]) => {
@@ -88,32 +90,50 @@ export function AuthGate({ children, anonymous }: {
       if (config === undefined) throw new Error("Authentication configuration is invalid");
       const user = meResponse.status === 401 ? undefined : authUser(await json(meResponse));
       if (meResponse.status !== 401 && user === undefined) throw new Error("Authenticated user response is invalid");
-      if (!active) return;
+      if (request !== latestRequest.current) return;
       setState(user === undefined
         ? { status: "anonymous", config, message: callbackMessage() }
         : { status: "authenticated", user });
     }).catch((error: unknown) => {
-      if (active) setState({
+      if (request === latestRequest.current) setState({
         status: "error",
         message: error instanceof Error ? error.message : "Authentication is unavailable.",
       });
     });
-    return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    void refreshSession();
+    const refresh = () => { void refreshSession(); };
+    const visible = () => { if (document.visibilityState === "visible") refresh(); };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      latestRequest.current += 1;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [refreshSession]);
+
   const signOut = async () => {
+    latestRequest.current += 1;
     const response = await fetch("/api/auth/logout", {
       method: "POST",
       credentials: "same-origin",
       headers: { accept: "application/json" },
     });
     if (!response.ok && response.status !== 204) throw new Error("Sign out failed");
+    const request = ++latestRequest.current;
+    setState({ status: "loading" });
     const configResponse = await fetch("/api/auth/config", { cache: "no-store", credentials: "same-origin" });
     const config = authConfig(await json(configResponse));
     if (config === undefined) throw new Error("Authentication configuration is invalid");
-    setState({ status: "anonymous", config });
+    if (request === latestRequest.current) setState({ status: "anonymous", config });
   };
 
+  // eslint-disable-next-line react-hooks/refs -- children receives a sign-out event handler; it does not call it while rendering.
   if (state.status === "authenticated") return children(state.user, signOut);
   if (state.status === "anonymous" && anonymous !== undefined) {
     return anonymous(state.config.googleEnabled ? () => { window.location.assign("/api/auth/google/start"); } : undefined);
@@ -121,7 +141,7 @@ export function AuthGate({ children, anonymous }: {
 
   return <main className="auth-shell">
     <section className="auth-card" aria-live="polite">
-      <header><span><LockKeyhole size={20} /></span><div><strong>Canvas</strong><small>Secure AI workspace</small></div></header>
+      <header><span><CanvasBrandIcon size={42} /></span><div><strong>Canvas</strong><small>Secure AI workspace</small></div></header>
       {state.status === "loading" ? <div className="auth-loading"><LoaderCircle size={22} /><strong>Checking your session…</strong></div> : <>
         <div className="auth-intro"><h1>Welcome back</h1><p>Sign in with your verified Google account to open projects, workflows, and Agent runs.</p></div>
         {state.status === "error" ? <p className="auth-error" role="alert">{state.message}</p> : <>

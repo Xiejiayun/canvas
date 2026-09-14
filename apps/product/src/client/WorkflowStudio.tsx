@@ -32,6 +32,7 @@ import {
   type WorkflowRunSnapshot,
 } from "@societas/workflow-graph/client";
 import { BROWSER_ACTION_TYPES } from "@societas/browser-protocol";
+import { workflowRunStorageKey } from "./workspace-browser-cache";
 import {
   AlertTriangle,
   Braces,
@@ -136,18 +137,14 @@ function activeRun(run: WorkflowRunSnapshot | undefined): boolean {
   return run !== undefined && ACTIVE_RUN_STATUSES.has(run.status);
 }
 
-function runStorageKey(projectId: string, graphId: string): string {
-  return `canvas.workflow.lastRun.${projectId}.${graphId}`;
-}
-
 function rememberRun(projectId: string, run: WorkflowRunSnapshot): void {
   if (typeof window !== "undefined") {
-    window.localStorage.setItem(runStorageKey(projectId, run.run.graphId), run.run.runId);
+    window.localStorage.setItem(workflowRunStorageKey(projectId, run.run.graphId), run.run.runId);
   }
 }
 
 function forgetRun(projectId: string, graphId: string): void {
-  if (typeof window !== "undefined") window.localStorage.removeItem(runStorageKey(projectId, graphId));
+  if (typeof window !== "undefined") window.localStorage.removeItem(workflowRunStorageKey(projectId, graphId));
 }
 
 async function loadRememberedRun(
@@ -161,7 +158,7 @@ async function loadRememberedRun(
   comparison?: WorkflowBranchComparison;
 } | undefined> {
   if (typeof window === "undefined") return undefined;
-  const key = runStorageKey(projectId, graphId);
+  const key = workflowRunStorageKey(projectId, graphId);
   const runId = window.localStorage.getItem(key);
   if (runId === null) return undefined;
   try {

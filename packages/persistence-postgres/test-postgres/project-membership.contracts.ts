@@ -398,4 +398,57 @@ export function registerProjectMembershipContracts(harness: PostgresContractHarn
       assert.deepEqual(await restarted.listAccessRequestsForActor("tenant-1", "project-1", "other"), []);
     });
   });
+
+  test("[PM11] personal home owners cannot be removed or demoted by themselves or another owner", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresProjectMembershipStore(database.client);
+      await store.bootstrapOwner(owner("home-owner"));
+      await database.client.query(
+        `INSERT INTO user_personal_workspace (tenant_id, actor_id, project_id, board_id, created_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+        ["tenant-1", "home-owner", "project-1", "board-1", NOW],
+      );
+      const rejectOwnershipChange = async (ownerActorId: string) => {
+        for (const operation of ["remove", "set_role"] as const) {
+          await assert.rejects(store.changeMembership({
+            tenantId: "tenant-1", projectId: "project-1", ownerActorId,
+            subjectActorId: "home-owner", expectedRole: "owner", operation,
+            ...(operation === "set_role" ? { role: "editor" as const } : {}),
+            idempotencyKey: `${ownerActorId}-${operation}`, changedAt: LATER,
+          }), (error: unknown) => {
+            assert.ok(error instanceof ProjectMembershipStoreError);
+            assert.equal(error.code, "forbidden");
+            assert.match(error.message, /personal workspace owner cannot be removed or demoted/iu);
+            return true;
+          });
+        }
+      };
+      await rejectOwnershipChange("home-owner");
+      await store.bootstrapOwner(owner("other-owner"));
+      await rejectOwnershipChange("home-owner");
+      await rejectOwnershipChange("other-owner");
+      assert.equal((await store.getMembership("tenant-1", "project-1", "home-owner"))?.role, "owner");
+
+      await store.bootstrapOwner({ ...owner("other-owner"), projectId: "project-2" });
+      await database.client.query(
+        `INSERT INTO user_personal_workspace (tenant_id, actor_id, project_id, board_id, created_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+        ["tenant-1", "other-owner", "project-2", "board-2", NOW],
+      );
+      const demoted = await store.changeMembership({
+        tenantId: "tenant-1", projectId: "project-1", ownerActorId: "home-owner",
+        subjectActorId: "other-owner", expectedRole: "owner", operation: "set_role", role: "editor",
+        idempotencyKey: "demote-shared-owner", changedAt: LATER,
+      });
+      assert.equal(demoted.value.membership?.role, "editor");
+      await store.changeMembership({
+        tenantId: "tenant-1", projectId: "project-1", ownerActorId: "home-owner",
+        subjectActorId: "other-owner", expectedRole: "editor", operation: "remove",
+        idempotencyKey: "remove-shared-member", changedAt: LATEST,
+      });
+      assert.equal(await store.getMembership("tenant-1", "project-1", "other-owner"), undefined);
+      assert.equal((await store.getMembership("tenant-1", "project-2", "other-owner"))?.role, "owner");
+      assert.equal((await database.client.query("SELECT COUNT(*)::int AS count FROM user_personal_workspace")).rows[0]?.count, 2);
+    });
+  });
 }

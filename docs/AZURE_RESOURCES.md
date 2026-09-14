@@ -145,8 +145,8 @@ workload stage must not run until every required secret exists.
 | `postgres-connection-string` | Product | Container Apps secret reference as `DATABASE_URL` |
 | `google-client-id` | Product | Non-empty Web client ID ending in `.apps.googleusercontent.com` |
 | `google-client-secret` | Product | Secret volume file; issued for that same Web client |
-| `workspace-owner-emails` | Product | 1–50 exact valid emails; every owner must pass the allowlist |
-| `auth-allowed-emails` | Product | 1–500 exact valid Google emails; no wildcard/domain shorthand |
+| `workspace-owner-emails` | Product | 1–50 exact valid legacy owner emails; retained in public mode; owners must pass any configured allowlist |
+| `auth-allowed-emails` | Product, only when `googleAccessRestricted=true` | 1–500 exact valid Google emails; omitted in public mode; no wildcard/domain shorthand |
 | `webhook-signing-root` | Product | Exactly 32 random bytes as canonical unpadded base64url (43 characters) |
 | `browser-runner-token` | Product and Runner | At least 24 unpredictable characters; 32 random bytes as base64url is recommended |
 | `aerial-api-key` | Product | Non-empty file mount only when `providerMode=aerial` |
@@ -279,7 +279,7 @@ traffic maps.
 | Product readiness | `GET /ready` → `200 {"status":"ready"}`; `503` while runtime is not usable |
 | MCP liveness | `GET /health` → `200 {"status":"ok"}` |
 | MCP readiness | `GET /ready` → `200 {"status":"ready"}` |
-| Auth configuration | `GET /api/auth/config` → `200`, Google enabled, development auth off, restricted access, no secret exposed |
+| Auth configuration | `GET /api/auth/config` → `200`, Google enabled, development auth off, `accessRestricted` matches `googleAccessRestricted` (default `false`), no secret exposed |
 | Browser Runner | Product-mediated real Chromium session; no public Runner URL exists |
 | MCP authorization | Project PAT can call its allowed tools and revoked/invalid PAT fails |
 | Rollback | Product and MCP restore every recorded revision and exact prior traffic weight |

@@ -22,6 +22,16 @@ const TASK_ID = "task-1";
 const ATTEMPT_ID = "attempt-1";
 const NOW = "2026-07-17T08:00:00.000Z";
 
+test("encoded personal board and task IDs are decoded once and malformed segments are rejected", () => {
+  assert.deepEqual(decodeAgentLifecycleRequest({ method: "GET", path: "/api/boards/board%3Apersonal/agent-tasks/task%3Aone" }), {
+    kind: "read", boardId: "board:personal", taskId: "task:one",
+  });
+  for (const segment of ["bad%", "bad%ZZ", "board%2Fother"]) {
+    assert.throws(() => decodeAgentLifecycleRequest({ method: "GET", path: `/api/boards/${segment}/agent-tasks/task-1` }));
+    assert.throws(() => decodeAgentLifecycleRequest({ method: "GET", path: `/api/boards/board-1/agent-tasks/${segment}` }));
+  }
+});
+
 function taskAttempt(
   overrides: Partial<DurableTaskAttempt["task"]["task"]> = {},
 ): DurableTaskAttempt {

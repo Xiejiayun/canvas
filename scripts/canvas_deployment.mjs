@@ -12,12 +12,18 @@ function requireValue(value, name, pattern) {
   return value;
 }
 
+function googleAccessPolicy(value = "false") {
+  requireValue(value, "GOOGLE_ACCESS_RESTRICTED", /^(?:true|false)$/u);
+  return value === "true";
+}
+
 export function validateCanvasDeploymentEnvironment(env) {
   for (const name of ["AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID"]) requireValue(env[name], name, UUID);
   requireValue(env.AZURE_RESOURCE_GROUP, "AZURE_RESOURCE_GROUP", /^[\w().-]{1,90}$/u);
   requireValue(env.AZURE_CONTAINER_APP, "AZURE_CONTAINER_APP", /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/u);
   requireValue(env.AZURE_CONTAINER_REGISTRY, "AZURE_CONTAINER_REGISTRY", /^[a-zA-Z0-9]{5,50}$/u);
   requireValue(env.COPILOT_CLIENT_ID, "COPILOT_CLIENT_ID", /^[A-Za-z0-9_.-]{1,128}$/u);
+  googleAccessPolicy(env.GOOGLE_ACCESS_RESTRICTED);
 }
 
 function one(items, predicate, description) {
@@ -61,6 +67,17 @@ export function prepareCanvasDeployment(resource, options) {
   const template = structuredClone(originalTemplate);
   const product = one(template.containers, (item) => item.name === "product", "product container");
   const runner = one(template.containers, (item) => item.name === "browser-runner", "browser-runner container");
+  const googleAccessRestricted = options.googleAccessRestricted ?? false;
+  if (typeof googleAccessRestricted !== "boolean") throw new Error("googleAccessRestricted must be a boolean.");
+  const allowlistNames = new Set(["AUTH_ALLOWED_EMAILS", "AUTH_ALLOWED_DOMAINS"]);
+  if (googleAccessRestricted) {
+    const hasAllowlist = product.env?.some((entry) => allowlistNames.has(entry.name)
+      && (typeof entry.secretRef === "string" && entry.secretRef.trim() !== ""
+        || typeof entry.value === "string" && entry.value.split(",").some((value) => value.trim() !== "")));
+    if (!hasAllowlist) throw new Error("Restricted login requires an existing Google allowlist; configure it before deploying.");
+  } else if (Array.isArray(product.env)) {
+    product.env = product.env.filter((entry) => !allowlistNames.has(entry.name));
+  }
   for (const [image, container, repository] of [[options.productImage, product, "canvas-product"], [options.browserRunnerImage, runner, "canvas-browser-runner"]]) {
     const registry = container.image?.split("/")[0];
     if (typeof image !== "string" || !/^[a-z0-9.-]+\.azurecr\.io\/[a-z0-9-]+@sha256:[0-9a-f]{64}$/u.test(image) || !image.startsWith(`${registry}/${repository}@sha256:`)) {
@@ -95,15 +112,17 @@ export function prepareCanvasDeployment(resource, options) {
   return {
     patch: { properties: { template } },
     rollback: { properties: { template: { ...originalTemplate, revisionSuffix: `rollback-${options.revisionSuffix}` } } },
-    metadata: { resourceId: expectedResourceId, productUrl: publicUrl.origin, secretReference, revisionName: `${containerApp}--${options.revisionSuffix}` },
+    metadata: { resourceId: expectedResourceId, productUrl: publicUrl.origin, secretReference, revisionName: `${containerApp}--${options.revisionSuffix}`, googleAccessRestricted },
   };
 }
 
-export async function verifyCanvasDeploymentEndpoints(productUrl, fetchImpl = fetch) {
+export async function verifyCanvasDeploymentEndpoints(productUrl, fetchImpl = fetch, options = {}) {
+  const googleAccessRestricted = options.googleAccessRestricted ?? false;
+  if (typeof googleAccessRestricted !== "boolean") throw new Error("googleAccessRestricted must be a boolean.");
   const checks = [
     ["/health", 200, (body) => body.status === "ok"],
     ["/ready", 200, (body) => body.status === "ready"],
-    ["/api/auth/config", 200, (body) => body.googleEnabled === true && body.developmentAuth === false],
+    ["/api/auth/config", 200, (body) => body.googleEnabled === true && body.developmentAuth === false && body.accessRestricted === googleAccessRestricted],
     ["/api/account/github-copilot", 401, (body) => body.error?.code === "authentication_required"],
     ["/api/auth/github-copilot/callback", 302, undefined],
   ];
@@ -129,10 +148,12 @@ if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === imp
         browserRunnerImage: process.env.BROWSER_RUNNER_IMAGE,
         revisionSuffix: process.env.REVISION_SUFFIX,
         copilotClientId: process.env.COPILOT_CLIENT_ID,
+        googleAccessRestricted: googleAccessPolicy(process.env.GOOGLE_ACCESS_RESTRICTED),
       });
       for (const [path, value] of [[patchPath, prepared.patch], [rollbackPath, prepared.rollback], [metadataPath, prepared.metadata]]) writeFileSync(path, JSON.stringify(value), { mode: 0o600 });
     } else if (command === "verify" && paths.length === 1) {
-      await verifyCanvasDeploymentEndpoints(JSON.parse(readFileSync(paths[0], "utf8")).productUrl);
+      const release = JSON.parse(readFileSync(paths[0], "utf8"));
+      await verifyCanvasDeploymentEndpoints(release.productUrl, fetch, { googleAccessRestricted: release.googleAccessRestricted });
     } else throw new Error("Usage: canvas_deployment.mjs validate | prepare <snapshot> <patch> <rollback> <metadata> | verify <metadata>");
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Canvas deployment preparation failed.");

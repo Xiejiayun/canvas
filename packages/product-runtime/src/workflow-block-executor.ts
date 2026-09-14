@@ -47,6 +47,7 @@ interface HandlerResponse {
 export interface ProductWorkflowBlockExecutorConfig {
   projectId: string;
   actorId?: string;
+  allowServiceModels?: boolean;
   defaultModelId?: string;
   allowedModelIds?: readonly string[];
 }
@@ -1014,6 +1015,18 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
 
   async #executeSingleBlock(input: WorkflowBlockExecutionInput): Promise<WorkflowPortOutput[]> {
     const { block } = input;
+    if (this.#config.allowServiceModels === false && (
+      (block.kind === "list" && block.config.items.length === 0)
+      || (block.kind === "table" && (block.config.rows.length === 0 || block.config.webSearch))
+      || block.kind === "research" || block.kind === "deep-research"
+      || block.kind === "browser" || block.kind === "image"
+    )) {
+      throw new WorkflowBlockExecutionError(
+        "account_model_not_supported",
+        "This AI block does not yet support personal model connections. Use a Diagram or Prototype block.",
+        false,
+      );
+    }
     if (block.kind === "input") return output("value", "text", block.config.text);
     if (block.kind === "source") return output("sources", "source-set", [...block.config.sourceRefs]);
     if (block.kind === "list") {

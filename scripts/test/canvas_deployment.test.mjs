@@ -83,6 +83,39 @@ test("repeated deployment preserves one Copilot environment binding and one volu
   assert.equal(template.volumes[0].secrets.filter((entry) => entry.secretRef === "github-copilot-client-secret").length, 1);
 });
 
+test("public Google login removes both allowlists while retaining owners and the exact rollback policy", () => {
+  const app = existingCanvas();
+  const owner = { name: "WORKSPACE_OWNER_EMAILS", secretRef: "workspace-owner-emails" };
+  app.properties.template.containers[0].env.push(
+    owner,
+    { name: "AUTH_ALLOWED_EMAILS", secretRef: "auth-allowed-emails" },
+    { name: "AUTH_ALLOWED_DOMAINS", value: "example.com" },
+  );
+  const before = structuredClone(app.properties.template);
+  const prepared = prepareCanvasDeployment(app, DEPLOYMENT_OPTIONS);
+  const env = prepared.patch.properties.template.containers[0].env;
+  assert.equal(env.some((entry) => entry.name === "AUTH_ALLOWED_EMAILS" || entry.name === "AUTH_ALLOWED_DOMAINS"), false);
+  assert.deepEqual(env.find((entry) => entry.name === "WORKSPACE_OWNER_EMAILS"), owner);
+  assert.deepEqual(prepared.rollback.properties.template, { ...before, revisionSuffix: "rollback-release-123-1" });
+  assert.equal(prepared.metadata.googleAccessRestricted, false);
+});
+
+test("restricted Google login preserves an existing allowlist and rejects missing restrictions", () => {
+  for (const allowlist of [{ name: "AUTH_ALLOWED_EMAILS", secretRef: "auth-allowed-emails" }, { name: "AUTH_ALLOWED_DOMAINS", value: "example.com" }]) {
+    const app = existingCanvas();
+    app.properties.template.containers[0].env.push(allowlist);
+    const prepared = prepareCanvasDeployment(app, { ...DEPLOYMENT_OPTIONS, googleAccessRestricted: true });
+    assert.deepEqual(prepared.patch.properties.template.containers[0].env.find((entry) => entry.name === allowlist.name), allowlist);
+    assert.equal(prepared.metadata.googleAccessRestricted, true);
+  }
+  for (const value of [undefined, "", " , "]) {
+    const app = existingCanvas();
+    if (value !== undefined) app.properties.template.containers[0].env.push({ name: "AUTH_ALLOWED_EMAILS", value });
+    assert.throws(() => prepareCanvasDeployment(app, { ...DEPLOYMENT_OPTIONS, googleAccessRestricted: true }), /existing Google allowlist/u);
+  }
+  assert.throws(() => prepareCanvasDeployment(existingCanvas(), { ...DEPLOYMENT_OPTIONS, googleAccessRestricted: "false" }), /must be a boolean/u);
+});
+
 test("normalizes default CLI imageType fields for both deployment and rollback without changing other configuration", () => {
   const app = existingCanvas();
   app.properties.template.containers[0].imageType = null;
@@ -170,6 +203,8 @@ test("validates explicit production deployment variables without selecting a fal
     COPILOT_CLIENT_ID: "public-client-id",
   };
   validateCanvasDeploymentEnvironment(env);
+  validateCanvasDeploymentEnvironment({ ...env, GOOGLE_ACCESS_RESTRICTED: "true" });
+  for (const policy of ["", "False", "yes"]) assert.throws(() => validateCanvasDeploymentEnvironment({ ...env, GOOGLE_ACCESS_RESTRICTED: policy }), /GOOGLE_ACCESS_RESTRICTED/u);
   for (const key of Object.keys(env)) assert.throws(() => validateCanvasDeploymentEnvironment({ ...env, [key]: "" }), new RegExp(key, "u"));
   assert.throws(() => validateCanvasDeploymentEnvironment({ ...env, AZURE_CLIENT_ID: "private-credential-value" }), (error) => !error.message.includes("private-credential-value"));
 });
@@ -178,7 +213,7 @@ test("verifies deployed health, Google configuration and protected Copilot endpo
   const routes = new Map([
     ["/health", () => Response.json({ status: "ok" })],
     ["/ready", () => Response.json({ status: "ready" })],
-    ["/api/auth/config", () => Response.json({ googleEnabled: true, developmentAuth: false })],
+    ["/api/auth/config", () => Response.json({ googleEnabled: true, developmentAuth: false, accessRestricted: false })],
     ["/api/account/github-copilot", () => Response.json({ error: { code: "authentication_required" } }, { status: 401 })],
     ["/api/auth/github-copilot/callback", () => new Response(null, { status: 302, headers: { location: "/?copilotError=session_expired" } })],
   ]);
@@ -188,6 +223,10 @@ test("verifies deployed health, Google configuration and protected Copilot endpo
     return routes.get(url.pathname)();
   };
   await verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl);
+  routes.set("/api/auth/config", () => Response.json({ googleEnabled: true, developmentAuth: false, accessRestricted: true }));
+  await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl), /invalid \/api\/auth\/config/u);
+  await verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl, { googleAccessRestricted: true });
+  routes.set("/api/auth/config", () => Response.json({ googleEnabled: true, developmentAuth: false, accessRestricted: false }));
   routes.set("/api/account/github-copilot", () => Response.json({}, { status: 404 }));
   await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl), /HTTP 404/u);
 });
@@ -199,6 +238,7 @@ test("deploys the existing production app only from main and keeps bootstrap dep
   assert.doesNotMatch(workflow, /\n\s+environment:/u);
   assert.doesNotMatch(workflow, /pull_request|deployment (?:group|sub) create|\.bicep|secrets\./u);
   assert.match(workflow, /id-token: write/u);
+  assert.ok(workflow.includes("GOOGLE_ACCESS_RESTRICTED: ${{ vars.GOOGLE_ACCESS_RESTRICTED || 'false' }}"));
   assert.match(workflow, /canvas-product@\$\{\{ steps\.product\.outputs\.digest \}\}/u);
   assert.match(workflow, /canvas-browser-runner@\$\{\{ steps\.runner\.outputs\.digest \}\}/u);
   assert.match(workflow, /az containerapp secret set/u);

@@ -18,6 +18,7 @@ const BASE = {
   monthlyBudgetUsd: "75",
   budgetAlertEmailsJson: '["owner@example.com"]',
   providerMode: "fake",
+  googleAccessRestricted: "false",
   aerialBaseUrl: "",
   imageModelId: "",
   customDomain: "",
@@ -43,6 +44,7 @@ test("accepts the safe staging defaults and returns normalized typed inputs", ()
     monthlyBudgetUsd: 75,
     budgetAlertEmails: ["owner@example.com"],
     providerMode: "fake",
+    googleAccessRestricted: false,
     aerialBaseUrl: "",
     imageModelId: "",
     customDomain: "",
@@ -57,6 +59,14 @@ test("accepts the safe staging defaults and returns normalized typed inputs", ()
     BUDGET_ALERT_EMAILS_JSON: '["owner@example.com"]',
     PROVIDER_MODE: "fake",
   }), BASE);
+});
+
+test("validates the explicit Google login access policy", () => {
+  assert.equal(validateAzureDeploymentInputs(input({ googleAccessRestricted: "true" })).googleAccessRestricted, true);
+  assert.equal(azureDeploymentInputsFromEnv({ GOOGLE_ACCESS_RESTRICTED: "true" }).googleAccessRestricted, "true");
+  for (const googleAccessRestricted of ["", "False", "yes", false]) {
+    assert.throws(() => validateAzureDeploymentInputs(input({ googleAccessRestricted })), /google_access_restricted/u);
+  }
 });
 
 test("accepts paired custom-domain and Aerial inputs", () => {
@@ -114,6 +124,7 @@ test("keeps the GitHub deployment workflow on the shared validator", () => {
     "CUSTOM_DOMAIN: ${{ inputs.custom_domain }}",
     "CUSTOM_DOMAIN_CERTIFICATE_ID: ${{ inputs.custom_domain_certificate_id }}",
     "ENVIRONMENT_NAME: ${{ inputs.environment_name }}",
+    "GOOGLE_ACCESS_RESTRICTED: ${{ inputs.google_access_restricted }}",
     "IMAGE_MODEL_ID: ${{ inputs.image_model_id }}",
     "MONTHLY_BUDGET_USD: ${{ inputs.monthly_budget_usd }}",
     "OWNER_TAG: ${{ inputs.owner_tag }}",

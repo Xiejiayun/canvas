@@ -66,6 +66,8 @@ import {
 import { WorkflowRunEngine, WorkflowRunWorker } from "@societas/workflow-graph";
 
 import type { ProductRuntimeConfig } from "./config.js";
+import { PersonalWorkspaceDirectory, type PersonalWorkspaceScope } from "./personal-workspace.js";
+import { ProjectWorkerSupervisor } from "./project-worker-supervisor.js";
 import {
   AerialPrototypeGenerationProvider,
   deterministicPrototypeGenerationProvider,
@@ -1136,10 +1138,6 @@ export function createPostgresRuntimeComposition(
       const adapter = new PostgresPersistenceAdapter(resource.sql);
       const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
       const workflowGraphStore = new PostgresWorkflowGraphStore(resource.sql);
-      const workflowRunStore = new PostgresWorkflowRunStore(resource.sql, {
-        tenantId: config.tenantId,
-        boardId: config.boardId,
-      });
       const workflowScheduleStore = new PostgresWorkflowScheduleStore(resource.sql);
       const workflowBranchDecisions = new PostgresWorkflowBranchDecisionStore(resource.sql);
       const agentOrchestrationStore = new PostgresAgentOrchestrationStore(resource.sql);
@@ -1266,7 +1264,12 @@ export function createPostgresRuntimeComposition(
           tokenFile: config.browserRunnerTokenFile,
           timeoutMs: config.browserRunnerTimeoutMs,
         });
-      const projectAccess = new ProjectAccessAuthorizer(projectMembershipStore, config, now);
+      const createProjectRuntime = (config: ProductRuntimeConfig) => {
+      const workflowRunStore = new PostgresWorkflowRunStore(resource.sql, {
+        tenantId: config.tenantId,
+        boardId: config.boardId,
+      });
+      const projectAccess = new ProjectAccessAuthorizer(projectMembershipStore, config, now, false);
       const projectApiTokenHandler = createProjectApiTokenHandler(
         projectApiTokenStore,
         { tenantId: config.tenantId, projectId: config.projectId },
@@ -1425,7 +1428,16 @@ export function createPostgresRuntimeComposition(
             : undefined;
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/context(?:\?|$)/u.test(path)) return projectContextHandler(raw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-sources(?:\/|\?|$)/u.test(path)) return researchSourceHandler(raw);
-          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders\/[^/]+\/syntheses(?:\/|\?|$)/u.test(path)) return researchFolderSynthesisHandler(raw);
+          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders\/[^/]+\/syntheses(?:\/|\?|$)/u.test(path)) {
+            if (actorId !== config.agentActorId && !(config.devAuthEnabled && config.nodeEnv !== "production")
+              && (raw as Record<string, unknown>)["method"] === "POST") {
+              return Promise.resolve({ statusCode: 422, body: { rejection: {
+                code: "account_model_not_supported",
+                message: "Folder synthesis does not yet support personal model connections.",
+              } } });
+            }
+            return researchFolderSynthesisHandler(raw);
+          }
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/image-assets(?:\/|\?|$)/u.test(path)) return imageAssetHandler(raw);
           return workspaceLifecycleHandler(raw, undefined, signal, onProgress, onInteraction);
@@ -1522,27 +1534,48 @@ export function createPostgresRuntimeComposition(
         : config.providerMode === "aerial"
           ? new AerialWorkflowImageProvider({ ...aerialOptions, model: config.imageModelId! })
           : deterministicWorkflowImageProvider;
+      const workflowExecutors = new Map<string, ProductWorkflowBlockExecutor>();
       const workflowEngine = new WorkflowRunEngine({
         graphReader: workflowGraphStore,
         runStore: workflowRunStore,
-        executor: new ProductWorkflowBlockExecutor(
-          {
-            projectId: config.projectId,
-            actorId: config.agentActorId,
-            defaultModelId: config.modelOrAgentId,
-            allowedModelIds: config.enabledModelIds,
+        executor: {
+          async executeBlock(input) {
+            const run = await workflowRunStore.getRunSnapshot(config.projectId, input.runId);
+            if (run === undefined) throw new Error("Workflow requester is unavailable.");
+            const actorId = run.run.createdBy;
+            const serviceRun = actorId === config.agentActorId
+              || (config.devAuthEnabled && config.nodeEnv !== "production");
+            const membership = serviceRun ? undefined : await projectMembershipStore.getMembership(config.tenantId, config.projectId, actorId);
+            if (!serviceRun && membership?.role !== "owner" && membership?.role !== "editor") {
+              throw new Error("Workflow requester no longer has edit access to this project.");
+            }
+            const requester: ProductRequestIdentity | undefined = membership === undefined ? undefined : {
+              actorId, email: membership.email, displayName: membership.displayName, authMethod: "google",
+            };
+            let executor = workflowExecutors.get(actorId);
+            if (executor === undefined) executor = new ProductWorkflowBlockExecutor(
+              {
+                projectId: config.projectId,
+                actorId,
+                allowServiceModels: serviceRun,
+                defaultModelId: config.modelOrAgentId,
+                allowedModelIds: config.enabledModelIds,
+              },
+              {
+                workspaceHandler: requester === undefined ? internalWorkspaceHandler : (raw) => workspaceHandler(raw, requester),
+                researchProvider,
+                listProvider,
+                tableProvider,
+                deepResearchProvider,
+                browserProvider,
+                ...(imageProvider === undefined ? {} : { imageProvider }),
+                imageAssets: imageArtifactStore,
+              },
+            );
+            workflowExecutors.set(actorId, executor);
+            return executor.executeBlock(input);
           },
-          {
-            workspaceHandler: internalWorkspaceHandler,
-            researchProvider,
-            listProvider,
-            tableProvider,
-            deepResearchProvider,
-            browserProvider,
-            ...(imageProvider === undefined ? {} : { imageProvider }),
-            imageAssets: imageArtifactStore,
-          },
-        ),
+        },
         clock: { now },
         mintEventId: randomUUID,
       });
@@ -1660,7 +1693,7 @@ export function createPostgresRuntimeComposition(
         try { decoded = decodeAgentLifecycleRequest(raw); } catch { /* The closed transport below returns the request error. */ }
         if (requestedByActorId !== undefined && decoded !== undefined && (decoded.kind === "create" || decoded.kind === "retry")) {
           const current = decoded.kind === "retry" ? await facade.getCurrentTaskAttempt(decoded.taskId) : undefined;
-          if (decoded.kind === "retry" && (current === undefined || (current.task.task.requestedByActorId !== undefined && current.task.task.requestedByActorId !== actorId))) return { statusCode: 404, body: { rejection: { code: "agent_task_not_found", message: "Agent task was not found." } } };
+          if (decoded.kind === "retry" && (current === undefined || current.task.task.requestedByActorId !== actorId)) return { statusCode: 404, body: { rejection: { code: "agent_task_not_found", message: "Agent task was not found." } } };
           if (decoded.kind === "create" || current?.task.task.requestedByActorId !== undefined) {
             try {
               const route = await accountModels.resolveRoute(actorId);
@@ -1701,32 +1734,104 @@ export function createPostgresRuntimeComposition(
         const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? (raw as Record<string, unknown>)["path"]
           : undefined;
-        const boardId = typeof path === "string"
+        const encodedBoardId = typeof path === "string"
           ? /^\/api\/boards\/([^/]+)\/presence\//u.exec(path)?.[1]
           : undefined;
+        let boardId: string | undefined;
+        try { boardId = encodedBoardId === undefined ? undefined : decodeURIComponent(encodedBoardId); } catch { /* Malformed IDs remain hidden. */ }
         if (boardId !== config.boardId) {
           return { statusCode: 404, body: { rejection: { code: "resource_not_found", message: "Resource not found." } } };
         }
         return agentPresenceHandler(raw);
       };
       return {
-        generationInteractions,
         workspaceHandler,
-        ...(githubCopilot === undefined ? {} : { githubCopilot }),
         workflowGraphHandler,
         workflowRunHandler,
         workflowScheduleHandler,
         handler: lifecycleApiHandler,
         candidateHandler,
         presenceHandler,
-        authStore: new PostgresGoogleAuthStore(resource.sql, config.tenantId),
-        apiTokenStore: projectApiTokenStore,
         worker: new CompositeRuntimeWorker([
-          agentWorker,
           workflowScheduleWorker,
           workflowWorker,
           ...(webhookWorker === undefined ? [] : [webhookWorker]),
-        ], () => generationInteractions.close()),
+        ]),
+      };
+      };
+      const directory = new PersonalWorkspaceDirectory(resource.sql, config, (sql, scope) =>
+        ensureWorkspaceBaseline(sql, { ...config, ...scope, devAuthEnabled: false }));
+      const projects = new Map<string, ReturnType<typeof createProjectRuntime>>();
+      const projectWorkers = new ProjectWorkerSupervisor(async () => {
+        for (const scope of await directory.list()) projectRuntimeFor(scope);
+      });
+      const projectRuntimeFor = (scope: PersonalWorkspaceScope) => {
+        let project = projects.get(scope.projectId);
+        if (project === undefined) {
+          project = createProjectRuntime({
+            ...config, ...scope,
+            // Google owner enrollment is done once by the actor-bound home directory.
+            workspaceOwnerEmails: [],
+            ...(scope.projectId === config.projectId ? {} : { devAuthEnabled: false }),
+          });
+          projectWorkers.add(scope.projectId, project.worker);
+          projects.set(scope.projectId, project);
+        }
+        return project;
+      };
+      for (const scope of await directory.list()) projectRuntimeFor(scope);
+      const hiddenWorkspace = () => projectAccessDeniedResponse({ status: "not_found" });
+      const scopeFor = async (raw: unknown, identity: ProductRequestIdentity): Promise<PersonalWorkspaceScope | undefined> => {
+        const request = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : undefined;
+        const path = typeof request?.["path"] === "string" ? request["path"].split("?", 1)[0]! : "";
+        if (path === "/api/workspace-access") {
+          if (identity.authMethod === "google" && request?.["method"] === "GET") return directory.home(identity);
+          return identity.authMethod === "development" ? { projectId: config.projectId, boardId: config.boardId } : undefined;
+        }
+        const match = /^\/api\/(projects|boards|share-links)\/([^/]+)(?:\/|$)/u.exec(path);
+        if (match === null) return undefined;
+        let id: string;
+        try { id = decodeURIComponent(match[2]!); } catch { return undefined; }
+        if (id.length === 0 || id.length > 240 || id.includes("/")) return undefined;
+        if (match[1] === "projects") return directory.findByProject(id);
+        if (match[1] === "boards") return directory.findByBoard(id);
+        // The share handler still requires a current membership and a live link.
+        const found = await resource.sql.query(
+          "SELECT project_id FROM project_share_link WHERE tenant_id = $1 AND link_id = $2",
+          [config.tenantId, id],
+        );
+        const projectId = found.rows[0]?.["project_id"];
+        return typeof projectId === "string" ? directory.findByProject(projectId) : undefined;
+      };
+      type ProjectHandlerKey = Exclude<keyof ReturnType<typeof createProjectRuntime>, "worker">;
+      const dispatch = (key: ProjectHandlerKey): ProductRuntimeApiHandler => async (raw, suppliedIdentity, signal, onProgress, onInteraction) => {
+        const identity = requestIdentity(config, suppliedIdentity);
+        if (identity === undefined) return unauthenticatedRuntimeResponse();
+        if (key === "workspaceHandler" && isUserModelConnectionRequest(raw)) {
+          return userModelConnectionHandler(raw, identity, signal, onProgress, onInteraction);
+        }
+        const scope = await scopeFor(raw, identity);
+        if (scope === undefined) return hiddenWorkspace();
+        if (scope.projectId === config.projectId && identity.authMethod === "google"
+          && identity.email.trim().toLowerCase() === config.workspaceOwnerEmails[0]
+          && await directory.ownerOfProject(scope.projectId) === undefined) {
+          await directory.home(identity);
+        }
+        return projectRuntimeFor(scope)[key](raw, suppliedIdentity, signal, onProgress, onInteraction);
+      };
+      return {
+        generationInteractions,
+        ...(githubCopilot === undefined ? {} : { githubCopilot }),
+        workspaceHandler: dispatch("workspaceHandler"),
+        workflowGraphHandler: dispatch("workflowGraphHandler"),
+        workflowRunHandler: dispatch("workflowRunHandler"),
+        workflowScheduleHandler: dispatch("workflowScheduleHandler"),
+        handler: dispatch("handler"),
+        candidateHandler: dispatch("candidateHandler"),
+        presenceHandler: dispatch("presenceHandler"),
+        authStore: new PostgresGoogleAuthStore(resource.sql, config.tenantId),
+        apiTokenStore: projectApiTokenStore,
+        worker: new CompositeRuntimeWorker([agentWorker, projectWorkers], () => generationInteractions.close()),
         relay: new RelayLoop(pump, config.relayPollMs),
       };
     },

@@ -27,6 +27,35 @@ import type { StoredImageArtifactRevision, WriteImageArtifactRevisionInput } fro
 
 const NOW = "2026-07-31T13:00:00.000Z";
 
+test("personal workflows cannot invoke service model providers while manual data blocks remain usable", async () => {
+  let calls = 0;
+  const fail = async (): Promise<never> => { calls++; throw new Error("Shared model must not be invoked"); };
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1", allowServiceModels: false }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    researchProvider: { ...deterministicWorkflowResearchProvider, research: fail },
+    listProvider: { ...deterministicWorkflowListProvider, generate: fail },
+    tableProvider: { ...deterministicWorkflowTableProvider, generate: fail },
+    deepResearchProvider: { ...deterministicWorkflowDeepResearchProvider, research: fail },
+    browserProvider: { ...deterministicWorkflowBrowserProvider, browse: fail },
+    imageProvider: { ...deterministicWorkflowImageProvider, generate: fail },
+  });
+  const base = { blockId: "private", label: "Private", position: { x: 0, y: 0 } };
+  const manualList: WorkflowBlock = { ...base, kind: "list", config: { prompt: "", items: ["Own data"], maxItems: 5 } };
+  const manualTable: WorkflowBlock = { ...base, kind: "table", config: { prompt: "", columns: ["Value"], rows: [["Own data"]], maxRows: 5, webSearch: false } };
+  assert.equal((await executor.executeBlock(executeInput(manualList)))[0]?.context.kind, "item-list");
+  assert.equal((await executor.executeBlock(executeInput(manualTable)))[0]?.context.kind, "table-data");
+  const serviceBlocks: WorkflowBlock[] = [
+    { ...manualList, config: { ...manualList.config, items: [] } },
+    { ...manualTable, config: { ...manualTable.config, webSearch: true } },
+    { ...base, kind: "research", config: { instructions: "Research privately" } },
+  ];
+  for (const block of serviceBlocks) {
+    await assert.rejects(executor.executeBlock(executeInput(block)), (error: unknown) =>
+      error instanceof WorkflowBlockExecutionError && error.code === "account_model_not_supported" && !error.retryable);
+  }
+  assert.equal(calls, 0);
+});
+
 function executeInput(block: WorkflowBlock, inputs: WorkflowPortInput[] = []): WorkflowBlockExecutionInput {
   const graph: WorkflowGraphDocument = {
     graphId: "graph-1",

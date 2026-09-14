@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, CheckCircle2, Clock3, LoaderCircle, LockKeyhole, LogOut, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, Clock3, LoaderCircle, LockKeyhole, LogOut, RefreshCw, XCircle } from "lucide-react";
 
 import type { AuthUser } from "./auth-client";
+import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { nextClientId } from "./client-id";
 import {
   loadWorkspaceEntryAccess,
@@ -57,7 +58,7 @@ export function AccessRequestScreen({
   const latest = access.accessRequests[0];
   return <main className="access-shell">
     <a className="skip-link" href="#access-content">Skip to main content</a>
-    <header className="access-header"><div><span><ShieldCheck size={17} /></span><strong>Canvas</strong></div><div className="access-account"><span>{user.displayName.slice(0, 1)}</span><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button type="button" onClick={onSignOut} aria-label="Sign out"><LogOut size={15} /></button></div></header>
+    <header className="access-header"><div><span><CanvasBrandIcon size={34} /></span><strong>Canvas</strong></div><div className="access-account"><span>{user.displayName.slice(0, 1)}</span><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button type="button" onClick={onSignOut} aria-label="Sign out"><LogOut size={15} /></button></div></header>
     <section className="access-card" id="access-content" aria-live="polite">
       <div className="access-intro"><span><LockKeyhole size={22} /></span><small>Protected workspace</small><h1>Request access to Canvas</h1><p>You are signed in, but this Google account is not a member of the workspace yet. Choose the role you need and an Owner can approve it.</p></div>
       {latest === undefined ? null : <div className={`access-status ${latest.status}`}>
@@ -75,7 +76,11 @@ export function AccessRequestScreen({
   </main>;
 }
 
-export function WorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAccessGateProps) {
+export function WorkspaceAccessGate(props: WorkspaceAccessGateProps) {
+  return <AccountWorkspaceAccessGate key={props.user.actorId} {...props} />;
+}
+
+function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAccessGateProps) {
   const [state, setState] = useState<GateState>({ status: "loading" });
   const [selectedRole, setSelectedRole] = useState<RequestedWorkspaceRole>("editor");
   const [busy, setBusy] = useState(false);
@@ -155,6 +160,11 @@ export function WorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
 
   if (state.status === "loading") return <main className="access-shell"><div className="access-loading"><LoaderCircle size={23} /><strong>Checking workspace access…</strong></div></main>;
   if (state.status === "error") return <main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><XCircle size={22} /></span><small>Access check unavailable</small><h1>Canvas could not verify membership</h1><p>{state.message}</p></div><footer><button type="button" className="access-refresh" disabled={busy} onClick={checkAccess}>{busy ? <LoaderCircle size={15} /> : <RefreshCw size={15} />}Try again</button><button type="button" onClick={() => void onSignOut()}><LogOut size={15} />Sign out</button></footer></section></main>;
-  if (state.access.membership !== undefined) return children(state.access.membership);
+  if (state.access.membership !== undefined) {
+    if (state.access.membership.actor.actorId !== user.actorId) {
+      return <main className="access-shell"><section className="access-card"><p role="alert">Your Canvas account changed. Reload to open its workspace.</p><button type="button" onClick={() => window.location.reload()}>Reload Canvas</button></section></main>;
+    }
+    return children(state.access.membership);
+  }
   return <AccessRequestScreen user={user} access={state.access} selectedRole={selectedRole} busy={busy} message={message} onRoleChange={setSelectedRole} onRequest={submit} onRefresh={checkAccess} onSignOut={() => void onSignOut()} />;
 }
