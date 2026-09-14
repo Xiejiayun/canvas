@@ -996,7 +996,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     };
     void adapter.organize(request, current).then((snapshot) => {
       if (navigation !== canvasNavigationRequest.current) return;
-      dispatch({ type: "workspaceReconciled", snapshot });
+      dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes });
     }, (error: unknown) => {
       if (navigation !== canvasNavigationRequest.current) return;
       setCanvasOrganizationMessage(error instanceof Error ? error.message : "Canvas organization could not be saved.");
@@ -1004,6 +1004,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         void adapter.loadWorkspace().then((snapshot) => {
           if (navigation === canvasNavigationRequest.current) dispatch({
             type: "workspaceReconciled",
+            basePrototypes: state.prototypes,
             snapshot: { ...snapshot, projectName: state.projectName, intent: state.intent, conversations: structuredClone(state.conversations) },
           });
         }, () => undefined);
@@ -1042,7 +1043,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         expectedCurrentRevisionId,
         current,
       );
-      if (navigation === canvasNavigationRequest.current) dispatch({ type: "workspaceReconciled", snapshot: restored.workspace });
+      if (navigation === canvasNavigationRequest.current) dispatch({ type: "workspaceReconciled", snapshot: restored.workspace, basePrototypes: state.prototypes });
       return restored;
     } catch (error) {
       if (navigation === canvasNavigationRequest.current) dispatch({ type: "setSyncStatus", status: "error" });
@@ -1102,7 +1103,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       const response = { id: nextClientId("conversation"), role: "assistant" as const, text: "Applied the reviewed Candidate to the Canvas.", createdAt: new Date().toISOString() };
       if (basePrototypes !== undefined) dispatch({ type: "artifactRevisionsReconciled", snapshot, basePrototypes, response });
       else {
-        dispatch({ type: "workspaceReconciled", snapshot });
+        dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes });
         dispatch({ type: "conversationAdded", entry: response });
       }
     }).catch((error) => {
@@ -1167,7 +1168,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       const snapshot = await adapter.loadWorkspace();
       if (navigation !== canvasNavigationRequest.current) return;
       setProjectContext(saved);
-      dispatch({ type: "workspaceReconciled", snapshot });
+      dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes });
       setProjectMemoryStatus("saved");
       setProjectMemoryMessage(`Saved revision ${saved.revisionNumber} and rebound the Canvas.`);
     }).catch(async (error: unknown) => {
@@ -1185,7 +1186,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         ]);
         if (navigation !== canvasNavigationRequest.current) return;
         setProjectContext(latestContext);
-        dispatch({ type: "workspaceReconciled", snapshot: latestWorkspace });
+        dispatch({ type: "workspaceReconciled", snapshot: latestWorkspace, basePrototypes: state.prototypes });
       } catch {
         if (navigation === canvasNavigationRequest.current) setProjectMemoryMessage("Project Memory changed and the latest revision could not be reloaded.");
       }

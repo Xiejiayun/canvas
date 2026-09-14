@@ -419,6 +419,125 @@ describe("workspace reducer", () => {
     });
   });
 
+  it.each([false, true])("keeps a second generation when an earlier workspace refresh resolves (completed=%s)", (completedBeforeRefresh) => {
+    const snapshot = durableSnapshot();
+    const initial = createInitialWorkspaceState(snapshot);
+    const generated = { ...createMobilePrototype("second", "Second generation", { x: 900, y: 0 }), artifactRevisionId: "second-revision", boardElementId: "second-element" };
+    const resolved = {
+      type: "generationResolved" as const, placeholderId: "pending-second", prototype: generated,
+      prompt: { id: "second-prompt", role: "user" as const, text: "Create another App", createdAt: "now" },
+      response: { id: "second-response", role: "assistant" as const, text: "Created second App", createdAt: "now" },
+    };
+    let state = workspaceReducer(initial, { type: "generationStarted", placeholderId: "pending-second", anchor: { x: 900, y: 0 }, label: "Second generation" });
+    if (completedBeforeRefresh) state = workspaceReducer(state, resolved);
+    state = workspaceReducer(state, { type: "workspaceReconciled", snapshot, basePrototypes: initial.prototypes });
+    if (!completedBeforeRefresh) {
+      expect(state.prototypes.map((prototype) => prototype.id)).toEqual(["mobile-1", "pending-second"]);
+      expect(state.busyGenerationIds).toEqual(["pending-second"]);
+      state = workspaceReducer(state, resolved);
+    }
+    expect(state.prototypes.map((prototype) => prototype.id)).toEqual(["mobile-1", "second"]);
+    expect(state.prototypes[1]).toMatchObject({ title: generated.title, pages: generated.pages });
+    expect(state.busyGenerationIds).toEqual([]);
+    expect(state.selection.prototypeId).toBe("second");
+  });
+
+  it("keeps concurrent edits and their save state when a workspace refresh resolves", () => {
+    const snapshot = durableSnapshot();
+    const initial = createInitialWorkspaceState(snapshot);
+    const edited = workspaceReducer(initial, { type: "movePrototype", prototypeId: "mobile-1", x: 500, y: 600 });
+    const sequence = edited.editSequenceByPrototype["mobile-1"]!;
+    const saving = workspaceReducer(edited, { type: "saveDraftStarted", prototypeId: "mobile-1", editSequence: sequence });
+    const state = { ...saving, saveErrorPrototypeIds: ["mobile-1"], hasLocalOnlyChanges: true };
+    const reconciled = workspaceReducer(state, { type: "workspaceReconciled", snapshot, basePrototypes: initial.prototypes });
+    expect(reconciled.prototypes[0]).toEqual(state.prototypes[0]);
+    expect(reconciled.pendingSavePrototypeIds).toEqual(state.pendingSavePrototypeIds);
+    expect(reconciled.editSequenceByPrototype).toEqual(state.editSequenceByPrototype);
+    expect(reconciled.saveInFlight).toEqual(state.saveInFlight);
+    expect(reconciled.saveErrorPrototypeIds).toEqual(state.saveErrorPrototypeIds);
+    expect(reconciled.hasLocalOnlyChanges).toBe(true);
+  });
+
+  it("keeps unsaved content that already existed when a workspace refresh began", () => {
+    const snapshot = durableSnapshot();
+    const initial = createInitialWorkspaceState(snapshot);
+    const edited = workspaceReducer(initial, { type: "movePrototype", prototypeId: "mobile-1", x: 500, y: 600 });
+    const reconciled = workspaceReducer(edited, { type: "workspaceReconciled", snapshot, basePrototypes: edited.prototypes });
+    expect(reconciled.prototypes[0]).toEqual(edited.prototypes[0]);
+    expect(reconciled.pendingSavePrototypeIds).toEqual(["mobile-1"]);
+  });
+
+  it.each([undefined, "development:local"])("retains an existing local artifact without a durable save queue (%s)", (artifactRevisionId) => {
+    const snapshot = durableSnapshot();
+    const local = { ...createBlankPrototype("local", "Local content", { x: 4000, y: 0 }, { width: 720, height: 480 }), ...(artifactRevisionId === undefined ? {} : { artifactRevisionId }) };
+    const initial = createInitialWorkspaceState({ ...snapshot, prototypes: [...snapshot.prototypes, local] });
+    const reconciled = workspaceReducer(initial, { type: "workspaceReconciled", snapshot, basePrototypes: initial.prototypes });
+    expect(initial.pendingSavePrototypeIds).toEqual([]);
+    expect(reconciled.prototypes.find((prototype) => prototype.id === "local")).toEqual(initial.prototypes.find((prototype) => prototype.id === "local"));
+    expect(reconciled.syncStatus).toBe("local");
+  });
+
+  it("accepts authoritative content after page navigation while keeping a valid active page", () => {
+    const snapshot = durableSnapshot();
+    const initial = createInitialWorkspaceState(snapshot);
+    const prototype = initial.prototypes[0]!;
+    if (prototype.kind !== "mobile") throw new Error("Expected mobile fixture");
+    const activePageId = prototype.pages[1]!.id;
+    const navigated = workspaceReducer(initial, { type: "setActivePage", prototypeId: prototype.id, pageId: activePageId });
+    const revised = { ...prototype, artifactRevisionId: "restored-revision", version: 2, title: "Restored content" };
+    const reconciled = workspaceReducer(navigated, { type: "workspaceReconciled", basePrototypes: initial.prototypes, snapshot: { ...snapshot, prototypes: [revised] } });
+    expect(reconciled.prototypes[0]).toMatchObject({ artifactRevisionId: revised.artifactRevisionId, title: revised.title, activePageId });
+    expect(reconciled.pendingSavePrototypeIds).toEqual([]);
+  });
+
+  it("retains the local deletion marker when a stale refresh still contains the deleted object", () => {
+    const snapshot = durableSnapshot();
+    const initial = createInitialWorkspaceState(snapshot);
+    const deleted = workspaceReducer(initial, { type: "deleteSelection" });
+    const reconciled = workspaceReducer(deleted, { type: "workspaceReconciled", snapshot, basePrototypes: initial.prototypes });
+    expect(reconciled.prototypes).toEqual([]);
+    expect(reconciled.hasLocalOnlyChanges).toBe(true);
+    expect(reconciled.syncStatus).toBe("local");
+  });
+
+  it("accepts authoritative deletions without restoring concurrent local deletions", () => {
+    const snapshot = durableSnapshot();
+    const remote = { ...createMobilePrototype("remote-deleted", "Remote deletion", { x: 900, y: 0 }), artifactRevisionId: "remote-revision" };
+    snapshot.prototypes.push(remote);
+    const initial = createInitialWorkspaceState(snapshot);
+    const deleted = workspaceReducer(initial, { type: "revertSelected" });
+    const reconciled = workspaceReducer(deleted, {
+      type: "workspaceReconciled", basePrototypes: initial.prototypes,
+      snapshot: { ...snapshot, prototypes: [snapshot.prototypes[0]!] },
+    });
+    expect(reconciled.prototypes).toEqual([]);
+    expect(reconciled.selection).toEqual({ nodeIds: [] });
+  });
+
+  it.each([
+    { projectId: "another-project" },
+    { boardId: "another-board" },
+    { boardRevision: 2 },
+  ])("ignores a workspace response outside the current board version: %j", (changes) => {
+    const snapshot = { ...durableSnapshot(), boardId: "board-1", boardRevision: 3 };
+    const initial = createInitialWorkspaceState(snapshot);
+    expect(workspaceReducer(initial, {
+      type: "workspaceReconciled", basePrototypes: initial.prototypes,
+      snapshot: { ...snapshot, ...changes, prototypes: [] },
+    })).toBe(initial);
+  });
+
+  it("ignores a completed generation after its workspace was replaced", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const started = workspaceReducer(initial, { type: "generationStarted", placeholderId: "pending", anchor: { x: 900, y: 0 }, label: "Generating" });
+    const fresh = workspaceReducer(started, { type: "newSession" });
+    expect(workspaceReducer(fresh, {
+      type: "generationResolved", placeholderId: "pending", prototype: createMobilePrototype("late", "Late result", { x: 900, y: 0 }),
+      prompt: { id: "late-prompt", role: "user", text: "Old request", createdAt: "now" },
+      response: { id: "late-response", role: "assistant", text: "Created", createdAt: "now" },
+    })).toBe(fresh);
+  });
+
   it("applies an artifact revision without importing or rearranging unrelated board surfaces", () => {
     const snapshot = durableSnapshot();
     snapshot.boardId = "board-1";
