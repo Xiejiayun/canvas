@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -47,6 +47,33 @@ test("native glob/grep validate every paths entry and patch validates every chan
     assert.equal((await f.hook("apply_patch", { input: "*** Begin Patch\n*** Add File: good.txt\n+ok\n*** Add File: ../bad.txt\n+no\n*** End Patch" }))?.permissionDecision, "deny");
     await symlink(f.skillsDirectory, join(f.directory, "escape"), process.platform === "win32" ? "junction" : "dir");
     await assert.rejects(resolveWorkspacePath(f.directory, "escape/new.txt"), /Linked or special/);
+  } finally { await f.close(); }
+});
+
+test("native file tools resolve trusted workspace aliases without permitting internal links or sibling paths", async () => {
+  const f = await fixture();
+  const alias = join(f.base, "workspace-alias");
+  try {
+    await symlink(f.directory, alias, process.platform === "win32" ? "junction" : "dir");
+    await writeFile(join(f.directory, "artifact.json"), "{}");
+    const canonical = await realpath(f.directory);
+    for (const path of ["artifact.json", join(alias, "artifact.json"), join(canonical, "artifact.json")]) {
+      assert.equal(await resolveWorkspacePath(alias, path), join(canonical, "artifact.json"));
+    }
+    assert.equal(await resolveWorkspacePath(alias, join(alias, "new", "source.txt")), join(canonical, "new", "source.txt"));
+    await assertWorkspaceFiles(alias);
+    const policy = canvasToolPolicy({ directory: alias, skillsDirectory: f.skillsDirectory, customToolNames: [], signal: new AbortController().signal });
+    const result = await policy.hooks.onPreToolUse!({ toolName: "view", toolArgs: { path: "/workspace/artifact.json" }, sessionId: "test", timestamp: new Date(), workingDirectory: alias }, { sessionId: "test" });
+    assert.equal(result?.permissionDecision, undefined);
+    assert.deepEqual(result?.modifiedArgs, { path: join(alias, "artifact.json") });
+    for (const path of ["../private.txt", join(f.base, "private.txt"), join(`${alias}-sibling`, "private.txt")]) {
+      await assert.rejects(resolveWorkspacePath(alias, path), /must stay inside/);
+    }
+    await symlink(f.skillsDirectory, join(f.directory, "escape"), process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(resolveWorkspacePath(alias, join(alias, "escape", "new.txt")), /Linked or special/);
+    await link(join(f.base, "private.txt"), join(f.directory, "linked.txt"));
+    await assert.rejects(resolveWorkspacePath(alias, join(alias, "linked.txt")), /Linked or special/);
+    await assert.rejects(assertWorkspaceFiles(alias), /Linked or special/);
   } finally { await f.close(); }
 });
 

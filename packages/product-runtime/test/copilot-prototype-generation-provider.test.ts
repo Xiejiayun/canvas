@@ -766,7 +766,7 @@ test("Copilot refuses delivery and reports cleanup when shell cleanup fails", as
   await assertCleaned(sdk);
 });
 
-test("Copilot generation completes after its former provider and HTTP budgets", async (context) => {
+test("Copilot generation completes after its former provider and HTTP budgets", { timeout: 5_000 }, async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const sdk = mockSdk();
   let started!: () => void;
