@@ -21,6 +21,21 @@ export interface GenerationStep {
   status: GenerationStepStatus;
 }
 
+export type GenerationPage = NonNullable<PrototypeGenerationProgress["pages"]>[number] & {
+  document?: import("@societas/prototype-artifacts").HtmlPrototypeDocument;
+};
+
+export function mergeGenerationPages(previous: GenerationPage[] | undefined, progress: PrototypeGenerationProgress): GenerationPage[] | undefined {
+  if (progress.pages === undefined) return previous;
+  const pages = progress.pages.map((page) => {
+    const current = previous?.find((candidate) => candidate.id === page.id);
+    const document = progress.pagePreview?.pageId === page.id ? progress.pagePreview.document : current?.document;
+    if (current?.title === page.title && current.entrypoint === page.entrypoint && current.status === page.status && current.document === document) return current;
+    return { ...page, ...(document === undefined ? {} : { document }) };
+  });
+  return previous?.length === pages.length && pages.every((page, index) => page === previous[index]) ? previous : pages;
+}
+
 export function generationStatusForPhase(phase: GenerationPhase): { generationLabel: string } {
   // Lifecycle notifications describe activity, never a model-authored TODO plan.
   if (phase === "validating") return { generationLabel: "Checking the result" };
@@ -157,6 +172,8 @@ interface PrototypeBase {
   generationSteps?: GenerationStep[];
   generationSources?: PrototypeGenerationProgress["sources"];
   generationTools?: PrototypeGenerationProgress["tools"];
+  /** Temporary page previews; replaced by the authoritative artifact at completion. */
+  generationPages?: GenerationPage[];
 }
 
 interface UiPrototypeBase extends PrototypeBase {
@@ -486,11 +503,23 @@ export function createPlaceholder(id: string, anchor: Point, label: string, size
 }
 
 export function prototypeSize(prototype: Prototype): Size {
+  if ((prototype.status === "generating" || prototype.status === "failed") && prototype.generationPages?.length) {
+    return {
+      width: prototype.generationPages.reduce((width, page) => width + generationPageSize(prototype, page).width, 0) + (prototype.generationPages.length - 1) * 24 + 32,
+      height: Math.max(...prototype.generationPages.map((page) => generationPageSize(prototype, page).height)) + 40 + 32 + (prototype.status === "failed" ? 56 : 0),
+    };
+  }
   if (prototype.kind === "diagram" || prototype.kind === "blank") return { width: prototype.width, height: prototype.height };
   if (prototype.html !== undefined && prototype.defaultViewport !== undefined) return prototype.defaultViewport;
   const width = prototype.pages.reduce((sum, page) => sum + page.width, 0) + Math.max(0, prototype.pages.length - 1) * 32;
   const height = Math.max(...prototype.pages.map((page) => page.height), 240);
   return { width, height };
+}
+
+export function generationPageSize(prototype: Prototype, page: GenerationPage): Size {
+  if (page.document !== undefined) return page.document.defaultViewport;
+  if (prototype.kind === "blank" || prototype.kind === "diagram") return { width: prototype.width, height: prototype.height };
+  return prototype.defaultViewport ?? { width: prototype.kind === "mobile" ? 390 : 1200, height: prototype.kind === "mobile" ? 844 : 760 };
 }
 
 export function countSelectableObjects(prototypes: Prototype[]): number {

@@ -10,6 +10,8 @@ Describe the App in the home composer or create a Web/Mobile artifact in a works
 
 The renderer supports ordinary browser layout, inline SVG, local stylesheets and CSS imports, classic JavaScript, local JavaScript modules, and local source resources. Relative HTML links navigate within the App. Bitmap images and fonts can be embedded as data URLs. Files requiring a compiler, such as JSX/TypeScript, or npm dependencies must be compiled to browser source first; Canvas does not claim to run a package build for these documents.
 
+During new Copilot Web/Mobile generation, Canvas can show the planned pages immediately and replace each placeholder with its validated page preview as it becomes ready. Completed previews remain visible while later pages are being created, and remain available if generation stops. These are temporary previews; the complete App is saved once final generation succeeds. Each preview refers to a distinct HTML entrypoint, so a single-page App is shown as one page rather than treating its scripts or stylesheets as additional pages.
+
 ## Save and export
 
 The canonical document records `kind: "html"`, the Web/Mobile preset, viewport, entrypoint, files, artifact identity and timestamps. Source trees are bounded to 64 UTF-8 files and 2 MiB total. Missing or unsafe local references produce a validation error rather than an apparently successful broken App.
@@ -33,3 +35,5 @@ pnpm exec tsx scripts/verify_html_apps.ts
 ```
 
 The last command is opt-in: it uses the current authorized GitHub credential in process memory to run real Copilot generation and editing, launches isolated PostgreSQL and real product/browser services, and writes evidence under `output/html-apps/product/`. Google identity and selected-model metadata are explicitly local fixtures. It checks source editing, queued AI Preview/Apply, save/reload, reopened HTML/ZIP interactions at desktop/mobile widths, PNG/PDF, process restart and history restoration. Inspect `result.json` and the screenshots; the existence of the script is not a passing acceptance result.
+
+`pnpm exec tsx scripts/verify_generation_pages.ts` checks progressive page previews through the real product server, NDJSON transport and browser UI with controlled generation events. It covers pages appearing before completion, failure retention, sandbox isolation, Web viewport fitting and final App navigation. Its report and screenshots are written to `output/playwright/generation-pages/`; this transport/UI check does not claim live model inference or production persistence.

@@ -5,6 +5,7 @@ import {
   generationPlaceholderForKind,
   generationStatusForPhase,
   generationProgressFields,
+  mergeGenerationPages,
   isHtmlPrototype,
   prototypeSize,
   type CanvasTool,
@@ -259,6 +260,15 @@ function clonePrototypes(prototypes: Prototype[]): Prototype[] {
   return structuredClone(prototypes);
 }
 
+function historyPrototypes(prototypes: Prototype[]): Prototype[] {
+  return clonePrototypes(prototypes.map((prototype) => {
+    if (prototype.generationPages === undefined) return prototype;
+    const snapshot = { ...prototype };
+    delete snapshot.generationPages;
+    return snapshot;
+  }));
+}
+
 function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: Prototype[]): Prototype[] {
   const targets = new Set(snapshot.prototypeIds);
   const historicalById = new Map(snapshot.prototypes.map((prototype) => [prototype.id, prototype]));
@@ -266,6 +276,15 @@ function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: P
   const restore = (historical: Prototype): Prototype => {
     const prototype = structuredClone(historical);
     const latest = latestById.get(prototype.id);
+    if (latest?.status === "generating" || latest?.status === "failed") Object.assign(prototype, {
+      status: latest.status,
+      generationLabel: latest.generationLabel,
+      generationProgress: latest.generationProgress,
+      generationSteps: latest.generationSteps,
+      generationSources: latest.generationSources,
+      generationTools: latest.generationTools,
+      generationPages: latest.generationPages,
+    });
     if (latest?.artifactRevisionId === undefined) return prototype;
     // Only this history action's targets restore content against their current durable revisions.
     return {
@@ -338,7 +357,7 @@ function record(
     prototypes,
     pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((prototypeId) => presentIds.has(prototypeId)),
     hasLocalOnlyChanges: state.hasLocalOnlyChanges || localOnlyChange,
-    past: [...state.past.slice(-39), { prototypes: clonePrototypes(state.prototypes), prototypeIds, label }],
+    past: [...state.past.slice(-39), { prototypes: historyPrototypes(state.prototypes), prototypeIds, label }],
     future: [],
     history: [{ id: `${Date.now()}:${state.history.length}`, label, createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
   };
@@ -425,10 +444,12 @@ function mutateSelectedUiNodes(
 
 function completedGeneration(prototype: Prototype | undefined, pending: Prototype | undefined): Prototype | undefined {
   if (prototype === undefined) return undefined;
+  const completed = { ...prototype };
+  delete completed.generationPages;
   const steps = prototype.generationSteps ?? pending?.generationSteps;
   const sources = prototype.generationSources ?? pending?.generationSources;
   return {
-    ...prototype,
+    ...completed,
     ...(steps === undefined ? {} : {
       generationSteps: structuredClone(steps),
       generationSources: structuredClone(sources ?? []),
@@ -701,7 +722,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "generationProgressed": return {
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId && prototype.status === "generating"
-        ? { ...prototype, ...(typeof action.phase !== "string" ? generationProgressFields(action.phase)
+        ? { ...prototype, ...(typeof action.phase !== "string" ? { ...generationProgressFields(action.phase), generationPages: mergeGenerationPages(prototype.generationPages, action.phase) }
           : prototype.generationSteps !== undefined ? {}
           : generationStatusForPhase(action.phase)) }
         : prototype),
@@ -1021,7 +1042,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         prototypes,
         pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => presentIds.has(id)),
         past: state.past.slice(0, -1),
-        future: [{ prototypes: clonePrototypes(state.prototypes), prototypeIds: previous.prototypeIds, label: previous.label }, ...state.future],
+        future: [{ prototypes: historyPrototypes(state.prototypes), prototypeIds: previous.prototypeIds, label: previous.label }, ...state.future],
       };
       return queueDraftSaves(next, previous.prototypeIds);
     }
@@ -1034,7 +1055,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         prototypes,
         pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => presentIds.has(id)),
-        past: [...state.past, { prototypes: clonePrototypes(state.prototypes), prototypeIds: next.prototypeIds, label: next.label }],
+        past: [...state.past, { prototypes: historyPrototypes(state.prototypes), prototypeIds: next.prototypeIds, label: next.label }],
         future: state.future.slice(1),
       };
       return queueDraftSaves(updated, next.prototypeIds);
