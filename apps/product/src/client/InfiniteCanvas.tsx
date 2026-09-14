@@ -12,6 +12,7 @@ import { presenceColor, type AgentJobPresence, type ProjectMemberPresence } from
 import { canvasNodesInitialized, canonicalNodeChanges, consumeCanvasNavigationTarget, consumeCompletedPrototypeFit, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, preserveNodeMeasurements, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype, type NodePreviewProjection } from "./react-flow-adapter";
 import type { WorkspaceAction, WorkspaceState } from "./workspace-state";
 import { HtmlAppCanvas } from "./HtmlAppCanvas";
+import { GenerationPages } from "./GenerationPages";
 
 export interface CanvasNavigationTarget { nodeId: string; requestId: number }
 interface CanvasProps {
@@ -281,6 +282,7 @@ export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, r
     }
     if (!readOnly) startNodeDrag(event, prototype.id, undefined, selectedNode);
   }, [dispatch, prototype.id, readOnly, selectedNodeIds, startNodeDrag]);
+  if ((prototype.status === "generating" || prototype.status === "failed") && prototype.generationPages?.length) return <GenerationPages prototype={prototype} />;
   if (prototype.status === "generating" || prototype.status === "failed") {
     const failed = prototype.status === "failed";
     return <div className={`blank-surface generation-surface nodrag ${prototype.status}`} style={{ width: size.width, height: size.height }}>
@@ -543,8 +545,11 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
       return;
     }
     const generating = mappedNodes.find((node) => node.id === generationId);
-    if (generating === undefined || flow.current === undefined || lastFittedGenerationId.current === generationId) return;
-    lastFittedGenerationId.current = generationId;
+    if (generating === undefined || !isPrototypeFlowNode(generating) || flow.current === undefined) return;
+    // Reveal the planned row once; page completions and tool updates keep the user's view.
+    const fitId = `${generationId}:${generating.data.prototype.generationPages?.length ? "pages" : "placeholder"}`;
+    if (lastFittedGenerationId.current === fitId) return;
+    lastFittedGenerationId.current = fitId;
     void flow.current.fitView({ nodes: [generating], padding: 0.22, maxZoom: 1 });
   }, [mappedNodes, state.busyGenerationIds]);
   useEffect(() => {

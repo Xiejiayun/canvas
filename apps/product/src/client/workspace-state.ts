@@ -5,6 +5,7 @@ import {
   generationPlaceholderForKind,
   generationStatusForPhase,
   generationProgressFields,
+  mergeGenerationPages,
   isHtmlPrototype,
   prototypeSize,
   type CanvasTool,
@@ -90,7 +91,7 @@ export type WorkspaceAction =
   | { type: "enterWorkspace"; placeholderId: string; anchor: Point; kind?: PrototypeKind | DiagramType }
   | { type: "canvasCreated"; placeholderId: string; projectId: string; boardId: string }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
-  | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot }
+  | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot; basePrototypes?: Prototype[] }
   | { type: "artifactRevisionsReconciled"; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[]; response: ConversationEntry }
   | { type: "workspaceFailed"; placeholderId: string; message: string }
   | { type: "setTool"; tool: CanvasTool }
@@ -259,6 +260,15 @@ function clonePrototypes(prototypes: Prototype[]): Prototype[] {
   return structuredClone(prototypes);
 }
 
+function historyPrototypes(prototypes: Prototype[]): Prototype[] {
+  return clonePrototypes(prototypes.map((prototype) => {
+    if (prototype.generationPages === undefined) return prototype;
+    const snapshot = { ...prototype };
+    delete snapshot.generationPages;
+    return snapshot;
+  }));
+}
+
 function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: Prototype[]): Prototype[] {
   const targets = new Set(snapshot.prototypeIds);
   const historicalById = new Map(snapshot.prototypes.map((prototype) => [prototype.id, prototype]));
@@ -266,6 +276,15 @@ function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: P
   const restore = (historical: Prototype): Prototype => {
     const prototype = structuredClone(historical);
     const latest = latestById.get(prototype.id);
+    if (latest?.status === "generating" || latest?.status === "failed") Object.assign(prototype, {
+      status: latest.status,
+      generationLabel: latest.generationLabel,
+      generationProgress: latest.generationProgress,
+      generationSteps: latest.generationSteps,
+      generationSources: latest.generationSources,
+      generationTools: latest.generationTools,
+      generationPages: latest.generationPages,
+    });
     if (latest?.artifactRevisionId === undefined) return prototype;
     // Only this history action's targets restore content against their current durable revisions.
     return {
@@ -338,7 +357,7 @@ function record(
     prototypes,
     pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((prototypeId) => presentIds.has(prototypeId)),
     hasLocalOnlyChanges: state.hasLocalOnlyChanges || localOnlyChange,
-    past: [...state.past.slice(-39), { prototypes: clonePrototypes(state.prototypes), prototypeIds, label }],
+    past: [...state.past.slice(-39), { prototypes: historyPrototypes(state.prototypes), prototypeIds, label }],
     future: [],
     history: [{ id: `${Date.now()}:${state.history.length}`, label, createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
   };
@@ -425,10 +444,12 @@ function mutateSelectedUiNodes(
 
 function completedGeneration(prototype: Prototype | undefined, pending: Prototype | undefined): Prototype | undefined {
   if (prototype === undefined) return undefined;
+  const completed = { ...prototype };
+  delete completed.generationPages;
   const steps = prototype.generationSteps ?? pending?.generationSteps;
   const sources = prototype.generationSources ?? pending?.generationSources;
   return {
-    ...prototype,
+    ...completed,
     ...(steps === undefined ? {} : {
       generationSteps: structuredClone(steps),
       generationSources: structuredClone(sources ?? []),
@@ -441,6 +462,58 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
 
 function localEditContent(prototype: Prototype): string {
   return JSON.stringify(Object.fromEntries(Object.entries(prototype).filter(([key]) => !["x", "y", "locked", "frameId", "bookmarked", "activePageId"].includes(key))));
+}
+
+function workspacePrototypeContent(prototype: Prototype | undefined): string {
+  return JSON.stringify(Object.fromEntries(Object.entries(prototype ?? {}).filter(([key]) => key !== "activePageId")));
+}
+
+function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, basePrototypes?: Prototype[]): WorkspaceState {
+  const bases = new Map((basePrototypes ?? state.prototypes).map((prototype) => [prototype.id, prototype]));
+  const current = new Map(state.prototypes.map((prototype) => [prototype.id, prototype]));
+  const currentOrder = new Map(state.prototypes.map((prototype, index) => [prototype.id, index]));
+  const deletedIds = new Set([...bases.keys()].filter((id) => !current.has(id)));
+  const preserved = new Map(state.prototypes.filter((prototype) =>
+    state.busyGenerationIds.includes(prototype.id)
+    || prototype.status === "failed"
+    || prototype.artifactRevisionId === undefined
+    || prototype.artifactRevisionId.startsWith("development:")
+    || (basePrototypes !== undefined && (
+      !bases.has(prototype.id)
+      || workspacePrototypeContent(prototype) !== workspacePrototypeContent(bases.get(prototype.id))
+      || state.pendingSavePrototypeIds.includes(prototype.id)
+      || state.saveInFlight?.prototypeId === prototype.id
+      || state.saveErrorPrototypeIds.includes(prototype.id)
+    ))).map((prototype) => [prototype.id, prototype]));
+  // The response may predate a generation or edit completed while the request was running.
+  const incoming = new Map(snapshot.prototypes.map((prototype) => [prototype.id, prototype]));
+  const prototypes = placeWorkspacePrototypes([
+    ...[...incoming.values()].filter((prototype) => !deletedIds.has(prototype.id)).map((prototype) => {
+      const local = current.get(prototype.id);
+      return preserved.get(prototype.id) ?? (local !== undefined && (local.kind === "web" || local.kind === "mobile") && (prototype.kind === "web" || prototype.kind === "mobile") && prototype.pages.some((page) => page.id === local.activePageId)
+        ? { ...prototype, activePageId: local.activePageId } : prototype);
+    }),
+    ...[...preserved.values()].filter((prototype) => !incoming.has(prototype.id)),
+  ].sort((left, right) => (currentOrder.get(left.id) ?? current.size) - (currentOrder.get(right.id) ?? current.size)));
+  const selectedId = state.selection.prototypeId;
+  return withComputedSyncStatus({
+    ...state,
+    projectId: snapshot.projectId,
+    boardId: snapshot.boardId,
+    boardRevision: snapshot.boardRevision,
+    contextRevisionId: snapshot.contextRevisionId,
+    projectName: snapshot.projectName,
+    prototypes,
+    frames: structuredClone(snapshot.frames ?? []),
+    selection: selectedId !== undefined && prototypes.some((prototype) => prototype.id === selectedId)
+      ? state.selection
+      : prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: prototypes[0].id, nodeIds: [] },
+    pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => preserved.has(id)),
+    editSequenceByPrototype: Object.fromEntries(Object.entries(state.editSequenceByPrototype).filter(([id]) => preserved.has(id))),
+    saveInFlight: state.saveInFlight !== undefined && preserved.has(state.saveInFlight.prototypeId) ? state.saveInFlight : undefined,
+    saveErrorPrototypeIds: state.saveErrorPrototypeIds.filter((id) => preserved.has(id)),
+    hasLocalOnlyChanges: state.hasLocalOnlyChanges && (preserved.size > 0 || deletedIds.size > 0),
+  });
 }
 
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
@@ -552,27 +625,12 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       });
     }
     case "workspaceReconciled": {
-      if (state.boardId !== action.snapshot.boardId || state.projectId !== action.snapshot.projectId) return state;
-      const prototypes = placeWorkspacePrototypes(action.snapshot.prototypes);
-      const selectedId = state.selection.prototypeId;
-      return withComputedSyncStatus({
-        ...state,
-        projectId: action.snapshot.projectId,
-        boardId: action.snapshot.boardId,
-        boardRevision: action.snapshot.boardRevision,
-        contextRevisionId: action.snapshot.contextRevisionId,
-        projectName: action.snapshot.projectName,
-        prototypes,
-        frames: structuredClone(action.snapshot.frames ?? []),
-        selection: selectedId !== undefined && prototypes.some((prototype) => prototype.id === selectedId)
-          ? state.selection
-          : prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: prototypes[0].id, nodeIds: [] },
-        pendingSavePrototypeIds: [],
-        editSequenceByPrototype: {},
-        saveInFlight: undefined,
-        saveErrorPrototypeIds: [],
-        hasLocalOnlyChanges: false,
-      });
+      if (
+        state.projectId !== action.snapshot.projectId
+        || state.boardId !== action.snapshot.boardId
+        || (state.boardRevision !== undefined && (action.snapshot.boardRevision ?? -1) < state.boardRevision)
+      ) return state;
+      return reconcileWorkspace(state, action.snapshot, action.basePrototypes);
     }
     case "artifactRevisionsReconciled": {
       if (
@@ -701,13 +759,15 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "generationProgressed": return {
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId && prototype.status === "generating"
-        ? { ...prototype, ...(typeof action.phase !== "string" ? generationProgressFields(action.phase)
+        ? { ...prototype, ...(typeof action.phase !== "string" ? { ...generationProgressFields(action.phase), generationPages: mergeGenerationPages(prototype.generationPages, action.phase) }
           : prototype.generationSteps !== undefined ? {}
           : generationStatusForPhase(action.phase)) }
         : prototype),
     };
     case "generationResolved": {
-      const completed = completedGeneration(action.prototype, state.prototypes.find((prototype) => prototype.id === action.placeholderId))!;
+      const pending = state.prototypes.find((prototype) => prototype.id === action.placeholderId);
+      if (pending === undefined || !state.busyGenerationIds.includes(action.placeholderId)) return state;
+      const completed = completedGeneration(action.prototype, pending)!;
       const prototypes = placeWithoutOverlaps(state.prototypes.map((prototype) => prototype.id === action.placeholderId ? completed : prototype));
       return record({
         ...state,
@@ -1021,7 +1081,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         prototypes,
         pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => presentIds.has(id)),
         past: state.past.slice(0, -1),
-        future: [{ prototypes: clonePrototypes(state.prototypes), prototypeIds: previous.prototypeIds, label: previous.label }, ...state.future],
+        future: [{ prototypes: historyPrototypes(state.prototypes), prototypeIds: previous.prototypeIds, label: previous.label }, ...state.future],
       };
       return queueDraftSaves(next, previous.prototypeIds);
     }
@@ -1034,7 +1094,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         prototypes,
         pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => presentIds.has(id)),
-        past: [...state.past, { prototypes: clonePrototypes(state.prototypes), prototypeIds: next.prototypeIds, label: next.label }],
+        past: [...state.past, { prototypes: historyPrototypes(state.prototypes), prototypeIds: next.prototypeIds, label: next.label }],
         future: state.future.slice(1),
       };
       return queueDraftSaves(updated, next.prototypeIds);

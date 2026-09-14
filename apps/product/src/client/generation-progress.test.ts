@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseGenerationProgress, readGenerationResponse } from "./generation-progress";
+import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 
 const progress = { steps: [{ id: "search", label: "查找官方架构文档", status: "active" }], sources: [{ title: "GitHub Docs", url: "https://docs.github.com/" }] };
 
@@ -54,4 +55,62 @@ it("preserves bounded tool activity and rejects duplicate tool identities", () =
   const tools = [{ id: "fetch-1", name: "web_fetch", label: "Read the selected source", status: "complete" as const }];
   expect(parseGenerationProgress({ ...progress, tools }).tools).toEqual(tools);
   expect(() => parseGenerationProgress({ ...progress, tools: [tools[0], tools[0]] })).toThrow(/tool/);
+});
+
+function previewDocument(index = 0, padding = ""): HtmlPrototypeDocument {
+  const entrypoint = `page-${index}.html`;
+  return { schemaVersion: 1, kind: "html", prototypeId: "app", name: `Page ${index}`, preset: "mobile", defaultViewport: { width: 390, height: 844 }, entrypoint,
+    files: [{ path: entrypoint, content: `<!doctype html><html><head><title>Page</title></head><body><h1>Page ${index}</h1><!--${padding}--></body></html>` }],
+    createdAt: "2026-09-14T00:00:00.000Z", updatedAt: "2026-09-14T00:00:00.000Z" };
+}
+
+describe("generation page protocol", () => {
+  const page = { id: "page-0", title: "Page 0", entrypoint: "page-0.html", status: "complete" };
+  it("preserves a validated page preview with matching completed metadata", () => {
+    const update = { ...progress, pages: [page], pagePreview: { pageId: page.id, document: previewDocument() } };
+    expect(parseGenerationProgress(update)).toEqual(update);
+  });
+
+  it.each([
+    { pages: Array.from({ length: 13 }, (_, index) => ({ ...page, id: `page-${index}`, title: `Page ${index}`, entrypoint: `page-${index}.html` })) },
+    ...["id", "title", "entrypoint"].map((field) => ({ pages: [page, { id: "other", title: "Other", entrypoint: "other.html", status: "pending", [field]: page[field as keyof typeof page] }] })),
+    { pages: [{ ...page, entrypoint: "../page.html" }] },
+    { pages: [{ ...page, status: "active" }], pagePreview: { pageId: page.id, document: previewDocument() } },
+    { pages: [page], pagePreview: { pageId: "unknown", document: previewDocument() } },
+    { pages: [page], pagePreview: { pageId: page.id, document: previewDocument(1) } },
+    { pages: [page], pagePreview: { pageId: page.id, document: { ...previewDocument(), files: [] } } },
+  ])("rejects malformed or unbound page data", (input) => {
+    expect(() => parseGenerationProgress({ ...progress, ...input })).toThrow();
+  });
+
+  it("accepts twelve bounded page snapshots whose combined stream exceeds 16 MiB", async () => {
+    const pages = Array.from({ length: 12 }, (_, index) => ({ ...page, id: `page-${index}`, title: `Page ${index}`, entrypoint: `page-${index}.html` }));
+    const padding = " ".repeat(1_500_000);
+    const encoder = new TextEncoder();
+    let index = 0;
+    let totalBytes = 0;
+    const updates = vi.fn();
+    const response = new Response(new ReadableStream<Uint8Array>({ pull(controller) {
+      const event = index < 12 ? { type: "progress", progress: { ...progress, pages, pagePreview: { pageId: `page-${index}`, document: previewDocument(index, padding) } } }
+        : { type: "result", statusCode: 200, body: { accepted: true } };
+      const bytes = encoder.encode(`${JSON.stringify(event)}\n`);
+      totalBytes += bytes.byteLength;
+      controller.enqueue(bytes);
+      if (index++ === 12) controller.close();
+    } }), { headers: { "content-type": "application/x-ndjson" } });
+    await expect(readGenerationResponse(response, updates)).resolves.toEqual({ statusCode: 200, body: { accepted: true } });
+    expect(updates).toHaveBeenCalledTimes(12);
+    expect(totalBytes).toBeGreaterThan(16 * 1_024 * 1_024);
+  });
+
+  it.each(["", "\n"])("rejects an oversized individual event with delimiter %j", async (ending) => {
+    const response = new Response(" ".repeat(16 * 1_024 * 1_024 + 1) + ending, { headers: { "content-type": "application/x-ndjson" } });
+    await expect(readGenerationResponse(response)).rejects.toThrow("Generation progress event is too large.");
+  });
+
+  it("applies the event limit across network chunks", async () => {
+    const chunk = new TextEncoder().encode(" ".repeat(9 * 1_024 * 1_024));
+    const response = new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(chunk); controller.enqueue(chunk); controller.close(); } }), { headers: { "content-type": "application/x-ndjson" } });
+    await expect(readGenerationResponse(response)).rejects.toThrow("Generation progress event is too large.");
+  });
 });

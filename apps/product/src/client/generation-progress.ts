@@ -1,4 +1,5 @@
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
 
 export type { PrototypeGenerationProgress };
 export type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
@@ -54,7 +55,33 @@ export function parseGenerationProgress(value: unknown): PrototypeGenerationProg
       return { id, name, label, status };
     });
   }
-  return { steps, sources, ...(tools === undefined ? {} : { tools }) };
+  let pages: PrototypeGenerationProgress["pages"];
+  if (input["pages"] !== undefined) {
+    if (!Array.isArray(input["pages"]) || input["pages"].length > 12) throw new Error("Generation pages are malformed.");
+    const pageIds = new Set<string>(), titles = new Set<string>(), entrypoints = new Set<string>();
+    pages = input["pages"].map((raw) => {
+      const page = record(raw);
+      const id = page["id"], title = page["title"], entrypoint = page["entrypoint"], status = page["status"];
+      if (typeof id !== "string" || !id.trim() || id.length > 200 || pageIds.has(id)
+        || typeof title !== "string" || !title.trim() || title.length > 1_000 || titles.has(title)
+        || typeof entrypoint !== "string" || entrypoint.length > 240 || !/\.html?$/iu.test(entrypoint) || /[\\?#:]|\p{Cc}/u.test(entrypoint)
+        || entrypoint.split("/").some((part) => part === "" || part === "." || part === "..") || entrypoints.has(entrypoint)
+        || (status !== "pending" && status !== "active" && status !== "complete")) throw new Error("Generation page is malformed.");
+      pageIds.add(id); titles.add(title); entrypoints.add(entrypoint);
+      return { id, title, entrypoint, status };
+    });
+  }
+  let pagePreview: PrototypeGenerationProgress["pagePreview"];
+  if (input["pagePreview"] !== undefined) {
+    const preview = record(input["pagePreview"]);
+    const pageId = preview["pageId"], document = preview["document"];
+    const page = pages?.find((candidate) => candidate.id === pageId);
+    if (typeof pageId !== "string" || page?.status !== "complete") throw new Error("Generation page preview must reference a completed page.");
+    validatePrototypeArtifactDocument(document);
+    if (document.kind !== "html" || document.entrypoint !== page.entrypoint) throw new Error("Generation page preview does not match its page.");
+    pagePreview = { pageId, document };
+  }
+  return { steps, sources, ...(tools === undefined ? {} : { tools }), ...(pages === undefined ? {} : { pages }), ...(pagePreview === undefined ? {} : { pagePreview }) };
 }
 
 /** Accept old JSON responses and the opt-in progress stream with one terminal result. */
@@ -67,6 +94,8 @@ export async function readGenerationResponse(response: GenerationResponse, onPro
   const decoder = new TextDecoder();
   let pending = "";
   let bytes = 0;
+  const maximumLineBytes = 16 * 1_024 * 1_024;
+  let lineBytes = 0;
   let result: { statusCode: number; body: unknown } | undefined;
   let ended = false;
   const line = (text: string) => {
@@ -87,7 +116,17 @@ export async function readGenerationResponse(response: GenerationResponse, onPro
       const chunk = await reader.read();
       if (chunk.done) { pending += decoder.decode(); ended = true; break; }
       bytes += chunk.value.byteLength;
-      if (bytes > 16 * 1_024 * 1_024) throw new Error("Generation progress stream is too large.");
+      if (bytes > 128 * 1_024 * 1_024) throw new Error("Generation progress stream is too large.");
+      let start = 0;
+      while (start < chunk.value.length) {
+        const newline = chunk.value.indexOf(10, start);
+        const end = newline === -1 ? chunk.value.length : newline;
+        lineBytes += end - start;
+        if (lineBytes > maximumLineBytes) throw new Error("Generation progress event is too large.");
+        if (newline === -1) break;
+        lineBytes = 0;
+        start = newline + 1;
+      }
       pending += decoder.decode(chunk.value, { stream: true });
       let end: number;
       while ((end = pending.indexOf("\n")) >= 0) { line(pending.slice(0, end)); pending = pending.slice(end + 1); }

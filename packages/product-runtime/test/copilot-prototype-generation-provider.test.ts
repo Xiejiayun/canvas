@@ -27,13 +27,20 @@ const input: PrototypeGenerationInput = {
 test("Copilot research plans produce native HTML and repair missing source dependencies", async () => {
   const sdk = mockSdk();
   sdk.tasks = [{ label: "Research accessible booking patterns", kind: "web-search" }, { label: "Build the responsive booking flow", kind: "artifact" }];
-  sdk.onTask = async () => { sdk.search(); };
+  sdk.onTask = async () => { sdk.search(); await sdk.invoke("plan_canvas_pages", { pages: [{ id: "booking", title: "Booking", entrypoint: "index.html" }] }); };
   const snapshots: PrototypeGenerationProgress[] = [];
   let submissions = 0;
   const fixture = htmlAppResponse();
   const invalid = structuredClone(fixture);
   invalid.files = invalid.files.filter((file) => file.path !== "styles.css");
-  sdk.onSend = async () => { await sdk.submit(++submissions === 1 ? invalid : fixture); return undefined; };
+  sdk.onSend = async () => {
+    if (submissions === 0) {
+      await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(fixture));
+      await sdk.invoke("publish_canvas_page", { pageId: "booking", path: "artifact.json" });
+    }
+    await sdk.submit(++submissions === 1 ? invalid : fixture);
+    return undefined;
+  };
   const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", intent: "Book a community session", onProgress: (progress) => snapshots.push(progress) });
   assert.match(JSON.stringify(sdk.configuration?.systemMessage), /native HTML/);
   assert.match(JSON.stringify(sdk.configuration?.tools?.[0]?.parameters), /entrypoint/);
@@ -356,7 +363,15 @@ test("Copilot preserves different model-authored TODO labels for two intents (mo
     const sdk = mockSdk();
     sdk.tasks = example.tasks;
     const snapshots: PrototypeGenerationProgress[] = [];
-    sdk.onSend = async () => { await sdk.submit(example.output); return undefined; };
+    sdk.onSend = async () => {
+      if (example.kind === "web") {
+        await sdk.invoke("plan_canvas_pages", { pages: [{ id: "registration", title: "活动报名", entrypoint: "index.html" }] });
+        await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(example.output));
+        await sdk.invoke("publish_canvas_page", { pageId: "registration", path: "artifact.json" });
+      }
+      await sdk.submit(example.output);
+      return undefined;
+    };
     const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: example.kind, intent: example.intent, onProgress: (progress) => snapshots.push(progress) });
     assert.ok(sdk.prompts[0]!.includes(example.intent));
     assert.deepEqual(snapshots[0]?.steps, []);
@@ -653,6 +668,137 @@ test("Copilot validates native HTML entrypoint before accepting a submission", a
   assert.match(sdk.prompts[3]!, /entrypoint|missing.html/);
   assert.ok((sdk.configuration?.tools?.[0]?.parameters as Record<string, unknown>)["properties"]);
   await assertCleaned(sdk);
+});
+
+test("Copilot publishes validated HTML pages in order before final submission without repeating preview payloads", async () => {
+  const sdk = mockSdk();
+  const snapshots: PrototypeGenerationProgress[] = [];
+  const pages = [{ id: "home", title: "Home", entrypoint: "index.html" }, { id: "settings", title: "Settings", entrypoint: "settings.html" }];
+  const fixture = htmlAppResponse();
+  fixture.files.push({ path: "settings.html", content: "<!doctype html><html><head><title>Settings</title></head><body><h1>Settings are being created</h1></body></html>" });
+  const resultType = (result: unknown) => (result as { resultType: string }).resultType;
+  sdk.onTask = async () => {
+    assert.equal(resultType(await sdk.invoke("plan_canvas_pages", { pages })), "success");
+    assert.deepEqual(snapshots.at(-1)?.pages?.map((page) => page.status), ["active", "pending"]);
+    assert.equal(resultType(await sdk.invoke("plan_canvas_pages", { pages })), "failure");
+    const configuration = sdk.configuration!;
+    for (const toolName of ["plan_canvas_pages", "publish_canvas_page"]) {
+      const denied = await configuration.hooks!.onPreToolUse!({ toolName, toolArgs: {}, sessionId: "delegated-session", timestamp: new Date(), workingDirectory: configuration.workingDirectory! }, { sessionId: sdk.session.sessionId });
+      assert.equal(denied?.permissionDecision, "deny");
+    }
+  };
+  sdk.onSend = async () => {
+    const workspace = sdk.configuration!.workingDirectory!;
+    await writeFile(join(workspace, "artifact.json"), JSON.stringify({ ...fixture, files: [] }));
+    for (const file of fixture.files.filter((file) => file.path !== "styles.css")) await writeFile(join(workspace, "app", file.path), file.content);
+    const publish = (pageId: string) => sdk.invoke("publish_canvas_page", { pageId, path: "artifact.json" });
+    assert.equal(resultType(await publish("settings")), "failure");
+    assert.equal(resultType(await sdk.submit(fixture)), "failure");
+    assert.equal(resultType(await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" })), "failure");
+    const invalid = await publish("home") as { resultType: string; textResultForLlm: string };
+    assert.equal(invalid.resultType, "failure");
+    assert.match(invalid.textResultForLlm, /styles.css/);
+    assert.equal(snapshots.filter((snapshot) => snapshot.pagePreview !== undefined).length, 0);
+    assert.deepEqual(snapshots.at(-1)?.pages?.map((page) => page.status), ["active", "pending"]);
+    await writeFile(join(workspace, "app", "styles.css"), fixture.files.find((file) => file.path === "styles.css")!.content);
+    assert.equal(resultType(await publish("home")), "success");
+    const homeSnapshot = snapshots.at(-1)!;
+    assert.equal(homeSnapshot.pagePreview?.pageId, "home");
+    assert.equal(homeSnapshot.pagePreview?.document.entrypoint, "index.html");
+    assert.deepEqual(homeSnapshot.pages?.map((page) => page.status), ["complete", "active"]);
+    assert.match(homeSnapshot.pagePreview!.document.files.find((file) => file.path === "settings.html")!.content, /being created/);
+    sdk.search();
+    assert.equal(snapshots.at(-1)?.pagePreview, undefined, "Ordinary tool progress must not repeat the App source payload");
+    assert.deepEqual(snapshots.at(-1)?.pages, homeSnapshot.pages);
+    assert.equal(resultType(await publish("home")), "success", "An already published page may be refreshed");
+    const settings = fixture.files.find((file) => file.path === "settings.html")!;
+    settings.content = '<!doctype html><html><head><title>Settings</title></head><body><h1>Your settings</h1><label>Name <input value="Jamie"></label></body></html>';
+    await writeFile(join(workspace, "app", settings.path), settings.content);
+    assert.equal(resultType(await publish("settings")), "success");
+    assert.equal(snapshots.at(-1)?.pagePreview?.document.entrypoint, "settings.html");
+    assert.deepEqual(snapshots.at(-1)?.pages?.map((page) => page.status), ["complete", "complete"]);
+    assert.equal(JSON.parse(await readFile(join(workspace, "artifact.json"), "utf8")).entrypoint, "index.html", "Previewing another entrypoint must not rewrite the canonical App");
+    const droppedPage = await sdk.submit({ ...fixture, files: fixture.files.filter((file) => file.path !== "settings.html") }) as { resultType: string; textResultForLlm: string };
+    assert.equal(droppedPage.resultType, "failure");
+    assert.match(droppedPage.textResultForLlm, /retain every planned HTML page/);
+    assert.equal(resultType(await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" })), "success");
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", onProgress: (progress) => snapshots.push(progress) });
+  assert.equal(result.document.kind, "html");
+  assert.equal(result.document.kind === "html" ? result.document.entrypoint : undefined, "index.html");
+  assert.equal(snapshots.filter((snapshot) => snapshot.pagePreview !== undefined).length, 3);
+  assert.equal(result.progress?.pagePreview, undefined);
+  assert.deepEqual(result.progress?.pages?.map((page) => page.status), ["complete", "complete"]);
+  assert.match(JSON.stringify(sdk.configuration?.systemMessage), /immediately call publish_canvas_page/);
+  await assertCleaned(sdk);
+});
+
+test("Copilot rejects duplicate SPA entrypoints and malformed page plans without fixing an invalid plan", async () => {
+  const sdk = mockSdk();
+  const page = { id: "home", title: "Home", entrypoint: "index.html" };
+  sdk.onTask = async () => {
+    for (const pages of [[], Array.from({ length: 13 }, (_, index) => ({ ...page, id: `page-${index}`, entrypoint: `page-${index}.html` })), [page, { ...page, title: "Settings", entrypoint: "settings.html" }], [page, { ...page, id: "settings", title: "Settings" }], [page, { ...page, id: "settings", entrypoint: "settings.html" }], [{ ...page, entrypoint: "index.html#settings" }], [{ ...page, entrypoint: "./index.html" }], [{ ...page, entrypoint: "../index.html" }], [{ ...page, entrypoint: "/index.html" }]]) {
+      assert.equal((await sdk.invoke("plan_canvas_pages", { pages }) as { resultType: string }).resultType, "failure");
+    }
+    assert.equal((await sdk.invoke("plan_canvas_pages", { pages: [page] }) as { resultType: string }).resultType, "success");
+  };
+  sdk.onSend = async () => {
+    const workspace = sdk.configuration!.workingDirectory!;
+    await writeFile(join(workspace, "artifact.json"), JSON.stringify(htmlAppResponse()));
+    assert.equal((await sdk.invoke("publish_canvas_page", { pageId: "home", path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    await sdk.submit(htmlAppResponse());
+    return undefined;
+  };
+  await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web" });
+  await assertCleaned(sdk);
+});
+
+test("Copilot terminal JSON cannot bypass unpublished planned pages", async () => {
+  const sdk = mockSdk();
+  sdk.onTask = async () => { await sdk.invoke("plan_canvas_pages", { pages: [{ id: "home", title: "Home", entrypoint: "index.html" }] }); };
+  sdk.onSend = async () => assistant(JSON.stringify(htmlAppResponse()));
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web" }), (error: unknown) => generationFailureDetails(error).code === "generation_artifact_invalid");
+  assert.match(sdk.prompts.at(-1)!, /Publish each planned page in order/);
+  await assertCleaned(sdk);
+});
+
+test("Copilot requires a page plan for streamed Apps and rejects page tools before an active TODO", async () => {
+  const sdk = mockSdk();
+  sdk.automatePlan = false;
+  sdk.onSend = async (prompt) => {
+    if (prompt.includes("Plan the request now.")) {
+      for (const name of ["plan_canvas_pages", "publish_canvas_page"]) assert.equal((await sdk.invoke(name, {}) as { resultType: string }).resultType, "failure");
+      await sdk.invoke("plan_canvas_tasks", { tasks: sdk.tasks });
+      return undefined;
+    }
+    if (prompt.includes("Task kind: analyze")) {
+      await sdk.invoke("complete_canvas_task", { taskId: "task-1", summary: "The App needs one page." });
+      return undefined;
+    }
+    assert.equal((await sdk.submit(htmlAppResponse()) as { resultType: string }).resultType, "failure");
+    return assistant(JSON.stringify(htmlAppResponse()));
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", onProgress: () => undefined }), (error: unknown) => generationFailureDetails(error).code === "generation_artifact_invalid");
+  assert.match(sdk.prompts.at(-1)!, /Call plan_canvas_pages/);
+  await assertCleaned(sdk);
+});
+
+test("Copilot exposes page publishing only for new Web and Mobile Apps", async () => {
+  for (const kind of ["architecture", "web", "mobile"] as const) {
+    for (const editing of [false, true]) {
+      const sdk = mockSdk();
+      const value = kind === "architecture" ? artifact : htmlAppResponse(kind);
+      const generationInput = { ...input, kind };
+      const original = buildDocument(value, generationInput);
+      sdk.onTask = async () => {
+        for (const name of ["plan_canvas_pages", "publish_canvas_page"]) assert.equal(sdk.configuration?.tools?.some((tool) => tool.name === name), !editing && kind !== "architecture");
+      };
+      sdk.onSend = async () => { assert.equal((await sdk.submit(editing ? { ...original, name: "Updated App" } : value) as { resultType: string }).resultType, "success"); return undefined; };
+      await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...generationInput, ...(editing ? { artifactEdit: { document: original, scope: "prototype", semanticObjectIds: [] } as const } : {}) });
+      await assertCleaned(sdk);
+    }
+  }
 });
 
 test("Copilot validates terminal JSON fallback rather than accepting arbitrary assistant text", async () => {
