@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { Pool } from "pg";
@@ -43,7 +44,14 @@ function status(response: Response, expected: number, label: string): Response {
 
 test("private workspaces route every runtime surface to the signed-in Google account", { timeout: 120_000 }, async (t) => {
   const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
-  const pool = new Pool({ connectionString: container.getConnectionUri() });
+  const pool = new Pool({
+    connectionString: container.getConnectionUri(), max: 1,
+    connectionTimeoutMillis: 10_000, query_timeout: 10_000,
+  });
+  const clientClosures: Promise<void>[] = [];
+  pool.on("connect", (client) => {
+    clientClosures.push(new Promise<void>((resolve) => { client.once("end", resolve); }));
+  });
   const boards = new PostgresPersistenceAdapter(createPgSqlClient(pool));
   const config = parseProductRuntimeConfig({
     DATABASE_URL: container.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake",
@@ -322,7 +330,32 @@ test("private workspaces route every runtime surface to the signed-in Google acc
     failure = error;
   }
   try { await runtime.stop(); } catch (error) { failure ??= error; }
-  try { await pool.end(); } catch (error) { failure ??= error; }
+  try {
+    // pg-pool can finish ending before its physical connections close, including
+    // pools from earlier runtime instances. Keep PostgreSQL alive until they do.
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const connections = await pool.query(
+        "SELECT pid, state FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()",
+      );
+      if (connections.rowCount === 0) break;
+      assert.ok(Date.now() < deadline, `Runtime database connections did not close: ${JSON.stringify(connections.rows)}`);
+      await yieldImmediate();
+    }
+  } catch (error) { failure ??= error; }
+  let closeTimeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      (async () => {
+        await pool.end();
+        await Promise.all(clientClosures);
+      })(),
+      new Promise<never>((_resolve, reject) => {
+        closeTimeout = setTimeout(() => reject(new Error("Observation database connections did not close")), 10_000);
+      }),
+    ]);
+  } catch (error) { failure ??= error; }
+  finally { clearTimeout(closeTimeout); }
   try { await container.stop(); } catch (error) { failure ??= error; }
   if (failure !== undefined) throw failure;
 });

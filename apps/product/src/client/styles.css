@@ -33,7 +33,7 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 .auth-shell { display: grid; width: 100%; min-height: 100%; place-items: center; padding: 28px; background: radial-gradient(circle at 50% 0%, #edf3ff 0, #f7f9fc 38%, #eef2f7 100%); }
 .auth-card { display: grid; width: min(420px, 100%); gap: 26px; padding: 30px; border: 1px solid rgb(198 211 230 / 85%); border-radius: 22px; background: rgb(255 255 255 / 94%); box-shadow: 0 24px 70px rgb(30 51 82 / 14%); }
 .auth-card > header { display: flex; align-items: center; gap: 11px; }
-.auth-card > header > span { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; background: #e9f0ff; color: #2f67bd; }
+.auth-card > header > span { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; background: transparent; }
 .auth-card > header > div { display: grid; gap: 2px; }
 .auth-card > header strong { color: #1e2d44; font-size: 16px; }
 .auth-card > header small { color: #7d899a; font-size: 11px; }
@@ -53,7 +53,7 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 .access-shell { display: grid; width: 100%; min-height: 100%; place-items: center; overflow-y: auto; padding: 92px 28px 42px; background-color: #f6f8fb; background-image: radial-gradient(circle at 50% -10%, rgb(219 234 254 / 92%), transparent 38%), linear-gradient(rgb(37 99 235 / 3.5%) 1px, transparent 1px), linear-gradient(90deg, rgb(37 99 235 / 3.5%) 1px, transparent 1px); background-size: auto, 40px 40px, 40px 40px; }
 .access-header { position: fixed; z-index: 4; top: 0; right: 0; left: 0; display: flex; min-height: 66px; align-items: center; justify-content: space-between; gap: 20px; padding: 10px clamp(18px, 4vw, 48px); border-bottom: 1px solid rgb(203 213 225 / 76%); background: rgb(255 255 255 / 88%); box-shadow: 0 8px 28px rgb(15 23 42 / 4%); backdrop-filter: blur(16px); }
 .access-header > div:first-child { display: flex; align-items: center; gap: 9px; color: #172033; }
-.access-header > div:first-child > span { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #bfdbfe; border-radius: 10px; background: #eff6ff; color: #2563eb; }
+.access-header > div:first-child > span { display: grid; width: 34px; height: 34px; place-items: center; border: 0; border-radius: 10px; background: transparent; }
 .access-header > div:first-child strong { font-size: 13px; letter-spacing: -.02em; }
 .access-account { display: grid; grid-template-columns: 32px minmax(0, 1fr) 30px; align-items: center; gap: 8px; }
 .access-account > span { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 9px; background: #e8eef9; color: #315f9a; font-size: 11px; font-weight: 800; text-transform: uppercase; }
@@ -100,7 +100,8 @@ button, .session-card, .prompt-examples button { transition: border-color .16s e
 .access-loading strong { font-size: 11px; }
 .access-failure { width: min(480px, 100%); }
 
-.brand-symbol { display: grid; width: 38px; height: 38px; flex: none; place-items: center; border: 1px solid #bfdbfe; border-radius: 12px; background: #eff6ff; color: #2563eb; box-shadow: 0 5px 16px rgb(37 99 235 / 8%); }
+.canvas-brand-icon { display: block; flex: none; }
+.brand-symbol { display: grid; width: 38px; height: 38px; flex: none; place-items: center; border: 0; border-radius: 12px; background: transparent; }
 
 /* Entry shell */
 .home-shell { display: grid; width: 100%; height: 100%; grid-template-columns: 280px minmax(0, 1fr); background: #f6f8fb; }
@@ -255,7 +256,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
 .home-shell { grid-template-columns: 276px minmax(0, 1fr); gap: 8px; padding: 8px; background: #fff; }
 .session-sidebar { padding: 22px 16px 16px; border: 1px solid #e5e7eb; border-radius: 20px; background: #f7f7f8; box-shadow: 0 2px 8px rgb(15 23 42 / 4%); }
 .brand-lockup { padding: 0 5px 14px; }
-.brand-lockup .brand-symbol { width: 36px; height: 36px; border: 0; border-radius: 10px; background: #171717; color: #fff; box-shadow: none; }
+.brand-lockup .brand-symbol { width: 36px; height: 36px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; }
 .brand-lockup strong { color: #16181d; font-size: 18px; }
 .brand-lockup small { color: #8b919b; font-size: 10px; }
 .workspace-switcher { display: grid; min-height: 38px; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0 0 12px; padding: 5px 7px; border-radius: 10px; color: #2f3540; }

@@ -30,6 +30,7 @@ import { nextClientId } from "./client-id";
 import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
 import { isCanvasDesktop } from "./desktop-runtime";
 import { InfiniteCanvas } from "./InfiniteCanvas";
+import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type PromptScope, type Prototype, type UiNode } from "./model";
 import type { CandidateSet } from "./lifecycle-api";
 import type { OperatorState } from "./operator-state";
@@ -1040,7 +1041,7 @@ export function WorkspaceShell({ generationInteractions, onGenerationInteraction
     <a className="skip-link" href="#workspace-main">Skip to main content</a>
     <header className="workspace-topbar">
       <div className="workspace-titlebar">
-        <button className="workspace-brand-button" type="button" onClick={onHome} aria-label="Back to sessions"><Sparkles size={16} /></button>
+        <button className="workspace-brand-button" type="button" onClick={onHome} aria-label="Back to sessions"><CanvasBrandIcon size={34} /></button>
         <div className="session-meta"><div><small>Editable workspace</small><h1 title={state.projectName}>{state.projectName}</h1></div><span className={`sync-badge ${state.syncStatus}`} aria-live="polite"><i />{state.syncStatus}</span></div>
         <Tooltip.Provider delayDuration={250}><nav className="workspace-topnav" aria-label="Workspace navigation">
           <WorkspaceNavButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={17} /></WorkspaceNavButton>
