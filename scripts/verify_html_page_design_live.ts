@@ -93,7 +93,7 @@ async function verifyPages(result: PrototypeGenerationResult, mode: "design" | "
     await saveInspection(directory, `${prefix}-inspection`, inspection);
     const page = await browser.newPage({ viewport, reducedMotion: "reduce" }); const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
     try {
-      await page.setContent(html); await settled(page, entrypoint); const app = page.frameLocator("#canvas-html-app"), body = await app.locator("body").innerText();
+      await page.setContent(html); await settled(page, entrypoint); const app = page.frameLocator("#canvas-html-app"), body = (await app.locator("body").innerText()).replace(/\s+/gu, " ");
       assert.match(body, /Design Systems/iu); assert.match(body, /24\s+(September|Sep)/iu); assert.match(body, /14:00/iu); assert.match(body, /Asia\/Shanghai/iu); assert.match(body, /90/iu); assert.match(body, /free/iu); assert.match(body, /24\s+(places|seats)/iu);
       if (entrypoint === "index.html") for (const text of ["Audit an interface", "Define reusable foundations", "Build a component checklist"]) assert.ok(body.includes(text), `Missing overview outcome: ${text}`);
       if (entrypoint === "session.html") { assert.match(body, /Lin Chen/); for (const text of ["Interface audit", "Foundations and tokens", "Component checklist", "15:30", "screenshot"]) assert.ok(body.includes(text), `Missing session content: ${text}`); }
@@ -114,22 +114,22 @@ async function verifyPrototype(document: HtmlPrototypeDocument, browser: Browser
     try {
       await page.setContent(renderHtmlPrototypeHtml(document)); await settled(page, "index.html");
       const app = page.frameLocator("#canvas-html-app");
-      await app.getByRole("link", { name: "View session details", exact: true }).click(); await settled(page, "session.html");
-      await app.getByRole("link", { name: "Reserve a place", exact: true }).first().click(); await settled(page, "register.html");
-      await app.getByRole("button", { name: "Submit registration", exact: true }).click(); await app.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
+      await app.getByRole("link", { name: "View session details" }).click(); await settled(page, "session.html");
+      await app.getByRole("link", { name: "Reserve a place" }).first().click(); await settled(page, "register.html");
+      await app.getByRole("button", { name: "Submit registration" }).click(); await app.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
       await page.screenshot({ path: join(directory, `flow-invalid-${width}.png`), animations: "disabled" });
       await app.getByLabel("Full name", { exact: true }).fill("Alex Chen"); await app.getByLabel("Email", { exact: true }).fill("not-an-email");
-      await app.getByRole("button", { name: "Submit registration", exact: true }).click(); await app.getByRole("alert").filter({ hasText: /email/iu }).waitFor();
+      await app.getByRole("button", { name: "Submit registration" }).click(); await app.getByRole("alert").filter({ hasText: /email/iu }).waitFor();
       await app.getByLabel("Email", { exact: true }).fill("alex@example.invalid");
       const select = app.getByRole("combobox");
       if (await select.count()) await select.selectOption({ label: "Live workshop" }); else await app.getByRole("radio", { name: "Live workshop", exact: true }).check();
-      await app.getByRole("button", { name: "Submit registration", exact: true }).click();
+      await app.getByRole("button", { name: "Submit registration" }).click();
       const status = app.getByRole("status"); await status.filter({ hasText: "Alex Chen" }).waitFor();
       for (const text of ["alex@example.invalid", "Live workshop", "Design Systems", "24 September 2026"]) assert.ok((await status.innerText()).includes(text), `Confirmation missing ${text}`);
       await page.screenshot({ path: join(directory, `flow-confirmation-${width}.png`), animations: "disabled" });
-      await app.getByRole("button", { name: "Edit registration", exact: true }).click(); assert.equal(await app.getByLabel("Full name", { exact: true }).inputValue(), "Alex Chen"); assert.equal(await app.getByLabel("Email", { exact: true }).inputValue(), "alex@example.invalid");
+      await app.getByRole("button", { name: "Edit registration" }).click(); assert.equal(await app.getByLabel("Full name", { exact: true }).inputValue(), "Alex Chen"); assert.equal(await app.getByLabel("Email", { exact: true }).inputValue(), "alex@example.invalid");
       if (await select.count()) await select.selectOption({ label: "Recording only" }); else await app.getByRole("radio", { name: "Recording only", exact: true }).check();
-      await app.getByRole("button", { name: "Submit registration", exact: true }).click(); await status.filter({ hasText: "Recording only" }).waitFor(); assert.ok(!(await status.innerText()).includes("Live workshop"));
+      await app.getByRole("button", { name: "Submit registration" }).click(); await status.filter({ hasText: "Recording only" }).waitFor(); assert.ok(!(await status.innerText()).includes("Live workshop"));
       await page.screenshot({ path: join(directory, `flow-reconfirmed-${width}.png`), animations: "disabled" });
       await app.getByRole("link", { name: /Session details$/u }).first().click(); await settled(page, "session.html");
       await app.getByRole("link", { name: /Workshop overview$/u }).first().click(); await settled(page, "index.html");
@@ -142,14 +142,18 @@ async function verifyPrototype(document: HtmlPrototypeDocument, browser: Browser
 }
 async function main() {
   await mkdir(output, { recursive: true }); const summary: Record<string, unknown> = { model, rendererUrl, inference: "real GitHub Copilot", startedAt: new Date().toISOString(), status: "running" };
+  const previous = verifyExisting ? JSON.parse(await readFile(join(output, "summary.json"), "utf8")) as Record<string, unknown> : undefined;
+  if (previous) { await mkdir(join(output, "verification-attempts"), { recursive: true }); await json(join(output, "verification-attempts", `${new Date().toISOString().replace(/[:.]/gu, "-")}.json`), previous); summary.verificationMode = "unchanged saved sources; no model call"; }
   const save = () => json(join(output, "summary.json"), summary); await save();
   const token = verifyExisting ? "" : process.env.CANVAS_COPILOT_TEST_TOKEN?.trim() || execFileSync("gh", ["auth", "token", "--hostname", "github.com"], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim();
   const inspector = new HttpHtmlAppInspector({ baseUrl: rendererUrl, tokenFile: join(root, "output/html-app-quality/runtime/inspector-token"), timeoutMs: 90_000 });
   const { chromium } = createRequire(join(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js"); const browser = await chromium.launch({ headless: true });
   try {
     const design = reuseDesign || verifyExisting ? JSON.parse(await readFile(join(output, "design/generation-result.json"), "utf8")) as PrototypeGenerationResult : await generate("design", token, inspector);
+    if (previous) assert.equal(hash(JSON.stringify(design.document)), previous.designSourceSha256, "Reverification must retain the original real-model design source");
     summary.designSourceSha256 = hash(JSON.stringify(design.document)); summary.design = await verifyPages(design, "design", browser, inspector); await save();
     const prototype = verifyExisting ? JSON.parse(await readFile(join(output, "prototype/generation-result.json"), "utf8")) as PrototypeGenerationResult : await generate("prototype", token, inspector, design.document as HtmlPrototypeDocument);
+    if (previous) assert.equal(hash(JSON.stringify(prototype.document)), previous.prototypeSourceSha256, "Reverification must retain the original real-model prototype source");
     const before = design.document as HtmlPrototypeDocument, after = prototype.document as HtmlPrototypeDocument;
     assert.equal(after.prototypeId, before.prototypeId); assert.equal(after.createdAt, before.createdAt); assert.equal(after.entrypoint, before.entrypoint);
     for (const file of before.files) { const edited = after.files.find(item => item.path === file.path); assert.ok(edited, `Original source path removed: ${file.path}`); if (/\.(svg|png|jpe?g|webp|gif|avif|woff2?|ttf|otf)$/iu.test(file.path)) assert.equal(edited.content, file.content, `Original asset modified: ${file.path}`); }

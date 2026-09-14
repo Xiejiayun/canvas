@@ -29,7 +29,7 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
         response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Design purpose</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:purpose-test"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0 } });
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
   await vite.listen();
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(path => path && existsSync(path));
@@ -48,7 +48,7 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
     await purpose.selectOption("prototype");
     expect(await page.getByText("A working interactive prototype", { exact: true }).isVisible()).toBe(true);
     const output = resolve(root, "../../output/html-app-quality"); mkdirSync(output, { recursive: true });
-    await page.screenshot({ path: resolve(output, "purpose-home.png") });
+    await page.screenshot({ path: resolve(output, "purpose-home.png"), animations: "disabled" });
     await page.getByRole("button", { name: "Show workspace", exact: true }).click();
     await purpose.waitFor();
     expect(await purpose.inputValue()).toBe("auto");
@@ -68,12 +68,27 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
     await dialog.waitFor();
     expect(await dialog.getByRole("combobox", { name: "Design page" }).inputValue()).toBe("details.html");
     const preview = page.frameLocator('.preview-dialog .html-app-frame > iframe').frameLocator('iframe');
-    await preview.getByRole("heading", { name: "Details design", exact: true }).waitFor();
+    const attachPreviewFrame = async () => {
+      await page.locator('.preview-dialog .html-app-frame[data-app-state="ready"]').waitFor();
+      const host = page.locator('.preview-dialog .html-app-frame > iframe');
+      const outer = await (await host.elementHandle())!.contentFrame();
+      // Chromium can omit an already-rendered opaque child from its CDP frame
+      // tree. Reattach the identical source, as in html-renderer.browser.test.
+      if (outer?.childFrames().length === 0) await host.evaluate((frame: HTMLIFrameElement) => { frame.srcdoc = frame.srcdoc; });
+    };
+    await attachPreviewFrame();
+    await preview.locator("h1").filter({ hasText: "Details design" }).waitFor({ timeout: 10_000 }).catch(async (error: unknown) => {
+      await page.screenshot({ path: resolve(output, "purpose-preview-diagnostic.png") });
+      const frames = await Promise.all(page.frames().map(async (frame: { url(): string; locator(selector: string): { innerText(): Promise<string> } }) => ({ url: frame.url(), text: await frame.locator("body").innerText().catch(() => "unavailable") })));
+      throw new Error(`${String(error)}\n${JSON.stringify(frames)}\n${await page.locator('.preview-dialog .html-app-frame').evaluate((element: Element) => element.outerHTML.slice(0, 1200))}\n${errors.join("\n")}`);
+    });
     await dialog.getByRole("combobox", { name: "Design page" }).selectOption("index.html");
-    await preview.getByRole("heading", { name: "Home design", exact: true }).waitFor();
+    await attachPreviewFrame();
+    await preview.locator("h1").filter({ hasText: "Home design" }).waitFor();
     await dialog.getByRole("combobox", { name: "Design page" }).selectOption("details.html");
-    await preview.getByRole("heading", { name: "Details design", exact: true }).waitFor();
-    await page.screenshot({ path: resolve(output, "purpose-design-preview.png") });
+    await attachPreviewFrame();
+    await preview.locator("h1").filter({ hasText: "Details design" }).waitFor();
+    await page.screenshot({ path: resolve(output, "purpose-design-preview.png"), animations: "disabled" });
     await dialog.getByRole("button", { name: "Edit page", exact: true }).click();
     expect(await page.getByRole("combobox", { name: "Content page", exact: true }).inputValue()).toBe("details.html");
     expect(await page.evaluate("JSON.stringify(window.canonical)")).toBe(sourceBefore);
@@ -82,7 +97,7 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
     const workflowPurpose = page.getByRole("combobox", { name: "Workflow App output" });
     expect(await workflowPurpose.inputValue()).toBe("prototype");
     await workflowPurpose.selectOption("design");
-    await page.getByLabel("Generation intent", { exact: true }).fill("Updated page direction");
+    await page.getByLabel(/Generation intent/u).fill("Updated page direction");
     expect(await page.evaluate("window.workflowBlock.config")).toEqual({ intent: "Updated page direction", purpose: "design" });
   } finally { await browser.close(); await vite.close(); }
 }, 90_000);

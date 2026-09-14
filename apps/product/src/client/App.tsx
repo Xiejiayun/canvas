@@ -85,9 +85,10 @@ function initialWorkspaceView(): WorkspaceView {
 export function recommendedPreset(intent: string): EntryPreset | undefined {
   const normalized = intent.toLowerCase();
   if (diagramTypeForIntent(intent) !== undefined || normalized.includes("diagram")) return "custom";
-  if (normalized.includes("mobile") || normalized.includes("ios") || normalized.includes("android")) return "mobile";
+  if (normalized.includes("mobile") || normalized.includes("ios") || normalized.includes("android") || /手机|移动端|安卓|小程序/u.test(intent)) return "mobile";
   if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("website")) return "web";
   if (/\bapp\b/.test(normalized)) return "mobile";
+  if (/网页|网站|页面|界面|设计稿|原型|落地页|仪表盘|\bui\b|\bscreens?\b|\bwireframes?\b|\bmockups?\b|page design/u.test(normalized)) return "web";
   if (intent.includes("图")) return "custom";
   return undefined;
 }
