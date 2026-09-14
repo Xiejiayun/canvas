@@ -217,6 +217,7 @@ async function startApplication() {
   await page.waitForLoadState("domcontentloaded");
   await page.waitForFunction(() => globalThis.canvasDesktop?.platform === "win32");
   await page.getByRole("heading", { name: "Start your Canvas workspace" }).waitFor();
+  report.viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight, deviceScaleFactor: window.devicePixelRatio }));
   return page;
 }
 
@@ -350,11 +351,14 @@ try {
   await permission.waitFor();
   await page.screenshot({ path: join(outputDirectory, "windows-stream-permission.png") });
   await permission.getByRole("button", { name: "Approve once", exact: true }).click();
+  await page.getByRole("button", { name: "Ask Canvas", exact: true }).click();
   await page.getByRole("button", { name: "Download windows-proof.txt", exact: true }).first().waitFor();
   report.persistedSession = await waitForSavedSession(page);
   await page.screenshot({ path: join(outputDirectory, "windows-stream-generated.png") });
   check("packaged UI answers split NDJSON question, approves tool and persists generated source files", { sessionId: report.persistedSession.sessionId, sourcePath: "windows-proof.txt" });
 
+  const closeChat = page.getByRole("button", { name: "Close Canvas Chat", exact: true });
+  if (await closeChat.isVisible()) await closeChat.click();
   await application.evaluate(() => { globalThis.__canvasWindowsSmoke.generationMode = "json"; });
   const frame = page.locator(".prototype-frame");
   assert.equal(await frame.count(), 1);
@@ -363,6 +367,7 @@ try {
   assert.ok(originalLabel);
   await frame.dblclick();
   await page.locator(".diagram-node").first().click();
+  await page.getByRole("button", { name: "Ask Canvas", exact: true }).click();
   await page.getByRole("combobox", { name: "Prompt scope" }).selectOption("selection");
   await page.locator(".canvas-chatbox textarea").fill("Rename only the selected node to Desktop edited");
   await page.locator(".canvas-chatbox button[type=submit]").click();
@@ -371,6 +376,7 @@ try {
   report.edits = await application.evaluate(() => globalThis.__canvasWindowsSmoke.edits);
   assert.equal(report.edits.length, 1);
   assert.deepEqual(report.edits[0].output.sourceFiles, report.edits[0].input.sourceFiles);
+  if (await closeChat.isVisible()) await closeChat.click();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await page.locator(".diagram-node").filter({ hasText: originalLabel }).waitFor();
   assert.equal(await page.locator(".diagram-node").filter({ hasText: "Desktop edited" }).count(), 0);
