@@ -101,6 +101,22 @@ it.each(["web", "mobile"] as const)("sends the %s output selected for the chat p
 const workspaceMeta = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" } };
 
 describe("HTTP product adapter", () => {
+  it("routes each private workspace's reads and generation to its server-assigned project and selected canvas", async () => {
+    const paths: string[] = [];
+    const adapters = ["personal:a", "personal:b"].map((projectId) => createHttpProductAdapter({ projectId, boardId: `canvas:${projectId}`, fetch: async (path) => {
+      paths.push(path);
+      return new URL(path, "http://canvas.test").pathname.endsWith("/workspace")
+        ? response({ ...workspaceMeta, boardId: `canvas:${projectId}`, prototypes: [] })
+        : response({ ...generationMeta, boardId: `canvas:${projectId}`, drafts: [{ generationId: `${projectId}:generation`, revision, placement: { elementId: `${projectId}:element`, transform: { x: 0, y: 0 } } }] }, 201);
+    } }));
+    const workspaces = await Promise.all(adapters.map((adapter) => adapter.loadWorkspace()));
+    expect(workspaces.map((workspace) => workspace.projectId)).toEqual(["personal:a", "personal:b"]);
+    const generated = await Promise.all(adapters.map((adapter, index) => adapter.createWorkspace({ intent: "Create a private mobile app", preset: "mobile", placeholderId: `request-${index}`, anchor: { x: 0, y: 0 } })));
+    expect(generated.map((workspace) => workspace.projectId)).toEqual(["personal:a", "personal:b"]);
+    expect(generated.map((workspace) => workspace.boardId)).toEqual(["canvas:personal:a", "canvas:personal:b"]);
+    expect(paths).toEqual(["/api/projects/personal%3Aa/workspace?boardId=canvas%3Apersonal%3Aa", "/api/projects/personal%3Ab/workspace?boardId=canvas%3Apersonal%3Ab", "/api/projects/personal%3Aa/generations?boardId=canvas%3Apersonal%3Aa", "/api/projects/personal%3Ab/generations?boardId=canvas%3Apersonal%3Ab"]);
+  });
+
   it("saves Undo and Redo content against the latest durable revision while enforcing compare-and-swap", async () => {
     let head = { ...structuredClone(diagramRevision), status: "kept", document: { ...structuredClone(diagramRevision.document), sourceFiles: [{ path: "qa-notes.txt", content: "Keep source bytes" }] } };
     const requestedRevisions: string[] = [];

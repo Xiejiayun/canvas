@@ -68,6 +68,7 @@ export class ProjectAccessAuthorizer {
       "tenantId" | "projectId" | "agentActorId" | "nodeEnv" | "devAuthEnabled" | "workspaceOwnerEmails"
     >,
     private readonly now: () => string,
+    private readonly bootstrapGoogleOwners = true,
   ) {}
 
   async resolve(identity: ProductRequestIdentity): Promise<ProjectAccess | undefined> {
@@ -89,11 +90,11 @@ export class ProjectAccessAuthorizer {
     );
     if (membership === undefined) {
       const normalizedEmail = identity.email.trim().toLowerCase();
-      const configuredOwner = this.config.workspaceOwnerEmails.includes(normalizedEmail);
+      const configuredOwner = this.bootstrapGoogleOwners && this.config.workspaceOwnerEmails.includes(normalizedEmail);
       const developmentOwner = identity.authMethod === "development"
         && this.config.devAuthEnabled
         && this.config.nodeEnv !== "production";
-      const firstLocalMember = this.config.nodeEnv !== "production"
+      const firstLocalMember = this.bootstrapGoogleOwners && this.config.nodeEnv !== "production"
         && this.config.workspaceOwnerEmails.length === 0
         && (identity.authMethod === "google" || developmentOwner);
       if (configuredOwner || developmentOwner || firstLocalMember) {

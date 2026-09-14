@@ -34,6 +34,7 @@ param databaseUrlSecretName string
 param googleClientIdSecretName string
 param googleClientSecretSecretName string
 param workspaceOwnerEmailsSecretName string
+param googleAccessRestricted bool
 param authAllowedEmailsSecretName string
 param webhookSigningKeySecretName string
 param modelConnectionEncryptionKeySecretName string
@@ -152,11 +153,6 @@ var productSecretReferences = concat([
     identity: runtimeIdentity.id
   }
   {
-    name: 'auth-allowed-emails'
-    keyVaultUrl: '${keyVaultSecretBaseUrl}${authAllowedEmailsSecretName}'
-    identity: runtimeIdentity.id
-  }
-  {
     name: 'webhook-signing-root'
     keyVaultUrl: '${keyVaultSecretBaseUrl}${webhookSigningKeySecretName}'
     identity: runtimeIdentity.id
@@ -171,7 +167,13 @@ var productSecretReferences = concat([
     keyVaultUrl: '${keyVaultSecretBaseUrl}${browserRunnerTokenSecretName}'
     identity: runtimeIdentity.id
   }
-], providerMode == 'aerial' ? [
+], googleAccessRestricted ? [
+  {
+    name: 'auth-allowed-emails'
+    keyVaultUrl: '${keyVaultSecretBaseUrl}${authAllowedEmailsSecretName}'
+    identity: runtimeIdentity.id
+  }
+] : [], providerMode == 'aerial' ? [
   {
     name: 'aerial-api-key'
     keyVaultUrl: '${keyVaultSecretBaseUrl}${aerialApiKeySecretName}'
@@ -291,10 +293,6 @@ var productEnvironment = concat([
     value: 'true'
   }
   {
-    name: 'AUTH_ALLOWED_EMAILS'
-    secretRef: 'auth-allowed-emails'
-  }
-  {
     name: 'WORKSPACE_OWNER_EMAILS'
     secretRef: 'workspace-owner-emails'
   }
@@ -326,7 +324,12 @@ var productEnvironment = concat([
     name: 'PROVIDER_MODE'
     value: providerMode
   }
-], empty(imageModelId) ? [] : [
+], googleAccessRestricted ? [
+  {
+    name: 'AUTH_ALLOWED_EMAILS'
+    secretRef: 'auth-allowed-emails'
+  }
+] : [], empty(imageModelId) ? [] : [
   {
     name: 'IMAGE_MODEL_ID'
     value: imageModelId

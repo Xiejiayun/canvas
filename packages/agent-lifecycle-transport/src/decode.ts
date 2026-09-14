@@ -50,10 +50,20 @@ function requireString(value: unknown, path: string): string {
   return value;
 }
 
+function routeSegment(value: string): string {
+  try {
+    const decoded = decodeURIComponent(value);
+    if (decoded.length === 0 || decoded.includes("/")) throw new Error("invalid route segment");
+    return decoded;
+  } catch {
+    rejectAgentLifecycleTransport("route segment must be valid percent-encoded text", "$.path");
+  }
+}
+
 function routeIds(match: RegExpExecArray): { boardId: string; taskId: string } {
   return {
-    boardId: requireString(match[1], "$.path"),
-    taskId: requireString(match[2], "$.path"),
+    boardId: routeSegment(requireString(match[1], "$.path")),
+    taskId: routeSegment(requireString(match[2], "$.path")),
   };
 }
 
@@ -142,7 +152,7 @@ export function decodeAgentLifecycleRequest(
     }
     return {
       kind: "create",
-      boardId: requireString(create[1], "$.path"),
+      boardId: routeSegment(requireString(create[1], "$.path")),
       body: createBody(envelope["body"]),
     };
   }

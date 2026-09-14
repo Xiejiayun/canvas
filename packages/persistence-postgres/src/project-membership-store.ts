@@ -626,6 +626,16 @@ export class PostgresProjectMembershipStore {
       if (input.operation === "set_role" && input.role === previous.role) {
         throw new ProjectMembershipStoreError("conflicting_record", "Project member already has the requested role");
       }
+      if (input.operation === "remove" || input.role !== "owner") {
+        const personalOwner = await tx.query(
+          `SELECT 1 FROM user_personal_workspace
+           WHERE tenant_id = $1 AND project_id = $2 AND actor_id = $3`,
+          [input.tenantId, input.projectId, input.subjectActorId],
+        );
+        if (personalOwner.rows.length > 0) {
+          throw new ProjectMembershipStoreError("forbidden", "The personal workspace owner cannot be removed or demoted.");
+        }
+      }
       if (previous.role === "owner" && (input.operation === "remove" || input.role !== "owner")) {
         const ownerCount = await tx.query(
           `SELECT COUNT(*)::int AS count FROM project_membership

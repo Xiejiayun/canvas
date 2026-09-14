@@ -136,7 +136,10 @@ param googleClientSecretSecretName string = 'google-client-secret'
 @description('Key Vault secret containing the exact comma-separated owner emails.')
 param workspaceOwnerEmailsSecretName string = 'workspace-owner-emails'
 
-@description('Key Vault secret containing the exact comma-separated Google allowlist.')
+@description('Require an exact Google email allowlist. False allows any verified Google account to sign in.')
+param googleAccessRestricted bool = false
+
+@description('Key Vault secret containing the exact comma-separated Google allowlist when googleAccessRestricted is true.')
 param authAllowedEmailsSecretName string = 'auth-allowed-emails'
 
 @description('Key Vault secret containing the webhook signing root key.')
@@ -275,6 +278,7 @@ module workload './modules/workload.bicep' = {
     googleClientIdSecretName: googleClientIdSecretName
     googleClientSecretSecretName: googleClientSecretSecretName
     workspaceOwnerEmailsSecretName: workspaceOwnerEmailsSecretName
+    googleAccessRestricted: googleAccessRestricted
     authAllowedEmailsSecretName: authAllowedEmailsSecretName
     webhookSigningKeySecretName: webhookSigningKeySecretName
     modelConnectionEncryptionKeySecretName: modelConnectionEncryptionKeySecretName

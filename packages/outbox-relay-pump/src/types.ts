@@ -15,6 +15,7 @@ export interface OutboxRelayProjectionPumpOptions {
   clock: () => string;
   maxAttempts?: number;
   backoff?: (context: RetryContext) => Promise<void>;
+  /** Applies to baseDocument.id, or the first projected board when no base is supplied. */
   boardProjectionOptions?: ProjectBoardReadModelOptions;
   lineageStore?: UndoLineageStore;
 }
@@ -30,10 +31,12 @@ export type UndoLineageReadView = Pick<
 >;
 
 export interface OutboxRelayPumpSnapshot {
+  /** Receipt position in the complete outbox stream, across all boards. */
   cursor?: OutboxRelayPumpCursor;
   collectedEventIds: ID[];
+  /** The requested board, or the last updated one when snapshot() has no boardId. */
   boardReadModel: BoardReadModel;
-  /** Independent projections keyed by Board ID; boardReadModel is the last updated one. */
+  /** Independent projections keyed by Board ID. */
   boardReadModels: ReadonlyMap<ID, BoardReadModel>;
   lineageStore: UndoLineageReadView;
 }

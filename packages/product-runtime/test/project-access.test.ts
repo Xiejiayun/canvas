@@ -70,6 +70,17 @@ test("configured production owner bootstraps once with complete owner capabiliti
   }
 });
 
+test("personal workspaces require persisted membership even for a configured email or local Google account", async () => {
+  for (const nodeEnv of ["production", "test"] as const) {
+    const memberships = new MemoryMemberships();
+    const authorizer = new ProjectAccessAuthorizer(memberships, { ...CONFIG, nodeEnv }, () => NOW, false);
+    assert.equal(await authorizer.resolve(identity("reassigned-google-subject", "owner@example.com")), undefined);
+    assert.equal(memberships.bootstrapCalls, 0);
+    memberships.values.set("member", membership("member", "editor"));
+    assert.equal((await authorizer.resolve(identity("member")))?.role, "editor");
+  }
+});
+
 test("viewer and commenter can read while current mutation paths fail closed", async () => {
   const memberships = new MemoryMemberships();
   memberships.values.set("viewer", membership("viewer", "viewer"));

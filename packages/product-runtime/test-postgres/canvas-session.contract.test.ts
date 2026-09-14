@@ -36,10 +36,10 @@ test("Web canvases persist independent boards, scope editing and collaboration, 
   type Workspace = { canvas: { canvasId: string; title: string; intent: string }; board: { boardRevision: number; contextRevisionId: string; elements: Record<string, unknown> }; prototypes: Array<{ elementId: string; revision: { artifactId: string; revisionId: string; document: DiagramPrototypeDocument } }> };
   const generate = (boardId?: string) => workspace({ method: "POST", path: path("/generations", boardId), body: { idempotencyKey: "same-generation-key", intent: `Architecture for ${boardId ?? "legacy"}`, kind: "architecture", scope: "project", anchor: { x: 80, y: 100 } } }, owner);
   let runtime = createRuntime();
-  let completed = false;
+  let failure: unknown;
   try {
     await runtime.start();
-    assert.deepEqual(value<{ canvases: unknown[] }>(await workspace({ method: "GET", path: path("/canvases") }, owner)).canvases, []);
+    assert.deepEqual(value<{ canvases: Array<{ canvasId: string }> }>(await workspace({ method: "GET", path: path("/canvases") }, owner)).canvases.map((canvas) => canvas.canvasId), [config.boardId]);
     value(await generate(), 201);
     for (const [canvasId, title] of [[canvasA, "First canvas"], [canvasB, "Second canvas"]] as const) {
       const request = { method: "POST", path: path("/canvases"), body: { canvasId, title, intent: `${title} brief` } };
@@ -130,9 +130,8 @@ test("Web canvases persist independent boards, scope editing and collaboration, 
     assert.deepEqual(value<Workspace>(await read(canvasA)).prototypes, first.prototypes);
     assert.equal(value<Workspace>(await read(canvasB)).canvas.title, "Second canvas");
     assert.deepEqual(value<Workspace>(await read()).prototypes, legacy.prototypes);
-    completed = true;
-  } finally {
-    try { await runtime.stop(); } catch (error) { if (completed) throw error; }
-    finally { await container.stop(); }
-  }
+  } catch (error) { failure = error; }
+  try { await runtime.stop(); } catch (error) { failure ??= error; }
+  try { await container.stop(); } catch (error) { failure ??= error; }
+  if (failure !== undefined) throw failure;
 });

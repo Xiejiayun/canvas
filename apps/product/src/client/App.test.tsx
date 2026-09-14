@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { App, IntentEntry, artifactRevisionCandidateTargets, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, scopedPromptTargetError, shouldWarnBeforeWorkspaceUnload } from "./App";
-import { AccessRequestScreen } from "./WorkspaceAccessGate";
+import { AccessRequestScreen, WorkspaceAccessGate } from "./WorkspaceAccessGate";
+import type { AuthUser } from "./auth-client";
+import type { WorkspaceAccess } from "./workspace-access";
 import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
 import { createDiagramPrototype, createRendererSpikeSnapshot, createWebPrototype } from "./model";
@@ -12,6 +14,34 @@ import { ShareLinksDrawer, SharedLinkPage } from "./share-links";
 import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
 const NOW = "2026-07-31T08:00:00.000Z";
+
+describe("authenticated workspace scope", () => {
+  const user: AuthUser = { actorId: "google:a", email: "a@example.com", displayName: "User A", authMethod: "google" };
+  const access: WorkspaceAccess = { projectId: "personal-a", actor: user, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
+
+  it("retains the current workspace only while both actor and project match", () => {
+    const first = App({ authUser: user, initialWorkspaceAccess: access });
+    expect(App({ authUser: { ...user, displayName: "Renamed A" }, initialWorkspaceAccess: { ...access } }).key).toBe(first.key);
+    expect(App({ authUser: user, initialWorkspaceAccess: { ...access, projectId: "shared-project" } }).key).not.toBe(first.key);
+    const other = { ...user, actorId: "google:b" };
+    expect(App({ authUser: other, initialWorkspaceAccess: { ...access, actor: other } }).key).not.toBe(first.key);
+    expect(App({}).key).not.toBe(first.key);
+    const gate = WorkspaceAccessGate({ user, onSignOut: async () => undefined, children: () => null });
+    expect(WorkspaceAccessGate({ user: other, onSignOut: async () => undefined, children: () => null }).key).not.toBe(gate.key);
+  });
+
+  it("does not mount account content with missing or another actor's membership", () => {
+    const staleSnapshot = { projectId: "personal-a", projectName: "Private A work", intent: "Private prompt", prototypes: [], conversations: [] };
+    for (const initialWorkspaceAccess of [undefined, { ...access, actor: { ...user, actorId: "google:b" } }]) {
+      const markup = renderToStaticMarkup(<App authUser={user} initialWorkspaceAccess={initialWorkspaceAccess} initialSnapshot={staleSnapshot} />);
+      expect(markup).toContain("Checking workspace access");
+      expect(markup).not.toContain("Private A work");
+      expect(markup).not.toContain("Private prompt");
+    }
+    const scoped = App({ authUser: user, initialWorkspaceAccess: access, initialSnapshot: { ...staleSnapshot, projectId: "personal-b" } });
+    expect(scoped.props.initialSnapshot).toBeUndefined();
+  });
+});
 
 it("shows a failed edit request even when no task could be selected", () => {
   const markup = renderToStaticMarkup(<CanvasAssistant state={createInitialWorkspaceState()} operator={{ ...initialOperatorState, rejection: { code: "model_connection_required", message: "Connect an account model before editing this artifact." } }} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
@@ -376,11 +406,15 @@ describe("A25 product client", () => {
   });
 
   it("shows the authenticated Google account and a sign-out control", () => {
-    const markup = renderToStaticMarkup(<App authUser={{
+    const user = {
       actorId: "google:actor-1",
       email: "owner@example.com",
       displayName: "Canvas Owner",
-      authMethod: "google",
+      authMethod: "google" as const,
+    };
+    const markup = renderToStaticMarkup(<App authUser={user} initialWorkspaceAccess={{
+      actor: user, projectId: "personal-project-1", role: "owner",
+      capabilities: { read: true, edit: true, comment: true, manageMembers: true },
     }} onSignOut={async () => undefined} />);
 
     expect(markup).toContain("Canvas Owner");

@@ -1,3 +1,4 @@
+/* global Response */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
@@ -27,7 +28,7 @@ function productRoute(path) {
   if (path === "/health") return { body: { status: "ok" } };
   if (path === "/ready") return { body: { status: "ready" } };
   if (path === "/api/auth/config") {
-    return { body: { googleEnabled: true, developmentAuth: false, accessRestricted: true } };
+    return { body: { googleEnabled: true, developmentAuth: false, accessRestricted: false } };
   }
   return { statusCode: 404, body: { error: "not_found" } };
 }
@@ -48,6 +49,7 @@ test("parses the two service URLs and bounded retry settings", () => {
   ]), {
     productUrl: "https://product.example",
     mcpUrl: "https://mcp.example",
+    googleAccessRestricted: false,
     timeoutMs: 9000,
     intervalMs: 50,
     requestTimeoutMs: 500,
@@ -61,6 +63,9 @@ test("parses the two service URLs and bounded retry settings", () => {
     /HTTPS or loopback HTTP/u,
   );
   assert.throws(() => parseVerifierArgs(["--product-url", "https://product.example"]), /--mcp-url/u);
+  const urls = ["--product-url", "https://product.example", "--mcp-url", "https://mcp.example"];
+  assert.equal(parseVerifierArgs([...urls, "--google-access-restricted", "true"]).googleAccessRestricted, true);
+  assert.throws(() => parseVerifierArgs([...urls, "--google-access-restricted", "False"]), /must be true or false/u);
 });
 
 test("accepts healthy Product, Google auth, and MCP contracts", async (context) => {
@@ -98,21 +103,31 @@ test("retries while a revision is starting", async (context) => {
   assert.equal(readyAttempts, 2);
 });
 
-test("fails closed when production Google auth is not restricted", async (context) => {
-  const product = await listen((path) => path === "/api/auth/config"
-    ? { body: { googleEnabled: true, developmentAuth: false, accessRestricted: false } }
-    : productRoute(path));
-  const mcp = await listen(mcpRoute);
-  context.after(async () => Promise.all([product.close(), mcp.close()]));
+for (const googleAccessRestricted of [false, true]) {
+  test(`accepts the configured Google access policy ${googleAccessRestricted} and rejects policy drift`, async (context) => {
+    let accessRestricted = googleAccessRestricted;
+    const product = await listen((path) => path === "/api/auth/config"
+      ? { body: { googleEnabled: true, developmentAuth: false, accessRestricted } }
+      : productRoute(path));
+    const mcp = await listen(mcpRoute);
+    context.after(async () => Promise.all([product.close(), mcp.close()]));
+    const options = { productUrl: product.url, mcpUrl: mcp.url, googleAccessRestricted, timeoutMs: 30, intervalMs: 5, requestTimeoutMs: 100 };
+    await verifyAzureDeployment(options, { log() {} });
+    accessRestricted = !googleAccessRestricted;
+    await assert.rejects(verifyAzureDeployment(options, { log() {} }), /Google auth config.*accessRestricted=/u);
+  });
+}
 
-  await assert.rejects(
-    verifyAzureDeployment({
-      productUrl: product.url,
-      mcpUrl: mcp.url,
-      timeoutMs: 25,
-      intervalMs: 5,
-      requestTimeoutMs: 100,
-    }, { log() {} }),
-    /Google auth config.*restricted access/u,
-  );
+test("rejects disabled Google login, development auth, and malformed access policy in public mode", async () => {
+  for (const overrides of [{ googleEnabled: false }, { developmentAuth: true }, { accessRestricted: undefined }, { accessRestricted: "false" }]) {
+    await assert.rejects(verifyAzureDeployment({
+      productUrl: "https://product.example", mcpUrl: "https://mcp.example", timeoutMs: 1,
+    }, {
+      log() {},
+      fetchImpl: async (url) => Response.json(url.endsWith("/api/auth/config")
+        ? { googleEnabled: true, developmentAuth: false, accessRestricted: false, ...overrides }
+        : { status: url.endsWith("/health") ? "ok" : "ready" }),
+    }), /Google auth config/u);
+  }
+  await assert.rejects(verifyAzureDeployment({ productUrl: "https://product.example", mcpUrl: "https://mcp.example", googleAccessRestricted: "false" }), /must be a boolean/u);
 });

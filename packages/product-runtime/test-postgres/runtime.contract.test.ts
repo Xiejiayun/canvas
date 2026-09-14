@@ -108,23 +108,31 @@ function taskAttemptBody(response: ApiHandlerResponse) {
   const body = objectBody(response);
   assert.ok("taskAttempt" in body);
   return body["taskAttempt"] as {
-    task: { task: { id: string; status: string }; version: number };
-    attempt: { attempt: { id: string } };
+    task: { task: { id: string; status: string; requestedByActorId?: string }; version: number };
+    attempt: { attempt: { id: string; status: string; providerId: string; modelOrAgentId: string } };
   };
 }
 
 async function waitForReadyTask(handler: LifecycleHandler, taskId: string) {
   const deadline = Date.now() + 15_000;
+  let lastState: unknown;
   while (Date.now() < deadline) {
     const response = await handler({
       method: "GET",
       path: `/api/boards/board-demo/agent-tasks/${taskId}`,
     });
     const taskAttempt = taskAttemptBody(response);
+    lastState = {
+      taskStatus: taskAttempt.task.task.status,
+      requestedByActorId: taskAttempt.task.task.requestedByActorId,
+      attemptStatus: taskAttempt.attempt.attempt.status,
+      providerId: taskAttempt.attempt.attempt.providerId,
+      modelOrAgentId: taskAttempt.attempt.attempt.modelOrAgentId,
+    };
     if (taskAttempt.task.task.status === "ready") return taskAttempt;
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error(`task ${taskId} did not become ready`);
+  throw new Error(`task ${taskId} did not become ready; last state: ${JSON.stringify(lastState)}`);
 }
 
 async function waitForFailedTask(handler: LifecycleHandler, taskId: string) {
@@ -214,7 +222,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       googleAuthEnabled: false,
       authAllowedEmails: [],
       authAllowedDomains: [],
-      workspaceOwnerEmails: [],
+      workspaceOwnerEmails: ["owner@example.com"],
       authSessionTtlMs: 7 * 24 * 60 * 60 * 1_000,
       authCookieSecure: false,
       providerMode: "fake",
@@ -260,14 +268,18 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     };
     const webPageHtml = "<title>Runtime Web guide</title><main>Safe URL provenance survives restart.</main>";
     let accountModelConnected = true;
+    let accountRouteLookups = 0;
+    let accountProviderLookups = 0;
     const runtimeOptions = {
       // This lifecycle fixture explicitly supplies the caller's deterministic account model.
       // Production routing still requires an actual saved account connection.
       accountModels: {
         async resolveRoute(actorId: string) {
+          accountRouteLookups++;
           return accountModelConnected && actorId === config.callerActorId ? { providerId: deterministicPrototypeGenerationProvider.id, modelOrAgentId: config.modelOrAgentId } : undefined;
         },
         providerFor(actorId: string) {
+          accountProviderLookups++;
           return accountModelConnected && actorId === config.callerActorId ? deterministicPrototypeGenerationProvider : {
             id: "unconfigured-account-fixture",
             async generate() { throw new Error("Connect an account model before generating artifacts."); },
@@ -679,8 +691,13 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         method: "GET",
         path: "/api/workspace-access",
       }, outsider));
-      assert.equal(initialWorkspaceAccess["projectId"], config.projectId);
-      assert.equal(initialWorkspaceAccess["membership"], null);
+      const outsiderProjectId = initialWorkspaceAccess["projectId"];
+      assert.equal(typeof outsiderProjectId, "string");
+      assert.notEqual(outsiderProjectId, config.projectId);
+      const outsiderMembership = initialWorkspaceAccess["membership"] as { projectId: string; role: string; actor: { actorId: string } };
+      assert.equal(outsiderMembership.projectId, outsiderProjectId);
+      assert.equal(outsiderMembership.role, "owner");
+      assert.equal(outsiderMembership.actor.actorId, outsider.actorId);
       assert.deepEqual(initialWorkspaceAccess["accessRequests"], []);
       assert.equal((await workspaceHandler({
         method: "GET",
@@ -751,8 +768,12 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
       assert.equal(objectBody(removalReplay)["replayed"], true);
       assert.equal((await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/workspace" }, outsider)).statusCode, 404);
       const removedWorkspaceAccess = objectBody(await workspaceHandler({ method: "GET", path: "/api/workspace-access" }, outsider));
-      assert.equal(removedWorkspaceAccess["membership"], null);
-      assert.equal((removedWorkspaceAccess["accessRequests"] as Array<{ status: string }>)[0]?.status, "approved");
+      assert.equal(removedWorkspaceAccess["projectId"], outsiderProjectId);
+      assert.deepEqual(removedWorkspaceAccess["membership"], outsiderMembership);
+      assert.deepEqual(removedWorkspaceAccess["accessRequests"], []);
+      assert.equal((await workspaceHandler({ method: "GET", path: `/api/projects/${encodeURIComponent(String(outsiderProjectId))}/workspace` }, outsider)).statusCode, 200);
+      const formerSharedRequests = objectBody(await workspaceHandler({ method: "GET", path: "/api/projects/project-demo/access-requests/me" }, outsider));
+      assert.equal((formerSharedRequests["accessRequests"] as Array<{ status: string }>)[0]?.status, "approved");
 
       const editorMutation = await workspaceHandler({
         method: "POST",
@@ -2519,7 +2540,21 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         idempotencyKey: "runtime-stale-reference-agent-task",
       },
     }));
-    await waitForFailedTask(handler, staleReferenceAgentTask.task.task.id);
+    const failedServiceTask = await waitForFailedTask(handler, staleReferenceAgentTask.task.task.id);
+    assert.equal(failedServiceTask.task.task.requestedByActorId, undefined);
+    const accountLookupsBeforeRetry = [accountRouteLookups, accountProviderLookups];
+    const deniedServiceRetry = await handler({
+      method: "POST",
+      path: `/api/boards/board-demo/agent-tasks/${staleReferenceAgentTask.task.task.id}/retry`,
+      body: { expectedVersion: failedServiceTask.task.version },
+    }, googlePrincipal);
+    assert.equal(deniedServiceRetry.statusCode, 404);
+    assert.equal((objectBody(deniedServiceRetry)["rejection"] as { code: string }).code, "agent_task_not_found");
+    assert.deepEqual([accountRouteLookups, accountProviderLookups], accountLookupsBeforeRetry);
+    assert.deepEqual(taskAttemptBody(await handler({
+      method: "GET",
+      path: `/api/boards/board-demo/agent-tasks/${staleReferenceAgentTask.task.task.id}`,
+    })), failedServiceTask, "Denied retries do not enqueue a new attempt for the shared service worker.");
     const staleAgentCandidates = await handler({
       method: "GET",
       path: `/api/boards/board-demo/agent-tasks/${staleReferenceAgentTask.task.task.id}/candidate-sets`,

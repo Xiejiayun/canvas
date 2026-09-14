@@ -75,7 +75,11 @@ export function AccessRequestScreen({
   </main>;
 }
 
-export function WorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAccessGateProps) {
+export function WorkspaceAccessGate(props: WorkspaceAccessGateProps) {
+  return <AccountWorkspaceAccessGate key={props.user.actorId} {...props} />;
+}
+
+function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAccessGateProps) {
   const [state, setState] = useState<GateState>({ status: "loading" });
   const [selectedRole, setSelectedRole] = useState<RequestedWorkspaceRole>("editor");
   const [busy, setBusy] = useState(false);
@@ -155,6 +159,11 @@ export function WorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
 
   if (state.status === "loading") return <main className="access-shell"><div className="access-loading"><LoaderCircle size={23} /><strong>Checking workspace access…</strong></div></main>;
   if (state.status === "error") return <main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><XCircle size={22} /></span><small>Access check unavailable</small><h1>Canvas could not verify membership</h1><p>{state.message}</p></div><footer><button type="button" className="access-refresh" disabled={busy} onClick={checkAccess}>{busy ? <LoaderCircle size={15} /> : <RefreshCw size={15} />}Try again</button><button type="button" onClick={() => void onSignOut()}><LogOut size={15} />Sign out</button></footer></section></main>;
-  if (state.access.membership !== undefined) return children(state.access.membership);
+  if (state.access.membership !== undefined) {
+    if (state.access.membership.actor.actorId !== user.actorId) {
+      return <main className="access-shell"><section className="access-card"><p role="alert">Your Canvas account changed. Reload to open its workspace.</p><button type="button" onClick={() => window.location.reload()}>Reload Canvas</button></section></main>;
+    }
+    return children(state.access.membership);
+  }
   return <AccessRequestScreen user={user} access={state.access} selectedRole={selectedRole} busy={busy} message={message} onRoleChange={setSelectedRole} onRequest={submit} onRefresh={checkAccess} onSignOut={() => void onSignOut()} />;
 }

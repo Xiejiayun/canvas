@@ -19,6 +19,7 @@ import {
   type GitHubCopilotSdkPort,
 } from "../src/github-copilot-connection.js";
 import { ModelCredentialCipher } from "../src/model-connection.js";
+import { UserModelConnectionService } from "../src/model-connection-handler.js";
 
 const NOW = "2026-09-13T00:00:00.000Z";
 const FUTURE = "2026-09-13T02:00:00.000Z";
@@ -149,6 +150,79 @@ test("Copilot credentials cannot be copied across actor or tenant boundaries", a
   assert.throws(() => cipher.decrypt(original.credentialEnvelope, githubCopilotCredentialAad("tenant-2", "actor-1")));
   store.values.set(store.key("tenant-1", "actor-2"), { ...original, actorId: "actor-2" });
   await assert.rejects(() => service.status("actor-2"), /Connect GitHub again/u);
+});
+
+test("two Google actors refresh and generate with only their own Copilot credentials", async () => {
+  let now = NOW;
+  const entered = { a: deferred<void>(), b: deferred<void>() };
+  const refreshed = { a: deferred<GitHubCopilotCredential>(), b: deferred<GitHubCopilotCredential>() };
+  const refreshes: string[] = [];
+  const generations: Array<{ prototypeId: string; token: string }> = [];
+  const base = fixture();
+  const { service, store } = fixture({
+    now: () => now,
+    async refreshCredential(credential) {
+      const actor = credential.refreshToken === "refresh-a" ? "a" : credential.refreshToken === "refresh-b" ? "b" : undefined;
+      assert.ok(actor, "Only the requesting actor's refresh credential is accepted");
+      refreshes.push(actor);
+      entered[actor].resolve();
+      return refreshed[actor].promise;
+    },
+    sdk: {
+      ...base.sdk,
+      createProvider(options) {
+        return {
+          id: "github-copilot",
+          async generate(input) {
+            generations.push({ prototypeId: input.prototypeId, token: await options.tokenProvider() });
+            return { providerId: "github-copilot", document: generateDemoPrototype(input) };
+          },
+        };
+      },
+    },
+  });
+  const fallbackReads: string[] = [];
+  const models = new UserModelConnectionService({
+    async get(tenantId, actorId) { assert.equal(tenantId, "tenant-1"); fallbackReads.push(actorId); return undefined; },
+    async save() { throw new Error("Unexpected model connection save"); },
+    async delete() { throw new Error("Unexpected model connection deletion"); },
+  }, {
+    tenantId: "tenant-1", cipher, allowLoopbackHttp: false, copilot: service,
+    fetchImpl: async () => { throw new Error("No shared provider may be called"); },
+  });
+  for (const actor of ["a", "b"] as const) {
+    const connection = await service.connect(`google:${actor}`, {
+      githubUser: { id: actor === "a" ? "101" : "202", login: `github-${actor}` },
+      credential: { accessToken: `original-${actor}`, expiresAt: FUTURE, refreshToken: `refresh-${actor}` },
+    }, 0);
+    await service.save(`google:${actor}`, connection.version, { model: "model-1", timeoutMs: 60_000 });
+  }
+  now = FUTURE;
+  const generate = (actor: string, suffix: string) => models.generate(`google:${actor}`, {
+    intent: "Create an architecture diagram", prototypeId: `${actor}-${suffix}`, artifactKind: "diagram",
+  });
+  const pending = [generate("a", "1"), generate("b", "1"), generate("a", "2"), generate("b", "2")];
+  await Promise.all([entered.a.promise, entered.b.promise]);
+  refreshed.b.resolve({ accessToken: "fresh-b" });
+  refreshed.a.resolve({ accessToken: "fresh-a" });
+  const results = await Promise.all(pending);
+  assert.ok(results.every((result) => result.providerId === "github-copilot"));
+  assert.deepEqual(refreshes.sort(), ["a", "b"]);
+  assert.deepEqual([...generations].sort((a, b) => a.prototypeId.localeCompare(b.prototypeId)), [
+    { prototypeId: "a-1", token: "fresh-a" }, { prototypeId: "a-2", token: "fresh-a" },
+    { prototypeId: "b-1", token: "fresh-b" }, { prototypeId: "b-2", token: "fresh-b" },
+  ]);
+  assert.deepEqual(fallbackReads, []);
+
+  const second = await store.get("tenant-1", "google:b");
+  await service.disconnect("google:a", (await service.status("google:a")).version);
+  await assert.rejects(generate("a", "disconnected"));
+  await assert.rejects(generate("unconnected", "missing"));
+  await generate("b", "after-disconnect");
+  assert.deepEqual(await store.get("tenant-1", "google:b"), second);
+  assert.deepEqual(generations.at(-1), { prototypeId: "b-after-disconnect", token: "fresh-b" });
+  assert.equal(generations.length, 5);
+  assert.deepEqual(fallbackReads, ["google:a", "google:unconnected"]);
 });
 
 test("concurrent calls refresh once without changing the public settings version", async () => {

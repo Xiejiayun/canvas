@@ -2137,6 +2137,24 @@ const MIGRATIONS: readonly Migration[] = [
          UNIQUE NULLS NOT DISTINCT (tenant_id, project_id, board_id, actor_id, idempotency_key)`,
     ],
   },
+  {
+    version: 35,
+    name: "personal_workspaces",
+    statements: [
+      `CREATE TABLE user_personal_workspace (
+         tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
+         actor_id TEXT NOT NULL CHECK (actor_id <> ''),
+         project_id TEXT NOT NULL CHECK (project_id <> ''),
+         board_id TEXT NOT NULL CHECK (board_id <> ''),
+         created_at TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY (tenant_id, actor_id),
+         UNIQUE (tenant_id, project_id),
+         UNIQUE (tenant_id, board_id),
+         FOREIGN KEY (tenant_id, project_id, actor_id)
+           REFERENCES project_membership (tenant_id, project_id, actor_id)
+       )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

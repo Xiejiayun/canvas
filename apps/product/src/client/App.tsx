@@ -19,6 +19,7 @@ import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, Workspa
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
 import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
+import { clearWorkspaceBrowserCache } from "./workspace-browser-cache";
 import { createCanvasSessionsClient, withBoardScope, type CanvasSession } from "./canvas-sessions";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
@@ -247,8 +248,19 @@ export function IntentEntry({
   );
 }
 
-export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot, authUser, initialWorkspaceAccess, onSignOut, onConnectGoogle }: AppProps) {
-  const webProjectId = initialWorkspaceAccess?.projectId ?? "project-demo";
+export function App(props: AppProps) {
+  if (!isCanvasDesktop() && props.authUser !== undefined && props.initialWorkspaceAccess?.actor.actorId !== props.authUser.actorId) {
+    return <main className="session-loading">Checking workspace access…</main>;
+  }
+  const scope = isCanvasDesktop() ? "desktop" : JSON.stringify([props.authUser?.actorId ?? null, props.initialWorkspaceAccess?.projectId ?? null]);
+  const initialSnapshot = !isCanvasDesktop() && props.authUser !== undefined && props.initialSnapshot?.projectId !== props.initialWorkspaceAccess?.projectId ? undefined : props.initialSnapshot;
+  return <AccountWorkspace key={scope} {...props} initialSnapshot={initialSnapshot} />;
+}
+
+function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot, authUser, initialWorkspaceAccess, onSignOut, onConnectGoogle }: AppProps) {
+  const accountActorId = authUser?.actorId;
+  const accountProjectId = initialWorkspaceAccess?.projectId;
+  const webProjectId = accountActorId === undefined ? accountProjectId ?? "project-demo" : accountProjectId!;
   const usesWebCanvases = authUser !== undefined && !isCanvasDesktop() && injectedAdapter === undefined;
   const [webConnection, setWebConnection] = useState(() => ({
     adapter: createHttpProductAdapter({ projectId: webProjectId, boardId: typeof window === "undefined" ? undefined : new URL(window.location.href).searchParams.get("canvasId") ?? undefined }),
@@ -284,18 +296,27 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
   const adapter = useMemo(
     () => injectedAdapter ?? (isCanvasDesktop()
       ? createDesktopProductAdapter(window.canvasDesktop!)
-      : authUser === undefined
+      : accountActorId === undefined
         ? createLlmProductAdapter({
             connection: () => browserModels.generationConnection(),
             endpoint: import.meta.env.DEV ? "/api/dev/prototype-generation" : "/api/local/prototype-generation",
           })
         : webConnection.adapter),
-    [authUser, browserModels, injectedAdapter, webConnection],
+    [accountActorId, browserModels, injectedAdapter, webConnection],
   );
   const lifecycleApi = useMemo(() => injectedLifecycleApi ?? createLifecycleApi(), [injectedLifecycleApi]);
   const rendererSnapshot = useMemo(() => rendererSpikeSnapshot(), []);
   const initial = initialSnapshot ?? rendererSnapshot;
   const [state, dispatch] = useReducer(workspaceReducer, initial, createInitialWorkspaceState);
+  useEffect(() => {
+    if (accountActorId === undefined || accountProjectId === undefined || isCanvasDesktop()) return;
+    return () => {
+      canvasListRequest.current += 1;
+      canvasNavigationRequest.current += 1;
+      try { clearWorkspaceBrowserCache(accountProjectId, window.localStorage); } catch { /* Storage may be unavailable. */ }
+      try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, false); } catch { /* Storage may be unavailable. */ }
+    };
+  }, [accountActorId, accountProjectId]);
   const failedInitialGeneration = state.boardId !== undefined && state.boardRevision === undefined
     && state.busyGenerationIds.length === 0 && state.prototypes.length > 0 && state.prototypes.every((prototype) => prototype.status === "failed");
   const pendingCanvasChanges = state.busyGenerationIds.length > 0 || state.boardId !== undefined && state.syncStatus !== "saved" && !failedInitialGeneration;

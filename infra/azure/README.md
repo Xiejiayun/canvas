@@ -182,8 +182,8 @@ not contain defaults.
 | `postgres-connection-string` | Product | Complete TLS `DATABASE_URL` for database `canvas` |
 | `google-client-id` | Product | Non-empty Google OAuth Web client ID ending in `.apps.googleusercontent.com` |
 | `google-client-secret` | Product | Non-empty secret issued for that same Web client |
-| `workspace-owner-emails` | Product | 1–50 exact valid emails; every owner must pass the access allowlist |
-| `auth-allowed-emails` | Product | 1–500 exact valid Google emails; no wildcard/domain shorthand |
+| `workspace-owner-emails` | Product | 1–50 exact valid legacy workspace owner emails; retain in public mode; owners must pass any configured allowlist |
+| `auth-allowed-emails` | Product, only when `googleAccessRestricted=true` | 1–500 exact valid Google emails; omitted entirely in public mode; no wildcard/domain shorthand |
 | `webhook-signing-root` | Product file mount | Exactly 32 random bytes encoded as canonical unpadded base64url (43 characters) |
 | `model-connection-encryption-key` | Product file mount | Exactly 32 random bytes encoded as canonical unpadded base64url (43 characters); encrypts per-user provider API keys |
 | `browser-runner-token` | Product and Runner file mounts | Generate at least 24 unpredictable characters; 32 random bytes as base64url is recommended |
@@ -205,6 +205,16 @@ using the user-assigned runtime identity. The Google client secret, webhook root
 Browser Runner token, and optional Aerial key are mounted as files; the database
 URL, Google client ID, and access lists are injected as Container Apps secret
 references. The MCP app receives no database or Google secret.
+
+Google login is public by default (`googleAccessRestricted=false`): any verified
+Google account can sign in, and no `auth-allowed-emails` secret is required or
+injected. To limit sign-in, choose `true` and supply a non-empty email allowlist.
+Keep `workspace-owner-emails` in both modes. It initializes the legacy workspace;
+it does not grant access to users' personal workspaces. Each other Google actor
+receives a separate home project and board, while existing explicit shares keep
+their permissions. GitHub Copilot credentials belong to each Canvas account,
+independent of workspace membership. The backend decrypts the account's token to
+run Copilot as that user; sharing a project does not share a token.
 
 ## 3. Build and push immutable images
 
@@ -245,6 +255,7 @@ az deployment group what-if `
                browserRunnerImage=$browserRunnerImage `
                mcpImage=$mcpImage `
                revisionSuffix=$revisionSuffix `
+               googleAccessRestricted=false `
                providerMode=fake
 
 az deployment group create `
@@ -257,6 +268,7 @@ az deployment group create `
                browserRunnerImage=$browserRunnerImage `
                mcpImage=$mcpImage `
                revisionSuffix=$revisionSuffix `
+               googleAccessRestricted=false `
                providerMode=fake
 ```
 
@@ -328,6 +340,16 @@ The URI must exactly match the value derived by the workload deployment. A
 placeholder or deleted client ID produces Google's `401 invalid_client` and cannot
 be repaired in Canvas code.
 
+In **Google Auth Platform > Audience**, select **External** and use **Publish
+app** for the production release. Canvas requests only `openid email profile`;
+Google exempts those basic scopes from Testing mode's test-user list and
+seven-day authorization expiry. Additional scopes may remove that exception
+and require verification. Branding verification is separate. Check the actual
+console state and complete sign-in with an unrelated external Google account;
+HTTP health checks cannot establish Google account eligibility. See
+[Google's Audience documentation](https://support.google.com/cloud/answer/15549945?hl=en)
+and [Canvas Google Auth setup](../../docs/GOOGLE_AUTH.md).
+
 ## 5. Probes and post-deploy verification
 
 The deployed probe contract is:
@@ -343,7 +365,10 @@ and readiness `200` with `{"status":"ready"}`. Product readiness returns `503`
 until its runtime is usable. MCP probes send its exact default FQDN as the `Host`
 header because MCP rejects non-allowlisted hosts. Also verify
 `GET /api/auth/config` is `200`, reports Google login enabled, development auth
-disabled, and restricted access, and exposes no client secret. A real Browser
+disabled, and `accessRestricted` equal to the selected `googleAccessRestricted`
+parameter, and exposes no client secret. The verifier takes
+`--google-access-restricted false` (default) or `true` and rejects policy drift
+in either direction. A real Browser
 Runner session must be exercised from Product during staging; Product uses
 `http://127.0.0.1:3200`, while no public Runner ingress exists.
 
@@ -393,6 +418,7 @@ Workflow inputs remain owner-supplied:
 | `monthly_budget_usd` | Required positive monthly budget |
 | `budget_alert_emails_json` | Non-empty JSON string array |
 | `provider_mode` | `fake` or `aerial` |
+| `google_access_restricted` | Boolean, defaults to `false`; `true` requires and injects the Google email allowlist |
 | `aerial_base_url` | Required usable HTTPS URL only in Aerial mode |
 | `image_model_id` | Optional, at most 160 characters; empty disables Aerial image generation |
 | `custom_domain` | Optional DNS-validated lowercase Product hostname |
@@ -400,6 +426,14 @@ Workflow inputs remain owner-supplied:
 
 The workflow does not look up or select values from the owner's unrelated Azure
 resources.
+
+The existing production app uses the separate **Deploy Canvas** workflow, which
+patches its current template. Set repository variable `GOOGLE_ACCESS_RESTRICTED`
+to the lowercase string `false` (also the default when absent) for public login.
+That release removes both `AUTH_ALLOWED_EMAILS` and `AUTH_ALLOWED_DOMAINS` while
+retaining `WORKSPACE_OWNER_EMAILS`, secret mounts, and the original rollback
+template. `true` preserves an existing non-empty allowlist and checks for
+restricted access after deployment. See [Google Auth setup](../../docs/GOOGLE_AUTH.md).
 
 Before dependency installation, repository verification, or Azure login, the
 workflow runs the shared deployment-input preflight with `--require-oidc`. The

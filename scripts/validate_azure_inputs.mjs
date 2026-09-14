@@ -80,6 +80,8 @@ export function validateAzureDeploymentInputs(raw) {
   const parsedBudgetEmails = budgetEmails(raw.budgetAlertEmailsJson);
   const providerMode = text(raw.providerMode, "provider_mode");
   if (!PROVIDER_MODES.has(providerMode)) throw new Error("provider_mode must be fake or aerial");
+  const googleAccessRestricted = text(raw.googleAccessRestricted ?? "false", "google_access_restricted");
+  if (googleAccessRestricted !== "true" && googleAccessRestricted !== "false") throw new Error("google_access_restricted must be true or false");
   const parsedAerialBaseUrl = aerialBaseUrl(raw.aerialBaseUrl, providerMode);
   const imageModelId = text(raw.imageModelId, "image_model_id", { allowEmpty: true, maxLength: 160 });
   const parsedCustomDomain = customDomain(raw.customDomain);
@@ -98,6 +100,7 @@ export function validateAzureDeploymentInputs(raw) {
     monthlyBudgetUsd,
     budgetAlertEmails: parsedBudgetEmails,
     providerMode,
+    googleAccessRestricted: googleAccessRestricted === "true",
     aerialBaseUrl: parsedAerialBaseUrl,
     imageModelId,
     customDomain: parsedCustomDomain,
@@ -114,6 +117,7 @@ export function azureDeploymentInputsFromEnv(env) {
     monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,
     budgetAlertEmailsJson: env.BUDGET_ALERT_EMAILS_JSON,
     providerMode: env.PROVIDER_MODE,
+    googleAccessRestricted: env.GOOGLE_ACCESS_RESTRICTED ?? "false",
     aerialBaseUrl: env.AERIAL_BASE_URL ?? "",
     imageModelId: env.IMAGE_MODEL_ID ?? "",
     customDomain: env.CUSTOM_DOMAIN ?? "",

@@ -8,7 +8,9 @@ only its SHA-256 hash.
 
 ## Google Cloud configuration
 
-1. Configure the OAuth consent screen in Google Cloud.
+1. In **Google Auth Platform > Audience**, choose **External** so Google accounts
+   outside the project's organization can sign in. Use **Publish app** for the
+   intended production release and verify that the status is **In production**.
 2. Create an OAuth 2.0 Client ID with application type **Web application**.
 3. Add the exact production redirect URI:
 
@@ -18,6 +20,19 @@ only its SHA-256 hash.
 
 4. Keep the client secret out of git. The Azure deployment mounts its Key Vault
    reference as a Container Apps secret file.
+
+Canvas requests only `openid email profile`. Google's
+[Audience documentation](https://support.google.com/cloud/answer/15549945?hl=en)
+explicitly exempts these basic sign-in scopes from the Testing mode test-user
+list, warning, and seven-day authorization expiry rules. Do not diagnose every
+external login failure as a missing test user. Adding other Google scopes can
+remove that exception and require scope verification. Branding verification for
+an app name or logo is separate; follow the Google console's actual requirements.
+Google Workspace account policies can still restrict authorization.
+
+The consent-screen audience and publishing status must be checked in the Google
+console. A healthy Canvas endpoint or a redirect reaching Google does not prove
+that an unrelated external account can complete sign-in.
 
 ## Runtime settings
 
@@ -49,14 +64,60 @@ When both allowlists are empty, any Google account with a verified email may
 sign in. When either list is configured, an exact email or exact email domain
 must match. Session lifetime is bounded to 1–720 hours.
 
-`WORKSPACE_OWNER_EMAILS` is mandatory in production. A matching authenticated
-Google identity is atomically persisted as a Project `owner`; other signed-in
-accounts remain unable to discover the Project without a persisted membership.
-Owners manage membership and access requests through the persisted collaboration
-surface. In non-production environments with no configured owner, the first
-authenticated human becomes the initial owner. Current access is available at
+The deployment default is public Google login. `infra/azure/workload.bicep`
+accepts `googleAccessRestricted=false`; the manual **Deploy Azure** workflow uses
+the matching `google_access_restricted` input. Public mode omits the Google email
+allowlist environment variable and its Key Vault reference. Restricted mode
+requires the `auth-allowed-emails` secret and verifies that access is restricted.
+
+The existing production **Deploy Canvas** workflow uses repository variable
+`GOOGLE_ACCESS_RESTRICTED`, which defaults to the lowercase string `false`.
+Its release patch removes both `AUTH_ALLOWED_EMAILS` and `AUTH_ALLOWED_DOMAINS`
+from Product in public mode. Set it to `true` only after configuring an existing
+non-empty allowlist; this mode preserves that policy. The deployment verifies
+the selected `accessRestricted` value and retains the previous policy in its
+rollback template. This deployment setting is not an application runtime flag.
+
+`WORKSPACE_OWNER_EMAILS` remains mandatory in production and must be retained
+when opening Google login. It bootstraps the legacy workspace; it does not grant
+administrators automatic membership in another user's personal workspace. The
+first configured legacy owner keeps the existing default workspace as their
+home. Other Google identities receive a separate home project and board, owned
+by their stable Canvas actor. They cannot discover another person's project
+without persisted membership. Existing explicit shares retain their permissions.
+Owners manage membership and access requests through the collaboration surface.
+Current access is available at
 `GET /api/projects/:projectId/membership` with server-derived `owner`, `editor`,
 `commenter`, or `viewer` role and capability flags.
+
+## Personal GitHub Copilot connections
+
+Google login identifies the Canvas account. Each signed-in user then connects
+their own GitHub account under account settings and authorizes GitHub Copilot.
+Google and GitHub email addresses do not need to match: the connection is bound
+to the authenticated Canvas actor and the GitHub identity returned by GitHub.
+Model access and usage follow that GitHub account's Copilot entitlement.
+
+Provider credentials are account-scoped, separate from workspace membership.
+Sharing a workspace does not share its owner's GitHub token. The server resolves
+credentials using the authenticated actor, encrypts them with actor/tenant-bound
+associated data, and supplies that actor's token to an isolated Copilot SDK
+session. Another account must connect its own provider before using it.
+
+Interactive canvas generation and editing, plus workflow Diagram/Prototype
+generation, use the requester's account connection. AI List/Table, Research,
+Deep Research, Browser, Image, and folder synthesis do not yet have personal
+provider adapters. Signed-in users receive `account_model_not_supported` for
+those AI operations instead of using the server's service credentials. Manual
+List/Table content, existing research data, and normal canvas exports remain
+available. Service automation and local development keep their explicitly
+configured service providers.
+
+The Canvas backend receives and can use these credentials to act as the user.
+Encryption protects stored credentials and account isolation prevents accidental
+cross-user use; it does not make the backend unable to decrypt credentials.
+See [GitHub Copilot setup](GITHUB_COPILOT.md) for OAuth configuration, reconnect,
+disconnect, and the verification boundary for real inference.
 
 ## Public and protected endpoints
 
