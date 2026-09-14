@@ -7,6 +7,7 @@ import { Pool } from "pg";
 import {
   createPgSqlClient,
   migratePostgresPersistence,
+  PostgresCanvasStore,
   PostgresPersistenceAdapter,
   PostgresProjectMembershipStore,
   type SqlClient,
@@ -55,6 +56,7 @@ test("personal homes are atomic, durable, and isolated in PostgreSQL", { timeout
         assert.equal(snapshot?.document.projectId, scope.projectId);
         assert.deepEqual(snapshot?.document.elements, {});
         assert.equal(snapshot?.boardSequence, 0);
+        assert.equal((await new PostgresCanvasStore(sql).get(config.tenantId, scope.projectId, scope.boardId))?.createdBy, owner);
       }
       assert.deepEqual(await directory().findByProject(a.projectId), a);
       assert.equal(await directory().ownerOfProject(a.projectId), "alice");
@@ -72,6 +74,20 @@ test("personal homes are atomic, durable, and isolated in PostgreSQL", { timeout
       assert.equal(rows.rowCount, 1);
       assert.equal((await pool.query("SELECT * FROM board_snapshot WHERE board_id = $1", [homes[0]!.boardId])).rowCount, 1);
       assert.equal((await pool.query("SELECT * FROM project_membership WHERE tenant_id = $1 AND project_id = $2", [config.tenantId, homes[0]!.projectId])).rowCount, 1);
+    });
+
+    await t.test("registered secondary canvases resolve their owning project's stable home", async () => {
+      const first = await directory().home(person("alice"));
+      const secondary = { projectId: first.projectId, boardId: "a242c2dd-f9cc-4f27-a22f-bfbc95b75bc9" };
+      await seed(sql, secondary);
+      assert.equal(await directory().findByBoard(secondary.boardId), undefined, "An unregistered snapshot cannot be used to discover a private project.");
+      await new PostgresCanvasStore(sql).create({
+        tenantId: config.tenantId, projectId: first.projectId, canvasId: secondary.boardId,
+        title: "Alice's second canvas", intent: "", createdBy: "alice", createdAt: NOW,
+      });
+      assert.deepEqual(await directory().findByBoard(secondary.boardId), first);
+      const other = new PersonalWorkspaceDirectory(sql, { ...config, tenantId: "unrelated-tenant" }, seed);
+      assert.equal(await other.findByBoard(secondary.boardId), undefined);
     });
 
     await t.test("only the first configured owner can adopt the unchanged legacy workspace once", async () => {

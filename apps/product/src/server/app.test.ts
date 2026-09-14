@@ -88,6 +88,19 @@ function authService(input: {
 
 const routeCases = [
   {
+    name: "Canvas history list",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/canvases",
+  },
+  {
+    name: "create an independent Canvas",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/canvases",
+    body: { canvasId: "3a44cf0d-7422-46bb-97a2-4f6e01d20350", title: "New canvas", intent: "A new brief" },
+  },
+  {
     name: "workspace access",
     handler: "workspace",
     method: "GET",

@@ -62,6 +62,7 @@ export class OutboxRelayProjectionPump {
   readonly #emptyBoardReadModel: BoardReadModel;
   #cursor: OutboxRelayPumpCursor | undefined;
   #optionsBoardId: string | undefined;
+  #lastBoardId: string | undefined;
 
   constructor(options: OutboxRelayProjectionPumpOptions) {
     this.#boardProjectionOptions = options.boardProjectionOptions;
@@ -90,15 +91,16 @@ export class OutboxRelayProjectionPump {
   }
 
   snapshot(boardId?: string): OutboxRelayPumpSnapshot {
-    if (boardId === undefined && this.#boardReadModels.size > 1) throw new Error("Specify boardId when reading a pump with multiple boards.");
-    const boardReadModel = boardId === undefined
+    const selectedBoardId = boardId ?? this.#lastBoardId;
+    const boardReadModel = selectedBoardId === undefined
       ? this.#boardReadModels.values().next().value ?? this.#emptyBoardReadModel
-      : this.#boardReadModels.get(boardId);
+      : this.#boardReadModels.get(selectedBoardId);
     if (boardReadModel === undefined) throw new Error(`Unknown board: ${boardId}`);
     return withCursor(
       {
         collectedEventIds: this.#events.map((event) => event.eventId),
         boardReadModel: cloneBoardReadModel(boardReadModel),
+        boardReadModels: new Map([...this.#boardReadModels].map(([id, model]) => [id, cloneBoardReadModel(model)])),
         lineageStore: {
           getLineage: (originalTransactionId) =>
             this.#lineageStore.getLineage(originalTransactionId),
@@ -190,6 +192,7 @@ export class OutboxRelayProjectionPump {
     if (boardId !== undefined) {
       this.#optionsBoardId ??= boardId;
       this.#boardReadModels.set(boardId, boardProjection.readModel);
+      this.#lastBoardId = boardId;
     }
   }
 }

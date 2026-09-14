@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
@@ -98,7 +99,7 @@ test("private workspaces route every runtime surface to the signed-in Google acc
     return { projectId: scope.projectId, boardId: scope.boardId };
   };
   const generate = async (identity: ProductRequestIdentity, scope: Home): Promise<Draft> => {
-    const created = status(await call("workspaceHandler", identity, "POST", `${projectPath(scope)}/generations`, {
+    const created = status(await call("workspaceHandler", identity, "POST", `${projectPath(scope)}/generations?boardId=${encodeURIComponent(scope.boardId)}`, {
       idempotencyKey: "same-key-for-each-user", intent: "A browser connects to an API and a database",
       kind: "architecture", scope: "project", anchor: { x: 80, y: 120 },
     }), 201, "own account generation");
@@ -244,6 +245,78 @@ test("private workspaces route every runtime surface to the signed-in Google acc
       status(await call("workspaceHandler", BOB, "GET", `${projectPath(alice)}/workspace`), 404, "cross-user denial after restart");
       const graphRead = status(await call("workflowGraphHandler", BOB, "GET", `${projectPath(bob)}/workflows/${encodeURIComponent(graphId)}`), 200, "restored own workflow");
       assert.equal((graphRead.body as { graph: { projectId: string } }).graph.projectId, bob.projectId);
+    });
+
+    await t.test("each private project supports independent registered canvases without cross-user board access", async () => {
+      const secondary = async (identity: ProductRequestIdentity, primary: Home) => {
+        const boardId = randomUUID();
+        status(await call("workspaceHandler", identity, "POST", `${projectPath(primary)}/canvases`, {
+          canvasId: boardId, title: `${identity.displayName}'s second canvas`, intent: "An independent canvas",
+        }), 201, "create personal secondary canvas");
+        return { projectId: primary.projectId, boardId };
+      };
+      const [aliceSecond, bobSecond] = await Promise.all([secondary(ALICE, alice), secondary(BOB, bob)]);
+      const aliceHomeBefore = await boards.getLatestBoardSnapshot(alice.boardId);
+      const bobHomeBefore = await boards.getLatestBoardSnapshot(bob.boardId);
+      const start = generatedBy.length;
+      const [secondDraftA, secondDraftB] = await Promise.all([generate(ALICE, aliceSecond), generate(BOB, bobSecond)]);
+      assert.deepEqual(generatedBy.slice(start).sort(), [ALICE.actorId, BOB.actorId].sort());
+      assert.notEqual(secondDraftA.revision.artifactId, aliceDraft.revision.artifactId);
+      assert.notEqual(secondDraftB.revision.artifactId, bobDraft.revision.artifactId);
+      assert.deepEqual(await boards.getLatestBoardSnapshot(alice.boardId), aliceHomeBefore);
+      assert.deepEqual(await boards.getLatestBoardSnapshot(bob.boardId), bobHomeBefore);
+      for (const [identity, primary, second] of [[ALICE, alice, aliceSecond], [BOB, bob, bobSecond]] as const) {
+        const listed = status(await call("workspaceHandler", identity, "GET", `${projectPath(primary)}/canvases`), 200, "own personal canvas catalog");
+        const canvasIds = (listed.body as { canvases: Array<{ canvasId: string }> }).canvases.map((canvas) => canvas.canvasId).sort();
+        assert.deepEqual(canvasIds, [primary.boardId, second.boardId].sort());
+        status(await call("presenceHandler", identity, "GET", `${boardPath(second)}/presence/jobs`), 200, "registered secondary board dispatch");
+      }
+      const beforeForeign = { providers: providerSelections.length, generations: generatedBy.length };
+      status(await call("workspaceHandler", ALICE, "GET", `${projectPath(bob)}/canvases`), 404, "foreign canvas catalog");
+      status(await call("workspaceHandler", ALICE, "POST", `${projectPath(bob)}/canvases`, { canvasId: randomUUID(), title: "Forbidden", intent: "" }), 404, "foreign canvas creation");
+      status(await call("workspaceHandler", ALICE, "GET", `${projectPath(alice)}/workspace?boardId=${bobSecond.boardId}`), 404, "foreign registered board in own project query");
+      status(await call("workspaceHandler", ALICE, "POST", `${projectPath(alice)}/generations?boardId=${bobSecond.boardId}`, {}), 404, "foreign registered board generation");
+      status(await call("presenceHandler", ALICE, "GET", `${boardPath(bobSecond)}/presence/jobs`), 404, "foreign registered board route");
+      status(await call("handler", ALICE, "POST", `${boardPath(bobSecond)}/agent-tasks`, {}), 404, "foreign secondary board agent creation");
+      status(await call("candidateHandler", ALICE, "GET", `${boardPath(bobSecond)}/candidate-sets/${encodeURIComponent(candidateId)}/preview`), 404, "foreign secondary board candidate access");
+      assert.deepEqual({ providers: providerSelections.length, generations: generatedBy.length }, beforeForeign);
+
+      const secondGraph = status(await call("workflowGraphHandler", ALICE, "POST", `${projectPath(alice)}/workflows?boardId=${aliceSecond.boardId}`, {
+        idempotencyKey: "secondary-generation-workflow",
+        blocks: [
+          { blockId: "brief", kind: "input", label: "Private brief", position: { x: 0, y: 0 }, config: { text: "A second canvas diagram" } },
+          { blockId: "diagram", kind: "diagram", label: "Diagram", position: { x: 500, y: 0 }, config: { intent: "Show a browser and API" } },
+        ],
+        edges: [{ edgeId: "instructions", sourceBlockId: "brief", sourcePortId: "value", targetBlockId: "diagram", targetPortId: "instructions" }],
+      }), 201, "secondary-board workflow create");
+      const secondGraphId = (secondGraph.body as { graph: { graphId: string } }).graph.graphId;
+      const started = status(await call("workflowRunHandler", ALICE, "POST", `${projectPath(alice)}/workflows/${encodeURIComponent(secondGraphId)}/runs?boardId=${aliceSecond.boardId}`, { idempotencyKey: "secondary-run" }), 202, "secondary-board workflow queue");
+      const secondRunId = (started.body as { snapshot: { run: { runId: string } } }).snapshot.run.runId;
+      for (let attempt = 0; ; attempt += 1) {
+        const response = status(await call("workflowRunHandler", ALICE, "GET", `${projectPath(alice)}/workflow-runs/${encodeURIComponent(secondRunId)}?boardId=${aliceSecond.boardId}`), 200, "secondary-board workflow progress");
+        const snapshot = (response.body as { snapshot: { status: string } }).snapshot;
+        if (snapshot.status === "succeeded") break;
+        assert.ok(attempt < 200 && ["queued", "running"].includes(snapshot.status), JSON.stringify(response.body));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      assert.equal(generatedBy.at(-1), ALICE.actorId);
+      assert.deepEqual(await boards.getLatestBoardSnapshot(alice.boardId), aliceHomeBefore, "A secondary-board workflow must never write to the user's home board.");
+      assert.equal(Object.keys((await boards.getLatestBoardSnapshot(aliceSecond.boardId))!.document.elements).length, 2);
+      assert.equal(Object.keys((await boards.getLatestBoardSnapshot(bobSecond.boardId))!.document.elements).length, 1);
+      status(await call("workflowGraphHandler", ALICE, "GET", `${projectPath(alice)}/workflows/${encodeURIComponent(secondGraphId)}`), 404, "secondary workflow stays scoped to its canvas");
+
+      await runtime.stop();
+      runtime = createRuntime();
+      await runtime.start();
+      assert.deepEqual(await home(ALICE), alice);
+      assert.deepEqual(await home(BOB), bob);
+      for (const [identity, second] of [[ALICE, aliceSecond], [BOB, bobSecond]] as const) {
+        const reopened = status(await call("workspaceHandler", identity, "GET", `${projectPath(second)}/workspace?boardId=${second.boardId}`), 200, "secondary canvas survives restart");
+        assert.equal((reopened.body as { boardId: string }).boardId, second.boardId);
+        status(await call("presenceHandler", identity, "GET", `${boardPath(second)}/presence/jobs`), 200, "secondary board scope restored after restart");
+      }
+      status(await call("workspaceHandler", BOB, "GET", `${projectPath(bob)}/workspace?boardId=${aliceSecond.boardId}`), 404, "cross-user secondary board denied after restart");
+      assert.equal(runtime.isReady(), true);
     });
   } catch (error) {
     failure = error;

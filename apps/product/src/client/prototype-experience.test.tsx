@@ -63,7 +63,8 @@ describe("Web and Mobile prototype experience", () => {
     const document = prototypeDocumentForContext(snapshot.prototypes[0]!);
     expect(document.kind === "ui" && document.experience?.layout).toBe("responsive");
     expect(snapshot.conversations[1]?.text).toContain("reference example");
-    const loaded = workspaceReducer(createInitialWorkspaceState(), { type: "workspaceLoaded", placeholderId: "example", snapshot });
+    const pending = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "example", anchor: { x: 0, y: 0 }, kind: "mobile" });
+    const loaded = workspaceReducer(pending, { type: "workspaceLoaded", placeholderId: "example", snapshot });
     expect(loaded.syncStatus).toBe("local");
   });
 

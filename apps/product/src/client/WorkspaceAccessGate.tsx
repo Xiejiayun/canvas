@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, CheckCircle2, Clock3, LoaderCircle, LockKeyhole, LogOut, RefreshCw, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, Clock3, LoaderCircle, LockKeyhole, LogOut, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
 
 import type { AuthUser } from "./auth-client";
-import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { nextClientId } from "./client-id";
 import {
   loadWorkspaceEntryAccess,
@@ -58,7 +57,7 @@ export function AccessRequestScreen({
   const latest = access.accessRequests[0];
   return <main className="access-shell">
     <a className="skip-link" href="#access-content">Skip to main content</a>
-    <header className="access-header"><div><span><CanvasBrandIcon size={34} /></span><strong>Canvas</strong></div><div className="access-account"><span>{user.displayName.slice(0, 1)}</span><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button type="button" onClick={onSignOut} aria-label="Sign out"><LogOut size={15} /></button></div></header>
+    <header className="access-header"><div><span><ShieldCheck size={17} /></span><strong>Canvas</strong></div><div className="access-account"><span>{user.displayName.slice(0, 1)}</span><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button type="button" onClick={onSignOut} aria-label="Sign out"><LogOut size={15} /></button></div></header>
     <section className="access-card" id="access-content" aria-live="polite">
       <div className="access-intro"><span><LockKeyhole size={22} /></span><small>Protected workspace</small><h1>Request access to Canvas</h1><p>You are signed in, but this Google account is not a member of the workspace yet. Choose the role you need and an Owner can approve it.</p></div>
       {latest === undefined ? null : <div className={`access-status ${latest.status}`}>

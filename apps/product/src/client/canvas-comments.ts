@@ -1,3 +1,5 @@
+import { withBoardScope } from "./canvas-sessions";
+
 export type CanvasCommentStatus = "open" | "resolved";
 
 export type CanvasCommentAnchor =
@@ -149,15 +151,16 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   return body;
 }
 
-export async function loadCanvasComments(projectId: string): Promise<CanvasCommentThread[]> {
-  return parseCanvasComments(await requestJson(`/api/projects/${encodeURIComponent(projectId)}/comments`));
+export async function loadCanvasComments(projectId: string, boardId?: string): Promise<CanvasCommentThread[]> {
+  return parseCanvasComments(await requestJson(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}/comments`, boardId)));
 }
 
 export async function createCanvasComment(
   projectId: string,
   input: { anchor: CanvasCommentAnchor; body: string; idempotencyKey: string },
+  boardId?: string,
 ): Promise<CanvasCommentThread> {
-  return parseCommentMutation(await requestJson(`/api/projects/${encodeURIComponent(projectId)}/comments`, {
+  return parseCommentMutation(await requestJson(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}/comments`, boardId), {
     method: "POST",
     body: JSON.stringify(input),
   }));
@@ -168,8 +171,9 @@ export async function replyToCanvasComment(
   threadId: string,
   body: string,
   idempotencyKey: string,
+  boardId?: string,
 ): Promise<CanvasCommentThread> {
-  return parseCommentMutation(await requestJson(`/api/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(threadId)}/replies`, {
+  return parseCommentMutation(await requestJson(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(threadId)}/replies`, boardId), {
     method: "POST",
     body: JSON.stringify({ body, expectedStatus: "open", idempotencyKey }),
   }));
@@ -181,8 +185,9 @@ export async function changeCanvasCommentStatus(
   expectedStatus: CanvasCommentStatus,
   status: CanvasCommentStatus,
   idempotencyKey: string,
+  boardId?: string,
 ): Promise<CanvasCommentThread> {
-  return parseCommentMutation(await requestJson(`/api/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(threadId)}/status`, {
+  return parseCommentMutation(await requestJson(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(threadId)}/status`, boardId), {
     method: "POST",
     body: JSON.stringify({ expectedStatus, status, idempotencyKey }),
   }));

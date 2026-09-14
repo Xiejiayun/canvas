@@ -45,6 +45,11 @@ jobs:
       - name: Verify workspace
         run: pnpm verify
 
+      - name: Verify personal workspaces and durable Canvas sessions
+        run: |
+          pnpm --filter @societas/persistence-postgres exec tsx --test --test-concurrency=1 --test-name-pattern='\[(CV|CC|PM)' test-postgres/postgres.contract.test.ts
+          pnpm --filter @societas/product-runtime exec tsx --test --test-concurrency=1 test-postgres/canvas-session.contract.test.ts test-postgres/personal-workspace.contract.test.ts test-postgres/personal-workspace-runtime.contract.test.ts
+
       - name: Verify existing Canvas deployment tooling
         run: node --test scripts/test/canvas_deployment.test.mjs
 

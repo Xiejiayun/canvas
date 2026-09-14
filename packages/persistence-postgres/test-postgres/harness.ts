@@ -136,6 +136,7 @@ export function sqlState(error: unknown): string | undefined {
 export class PostgresContractHarness {
   #container: StartedPostgreSqlContainer | undefined;
   #adminPool: Pool | undefined;
+  #adminClientClosures: Promise<void>[] = [];
 
   async start(): Promise<void> {
     try {
@@ -147,6 +148,9 @@ export class PostgresContractHarness {
       this.#adminPool = new Pool({
         connectionString: this.#container.getConnectionUri(),
         max: 8,
+      });
+      this.#adminPool.on("connect", (client) => {
+        this.#adminClientClosures.push(new Promise<void>((resolve) => { client.once("end", resolve); }));
       });
       await this.#adminPool.query("SELECT 1");
     } catch (error) {
@@ -165,6 +169,8 @@ export class PostgresContractHarness {
     this.#adminPool = undefined;
     this.#container = undefined;
     await adminPool?.end();
+    await Promise.all(this.#adminClientClosures);
+    this.#adminClientClosures = [];
     await container?.stop();
   }
 
@@ -193,7 +199,13 @@ export class PostgresContractHarness {
       });
     } finally {
       await pool.end();
-      await adminPool.query(`DROP DATABASE ${quoteDatabaseIdentifier(name)} WITH (FORCE)`);
+      // pg-pool removes clients from its bookkeeping before their sockets close.
+      // Wait for every pool in this database, including callers' secondary pools.
+      await waitForCondition(
+        async () => (await adminPool.query("SELECT COUNT(*)::int AS count FROM pg_stat_activity WHERE datname = $1", [name])).rows[0]?.count === 0,
+        async () => `Test database connections did not close: ${JSON.stringify((await adminPool.query("SELECT pid, state FROM pg_stat_activity WHERE datname = $1", [name])).rows)}`,
+      );
+      await adminPool.query(`DROP DATABASE ${quoteDatabaseIdentifier(name)}`);
     }
   }
 

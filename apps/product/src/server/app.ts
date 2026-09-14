@@ -810,6 +810,8 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   registerPostRoute(app, "/api/projects/:projectId/presence/sessions", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/presence/sessions/:sessionId/leave", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/workspace", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/canvases", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/canvases", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/membership", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);

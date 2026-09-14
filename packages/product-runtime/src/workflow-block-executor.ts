@@ -1267,7 +1267,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       const intent = [block.config.intent, instructions].filter((value) => value.length > 0).join("\n\n");
       const response = await this.#deps.workspaceHandler({
         method: "POST",
-        path: `/api/projects/${encodeURIComponent(this.#config.projectId)}/generations`,
+        path: `/api/projects/${encodeURIComponent(this.#config.projectId)}/generations?boardId=${encodeURIComponent(input.graph.boardId)}`,
         body: {
           idempotencyKey: ["workflow", input.runId, block.blockId, input.fanoutItemId]
             .filter((part) => part !== undefined)

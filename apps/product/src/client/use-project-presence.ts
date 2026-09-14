@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { withBoardScope } from "./canvas-sessions";
 
 import type { Viewport } from "./model";
 import {
@@ -85,7 +86,7 @@ export function useProjectPresence(input: {
     if (input.projectId === undefined || input.boardId === undefined) return;
     sequence.current += 1;
     const current = local.current;
-    await json(await fetch(`/api/projects/${encodeURIComponent(input.projectId)}/presence/sessions`, {
+    await json(await fetch(withBoardScope(`/api/projects/${encodeURIComponent(input.projectId)}/presence/sessions`, input.boardId), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -158,7 +159,7 @@ export function useProjectPresence(input: {
       stopped = true;
       controller.abort();
       sequence.current += 1;
-      void fetch(`/api/projects/${encodeURIComponent(input.projectId!)}/presence/sessions/${encodeURIComponent(activeSessionId)}/leave`, {
+      void fetch(withBoardScope(`/api/projects/${encodeURIComponent(input.projectId!)}/presence/sessions/${encodeURIComponent(activeSessionId)}/leave`, input.boardId), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sequence: sequence.current }),

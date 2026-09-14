@@ -137,6 +137,30 @@ test("empty source drains as a deterministic no-op", async () => {
   assert.equal(subject.snapshot().boardReadModel.boardRevision, 0);
 });
 
+test("interleaved canvas events drain and recover without mixing board revisions", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const first = await port.appendOutboxEvent(event(1));
+  const other = event(1);
+  other.eventId = "other-board-event";
+  other.boardId = "board-2";
+  const otherTransaction = (other.payload as Record<string, unknown>)["transaction"] as BoardTransaction;
+  otherTransaction.boardId = "board-2";
+  otherTransaction.transactionId = "other-board-transaction";
+  const second = await port.appendOutboxEvent(other);
+  const third = await port.appendOutboxEvent(event(2));
+  const subject = pump(port);
+  assert.equal((await subject.drain()).status, "drained");
+  const snapshot = subject.snapshot();
+  assert.equal(snapshot.boardReadModels.get("board-1")?.boardRevision, 2);
+  assert.equal(snapshot.boardReadModels.get("board-2")?.boardRevision, 1);
+  assert.equal(snapshot.boardReadModels.get("board-2")?.document.elements["element-2"], undefined);
+  const recovered = pump(new InMemoryPersistenceAdapter());
+  await recovered.recover([first, second, third]);
+  assert.equal(recovered.snapshot().boardReadModels.get("board-1")?.boardRevision, 2);
+  assert.equal(recovered.snapshot().boardReadModels.get("board-2")?.boardRevision, 1);
+  assert.equal((await recovered.drain()).status, "drained");
+});
+
 test("one drain projects a sorted batch and advances the cursor", async () => {
   const port = new InMemoryPersistenceAdapter();
   await port.appendOutboxEvent(event(1));
@@ -190,7 +214,8 @@ test("interleaved boards retain separate projections and one global cursor acros
   const drained = await subject.drain();
   assert.equal(drained.status, "drained");
   assert.deepEqual(drained.cursor, { eventId: "board-b:event-2", sequence: 4 });
-  assert.throws(() => subject.snapshot(), /boardId/);
+  assert.equal(subject.snapshot().boardReadModel.document.id, "board-b");
+  assert.deepEqual([...subject.snapshot().boardReadModels.keys()].sort(), ["board-a", "board-b"]);
   assert.throws(() => subject.snapshot("missing-board"), /Unknown board/);
   for (const boardId of ["board-a", "board-b"]) {
     const snapshot = subject.snapshot(boardId);

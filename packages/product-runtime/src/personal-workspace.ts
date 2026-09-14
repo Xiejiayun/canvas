@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import {
   bindSqlClientToTransaction,
+  PostgresCanvasStore,
+  PostgresPersistenceAdapter,
   PostgresProjectMembershipStore,
+  PostgresPrototypeArtifactStore,
   type SqlClient,
   type SqlRow,
 } from "@societas/persistence-postgres";
@@ -91,6 +94,18 @@ export class PersonalWorkspaceDirectory {
       if (membership?.role !== "owner") {
         throw new Error("Personal workspace requires an owner membership.");
       }
+      const canvases = new PostgresCanvasStore(bound);
+      if (await canvases.get(this.config.tenantId, scope.projectId, scope.boardId) === undefined) {
+        const snapshot = await new PostgresPersistenceAdapter(bound).getLatestBoardSnapshot(scope.boardId);
+        const first = Object.values(snapshot?.document.elements ?? {}).find((element) => element.type === "ui" || element.type === "diagram");
+        const revision = first === undefined ? undefined : await new PostgresPrototypeArtifactStore(bound).getRevision(first.artifactRevisionId);
+        await canvases.create({
+          tenantId: this.config.tenantId, projectId: scope.projectId, canvasId: scope.boardId,
+          title: revision?.document.name ?? "My canvas", intent: "",
+          createdBy: revision?.createdBy ?? identity.actorId,
+          createdAt: snapshot?.createdAt ?? createdAt,
+        });
+      }
       await tx.query(
         `INSERT INTO user_personal_workspace (tenant_id, actor_id, project_id, board_id, created_at)
          VALUES ($1, $2, $3, $4, $5)`,
@@ -121,12 +136,14 @@ export class PersonalWorkspaceDirectory {
 
   async findByBoard(boardId: string): Promise<PersonalWorkspaceScope | undefined> {
     const result = await this.sql.query(
-      "SELECT project_id, board_id FROM user_personal_workspace WHERE tenant_id = $1 AND board_id = $2",
+      "SELECT project_id FROM canvas WHERE tenant_id = $1 AND canvas_id = $2",
       [this.config.tenantId, boardId],
     );
-    return result.rows[0] === undefined
-      ? boardId === this.config.boardId ? this.legacyScope() : undefined
-      : scopeFromRow(result.rows[0]);
+    const projectId = result.rows[0]?.project_id;
+    // Dispatch uses the Project's stable home board; its handlers validate the requested Canvas.
+    return typeof projectId === "string"
+      ? this.findByProject(projectId)
+      : boardId === this.config.boardId ? this.legacyScope() : undefined;
   }
 
   async list(): Promise<PersonalWorkspaceScope[]> {

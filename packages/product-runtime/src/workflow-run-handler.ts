@@ -22,6 +22,7 @@ import { WorkflowRunEngine } from "@societas/workflow-graph";
 
 export interface WorkflowRunHandlerConfig {
   projectId: string;
+  boardId?: string;
   actorId: string;
   authorizeProject(projectId: string): boolean;
   modelRoutes?: WorkflowModelRoute[];
@@ -334,7 +335,7 @@ export function createWorkflowRunHandler(
         return rejection(400, "invalid_workflow_run", "Run input contains invalid policy or idempotency fields.");
       }
       const graph = await port.graphReader.getCurrentGraph(projectId, identityValue);
-      if (graph === undefined) return rejection(404, "workflow_graph_not_found", "Workflow graph was not found.");
+      if (graph === undefined || (config.boardId !== undefined && graph.boardId !== config.boardId)) return rejection(404, "workflow_graph_not_found", "Workflow graph was not found.");
       try {
         assertWorkflowGraphRunnable(graph);
       } catch (error) {
@@ -359,6 +360,10 @@ export function createWorkflowRunHandler(
     }
     const snapshot = await port.runStore.getRunSnapshot(projectId, runId);
     if (snapshot === undefined) return rejection(404, "workflow_run_not_found", "Workflow Run was not found.");
+    if (config.boardId !== undefined) {
+      const graph = await port.graphReader.getGraphRevision(projectId, snapshot.run.graphId, snapshot.run.graphVersion);
+      if (graph?.boardId !== config.boardId) return rejection(404, "workflow_run_not_found", "Workflow Run was not found.");
+    }
 
     if (envelope.method === "GET" && action === undefined) {
       return { statusCode: 200, body: runBody(snapshot) };

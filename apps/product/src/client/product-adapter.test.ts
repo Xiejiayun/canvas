@@ -68,6 +68,18 @@ function response(body: unknown, status = 200) {
 
 const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" };
 
+it("loads the selected canvas with durable metadata and rejects another board", async () => {
+  const body = { boardId: "canvas-1", board: { boardRevision: 2, contextRevisionId: "context-1" }, prototypes: [], canvas: { canvasId: "canvas-1", projectId: "project-1", title: "Saved title", intent: "Saved prompt" } };
+  const fetcher = vi.fn(async () => response(body));
+  const adapter = createHttpProductAdapter({ projectId: "project-1", boardId: "canvas-1", fetch: fetcher });
+  expect(await adapter.loadWorkspace()).toMatchObject({ boardId: "canvas-1", projectName: "Saved title", intent: "Saved prompt" });
+  expect(fetcher).toHaveBeenCalledWith("/api/projects/project-1/workspace?boardId=canvas-1", undefined);
+  body.canvas.intent = "";
+  expect((await adapter.loadWorkspace()).intent).toBe("");
+  body.boardId = "another-board";
+  await expect(adapter.loadWorkspace()).rejects.toThrow("another scope");
+});
+
 it.each(["web", "mobile"] as const)("sends the %s output selected for the chat placeholder through both model transports", async (artifactKind) => {
   const prompt = "Create a dashboard with 图片";
   const presentation = generationPlaceholderForKind(artifactKind);
@@ -89,19 +101,20 @@ it.each(["web", "mobile"] as const)("sends the %s output selected for the chat p
 const workspaceMeta = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" } };
 
 describe("HTTP product adapter", () => {
-  it("routes each private workspace's reads and generation to its server-assigned project", async () => {
+  it("routes each private workspace's reads and generation to its server-assigned project and selected canvas", async () => {
     const paths: string[] = [];
-    const adapters = ["personal:a", "personal:b"].map((projectId) => createHttpProductAdapter({ projectId, fetch: async (path) => {
+    const adapters = ["personal:a", "personal:b"].map((projectId) => createHttpProductAdapter({ projectId, boardId: `canvas:${projectId}`, fetch: async (path) => {
       paths.push(path);
-      return path.endsWith("/workspace")
-        ? response({ ...workspaceMeta, prototypes: [] })
-        : response({ ...generationMeta, drafts: [{ generationId: `${projectId}:generation`, revision, placement: { elementId: `${projectId}:element`, transform: { x: 0, y: 0 } } }] }, 201);
+      return new URL(path, "http://canvas.test").pathname.endsWith("/workspace")
+        ? response({ ...workspaceMeta, boardId: `canvas:${projectId}`, prototypes: [] })
+        : response({ ...generationMeta, boardId: `canvas:${projectId}`, drafts: [{ generationId: `${projectId}:generation`, revision, placement: { elementId: `${projectId}:element`, transform: { x: 0, y: 0 } } }] }, 201);
     } }));
     const workspaces = await Promise.all(adapters.map((adapter) => adapter.loadWorkspace()));
     expect(workspaces.map((workspace) => workspace.projectId)).toEqual(["personal:a", "personal:b"]);
     const generated = await Promise.all(adapters.map((adapter, index) => adapter.createWorkspace({ intent: "Create a private mobile app", preset: "mobile", placeholderId: `request-${index}`, anchor: { x: 0, y: 0 } })));
     expect(generated.map((workspace) => workspace.projectId)).toEqual(["personal:a", "personal:b"]);
-    expect(paths).toEqual(["/api/projects/personal%3Aa/workspace", "/api/projects/personal%3Ab/workspace", "/api/projects/personal%3Aa/generations", "/api/projects/personal%3Ab/generations"]);
+    expect(generated.map((workspace) => workspace.boardId)).toEqual(["canvas:personal:a", "canvas:personal:b"]);
+    expect(paths).toEqual(["/api/projects/personal%3Aa/workspace?boardId=canvas%3Apersonal%3Aa", "/api/projects/personal%3Ab/workspace?boardId=canvas%3Apersonal%3Ab", "/api/projects/personal%3Aa/generations?boardId=canvas%3Apersonal%3Aa", "/api/projects/personal%3Ab/generations?boardId=canvas%3Apersonal%3Ab"]);
   });
 
   it("saves Undo and Redo content against the latest durable revision while enforcing compare-and-swap", async () => {

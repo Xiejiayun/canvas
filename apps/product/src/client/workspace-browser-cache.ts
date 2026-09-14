@@ -1,5 +1,14 @@
 const WORKFLOW_RUN_PREFIX = "canvas.workflow.lastRun.";
 
+export function workspaceUrlAfterAccountChange(url: URL, previousActorId: string | undefined, nextActorId: string | undefined): URL {
+  const next = new URL(url);
+  if (previousActorId !== undefined && previousActorId !== nextActorId && !next.pathname.startsWith("/share/")) {
+    next.searchParams.delete("canvasId");
+    next.searchParams.delete("view");
+  }
+  return next;
+}
+
 export function workflowRunStorageKey(projectId: string, graphId: string): string {
   return `${WORKFLOW_RUN_PREFIX}${projectId}.${graphId}`;
 }

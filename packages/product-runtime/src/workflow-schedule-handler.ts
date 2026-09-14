@@ -219,7 +219,7 @@ function storeError(error: WorkflowScheduleStoreError): HandlerResponse {
 
 export function createWorkflowScheduleHandler(
   port: WorkflowScheduleHandlerPort,
-  config: { tenantId: string; projectId: string },
+  config: { tenantId: string; projectId: string; boardId?: string },
   identitySource: { now(): string; newId(): string } = { now: () => new Date().toISOString(), newId: randomUUID },
 ) {
   return async (raw: unknown, identity: ProductRequestIdentity, access: ProjectAccess): Promise<HandlerResponse> => {
@@ -238,16 +238,21 @@ export function createWorkflowScheduleHandler(
       });
     }
     try {
+      if (config.boardId !== undefined && "scheduleId" in target) {
+        const schedule = await port.schedules.getSchedule(config.tenantId, config.projectId, target.scheduleId);
+        const graph = schedule === undefined ? undefined : await port.graphs.getCurrentGraph(config.projectId, schedule.graphId);
+        if (graph?.boardId !== config.boardId) return rejection(404, "resource_not_found", "Resource not found.");
+      }
       if (target.kind === "collection" && request.method === "GET") {
+        const schedules = await port.schedules.listSchedules(config.tenantId, config.projectId, target.graphId);
+        const visible = config.boardId === undefined ? schedules : (await Promise.all(schedules.map(async (schedule) =>
+          (await port.graphs.getCurrentGraph(config.projectId, schedule.graphId))?.boardId === config.boardId ? schedule : undefined,
+        ))).filter((schedule): schedule is WorkflowSchedule => schedule !== undefined);
         return {
           statusCode: 200,
           body: {
             schemaVersion: 1,
-            schedules: (await port.schedules.listSchedules(
-              config.tenantId,
-              config.projectId,
-              target.graphId,
-            )).map(scheduleView),
+            schedules: visible.map(scheduleView),
           },
           headers: NO_STORE,
         };
@@ -255,7 +260,7 @@ export function createWorkflowScheduleHandler(
       if (target.kind === "create" && request.method === "POST") {
         const input = body(request.body, ["name", "cadence", "policy", "idempotencyKey"]);
         const graph = await port.graphs.getCurrentGraph(config.projectId, target.graphId);
-        if (graph === undefined) return rejection(404, "resource_not_found", "Resource not found.");
+        if (graph === undefined || (config.boardId !== undefined && graph.boardId !== config.boardId)) return rejection(404, "resource_not_found", "Resource not found.");
         try {
           assertWorkflowGraphRunnable(graph);
         } catch (error) {

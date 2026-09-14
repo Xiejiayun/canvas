@@ -34,8 +34,10 @@ export interface OutboxRelayPumpSnapshot {
   /** Receipt position in the complete outbox stream, across all boards. */
   cursor?: OutboxRelayPumpCursor;
   collectedEventIds: ID[];
-  /** The requested board, or the only board when snapshot() has no boardId. */
+  /** The requested board, or the last updated one when snapshot() has no boardId. */
   boardReadModel: BoardReadModel;
+  /** Independent projections keyed by Board ID. */
+  boardReadModels: ReadonlyMap<ID, BoardReadModel>;
   lineageStore: UndoLineageReadView;
 }
 
