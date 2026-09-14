@@ -36,8 +36,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install pinned Chromium
-        run: pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium
+      - name: Install pinned Chromium and Firefox
+        run: pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium firefox
 
       - name: Configure Chromium sandbox
         run: bash scripts/setup_ci_chromium_sandbox.sh

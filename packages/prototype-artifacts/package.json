@@ -12,7 +12,14 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"test/**/*.test.ts\""
   },
+  "devDependencies": {
+    "playwright": "1.61.1"
+  },
   "dependencies": {
-    "@societas/board-schema": "workspace:*"
+    "@societas/board-schema": "workspace:*",
+    "acorn": "8.17.0",
+    "parse5": "8.0.0",
+    "postcss": "8.5.16",
+    "postcss-value-parser": "4.2.0"
   }
 }

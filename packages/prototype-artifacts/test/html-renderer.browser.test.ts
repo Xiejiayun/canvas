@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+import test from "node:test";
+import { chromium } from "playwright";
+import { generateDemoHtmlPrototype, renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../src/index.js";
+
+function executablePath(): string | undefined {
+  return [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((path): path is string => !!path && existsSync(path));
+}
+
+test("native source works in an opaque browser frame with modules, CSS imports, SVG, local fetch and page navigation", { timeout: 60_000 }, async () => {
+  const document: HtmlPrototypeDocument = {
+    schemaVersion: 1, kind: "html", prototypeId: "browser-native", name: "Browser native", preset: "web", defaultViewport: { width: 1200, height: 800 }, entrypoint: "pages/index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
+    files: [
+      { path: "pages/index.html", content: '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../css/app.css"><script type="module" src="../js/app.js"></script><script>const resources="author-owned";const pagePath="author-owned";</script></head><body><main><section><h1>A real App</h1><button id="add">Add one</button><output>0</output><a href="detail.html#summary">Open details</a><a href="#summary">Jump to summary</a></section><section><img src="../assets/mark.svg" alt="Mark"><div id="loaded"></div><p id="summary" style="margin-top:900px">Summary within the App</p></section></main></body></html>' },
+      { path: "pages/detail.html", content: '<!doctype html><html><head><link rel="stylesheet" href="../css/app.css"></head><body><h1 id="summary">The details</h1><a href="index.html">Return to App</a></body></html>' },
+      { path: "css/app.css", content: '@import "./tokens.css";*{box-sizing:border-box}body{margin:0;padding:24px}main{display:grid;grid-template-columns:1fr 1fr;gap:var(--space)}section{background:#eaf0e7;padding:20px}button,a{display:inline-block;padding:12px;margin:12px}img{width:40px;height:40px}@media(max-width:600px){main{grid-template-columns:1fr}}' },
+      { path: "css/tokens.css", content: ':root{--space:23px;font-family:Arial,sans-serif;color:#264932}' },
+      { path: "js/app.js", content: 'import { increment } from "./counter.js";document.querySelector("#add").onclick=()=>document.querySelector("output").textContent=String(increment());const url=new URL("../data/items.json",import.meta.url);fetch(url).then(r=>r.json()).then(items=>document.querySelector("#loaded").textContent=items.join(","));' },
+      { path: "js/counter.js", content: 'let value=0;export function increment(){return ++value;}' },
+      { path: "assets/mark.svg", content: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#34765b"/></svg>' },
+      { path: "data/items.json", content: '["local","source"]' },
+    ],
+  };
+  const html = renderHtmlPrototypeHtml(document);
+  const requests: string[] = [];
+  const server = createServer((request, response) => { requests.push(request.url ?? ""); response.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "host_session=host-secret; SameSite=Lax" }); response.end(html); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address === "object");
+  const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:${address.port}/`);
+    await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+    const app = page.frameLocator("#canvas-html-app");
+    await app.locator("#loaded").filter({ hasText: "local,source" }).waitFor();
+    await app.getByRole("button", { name: "Add one" }).click(); await app.getByRole("button", { name: "Add one" }).click();
+    assert.equal(await app.locator("output").textContent(), "2");
+    const frame = await (await page.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(frame);
+    const desktop = await frame.evaluate<{ columns: number; gap: string; imageLoaded: boolean; parentBlocked: boolean; storageBlocked: boolean }>(`(()=>{let parentBlocked=false,storageBlocked=false;try{void parent.document.cookie}catch{parentBlocked=true}try{void localStorage.getItem('host_session')}catch{storageBlocked=true}return {columns:getComputedStyle(document.querySelector('main')).gridTemplateColumns.split(' ').length,gap:getComputedStyle(document.querySelector('main')).gap,imageLoaded:document.querySelector('img').naturalWidth===40,parentBlocked,storageBlocked}})()`);
+    assert.deepEqual(desktop, { columns: 2, gap: "23px", imageLoaded: true, parentBlocked: true, storageBlocked: true });
+    const blocked = await frame.evaluate<boolean>(`(async()=>{try{await fetch('https://example.com/credential');return false}catch{return true}})()`); assert.equal(blocked, true);
+    assert.deepEqual(await frame.evaluate(`(async()=>await(await fetch('data:application/json,%7B%22embedded%22%3Atrue%7D')).json())()`), { embedded: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobile = await frame.evaluate<{ columns: number; overflow: boolean }>(`({columns:getComputedStyle(document.querySelector('main')).gridTemplateColumns.split(' ').length,overflow:document.documentElement.scrollWidth>innerWidth})`);
+    assert.deepEqual(mobile, { columns: 1, overflow: false });
+    await app.getByRole("link", { name: "Jump to summary" }).click();
+    assert.equal(await frame.evaluate("window.location.hash"), "#summary");
+    assert.equal(await app.locator("output").textContent(), "2", "Fragment navigation must preserve the current document and its state");
+    assert.equal(await frame.evaluate("document.getElementById('summary').getBoundingClientRect().bottom <= innerHeight"), true);
+    await app.getByRole("link", { name: "Open details" }).click();
+    await app.getByRole("heading", { name: "The details" }).waitFor();
+    assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-path"), "pages/detail.html");
+    await app.getByRole("link", { name: "Return to App" }).click(); await app.getByRole("heading", { name: "A real App" }).waitFor();
+    await app.locator("#loaded").filter({ hasText: "local,source" }).waitFor();
+    const dynamicFrame = await (await page.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(dynamicFrame);
+    await dynamicFrame.evaluate(`(()=>{const link=document.createElement('a');link.href='detail.html';link.textContent='Dynamically created link';document.body.append(link)})()`);
+    await app.getByRole("link", { name: "Dynamically created link" }).click(); await app.getByRole("heading", { name: "The details" }).waitFor();
+    assert.deepEqual(errors, []); assert.deepEqual(requests.filter(path => path !== "/favicon.ico"), ["/"]);
+    assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-error"), null);
+    const destination = `http://127.0.0.1:${address.port}/credentials`;
+    for (const [directive, expression] of [
+      ["connect-src", `(()=>{const request=new XMLHttpRequest();request.open('GET',${JSON.stringify(destination)});try{request.send()}catch{}})()`],
+      ["form-action", `(()=>{const form=document.createElement('form');form.action=${JSON.stringify(destination)};document.body.append(form);form.submit()})()`],
+      ["frame-src", `location.href=${JSON.stringify(destination)}`],
+    ] as const) {
+      await page.setContent(html); await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+      const current = await (await page.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(current);
+      await Promise.all([
+        page.waitForEvent("console", { predicate: message => message.type() === "error" && message.text().includes(directive) }),
+        current.evaluate(expression).catch(cause => { if (!String(cause).includes("Execution context was destroyed")) throw cause; }),
+      ]);
+    }
+    assert.deepEqual(requests.filter(path => path !== "/favicon.ico"), ["/"], "Authored form, XHR and frame navigation must not contact the host origin");
+  } finally { await browser.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
+test("development App preserves compact mobile navigation and its primary interactions", { timeout: 60_000 }, async () => {
+  const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.setContent(renderHtmlPrototypeHtml(generateDemoHtmlPrototype({ kind: "mobile", prototypeId: "mobile-demo", intent: "Make room for good work", now: "2026-09-14" })));
+    await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+    const app = page.frameLocator("#canvas-html-app");
+    await app.getByRole("textbox", { name: "A new priority" }).fill("Ship native App previews");
+    await app.getByRole("button", { name: "Add", exact: true }).click();
+    assert.equal(await app.locator("#feedback").textContent(), "Added to your priorities.");
+    await app.getByRole("checkbox", { name: /Ship native App previews/u }).check();
+    assert.equal(await app.locator("#completed-count").textContent(), "13");
+    const frame = await (await page.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(frame);
+    assert.deepEqual(await frame.evaluate(`({navigation:getComputedStyle(document.querySelector('nav')).display,overflow:document.documentElement.scrollWidth>innerWidth})`), { navigation: "flex", overflow: false });
+    assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-error"), null);
+  } finally { await browser.close(); }
+});
+
+test("shared external scripts fetch document-relative data on root and nested HTML pages", { timeout: 60_000 }, async () => {
+  const document: HtmlPrototypeDocument = {
+    schemaVersion: 1, kind: "html", prototypeId: "fetch-bases", name: "Fetch bases", preset: "web", defaultViewport: { width: 900, height: 700 }, entrypoint: "index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
+    files: [
+      { path: "index.html", content: '<!doctype html><html><head><script src="js/classic.js" defer></script><script type="module" src="js/app.js"></script></head><body><output id="classic"></output><output id="module"></output><a href="nested/index.html">Nested page</a></body></html>' },
+      { path: "nested/index.html", content: '<!doctype html><html><head><script src="../js/classic.js" defer></script><script type="module" src="../js/app.js"></script></head><body><output id="classic"></output><output id="module"></output><a href="../index.html">Root page</a></body></html>' },
+      { path: "js/classic.js", content: 'fetch("./data.json").then(response=>response.json()).then(value=>document.querySelector("#classic").textContent=value);' },
+      { path: "js/app.js", content: 'import { load } from "./loader.js";load().then(value=>document.querySelector("#module").textContent=value);' },
+      { path: "js/loader.js", content: 'export function load(){return fetch("./data.json").then(response=>response.json())}' },
+      { path: "data.json", content: '"Root document data"' },
+      { path: "nested/data.json", content: '"Nested document data"' },
+    ],
+  };
+  const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
+  try {
+    const page = await browser.newPage(); const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    await page.setContent(renderHtmlPrototypeHtml(document));
+    const app = page.frameLocator("#canvas-html-app");
+    for (const id of ["classic", "module"]) await app.locator(`#${id}`).filter({ hasText: "Root document data" }).waitFor();
+    await app.getByRole("link", { name: "Nested page" }).click();
+    for (const id of ["classic", "module"]) await app.locator(`#${id}`).filter({ hasText: "Nested document data" }).waitFor();
+    await app.getByRole("link", { name: "Root page" }).click();
+    for (const id of ["classic", "module"]) await app.locator(`#${id}`).filter({ hasText: "Root document data" }).waitFor();
+    assert.deepEqual(errors, []);
+    assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-error"), null);
+  } finally { await browser.close(); }
+});
+
+test("hash and percent filenames survive entrypoints, local links and form queries", { timeout: 60_000 }, async () => {
+  const document: HtmlPrototypeDocument = {
+    schemaVersion: 1, kind: "html", prototypeId: "encoded-paths", name: "Encoded paths", preset: "web", defaultViewport: { width: 900, height: 700 }, entrypoint: "page#1.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
+    files: [
+      { path: "page#1.html", content: '<!doctype html><html><body><h1 id="result">Hash filename</h1><a href="nested/page%25done.html?via=static#summary">Percent page</a></body></html>' },
+      { path: "nested/page%done.html", content: '<!doctype html><html><body><h1 id="summary">Percent filename</h1><form action="../page%231.html#result" method="get"><input name="q" value="a #%"><button>Submit query</button></form></body></html>' },
+    ],
+  };
+  const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
+  try {
+    const page = await browser.newPage(); const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    const app = page.frameLocator("#canvas-html-app");
+    const location = async () => {
+      const frame = await (await page.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(frame);
+      return frame.evaluate<{ pathname: string; search: string; hash: string }>("({pathname:canvasAppLocation.pathname,search:canvasAppLocation.search,hash:canvasAppLocation.hash})");
+    };
+    for (const entrypoint of ["page#1.html", "nested/page%done.html"]) {
+      await page.setContent(renderHtmlPrototypeHtml({ ...document, entrypoint }));
+      await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+      await app.getByRole("heading", { name: entrypoint.startsWith("nested/") ? "Percent filename" : "Hash filename" }).waitFor();
+      assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-path"), entrypoint);
+      assert.deepEqual(await location(), { pathname: "/" + entrypoint.split("/").map(encodeURIComponent).join("/"), search: "", hash: "" });
+    }
+    await app.getByRole("button", { name: "Submit query" }).click();
+    await app.getByRole("heading", { name: "Hash filename" }).waitFor();
+    assert.deepEqual(await location(), { pathname: "/page%231.html", search: "?q=a+%23%25", hash: "#result" });
+    await app.getByRole("link", { name: "Percent page" }).click(); await app.getByRole("heading", { name: "Percent filename" }).waitFor();
+    assert.deepEqual(await location(), { pathname: "/nested/page%25done.html", search: "?via=static", hash: "#summary" });
+    const frame = await (await page.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(frame);
+    await frame.evaluate(`(()=>{const link=document.createElement('a');link.href='../page%231.html?via=dynamic#result';link.textContent='Dynamic hash page';document.body.append(link)})()`);
+    await app.getByRole("link", { name: "Dynamic hash page" }).click(); await app.getByRole("heading", { name: "Hash filename" }).waitFor();
+    assert.deepEqual(await location(), { pathname: "/page%231.html", search: "?via=dynamic", hash: "#result" });
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

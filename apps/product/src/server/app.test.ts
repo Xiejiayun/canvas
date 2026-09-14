@@ -1298,6 +1298,21 @@ describe("product server", () => {
     }, undefined, expect.any(AbortSignal));
   });
 
+  it("accepts native App source saves and Keep above the default transport body limit", async () => {
+    const workspace = vi.fn(async () => ({ statusCode: 200, body: { accepted: true } }));
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+    servers.push(server);
+    const body = { document: { kind: "html", entrypoint: "index.html", files: [{ path: "index.html", content: `<!doctype html><main>Source</main><!--${"x".repeat(1_200_000)}-->` }] } };
+    for (const action of ["save", "keep"]) {
+      const response = await server.inject({ method: "POST", url: `/api/projects/project-1/drafts/revision-1/${action}`, payload: body });
+      expect(response.statusCode).toBe(200);
+    }
+    expect(workspace).toHaveBeenCalledTimes(2);
+    const rejected = await server.inject({ method: "POST", url: "/api/projects/project-1/drafts/revision-1/save", payload: { content: "x".repeat(16 * 1_024 * 1_024) } });
+    expect(rejected.statusCode).toBe(413);
+    expect(workspace).toHaveBeenCalledTimes(2);
+  });
+
   it("accepts bounded Image uploads above Fastify's default body limit", async () => {
     const workspace = vi.fn(async () => ({ statusCode: 201, body: { accepted: true } }));
     const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });

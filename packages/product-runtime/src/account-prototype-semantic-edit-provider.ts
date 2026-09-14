@@ -14,7 +14,7 @@ export class AccountPrototypeSemanticEditProvider implements PrototypeSemanticEd
       ...(input.pageId === undefined ? {} : { pageId: input.pageId }),
     };
     const result = await this.provider.generate({
-      kind: input.document.kind === "ui" ? input.document.preset : input.document.diagramType,
+      kind: input.document.kind === "ui" || input.document.kind === "html" ? input.document.preset : input.document.diagramType,
       prototypeId: input.document.prototypeId, intent: input.intent, now: input.now, artifactEdit,
       ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
       ...(input.promptContext === undefined ? {} : { promptContext: input.promptContext }),

@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { generateDemoPrototype, createUiReferencePrototype } from "@societas/prototype-artifacts";
 import type { PromptContextProjection } from "@societas/project-context";
-import { buildDocument } from "../src/prototype-generation-provider.js";
-import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 
 import {
   AerialPrototypeSemanticEditProvider,
@@ -15,9 +13,9 @@ const CREATED_AT = "2026-07-31T09:00:00.000Z";
 const UPDATED_AT = "2026-07-31T09:05:00.000Z";
 
 test("a scoped input label edit preserves experience, forms, navigation and presentation through serialization", async () => {
-  const document = buildDocument(generatedExperienceFixture(), { kind: "web", prototypeId: "semantic-new", intent: "Book a community session", now: CREATED_AT });
+  const document = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "semantic-new", now: CREATED_AT });
   if (document.kind !== "ui") throw new Error("expected UI");
-  const pageId = document.pageOrder[1]!;
+  const pageId = document.pageOrder.find((id) => Object.values(document.pages[id]!.nodes).some((node) => node.type === "input"))!;
   const field = Object.values(document.pages[pageId]!.nodes).find((node) => node.type === "input")!;
   const response = textPatch(field.id, "unused");
   Object.assign(response.changes[0]!, { text: null, label: "Confirmation email" });
@@ -33,7 +31,7 @@ test("a scoped input label edit preserves experience, forms, navigation and pres
 });
 
 test("semantic color edits update effective presentation and repair newly introduced contrast failures", async () => {
-  const document = buildDocument(generatedExperienceFixture(), { kind: "web", prototypeId: "semantic-color", intent: "Book a session", now: CREATED_AT });
+  const document = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "semantic-color", now: CREATED_AT });
   if (document.kind !== "ui") throw new Error("expected UI");
   const pageId = document.pageOrder[0]!;
   const node = Object.values(document.pages[pageId]!.nodes).find((item) => item.type === "text")!;

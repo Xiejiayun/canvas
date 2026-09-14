@@ -55,7 +55,7 @@ jobs:
       - name: Install and verify workspace
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium
+          pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium firefox
           bash scripts/setup_ci_chromium_sandbox.sh
           node --test scripts/test/canvas_deployment.test.mjs
           pnpm verify

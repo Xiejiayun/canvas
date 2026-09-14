@@ -5,6 +5,7 @@ import {
   generationPlaceholderForKind,
   generationStatusForPhase,
   generationProgressFields,
+  isHtmlPrototype,
   prototypeSize,
   type CanvasTool,
   type CanvasFrame,
@@ -116,6 +117,8 @@ export type WorkspaceAction =
   | { type: "updateSelectedNode"; fields: UiNodeEdit }
   | { type: "updateNode"; prototypeId: string; pageId?: string; nodeId: string; fields: UiNodeEdit }
   | { type: "updateUiExperience"; prototypeId: string; experience: NonNullable<Extract<Prototype, { kind: "web" }>["experience"]> }
+  | { type: "updateHtmlSource"; prototypeId: string; html: NonNullable<Extract<Prototype, { kind: "web" }>["html"]> }
+  | { type: "resizeHtmlViewport"; prototypeId: string; viewport: Size }
   | { type: "addNode"; node: UiNode }
   | { type: "duplicateSelection"; idSuffix: string }
   | { type: "deleteSelection" }
@@ -633,7 +636,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
     });
     case "setTool": return { ...state, tool: action.tool };
-    case "setPromptScope": return { ...state, promptScope: action.scope };
+    case "setPromptScope": return { ...state, promptScope: isHtmlPrototype(selectedPrototype(state)) && (action.scope === "page" || action.scope === "selection") ? "prototype" : action.scope };
     case "setViewport": return { ...state, viewport: action.viewport };
     case "selectPrototype": return {
       ...state,
@@ -839,13 +842,27 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       }
     }, "Edited node");
     case "updateUiExperience": return updatePrototype(state, action.prototypeId, (prototype) => {
-      if (prototype.kind === "mobile" || prototype.kind === "web") prototype.experience = structuredClone(action.experience);
+      if ((prototype.kind === "mobile" || prototype.kind === "web") && prototype.html === undefined) prototype.experience = structuredClone(action.experience);
     }, "Updated design brief");
+    case "updateHtmlSource": {
+      const updated = updatePrototype(state, action.prototypeId, (prototype) => {
+      if (!isHtmlPrototype(prototype)) return;
+      prototype.html = structuredClone(action.html);
+      prototype.activePageId = action.html.entrypoint;
+      prototype.pages = [{ id: action.html.entrypoint, name: prototype.title, ...prototypeSize(prototype), background: "#ffffff", nodes: [] }];
+    }, "Saved App source");
+      return updated === state && state.saveErrorPrototypeIds.includes(action.prototypeId) ? queueDraftSaves(state, [action.prototypeId]) : updated;
+    }
+    case "resizeHtmlViewport": return updatePrototype(state, action.prototypeId, (prototype) => {
+      if (!isHtmlPrototype(prototype) || !Number.isInteger(action.viewport.width) || !Number.isInteger(action.viewport.height) || action.viewport.width < 240 || action.viewport.height < 240 || action.viewport.width > 4096 || action.viewport.height > 4096) return;
+      prototype.defaultViewport = { ...action.viewport };
+      prototype.pages = [{ id: prototype.html.entrypoint, name: prototype.title, ...action.viewport, background: "#ffffff", nodes: [] }];
+    }, "Resized App viewport");
     case "addNode": {
       const prototypeId = state.selection.prototypeId;
       if (prototypeId === undefined) return state;
       const prototype = selectedPrototype(state);
-      if (prototype === undefined) return state;
+      if (prototype === undefined || isHtmlPrototype(prototype)) return state;
       const pageId = selectedPageId(state, prototype);
       const updated = updatePrototype(state, prototypeId, (draft) => {
         if (draft.kind === "mobile" || draft.kind === "web") {

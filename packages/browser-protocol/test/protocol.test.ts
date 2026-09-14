@@ -103,6 +103,12 @@ test("UI render protocol binds bounded HTML to exact PNG and PDF responses", () 
   assert.equal(parseUiRenderRequest(request).htmlBytes, html.length);
   assert.throws(() => parseUiRenderRequest({ ...request, htmlBytes: html.length + 1 }), /decoded HTML size/u);
   assert.throws(() => parseUiRenderRequest({ ...request, pageCount: 13 }), /1 through 12/u);
+  const native = { ...request, pageCount: 1, renderMode: "html-app", viewportWidth: 240, viewportHeight: 844 };
+  assert.equal(parseUiRenderRequest(native).viewportWidth, 240);
+  assert.equal(parseUiRenderRequest(native).viewportHeight, 844);
+  assert.throws(() => parseUiRenderRequest({ ...native, viewportWidth: 239 }), /240 through/u);
+  assert.throws(() => parseUiRenderRequest({ ...native, pageCount: 2 }), /one entry surface/u);
+  assert.throws(() => parseUiRenderRequest({ ...native, renderMode: "raw" }), /renderMode/u);
 
   const png = Buffer.from([137, 80, 78, 71]);
   const response = {

@@ -1,0 +1,108 @@
+import type { HtmlPrototypeDocument } from "./contracts.js";
+import { prepareHtmlSources, prependHtmlHead } from "./html-sources.js";
+import { validatePrototypeArtifactDocument } from "./validation.js";
+import { HTML_RUNTIME_ASSETS } from "./html-runtime-assets.js";
+
+/** Hosts must also use sandbox="allow-scripts allow-forms"; form-action forbids network submission. */
+export const HTML_APP_CSP = "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+function escapeHtml(value: string): string { return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"); }
+function scriptJson(value: unknown): string { return JSON.stringify(value).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029"); }
+
+const APP_BRIDGE = String.raw`
+(() => {
+  const sourceBase = new URL(pagePath, "https://canvas-app.invalid/");
+  const send = (type, detail) => parent.postMessage({type, ...detail}, "*");
+  ${HTML_RUNTIME_ASSETS}
+  window.fetch = async (input, options) => {
+    const reference = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+    const method = (options?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (method !== "GET" && method !== "HEAD") throw new TypeError("This offline App supports local GET/HEAD fetch only.");
+    if (options?.signal?.aborted) throw options.signal.reason;
+    if (/^data:/i.test(reference)) {
+      const comma=reference.indexOf(","); if(comma<0) throw new TypeError("Invalid embedded data URL.");
+      const metadata=reference.slice(5,comma), payload=reference.slice(comma+1);
+      const content=/;base64$/i.test(metadata) ? Uint8Array.from(atob(payload),character=>character.charCodeAt(0)) : decodeURIComponent(payload);
+      return new Response(method==="HEAD" ? null : content,{headers:{"Content-Type":metadata.replace(/;base64$/i,"") || "text/plain"}});
+    }
+    const url = new URL(reference, sourceBase);
+    if (url.origin !== sourceBase.origin) throw new TypeError("Network requests are unavailable in this isolated offline App.");
+    let path = decodeURIComponent(url.pathname.slice(1)); if (!path || path.endsWith("/")) path+="index.html";
+    const item = Object.hasOwn(resources, path) ? resources[path] : undefined;
+    const response = new Response(method === "HEAD" ? null : item?.content ?? "Local file not found", {status:item ? 200 : 404, headers:{"Content-Type":item?.type ?? "text/plain"}});
+    Object.defineProperty(response, "url", {value:url.href});
+    return response;
+  };
+  // Local source links are loaded by the trusted wrapper, retaining an opaque origin.
+  window.addEventListener("click", event => {
+    const link = event.target instanceof Element ? event.target.closest("a,area") : null;
+    if (!link || event.defaultPrevented || event.button !== 0) return;
+    let target = link.getAttribute("data-canvas-app-target");
+    const href=link.getAttribute("href") || "";
+    if(href.startsWith("#")) {
+      // srcdoc inherits its host baseURI; native anchor resolution would navigate out of the App.
+      event.preventDefault(); window.location.hash=href;
+      let name=href.slice(1); try{name=decodeURIComponent(name)}catch{}
+      const destination=document.getElementById(name) || document.getElementsByName(name)[0];
+      if(destination) destination.scrollIntoView(); else if(!name || name.toLowerCase()==="top") window.scrollTo(0,0);
+      return;
+    }
+    if(!target && href && !/^(?:#|data:|javascript:)/i.test(href)) {
+      const url=new URL(href,sourceBase), path=decodeURIComponent(url.pathname.slice(1));
+      if(url.origin===sourceBase.origin && Object.hasOwn(resources,path) && resources[path].type==="text/html") target=url.href;
+      else {event.preventDefault();return;}
+    }
+    if (target) { event.preventDefault(); send("canvas-html-navigate", {target}); }
+    else if (link.hasAttribute("data-canvas-external-link")) event.preventDefault();
+  });
+  window.addEventListener("submit", event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
+    const target = form.getAttribute("data-canvas-app-target");
+    if (target && form.method.toLowerCase() === "get") {
+      event.preventDefault(); const url = new URL(target, "https://canvas-app.invalid/");
+      for (const [key, value] of new FormData(form)) if (typeof value === "string") url.searchParams.append(key,value);
+      send("canvas-html-navigate", {target:url.href});
+    }
+  });
+  const location = new URL(pagePath, "https://canvas-app.invalid/");
+  Object.defineProperty(window, "canvasAppLocation", {value:Object.freeze({href:location.href,pathname:location.pathname,search:location.search,hash:location.hash}), configurable:false});
+  window.addEventListener("error", event => send("canvas-html-runtime-error", {message:String(event.message).slice(0,1000)}));
+  window.addEventListener("unhandledrejection", event => send("canvas-html-runtime-error", {message:String(event.reason).slice(0,1000)}));
+  window.addEventListener("load", () => {
+    if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+    send("canvas-html-ready", {path:location.pathname});
+  });
+})();`;
+
+/**
+ * Prepare canonical browser source without evaluating authored JavaScript in the host.
+ * Original files remain unchanged. The export itself encloses the App in an opaque iframe.
+ */
+export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument): string {
+  validatePrototypeArtifactDocument(document);
+  const bundle = prepareHtmlSources(document);
+  const bootstrap = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(HTML_APP_CSP)}"><script type="importmap">${scriptJson({imports:bundle.imports})}</script>`;
+  const pages = Object.fromEntries(Object.entries(bundle.pages).map(([path, html]) => [path, prependHtmlHead(html, bootstrap)]));
+  const source = `const pages=${scriptJson(pages)},resources=${scriptJson(bundle.resources)},bridge=${scriptJson(APP_BRIDGE)};` + String.raw`
+const frame=document.getElementById("canvas-html-app");
+function show(target) {
+  let url,path;
+  try {url=new URL(target,"https://canvas-app.invalid/");path=decodeURIComponent(url.pathname.slice(1));} catch {return;}
+  if(url.origin!=="https://canvas-app.invalid" || !Object.hasOwn(pages,path)) return;
+  frame.dataset.canvasHtmlReady="false"; delete frame.dataset.canvasHtmlError;
+  const setup="<script>(()=>{const pagePath="+JSON.stringify(url.href).replaceAll("<","\\u003c")+",resources="+JSON.stringify(resources).replaceAll("<","\\u003c")+";"+bridge+"})();<"+"/script>";
+  frame.srcdoc=pages[path].replace(/(<head(?:\s[^>]*)?>)/i,"$1"+setup);
+  frame.dataset.canvasHtmlPath=path;
+}
+window.addEventListener("message",event=>{
+  if(event.source!==frame.contentWindow || !event.data || typeof event.data!=="object") return;
+  if(event.data.type==="canvas-html-navigate" && typeof event.data.target==="string") show(event.data.target);
+  if(event.data.type==="canvas-html-ready") { frame.dataset.canvasHtmlReady="true"; document.documentElement.dataset.canvasHtmlReady="true"; }
+  if(event.data.type==="canvas-html-runtime-error" && typeof event.data.message==="string") frame.dataset.canvasHtmlError=event.data.message.slice(0,1000);
+});
+` + `show(${scriptJson(document.entrypoint.split("/").map(encodeURIComponent).join("/"))});`;
+  const output = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${escapeHtml(HTML_APP_CSP)}"><title>${escapeHtml(document.name)}</title><style>html,body{margin:0;width:100%;height:100%;background:white}#canvas-html-app{display:block;width:100%;height:100vh;border:0}</style></head><body><iframe id="canvas-html-app" title="${escapeHtml(document.name)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe><script>(()=>{${source}})();</script></body></html>`;
+  if (new TextEncoder().encode(output).byteLength > 16 * 1024 * 1024) throw new Error("Prepared HTML App exceeds the 16 MiB rendering budget; reduce repeated embedded assets or source size.");
+  return output;
+}

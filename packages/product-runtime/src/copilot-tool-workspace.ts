@@ -61,7 +61,7 @@ export async function assertWorkspaceFiles(directory: string): Promise<void> {
   await visit(directory, 0);
 }
 
-export const CANVAS_WORKSPACE_GUIDANCE = "The Canvas artifact workspace is exposed to file tools as /workspace. Start by reading /workspace/request.json, /workspace/context.md and /workspace/artifact.schema.json. Use /workspace/artifact.json for the editable graph and /workspace/deliverables/ for source files. Relative file-tool paths resolve to this same artifact workspace. The SDK session/home directory holds separate runtime state; keep artifact file operations in the workspace instead of guessing paths from that directory.";
+export const CANVAS_WORKSPACE_GUIDANCE = "The Canvas artifact workspace is exposed to file tools as /workspace. Start by reading /workspace/request.json, /workspace/context.md and /workspace/artifact.schema.json. Use /workspace/artifact.json for the artifact document. New Web/Mobile Apps use native HTML/CSS/JavaScript: write their canonical source under /workspace/app/ and set entrypoint relative to app/. File validation/submission collects app/ into the document's files array; inline files are used only when app/ is empty or when submitting directly. /workspace/deliverables/ holds additional download sidecars, not the App's rendered source. Relative file-tool paths resolve to this same artifact workspace. The SDK session/home directory holds separate runtime state; keep artifact file operations in the workspace instead of guessing paths from that directory.";
 
 export function canvasWorkflowSkill(shellAvailable = false): string { return `---
 name: canvas-artifact
@@ -76,7 +76,7 @@ Use the user's language. ${CANVAS_WORKSPACE_GUIDANCE} Full reference documents, 
 2. Research current facts with web_search and web_fetch; read relevant GitHub repositories with the available GitHub tools. Cite only successfully retrieved sources.
 3. Use ask_user when a consequential choice is missing. The application will show the question and return the user's answer.
 4. Delegate independent research or review with task using canvas-researcher or canvas-reviewer. Only the parent agent may complete the application's TODOs or submit its final artifact.
-5. Write the candidate graph to artifact.json with create/edit/apply_patch. For creation use the schema's human-readable keys. When editing an existing artifact, preserve its canonical IDs, kind, creation time and everything outside the declared scope; the seeded artifact.json is the original document. Call validate_canvas_artifact with that path, fix all reported errors, then submit_canvas_artifact_file in the final artifact task. Direct submit_canvas_artifact is also supported when no file candidate has been validated.
+5. Write the candidate document to artifact.json with create/edit/apply_patch. New Web/Mobile Apps use HTML/CSS/JavaScript source under app/ and metadata matching artifact.schema.json. Existing node UI and diagrams retain their representation. When editing an existing artifact, preserve its canonical IDs, kind, creation time and everything outside the declared scope; the seeded artifact.json is the original document and an HTML App's exact files are seeded under app/. Call validate_canvas_artifact with that path, fix all reported errors, then submit_canvas_artifact_file in the final artifact task. Direct submit_canvas_artifact is also supported when no file candidate has been validated; it must include the complete canonical files inline.
 6. ${shellAvailable ? "Use canvas_bash for executable checks in the isolated Linux container, with canvas_read_bash, canvas_write_bash, canvas_stop_bash and canvas_list_bash for command control. Paths are relative to /workspace. There is no network or host credential access. Nonzero exits are failures. Finish background commands before submitting files." : "Terminal execution is unavailable in this runtime. Use native file tools to prepare artifacts and source deliverables, then validate_canvas_artifact for graph checks. Do not plan or claim terminal commands or executable verification."}
 7. Place additional user-requested source deliverables under deliverables/. They are retained with the Canvas document. Do not place logs, credentials, dependencies or temporary research copies there. Deliverable files must be UTF-8 text with relative portable paths.
 8. Check connections, labels, readable layout, complete content and UI navigation before final submission. The application handles persistence, history, preview and downloads.
@@ -94,10 +94,18 @@ export async function prepareToolWorkspace(directory: string, skillsDirectory: s
     writeFile(join(directory, "context.md"), input.promptContext?.text ?? "Use the supplied user request. No additional project context was attached.\n"),
     writeFile(join(skillsDirectory, "canvas-artifact", "SKILL.md"), canvasWorkflowSkill(shellAvailable)),
     mkdir(join(directory, "deliverables"), { recursive: true }),
+    mkdir(join(directory, "app"), { recursive: true }),
   ]);
   if (input.artifactEdit !== undefined) {
     validatePrototypeArtifactDocument(input.artifactEdit.document);
     await writeFile(join(directory, "artifact.json"), JSON.stringify(input.artifactEdit.document, null, 2));
+    if (input.artifactEdit.document.kind === "html") {
+      for (const file of input.artifactEdit.document.files) {
+        const target = await resolveWorkspacePath(directory, join("app", file.path));
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, file.content);
+      }
+    }
     for (const file of input.artifactEdit.document.sourceFiles ?? []) {
       const target = await resolveWorkspacePath(directory, join("deliverables", file.path));
       await mkdir(dirname(target), { recursive: true });
@@ -119,7 +127,17 @@ export async function readWorkspaceArtifact(directory: string, path: unknown, in
   const file = await resolveWorkspacePath(directory, workspaceToolPath(directory, path));
   const stat = await lstat(file);
   if (!stat.isFile() || stat.size > MAX_TOOL_FILE_BYTES) throw new Error("Artifact JSON must be a regular file no larger than 2 MiB.");
-  const value: unknown = JSON.parse(await readFile(file, "utf8"));
+  let value: unknown = JSON.parse(await readFile(file, "utf8"));
+  const html = input.artifactEdit?.document.kind === "html" || (input.artifactEdit === undefined && (input.kind === "web" || input.kind === "mobile"));
+  if (html && typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const files = await readSourceDeliverables(directory, "app");
+    if (files.length > 0 || input.artifactEdit?.document.kind === "html") {
+      const previous = input.artifactEdit?.document.kind === "html" ? input.artifactEdit.document.files : [];
+      const remaining = new Map(files.map((item) => [item.path, item]));
+      const ordered = previous.flatMap(({ path }) => { const item = remaining.get(path); remaining.delete(path); return item === undefined ? [] : [item]; });
+      value = { ...value, files: [...ordered, ...remaining.values()] };
+    }
+  }
   return buildWorkspaceArtifact(directory, input, value);
 }
 
@@ -144,11 +162,11 @@ export async function withWorkspaceSources(directory: string, input: PrototypeGe
   return { ...value, sourceFiles: [...ordered, ...remaining.values()] };
 }
 
-export async function readSourceDeliverables(directory: string): Promise<GeneratedSourceFile[]> {
+export async function readSourceDeliverables(directory: string, folder = "deliverables"): Promise<GeneratedSourceFile[]> {
   await assertWorkspaceFiles(directory);
   const files: GeneratedSourceFile[] = [];
   let bytes = 0;
-  const deliverables = await resolveWorkspacePath(directory, "deliverables");
+  const deliverables = await resolveWorkspacePath(directory, folder);
   const visit = async (path: string): Promise<void> => {
     for (const entry of await readdir(path, { withFileTypes: true })) {
       const target = await resolveWorkspacePath(directory, join(path, entry.name));
@@ -157,7 +175,9 @@ export async function readSourceDeliverables(directory: string): Promise<Generat
         const content = await readFile(target);
         const text = new TextDecoder("utf-8", { fatal: true }).decode(content);
         bytes += content.length;
-        if (files.length >= 32 || bytes > MAX_SOURCE_BYTES || text.includes("\0")) throw new Error("Source deliverables must be at most 32 UTF-8 text files totalling 512 KiB.");
+        const maximumFiles = folder === "app" ? 64 : 32;
+        const maximumBytes = folder === "app" ? 2 * 1024 * 1024 : MAX_SOURCE_BYTES;
+        if (files.length >= maximumFiles || bytes > maximumBytes || text.includes("\0")) throw new Error(`${folder === "app" ? "App source" : "Source deliverables"} must be bounded UTF-8 text files (at most ${maximumFiles} files and ${maximumBytes} bytes).`);
         files.push({ path: relative(deliverables, target).split(sep).join("/"), content: text });
       }
     }

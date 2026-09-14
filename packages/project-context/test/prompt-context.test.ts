@@ -101,3 +101,18 @@ test("resolved design resources must match the exact context pin and remain immu
   assert.equal(unavailable.resolvedDesignSystem, undefined);
   assert.match(unavailable.text, /resource unavailable; use local tokens without claiming this revision/);
 });
+
+test("HTML references identify canonical files and preserve source excerpts within context bounds", () => {
+  const html = {
+    schemaVersion: 1 as const, kind: "html" as const, prototypeId: "html-app", name: "Native booking", preset: "web" as const,
+    defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html", createdAt: context.createdAt, updatedAt: context.createdAt,
+    files: [{ path: "index.html", content: '<!doctype html><html><body><main class="editorial-grid">Book a visit</main></body></html>' }, { path: "styles.css", content: ".editorial-grid { display: grid; color: #235747; }" }],
+  };
+  const projection = buildPromptContextProjection(context, [{ label: html.name, boardElementId: "app-element", artifactRevisionId: "html-revision", document: html }]);
+  assert.match(projection.text, /Native HTML App/);
+  assert.match(projection.text, /entrypoint=index.html/);
+  assert.match(projection.text, /index.html, styles.css/);
+  assert.match(projection.text, /editorial-grid/);
+  assert.match(projection.text, /#235747/);
+  assert.ok(projection.characterCount <= MAX_PROMPT_CONTEXT_CHARACTERS);
+});

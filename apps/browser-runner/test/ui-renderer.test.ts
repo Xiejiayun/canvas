@@ -6,6 +6,7 @@ import type { UiRenderRequest } from "@societas/browser-protocol";
 import { PDFDocument } from "pdf-lib";
 
 import { PlaywrightUiRenderer, UI_RENDERER_VERSION } from "../src/ui-renderer.js";
+import { generateDemoHtmlPrototype, renderHtmlPrototypeHtml } from "../../../packages/prototype-artifacts/src/index.js";
 
 const HTML = Buffer.from(`<!doctype html>
 <html><head><meta charset="UTF-8"><style>
@@ -63,6 +64,23 @@ test("UI renderer rejects changed HTML bytes before launching a render", async (
   } finally {
     await renderer.close();
   }
+});
+
+test("native HTML Apps render their actual sandboxed entry surface to PNG and PDF", { timeout: 60_000 }, async () => {
+  const document = generateDemoHtmlPrototype({ kind: "mobile", prototypeId: "native-render", intent: "Task App", now: "2026-09-14T00:00:00.000Z" });
+  const html = Buffer.from(renderHtmlPrototypeHtml(document));
+  const renderer = new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+  try {
+    const input: UiRenderRequest = { ...request("png"), renderMode: "html-app", pageCount: 1, viewportWidth: 390, viewportHeight: 844,
+      htmlBase64: html.toString("base64"), htmlBytes: html.length, htmlSha256: `sha256:${createHash("sha256").update(html).digest("hex")}` };
+    const png = await renderer.render(input);
+    assert.equal(png.pageCount, 1);
+    assert.equal(png.widthPx, 390);
+    assert.ok(png.heightPx >= 844);
+    const pdf = await renderer.render({ ...input, format: "pdf" });
+    assert.equal((await PDFDocument.load(Buffer.from(pdf.base64, "base64"))).getPageCount(), 1);
+    assert.equal(pdf.htmlSha256, png.htmlSha256);
+  } finally { await renderer.close(); }
 });
 
 test("UI renderer rejects oversized page geometry before taking a screenshot", { timeout: 60_000 }, async () => {

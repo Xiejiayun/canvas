@@ -3,8 +3,6 @@ import test from "node:test";
 import { createUiReferencePrototype, evaluateUiPrototype, renderUiPrototypeHtml, validatePrototypeArtifactDocument, type DiagramPrototypeDocument, type UiPrototypeDocument } from "@societas/prototype-artifacts";
 import { PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "../src/scoped-artifact-edit.js";
 import { AccountPrototypeSemanticEditProvider } from "../src/account-prototype-semantic-edit-provider.js";
-import { buildDocument } from "../src/prototype-generation-provider.js";
-import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
 
 const now = "2026-09-13T12:00:00.000Z";
 const diagram: DiagramPrototypeDocument = {
@@ -22,11 +20,12 @@ const ui: UiPrototypeDocument = {
 };
 
 function responsiveDocument(): UiPrototypeDocument {
-  const fixture = generatedExperienceFixture();
-  Object.assign(fixture.pages[1]!.nodes[2]!, { inputType: "select", fieldName: "slot", options: [{ value: "morning", label: "Morning" }] });
-  Object.assign(fixture.pages[0]!.nodes[1]!, { presentation: { background: "#ffffff", color: "#172033", borderColor: "#172033", radius: 4, fontSize: 24, fontFamily: "Arial", fontWeight: 600, lineHeight: 1.5, align: "left" }, visibleWhen: { key: "query", operator: "includes", value: "Community" } });
-  const document = buildDocument(fixture, { kind: "web", prototypeId: "responsive-edit", intent: "Book a community session", now });
-  assert.equal(document.kind, "ui");
+  const document = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "responsive-edit", now });
+  const field = Object.values(document.pages).flatMap((page) => Object.values(page.nodes)).find((value) => value.type === "input");
+  Object.assign(field!, { inputType: "select", fieldName: "slot", options: [{ value: "morning", label: "Morning" }] });
+  const heading = Object.values(document.pages[document.pageOrder[0]!]!.nodes).find((value) => value.type === "text");
+  Object.assign(heading!, { presentation: { background: "#ffffff", color: "#172033", borderColor: "#172033", radius: 4, fontSize: 24, fontFamily: "Arial", fontWeight: 600, lineHeight: 1.5, align: "left" }, visibleWhen: { key: "query", operator: "includes", value: "Community" } });
+  document.experience!.initialState = { ...document.experience!.initialState, query: "" };
   document.sourceFiles = [{ path: "README.md", content: "Keep the authored source.\n" }];
   return document;
 }

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { evaluateUiPrototype, validatePrototypeArtifactDocument, type PrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { evaluateUiPrototype, renderHtmlPrototypeHtml, validatePrototypeArtifactDocument, type PrototypeArtifactDocument } from "@societas/prototype-artifacts";
 import type { PrototypeGenerationInput } from "./prototype-generation-provider.js";
 import { minimumGeneratedTextHeight } from "./generated-text-fit.js";
 
@@ -39,13 +39,20 @@ const node = {
   required: ["id", "type", "x", "y", "width", "height"],
 } as const;
 const nodeMap = { type: "object", additionalProperties: node } as const;
+const sourceFiles = { type: "array", items: { type: "object", additionalProperties: false, properties: { path: text, content: text }, required: ["path", "content"] } } as const;
+
+export const HTML_ARTIFACT_EDIT_SCHEMA = closedObject({
+  schemaVersion: { const: 1 }, kind: { const: "html" }, prototypeId: text, name: text, createdAt: text, updatedAt: text,
+  preset: { enum: ["web", "mobile"] }, entrypoint: text, files: sourceFiles, sourceFiles,
+  defaultViewport: closedObject({ width: number, height: number }, ["width", "height"]),
+}, ["schemaVersion", "kind", "prototypeId", "name", "preset", "entrypoint", "files", "defaultViewport", "createdAt", "updatedAt"]);
 
 /** Canonical persisted IDs are submitted verbatim; the document validator enforces the kind-specific contract. */
 export const PERSISTED_ARTIFACT_EDIT_SCHEMA = {
   type: "object", additionalProperties: false,
   properties: {
     schemaVersion: { const: 1 }, kind: { enum: ["ui", "diagram"] }, prototypeId: text, name: text, createdAt: text, updatedAt: text,
-    sourceFiles: { type: "array", items: { type: "object", additionalProperties: false, properties: { path: text, content: text }, required: ["path", "content"] } },
+    sourceFiles,
     preset: { enum: ["mobile", "web"] }, experience,
     defaultViewport: { type: "object", additionalProperties: false, properties: { width: number, height: number }, required: ["width", "height"] },
     pageOrder: ids,
@@ -74,6 +81,7 @@ function preserveRetainedIds(before: Record<string, { id: string }>, after: Reco
 }
 
 export function artifactEditRequest(edit: ArtifactEdit): string {
+  if (edit.document.kind === "html") return "Edit the existing native HTML App in artifact.json. Return its complete canonical HTML document, including every file, the entrypoint and defaultViewport. Keep kind html, prototypeId and createdAt unchanged. Edit HTML/CSS/JavaScript source directly and preserve unaffected files byte-for-byte. Do not convert the App into a UI node graph. Only whole-App source editing is supported; there are no editable node IDs or page-scoped objects. Preserve sourceFiles sidecars unless explicitly requested. In the file workspace, edit canonical App source under app/; those files replace the document files when validated and submitted.";
   return `Edit the existing persisted Canvas document in artifact.json. Return its complete canonical document using the same prototypeId and existing object IDs; do not convert it to the creation schema or reindex its IDs.\nScope: ${edit.scope}\nPage ID: ${edit.pageId ?? "none"}\nSelected object IDs: ${JSON.stringify(edit.semanticObjectIds)}\n${edit.scope === "prototype" ? "You may add or remove pages, nodes, and edges as needed for the user's request. Preserve retained object IDs and unaffected content." : "Only change the declared page or selected objects. Preserve every object, page, connection, field and source file outside that scope exactly."}\nPreserve sourceFiles unless explicitly asked to edit them. The application will preserve omitted source files and set updatedAt. Validate and submit the complete edited artifact; the application validates the result before presenting it to the user.`;
 }
 
@@ -92,6 +100,11 @@ export function validateScopedArtifactEdit(edit: ArtifactEdit, candidate: unknow
   unchanged(next.createdAt, base.createdAt, "artifact creation time");
   const selected = new Set(edit.semanticObjectIds);
   if (selected.size !== edit.semanticObjectIds.length) throw new Error("Scoped edit selection contains duplicate IDs.");
+  if (base.kind === "html" && next.kind === "html") {
+    if (edit.scope !== "prototype" || edit.pageId !== undefined || selected.size > 0) throw new Error("HTML Apps support whole-App source edits, not page or node selection scopes.");
+    unchanged(next.preset, base.preset, "App preset");
+    renderHtmlPrototypeHtml(next);
+  }
   if (edit.scope !== "prototype") {
     unchanged(next.sourceFiles, base.sourceFiles, "source files outside the edit scope");
     unchanged(omitted(next, ["updatedAt", "pages", "nodes", "edges"]), omitted(base, ["updatedAt", "pages", "nodes", "edges"]), "artifact fields outside the edit scope");

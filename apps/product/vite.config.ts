@@ -13,7 +13,7 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
   for await (const chunk of request) {
     const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += value.length;
-    if (length > 1_000_000) throw new Error("Development prototype request is too large.");
+    if (length > 16 * 1_024 * 1_024) throw new Error("Development prototype request is too large.");
     chunks.push(value);
   }
   const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;

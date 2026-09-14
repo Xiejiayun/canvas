@@ -145,6 +145,8 @@ export class HttpUiDeliverableRenderer implements UiDeliverableRenderer {
       htmlSha256: input.document.htmlContentHash,
       pageCount: input.document.pageCount,
       viewportWidth: input.document.viewportWidth,
+      ...(input.document.viewportHeight === undefined ? {} : { viewportHeight: input.document.viewportHeight }),
+      ...(input.document.renderMode === undefined ? {} : { renderMode: input.document.renderMode }),
       maxOutputBytes: maximumOutputBytes,
     };
     const response = await this.#fetch(`${this.#baseUrl}/v1/ui-renders`, {

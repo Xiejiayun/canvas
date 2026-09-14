@@ -10,6 +10,8 @@ import {
 import type { PromptContextProjection } from "@societas/project-context";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import type { PrototypeGenerationProgress } from "./prototype-generation-provider.js";
+import { AerialPrototypeGenerationProvider } from "./prototype-generation-provider.js";
+import { validateScopedArtifactEdit } from "./scoped-artifact-edit.js";
 
 export interface PrototypeSemanticEditInput {
   document: PrototypeArtifactDocument;
@@ -169,6 +171,7 @@ function selectionObjectIds(input: PrototypeSemanticEditInput): string[] {
 
 function targetProjection(input: PrototypeSemanticEditInput): SemanticTargetProjection {
   if (input.document.kind === "blank") throw new Error("blank Prototypes do not expose semantic objects");
+  if (input.document.kind === "html") throw new Error("HTML Apps use whole-App source edits, not semantic node patches");
   if (input.document.kind === "ui") {
     const pageId = input.pageId;
     const page = pageId === undefined ? undefined : input.document.pages[pageId];
@@ -315,6 +318,10 @@ export const deterministicPrototypeSemanticEditProvider: PrototypeSemanticEditPr
   id: "deterministic-demo",
   async edit(input) {
     const next = structuredClone(input.document);
+    if (next.kind === "html") {
+      next.name = `${next.name} · Revised`;
+      return { document: validateScopedArtifactEdit(input, next, input.now), previewRefs: [next.prototypeId], providerId: "deterministic-demo", summary: "Prepared a local demo App title revision." };
+    }
     const target = targetProjection(input);
     if (input.scope === "page" && next.kind === "ui") {
       const page = next.pages[target.pageId!]!;
@@ -359,6 +366,14 @@ export class AerialPrototypeSemanticEditProvider implements PrototypeSemanticEdi
   }
 
   async edit(input: PrototypeSemanticEditInput): Promise<PrototypeSemanticEditResult> {
+    if (input.document.kind === "html") {
+      const result = await new AerialPrototypeGenerationProvider({ baseUrl: this.#baseUrl, apiKeyFile: this.#apiKeyFile, model: this.#model, timeoutMs: this.#timeoutMs, fetchImpl: this.#fetch, readApiKey: this.#readApiKey }).generate({
+        kind: input.document.preset, prototypeId: input.document.prototypeId, intent: input.intent, now: input.now,
+        artifactEdit: input, ...(input.promptContext === undefined ? {} : { promptContext: input.promptContext }),
+        ...(input.signal === undefined ? {} : { signal: input.signal }), ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
+      });
+      return { document: result.document, previewRefs: [input.document.prototypeId], providerId: result.providerId, summary: "Prepared native HTML App source edits; identity and source validation passed." };
+    }
     const target = targetProjection(input);
     const intent = text(input.intent, "intent", 8_000);
     const requestContext = `Scope: ${input.scope}\nUser intent: ${intent}\n${input.promptContext === undefined ? "" : `Pinned Project context:\n${input.promptContext.text}\n`}Target projection:\n${JSON.stringify(target.projection)}`;

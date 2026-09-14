@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, IntentEntry, artifactRevisionCandidateTargets, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, scopedPromptTargetError, shouldWarnBeforeWorkspaceUnload } from "./App";
+import { App, IntentEntry, artifactRevisionCandidateTargets, prototypeEditSelection, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, scopedPromptTargetError, shouldWarnBeforeWorkspaceUnload } from "./App";
 import { AccessRequestScreen, WorkspaceAccessGate } from "./WorkspaceAccessGate";
 import type { AuthUser } from "./auth-client";
 import type { WorkspaceAccess } from "./workspace-access";
@@ -50,6 +50,18 @@ it("shows a failed edit request even when no task could be selected", () => {
 });
 
 describe("prompt artifact routing", () => {
+  it("does not send the derived HTML viewport as a semantic page to the queued edit worker", () => {
+    const selected = createWebPrototype("native", "Native App", { x: 0, y: 0 });
+    const selection = { prototypeId: selected.id, pageId: selected.activePageId, nodeIds: ["old-node"] };
+    expect(prototypeEditSelection(selected, selection)).toEqual({ pageId: selected.activePageId, semanticObjectIds: ["old-node"] });
+    selected.html = { entrypoint: "index.html", files: [{ path: "index.html", content: "<!doctype html><h1>Native App</h1>" }] };
+    expect(prototypeEditSelection(selected, selection)).toEqual({ semanticObjectIds: [] });
+    const state = createInitialWorkspaceState(); state.prototypes = [selected]; state.selection = selection;
+    state.promptScope = "page";
+    expect(scopedPromptTargetError(state)).toContain("whole App scope");
+    state.promptScope = "prototype";
+    expect(scopedPromptTargetError(state)).toBeUndefined();
+  });
   it("uses scoped reconciliation only for the selected candidate's artifact-revision-only task", () => {
     const { candidate, taskAttempt } = agentUiFixture();
     const task = taskAttempt.task.task;

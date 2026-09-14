@@ -114,7 +114,7 @@ export class PlaywrightUiRenderer implements UiRenderer {
   async #renderPages(input: UiRenderRequest, html: string): Promise<RenderedPages> {
     const browser = await this.#browser();
     const context = await browser.newContext({
-      viewport: { width: input.viewportWidth, height: 720 },
+      viewport: { width: input.viewportWidth, height: input.viewportHeight ?? 720 },
       deviceScaleFactor: 1,
       colorScheme: "light",
       reducedMotion: "reduce",
@@ -134,6 +134,35 @@ export class PlaywrightUiRenderer implements UiRenderer {
       });
       await page.setContent(html, { waitUntil: "load" });
       await page.evaluate(async () => document.fonts.ready);
+      if (input.renderMode === "html-app") {
+        if (input.pageCount !== 1) throw new Error("HTML App rendering requires one entry surface.");
+        const app = page.locator("#canvas-html-app");
+        await app.waitFor({ state: "visible" });
+        await page.waitForFunction(() => document.querySelector("#canvas-html-app")?.getAttribute("data-canvas-html-ready") === "true");
+        const runtimeError = await app.getAttribute("data-canvas-html-error");
+        if (runtimeError) throw new Error(`HTML App runtime failed: ${runtimeError.slice(0, 500)}`);
+        const source = await app.evaluate(iframe => (iframe as HTMLIFrameElement).srcdoc);
+        if (!source) throw new Error("HTML App prepared source was not available.");
+        // Capture the same initial source in the empty, network-blocked renderer context.
+        // An oversized cross-process iframe otherwise paints only its visible viewport.
+        // Client previews and downloadable HTML retain their opaque-origin iframe.
+        await page.goto("about:blank");
+        const errors: string[] = [];
+        page.on("pageerror", error => errors.push(error.message));
+        await page.setContent(source, { waitUntil: "load" });
+        const bounds = await page.evaluate(async () => {
+          await document.fonts.ready;
+          for (const image of Array.from(document.images)) image.loading = "eager";
+          await Promise.all(Array.from(document.images).map(image => image.decode()));
+          await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+          return { width: Math.max(innerWidth, document.documentElement.scrollWidth), height: Math.max(innerHeight, document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0) };
+        });
+        if (errors.length > 0) throw new Error(`HTML App runtime failed: ${errors[0]!.slice(0, 500)}`);
+        if (!Number.isFinite(bounds.height) || bounds.height < 1 || bounds.height > 4_096 || bounds.width > 4_096 || bounds.height * bounds.width > 100_000_000) throw new Error("HTML App rendered content exceeds the supported image bounds.");
+        const png = Buffer.from(await page.screenshot({ type: "png", fullPage: true, animations: "disabled", caret: "hide" }));
+        const dimensions = pngDimensions(png);
+        return { png, pages: [png], widthPx: dimensions.width, heightPx: dimensions.height };
+      }
       const documentLocator = page.locator(".canvas-render-document");
       if (await documentLocator.count() !== 1) throw new Error("UI render document root was not found.");
       const pageLocator = page.locator(".canvas-render-page");

@@ -17,12 +17,60 @@ import {
   UI_PROTOTYPE_CSS,
   UI_PROTOTYPE_RUNTIME_SOURCE,
   type PrototypeArtifactRevisionRecord,
+  type HtmlPrototypeDocument,
 } from "@societas/prototype-artifacts";
 
 import { buildUiDeliverable, buildUiRenderDocument, UI_DELIVERABLE_BUILDER_VERSION } from "../src/index.js";
 
 const run = promisify(execFile);
 const NOW = "2026-08-01T03:00:00.000Z";
+
+function htmlRevision(): PrototypeArtifactRevisionRecord {
+  const document: HtmlPrototypeDocument = {
+    schemaVersion: 1, kind: "html", prototypeId: "html-app", name: "Native studio", preset: "web",
+    defaultViewport: { width: 1440, height: 900 }, entrypoint: "index.html",
+    files: [
+      { path: "index.html", content: '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><main><h1>Native studio</h1><img src="mark.svg" alt="Studio"><button id="book">Book a visit</button><output id="status"></output></main><script src="app.js"></script></body></html>' },
+      { path: "styles.css", content: 'main{display:grid;grid-template-columns:1fr 1fr;gap:32px;background:#112233;color:white}@media(max-width:600px){main{grid-template-columns:1fr}}' },
+      { path: "app.js", content: 'document.querySelector("#book").onclick=()=>{document.querySelector("#status").textContent="Visit booked"};' },
+      { path: "mark.svg", content: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#f90"/></svg>' },
+    ], createdAt: NOW, updatedAt: NOW,
+  };
+  return { ...revision(), artifactId: document.prototypeId, document, contentHash: createHash("sha256").update(JSON.stringify(document)).digest("hex") };
+}
+
+test("HTML App deliverables preserve canonical source files and share a deterministic preview", () => {
+  const source = htmlRevision();
+  assert.equal(source.document.kind, "html");
+  const deliverable = buildUiDeliverable(source);
+  assert.deepEqual(deliverable, buildUiDeliverable(source));
+  assert.equal(deliverable.zip.filename, "native-studio-source.zip");
+  const entries = archiveEntries(deliverable.zip.bytes);
+  assert.equal(entries.size, source.document.files.length);
+  for (const file of source.document.files) assert.equal(entries.get(file.path)?.toString("utf8"), file.content);
+  assert.equal(deliverable.sourceContentHash, `sha256:${source.contentHash}`);
+  assert.match(deliverable.html.bytes.toString("utf8"), /^<!doctype html>/iu);
+  assert.doesNotMatch(deliverable.html.bytes.toString("utf8"), /mountUiPrototype/u);
+});
+
+test("HTML App screenshot requests preserve native viewport and source provenance", () => {
+  const source = htmlRevision();
+  const rendered = buildUiRenderDocument(source);
+  assert.equal(rendered.renderMode, "html-app");
+  assert.equal(rendered.pageCount, 1);
+  assert.equal(rendered.viewportWidth, 1440);
+  assert.equal(rendered.viewportHeight, 900);
+  assert.equal(rendered.html, buildUiDeliverable(source).html.bytes.toString("utf8"));
+  assert.equal(rendered.htmlContentHash, `sha256:${createHash("sha256").update(rendered.html).digest("hex")}`);
+});
+
+test("HTML App ZIP preserves portable Unicode and space-containing source paths", () => {
+  const source = htmlRevision();
+  assert.equal(source.document.kind, "html");
+  source.document.files.push({ path: "资料/说明 文档.txt", content: "原始内容，不应重命名。\n" });
+  const archive = archiveEntries(buildUiDeliverable(source).zip.bytes);
+  assert.equal(archive.get("资料/说明 文档.txt")?.toString("utf8"), "原始内容，不应重命名。\n");
+});
 
 function revision(kind: "web" | "diagram" = "web"): PrototypeArtifactRevisionRecord {
   const document = generateDemoPrototype({ kind, prototypeId: "prototype-1", intent: "Incident command workspace", now: NOW });

@@ -1,4 +1,4 @@
-import { renderUiPrototypeHtml } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml, renderUiPrototypeHtml } from "@societas/prototype-artifacts";
 import { prototypeDocumentForContext } from "./product-adapter";
 import { diagramToSvg } from "./diagram-export";
 import type { Prototype, UiNode } from "./model";
@@ -31,6 +31,7 @@ export function prototypePreviewHtml(prototype: Prototype): string {
     return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><style>html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#f7f6f2;font-family:Inter,Arial,sans-serif}.board{position:absolute;left:50%;top:50%;width:${prototype.width}px;height:${prototype.height}px;background:white;border-radius:20px;overflow:hidden;transform-origin:center}.node{position:absolute;display:grid;place-items:center;border:1px solid #d8d8d2}</style></head><body><div class="board">${prototype.nodes.map(nodeHtml).join("")}</div><script>function fit(){var board=document.querySelector('.board');var scale=Math.min((innerWidth-64)/board.offsetWidth,(innerHeight-64)/board.offsetHeight,1);board.style.transform='translate(-50%,-50%) scale('+scale+')';}addEventListener('resize',fit);fit();</script></body></html>`;
   }
   const document = prototypeDocumentForContext(prototype);
+  if (document.kind === "html") return renderHtmlPrototypeHtml(document);
   if (document.kind !== "ui") throw new Error("Expected a UI prototype.");
   return renderUiPrototypeHtml(document, { sourceRevisionId: prototype.artifactRevisionId });
 }

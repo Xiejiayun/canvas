@@ -1,5 +1,10 @@
 # Web and Mobile app prototypes
 
+New model-generated Web/Mobile Apps now use [native HTML/CSS/JavaScript](HTML_APPS.md).
+The node-based experience contract below remains supported for existing prototypes,
+their edits, and the Service booking / Work items reference examples. Its historical
+acceptance results do not describe the native HTML generation path.
+
 Canvas can create responsive browser prototypes with a recorded design brief, semantic design variables, local interactions and review findings. Web and Mobile examples use the same artifact, editor, Preview and export paths as generated applications.
 
 ## Create a prototype
@@ -30,9 +35,9 @@ Mobile examples target **mobile-web**. The experience can record `ios` or `andro
 
 The process follows the [approved design](superpowers/specs/2026-09-13-web-mobile-prototypes-design.md): interpret the request, define tasks and flows, select an art direction and design variables, generate the artifact, render it, inspect evidence, and apply a scoped correction.
 
-Both OpenAI-compatible and Copilot providers use the same strict generated UI schema and quality checks. New model-generated UI must declare an experience and required flows. Responsive layout is the default; an explicit fixed-artboard request can retain fixed coordinates. Existing legacy documents remain readable and editable.
+Existing node-UI documents retain their experience, flows and deterministic quality checks when edited. New OpenAI-compatible and Copilot Web/Mobile creation uses the native source-file schema instead; browser layout and interaction come directly from those HTML/CSS/JavaScript files.
 
-Generated pages allow 4–64 nodes. The reference Web work queue needs 46 nodes, exceeding the previous 18-node limit. Responsive content pages can extend to 8,000 authored pixels while their default device viewport remains separate; fixed artboards retain the original viewport limits. Page count has no new cap. Strict response examples measured approximately 13,200–20,307 tokens by characters divided by four; this is a size estimate, not measured model usage or a guarantee of a provider's output limit.
+The former node-generation schema allowed 4–64 nodes per page. The reference Web work queue needs 46 nodes. Existing responsive node documents can extend to 8,000 authored pixels while their default device viewport remains separate; fixed artboards retain the original viewport limits. Historical strict response examples measured approximately 13,200–20,307 tokens by characters divided by four; this estimate does not apply to native HTML generation.
 
 PNG/PDF export retains its existing rendering budget: at most 12 pages, authored page width 240–4,032 and height 240–4,096 pixels, with each actual rendered page no larger than 4,096 pixels per dimension. Total image and HTML limits also apply. Longer responsive documents can use HTML/React; support for 8,000 authored pixels does not expand the PNG/PDF budget.
 

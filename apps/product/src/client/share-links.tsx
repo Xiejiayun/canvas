@@ -5,7 +5,7 @@ import { ArrowUpRight, Check, Clock3, Copy, ExternalLink, Link2, LoaderCircle, L
 import type { AuthUser } from "./auth-client";
 import { nextClientId } from "./client-id";
 import { InfiniteCanvas } from "./InfiniteCanvas";
-import type { Prototype, WorkspaceSnapshot } from "./model";
+import { isHtmlPrototype, type Prototype, type WorkspaceSnapshot } from "./model";
 import { prototypePreviewHtml } from "./preview-html";
 import { prototypeFromRevisionResponse, workspaceSnapshotFromBody } from "./product-adapter";
 import { createInitialWorkspaceState } from "./workspace-state";
@@ -338,7 +338,7 @@ export function SharedLinkPage({ linkId, user, onSignOut }: { linkId: string; us
           : preview === undefined ? <section className="shared-view-state error"><LockKeyhole size={24} /><h1>Pinned target unavailable</h1><p>The immutable target could not be rendered.</p></section>
             : <section className={`shared-preview ${preview.kind}`}>
               <aside className="shared-preview-meta"><div><span className="share-status active"><i />Active</span><strong>{targetDescription(result.shareLink.target)}</strong></div><dl><div><dt>Audience</dt><dd>Project members</dd></div><div><dt>Capability</dt><dd>View only</dd></div><div><dt>Expires</dt><dd>{SHARE_DATE_TIME_FORMATTER.format(new Date(result.shareLink.expiresAt))}</dd></div></dl><p><ShieldCheck size={13} />Pinned content cannot be edited from this view.</p></aside>
-              {preview.kind === "artifact_revision" ? <iframe title={`${preview.prototype.title} shared preview`} sandbox="allow-scripts" srcDoc={artifactHtml} /> : canvasState === undefined ? null : <div className="shared-canvas"><InfiniteCanvas state={canvasState} dispatch={() => undefined} readOnly onToggleFrame={() => undefined} onBookmarkFrame={() => undefined} onMoveFrame={() => undefined} /></div>}
+              {preview.kind === "artifact_revision" ? <iframe title={`${preview.prototype.title} shared preview`} sandbox={isHtmlPrototype(preview.prototype) ? "allow-scripts allow-forms" : "allow-scripts"} referrerPolicy="no-referrer" srcDoc={artifactHtml} /> : canvasState === undefined ? null : <div className="shared-canvas"><InfiniteCanvas state={canvasState} dispatch={() => undefined} readOnly onToggleFrame={() => undefined} onBookmarkFrame={() => undefined} onMoveFrame={() => undefined} /></div>}
             </section>}
     <footer className="shared-view-footer"><span><ShieldCheck size={12} />Authenticated Project-member access</span><span><Clock3 size={12} />Revision pinned</span><a href="/"><ArrowUpRight size={12} />Open Canvas</a></footer>
   </main>;

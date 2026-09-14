@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   validatePrototypeArtifactDocument,
   renderUiPrototypeHtml,
+  renderHtmlPrototypeHtml,
   UI_PROTOTYPE_CSS,
   UI_PROTOTYPE_RUNTIME_SOURCE,
   type PrototypeArtifactRevisionRecord,
@@ -13,6 +14,7 @@ import { UI_DELIVERABLE_PNPM_LOCK } from "./ui-deliverable-lock.js";
 import { deterministicZip } from "./deterministic-zip.js";
 
 export const UI_DELIVERABLE_BUILDER_VERSION = "canvas-ui-deliverable@2";
+export const HTML_APP_DELIVERABLE_BUILDER_VERSION = "canvas-html-app@1";
 
 export interface UiDeliverableFile {
   bytes: Buffer;
@@ -34,6 +36,8 @@ export interface UiRenderDocument {
   filenameBase: string;
   pageCount: number;
   viewportWidth: number;
+  viewportHeight?: number;
+  renderMode?: "html-app";
 }
 
 interface ZipEntry {
@@ -161,6 +165,17 @@ function projectFiles(document: UiPrototypeDocument, revision: PrototypeArtifact
 
 export function buildUiDeliverable(revision: PrototypeArtifactRevisionRecord): UiDeliverable {
   validatePrototypeArtifactDocument(revision.document);
+  if (revision.document.kind === "html") {
+    const htmlBytes = Buffer.from(renderHtmlPrototypeHtml(revision.document));
+    const archive = deterministicZip(revision.document.files.map(file => ({ path: file.path, bytes: Buffer.from(file.content) })));
+    const baseName = slug(revision.document.name);
+    return {
+      builderVersion: HTML_APP_DELIVERABLE_BUILDER_VERSION,
+      sourceContentHash: sourceDigest(revision.contentHash),
+      html: { bytes: htmlBytes, contentHash: digest(htmlBytes), filename: `${baseName}.html`, mediaType: "text/html; charset=utf-8" },
+      zip: { bytes: archive.bytes, contentHash: digest(archive.bytes), filename: `${baseName}-source.zip`, mediaType: "application/zip", entries: archive.entries },
+    };
+  }
   if (revision.document.kind !== "ui") throw new Error("Only UI Prototype revisions support HTML and React ZIP deliverables");
   const baseName = slug(revision.document.name);
   const htmlBytes = Buffer.from(standaloneHtml(revision.document, revision));
@@ -186,6 +201,15 @@ export function buildUiDeliverable(revision: PrototypeArtifactRevisionRecord): U
 
 export function buildUiRenderDocument(revision: PrototypeArtifactRevisionRecord): UiRenderDocument {
   validatePrototypeArtifactDocument(revision.document);
+  if (revision.document.kind === "html") {
+    const html = renderHtmlPrototypeHtml(revision.document);
+    if (Buffer.byteLength(html) > 5_000_000) throw new Error("HTML App render document exceeds 5 MB");
+    return {
+      html, htmlContentHash: digest(Buffer.from(html)), filenameBase: slug(revision.document.name), pageCount: 1,
+      viewportWidth: revision.document.defaultViewport.width, viewportHeight: revision.document.defaultViewport.height,
+      renderMode: "html-app",
+    };
+  }
   if (revision.document.kind !== "ui") throw new Error("Only UI Prototype revisions support rendered deliverables");
   if (revision.document.pageOrder.length > 12) throw new Error("UI render supports at most 12 pages");
   let totalPixels = 0;

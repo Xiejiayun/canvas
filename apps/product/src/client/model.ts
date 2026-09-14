@@ -160,6 +160,8 @@ interface PrototypeBase {
 }
 
 interface UiPrototypeBase extends PrototypeBase {
+  /** Canonical browser source. Pages are viewport metadata only for HTML Apps. */
+  html?: Pick<import("@societas/prototype-artifacts").HtmlPrototypeDocument, "entrypoint" | "files">;
   pages: UiPage[];
   activePageId: string;
   experience?: UiExperience;
@@ -189,6 +191,10 @@ export interface BlankPrototype extends PrototypeBase, Size {
 }
 
 export type Prototype = UiPrototype | DiagramPrototype | BlankPrototype;
+
+export function isHtmlPrototype(prototype: Prototype | undefined): prototype is UiPrototype & { html: NonNullable<UiPrototype["html"]> } {
+  return (prototype?.kind === "web" || prototype?.kind === "mobile") && prototype.html !== undefined;
+}
 
 export interface CanvasFrame {
   id: string;
@@ -481,6 +487,7 @@ export function createPlaceholder(id: string, anchor: Point, label: string, size
 
 export function prototypeSize(prototype: Prototype): Size {
   if (prototype.kind === "diagram" || prototype.kind === "blank") return { width: prototype.width, height: prototype.height };
+  if (prototype.html !== undefined && prototype.defaultViewport !== undefined) return prototype.defaultViewport;
   const width = prototype.pages.reduce((sum, page) => sum + page.width, 0) + Math.max(0, prototype.pages.length - 1) * 32;
   const height = Math.max(...prototype.pages.map((page) => page.height), 240);
   return { width, height };

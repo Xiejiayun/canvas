@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, us
 import { ArrowUpRight, GitBranch, History, LayoutDashboard, LogOut, Package, Plus, Search, Settings2, Sparkles, Users } from "lucide-react";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
 import type { ArtifactReferencePin, ProjectContextRevision } from "@societas/project-context";
+import { version as canvasVersion } from "../../../../package.json";
 
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import type { PendingGenerationInteraction } from "./GenerationInteractionCard";
@@ -9,7 +10,7 @@ import { loadTaskInteractions, replaceTaskInteractions } from "./generation-inte
 import { nextClientId } from "./client-id";
 import type { AuthUser } from "./auth-client";
 import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
-import { createRendererSpikeSnapshot, generationPlaceholderForKind, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationProgressUpdate, type WorkspaceSnapshot } from "./model";
+import { createRendererSpikeSnapshot, generationPlaceholderForKind, isHtmlPrototype, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationProgressUpdate, type Prototype, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
 import { isCanvasDesktop, type DesktopAccountState, type DesktopSessionSummary } from "./desktop-runtime";
@@ -95,6 +96,7 @@ export function scopedPromptTargetError(state: WorkspaceState): string | undefin
   if (selected === undefined) return "Select an artifact before asking Canvas to edit it.";
   if (selected.status !== "draft" && selected.status !== "kept") return "Wait for the selected artifact to finish generating before editing it.";
   if (state.promptScope === "prototype") return undefined;
+  if (isHtmlPrototype(selected)) return "Choose the whole App scope to edit HTML source.";
   const page = selected.kind === "mobile" || selected.kind === "web"
     ? selected.pages.find((candidate) => candidate.id === (state.selection.pageId ?? selected.activePageId))
     : undefined;
@@ -193,7 +195,7 @@ export function IntentEntry({
       <aside className="session-sidebar">
         <header className="brand-lockup">
           <span className="brand-symbol"><CanvasBrandIcon size={36} /></span>
-          <span><strong>Canvas</strong><small>Agent workspace</small></span>
+          <span><span className="brand-title"><strong>Canvas</strong><span className="brand-version" aria-label={`Canvas version ${canvasVersion}`}>v{canvasVersion}</span></span><small>Agent workspace</small></span>
         </header>
         <div className="workspace-switcher" aria-label={workspaceLabel}>
           <span>{workspaceOwner.slice(0, 1).toUpperCase()}</span><strong>{workspaceLabel}</strong>
@@ -253,6 +255,13 @@ export function App(props: AppProps) {
   const scope = isCanvasDesktop() ? "desktop" : JSON.stringify([props.authUser?.actorId ?? null, props.initialWorkspaceAccess?.projectId ?? null]);
   const initialSnapshot = !isCanvasDesktop() && props.authUser !== undefined && props.initialSnapshot?.projectId !== props.initialWorkspaceAccess?.projectId ? undefined : props.initialSnapshot;
   return <AccountWorkspace key={scope} {...props} initialSnapshot={initialSnapshot} />;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- shared request metadata is tested without mounting the asynchronous task monitor
+export function prototypeEditSelection(selected: Prototype, selection: WorkspaceState["selection"]): { pageId?: string; semanticObjectIds: string[] } {
+  if (isHtmlPrototype(selected)) return { semanticObjectIds: [] };
+  const pageId = selection.pageId ?? (selected.kind === "mobile" || selected.kind === "web" ? selected.activePageId : undefined);
+  return { ...(pageId === undefined ? {} : { pageId }), semanticObjectIds: selection.nodeIds };
 }
 
 function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleApi, workflowApi, initialSnapshot, authUser, initialWorkspaceAccess, onSignOut, onConnectGoogle }: AppProps) {
@@ -804,7 +813,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const boardId = state.boardId;
     const boardRevision = state.boardRevision;
     const contextRevisionId = state.contextRevisionId;
-    const pageId = state.selection.pageId ?? (selected.kind === "mobile" || selected.kind === "web" ? selected.activePageId : undefined);
+    const { pageId, semanticObjectIds } = prototypeEditSelection(selected, state.selection);
     const semanticScope = state.promptScope === "prototype" || state.promptScope === "page" || state.promptScope === "selection";
     if (
       boardId === undefined
@@ -825,7 +834,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         scope: state.promptScope,
         artifactRevisionId: selected.artifactRevisionId,
         pageId,
-        semanticObjectIds: state.selection.nodeIds,
+        semanticObjectIds,
         artifactReferences,
       },
       selectionProjection: {
@@ -833,7 +842,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         ...(semanticScope ? {
           selectedArtifactRevisionId: selected.artifactRevisionId,
           ...(pageId === undefined ? {} : { selectedPageId: pageId }),
-          selectedSemanticObjectIds: state.selection.nodeIds,
+          selectedSemanticObjectIds: semanticObjectIds,
         } : {}),
         pinnedContextRevisionId: contextRevisionId,
         allowedOperationTypes: [semanticScope ? "replaceArtifactRevision" : "transformElements"],

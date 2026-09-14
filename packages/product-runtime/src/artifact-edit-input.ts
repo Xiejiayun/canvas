@@ -12,9 +12,13 @@ export function parseArtifactEditInput(value: unknown, prototypeId: string, kind
   try { validatePrototypeArtifactDocument(document); }
   catch { throw new TypeError("Artifact edit document is invalid."); }
   if (document.kind === "blank") throw new TypeError("Blank artifacts do not support semantic edits.");
-  if (document.prototypeId !== prototypeId || (document.kind === "ui" ? document.preset !== kind : kind !== "diagram" && document.diagramType !== kind)) throw new TypeError("Artifact edit identity or kind does not match the request.");
+  if (document.prototypeId !== prototypeId || (document.kind === "ui" || document.kind === "html" ? document.preset !== kind : kind !== "diagram" && document.diagramType !== kind)) throw new TypeError("Artifact edit identity or kind does not match the request.");
   if (scope !== "prototype" && scope !== "page" && scope !== "selection") throw new TypeError("Artifact edit scope is invalid.");
   if (!Array.isArray(semanticObjectIds) || semanticObjectIds.some((id) => typeof id !== "string" || id === "") || new Set(semanticObjectIds).size !== semanticObjectIds.length) throw new TypeError("Artifact edit selection is invalid.");
+  if (document.kind === "html") {
+    if (scope !== "prototype" || pageId !== undefined || semanticObjectIds.length > 0) throw new TypeError("HTML Apps support whole-App source edits, not page or node selection scopes.");
+    return structuredClone({ document, scope, semanticObjectIds: [] });
+  }
   if (pageId !== undefined && (typeof pageId !== "string" || document.kind !== "ui" || !Object.hasOwn(document.pages, pageId))) throw new TypeError("Artifact edit page must exist in the document.");
   if (document.kind === "diagram" && scope === "page") throw new TypeError("Diagram edits do not have page scope.");
   if (document.kind === "ui" && scope !== "prototype" && pageId === undefined) throw new TypeError("Scoped UI edit requires an existing page ID.");

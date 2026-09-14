@@ -3,12 +3,13 @@ import { test } from "node:test";
 
 import type { ApplyCommandContext } from "@societas/board-service";
 import type { BoardCommand, BoardDocument } from "@societas/board-schema";
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { generateDemoPrototype, generateDemoHtmlPrototype } from "@societas/prototype-artifacts";
 
 import {
   PostgresPrototypeArtifactStore,
   PostgresPrototypeDraftSaveFacade,
   PrototypeArtifactStoreError,
+  createPgSqlClient,
 } from "../src/index.js";
 import { boardDocument } from "./fixtures.js";
 import type { PostgresContractHarness, TestDatabase } from "./harness.js";
@@ -135,6 +136,30 @@ async function seedAtomicDraft(database: TestDatabase) {
 }
 
 export function registerPrototypeArtifactContracts(harness: PostgresContractHarness): void {
+  test("[PA09] Native HTML source, edits and restored revisions survive a new database connection", async () => {
+    await harness.withDatabase(async (database) => {
+      const document = generateDemoHtmlPrototype({ kind: "web", prototypeId: "html-durable", intent: "A native booking App", now: NOW });
+      const base = records("mobile", "html");
+      const artifact = { ...base.artifact, artifactId: document.prototypeId, kind: "html" as const };
+      const original = { ...base.revision, artifactId: document.prototypeId, document };
+      const store = new PostgresPrototypeArtifactStore(database.client);
+      await store.saveArtifactRevision(artifact, original);
+      const changed = structuredClone(document);
+      changed.files[0]!.content += "\n<!-- durable source edit -->\n";
+      const edited = { ...original, revisionId: "html-edited", revisionNumber: 2, parentRevisionId: original.revisionId, document: changed, contentHash: "html-edited-hash" };
+      await store.saveArtifactRevision({ ...artifact, currentRevisionId: edited.revisionId }, edited, original.revisionId);
+      const restored = { ...original, revisionId: "html-restored", revisionNumber: 3, parentRevisionId: edited.revisionId, restoredFromRevisionId: original.revisionId, status: "kept" as const };
+      await store.saveArtifactRevision({ ...artifact, currentRevisionId: restored.revisionId }, restored, edited.revisionId);
+      const pool = database.createPool();
+      try {
+        const reopened = new PostgresPrototypeArtifactStore(createPgSqlClient(pool));
+        assert.equal((await reopened.getArtifact(artifact.artifactId))?.kind, "html");
+        assert.deepEqual((await reopened.getRevision(edited.revisionId))?.document, changed);
+        assert.deepEqual((await reopened.getRevision(restored.revisionId))?.document, document);
+        assert.deepEqual((await reopened.listArtifactRevisions(artifact.artifactId)).map(item => item.revisionNumber), [1, 2, 3]);
+      } finally { await pool.end(); }
+    });
+  });
   test("[PA01] saves, replays, lists, and recovers a structured prototype revision", async () => {
     await harness.withDatabase(async (database) => {
       const store = new PostgresPrototypeArtifactStore(database.client);

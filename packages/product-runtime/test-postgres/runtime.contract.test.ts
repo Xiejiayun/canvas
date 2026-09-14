@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { Pool } from "pg";
 import { deterministicPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
+import { generateDemoPrototype } from "@societas/prototype-artifacts";
 
 import {
   createPostgresRuntimeComposition,
@@ -270,6 +271,14 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     let accountModelConnected = true;
     let accountRouteLookups = 0;
     let accountProviderLookups = 0;
+    // Keep a node-UI fixture for the page/node semantic-edit regressions below.
+    // New default Web/Mobile generation is native HTML and has its own acceptance.
+    const legacyAccountProvider = {
+      id: deterministicPrototypeGenerationProvider.id,
+      async generate(input: Parameters<typeof deterministicPrototypeGenerationProvider.generate>[0]) {
+        return { document: generateDemoPrototype(input), providerId: deterministicPrototypeGenerationProvider.id };
+      },
+    };
     const runtimeOptions = {
       // This lifecycle fixture explicitly supplies the caller's deterministic account model.
       // Production routing still requires an actual saved account connection.
@@ -280,7 +289,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         },
         providerFor(actorId: string) {
           accountProviderLookups++;
-          return accountModelConnected && actorId === config.callerActorId ? deterministicPrototypeGenerationProvider : {
+          return accountModelConnected && actorId === config.callerActorId ? legacyAccountProvider : {
             id: "unconfigured-account-fixture",
             async generate() { throw new Error("Connect an account model before generating artifacts."); },
           };
@@ -1659,9 +1668,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
     assert.equal(readiness?.(), true);
 
     assert.ok(workspaceHandler);
-    const generateWorkspace = (request: unknown) => workspaceHandler!(request, {
-      actorId: config.agentActorId, email: "agent@service.invalid", displayName: "Canvas Agent", authMethod: "service",
-    });
+    const generateWorkspace = (request: unknown) => workspaceHandler!(request);
     const generationRequest = {
       method: "POST",
       path: "/api/projects/project-demo/generations",
@@ -1673,7 +1680,7 @@ test("real PostgreSQL runtime completes the deterministic local lifecycle", { ti
         anchor: { x: 180, y: 120 },
       },
     };
-    // Human generation still requires its account model; the deterministic provider belongs to the service.
+    // Human generation still requires its configured account provider, including this explicit legacy fixture.
     accountModelConnected = false;
     try { assert.equal((await workspaceHandler(generationRequest)).statusCode, 502); }
     finally { accountModelConnected = true; }

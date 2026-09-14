@@ -2,7 +2,7 @@ import type { ID, ISODateTime } from "@societas/board-schema";
 import type { DiagramNodeType, DiagramType } from "./diagram-types.js";
 
 export type UiPrototypePreset = "mobile" | "web";
-export type PrototypeArtifactKind = "ui" | "diagram" | "blank";
+export type PrototypeArtifactKind = "ui" | "html" | "diagram" | "blank";
 export type PrototypeRevisionStatus = "draft" | "kept";
 
 /** User-requested textual deliverables retained with an immutable Canvas revision. */
@@ -146,6 +146,21 @@ export interface UiPrototypeDocument {
   experience?: UiExperience;
 }
 
+/** Canonical, portable browser source. Rendering never replaces these original files. */
+export interface HtmlPrototypeDocument {
+  schemaVersion: 1;
+  kind: "html";
+  prototypeId: ID;
+  name: string;
+  preset: UiPrototypePreset;
+  defaultViewport: Size;
+  entrypoint: string;
+  files: GeneratedSourceFile[];
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+  sourceFiles?: GeneratedSourceFile[];
+}
+
 export interface DiagramNode extends Point, Size {
   id: ID;
   type: DiagramNodeType;
@@ -187,6 +202,7 @@ export interface BlankPrototypeDocument {
 
 export type PrototypeArtifactDocument =
   | UiPrototypeDocument
+  | HtmlPrototypeDocument
   | DiagramPrototypeDocument
   | BlankPrototypeDocument;
 

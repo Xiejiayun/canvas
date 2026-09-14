@@ -5,6 +5,7 @@ import {
   resolveUiPresentation,
   validatePrototypeArtifactDocument,
   type PrototypeArtifactDocument,
+  type HtmlPrototypeDocument,
   type UiExperience,
   type UiPage as ArtifactUiPage,
 } from "@societas/prototype-artifacts";
@@ -76,7 +77,7 @@ export interface ArtifactHistoryRevision {
 export interface ArtifactHistory {
   artifactId: string;
   currentRevisionId: string;
-  kind: "ui" | "diagram" | "blank";
+  kind: "ui" | "html" | "diagram" | "blank";
   createdBy: string;
   createdAt: string;
   revisions: ArtifactHistoryRevision[];
@@ -538,6 +539,7 @@ export class ProductApiError extends Error {
 }
 
 type ArtifactDocument = { sourceFiles?: import("@societas/prototype-artifacts").GeneratedSourceFile[] } & (
+  | HtmlPrototypeDocument
   | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; experience?: UiExperience; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; state?: ArtifactUiPage["state"]; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }>; createdAt?: string; updatedAt?: string }
   | { kind: "diagram"; prototypeId: string; name: string; diagramType: DiagramType; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>>; createdAt?: string; updatedAt?: string }
   | { kind: "blank"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string });
@@ -582,7 +584,7 @@ function safeInteger(value: unknown): number {
 function revision(value: unknown): RevisionPayload {
   const record = object(value);
   const document = object(record["document"]) as unknown as ArtifactDocument;
-  if (document.kind !== "ui" && document.kind !== "diagram" && document.kind !== "blank") throw new Error("Product API returned an unsupported artifact kind.");
+  if (document.kind !== "ui" && document.kind !== "html" && document.kind !== "diagram" && document.kind !== "blank") throw new Error("Product API returned an unsupported artifact kind.");
   const status = record["status"];
   if (status !== "draft" && status !== "kept") throw new Error("Product API returned an unsupported revision status.");
   const variantValue = record["variant"];
@@ -666,7 +668,7 @@ function artifactHistory(value: unknown, projectId: string): ArtifactHistory {
     throw new Error("Product API returned artifact history outside the requested Project.");
   }
   const kind = artifact["kind"];
-  if (kind !== "ui" && kind !== "diagram" && kind !== "blank") throw new Error("Product API returned an unsupported artifact kind.");
+  if (kind !== "ui" && kind !== "html" && kind !== "diagram" && kind !== "blank") throw new Error("Product API returned an unsupported artifact kind.");
   const revisionsValue = body["revisions"];
   if (!Array.isArray(revisionsValue) || revisionsValue.length < 1 || revisionsValue.length > 1_000) {
     throw new Error("Product API returned malformed artifact history.");
@@ -814,6 +816,11 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
     ...(placed.parentId === undefined ? {} : { frameId: placed.parentId }),
     ...(placed.bookmarked === true ? { bookmarked: true } : {}),
   } as const;
+  if (document.kind === "html") {
+    validatePrototypeArtifactDocument(document);
+    return { ...base, kind: document.preset, html: { entrypoint: document.entrypoint, files: structuredClone(document.files) }, defaultViewport: { ...document.defaultViewport }, activePageId: document.entrypoint,
+      pages: [{ id: document.entrypoint, name: document.name, ...document.defaultViewport, background: "#ffffff", nodes: [] }] };
+  }
   if (document.kind === "ui") {
     const pages = document.pageOrder.map((pageId) => {
       const page = document.pages[pageId];
@@ -881,6 +888,7 @@ function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocu
   const updatedAt = prototype.artifactUpdatedAt ?? createdAt;
   const sourceFiles = prototype.sourceFiles === undefined ? {} : { sourceFiles: structuredClone(prototype.sourceFiles) };
   if (prototype.kind === "mobile" || prototype.kind === "web") {
+    if (prototype.html !== undefined) return { ...sourceFiles, schemaVersion: 1, kind: "html", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, entrypoint: prototype.html.entrypoint, files: structuredClone(prototype.html.files), createdAt, updatedAt };
     const pages = Object.fromEntries(prototype.pages.map((page) => {
       const rootIds = page.rootNodeIds?.filter((rootId) => page.nodes.some((node) => node.id === rootId)) ?? page.nodes.filter((node) => node.parentId === undefined).map((node) => node.id);
       const root = page.nodes.find((node) => rootIds.includes(node.id)) ?? page.nodes.find((node) => node.kind === "container") ?? page.nodes[0];
@@ -1084,7 +1092,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     async saveDraft(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
       const placement = draftPlacement(prototype);
-      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/save`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement, ...(prototype.kind === "web" || prototype.kind === "mobile" ? { uiExperienceVersion: 1 } : {}) }) });
+      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/save`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement, ...((prototype.kind === "web" || prototype.kind === "mobile") && prototype.html === undefined ? { uiExperienceVersion: 1 } : {}) }) });
       const saved = revision(body["draft"]);
       return {
         prototype: {
@@ -1101,7 +1109,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     async keep(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
       const placement = draftPlacement(prototype);
-      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/keep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement, ...(prototype.kind === "web" || prototype.kind === "mobile" ? { uiExperienceVersion: 1 } : {}) }) });
+      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/keep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement, ...((prototype.kind === "web" || prototype.kind === "mobile") && prototype.html === undefined ? { uiExperienceVersion: 1 } : {}) }) });
       const kept = revision(body["draft"]);
       return {
         ...prototypeFromRevision(kept, { transform: placement, ...placement }, prototype.generationId),

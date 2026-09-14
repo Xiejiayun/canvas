@@ -109,6 +109,8 @@ const DEFAULT_HTTP_BOUNDARY: ProductHttpBoundaryOptions = {
 type RateLimitBucket = "auth" | "read" | "write";
 type RequestIdentityCache = WeakMap<FastifyRequest, ProductRequestIdentity>;
 const REQUEST_IDENTITIES: RequestIdentityCache = new WeakMap();
+// A 2 MiB native App source tree may expand when JSON escapes its source strings.
+const APP_SOURCE_BODY_LIMIT = 16 * 1_024 * 1_024;
 const GENERATION_INTERACTIONS = new WeakMap<FastifyInstance, { broker: GenerationInteractionBroker; controllers: Set<AbortController> }>();
 
 interface NormalizedHttpBoundary extends ProductHttpBoundaryOptions {
@@ -680,7 +682,7 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
       return reply.code(error instanceof TypeError ? 400 : 502).send({ error: { message: error instanceof Error ? error.message : "Model connection test failed." } });
     }
   });
-  app.post("/api/local/prototype-generation", async (request, reply) => {
+  app.post("/api/local/prototype-generation", { bodyLimit: APP_SOURCE_BODY_LIMIT }, async (request, reply) => {
     const controller = new AbortController();
     const activeGenerations = GENERATION_INTERACTIONS.get(app)!.controllers;
     const disconnect = () => { if (!reply.raw.writableEnded) controller.abort(new Error("Generation client disconnected.")); };
@@ -771,6 +773,7 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
     method,
     url: path,
     onRequest: authenticateAccountOnRequest(auth),
+    ...(path.endsWith("/generate") ? { bodyLimit: APP_SOURCE_BODY_LIMIT } : {}),
     handler: async (request, reply) => callApiHandler(handlers.workspace, {
       method: request.method,
       path: request.raw.url,
@@ -912,12 +915,14 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
     "/api/projects/:projectId/drafts/:draftId/save",
     handlers.workspace,
     auth,
+    APP_SOURCE_BODY_LIMIT,
   );
   registerPostRoute(
     app,
     "/api/projects/:projectId/drafts/:draftId/keep",
     handlers.workspace,
     auth,
+    APP_SOURCE_BODY_LIMIT,
   );
   registerPostRoute(
     app,

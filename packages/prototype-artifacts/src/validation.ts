@@ -2,6 +2,7 @@ import type {
   DiagramEdge,
   DiagramNode,
   GeneratedSourceFile,
+  HtmlPrototypeDocument,
   PrototypeArtifactDocument,
   PrototypeArtifactRecord,
   PrototypeArtifactRevisionRecord,
@@ -11,6 +12,7 @@ import type {
   UiExperience,
 } from "./contracts.js";
 import { isDiagramNodeType, isDiagramType } from "./diagram-types.js";
+import { prepareHtmlSources } from "./html-sources.js";
 
 export class PrototypeArtifactValidationError extends Error {
   readonly path: string;
@@ -445,12 +447,12 @@ function validateBlank(input: Record<string, unknown>, path: string): void {
   string(input, "updatedAt", path);
 }
 
-export function validateGeneratedSourceFiles(input: unknown): asserts input is GeneratedSourceFile[] {
-  if (!Array.isArray(input) || input.length > 32) fail("document.sourceFiles", "must contain at most 32 files");
+function validateSourceTree(input: unknown, location: string, maximumFiles: number, maximumBytes: number): asserts input is GeneratedSourceFile[] {
+  if (!Array.isArray(input) || input.length > maximumFiles) fail(location, `must contain at most ${maximumFiles} files`);
   const paths = new Set<string>();
   let bytes = 0;
   for (const [index, item] of input.entries()) {
-    const label = `document.sourceFiles[${index}]`;
+    const label = `${location}[${index}]`;
     const file = object(item, label);
     closed(file, ["path", "content"], label);
     const path = string(file, "path", label);
@@ -460,13 +462,38 @@ export function validateGeneratedSourceFiles(input: unknown): asserts input is G
     paths.add(path.toLowerCase());
     if (typeof file["content"] !== "string" || file["content"].includes("\0")) fail(`${label}.content`, "must be text without NUL characters");
     bytes += new TextEncoder().encode(file["content"]).byteLength;
-    if (bytes > 512 * 1024) fail("document.sourceFiles", "must total at most 512 KiB");
+    if (bytes > maximumBytes) fail(location, `must total at most ${maximumBytes / 1024} KiB`);
   }
+}
+
+export function validateGeneratedSourceFiles(input: unknown): asserts input is GeneratedSourceFile[] {
+  validateSourceTree(input, "document.sourceFiles", 32, 512 * 1024);
+}
+
+export const MAX_HTML_APP_FILES = 64;
+export const MAX_HTML_APP_BYTES = 2 * 1024 * 1024;
+
+function validateHtml(input: Record<string, unknown>, path: string): void {
+  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "defaultViewport", "entrypoint", "files", "createdAt", "updatedAt", "sourceFiles"], path);
+  if (input["schemaVersion"] !== 1 || input["kind"] !== "html") fail(path, "must be an HTML prototype v1");
+  for (const key of ["prototypeId", "name", "createdAt", "updatedAt"]) string(input, key, path);
+  if (!["web", "mobile"].includes(string(input, "preset", path))) fail(`${path}.preset`, "must be web or mobile");
+  const viewport = object(input["defaultViewport"], `${path}.defaultViewport`);
+  closed(viewport, ["width", "height"], `${path}.defaultViewport`);
+  for (const key of ["width", "height"]) {
+    const size = positive(viewport, key, `${path}.defaultViewport`);
+    if (!Number.isInteger(size) || size < 240 || size > 4096) fail(`${path}.defaultViewport.${key}`, "must be an integer between 240 and 4096 CSS pixels");
+  }
+  validateSourceTree(input["files"], `${path}.files`, MAX_HTML_APP_FILES, MAX_HTML_APP_BYTES);
+  const entrypoint = string(input, "entrypoint", path);
+  if (!/\.html?$/iu.test(entrypoint) || !(input["files"] as GeneratedSourceFile[]).some(file => file.path === entrypoint)) fail(`${path}.entrypoint`, "must exactly reference a declared HTML file");
+  prepareHtmlSources(input as unknown as HtmlPrototypeDocument);
 }
 
 export function validatePrototypeArtifactDocument(input: unknown): asserts input is PrototypeArtifactDocument {
   const value = object(input, "document");
   if (value["kind"] === "ui") validateUi(value, "document");
+  else if (value["kind"] === "html") validateHtml(value, "document");
   else if (value["kind"] === "diagram") validateDiagram(value, "document");
   else if (value["kind"] === "blank") validateBlank(value, "document");
   else fail("document.kind", "is unsupported");
@@ -479,7 +506,7 @@ export function validatePrototypeArtifactRecord(input: unknown): asserts input i
   string(value, "artifactId", "artifact");
   string(value, "projectId", "artifact");
   const kind = string(value, "kind", "artifact");
-  if (kind !== "ui" && kind !== "diagram" && kind !== "blank") fail("artifact.kind", "is unsupported");
+  if (kind !== "ui" && kind !== "html" && kind !== "diagram" && kind !== "blank") fail("artifact.kind", "is unsupported");
   string(value, "currentRevisionId", "artifact");
   string(value, "createdBy", "artifact");
   string(value, "createdAt", "artifact");

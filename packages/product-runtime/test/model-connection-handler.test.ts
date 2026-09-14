@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { GenerationFailure } from "../src/generation-failure.js";
 import { test } from "node:test";
 
+import { generateDemoPrototype } from "@societas/prototype-artifacts";
+
 import type { StoredUserModelConnection } from "@societas/persistence-postgres";
 
 import {
@@ -54,35 +56,8 @@ function modelFetch(): typeof fetch {
     if (String(input).endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "gpt-test" }] }), { status: 200 });
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     const artifact = {
-      name: "Account Running App",
-      preset: "mobile",
-      experience: {
-        version: 1, platform: "mobile-web", layout: "responsive", language: "en", designSystemRevisionId: null,
-        tokens: [{ name: "text", value: "#111827" }, { name: "background", value: "#ffffff" }],
-        brief: { originalPrompt: "Plan a run", audience: "Runners (inferred)", primaryTask: "Start a run", artDirection: "Clear, calm fitness interface (inferred)", assumptions: ["This is a local running simulation."] },
-        flows: [{ name: "Start a run", entryPageKey: "home", completionPageKey: "running" }], initialState: [],
-      },
-      pageOrderKeys: ["home"],
-      pages: [{
-        key: "home",
-        name: "Home",
-        width: 390,
-        height: 844,
-        rootNodeKeys: ["root"],
-        nodes: [
-          { key: "root", type: "container", parentKey: null, x: 0, y: 0, width: 390, height: 844, layout: "vertical", childKeys: ["title", "copy", "action"], fill: "#ffffff", gap: 16, padding: 24 },
-          { key: "title", type: "text", parentKey: "root", x: 24, y: 32, width: 342, height: 60, text: "Run with purpose", fontSize: 32, color: "#111827" },
-          { key: "copy", type: "text", parentKey: "root", x: 24, y: 112, width: 342, height: 52, text: "A plan shaped around recovery.", fontSize: 18, color: "#4b5563" },
-          { key: "action", type: "button", parentKey: "root", x: 24, y: 190, width: 342, height: 48, label: "Start run", navigateToPageKey: "running" },
-        ],
-      }, {
-        key: "running", name: "Running", width: 390, height: 844, state: "success", nodes: [
-          { key: "root", type: "container", parentKey: null, x: 0, y: 0, width: 390, height: 844, layout: "vertical", fill: "#ffffff", gap: 16, padding: 24 },
-          { key: "title", type: "text", parentKey: "root", x: 24, y: 32, width: 342, height: 60, text: "Your run has started", fontSize: 32, color: "#111827" },
-          { key: "copy", type: "text", parentKey: "root", x: 24, y: 112, width: 342, height: 52, text: "Local simulation only. No location data is recorded.", fontSize: 18, color: "#4b5563" },
-          { key: "action", type: "button", parentKey: "root", x: 24, y: 190, width: 342, height: 48, label: "Return to plan", navigateToPageKey: "home" },
-        ],
-      }],
+      name: "Account Running App", preset: "mobile", defaultViewport: { width: 390, height: 844 }, entrypoint: "index.html",
+      files: [{ path: "index.html", content: '<!doctype html><html><body><h1>Run with purpose</h1><p>A plan shaped around recovery.</p><button id="start">Start run</button><output id="status"></output><script>document.querySelector("#start").onclick=()=>{document.querySelector("#status").textContent="Your run has started"};</script></body></html>' }],
     };
     const text = body["text"] === undefined ? "OK" : JSON.stringify(artifact);
     return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text }] }] }), { status: 200 });
@@ -142,7 +117,7 @@ test("account model connection saves encrypted credentials and returns only reda
   }, identity);
   assert.equal(generated.statusCode, 200);
   assert.equal((generated.body as { providerId?: string }).providerId, "account-model-connection");
-  assert.equal((generated.body as { document?: { kind?: string } }).document?.kind, "ui");
+  assert.equal((generated.body as { document?: { kind?: string } }).document?.kind, "html");
   const other = await handler({ method: "GET", path: "/api/account/model-connection" }, { ...identity, actorId: "google:user-2" });
   assert.equal(other.statusCode, 404);
 });
@@ -213,7 +188,7 @@ test("a failed OpenAI save keeps Copilot selected", async () => {
 
 test("account generation accepts canonical local edits without durable Board records and rejects invalid scope before the provider", async () => {
   const store = new MemoryStore();
-  const document = (await deterministicPrototypeGenerationProvider.generate({ kind: "web", prototypeId: "desktop-local", intent: "Dashboard", now: "2026-09-13T00:00:00Z" })).document;
+  const document = generateDemoPrototype({ kind: "web", prototypeId: "desktop-local", intent: "Dashboard", now: "2026-09-13T00:00:00Z" });
   if (document.kind !== "ui") throw new Error("UI required");
   document.sourceFiles = [{ path: "src/dashboard.tsx", content: "export const retained = true;" }];
   const observed: unknown[] = [];

@@ -133,6 +133,13 @@ function uiNodeSummary(node: UiNode): string {
 
 function* artifactLines(document: PrototypeArtifactDocument): Iterable<string> {
   yield `Artifact ${document.name} (${document.kind})`;
+  if (document.kind === "html") {
+    yield `Native HTML App; preset=${document.preset}; entrypoint=${document.entrypoint}; viewport=${document.defaultViewport.width}x${document.defaultViewport.height}`;
+    yield `Canonical source files: ${document.files.map((file) => file.path).join(", ")}`;
+    yield "This is a bounded source excerpt; consult the supplied full reference document for exact HTML, CSS and JavaScript.";
+    for (const file of document.files) yield `FILE ${file.path}\n${file.content}`;
+    return;
+  }
   if (document.kind === "ui") {
     yield `Preset ${document.preset}`;
     for (const pageId of document.pageOrder) {
@@ -204,7 +211,7 @@ export function buildPromptContextProjection(
   if (sources.length > MAX_ARTIFACT_REFERENCE_PINS) {
     throw new TypeError(`artifactReferences must contain at most ${MAX_ARTIFACT_REFERENCE_PINS} sources`);
   }
-  const pins = validateArtifactReferencePins(sources.map(({ document: _document, ...pin }) => pin));
+  const pins = validateArtifactReferencePins(sources.map(({ label, boardElementId, artifactRevisionId }) => ({ label, boardElementId, artifactRevisionId })));
   const memoryValue = boundedLines(memoryLines(context), MAX_PROJECT_MEMORY_CHARACTERS);
   const projectMemory: ProjectMemoryPromptContext = {
     revisionId: context.id,

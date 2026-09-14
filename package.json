@@ -1,6 +1,6 @@
 {
   "name": "societas-canvas",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "engines": {
@@ -16,12 +16,17 @@
     "lint": "pnpm --recursive --if-present run lint",
     "performance:canvas": "tsx scripts/a24-acceptance/run-renderer.ts",
     "start": "pnpm --filter @societas/product start",
-    "test": "pnpm test:azure && pnpm test:performance && pnpm --recursive --if-present run test",
+    "test": "pnpm test:version && pnpm test:azure && pnpm test:performance && pnpm --recursive --if-present run test",
     "test:azure": "node --test scripts/test/verify_azure_deployment.test.mjs scripts/test/validate_azure_inputs.test.mjs",
     "test:performance": "tsx --test scripts/a24-acceptance/*.test.ts",
     "test:postgres": "pnpm --filter @societas/persistence-postgres test:postgres && pnpm --filter @societas/product-runtime test:postgres",
+    "test:version": "node --test scripts/test/canvas_version.test.mjs",
     "typecheck": "pnpm --recursive --if-present run typecheck",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "version:check": "node scripts/canvas_version.mjs check",
+    "version:patch": "node scripts/canvas_version.mjs patch",
+    "version:minor": "node scripts/canvas_version.mjs minor",
+    "version:major": "node scripts/canvas_version.mjs major",
+    "verify": "pnpm version:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",

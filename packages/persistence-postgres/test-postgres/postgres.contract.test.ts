@@ -336,7 +336,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v35 with required relations", async () => {
+test("[01] fresh migration installs v1 through v36 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -377,6 +377,7 @@ test("[01] fresh migration installs v1 through v35 with required relations", asy
         { version: 33, name: "github_copilot_connections" },
         { version: 34, name: "canvas_sessions_and_board_comments" },
         { version: 35, name: "personal_workspaces" },
+        { version: 36, name: "html_app_artifacts" },
       ],
     );
     const requiredRelations = [
@@ -552,7 +553,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
     }, { migrate: false });
   }
 });

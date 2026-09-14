@@ -23,6 +23,7 @@ export interface ViewportInsets {
 }
 
 export function prototypeFocusBounds(prototype: Prototype, origin: Point): PrototypeFocusBounds {
+  if ((prototype.kind === "web" || prototype.kind === "mobile") && prototype.html !== undefined) return { ...origin, y: origin.y + PROTOTYPE_CHROME_HEIGHT, ...prototypeSize(prototype) };
   if (prototype.kind !== "mobile" && prototype.kind !== "web") {
     const size = prototypeSize(prototype);
     return { x: origin.x, y: origin.y, width: size.width, height: size.height + PROTOTYPE_CHROME_HEIGHT };

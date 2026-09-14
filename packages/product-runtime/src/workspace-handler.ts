@@ -13,6 +13,7 @@ import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-se
 import type { BoardSnapshotRecord } from "@societas/persistence-ports";
 import {
   DIAGRAM_TYPES,
+  HTML_APP_CSP,
   createUiReferencePrototype,
   validatePrototypeArtifactDocument,
   type DemoGenerationKind,
@@ -497,7 +498,7 @@ function revisionIdForGeneration(generationId: string): string | undefined {
 }
 
 function artifactSize(document: PrototypeArtifactDocument): { width: number; height: number } {
-  if (document.kind === "ui") return document.defaultViewport;
+  if (document.kind === "ui" || document.kind === "html") return document.defaultViewport;
   if (document.kind === "diagram") return Object.values(document.nodes).reduce(
     (size, node) => ({ width: Math.max(size.width, node.x + node.width + 40), height: Math.max(size.height, node.y + node.height + 40) }),
     { width: 960, height: 620 },
@@ -514,7 +515,7 @@ function artifactElement(
   const size = artifactSize(document);
   return {
     id: ids.elementId,
-    type: document.kind,
+    type: document.kind === "html" ? "ui" : document.kind,
     schemaVersion: 1,
     transform: { x: anchor.x, y: anchor.y, scaleX: 1, scaleY: 1, rotation: 0 },
     opacity: 1,
@@ -1632,8 +1633,8 @@ export function createWorkspaceReadHandler(
         || revision.artifactId !== artifact.artifactId
       ) return rejection(404, "artifact_revision_not_found", "Artifact revision was not found.");
       if (format === "html" || format === "zip") {
-        if (revision.document.kind !== "ui") {
-          return rejection(422, "artifact_not_exportable", "Only UI Prototype revisions support HTML and React ZIP export.");
+        if (revision.document.kind !== "ui" && revision.document.kind !== "html") {
+          return rejection(422, "artifact_not_exportable", "Only App revisions support HTML and source ZIP export.");
         }
         let deliverable;
         try {
@@ -1643,7 +1644,9 @@ export function createWorkspaceReadHandler(
         }
         const file = deliverable[format];
         const contentSecurityPolicy = format === "html"
-          ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+          ? revision.document.kind === "html"
+            ? `${HTML_APP_CSP}; frame-ancestors 'self'; sandbox allow-scripts allow-forms`
+            : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
           : "default-src 'none'; sandbox";
         return {
           statusCode: 200,
@@ -1754,7 +1757,7 @@ export function createWorkspaceReadHandler(
           return rejection(422, "artifact_not_exportable", "The UI Prototype revision could not be built as an editable workbook safely.");
         }
       }
-      if ((format === "png" || format === "pdf") && revision.document.kind === "ui") {
+      if ((format === "png" || format === "pdf") && (revision.document.kind === "ui" || revision.document.kind === "html")) {
         if (uiRenderer === undefined) {
           return rejection(503, "ui_renderer_unavailable", "Rendered UI export requires the isolated Browser runner.");
         }

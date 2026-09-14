@@ -7,6 +7,7 @@ import type { BoardCommand, BoardDocument } from "@societas/board-schema";
 import { InMemoryPersistenceAdapter, type BoardSnapshotRecord } from "@societas/persistence-ports";
 import {
   generateDemoPrototype,
+  generateDemoHtmlPrototype,
   createUiReferencePrototype,
   validatePrototypeArtifactDocument,
   type DemoGenerationInput,
@@ -1021,6 +1022,35 @@ test("UI HTML and React ZIP exports are deterministic protected bytes with exact
   assert.equal(zip.headers?.["content-type"], "application/zip");
   assert.equal(zip.headers?.["content-disposition"], "attachment; filename=\"durable-workspace-react.zip\"");
   assert.equal(zip.headers?.["cache-control"], "private, no-store");
+});
+
+test("native HTML Apps save source files, reopen in workspace, and export with isolation and provenance", async () => {
+  const document = generateDemoHtmlPrototype({ kind: "web", prototypeId: "artifact-1", intent: "Native studio", now: SAVED_AT });
+  const setup = await durablePort({ document });
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" }, { now: () => SAVED_AT });
+  const changed = structuredClone(document);
+  changed.files[0]!.content += "\n<!-- user source edit -->\n";
+  const saved = await handler({ method: "POST", path: "/api/projects/project-demo/drafts/artifact-revision-2/save", body: { document: changed } });
+  assert.equal(saved.statusCode, 200, JSON.stringify(saved.body));
+  const latest = setup.getArtifact().currentRevisionId;
+  const recovered = await handler({ method: "GET", path: `/api/projects/project-demo/artifacts/artifact-1/revisions/${latest}` });
+  assert.equal(recovered.statusCode, 200);
+  assert.deepEqual((recovered.body as { revision: PrototypeArtifactRevisionRecord }).revision.document, changed);
+  const workspace = await handler({ method: "GET", path: "/api/projects/project-demo/workspace" });
+  assert.equal(workspace.statusCode, 200);
+  assert.match(JSON.stringify(workspace.body), /user source edit/u);
+  const html = await handler({ method: "GET", path: `/api/projects/project-demo/artifacts/artifact-1/revisions/${latest}/export.html` });
+  assert.equal(html.statusCode, 200, JSON.stringify(html.body));
+  assert.ok(Buffer.isBuffer(html.body));
+  assert.match(html.body.toString("utf8"), /canvas-html-app/u);
+  assert.match(html.headers?.["content-security-policy"] ?? "", /sandbox allow-scripts/u);
+  assert.doesNotMatch(html.headers?.["content-security-policy"] ?? "", /allow-same-origin/u);
+  const zip = await handler({ method: "GET", path: `/api/projects/project-demo/artifacts/artifact-1/revisions/${latest}/export.zip` });
+  assert.equal(zip.statusCode, 200);
+  assert.match(zip.headers?.["content-disposition"] ?? "", /-source\.zip/u);
+  assert.equal(zip.headers?.["x-canvas-source-content-hash"], html.headers?.["x-canvas-source-content-hash"]);
+  const office = await handler({ method: "GET", path: `/api/projects/project-demo/artifacts/artifact-1/revisions/${latest}/export.pptx` });
+  assert.equal(office.statusCode, 422, "Native HTML must not claim an editable node-based Office export");
 });
 
 test("UI PPTX export is deterministic editable OOXML with protected paged metadata", async () => {

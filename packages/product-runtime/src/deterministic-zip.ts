@@ -32,7 +32,9 @@ export function deterministicZip(entries: readonly DeterministicZipEntry[]): Det
   const centralParts: Buffer[] = [];
   let offset = 0;
   for (const entry of ordered) {
-    if (entry.path !== "[Content_Types].xml" && !/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/u.test(entry.path)) {
+    if (entry.path.length > 240 || /[\\:<>"|?*]/u.test(entry.path) || [...entry.path].some(character => character.charCodeAt(0) < 32)
+      || entry.path.startsWith("/") || entry.path.split("/").some(part => !part || part === "." || part === ".." || /[. ]$/u.test(part)
+        || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(part))) {
       throw new Error(`Deterministic ZIP path is unsafe: ${entry.path}`);
     }
     const name = Buffer.from(entry.path, "utf8");

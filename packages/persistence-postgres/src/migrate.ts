@@ -2155,6 +2155,14 @@ const MIGRATIONS: readonly Migration[] = [
        )`,
     ],
   },
+  {
+    version: 36,
+    name: "html_app_artifacts",
+    statements: [
+      `ALTER TABLE prototype_artifact DROP CONSTRAINT prototype_artifact_kind_check`,
+      `ALTER TABLE prototype_artifact ADD CONSTRAINT prototype_artifact_kind_check CHECK (kind IN ('ui', 'html', 'diagram', 'blank'))`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

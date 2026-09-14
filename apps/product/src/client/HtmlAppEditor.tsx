@@ -1,0 +1,65 @@
+import { useState } from "react";
+import { Code2, Download, Play, Save, X } from "lucide-react";
+import type { UiPrototype, Size } from "./model";
+import { GeneratedSourceFiles, downloadGeneratedSourceFile } from "./GeneratedSourceFiles";
+import { prototypePreviewHtml } from "./preview-html";
+import { prototypeDocumentForContext } from "./product-adapter";
+import { downloadHtmlSourceZip } from "./html-source-export";
+import "./prototype-design-review.css";
+import "./html-app.css";
+
+interface Props {
+  prototype: UiPrototype & { html: NonNullable<UiPrototype["html"]> };
+  readOnly: boolean;
+  saveStatus: "saving" | "saved" | "error" | "local";
+  projectId?: string;
+  onClose(): void;
+  onPreview(): void;
+  onSave(html: NonNullable<UiPrototype["html"]>): void;
+  onResize(viewport: Size): void;
+}
+
+export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, onClose, onPreview, onSave, onResize }: Props) {
+  const [edit, setEdit] = useState<{ html: NonNullable<UiPrototype["html"]>; base: string }>();
+  const [selectedPath, setSelectedPath] = useState(prototype.html.entrypoint);
+  const [error, setError] = useState<string>();
+  const draft = edit?.html ?? prototype.html;
+  const canonical = JSON.stringify(prototype.html);
+  const setDraft = (html: NonNullable<UiPrototype["html"]>) => setEdit({ html, base: edit?.base ?? canonical });
+  const file = draft.files.find((item) => item.path === selectedPath) ?? draft.files[0]!;
+  const dirty = JSON.stringify(draft) !== canonical;
+  const sourceChanged = edit !== undefined && edit.base !== canonical && dirty;
+  const viewport = prototype.defaultViewport ?? { width: 1440, height: 900 };
+  const exportBase = projectId === undefined || prototype.artifactRevisionId === undefined || prototype.artifactRevisionId.startsWith("development:") ? undefined
+    : `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(prototype.id)}/revisions/${encodeURIComponent(prototype.artifactRevisionId)}`;
+  const save = () => {
+    try {
+      // Preparation also checks local dependencies before committing the source revision.
+      prototypePreviewHtml({ ...prototype, html: draft });
+      setError(undefined);
+      onSave(structuredClone(draft));
+      setEdit(undefined);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "The App source could not be saved."); }
+  };
+  const downloadHtml = () => {
+    try { downloadGeneratedSourceFile({ path: `${prototype.title.replaceAll(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 80) || "app"}.html`, content: prototypePreviewHtml(prototype) }); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "The App could not be exported."); }
+  };
+  const downloadZip = () => {
+    try {
+      const document = prototypeDocumentForContext(prototype);
+      if (document.kind === "html") downloadHtmlSourceZip(document);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "The source could not be exported."); }
+  };
+  return <aside className="prototype-design-review html-app-editor" aria-label="App source editor">
+    <header><div><small>HTML App · Version {prototype.version}</small><h2>{prototype.title}</h2></div><button type="button" onClick={onClose} aria-label="Close App source editor"><X size={18} /></button></header>
+    <div className="design-review-content">
+      <section className="design-review-overview"><span>HTML · CSS · JavaScript</span><h3>App source</h3><p>Edit the source files here or ask the assistant to revise this App. Save to update the Canvas and preview.</p><button type="button" className="design-review-primary" onClick={onPreview}><Play size={15} />Open interactive preview</button></section>
+      <section><h3>Canvas viewport</h3><div className="html-app-viewport-presets"><button type="button" disabled={readOnly} onClick={() => onResize({ width: 1440, height: 900 })}>Desktop</button><button type="button" disabled={readOnly} onClick={() => onResize({ width: 390, height: 844 })}>Mobile</button></div><div className="html-app-viewport-size">{(["width", "height"] as const).map((dimension) => <label key={`${dimension}:${viewport[dimension]}`}>{dimension === "width" ? "Width" : "Height"}<input type="number" min={240} max={4096} defaultValue={viewport[dimension]} disabled={readOnly} aria-label={`App viewport ${dimension}`} onBlur={(event) => { const value = event.currentTarget.valueAsNumber; if (Number.isInteger(value) && value >= 240 && value <= 4096) onResize({ ...viewport, [dimension]: value }); }} /></label>)}</div></section>
+      <section className="html-app-source"><h3><Code2 size={15} />Source files</h3><label>Entry page<select aria-label="App entrypoint" value={draft.entrypoint} disabled={readOnly} onChange={(event) => { setDraft({ ...draft, entrypoint: event.target.value }); setSelectedPath(event.target.value); }}>{draft.files.filter((item) => /\.html?$/iu.test(item.path)).map((item) => <option value={item.path} key={item.path}>{item.path}</option>)}</select></label><label>File<select aria-label="App source file" value={file.path} onChange={(event) => setSelectedPath(event.target.value)}>{draft.files.map((item) => <option value={item.path} key={item.path}>{item.path}</option>)}</select></label><textarea className="html-app-code" aria-label={`Source for ${file.path}`} value={file.content} readOnly={readOnly} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(event) => { const content = event.target.value; setDraft({ ...draft, files: draft.files.map((item) => item.path === file.path ? { ...item, content } : item) }); }} /><div className="html-app-source-actions"><button type="button" className="design-review-primary" disabled={readOnly || sourceChanged || (!dirty && saveStatus !== "error")} onClick={save}><Save size={15} />Save source</button><button type="button" disabled={!dirty} onClick={() => { setEdit(undefined); setSelectedPath(prototype.html.entrypoint); setError(undefined); }}>Reset edits</button></div><p role="status">{dirty ? "Unsaved source changes" : saveStatus === "saving" ? "Saving App source…" : saveStatus === "error" ? "Save failed. Your source remains on this Canvas; retry Save source." : saveStatus === "local" ? "Saved in this local workspace" : "App source saved"}</p>{sourceChanged ? <p role="alert">This App’s source changed while you were editing. Copy any changes you want to retain, then reset edits to load the latest source.</p> : null}{error === undefined ? null : <p role="alert">{error}</p>}</section>
+      <section><h3>Export this version</h3><button type="button" className="design-review-primary" disabled={dirty || saveStatus === "saving" || saveStatus === "error"} onClick={downloadHtml}><Download size={15} />Download interactive HTML</button>{exportBase === undefined ? <button type="button" className="html-app-source-zip" disabled={dirty || saveStatus === "saving" || saveStatus === "error"} onClick={downloadZip}><Download size={15} />Download source ZIP</button> : dirty || saveStatus === "saving" || saveStatus === "error" ? null : <a className="html-app-source-zip" href={`${exportBase}/export.zip`} download><Download size={15} />Download source ZIP</a>}<p>Downloads use the current saved source and include the App’s styling and local interactions.</p></section>
+      <section><h3>Visual review</h3><p>Inspect desktop and mobile widths, scrolling, keyboard navigation and the primary interaction in Preview. Source validation does not certify visual quality or accessibility.</p></section>
+      <GeneratedSourceFiles files={prototype.sourceFiles} title="Additional generated files" />
+    </div>
+  </aside>;
+}

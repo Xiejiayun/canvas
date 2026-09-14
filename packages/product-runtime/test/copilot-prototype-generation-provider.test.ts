@@ -13,7 +13,7 @@ import {
   type CopilotSdkSession,
 } from "../src/copilot-prototype-generation-provider.js";
 import { buildDocument, type PrototypeGenerationInput, type PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
-import { generatedExperienceFixture } from "./fixtures/ui-experience.js";
+import { htmlAppResponse } from "./fixtures/html-app.js";
 import { createCopilotShellTools, resolveCopilotShellTools, type CopilotShellToolsOptions } from "../src/copilot-shell-tools.js";
 import { GenerationFailure, generationFailureDetails } from "../src/generation-failure.js";
 
@@ -24,23 +24,23 @@ const input: PrototypeGenerationInput = {
   now: "2026-09-13T00:00:00.000Z",
 };
 
-test("Copilot research plans retain the responsive recipe and bounded form quality repairs", async () => {
+test("Copilot research plans produce native HTML and repair missing source dependencies", async () => {
   const sdk = mockSdk();
   sdk.tasks = [{ label: "Research accessible booking patterns", kind: "web-search" }, { label: "Build the responsive booking flow", kind: "artifact" }];
   sdk.onTask = async () => { sdk.search(); };
   const snapshots: PrototypeGenerationProgress[] = [];
   let submissions = 0;
-  const fixture = generatedExperienceFixture();
+  const fixture = htmlAppResponse();
   const invalid = structuredClone(fixture);
-  (invalid.pages[1]!.nodes[2]! as Record<string, unknown>)["label"] = null;
+  invalid.files = invalid.files.filter((file) => file.path !== "styles.css");
   sdk.onSend = async () => { await sdk.submit(++submissions === 1 ? invalid : fixture); return undefined; };
   const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", intent: "Book a community session", onProgress: (progress) => snapshots.push(progress) });
-  assert.match(JSON.stringify(sdk.configuration?.systemMessage), /browser simulations/);
-  assert.match(JSON.stringify(sdk.configuration?.tools?.[0]?.parameters), /successPageKey/);
+  assert.match(JSON.stringify(sdk.configuration?.systemMessage), /native HTML/);
+  assert.match(JSON.stringify(sdk.configuration?.tools?.[0]?.parameters), /entrypoint/);
   assert.equal(submissions, 2);
-  assert.match(sdk.prompts.at(-1)!, /accessible-label/);
-  assert.equal(result.document.kind === "ui" ? result.document.experience?.brief.originalPrompt : undefined, "Book a community session");
-  assert.equal(result.document.kind === "ui" ? result.document.experience?.flows[0]?.completionPageId : undefined, "copilot-artifact:page:3");
+  assert.match(sdk.prompts.at(-1)!, /styles.css/);
+  assert.equal(result.document.kind, "html");
+  assert.deepEqual(result.document.kind === "html" ? result.document.files : undefined, fixture.files);
   assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
   assert.deepEqual(result.progress?.sources, [{ title: "docs.github.com", url: "https://docs.github.com/en/copilot/overview" }]);
   assert.deepEqual(snapshots.at(-1), result.progress);
@@ -349,7 +349,7 @@ test("Copilot preserves different model-authored TODO labels for two intents (mo
       kind: "web" as const,
       intent: "设计一个社区活动报名网站，包含活动详情和报名表单",
       tasks: [{ label: "梳理社区活动详情与报名所需信息", kind: "analyze" }, { label: "制作活动详情与报名表单页面", kind: "artifact" }],
-      output: generatedExperienceFixture(),
+      output: htmlAppResponse(),
     },
   ];
   for (const example of cases) {
@@ -636,21 +636,21 @@ test("Copilot repairs an invalid reference exactly once using the same graph val
   await new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
 
   assert.equal(sdk.prompts.length, 4);
-  assert.match(sdk.prompts[3]!, /Repair the complete editable graph/);
+  assert.match(sdk.prompts[3]!, /Repair the complete artifact/);
   assert.match(sdk.prompts[3]!, /references unknown key missing/);
-  assert.match(sdk.prompts[3]!, /Previous graph:/);
+  assert.match(sdk.prompts[3]!, /Previous artifact:/);
   await assertCleaned(sdk);
 });
 
-test("Copilot applies UI layout quality validation before accepting a submission", async () => {
+test("Copilot validates native HTML entrypoint before accepting a submission", async () => {
   const sdk = mockSdk();
-  const ui = generatedExperienceFixture();
+  const ui = htmlAppResponse();
   const invalid = structuredClone(ui);
-  invalid.pages[0]!.nodes[1]!.x = -10;
+  invalid.entrypoint = "missing.html";
   sdk.onSend = async () => { await sdk.submit(sdk.prompts.length === 3 ? invalid : ui); return undefined; };
   const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web" });
-  assert.equal(result.document.kind, "ui");
-  assert.match(sdk.prompts[3]!, /must stay inside its page/);
+  assert.equal(result.document.kind, "html");
+  assert.match(sdk.prompts[3]!, /entrypoint|missing.html/);
   assert.ok((sdk.configuration?.tools?.[0]?.parameters as Record<string, unknown>)["properties"]);
   await assertCleaned(sdk);
 });

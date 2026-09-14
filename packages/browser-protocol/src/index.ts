@@ -91,6 +91,8 @@ export interface UiRenderRequest {
   htmlSha256: string;
   pageCount: number;
   viewportWidth: number;
+  viewportHeight?: number;
+  renderMode?: "html-app";
   maxOutputBytes: number;
 }
 
@@ -351,7 +353,7 @@ export function parseUiRenderRequest(value: unknown): UiRenderRequest {
   const input = record(value, "$");
   closed(input, [
     "schemaVersion", "renderId", "format", "htmlBase64", "htmlBytes", "htmlSha256",
-    "pageCount", "viewportWidth", "maxOutputBytes",
+    "pageCount", "viewportWidth", "viewportHeight", "renderMode", "maxOutputBytes",
   ], "$");
   if (input["schemaVersion"] !== 1) fail("$.schemaVersion", "must be 1");
   const format = text(input, "format", "$", 12);
@@ -359,6 +361,8 @@ export function parseUiRenderRequest(value: unknown): UiRenderRequest {
   const encoded = base64Bytes(input["htmlBase64"], "$.htmlBase64");
   const htmlBytes = integer(input, "htmlBytes", "$", 1, 5_000_000);
   if (encoded.bytes !== htmlBytes) fail("$.htmlBytes", "must match the decoded HTML size");
+  if (input["renderMode"] !== undefined && input["renderMode"] !== "html-app") fail("$.renderMode", "is unsupported");
+  if (input["renderMode"] === "html-app" && input["pageCount"] !== 1) fail("$.pageCount", "HTML App rendering captures one entry surface");
   return {
     schemaVersion: 1,
     renderId: text(input, "renderId", "$", 200),
@@ -367,7 +371,9 @@ export function parseUiRenderRequest(value: unknown): UiRenderRequest {
     htmlBytes,
     htmlSha256: digest(input, "htmlSha256", "$"),
     pageCount: integer(input, "pageCount", "$", 1, 12),
-    viewportWidth: integer(input, "viewportWidth", "$", 320, 4_096),
+    viewportWidth: integer(input, "viewportWidth", "$", input["renderMode"] === "html-app" ? 240 : 320, 4_096),
+    ...(input["viewportHeight"] === undefined ? {} : { viewportHeight: integer(input, "viewportHeight", "$", 240, 4_096) }),
+    ...(input["renderMode"] === "html-app" ? { renderMode: "html-app" as const } : {}),
     maxOutputBytes: integer(input, "maxOutputBytes", "$", 100_000, 25_000_000),
   };
 }
