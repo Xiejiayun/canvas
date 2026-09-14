@@ -60,6 +60,8 @@ test("Browser runner authenticates and validates every boundary request", async 
   const headers = { authorization: "Bearer runner-token-with-24-characters" };
   const invalid = await app.inject({ method: "POST", url: "/v1/browser-sessions", headers, payload: {} });
   assert.equal(invalid.statusCode, 400);
+  assert.equal((await app.inject({ method: "POST", url: "/v1/html-app-inspections", payload: {} })).statusCode, 401);
+  assert.equal((await app.inject({ method: "POST", url: "/v1/html-app-inspections", headers, payload: {} })).statusCode, 400);
   const created = await app.inject({ method: "POST", url: "/v1/browser-sessions", headers, payload: {
     sessionId: "session-1",
     startUrl: "https://example.com/",
@@ -93,6 +95,16 @@ test("Browser runner authenticates and validates every boundary request", async 
   assert.equal(rendered.statusCode, 200);
   assert.equal(rendered.json().rendererVersion, "canvas-playwright-renderer@1");
   assert.equal(seen.length, 3);
+  const inspectionPayload = { schemaVersion: 1, inspectionId: "inspect", htmlBase64: html.toString("base64"), htmlBytes: html.length,
+    htmlContentHash: `sha256:${"a".repeat(64)}`, viewport: { width: 390, height: 844 }, probes: [], maxOutputBytes: 2_000_000 };
+  assert.equal((await app.inject({ method: "POST", url: "/v1/html-app-inspections", headers, payload: inspectionPayload })).statusCode, 503);
+  let inspectionSignal: AbortSignal | undefined;
+  renderer.inspect = async (input, signal) => { inspectionSignal = signal; return { schemaVersion: 1, inspectionId: input.inspectionId, htmlContentHash: input.htmlContentHash,
+    viewport: input.viewport, screenshots: [], interactiveControls: 0, findings: [], probes: [], rendererVersion: "test-inspector@1" }; };
+  const inspected = await app.inject({ method: "POST", url: "/v1/html-app-inspections", headers, payload: inspectionPayload });
+  assert.equal(inspected.statusCode, 200);
+  assert.equal(inspected.json().inspectionId, "inspect");
+  assert.ok(inspectionSignal instanceof AbortSignal);
   await app.close();
   assert.equal(rendererClosed, true);
 });

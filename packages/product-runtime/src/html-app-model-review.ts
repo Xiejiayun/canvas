@@ -1,0 +1,134 @@
+import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { HTML_APP_INSPECTION_KEYS } from "@societas/browser-protocol";
+import { HtmlAppQualityReview, HtmlAppReviewUnavailableError, htmlAppPages, HTML_REVIEW_WIDTHS } from "./html-app-quality.js";
+import type { HtmlAppInspection, HtmlAppInspector, HtmlAppInspectionProbe } from "./html-app-inspector.js";
+import { GenerationFailure } from "./generation-failure.js";
+import { HTML_APP_REVIEW_GUIDANCE, formatHtmlAppDesignBrief, type HtmlAppDesignBrief, type HtmlAppPlannedPage } from "./html-app-design.js";
+
+export type HtmlReviewImage = HtmlAppInspection["screenshots"][number] & { entrypoint: string; viewport: { width: number; height: number } };
+export type HtmlReviewRequest = (prompt: string, schema: Record<string, unknown>, images: HtmlReviewImage[]) => Promise<string>;
+
+/** Limits include the encoded image data sent to the model, rather than only decoded PNG bytes. */
+export const HTML_REVIEW_IMAGE_BUDGET_BYTES = 12 * 1024 * 1024;
+export const HTML_REFINEMENT_IMAGE_BUDGET_BYTES = 8 * 1024 * 1024;
+type InspectionKey = Extract<HtmlAppInspectionProbe, { type: "press" }>["key"];
+const INSPECTION_KEYS: readonly string[] = HTML_APP_INSPECTION_KEYS;
+
+const REVIEW_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["approved", "feedback", "probes"],
+  properties: {
+    approved: { type: "boolean" }, feedback: { type: "string", minLength: 1, maxLength: 8000 },
+    probes: { type: "array", maxItems: 8, items: {
+      type: "object", additionalProperties: false, required: ["entrypoint", "width", "type", "selector", "value", "key"],
+      properties: { entrypoint: { type: "string" }, width: { type: "integer", enum: [1280, 390] },
+        type: { type: "string", enum: ["click", "fill", "press"] }, selector: { type: "string", minLength: 1, maxLength: 500 },
+        value: { type: ["string", "null"] }, key: { type: ["string", "null"], enum: [...INSPECTION_KEYS, null] } },
+    } },
+  },
+};
+
+interface ModelReview {
+  approved: boolean; feedback: string;
+  probes: Array<{ entrypoint: string; width: number; type: "click" | "fill" | "press"; selector: string; value: string | null; key: string | null }>;
+}
+
+function readReview(text: string): ModelReview {
+  const result = JSON.parse(text) as ModelReview;
+  if (result === null || typeof result !== "object" || typeof result.approved !== "boolean" || typeof result.feedback !== "string" || !result.feedback.trim() || result.feedback.length > 8000 || !Array.isArray(result.probes) || result.probes.length > 8) throw new Error("The model returned an invalid visual review.");
+  for (const probe of result.probes) {
+    if (!probe || typeof probe.entrypoint !== "string" || ![1280, 390].includes(probe.width) || !["click", "fill", "press"].includes(probe.type) || typeof probe.selector !== "string" || !probe.selector || probe.selector.length > 500
+      || (probe.type === "fill" && (typeof probe.value !== "string" || probe.value.length > 4000)) || (probe.type === "press" && (typeof probe.key !== "string" || !INSPECTION_KEYS.includes(probe.key)))) throw new Error("The model returned invalid interaction probes.");
+  }
+  return result;
+}
+
+function imagePayloadBytes(image: HtmlReviewImage): number {
+  return Buffer.byteLength(image.base64, "utf8") + Buffer.byteLength(`data:${image.mediaType};base64,`, "utf8");
+}
+
+async function requestReview(request: HtmlReviewRequest, prompt: string, images: HtmlReviewImage[], signal?: AbortSignal, requireInteractions = true): Promise<ModelReview> {
+  signal?.throwIfAborted();
+  const bytes = images.reduce((total, image) => total + imagePayloadBytes(image), 0);
+  if (bytes > HTML_REVIEW_IMAGE_BUDGET_BYTES) {
+    const error = new HtmlAppReviewUnavailableError(new Error(`Visual review image payload exceeds the ${HTML_REVIEW_IMAGE_BUDGET_BYTES / 1024 / 1024} MiB limit (${bytes} encoded bytes).`));
+    error.message = `Visual review image payload exceeds the ${HTML_REVIEW_IMAGE_BUDGET_BYTES / 1024 / 1024} MiB limit.`;
+    throw error;
+  }
+  let text: string;
+  const schema = requireInteractions ? REVIEW_SCHEMA : { ...REVIEW_SCHEMA, properties: { ...REVIEW_SCHEMA.properties, probes: { ...REVIEW_SCHEMA.properties.probes, maxItems: 0 } } };
+  try { text = await request(prompt, schema, images); }
+  catch (error) {
+    if (error instanceof GenerationFailure || signal?.aborted) throw error;
+    // A disconnected review request cannot be fixed by regenerating valid App source.
+    throw new HtmlAppReviewUnavailableError(error);
+  }
+  signal?.throwIfAborted();
+  const result = readReview(text);
+  if (!requireInteractions && result.probes.length > 0) throw new Error("Page-design review must assess complete content and composition with probes: []; simulated interactions are not required.");
+  return result;
+}
+
+/** Review one page at a time; retain only a bounded representative image for each failed page. */
+export async function reviewHtmlAppWithModel(document: HtmlPrototypeDocument, inspector: HtmlAppInspector, request: HtmlReviewRequest, signal?: AbortSignal, design?: { userIntent: string; designBrief: HtmlAppDesignBrief; pagePlan?: HtmlAppPlannedPage[] }): Promise<{ approved: boolean; feedback: string; images: HtmlReviewImage[] }> {
+  const feedback: string[] = [];
+  const refinementImages: HtmlReviewImage[] = [];
+  let refinementBytes = 0, approved = true;
+  const requireInteractions = (document.purpose ?? design?.designBrief.purpose ?? "prototype") === "prototype";
+  const purposeReview = requireInteractions
+    ? "This is an interactive prototype. Propose a short ordered critical-state test using actual CSS selectors from the source: click, fill and press only. Include desktop/mobile probes as useful; return an empty probes array only when no interaction is present or when evaluating already-completed probes."
+    : "This is a page-design deliverable. Review each page's actual copy, required content, visual hierarchy, composition and responsive presentation. Static presentational controls are valid. Do not reject it for absent click handlers, simulated confirmations, validation logic or other prototype behavior. Return probes: []; no interaction execution is required.";
+  const directions = `${HTML_APP_REVIEW_GUIDANCE}\n${design === undefined ? "" : `Original user intent: ${design.userIntent}\n${formatHtmlAppDesignBrief(design.designBrief)}\n`}Compare the chosen direction and primary task with the actual screenshots. Support each defect with its page, viewport and relevant visual state and give a focused repair. Do not change the user's style merely because another theme is familiar. Approve only a complete result with no blocking runtime/DOM findings. ${purposeReview} The layout viewport is separate from screenshot pixel dimensions: screenshots may be proportionally reduced to fit the image budget.`;
+
+  for (const entrypoint of design?.pagePlan?.map(page => page.entrypoint) ?? htmlAppPages(document)) {
+    signal?.throwIfAborted();
+    // Keep image inputs scoped to one page; the evidence map retains only
+    // source-linked findings and probe outcomes, never accumulated image bytes.
+    const review = new HtmlAppQualityReview(inspector);
+    const inspections: HtmlAppInspection[] = [];
+    for (const width of HTML_REVIEW_WIDTHS) {
+      signal?.throwIfAborted();
+      inspections.push(await review.inspect(document, entrypoint, width, undefined, signal));
+    }
+    const images = () => inspections.flatMap(result => result.screenshots.map(screenshot => ({ ...screenshot, entrypoint, viewport: result.viewport })));
+    const findings = () => JSON.stringify(inspections.map(result => ({ entrypoint, viewport: result.viewport, interactiveControls: result.interactiveControls, findings: result.findings, probes: result.probes })));
+    const contentBrief = design?.pagePlan?.find(page => page.entrypoint === entrypoint)?.contentBrief;
+    const pageDirections = `${directions}\nCurrent page: ${JSON.stringify(entrypoint)}. Review only this page at the supplied desktop and mobile widths. Keep its design consistent with the complete App source. ${requireInteractions ? "Every probe must use this exact entrypoint; " : ""}the other pages receive separate complete reviews.${contentBrief === undefined ? "" : `\nThis page's content brief: ${JSON.stringify(contentBrief)}\nVerify that its goal, every required content item and its intended composition are actually present; a repeated shell or placeholder is incomplete.`}`;
+    let judgement = await requestReview(request, `${pageDirections}\nRendered findings: ${findings()}`, images(), signal, requireInteractions);
+    if (judgement.probes.length > 0) {
+      const groups = new Map<number, ModelReview["probes"]>();
+      for (const probe of judgement.probes) {
+        if (probe.entrypoint !== entrypoint) throw new Error("The visual review requested a probe for a different App page. Review only the current page.");
+        groups.set(probe.width, [...(groups.get(probe.width) ?? []), probe]);
+      }
+      for (const [width, probes] of groups) {
+        signal?.throwIfAborted();
+        const actions = probes.map(probe => probe.type === "click" ? { type: "click" as const, selector: probe.selector }
+          : probe.type === "fill" ? { type: "fill" as const, selector: probe.selector, value: probe.value! }
+            : { type: "press" as const, selector: probe.selector, key: probe.key as InspectionKey });
+        const result = await review.inspect(document, entrypoint, width, actions, signal);
+        inspections[inspections.findIndex(item => item.viewport.width === width)] = result;
+      }
+      judgement = await requestReview(request, `${pageDirections}\nThe requested interactions have now run. Inspect every supplied state image, including intermediate after-probe-N screenshots, not just the first and last. Check the critical states against the brief and verify that derived lists, counts and details stay consistent. Return probes: [] in this final assessment. Do not mistake a dispatched click for the expected business outcome.\nRendered findings: ${findings()}`, images(), signal);
+      if (judgement.probes.length > 0) throw new Error("The model did not finish its interaction review.");
+    }
+    const remaining = review.missing(document, [entrypoint]);
+    const pageApproved = judgement.approved && remaining.length === 0;
+    approved &&= pageApproved;
+    feedback.push(`${entrypoint}: ${judgement.feedback}`, ...remaining);
+    if (!pageApproved) {
+      // Prefer the screen containing a failed action or DOM finding, then an
+      // after-action screen. At most one representative is retained per page.
+      const candidates = [...inspections].sort((a, b) => {
+        const failed = (result: HtmlAppInspection) => Number(result.findings.some(finding => finding.severity === "error") || result.probes.some(probe => probe.status === "failed"));
+        return failed(b) - failed(a);
+      }).flatMap(result => [...result.screenshots].reverse().map(screenshot => ({ ...screenshot, entrypoint, viewport: result.viewport })));
+      const representative = candidates.find(image => refinementBytes + imagePayloadBytes(image) <= HTML_REFINEMENT_IMAGE_BUDGET_BYTES);
+      if (representative !== undefined) {
+        refinementImages.push(representative); refinementBytes += imagePayloadBytes(representative);
+      } else {
+        feedback.push(`${entrypoint}: its screenshots were reviewed; no image is attached for refinement because it would exceed the ${HTML_REFINEMENT_IMAGE_BUDGET_BYTES / 1024 / 1024} MiB image budget. Apply the textual findings above.`);
+      }
+    }
+  }
+  return { approved, feedback: feedback.join("\n"), images: refinementImages };
+}

@@ -2,6 +2,18 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { generatePrototypeWithProgress } from "./generation-ipc";
 
+it("passes the optional purpose through preload without adding an Auto field", async () => {
+  const events = new EventEmitter();
+  const inputs: unknown[] = [];
+  const ipc = Object.assign(events, { invoke: async (_channel: string, input: unknown) => { inputs.push(input); return {}; } });
+  const automatic = { intent: "Create page designs" };
+  const explicit = { ...automatic, purpose: "design" };
+  await generatePrototypeWithProgress(ipc, automatic);
+  await generatePrototypeWithProgress(ipc, explicit);
+  expect(inputs).toEqual([automatic, explicit]);
+  expect(inputs[0]).not.toHaveProperty("purpose");
+});
+
 describe("desktop generation progress IPC", () => {
   it("isolates concurrent calls and removes listeners on success and failure", async () => {
     const events = new EventEmitter();

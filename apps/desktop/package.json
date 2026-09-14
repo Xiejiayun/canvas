@@ -1,7 +1,7 @@
 {
   "name": "@societas/desktop",
   "productName": "Canvas",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Local-first AI canvas desktop client",
   "author": "Societas",
   "private": true,
@@ -17,12 +17,14 @@
     "smoke:windows": "node scripts/windows-smoke.mjs",
     "start": "electron .",
     "test": "vitest run",
+    "test:html-inspector": "node scripts/html-app-inspection-smoke.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "undici": "7.29.0"
   },
   "devDependencies": {
+    "@societas/browser-protocol": "workspace:*",
     "@societas/product": "workspace:*",
     "@societas/product-runtime": "workspace:*",
     "@societas/prototype-artifacts": "workspace:*",

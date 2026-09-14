@@ -14,6 +14,8 @@ import {
 } from "./copilot-prototype-generation-provider.js";
 import { ModelCredentialCipher } from "./model-connection.js";
 import type { PrototypeGenerationProvider } from "./prototype-generation-provider.js";
+import type { HtmlAppInspector } from "./html-app-inspector.js";
+import { inspectedHtmlGenerationProvider } from "./html-generation-boundary.js";
 
 export interface GitHubCopilotCredential {
   accessToken: string;
@@ -54,6 +56,7 @@ export interface GitHubCopilotSdkPort {
 }
 
 export interface GitHubCopilotConnectionServiceOptions {
+  htmlAppInspector?: HtmlAppInspector;
   tenantId: string;
   cipher?: ModelCredentialCipher;
   now?: () => string;
@@ -119,6 +122,7 @@ export class GitHubCopilotConnectionService {
   readonly #now: () => string;
   readonly #refreshCredential: GitHubCopilotConnectionServiceOptions["refreshCredential"];
   readonly #sdk: GitHubCopilotSdkPort;
+  readonly #htmlAppInspector: HtmlAppInspector | undefined;
   readonly #refreshing = new Map<string, Promise<string>>();
 
   constructor(store: GitHubCopilotConnectionStorePort, options: GitHubCopilotConnectionServiceOptions) {
@@ -127,6 +131,7 @@ export class GitHubCopilotConnectionService {
     this.#cipher = options.cipher;
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#refreshCredential = options.refreshCredential;
+    this.#htmlAppInspector = options.htmlAppInspector;
     this.#sdk = options.sdk ?? {
       listModels: listCopilotModels,
       testConnection: testCopilotConnection,
@@ -270,7 +275,8 @@ export class GitHubCopilotConnectionService {
   async resolveProvider(actorId: string): Promise<PrototypeGenerationProvider | undefined> {
     const current = await this.#store.get(this.#tenantId, actorId);
     if (current?.selected !== true) return undefined;
-    return this.#sdk.createProvider({
+    return inspectedHtmlGenerationProvider(this.#sdk.createProvider({
+      ...(this.#htmlAppInspector === undefined ? {} : { htmlAppInspector: this.#htmlAppInspector }),
       tokenProvider: async () => {
         const token = await this.#token(actorId);
         const latest = await this.#store.get(this.#tenantId, actorId);
@@ -281,6 +287,6 @@ export class GitHubCopilotConnectionService {
       },
       model: current.model,
       timeoutMs: current.timeoutMs,
-    });
+    }), this.#htmlAppInspector);
   }
 }

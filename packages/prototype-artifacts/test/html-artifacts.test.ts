@@ -19,6 +19,20 @@ function fixture(): HtmlPrototypeDocument {
   };
 }
 
+test("HTML purpose is optional for legacy documents and only stores Design or Prototype", () => {
+  const legacy = fixture();
+  validatePrototypeArtifactDocument(legacy);
+  assert.ok(!Object.hasOwn(legacy, "purpose"));
+  for (const purpose of ["design", "prototype"] as const) {
+    const document = { ...legacy, purpose };
+    validatePrototypeArtifactDocument(document);
+    assert.equal(document.purpose, purpose);
+  }
+  for (const purpose of ["auto", "interactive", "", null, 1]) {
+    assert.throws(() => validatePrototypeArtifactDocument({ ...legacy, purpose }), /purpose must be design or prototype/u);
+  }
+});
+
 test("native App retains original multi-file source and renders deterministically without evaluating authored scripts", () => {
   const document = fixture(); const before = structuredClone(document);
   validatePrototypeArtifactDocument(document);

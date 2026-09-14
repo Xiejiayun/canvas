@@ -27,6 +27,23 @@ import type { StoredImageArtifactRevision, WriteImageArtifactRevisionInput } fro
 
 const NOW = "2026-07-31T13:00:00.000Z";
 
+test("Image workflow outputs reach App generation as image revision pins instead of metadata prose", async () => {
+  let body: Record<string, unknown> | undefined;
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1" }, {
+    workspaceHandler: async raw => { body = (raw as { body: Record<string, unknown> }).body; return { statusCode: 201, body: { drafts: [{ artifact: { artifactId: "app" }, revision: { revisionId: "app-revision" } }] } }; },
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
+    browserProvider: deterministicWorkflowBrowserProvider,
+  });
+  await executor.executeBlock(executeInput({ blockId: "prototype", kind: "prototype", label: "Editorial App", position: { x: 0, y: 0 }, config: { intent: "Use the generated image as the hero" } },
+    [{ portId: "instructions", values: [{ kind: "image-result", value: { artifactId: "photo", revisionId: "photo-revision", contentUrl: "/protected/photo", width: 512, height: 512 } }] }]));
+  assert.deepEqual(body?.["imageReferences"], [{ revisionId: "photo-revision", name: "Editorial App", role: "asset" }]);
+  assert.equal(body?.["intent"], "Use the generated image as the hero");
+  assert.equal(body?.["referenceImages"], undefined);
+});
+
 test("personal workflows cannot invoke service model providers while manual data blocks remain usable", async () => {
   let calls = 0;
   const fail = async (): Promise<never> => { calls++; throw new Error("Shared model must not be invoked"); };
@@ -893,6 +910,7 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
   }]);
   assert.deepEqual((requests[0]?.body as { anchor: unknown; idempotencyKey: string }).anchor, { x: 120, y: 80 });
   assert.equal((requests[0]?.body as { idempotencyKey: string }).idempotencyKey, "workflow:run-1:prototype");
+  assert.equal((requests[0]?.body as { purpose: string }).purpose, "prototype");
 
   const review = await executor.executeBlock(executeInput({
     blockId: "review",

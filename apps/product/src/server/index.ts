@@ -1,5 +1,6 @@
 import {
   createPostgresRuntimeComposition,
+  HttpHtmlAppInspector,
   parseProductRuntimeConfig,
   ProductRuntime,
   type PostgresRuntimeHttpFactory,
@@ -45,6 +46,9 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
         developmentActorId: config.callerActorId,
       });
       const app = await createProductServer({
+        ...(config.browserRunnerUrl === undefined || config.browserRunnerTokenFile === undefined ? {} : {
+          htmlAppInspector: new HttpHtmlAppInspector({ baseUrl: config.browserRunnerUrl, tokenFile: config.browserRunnerTokenFile, timeoutMs: config.browserRunnerTimeoutMs }),
+        }),
         ...(input.generationInteractions === undefined ? {} : { generationInteractions: input.generationInteractions }),
         ...(input.githubCopilot === undefined ? {} : { githubCopilot: input.githubCopilot }),
         logger: true,

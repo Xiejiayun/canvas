@@ -1,0 +1,14 @@
+.generation-image-attachments{width:100%;font-size:12px;color:var(--text-secondary,#64716c)}
+.generation-image-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0}
+.generation-image-actions>button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border,#dce3de);border-radius:8px;padding:7px 10px;background:transparent;color:inherit;position:static!important;width:auto!important;height:auto!important}
+.generation-image-actions select,.generation-image-list select{max-width:160px;border:0;background:transparent;color:inherit;font:inherit;padding:5px}
+.generation-image-actions small{font-size:11px;opacity:.8}
+.generation-image-list{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0 0 10px}
+.generation-image-list li{display:flex;align-items:center;gap:8px;border:1px solid var(--border,#dce3de);border-radius:10px;padding:6px;max-width:250px;min-width:0;background:var(--surface,#fff)}
+.generation-image-list img{width:54px;height:54px;object-fit:cover;border-radius:6px;flex:none}
+.generation-image-list li>div{min-width:0}.generation-image-list strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:145px;font-weight:500}
+.generation-image-list li>button{align-self:flex-start;border:0;background:transparent;color:inherit;padding:4px;position:static!important;width:auto!important;height:auto!important}
+.generation-image-error{color:#b42318;margin:0 0 8px}.home-composer .generation-image-attachments{grid-column:1/-1;flex-basis:100%}
+.home-composer .generation-image-actions>button{font-size:12px;min-width:0;min-height:34px;background:transparent;color:#52615b;border-color:#dce3de;padding:7px 10px}
+.home-composer .generation-image-actions>button span{display:inline}
+.home-composer .generation-image-list li>button{min-width:24px;min-height:24px;background:transparent;color:#52615b}

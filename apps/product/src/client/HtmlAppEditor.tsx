@@ -6,6 +6,7 @@ import { prototypePreviewHtml } from "./preview-html";
 import { prototypeDocumentForContext } from "./product-adapter";
 import { downloadHtmlSourceZip } from "./html-source-export";
 import { HtmlContentEditor } from "./HtmlContentEditor";
+import { htmlDesignPagePath } from "./html-design-pages";
 import "./prototype-design-review.css";
 import "./html-app.css";
 
@@ -22,7 +23,10 @@ interface Props {
 
 export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, onClose, onPreview, onSave, onResize }: Props) {
   const [edit, setEdit] = useState<{ html: NonNullable<UiPrototype["html"]>; base: string }>();
-  const [selectedPath, setSelectedPath] = useState(prototype.html.entrypoint);
+  const activePagePath = htmlDesignPagePath(prototype.html, prototype.activePageId);
+  const [sourceSelection, setSourceSelection] = useState({ page: activePagePath, path: activePagePath });
+  const selectedPath = sourceSelection.page === activePagePath ? sourceSelection.path : activePagePath;
+  const setSelectedPath = (path: string) => setSourceSelection({ page: activePagePath, path });
   const [mode, setMode] = useState<"content" | "source">("content");
   const [resetVersion, setResetVersion] = useState(0);
   const editor = useRef<HTMLElement>(null);
@@ -68,7 +72,7 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, onCl
     <header><div><small>HTML App · Version {prototype.version}</small><h2>Edit {prototype.title}</h2></div><button type="button" onClick={() => { if (dirty) setError("Save changes or reset edits before closing the editor."); else onClose(); }} aria-label="Close App editor"><X size={18} /></button></header>
     <div className="html-app-editor-tabs" role="group" aria-label="Editing mode"><button type="button" aria-pressed={mode === "content"} onClick={() => setMode("content")}>Content</button><button type="button" aria-pressed={mode === "source"} onClick={() => setMode("source")}>Source</button></div>
     <div className="design-review-content">
-      {mode === "content" ? <HtmlContentEditor key={resetVersion} prototype={prototype} html={draft} readOnly={readOnly || sourceChanged} onChange={setDraft} /> : <section className="design-review-overview"><span>HTML · CSS · JavaScript</span><h3>App source</h3><p>Edit the source files here or ask the assistant to revise this App. Save to update the Canvas and preview.</p></section>}
+      {mode === "content" ? <HtmlContentEditor key={`${resetVersion}:${activePagePath}`} prototype={prototype} html={draft} readOnly={readOnly || sourceChanged} onChange={setDraft} /> : <section className="design-review-overview"><span>HTML · CSS · JavaScript</span><h3>App source</h3><p>Edit the source files here or ask the assistant to revise this App. Save to update the Canvas and preview.</p></section>}
       {mode === "content" ? <section className="html-app-save"><div className="html-app-source-actions"><button type="button" className="design-review-primary" disabled={readOnly || sourceChanged || (!dirty && saveStatus !== "error")} onClick={save}><Save size={15} />Save changes</button><button type="button" disabled={!dirty} onClick={() => { setEdit(undefined); setError(undefined); setResetVersion((version) => version + 1); }}>Reset edits</button></div><p role="status">{dirty ? "Unsaved content changes" : saveStatus === "saving" ? "Saving App changes…" : saveStatus === "error" ? "Save failed. Your changes remain on this Canvas; retry Save changes." : saveStatus === "local" ? "Saved in this local workspace" : "App changes saved"}</p>{sourceChanged ? <p role="alert">This App changed while you were editing. Copy any changes you want to retain, then reset edits to load the latest version.</p> : null}{error === undefined ? null : <p role="alert">{error}</p>}</section> : null}
       <button type="button" className="design-review-primary" onClick={onPreview}><Play size={15} />Open interactive preview</button>
       <section><h3>Canvas viewport</h3><div className="html-app-viewport-presets"><button type="button" disabled={readOnly} onClick={() => onResize({ width: 1440, height: 900 })}>Desktop</button><button type="button" disabled={readOnly} onClick={() => onResize({ width: 390, height: 844 })}>Mobile</button></div><div className="html-app-viewport-size">{(["width", "height"] as const).map((dimension) => <label key={`${dimension}:${viewport[dimension]}`}>{dimension === "width" ? "Width" : "Height"}<input type="number" min={240} max={4096} defaultValue={viewport[dimension]} disabled={readOnly} aria-label={`App viewport ${dimension}`} onBlur={(event) => { const value = event.currentTarget.valueAsNumber; if (Number.isInteger(value) && value >= 240 && value <= 4096) onResize({ ...viewport, [dimension]: value }); }} /></label>)}</div></section>

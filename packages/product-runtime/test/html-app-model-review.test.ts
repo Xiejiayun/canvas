@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { reviewHtmlAppWithModel, HTML_REVIEW_IMAGE_BUDGET_BYTES, HTML_REFINEMENT_IMAGE_BUDGET_BYTES, type HtmlReviewImage } from "../src/html-app-model-review.js";
+import { HtmlAppReviewUnavailableError } from "../src/html-app-quality.js";
+import type { HtmlAppInspector } from "../src/html-app-inspector.js";
+import { OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
+import { GenerationFailure, generationFailureDetails } from "../src/generation-failure.js";
+import { htmlAppDocument, htmlAppResponse } from "./fixtures/html-app.js";
+import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
+
+function multiPageDocument(count = 3) {
+  const document = htmlAppDocument();
+  for (let index = 1; index < count; index++) document.files.push({ path: `page-${index}.html`, content: document.files[0]!.content });
+  return document;
+}
+
+function inspector(options: { image?: string; probeImage?: string; interactive?: boolean; observe?: (input: Parameters<HtmlAppInspector["inspect"]>[0]) => void } = {}): HtmlAppInspector {
+  return { async inspect(input) {
+    options.observe?.(input);
+    const labels: HtmlReviewImage["label"][] = ["initial", ...(input.probes ?? []).map((_probe, index) => index === input.probes!.length - 1 ? "after-probes" as const : `after-probe-${index + 1}` as HtmlReviewImage["label"])];
+    return {
+      schemaVersion: 1, inspectionId: input.inspectionId, htmlContentHash: input.htmlContentHash, viewport: input.viewport,
+      screenshots: labels.map(label => ({ label, mediaType: "image/png", base64: input.probes?.length ? options.probeImage ?? options.image ?? "cG5n" : options.image ?? "cG5n",
+        // This fixture deliberately understates decoded size: payload budgeting must use actual encoded data.
+        bytes: 3, sha256: `sha256:${"1".repeat(64)}`, ...input.viewport })),
+      interactiveControls: options.interactive ? 1 : 0, findings: [],
+      probes: (input.probes ?? []).map(probe => ({ type: probe.type, selector: probe.selector, status: "passed" })), rendererVersion: "unit-fixture",
+    };
+  } };
+}
+
+function payloadBytes(images: HtmlReviewImage[]): number {
+  return images.reduce((sum, image) => sum + Buffer.byteLength(image.base64) + Buffer.byteLength(`data:${image.mediaType};base64,`), 0);
+}
+
+const approved = (feedback = "The page is complete.") => JSON.stringify({ approved: true, feedback, probes: [] });
+
+test("visual review evaluates the chosen direction and task while identifying scaled screenshots by layout viewport", async () => {
+  const brief = htmlDesignBriefFixture({ audience: "Experienced dispatchers processing many exceptions per shift.", visualDirection: "Dense monochrome operations table with amber exception markers; prioritize scan speed and keyboard work." });
+  const base = inspector();
+  const result = await reviewHtmlAppWithModel(multiPageDocument(1), { async inspect(input) {
+    const result = await base.inspect(input);
+    result.screenshots = result.screenshots.map(image => ({ ...image, width: Math.round(image.width * .8), height: Math.round(image.height * .8) }));
+    return result;
+  } }, async (prompt, _schema, images) => {
+    assert.match(prompt, /Dense monochrome operations table/);
+    assert.match(prompt, /Original user intent: Keep a dense dispatcher workflow/);
+    assert.match(prompt, /do not score it against a preferred house theme/);
+    assert.deepEqual(images.map(image => image.viewport.width), [1280, 390]);
+    assert.deepEqual(images.map(image => image.width), [1024, 312]);
+    return approved("The dense hierarchy supports dispatch scanning and preserves the requested amber markers.");
+  }, undefined, { userIntent: "Keep a dense dispatcher workflow", designBrief: brief });
+  assert.equal(result.approved, true);
+});
+
+test("every page is reviewed at both widths before the next page is rendered", async () => {
+  const document = multiPageDocument();
+  let inspections = 0;
+  const reviewed: string[] = [];
+  const result = await reviewHtmlAppWithModel(document, inspector({ observe: () => inspections++ }), async (prompt, _schema, images) => {
+    assert.equal(inspections, 2 * (reviewed.length + 1), "Rendering must stay within one page instead of collecting the entire App");
+    assert.deepEqual(images.map(image => image.width), [1280, 390]);
+    assert.equal(new Set(images.map(image => image.entrypoint)).size, 1);
+    const entrypoint = images[0]!.entrypoint;
+    assert.ok(prompt.includes(`Current page: ${JSON.stringify(entrypoint)}`));
+    reviewed.push(entrypoint);
+    return approved(`Reviewed ${entrypoint}.`);
+  });
+  assert.deepEqual(reviewed, ["index.html", "page-1.html", "page-2.html"]);
+  assert.equal(result.approved, true);
+  assert.deepEqual(result.images, [], "Approved page images must not accumulate in the refinement result");
+  for (const page of reviewed) assert.ok(result.feedback.includes(`Reviewed ${page}.`));
+});
+
+test("each page gets its own primary-flow probes and final before/after assessment", async () => {
+  const document = multiPageDocument(2);
+  const requests: Array<{ page: string; labels: string[] }> = [];
+  const probedWidths: number[] = [];
+  const result = await reviewHtmlAppWithModel(document, inspector({ interactive: true, observe: input => { if (input.probes?.length) probedWidths.push(input.viewport.width); } }), async (_prompt, _schema, images) => {
+    assert.equal(new Set(images.map(image => image.entrypoint)).size, 1);
+    const page = images[0]!.entrypoint, labels = images.map(image => image.label);
+    requests.push({ page, labels });
+    if (!labels.includes("after-probes")) return JSON.stringify({ approved: true, feedback: "Exercise booking.", probes: [{ entrypoint: page, width: 390, type: "click", selector: "#book", value: null, key: null }] });
+    return approved("The local confirmation is visible after the action.");
+  });
+  assert.deepEqual(requests.map(request => request.page), ["index.html", "index.html", "page-1.html", "page-1.html"]);
+  assert.deepEqual(requests[1]!.labels, ["initial", "initial", "after-probes"]);
+  assert.deepEqual(probedWidths, [390, 390]);
+  assert.equal(result.approved, true);
+});
+
+test("one rejected page prevents approval without skipping reviews of subsequent pages", async () => {
+  const reviewed: string[] = [];
+  const result = await reviewHtmlAppWithModel(multiPageDocument(), inspector(), async (_prompt, _schema, images) => {
+    const page = images[0]!.entrypoint; reviewed.push(page);
+    return JSON.stringify({ approved: page !== "page-1.html", feedback: `Specific feedback for ${page}`, probes: [] });
+  });
+  assert.deepEqual(reviewed, ["index.html", "page-1.html", "page-2.html"]);
+  assert.equal(result.approved, false);
+  assert.deepEqual(result.images.map(image => image.entrypoint), ["page-1.html"]);
+  assert.match(result.feedback, /Specific feedback for page-1\.html/u);
+});
+
+test("all failed-page feedback survives when only some representative images fit the refinement budget", async () => {
+  const document = multiPageDocument(8), image = "A".repeat(2 * 1024 * 1024);
+  const reviewed: string[] = [];
+  const result = await reviewHtmlAppWithModel(document, inspector({ image }), async (_prompt, _schema, images) => {
+    assert.ok(payloadBytes(images) <= HTML_REVIEW_IMAGE_BUDGET_BYTES);
+    const page = images[0]!.entrypoint; reviewed.push(page);
+    return JSON.stringify({ approved: false, feedback: `Repair the unique layout defect on ${page}.`, probes: [] });
+  });
+  assert.equal(reviewed.length, 8);
+  assert.equal(result.approved, false);
+  assert.ok(result.images.length > 0 && result.images.length < reviewed.length);
+  assert.equal(new Set(result.images.map(image => image.entrypoint)).size, result.images.length);
+  assert.ok(payloadBytes(result.images) <= HTML_REFINEMENT_IMAGE_BUDGET_BYTES);
+  for (const page of reviewed) assert.ok(result.feedback.includes(`Repair the unique layout defect on ${page}.`));
+  assert.match(result.feedback, /no image is attached for refinement/u);
+});
+
+test("a mobile interaction failure supplies its after-action image as the page representative", async () => {
+  const base = inspector({ interactive: true });
+  const result = await reviewHtmlAppWithModel(multiPageDocument(1), { async inspect(input) {
+    const result = await base.inspect(input);
+    if (input.probes?.length) result.probes = result.probes.map(probe => ({ ...probe, status: "failed" }));
+    return result;
+  } }, async (_prompt, _schema, images) => images.some(image => image.label === "after-probes") ? approved("The screenshot looks good.")
+    : JSON.stringify({ approved: true, feedback: "Check the mobile primary action.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null }] }));
+  assert.equal(result.approved, false, "A model approval cannot hide a failed browser action");
+  assert.equal(result.images[0]?.width, 390);
+  assert.equal(result.images[0]?.label, "after-probes");
+  assert.match(result.feedback, /click #book failed/u);
+});
+
+test("cross-page probes cannot skip the current page's independent review", async () => {
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(2), inspector(), async () => JSON.stringify({ approved: true, feedback: "Probe another page.", probes: [{ entrypoint: "page-1.html", width: 390, type: "click", selector: "#book", value: null, key: null }] })), /different App page/u);
+});
+
+test("oversized initial image payload fails explicitly before calling the model reviewer", async () => {
+  let calls = 0, inspections = 0;
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(2), inspector({ image: "A".repeat(7 * 1024 * 1024), observe: () => inspections++ }), async () => { calls++; return approved(); }), error => error instanceof HtmlAppReviewUnavailableError && /12 MiB/u.test(error.message));
+  assert.equal(calls, 0);
+  assert.equal(inspections, 2, "The failure must not start rendering other pages");
+});
+
+test("the before/after review has the same encoded-image budget", async () => {
+  let calls = 0;
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(1), inspector({ image: "A".repeat(4 * 1024 * 1024), probeImage: "A".repeat(5 * 1024 * 1024) }), async () => {
+    calls++;
+    return JSON.stringify({ approved: true, feedback: "Check booking.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null }] });
+  }), error => error instanceof HtmlAppReviewUnavailableError && /12 MiB/u.test(error.message));
+  assert.equal(calls, 1, "Oversized after-action images must not reach a second model request");
+});
+
+test("review transport failures are terminal while existing provider failure codes are preserved", async () => {
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(), inspector(), async () => { throw new TypeError("fetch failed"); }), HtmlAppReviewUnavailableError);
+  const failure = new GenerationFailure("generation_upstream_rejected");
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(), inspector(), async () => { throw failure; }), error => error === failure);
+});
+
+test("cancellation between viewport inspections stops before more rendering or model requests", async () => {
+  const controller = new AbortController(), reason = new Error("cancelled by caller");
+  let inspections = 0, requests = 0;
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(), inspector({ observe: () => { inspections++; controller.abort(reason); } }), async () => { requests++; return approved(); }, controller.signal), error => error === reason);
+  assert.equal(inspections, 1);
+  assert.equal(requests, 0);
+});
+
+test("image capacity failure does not spend model calls regenerating valid App source", async () => {
+  let generations = 0;
+  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000,
+    htmlAppInspector: inspector({ image: "A".repeat(7 * 1024 * 1024) }),
+    fetchImpl: async (_url, init) => { const planning = isHtmlDesignRequest(JSON.parse(String(init?.body))); if (!planning) generations++; return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text: JSON.stringify(planning ? htmlDesignBriefFixture() : htmlAppResponse()) }] }] }), { status: 200 }); },
+  });
+  await assert.rejects(provider.generate({ kind: "web", prototypeId: "bounded-review", intent: "Make a complete App", now: "2026-09-14" }), error => generationFailureDetails(error).code === "generation_visual_review_unavailable");
+  assert.equal(generations, 1);
+});

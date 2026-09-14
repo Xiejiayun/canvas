@@ -24,6 +24,11 @@ import {
 import type { AuthUser } from "./auth-client";
 import type { GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import { GeneratedSourceFiles } from "./GeneratedSourceFiles";
+import { GenerationImageAttachments, type GenerationImageAttachmentsProps } from "./GenerationImageAttachments";
+import { GenerationPurposeControl, type GenerationPurposeChoice } from "./GenerationPurposeControl";
+import { HtmlDesignPagePicker } from "./HtmlDesignPagePicker";
+import { htmlDesignPagePath, htmlDesignPreviewDocument } from "./html-design-pages";
+import type { GenerationImageAttachment } from "./generation-image-attachments";
 import { DiagramRevisionDownload } from "./DiagramRevisionDownload";
 import { GenerationInteractionCard, type PendingGenerationInteraction } from "./GenerationInteractionCard";
 import { nextClientId } from "./client-id";
@@ -37,6 +42,7 @@ import type { OperatorState } from "./operator-state";
 import { prototypePreviewHtml } from "./preview-html";
 import { PrototypeDesignReview } from "./PrototypeDesignReview";
 import { HtmlAppEditor } from "./HtmlAppEditor";
+import { HtmlAppFrame } from "./HtmlAppFrame";
 import { createProjectApiToken, loadProjectApiTokens, revokeProjectApiToken, type ProjectApiToken, type ProjectApiTokenScope } from "./project-api-tokens";
 import { prototypeDocumentForContext, type ArtifactHistory, type ArtifactHistoryRevision, type ArtifactRestoreResult } from "./product-adapter";
 import { ShareLinksDrawer } from "./share-links";
@@ -64,11 +70,14 @@ export type ProjectMemoryDraft = Pick<
 export type ProjectMemoryStatus = "idle" | "loading" | "saving" | "saved" | "conflict" | "error";
 
 export interface PromptSubmission {
+  purpose?: "design" | "prototype";
+  referenceImages?: GenerationImageAttachment[];
   prompt: string;
   artifactReferences: ArtifactReferencePin[];
 }
 
 interface WorkspaceShellProps {
+  generationImageUpload?: GenerationImageAttachmentsProps["upload"];
   generationInteractions?: PendingGenerationInteraction[];
   onGenerationInteractionResponse?(id: string, response: GenerationInteractionResponse): Promise<void>;
   state: WorkspaceState;
@@ -184,8 +193,10 @@ function referenceQuery(prompt: string): string | undefined {
   return match?.[1]?.toLowerCase();
 }
 
-function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, inputRef, readOnly = false }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants"> & { inputRef: RefObject<HTMLTextAreaElement | null>; readOnly?: boolean }) {
+function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, generationImageUpload, inputRef, readOnly = false }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants" | "generationImageUpload"> & { inputRef: RefObject<HTMLTextAreaElement | null>; readOnly?: boolean }) {
   const [prompt, setPrompt] = useState("");
+  const [purpose, setPurpose] = useState<GenerationPurposeChoice>("auto");
+  const [images, setImages] = useState<GenerationImageAttachment[]>([]), [imagesBusy, setImagesBusy] = useState(false);
   const [references, setReferences] = useState<ArtifactReferencePin[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const agentActive = operator.busy !== undefined || ["created", "planning", "queued", "running"].includes(operator.selected?.task.task.status ?? "");
@@ -237,8 +248,9 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (readOnly || prompt.trim() === "") return;
-    onPrompt({ prompt: prompt.trim(), artifactReferences: resolvedReferences });
+    if (readOnly || imagesBusy || prompt.trim() === "") return;
+    onPrompt({ prompt: prompt.trim(), artifactReferences: resolvedReferences, ...(purpose === "auto" ? {} : { purpose }), ...(images.length === 0 ? {} : { referenceImages: images }) });
+    setImages([]);
     setPrompt("");
     setReferences([]);
     setPreviewOpen(false);
@@ -246,15 +258,17 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   return <form className="canvas-chatbox" onSubmit={submit}>
     <div className="chatbox-input">
       <textarea ref={inputRef} name="canvas-prompt" autoComplete="off" rows={3} value={prompt} readOnly={readOnly} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder={readOnly ? "This workspace role has read-only access…" : "Ask Canvas to create or change something…"} aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
-      <button type="submit" className="prompt-submit" disabled={readOnly || prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive} aria-label="Send prompt"><ArrowUpRight size={16} /></button>
+      <button type="submit" className="prompt-submit" disabled={readOnly || imagesBusy || prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive} aria-label="Send prompt"><ArrowUpRight size={16} /></button>
       {suggestions.length === 0 ? null : <div className="reference-suggestions" role="listbox" aria-label="Reference an artifact">{suggestions.map((prototype) => <button type="button" role="option" key={prototype.boardElementId} onClick={() => addReference(prototype)}><strong>@{prototype.title}</strong><small>{prototype.kind} · revision {prototype.artifactRevisionId}</small></button>)}</div>}
     </div>
     {resolvedReferences.length === 0 ? null : <div className="reference-pins" aria-label="Pinned artifact references">{resolvedReferences.map((reference) => <span key={reference.boardElementId}>@{reference.label}<button type="button" aria-label={`Remove ${reference.label}`} onClick={() => setReferences((current) => current.filter((item) => item.boardElementId !== reference.boardElementId))}><X size={11} /></button></span>)}</div>}
+    <GenerationImageAttachments images={images} onChange={setImages} onBusyChange={setImagesBusy} upload={generationImageUpload} disabled={readOnly || agentActive || state.busyGenerationIds.length > 0} pasteTargetRef={inputRef} />
     <div className="context-preview">
       <button type="button" aria-expanded={previewOpen} onClick={() => setPreviewOpen((open) => !open)}><BookOpen size={13} /><span>Context preview</span><strong>~{totalEstimatedTokens} tokens</strong><ChevronDown size={12} /></button>
       {previewOpen ? <div className="context-preview-body"><dl><div><dt>Memory</dt><dd>{promptContext === undefined ? "Loading…" : `${promptContext.projectMemory.characterCount} chars · ~${promptContext.projectMemory.estimatedTokens} tokens · r${promptContext.projectMemory.revisionNumber}`}</dd></div><div><dt>Scope</dt><dd>{scopeDescription}</dd></div><div><dt>References</dt><dd>{resolvedReferences.length === 0 ? "None" : resolvedReferences.map((reference) => `@${reference.label} · ${reference.artifactRevisionId}`).join("; ")}</dd></div></dl>{promptContext?.truncated ? <p>Context is bounded; long sections were truncated.</p> : null}<pre>{promptContext?.text ?? "Project memory is still loading."}</pre></div> : null}
     </div>
     <footer>
+      <GenerationPurposeControl value={purpose} onChange={setPurpose} disabled={readOnly || agentActive} savedPurpose={isHtmlPrototype(selected) && state.promptScope !== "canvas" && state.promptScope !== "generate-here" ? selected.html.purpose ?? "prototype" : undefined} />
       <label className="prompt-scope"><select name="prompt-scope" value={state.promptScope} onChange={(event) => dispatch({ type: "setPromptScope", scope: event.target.value as PromptScope })} aria-label="Prompt scope">
         <option value="canvas">Canvas</option><option value="prototype">Prototype</option><option value="page" disabled={isHtmlPrototype(selected)}>Page</option><option value="selection" disabled={isHtmlPrototype(selected)}>Selection</option><option value="generate-here">Here</option>
       </select><ChevronDown size={13} /></label>
@@ -407,7 +421,7 @@ function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate,
   </section>;
 }
 
-export function CanvasAssistant({ generationInteractions = [], onGenerationInteractionResponse, state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "generationInteractions" | "onGenerationInteractionResponse" | "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void }) {
+export function CanvasAssistant({ generationImageUpload, generationInteractions = [], onGenerationInteractionResponse, state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "generationImageUpload" | "generationInteractions" | "onGenerationInteractionResponse" | "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void }) {
   const activeId = state.busyGenerationIds.at(-1);
   const latestPrototype = state.prototypes.at(-1);
   const selectedSourcePrototype = currentPrototype(state) ?? latestPrototype;
@@ -443,7 +457,7 @@ export function CanvasAssistant({ generationInteractions = [], onGenerationInter
         {operator.selected === undefined ? null : <details className={`assistant-review${agentWorking ? " working" : agentFailed ? " failed" : ""}`} open><summary><span>{agentWorking ? <LoaderCircle size={14} /> : agentFailed ? <X size={14} /> : <Check size={14} />}{agentWorking ? "Working" : agentFailed ? "Needs attention" : "Reviewed"}</span><span>{orchestrationStepCount} step{orchestrationStepCount === 1 ? "" : "s"}<ChevronDown size={13} /></span></summary><AgentActivity operator={operator} mutationDisabled={workspaceAccess?.capabilities.edit !== true} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} /></details>}
       </>}
     </div>
-    <CanvasChatbox state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} readOnly={workspaceAccess?.capabilities.edit !== true} />
+    <CanvasChatbox generationImageUpload={generationImageUpload} state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} inputRef={inputRef} readOnly={workspaceAccess?.capabilities.edit !== true} />
   </aside>;
 }
 
@@ -662,15 +676,23 @@ export function ArtifactHistoryDrawer({ projectId, history, status, message, sel
   </aside>;
 }
 
-export function PreviewModal({ prototype, onClose }: { prototype: Prototype; onClose(): void }) {
+export function PreviewModal({ prototype, onClose, onSelectPage, onEditPage }: { prototype: Prototype; onClose(): void; onSelectPage?(path: string): void; onEditPage?(path: string): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const htmlApp = isHtmlPrototype(prototype);
   const [previewWidth, setPreviewWidth] = useState<number | "fit">(htmlApp && prototype.kind === "mobile" ? 390 : "fit");
+  const [pagePath, setPagePath] = useState(htmlApp ? htmlDesignPagePath(prototype.html, prototype.activePageId) : undefined);
   const result = useMemo(() => {
-    try { return { srcDoc: prototypePreviewHtml(prototype) }; }
+    try {
+      if (htmlApp) {
+        const document = prototypeDocumentForContext(prototype);
+        if (document.kind !== "html") throw new Error("Expected an HTML App.");
+        return { document: htmlDesignPreviewDocument(document, pagePath) };
+      }
+      return { srcDoc: prototypePreviewHtml(prototype) };
+    }
     catch (error) { return { error: error instanceof Error ? error.message : "This prototype cannot be previewed." }; }
-  }, [prototype]);
+  }, [prototype, htmlApp, pagePath]);
   useEffect(() => {
     const previousFocus = document.activeElement;
     const current = dialog.current;
@@ -684,8 +706,9 @@ export function PreviewModal({ prototype, onClose }: { prototype: Prototype; onC
     window.addEventListener("message", closeFromPreview);
     return () => window.removeEventListener("message", closeFromPreview);
   }, [onClose]);
-  const previewFrame = <iframe ref={frame} title={`${prototype.title} preview`} sandbox={htmlApp ? "allow-scripts allow-forms" : "allow-scripts"} referrerPolicy="no-referrer" srcDoc={result.srcDoc} style={htmlApp ? { width: previewWidth === "fit" ? "100%" : previewWidth, height: "100%" } : undefined} />;
-  return <dialog ref={dialog} className="preview-dialog" aria-label={`${prototype.title} preview`} onCancel={(event) => { event.preventDefault(); onClose(); }}><div className={`preview-modal${htmlApp ? " html-app-preview" : ""}`}><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>Interactive preview</span><strong>{prototype.title}</strong></div>{htmlApp ? <div className="html-preview-viewport" aria-label="Preview viewport"><button type="button" aria-pressed={previewWidth === "fit"} onClick={() => setPreviewWidth("fit")}>Fit</button><button type="button" aria-pressed={previewWidth === 1440} onClick={() => setPreviewWidth(1440)}>Desktop</button><button type="button" aria-pressed={previewWidth === 390} onClick={() => setPreviewWidth(390)}>Mobile</button></div> : null}<button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header>{result.error === undefined ? htmlApp ? <div className="html-preview-stage">{previewFrame}</div> : previewFrame : <p className="preview-error" role="alert">{result.error}</p>}</div></dialog>;
+  const previewFrame = result.document === undefined ? <iframe ref={frame} title={`${prototype.title} preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={result.srcDoc} />
+    : <HtmlAppFrame document={result.document} title={`${prototype.title} preview`} style={{ width: previewWidth === "fit" ? "100%" : previewWidth, height: "100%" }} />;
+  return <dialog ref={dialog} className="preview-dialog" aria-label={`${prototype.title} preview`} onCancel={(event) => { event.preventDefault(); onClose(); }}><div className={`preview-modal${htmlApp ? " html-app-preview" : ""}`}><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>{htmlApp && prototype.html.purpose === "design" ? "Design preview" : "Interactive preview"}</span><strong>{prototype.title}</strong></div>{htmlApp && prototype.html.purpose === "design" ? <><HtmlDesignPagePicker html={prototype.html} selected={pagePath} onChange={(path) => { setPagePath(path); onSelectPage?.(path); }} />{onEditPage === undefined ? null : <button className="html-design-edit-page" type="button" onClick={() => onEditPage(htmlDesignPagePath(prototype.html, pagePath))}>Edit page</button>}</> : null}{htmlApp ? <div className="html-preview-viewport" aria-label="Preview viewport"><button type="button" aria-pressed={previewWidth === "fit"} onClick={() => setPreviewWidth("fit")}>Fit</button><button type="button" aria-pressed={previewWidth === 1440} onClick={() => setPreviewWidth(1440)}>Desktop</button><button type="button" aria-pressed={previewWidth === 390} onClick={() => setPreviewWidth(390)}>Mobile</button></div> : null}<button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header>{result.error === undefined ? htmlApp ? <div className="html-preview-stage">{previewFrame}</div> : previewFrame : <p className="preview-error" role="alert">{result.error}</p>}</div></dialog>;
 }
 
 export function ProjectMembersDrawer({
@@ -866,7 +889,7 @@ export function CanvasCommentsDrawer({
   </aside>;
 }
 
-export function WorkspaceShell({ generationInteractions, onGenerationInteractionResponse, state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ generationImageUpload, generationInteractions, onGenerationInteractionResponse, state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const collaborationAvailable = !isCanvasDesktop();
   const serverFeaturesAvailable = collaborationAvailable;
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -1081,7 +1104,7 @@ export function WorkspaceShell({ generationInteractions, onGenerationInteraction
         <CanvasToolDock state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} onReview={() => { if (isHtmlPrototype(selected)) { setHtmlEditorPrototypeId((current) => isHtmlPrototype(htmlEditorPrototype) ? current : selected.id); setDesignReviewOpen(false); } else if (!isHtmlPrototype(htmlEditorPrototype)) setDesignReviewOpen(true); }} />
         {selected === undefined ? null : <aside className="selection-hud" aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>Active surface</small><strong>{selected.title}</strong></div><kbd>↵ Focus</kbd></aside>}
       </section>
-      <CanvasAssistant generationInteractions={generationInteractions} onGenerationInteractionResponse={onGenerationInteractionResponse} state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />
+      <CanvasAssistant generationImageUpload={generationImageUpload} generationInteractions={generationInteractions} onGenerationInteractionResponse={onGenerationInteractionResponse} state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />
       {canvasOrganizationMessage === undefined ? null : <div className="canvas-organization-error" role="alert">{canvasOrganizationMessage}</div>}
       {workspaceAccessMessage === undefined ? null : <div className="workspace-access-error" role="alert">{workspaceAccessMessage}</div>}
       </>}
@@ -1109,6 +1132,6 @@ export function WorkspaceShell({ generationInteractions, onGenerationInteraction
     {!serverFeaturesAvailable || view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} restoreRevisionId={restoreRevisionId} restoreStatus={restoreStatus} restoreMessage={restoreMessage} readOnly={readOnly} onSelect={(revisionId) => { setSelectedHistoryRevisionId(revisionId); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onPreview={(revision) => setHistoryPreview(revision.prototype)} onRequestRestore={(revision) => { setRestoreRevisionId(revision.revisionId); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onCancelRestore={() => { setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onConfirmRestore={restoreHistoricalRevision} onReload={() => { setHistoryResult(undefined); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
     {view !== "canvas" ? null : historyPreview !== undefined
       ? <PreviewModal prototype={historyPreview} onClose={() => setHistoryPreview(undefined)} />
-      : preview === undefined ? null : <PreviewModal prototype={preview} onClose={() => dispatch({ type: "closePreview" })} />}
+      : preview === undefined ? null : <PreviewModal prototype={preview} onSelectPage={(pageId) => dispatch({ type: "setActivePage", prototypeId: preview.id, pageId })} onEditPage={readOnly ? undefined : (pageId) => { dispatch({ type: "setActivePage", prototypeId: preview.id, pageId }); dispatch({ type: "closePreview" }); setHtmlEditorPrototypeId(preview.id); }} onClose={() => dispatch({ type: "closePreview" })} />}
   </div>;
 }

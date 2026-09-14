@@ -4,11 +4,12 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseUiRenderRequest, type UiRenderRequest, type UiRenderResponse } from "@societas/browser-protocol";
+import { parseUiRenderRequest, type HtmlAppInspection, type HtmlAppInspectionProbe, type HtmlAppInspectionRequest, type UiRenderRequest, type UiRenderResponse } from "@societas/browser-protocol";
 import { PDFDocument } from "pdf-lib";
 import { firefox } from "playwright";
 
 import type { UiRenderer } from "./ui-renderer.js";
+import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionFillScript, inspectionProbePreparation, inspectionSource } from "./html-app-inspection.js";
 
 export const FIREFOX_UI_RENDERER_VERSION = "canvas-firefox-bidi-renderer@1";
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -79,6 +80,7 @@ class FirefoxRenderSession {
   #allowAppFrame = false;
   #nativeApp = false;
   #failure?: Error;
+  readonly runtimeErrors: string[] = [];
 
   constructor(signal: AbortSignal, maximumOutputBytes: number) {
     this.#signal = signal;
@@ -156,6 +158,8 @@ class FirefoxRenderSession {
       if (request.url.startsWith("data:") || request.url === "about:blank"
         || (this.#nativeApp && (request.url.startsWith("blob:") || request.url === "about:srcdoc"))) return;
       void this.command("network.failRequest", { request: request.request }).catch(() => { this.#fail(new Error("Firefox could not block an external render request.")); void this.close().catch(() => undefined); });
+    } else if (message.method === "log.entryAdded" && message.params?.["type"] === "javascript" && message.params?.["level"] === "error") {
+      if (this.runtimeErrors.length < 20) this.runtimeErrors.push(String(message.params["text"] ?? "An App script failed.").slice(0, 900));
     } else if (message.method === "browsingContext.contextCreated" && message.params?.["context"] !== this.#context) {
       const created = message.params?.["context"];
       if (this.#allowAppFrame && this.#appContext === undefined && message.params?.["parent"] === this.#context && typeof created === "string") {
@@ -180,8 +184,9 @@ class FirefoxRenderSession {
     finally { this.#pending.delete(sequence); }
   }
 
-  async evaluate<T>(expression: string): Promise<T> {
-    const result = await this.command<Evaluation>("script.evaluate", { target: { context: this.#context }, awaitPromise: true, expression: `(async () => JSON.stringify(await (${expression})))()` });
+  async evaluate<T>(expression: string, appFrame = false): Promise<T> {
+    if (appFrame && this.#appContext === undefined) throw new Error("HTML App inspection frame is unavailable.");
+    const result = await this.command<Evaluation>("script.evaluate", { target: { context: appFrame ? this.#appContext : this.#context }, awaitPromise: true, expression: `(async () => JSON.stringify(await (${expression})))()` });
     if (result.type !== "success" || result.result?.type !== "string" || result.result.value === undefined) throw new Error("Firefox could not evaluate the render document.");
     return JSON.parse(result.result.value) as T;
   }
@@ -232,6 +237,33 @@ class FirefoxRenderSession {
       const bounds = {x:0, y:0, width:${viewportWidth}, height:Math.max(innerHeight, document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0)};
       return { document: bounds, pages: [bounds] };
     })()`);
+  }
+
+  async loadInspection(html: string, viewport: { width: number; height: number }): Promise<void> {
+    this.#nativeApp = true;
+    this.#allowAppFrame = true;
+    await this.command("session.subscribe", { events: ["log.entryAdded"] });
+    await this.command("browsingContext.setViewport", { context: this.#context, viewport, devicePixelRatio: 1 });
+    await this.evaluate(`(() => { document.open(); document.write(${JSON.stringify(html)}); document.close(); return true; })()`);
+    await this.evaluate(`(async () => {
+      const app = document.getElementById('canvas-html-app');
+      if (document.querySelectorAll('iframe').length !== 1 || !app || [...app.sandbox].sort().join(' ') !== 'allow-forms allow-scripts') throw new Error('HTML App sandbox mismatch');
+      for (let attempt = 0; app.dataset.canvasHtmlReady !== 'true'; attempt++) {
+        if (app.dataset.canvasHtmlError || attempt >= 280) throw new Error('HTML App source did not become ready');
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      return true;
+    })()`);
+  }
+
+  async inspectionProbe(probe: HtmlAppInspectionProbe): Promise<void> {
+    const point = await this.evaluate<{ x: number; y: number }>(inspectionProbePreparation(probe), true);
+    if (probe.type === "fill") { await this.evaluate(inspectionFillScript(probe), true); return; }
+    const keys = { Enter: "\uE007", Escape: "\uE00C", Tab: "\uE004", Space: " ", ArrowUp: "\uE013", ArrowDown: "\uE015", ArrowLeft: "\uE012", ArrowRight: "\uE014" };
+    await this.command("input.performActions", { context: this.#context, actions: probe.type === "click"
+      ? [{ type: "pointer", id: "inspection-pointer", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(point.x), y: Math.round(point.y), origin: "viewport" }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }]
+      : [{ type: "key", id: "inspection-keyboard", actions: [{ type: "keyDown", value: keys[probe.key] }, { type: "keyUp", value: keys[probe.key] }] }] });
+    await this.command("input.releaseActions", { context: this.#context });
   }
 
   async verifySandbox(): Promise<void> {
@@ -292,7 +324,7 @@ class FirefoxRenderSession {
 export class FirefoxUiRenderer implements UiRenderer {
   readonly #options: { maximumConcurrentRenders: number; executablePath?: string };
   readonly #shutdown = new AbortController();
-  readonly #operations = new Set<Promise<UiRenderResponse>>();
+  readonly #operations = new Set<Promise<unknown>>();
   readonly #waiters: Array<() => void> = [];
   #active = 0;
 
@@ -308,21 +340,56 @@ export class FirefoxUiRenderer implements UiRenderer {
     return task;
   }
 
+  inspect(raw: HtmlAppInspectionRequest, signal?: AbortSignal): Promise<HtmlAppInspection> {
+    const combined = AbortSignal.any([this.#shutdown.signal, AbortSignal.timeout(60_000), ...(signal === undefined ? [] : [signal])]);
+    const task = this.#inspect(raw, combined).finally(() => this.#operations.delete(task));
+    this.#operations.add(task);
+    return task;
+  }
+
+  async #acquire(signal: AbortSignal): Promise<void> {
+    while (this.#active >= this.#options.maximumConcurrentRenders) {
+      if (this.#waiters.length >= 32) throw new Error("UI renderer queue is full.");
+      let wake!: () => void;
+      const waiting = new Promise<void>(resolve => { wake = resolve; this.#waiters.push(wake); });
+      try { await timed(waiting, signal, 60_000); }
+      finally { const index = this.#waiters.indexOf(wake); if (index >= 0) this.#waiters.splice(index, 1); }
+    }
+    signal.throwIfAborted();
+    this.#active += 1;
+  }
+
+  async #inspect(raw: HtmlAppInspectionRequest, signal: AbortSignal): Promise<HtmlAppInspection> {
+    const { input, html } = inspectionSource(raw);
+    const guarded = offlineHtmlAppRenderHtml(html);
+    await this.#acquire(signal);
+    // A raw viewport PNG must reach the host before the shared inspector can shrink it.
+    // Its uncompressed RGBA bound is independent of the smaller final response budget.
+    const session = new FirefoxRenderSession(signal, Math.max(input.maxOutputBytes, input.viewport.width * input.viewport.height * 4 + 65_536));
+    try {
+      await session.start(this.#options.executablePath ?? firefox.executablePath());
+      await session.evaluate("true");
+      await session.verifySandbox();
+      await session.loadInspection(guarded, input.viewport);
+      await session.verifySandbox();
+      return await inspectHtmlApp(input, FIREFOX_UI_RENDERER_VERSION, {
+        evaluate: async <T>(expression: string) => { await session.evaluate(INSPECTION_FRAME_READY_SCRIPT); return session.evaluate<T>(expression, true); },
+        probe: probe => session.inspectionProbe(probe),
+        screenshot: () => session.screenshot({ x: 0, y: 0, ...input.viewport }),
+        runtimeErrors: () => session.runtimeErrors,
+      });
+    } finally {
+      try { await session.close(); } finally { this.#active -= 1; this.#waiters.shift()?.(); }
+    }
+  }
+
   async #render(raw: UiRenderRequest, signal: AbortSignal): Promise<UiRenderResponse> {
     const input = parseUiRenderRequest(raw);
     const htmlBytes = Buffer.from(input.htmlBase64, "base64");
     if (htmlBytes.length !== input.htmlBytes || htmlBytes.toString("base64") !== input.htmlBase64 || sha256(htmlBytes) !== input.htmlSha256) throw new Error("UI render HTML bytes or digest were invalid.");
     const decoded = new TextDecoder("utf-8", { fatal: true }).decode(htmlBytes);
     const html = input.renderMode === "html-app" ? offlineHtmlAppRenderHtml(decoded) : offlineRenderHtml(decoded);
-    while (this.#active >= this.#options.maximumConcurrentRenders) {
-      if (this.#waiters.length >= 32) throw new Error("UI renderer queue is full.");
-      let wake!: () => void;
-      const waiting = new Promise<void>((resolve) => { wake = resolve; this.#waiters.push(wake); });
-      try { await timed(waiting, signal, 60_000); }
-      finally { const index = this.#waiters.indexOf(wake); if (index >= 0) this.#waiters.splice(index, 1); }
-    }
-    signal.throwIfAborted();
-    this.#active += 1;
+    await this.#acquire(signal);
     const session = new FirefoxRenderSession(signal, input.maxOutputBytes);
     try {
       await session.start(this.#options.executablePath ?? firefox.executablePath());

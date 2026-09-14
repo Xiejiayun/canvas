@@ -14,6 +14,8 @@ import {
 } from "../src/copilot-prototype-generation-provider.js";
 import { buildDocument, type PrototypeGenerationInput, type PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 import { htmlAppResponse } from "./fixtures/html-app.js";
+import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
+import { htmlAppDesignFixture } from "./fixtures/html-app-design.js";
 import { createCopilotShellTools, resolveCopilotShellTools, type CopilotShellToolsOptions } from "../src/copilot-shell-tools.js";
 import { GenerationFailure, generationFailureDetails } from "../src/generation-failure.js";
 
@@ -72,17 +74,23 @@ function assistant(content: string): Awaited<ReturnType<CopilotSdkSession["sendA
 function mockSdk() {
   const calls: string[] = [];
   const prompts: string[] = [];
+  const messages: Parameters<CopilotSdkSession["send"]>[0][] = [];
   let clientOptions: CopilotClientOptions | undefined;
   let configuration: SessionConfig | undefined;
   const handlers = new Set<SessionEventHandler>();
   const emit = (event: SessionEvent) => { for (const handler of handlers) handler(event); };
   const respond: CopilotSdkSession["sendAndWait"] = async (message) => {
+      messages.push(typeof message === "string" ? { prompt: message } : message);
       calls.push("send");
       const prompt = typeof message === "string" ? message : message.prompt;
       prompts.push(prompt);
       if (state.automatePlan && prompt.includes("Plan the request now.")) {
         await state.invoke("plan_canvas_tasks", { tasks: state.tasks });
         return undefined;
+      }
+      if (state.automateDesign && !state.designRecorded && prompt.includes("Execute only TODO") && configuration?.tools?.some(tool => tool.name === "plan_canvas_design")) {
+        const planned = await state.invoke("plan_canvas_design", htmlAppDesignFixture) as { resultType: string };
+        state.designRecorded = planned.resultType === "success";
       }
       if (state.automatePlan && /Task kind: (analyze|web-search)/u.test(prompt)) {
         const taskId = /TODO (task-\d+)/u.exec(prompt)?.[1];
@@ -118,12 +126,15 @@ function mockSdk() {
   const state = {
     calls,
     prompts,
+    messages,
     client,
     session,
     emit,
     clearSessionListeners: () => handlers.clear(),
     get listenerCount() { return handlers.size; },
     automatePlan: true,
+    automateDesign: true,
+    designRecorded: false,
     tasks: [{ label: "Identify the browser, API, and database", kind: "analyze" }, { label: "Draw their request and data paths", kind: "artifact" }],
     onTask: async (_taskId: string) => { void _taskId; },
     get clientOptions() { return clientOptions; },
@@ -1116,4 +1127,123 @@ test("Copilot generation does not reuse a client, token, or temporary profile ac
   assert.notEqual(first.clientOptions?.baseDirectory, second.clientOptions?.baseDirectory);
   await assertCleaned(first);
   await assertCleaned(second);
+});
+
+test("HTML Copilot sends real image tool blocks and cannot submit stale or validation-only reviews", async () => {
+  const sdk = mockSdk();
+  sdk.tasks = [{ label: "Prepare the community booking screen", kind: "analyze" }, { label: "Inspect booking at desktop and mobile widths", kind: "review" }, { label: "Deliver the reviewed booking App", kind: "artifact" }];
+  const fixture = htmlAppResponse();
+  const inspectionWidths: number[] = [];
+  sdk.onTask = async () => { await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(fixture)); };
+  const inspect = async () => {
+    for (const width of [1280, 390]) {
+      const result = await sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book" }] }) as { resultType: string; binaryResultsForLlm: Array<{ type: string; data: string; mimeType: string }> };
+      assert.equal(result.resultType, "success");
+      assert.equal(result.binaryResultsForLlm[0]?.type, "image");
+      assert.equal(result.binaryResultsForLlm[0]?.data, "cG5n");
+      assert.equal(result.binaryResultsForLlm[0]?.mimeType, "image/png");
+    }
+  };
+  sdk.onSend = async (prompt) => {
+    if (prompt.includes("Task kind: review")) {
+      await sdk.invoke("validate_canvas_artifact", { path: "artifact.json" });
+      assert.equal((await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Source checks passed." }) as { resultType: string }).resultType, "failure");
+      await inspect();
+      assert.equal((await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Reviewed both rendered viewports and the booking confirmation." }) as { resultType: string }).resultType, "success");
+    } else {
+      fixture.files[1]!.content += "\nbutton { border-radius: 12px; }";
+      await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(fixture));
+      const stale = await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" }) as { resultType: string; textResultForLlm: string };
+      assert.equal(stale.resultType, "failure");
+      assert.match(stale.textResultForLlm, /current screenshot/);
+      await inspect();
+      assert.equal((await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    }
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider({ ...options(sdk), htmlAppInspector: htmlInspectorFixture(value => inspectionWidths.push(value.viewport.width)) }).generate({ ...input, kind: "web" });
+  assert.equal(result.document.kind, "html");
+  assert.deepEqual(inspectionWidths, [1280, 390, 1280, 390]);
+  assert.match(JSON.stringify(sdk.configuration?.systemMessage), /real isolated browser/);
+  await assertCleaned(sdk);
+});
+
+test("Copilot initial planning sees attached design pixels instead of base64 inside the text prompt", async () => {
+  const sdk = mockSdk();
+  const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  sdk.onSend = async () => { await sdk.submit(htmlAppResponse()); return undefined; };
+  await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", referenceImages: [{ revisionId: "design-reference", name: "iOS layout reference", role: "reference", mediaType: "image/png", base64, width: 1, height: 1 }] });
+  assert.deepEqual(sdk.messages[0]?.attachments, [{ type: "blob", data: base64, mimeType: "image/png", displayName: "reference: iOS layout reference" }]);
+  assert.ok(!sdk.prompts[0]?.includes(base64));
+  assert.match(sdk.prompts[0]!, /DESIGN REFERENCE/);
+  await assertCleaned(sdk);
+});
+
+test("native HTML cannot publish or submit before recording a task-specific design brief", async () => {
+  const sdk = mockSdk(); sdk.automateDesign = false;
+  const fixture = htmlAppResponse();
+  sdk.onTask = async () => {
+    await sdk.invoke("plan_canvas_pages", { pages: [{ id: "booking", title: "Booking", entrypoint: "index.html" }] });
+    await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(fixture));
+    const premature = await sdk.invoke("publish_canvas_page", { pageId: "booking", path: "artifact.json" }) as { resultType: string; textResultForLlm: string };
+    assert.equal(premature.resultType, "failure"); assert.match(premature.textResultForLlm, /plan_canvas_design/);
+    const invalid = await sdk.invoke("plan_canvas_design", { visualDirection: "premium" }) as { resultType: string };
+    assert.equal(invalid.resultType, "failure");
+    assert.equal((await sdk.invoke("plan_canvas_design", htmlAppDesignFixture) as { resultType: string }).resultType, "success");
+    assert.deepEqual(JSON.parse(await readFile(join(sdk.configuration!.workingDirectory!, "design-brief.json"), "utf8")), htmlAppDesignFixture);
+    await sdk.invoke("plan_canvas_pages", { pages: [{ id: "booking", title: "Booking", entrypoint: "index.html" }] });
+    assert.equal((await sdk.invoke("publish_canvas_page", { pageId: "booking", path: "artifact.json" }) as { resultType: string }).resultType, "success");
+  };
+  sdk.onSend = async () => { await sdk.submit(fixture); return undefined; };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web" });
+  assert.equal(result.document.kind, "html");
+  await assertCleaned(sdk);
+});
+
+test("Copilot auto design requires per-page content, persists purpose, and honors explicit prototype switching", async () => {
+  for (const purpose of [undefined, "prototype"] as const) {
+    const sdk = mockSdk(); sdk.automateDesign = false;
+    const fixture = htmlAppResponse();
+    const expectedPurpose = purpose ?? "design";
+    const page = { id: "booking", title: "Booking", entrypoint: "index.html" };
+    sdk.onTask = async () => {
+      if (purpose !== undefined) {
+        const wrong = await sdk.invoke("plan_canvas_design", { ...htmlAppDesignFixture, purpose: "design" }) as { resultType: string; textResultForLlm: string };
+        assert.equal(wrong.resultType, "failure"); assert.match(wrong.textResultForLlm, /requested App purpose is prototype/);
+      }
+      assert.equal((await sdk.invoke("plan_canvas_design", { ...htmlAppDesignFixture, purpose: expectedPurpose }) as { resultType: string }).resultType, "success");
+      if (expectedPurpose === "design") assert.equal((await sdk.invoke("plan_canvas_pages", { pages: [page] }) as { resultType: string }).resultType, "failure", "A generic page list does not plan design content");
+      const planned = expectedPurpose === "design" ? { ...page, contentBrief: { goal: "Explain this community session.", requiredContent: ["Community gardening on Sunday at 10am", "Tools are provided; bring gloves."], composition: "Lead with the session and date, then preparation and a booking area." } } : page;
+      assert.equal((await sdk.invoke("plan_canvas_pages", { pages: [planned] }) as { resultType: string }).resultType, "success");
+      await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(fixture));
+      assert.equal((await sdk.invoke("publish_canvas_page", { pageId: page.id, path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    };
+    sdk.onSend = async () => { await sdk.submit(fixture); return undefined; };
+    const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", ...(purpose === undefined ? {} : { purpose }) });
+    assert.equal(result.document.kind === "html" ? result.document.purpose : undefined, expectedPurpose);
+    assert.equal(result.designBrief?.purpose, expectedPurpose);
+    if (expectedPurpose === "design") assert.match(sdk.prompts.at(-1)!, /Tools are provided; bring gloves/);
+    await assertCleaned(sdk);
+  }
+});
+
+test("Copilot design edits plan page content without creating duplicate publication placeholders", async () => {
+  const sdk = mockSdk(); sdk.automateDesign = false;
+  const original = buildDocument(htmlAppResponse(), { ...input, kind: "web", purpose: "design" });
+  assert.equal(original.kind, "html");
+  const edited = structuredClone(original);
+  if (edited.kind === "html") edited.files[0]!.content = edited.files[0]!.content.replace("</body>", "<p>Bring gloves; tools are provided.</p></body>");
+  sdk.onTask = async () => {
+    assert.ok(!sdk.configuration?.tools?.some(tool => tool.name === "publish_canvas_page"));
+    assert.equal((await sdk.invoke("plan_canvas_design", { ...htmlAppDesignFixture, purpose: "design" }) as { resultType: string }).resultType, "success");
+    assert.equal((await sdk.invoke("plan_canvas_pages", { pages: [{ id: "booking", title: "Booking", entrypoint: "index.html", contentBrief: {
+      goal: "Explain session preparation alongside existing booking content.", requiredContent: ["Bring gloves; tools are provided."], composition: "Preserve existing layout; add preparation copy near session details.",
+    } }] }) as { resultType: string }).resultType, "success");
+  };
+  sdk.onSend = async () => { await sdk.submit(edited); return undefined; };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", artifactEdit: { document: original, scope: "prototype", semanticObjectIds: [] } });
+  assert.equal(result.document.kind === "html" ? result.document.purpose : undefined, "design");
+  assert.equal(result.pagePlan?.[0]?.contentBrief.requiredContent[0], "Bring gloves; tools are provided.");
+  assert.equal(result.progress?.pages, undefined);
+  await assertCleaned(sdk);
 });

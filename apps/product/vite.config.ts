@@ -1,5 +1,4 @@
-import type { IncomingMessage } from "node:http";
-import type { ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
+import { GENERATION_REQUEST_BODY_LIMIT } from "./src/generation-request-limits";
 
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -7,13 +6,13 @@ import { tsImport } from "tsx/esm/api";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+export async function readDevelopmentJson(request: AsyncIterable<Uint8Array | string>, maximumBytes: number): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of request) {
     const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += value.length;
-    if (length > 16 * 1_024 * 1_024) throw new Error("Development prototype request is too large.");
+    if (length > maximumBytes) throw new Error("Development prototype request is too large.");
     chunks.push(value);
   }
   const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
@@ -44,20 +43,18 @@ function llmPrototypeDevelopmentApi(): Plugin {
           return;
         }
         try {
-          const [artifactModule, runtimeModule, editModule] = await Promise.all([
+          const [artifactModule, runtimeModule, editModule, imageModule] = await Promise.all([
             tsImport("@societas/prototype-artifacts", { parentURL: import.meta.url }),
             tsImport("@societas/product-runtime", { parentURL: import.meta.url }),
             tsImport("@societas/product-runtime/artifact-edit-input", { parentURL: import.meta.url }),
+            tsImport("@societas/product-runtime/generation-images", { parentURL: import.meta.url }),
           ]) as [
-            { isDiagramType(value: unknown): value is string },
-            {
-              normalizeModelConnectionDraft(value: unknown, options: { requireModel: boolean; allowLoopbackHttp: boolean }): { protocol: "openai-responses" | "openai-chat-completions"; baseUrl: string; model: string; timeoutMs: number; apiKey?: string };
-              probeModelConnection(connection: { protocol: "openai-responses" | "openai-chat-completions"; baseUrl: string; model: string; timeoutMs: number; apiKey?: string }): Promise<{ models: string[]; model: string; message: string }>;
-              OpenAiPrototypeGenerationProvider: new (options: { baseUrl: string; apiKey?: string; model: string; timeoutMs: number; protocol: "openai-responses" | "openai-chat-completions"; providerId: string }) => { generate(input: { kind: string; prototypeId: string; intent: string; now: string; artifactEdit?: ArtifactEditInput }): Promise<{ document: unknown; providerId: string }> };
-            },
-            { parseArtifactEditInput(value: unknown, prototypeId: string, kind: string): ArtifactEditInput },
+            typeof import("@societas/prototype-artifacts"),
+            typeof import("@societas/product-runtime"),
+            typeof import("@societas/product-runtime/artifact-edit-input"),
+            typeof import("@societas/product-runtime/generation-images"),
           ];
-          const body = await readJson(request);
+          const body = await readDevelopmentJson(request, pathname === "/api/dev/prototype-generation" ? GENERATION_REQUEST_BODY_LIMIT : 8.5 * 1_024 * 1_024);
           const connection = runtimeModule.normalizeModelConnectionDraft(body["connection"], {
             requireModel: pathname === "/api/dev/prototype-generation",
             allowLoopbackHttp: true,
@@ -77,6 +74,11 @@ function llmPrototypeDevelopmentApi(): Plugin {
           if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !artifactModule.isDiagramType(artifactKind)) {
             throw new Error("Requested prototype kind is unsupported.");
           }
+          const purpose = artifactModule.parseHtmlAppPurpose(body["purpose"]);
+          const artifactEdit = body["artifactEdit"] === undefined ? undefined : editModule.parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind);
+          const runnerUrl = process.env["BROWSER_RUNNER_URL"], runnerTokenFile = process.env["BROWSER_RUNNER_TOKEN_FILE"];
+          const htmlAppInspector = runnerUrl === undefined || runnerTokenFile === undefined ? undefined : new runtimeModule.HttpHtmlAppInspector({ baseUrl: runnerUrl, tokenFile: runnerTokenFile, timeoutMs: Number(process.env["BROWSER_RUNNER_TIMEOUT_MS"] ?? "60000") });
+          if ((artifactKind === "web" || artifactKind === "mobile") && artifactEdit?.document.kind !== "ui" && htmlAppInspector === undefined) throw new runtimeModule.GenerationFailure("generation_visual_review_unavailable");
           const provider = new runtimeModule.OpenAiPrototypeGenerationProvider({
             baseUrl: connection.baseUrl,
             ...(connection.apiKey === undefined ? {} : { apiKey: connection.apiKey }),
@@ -84,19 +86,22 @@ function llmPrototypeDevelopmentApi(): Plugin {
             timeoutMs: connection.timeoutMs,
             protocol: connection.protocol,
             providerId: "user-local-model",
+            ...(htmlAppInspector === undefined ? {} : { htmlAppInspector }),
           });
           const result = await provider.generate({
             kind: artifactKind,
             prototypeId: prototypeId.trim(),
             intent: intent.trim(),
+            ...(purpose === undefined ? {} : { purpose }),
+            ...(body["referenceImages"] === undefined ? {} : { referenceImages: imageModule.parsePrototypeGenerationImages(body["referenceImages"]) }),
             now: new Date().toISOString(),
-            ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: editModule.parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind) }),
+            ...(artifactEdit === undefined ? {} : { artifactEdit }),
           });
           response.statusCode = 200;
-          response.end(JSON.stringify({ document: result.document, providerId: result.providerId }));
+          response.end(JSON.stringify(result));
         } catch (error) {
           response.statusCode = 500;
-          response.end(JSON.stringify({ error: { message: error instanceof Error ? error.message : "Prototype generation failed." } }));
+          response.end(JSON.stringify({ error: { ...(error instanceof Error && "code" in error ? { code: error.code } : {}), message: error instanceof Error ? error.message : "Prototype generation failed." } }));
         }
       });
     },

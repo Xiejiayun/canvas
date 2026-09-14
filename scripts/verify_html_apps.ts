@@ -17,6 +17,7 @@ import type { ProductAuthService } from "../apps/product/src/server/google-auth.
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type PostgresRuntimeHttpFactory, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
 import { createPgSqlClient, PostgresPrototypeArtifactStore } from "../packages/persistence-postgres/src/index.js";
 import { CopilotPrototypeGenerationProvider } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
+import { HttpHtmlAppInspector } from "../packages/product-runtime/src/html-app-inspector.js";
 import type { PrototypeGenerationInput } from "../packages/product-runtime/src/prototype-generation-provider.js";
 import type { HtmlPrototypeDocument, PrototypeArtifactRevisionRecord } from "../packages/prototype-artifacts/src/index.js";
 import { createCopilotLiveRenderer } from "./copilot-live-workspace.js";
@@ -93,7 +94,18 @@ async function main() {
   try {
     const tokenFile = join(secrets, "renderer-token"); await writeFile(tokenFile, renderer.configuration.token);
     const config = parseProductRuntimeConfig({ DATABASE_URL: container.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "50", RELAY_POLL_MS: "50", BROWSER_RUNNER_URL: renderer.configuration.baseUrl, BROWSER_RUNNER_TOKEN_FILE: tokenFile });
-    const copilot = new CopilotPrototypeGenerationProvider({ tokenProvider: async () => token, model, timeoutMs: 600_000 });
+    const inspector = new HttpHtmlAppInspector({ baseUrl: renderer.configuration.baseUrl, tokenFile, timeoutMs: 60_000 });
+    let inspectionCount = 0;
+    const copilot = new CopilotPrototypeGenerationProvider({ tokenProvider: async () => token, model, timeoutMs: 600_000,
+      htmlAppInspector: { async inspect(input) {
+        const result = await inspector.inspect(input);
+        const prefix = `inspection-${String(++inspectionCount).padStart(3, "0")}-${input.viewport.width}`;
+        await writeFile(join(output, `${prefix}.json`), JSON.stringify({ ...result, screenshots: result.screenshots.map(({ base64: _base64, ...metadata }) => metadata) }, null, 2));
+        for (const [index, image] of result.screenshots.entries()) await writeFile(join(output, `${prefix}-${index}-${image.label}.png`), Buffer.from(image.base64, "base64"));
+        console.log(`INSPECT ${prefix} findings=${result.findings.length} probes=${result.probes.length}`);
+        return result;
+      } },
+    });
     const accountModels = {
       async resolveRoute(actorId: string) { return actorId === owner.actorId ? { providerId: "github-copilot", modelOrAgentId: model } : undefined; },
       providerFor(actorId: string) {

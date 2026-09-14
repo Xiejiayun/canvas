@@ -20,6 +20,7 @@ import {
 } from "../src/github-copilot-connection.js";
 import { ModelCredentialCipher } from "../src/model-connection.js";
 import { UserModelConnectionService } from "../src/model-connection-handler.js";
+import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
 
 const NOW = "2026-09-13T00:00:00.000Z";
 const FUTURE = "2026-09-13T02:00:00.000Z";
@@ -94,7 +95,7 @@ function fixture(options: Partial<GitHubCopilotConnectionServiceOptions> = {}, s
       };
     },
   };
-  const service = new GitHubCopilotConnectionService(store, { tenantId: "tenant-1", cipher, now: () => NOW, sdk, ...options });
+  const service = new GitHubCopilotConnectionService(store, { tenantId: "tenant-1", cipher, now: () => NOW, sdk, htmlAppInspector: htmlInspectorFixture(), ...options });
   return { service, store, tokens, sdk };
 }
 

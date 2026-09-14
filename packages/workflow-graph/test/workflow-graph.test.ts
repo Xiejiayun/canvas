@@ -396,3 +396,15 @@ test("rejects class instances, symbol fields, and sparse arrays at the JSON boun
   delete refs[1];
   assert.throws(() => validateWorkflowGraphDocument(sparse), /sparse array hole/u);
 });
+
+test("prototype blocks preserve optional purpose and reject Auto or purpose on diagrams", () => {
+  const original = graph();
+  const prototype = block("output", "prototype", 0);
+  for (const purpose of [undefined, "design", "prototype"]) {
+    const value = { ...original, blocks: [{ ...prototype, config: { intent: "Design the pages", ...(purpose === undefined ? {} : { purpose }) } }], edges: [] };
+    assert.doesNotThrow(() => validateWorkflowGraphDocument(value));
+    assert.equal(value.blocks[0]?.config.purpose, purpose);
+  }
+  for (const purpose of ["auto", null, 1]) assert.throws(() => validateWorkflowGraphDocument({ ...original, blocks: [{ ...prototype, config: { intent: "Pages", purpose } }], edges: [] }));
+  assert.throws(() => validateWorkflowGraphDocument({ ...original, blocks: [{ ...prototype, kind: "diagram", config: { intent: "Architecture", purpose: "design" } }], edges: [] }));
+});

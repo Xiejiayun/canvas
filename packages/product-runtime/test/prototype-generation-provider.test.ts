@@ -6,6 +6,9 @@ import { AccountPrototypeSemanticEditProvider } from "../src/account-prototype-s
 import { HTML_ARTIFACT_EDIT_SCHEMA } from "../src/scoped-artifact-edit.js";
 import { generationFailureDetails } from "../src/generation-failure.js";
 import { htmlAppResponse, htmlAppDocument } from "./fixtures/html-app.js";
+import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
+import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
+import { HTML_APP_DESIGN_SCHEMA } from "../src/html-app-design.js";
 
 const input = { kind: "web" as const, prototypeId: "native-app", intent: "Build a distinctive community booking App", now: "2026-09-14T00:00:00.000Z" };
 function response(protocol: string, value: unknown) {
@@ -14,6 +17,61 @@ function response(protocol: string, value: unknown) {
 }
 
 for (const protocol of ["openai-responses", "openai-chat-completions"] as const) {
+  test(`${protocol} separates design output from source instructions and preserves explicit style during a narrow edit`, async () => {
+    const original = htmlAppDocument(input.prototypeId, input.now);
+    original.files[1]!.content = original.files[1]!.content.replace("#4338ca", "#111111").replace("color: #172033; background: #fff", "color: #111111; background: #ffe600").replace("gap: 1.5rem", "gap: .5rem");
+    const candidate = structuredClone(original);
+    candidate.files[0]!.content = candidate.files[0]!.content.replace("Time for something new", "Book a local class");
+    const brief = htmlDesignBriefFixture({ visualDirection: "Preserve the user's dense black-and-yellow industrial style, existing sans-serif hierarchy and square controls; change only the requested heading text." });
+    const phases: string[] = [], progress: import("../src/prototype-generation-provider.js").PrototypeGenerationProgress[] = [];
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)), format = protocol === "openai-responses" ? body.text.format : body.response_format.json_schema;
+        const instructions = protocol === "openai-responses" ? body.instructions : body.messages[0].content;
+        phases.push(format.name);
+        if (isHtmlDesignRequest(body)) {
+          assert.deepEqual(format.schema, HTML_APP_DESIGN_SCHEMA);
+          assert.match(instructions, /Return only the short design brief/);
+          assert.doesNotMatch(instructions, /Return the requested source-file artifact/);
+          assert.match(JSON.stringify(body), /Preserve the existing visual identity/);
+          return response(protocol, brief);
+        }
+        assert.match(JSON.stringify(body), /dense black-and-yellow industrial style/);
+        assert.match(instructions, /Return the requested source-file artifact/);
+        return response(protocol, candidate);
+      },
+    });
+    const result = await provider.generate({ ...input, intent: "Keep my dense black-and-yellow industrial style. Change only the heading to Book a local class.", artifactEdit: { document: original, scope: "prototype", semanticObjectIds: [] }, onProgress: update => progress.push(update) });
+    assert.deepEqual(phases, ["canvas_html_design_brief", "canvas_html_app"]);
+    assert.deepEqual(result.designBrief, brief);
+    assert.equal(result.document.kind, "html");
+    if (result.document.kind !== "html") throw new Error("HTML required");
+    assert.deepEqual(result.document.files.slice(1), original.files.slice(1));
+    assert.equal(progress[0]?.steps[0]?.id, "design");
+    assert.ok(result.progress?.steps.every(step => step.status === "complete"));
+  });
+
+  test(`${protocol} rejects invalid design plans before generating source`, async () => {
+    let calls = 0;
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      fetchImpl: async (_url, init) => { calls++; assert.ok(isHtmlDesignRequest(JSON.parse(String(init?.body)))); return response(protocol, { visualDirection: "Make it polished" }); },
+    });
+    await assert.rejects(provider.generate(input), error => generationFailureDetails(error).code === "generation_plan_invalid" && generationFailureDetails(error).diagnostic?.stage === "planning");
+    assert.equal(calls, 2);
+  });
+
+  test(`${protocol} honors cancellation after design without starting source generation`, async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      fetchImpl: async (_url, init) => { calls++; assert.ok(isHtmlDesignRequest(JSON.parse(String(init?.body)))); return response(protocol, htmlDesignBriefFixture()); },
+    });
+    await assert.rejects(provider.generate({ ...input, signal: controller.signal, onProgress(progress) {
+      if (progress.steps.find(step => step.id === "design")?.status === "complete") controller.abort(new Error("private cancellation"));
+    } }), error => generationFailureDetails(error).code === "generation_cancelled");
+    assert.equal(calls, 1);
+  });
+
   test(`${protocol} creates native source for both presets and includes full source references`, async () => {
     for (const preset of ["web", "mobile"] as const) {
       const source = htmlAppResponse(preset);
@@ -23,13 +81,15 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
           assert.equal(String(url), `http://model.test/v1/${protocol === "openai-responses" ? "responses" : "chat/completions"}`);
           assert.equal(new Headers(init?.headers).has("authorization"), false);
           requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-          return response(protocol, source);
+          return response(protocol, isHtmlDesignRequest(requests.at(-1)!) ? htmlDesignBriefFixture() : source);
         },
       });
       const reference = htmlAppDocument("design-reference");
       const result = await provider.generate({ ...input, kind: preset, referenceDocuments: [{ name: "Existing brand", document: reference }] });
-      assert.equal(requests.length, 1);
-      const request = requests[0]!;
+      assert.equal(requests.length, 2);
+      assert.ok(isHtmlDesignRequest(requests[0]!));
+      assert.deepEqual(result.designBrief, htmlDesignBriefFixture());
+      const request = requests[1]!;
       const format = protocol === "openai-responses" ? (request["text"] as { format: Record<string, unknown> }).format : (request["response_format"] as { json_schema: Record<string, unknown> }).json_schema;
       assert.deepEqual(format["schema"], HTML_APP_SCHEMA);
       assert.equal(format["strict"], true);
@@ -52,13 +112,14 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     const invalid = { ...source, files: source.files.filter((file) => file.path !== "styles.css") };
     const requests: string[] = [];
     const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
-      fetchImpl: async (_url, init) => { requests.push(String(init?.body)); return response(protocol, requests.length === 1 ? invalid : source); },
+      fetchImpl: async (_url, init) => { requests.push(String(init?.body)); return response(protocol, isHtmlDesignRequest(JSON.parse(requests.at(-1)!)) ? htmlDesignBriefFixture() : requests.length === 2 ? invalid : source); },
     });
     const result = await provider.generate(input);
     assert.equal(result.document.kind, "html");
-    assert.equal(requests.length, 2);
-    assert.match(requests[1]!, /styles.css/);
-    assert.match(requests[1]!, /Validation error/);
+    assert.equal(requests.length, 3);
+    assert.match(requests[2]!, /styles.css/);
+    assert.match(requests[2]!, /Validation error/);
+    assert.match(requests[2]!, /Chosen App design brief/);
   });
 
   test(`${protocol} edits canonical HTML files with exact input, identity and sidecar preservation`, async () => {
@@ -68,11 +129,13 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     const invalid = { ...candidate, prototypeId: "renamed" };
     const requests: Record<string, unknown>[] = [];
     const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
-      fetchImpl: async (_url, init) => { requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>); return response(protocol, requests.length === 1 ? invalid : candidate); },
+      fetchImpl: async (_url, init) => { requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>); return response(protocol, isHtmlDesignRequest(requests.at(-1)!) ? htmlDesignBriefFixture() : requests.length === 2 ? invalid : candidate); },
     });
     const result = await new AccountPrototypeSemanticEditProvider(provider).edit({ document: original, scope: "prototype", semanticObjectIds: [], intent: "Round the booking button", now: input.now });
-    assert.equal(requests.length, 2);
-    const request = requests[0]!;
+    assert.equal(requests.length, 3);
+    assert.ok(isHtmlDesignRequest(requests[0]!));
+    assert.match(JSON.stringify(requests[0]), /Preserve the existing visual identity/);
+    const request = requests[1]!;
     const format = protocol === "openai-responses" ? (request["text"] as { format: Record<string, unknown> }).format : (request["response_format"] as { json_schema: Record<string, unknown> }).json_schema;
     assert.equal(format["strict"], false);
     assert.deepEqual(format["schema"], HTML_ARTIFACT_EDIT_SCHEMA);
@@ -102,7 +165,7 @@ test("native generation fails closed on old node graphs instead of returning a l
   assert.deepEqual(prototypeGenerationSchema(input), HTML_APP_SCHEMA);
   assert.throws(() => buildDocument({ name: "Legacy", preset: "web", pages: [] }, input), /HTML|node graph/);
   let calls = 0;
-  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000, fetchImpl: async () => { calls++; return response("openai-responses", { name: "Legacy", preset: "web", pages: [] }); } });
+  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000, fetchImpl: async (_url, init) => { if (isHtmlDesignRequest(JSON.parse(String(init?.body)))) return response("openai-responses", htmlDesignBriefFixture()); calls++; return response("openai-responses", { name: "Legacy", preset: "web", pages: [] }); } });
   await assert.rejects(provider.generate(input), { code: "generation_artifact_invalid" });
   assert.equal(calls, 2);
 });
@@ -214,4 +277,45 @@ test("Aerial provider lets the LLM choose a supported Diagram type in generic Di
   const properties = requestedSchema?.["properties"] as Record<string, { enum?: string[] }>;
   assert.ok(properties["diagramType"]?.enum?.includes("communication"));
   assert.ok(properties["diagramType"]?.enum?.includes("composite-structure"));
+});
+
+for (const protocol of ["openai-responses", "openai-chat-completions"] as const) test(`${protocol} sends rendered images to review, repairs rejected design and checks primary interactions`, async () => {
+  const original = htmlAppResponse();
+  const refined = structuredClone(original); refined.files[1]!.content += "\nh1 { font-size: clamp(2rem, 4vw, 3.5rem); }";
+  let artifacts = 0, reviews = 0, designs = 0;
+  const observedProbes: string[] = [];
+  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+    htmlAppInspector: htmlInspectorFixture(value => { observedProbes.push(...(value.probes ?? []).map(probe => probe.selector)); }),
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      const format = protocol === "openai-responses" ? (body["text"] as { format: Record<string, unknown> }).format : (body["response_format"] as { json_schema: Record<string, unknown> }).json_schema;
+      if (isHtmlDesignRequest(body)) { designs++; return response(protocol, htmlDesignBriefFixture()); }
+      if (format["name"] !== "canvas_html_visual_review") return response(protocol, ++artifacts === 1 ? original : refined);
+      reviews += 1;
+      const content = protocol === "openai-responses" ? (body["input"] as Array<{ content: unknown[] }>)[0]!.content : (body["messages"] as Array<{ content: unknown[] }>)[1]!.content;
+      assert.match(JSON.stringify(content), /data:image\/png;base64,cG5n/);
+      assert.match(JSON.stringify(content), protocol === "openai-responses" ? /input_image/ : /image_url/);
+      assert.match(JSON.stringify(content), /Chosen App design brief/);
+      assert.match(JSON.stringify(content), /layout viewport 390x844px; screenshot 390x844px/);
+      if (reviews === 1) return response(protocol, { approved: false, feedback: "Increase the heading scale and hierarchy.", probes: [] });
+      if (reviews === 2) return response(protocol, { approved: true, feedback: "The refined hierarchy is clear; exercise booking.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null }] });
+      return response(protocol, { approved: true, feedback: "Both widths and the visible local booking confirmation are acceptable.", probes: [] });
+    },
+  });
+  const result = await provider.generate(input);
+  assert.equal(artifacts, 2); assert.equal(reviews, 3);
+  assert.equal(designs, 1, "Visual repairs retain the chosen direction instead of re-planning the whole product.");
+  assert.deepEqual(observedProbes, ["#book"]);
+  assert.deepEqual(result.document.kind === "html" ? result.document.files : undefined, refined.files);
+  assert.ok(result.progress?.steps.every(step => step.status === "complete"));
+});
+
+test("renderer outages fail explicitly without spending further model calls on source repairs", async () => {
+  let calls = 0;
+  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000,
+    htmlAppInspector: { inspect: async () => { throw new Error("HTTP 503"); } },
+    fetchImpl: async (_url, init) => { if (isHtmlDesignRequest(JSON.parse(String(init?.body)))) return response("openai-responses", htmlDesignBriefFixture()); calls += 1; return response("openai-responses", htmlAppResponse()); },
+  });
+  await assert.rejects(provider.generate(input), error => generationFailureDetails(error).code === "generation_visual_review_unavailable");
+  assert.equal(calls, 1);
 });

@@ -7,6 +7,9 @@ import { DesktopModelService } from "./desktop-model-service";
 import { ModelSettingsStore, type CredentialCipher } from "./model-settings";
 import { AccountModelClient } from "./account-model-client";
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import type { HtmlAppInspector } from "@societas/product-runtime";
+import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { htmlDesignBriefFixture, isHtmlDesignRequest } from "../../../../packages/product-runtime/test/fixtures/html-design.js";
 
 const directories: string[] = [];
 const cipher: CredentialCipher = {
@@ -14,10 +17,67 @@ const cipher: CredentialCipher = {
   encrypt: (value) => Buffer.from(value, "utf8"),
   decrypt: (value) => value.toString("utf8"),
 };
+const referenceImage = { revisionId: "image-revision", name: "Design reference", role: "reference" as const, mediaType: "image/png" as const,
+  base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/y1IAAAAASUVORK5CYII=", width: 1, height: 1 };
 
 afterEach(() => directories.splice(0).forEach((directory) => rmSync(directory, { force: true, recursive: true })));
 
 describe("DesktopModelService", () => {
+  it("reviews local HTML generation through the injected desktop inspector and publishes review progress", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-model-inspection-")); directories.push(directory);
+    const settings = new ModelSettingsStore(directory, cipher);
+    settings.save({ protocol: "openai-responses", baseUrl: "https://local-model.example/v1", model: "design-model", timeoutMs: 30_000, apiKey: "local-model-secret" });
+    const inspections: Parameters<HtmlAppInspector["inspect"]>[0][] = [];
+    const inspector: HtmlAppInspector = { inspect: async input => {
+      inspections.push(input);
+      return { schemaVersion: 1, inspectionId: input.inspectionId, htmlContentHash: input.htmlContentHash, viewport: input.viewport,
+        screenshots: [{ label: "initial", mediaType: "image/png", base64: "AA==", bytes: 1, sha256: `sha256:${"a".repeat(64)}`, ...input.viewport }], interactiveControls: 0, findings: [], probes: [], rendererVersion: "mock-inspector" };
+    } };
+    const source = { name: "Local App", preset: "web", defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html", files: [{ path: "index.html", content: '<!doctype html><html lang="en"><head><title>Local App</title></head><body><h1>Clear priorities</h1></body></html>' }] };
+    const requests: Array<Record<string, unknown>> = [];
+    const service = new DesktopModelService(settings, async (_url, init) => {
+      const payload = JSON.parse(String(init?.body)); requests.push(payload);
+      const content = isHtmlDesignRequest(payload) ? htmlDesignBriefFixture() : payload.text.format.name === "canvas_html_app" ? source : { approved: true, feedback: "The rendered page is readable and complete.", probes: [] };
+      return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(content) }] }] });
+    }, undefined, undefined, inspector);
+    const progress: PrototypeGenerationProgress[] = [];
+    const result = await service.generatePrototype({ intent: "A clear page of priorities", prototypeId: "local-reviewed", artifactKind: "web", referenceImages: [referenceImage] }, update => progress.push(update));
+    expect(inspections.map(input => input.viewport.width)).toEqual([1280, 390]);
+    expect(inspections.every(input => input.html.includes("Clear priorities") && !input.html.includes("local-model-secret"))).toBe(true);
+    expect(requests).toHaveLength(3);
+    expect(requests.map(request => (request.text as { format: { name: string } }).format.name)).toEqual(["canvas_html_design_brief", "canvas_html_app", "canvas_html_visual_review"]);
+    expect(JSON.stringify(requests[0])).toContain(referenceImage.base64);
+    expect(JSON.stringify(requests[2])).toContain("input_image");
+    expect(progress.some(update => update.steps.some(step => step.id === "review" && step.status === "active"))).toBe(true);
+    expect(result.progress?.steps.find(step => step.id === "review")?.status).toBe("complete");
+    expect(result.document).toMatchObject({ ...source, kind: "html" });
+  });
+
+  it("sends validated local image bytes to account generation without pretending they are durable Project pins", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-account-images-")); directories.push(directory);
+    const settings = new ModelSettingsStore(directory, cipher); settings.setAccountSource(true);
+    let body: unknown;
+    const document = generateDemoPrototype({ kind: "diagram", prototypeId: "account-image", intent: "Architecture", now: "2026-09-14" });
+    const account = new AccountModelClient("https://canvas.example.com", async () => "google-access", async (_url, init) => {
+      body = JSON.parse(String(init?.body)); return Response.json({ document, providerId: "account" });
+    });
+    const service = new DesktopModelService(settings, fetch, account);
+    await service.generatePrototype({ intent: "Use this visual reference", prototypeId: "account-image", artifactKind: "diagram", referenceImages: [referenceImage] });
+    expect(body).toMatchObject({ referenceImages: [referenceImage] });
+    expect(body).not.toHaveProperty("imageReferences");
+    await expect(service.generatePrototype({ intent: "Use the selected reference", prototypeId: "account-image", artifactKind: "diagram", imageReferences: [{ revisionId: "different", name: referenceImage.name, role: "asset" }], referenceImages: [referenceImage] })).rejects.toThrow("must match");
+  });
+
+  it("rejects unavailable or invalid local image bytes before invoking the model", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-invalid-images-")); directories.push(directory);
+    const settings = new ModelSettingsStore(directory, cipher);
+    settings.save({ protocol: "openai-responses", baseUrl: "https://local-model.example/v1", model: "design-model", timeoutMs: 30_000 });
+    const service = new DesktopModelService(settings, async () => { throw new Error("Model must not be called"); });
+    const input = { intent: "Use this reference", prototypeId: "invalid-image", artifactKind: "web" };
+    await expect(service.generatePrototype({ ...input, imageReferences: [{ revisionId: referenceImage.revisionId, name: referenceImage.name, role: "reference" }] })).rejects.toThrow("Image data is unavailable");
+    await expect(service.generatePrototype({ ...input, referenceImages: [{ ...referenceImage, width: 2 }] })).rejects.toThrow("dimensions");
+  });
+
   it("sends canonical local document edits to the account provider without creating a server workspace", async () => {
     const directory = mkdtempSync(join(tmpdir(), "canvas-model-edit-"));
     directories.push(directory);
@@ -202,4 +262,20 @@ describe("DesktopModelService", () => {
     await expect(service.getSettings()).rejects.toThrow("Canvas account changed");
     expect(settings.usesCopilotSource()).toBe(true);
   });
+});
+
+it("preserves Design and Prototype across Desktop account generation and rejects UI Auto at the boundary", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "canvas-purpose-")); directories.push(directory);
+  const settings = new ModelSettingsStore(directory, cipher); settings.setAccountSource(true);
+  const requests: Record<string, unknown>[] = [];
+  const account = new AccountModelClient("https://canvas.example.com", async () => "google-access", async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body))); return Response.json({ document: {}, providerId: "account" });
+  });
+  const service = new DesktopModelService(settings, fetch, account);
+  const input = { intent: "Design the pages", prototypeId: "purpose", artifactKind: "web" };
+  await service.generatePrototype(input);
+  for (const purpose of ["design", "prototype"]) await service.generatePrototype({ ...input, purpose });
+  expect(requests).toEqual([input, { ...input, purpose: "design" }, { ...input, purpose: "prototype" }]);
+  for (const purpose of ["auto", null, "interactive"]) await expect(service.generatePrototype({ ...input, purpose })).rejects.toThrow("purpose");
+  expect(requests).toHaveLength(3);
 });

@@ -12,7 +12,7 @@ function scriptJson(value: unknown): string { return JSON.stringify(value).repla
 const APP_BRIDGE = String.raw`
 (() => {
   const sourceBase = new URL(pagePath, "https://canvas-app.invalid/");
-  const send = (type, detail) => parent.postMessage({type, ...detail}, "*");
+  const send = (type, detail) => parent.postMessage({type, channel:pageChannel, ...detail}, "*");
   ${HTML_RUNTIME_ASSETS}
   window.fetch = async (input, options) => {
     const reference = typeof input === "string" || input instanceof URL ? String(input) : input.url;
@@ -67,10 +67,15 @@ const APP_BRIDGE = String.raw`
   });
   const location = new URL(pagePath, "https://canvas-app.invalid/");
   Object.defineProperty(window, "canvasAppLocation", {value:Object.freeze({href:location.href,pathname:location.pathname,search:location.search,hash:location.hash}), configurable:false});
-  window.addEventListener("error", event => send("canvas-html-runtime-error", {message:String(event.message).slice(0,1000)}));
+  window.addEventListener("error", event => {
+    const message=event instanceof ErrorEvent ? event.message || "An App script failed." : "An App " + (event.target?.localName || "source") + " resource could not load. Check its source file.";
+    send("canvas-html-runtime-error", {message:String(message).slice(0,1000)});
+  }, true);
   window.addEventListener("unhandledrejection", event => send("canvas-html-runtime-error", {message:String(event.reason).slice(0,1000)}));
+  window.addEventListener("securitypolicyviolation", event => send("canvas-html-runtime-error", {message:"An App resource was blocked by its offline policy (" + event.violatedDirective + ")."}));
   window.addEventListener("load", () => {
-    if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+    let fragment=location.hash.slice(1); try{fragment=decodeURIComponent(fragment)}catch{}
+    if (fragment) document.getElementById(fragment)?.scrollIntoView();
     send("canvas-html-ready", {path:location.pathname});
   });
 })();`;
@@ -100,31 +105,41 @@ const CONTENT_EDITOR_BRIDGE = String.raw`
  * Prepare canonical browser source without evaluating authored JavaScript in the host.
  * Original files remain unchanged. The export itself encloses the App in an opaque iframe.
  */
-export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument, options: { contentEditorChannel?: string } = {}): string {
+export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument, options: { contentEditorChannel?: string; runtimeChannel?: string } = {}): string {
   validatePrototypeArtifactDocument(document);
   const bundle = prepareHtmlSources(document);
   const bootstrap = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(HTML_APP_CSP)}"><script type="importmap">${scriptJson({imports:bundle.imports})}</script>`;
   const pages = Object.fromEntries(Object.entries(bundle.pages).map(([path, html]) => [path, prependHtmlHead(html, bootstrap)]));
   const editorChannel = options.contentEditorChannel;
   if (editorChannel !== undefined && (!editorChannel || editorChannel.length > 200)) throw new Error("Content editor channel must contain 1–200 characters.");
+  const runtimeChannel = options.runtimeChannel;
+  if (runtimeChannel !== undefined && (!runtimeChannel || runtimeChannel.length > 200)) throw new Error("Runtime channel must contain 1–200 characters.");
   const editorSetup = editorChannel === undefined ? "" : `const contentEditorChannel=${scriptJson(editorChannel)};`;
-  const source = `const pages=${scriptJson(pages)},resources=${scriptJson(bundle.resources)},bridge=${scriptJson(editorSetup + (editorChannel === undefined ? "" : CONTENT_EDITOR_BRIDGE) + APP_BRIDGE)};` + String.raw`
+  const source = `const pages=${scriptJson(pages)},resources=${scriptJson(bundle.resources)},hostChannel=${scriptJson(runtimeChannel ?? null)},bridge=${scriptJson(editorSetup + (editorChannel === undefined ? "" : CONTENT_EDITOR_BRIDGE) + APP_BRIDGE)};` + String.raw`
 const frame=document.getElementById("canvas-html-app");
+const channelSeed=Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+let navigation=0,pageChannel,state={status:"loading"};
+const notify=()=>{if(hostChannel && parent!==window)parent.postMessage({type:"canvas-html-frame-state",channel:hostChannel,...state},"*");};
 function show(target) {
   let url,path;
   try {url=new URL(target,"https://canvas-app.invalid/");path=decodeURIComponent(url.pathname.slice(1));} catch {return;}
   if(url.origin!=="https://canvas-app.invalid" || !Object.hasOwn(pages,path)) return;
   frame.dataset.canvasHtmlReady="false"; delete frame.dataset.canvasHtmlError;
-  const setup="<script>(()=>{const pagePath="+JSON.stringify(url.href).replaceAll("<","\\u003c")+",resources="+JSON.stringify(resources).replaceAll("<","\\u003c")+";"+bridge+"})();<"+"/script>";
-  frame.srcdoc=pages[path].replace(/(<head(?:\s[^>]*)?>)/i,"$1"+setup);
+  document.documentElement.dataset.canvasHtmlReady="false";
+  pageChannel=channelSeed+":"+(++navigation);state={status:"loading"};notify();
+  const setup="<script>(()=>{const pagePath="+JSON.stringify(url.href).replaceAll("<","\\u003c")+",pageChannel="+JSON.stringify(pageChannel)+",resources="+JSON.stringify(resources).replaceAll("<","\\u003c")+";"+bridge+"})();<"+"/script>";
+  // Authored source in setup can contain dollar replacement patterns, including currency code.
+  frame.srcdoc=pages[path].replace(/<head(?:\s[^>]*)?>/i,head=>head+setup);
   frame.dataset.canvasHtmlPath=path;
 }
 window.addEventListener("message",event=>{
+  if(hostChannel && event.source===parent && event.data?.type==="canvas-html-request-state" && event.data.channel===hostChannel){notify();return;}
   if(event.source!==frame.contentWindow || !event.data || typeof event.data!=="object") return;
-  if(event.data.type==="canvas-html-navigate" && typeof event.data.target==="string") show(event.data.target);
-  if(event.data.type==="canvas-html-ready") { frame.dataset.canvasHtmlReady="true"; document.documentElement.dataset.canvasHtmlReady="true"; }
-  if(event.data.type==="canvas-html-runtime-error" && typeof event.data.message==="string") frame.dataset.canvasHtmlError=event.data.message.slice(0,1000);
 ` + (editorChannel === undefined ? "" : `  if(event.data.type==="canvas-html-content-select" && event.data.channel===${scriptJson(editorChannel)} && typeof event.data.id==="string") parent.postMessage({type:"canvas-html-content-select",channel:${scriptJson(editorChannel)},id:event.data.id},"*");\n`) + String.raw`
+  if(event.data.channel!==pageChannel) return;
+  if(event.data.type==="canvas-html-navigate" && typeof event.data.target==="string") show(event.data.target);
+  if(event.data.type==="canvas-html-ready") { frame.dataset.canvasHtmlReady="true"; document.documentElement.dataset.canvasHtmlReady="true"; if(state.status!=="error"){state={status:"ready"};notify();} }
+  if(event.data.type==="canvas-html-runtime-error" && typeof event.data.message==="string") {const message=event.data.message.slice(0,1000);frame.dataset.canvasHtmlError=message;state={status:"error",message};notify();}
 });
 ` + `show(${scriptJson(document.entrypoint.split("/").map(encodeURIComponent).join("/"))});`;
   const output = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${escapeHtml(HTML_APP_CSP)}"><title>${escapeHtml(document.name)}</title><style>html,body{margin:0;width:100%;height:100%;background:white}#canvas-html-app{display:block;width:100%;height:100vh;border:0}</style></head><body><iframe id="canvas-html-app" title="${escapeHtml(document.name)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe><script>(()=>{${source}})();</script></body></html>`;

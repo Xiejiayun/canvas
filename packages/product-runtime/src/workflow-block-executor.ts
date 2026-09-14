@@ -1263,7 +1263,9 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
     }
     if (block.kind === "image") return this.#executeImage(input);
     if (block.kind === "prototype" || block.kind === "diagram") {
-      const instructions = inputValues(input, "instructions").map(contextText).join("\n\n");
+      const imageInputs = inputValues(input, "instructions").filter(value => value.kind === "image-result");
+      const imageReferences = imageInputs.map(value => { const reference = imageReference(value); return { revisionId: reference.revisionId, name: block.label || "Workflow image", role: "asset" as const }; });
+      const instructions = inputValues(input, "instructions").filter(value => value.kind !== "image-result").map(contextText).join("\n\n");
       const intent = [block.config.intent, instructions].filter((value) => value.length > 0).join("\n\n");
       const response = await this.#deps.workspaceHandler({
         method: "POST",
@@ -1273,7 +1275,9 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
             .filter((part) => part !== undefined)
             .join(":"),
           intent,
+          ...(imageReferences.length === 0 ? {} : { imageReferences }),
           kind: block.kind === "prototype" ? "web" : "diagram",
+          ...(block.kind === "prototype" ? { purpose: block.config.purpose ?? "prototype" } : {}),
           scope: "project",
           anchor: { x: block.position.x, y: block.position.y },
           ...(input.modelRoute === undefined ? {} : { modelId: input.modelRoute.modelId }),

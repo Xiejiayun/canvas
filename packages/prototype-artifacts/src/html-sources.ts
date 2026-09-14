@@ -15,6 +15,13 @@ function mime(path: string): string {
   return ({ html: "text/html", htm: "text/html", css: "text/css", js: "text/javascript", mjs: "text/javascript", svg: "image/svg+xml", json: "application/json", txt: "text/plain", csv: "text/csv", xml: "application/xml", webmanifest: "application/manifest+json" } as Record<string, string>)[extension ?? ""] ?? "text/plain";
 }
 function data(content: string, type: string): string { return `data:${type};charset=utf-8,${encodeURIComponent(content)}`; }
+function cssUrl(value: string): string {
+  return value.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|([\s\S]))/giu, (_match, hex: string | undefined, character: string) => {
+    if (!hex) return /[\r\n\f]/u.test(character) ? "" : character;
+    const point = Number.parseInt(hex, 16);
+    return String.fromCodePoint(point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff) ? 0xfffd : point);
+  });
+}
 function virtual(path: string): string { return SOURCE_ORIGIN + path.split("/").map(encodeURIComponent).join("/"); }
 function isElement(node: HtmlNode): node is HtmlElement { return "tagName" in node; }
 function walk(node: HtmlNode, visit: (node: HtmlElement) => void): void {
@@ -58,9 +65,20 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
   function cssValue(value: string, from: string): string {
     const parsed = valueParser(value);
     parsed.walk(node => {
-      if (node.type !== "function" || node.value.toLowerCase() !== "url") return;
+      if (node.type !== "function") return;
+      if (/^(?:-webkit-)?image-set$/iu.test(node.value)) {
+        let candidate = true;
+        for (const child of node.nodes) {
+          if (child.type === "div" && child.value === ",") candidate = true;
+          else if (child.type !== "space" && child.type !== "comment") {
+            if (candidate && child.type === "string") child.value = resource(cssUrl(child.value), from);
+            candidate = false;
+          }
+        }
+      }
+      if (node.value.toLowerCase() !== "url") return;
       const url = node.nodes.length === 1 && node.nodes[0]?.type === "string" ? node.nodes[0].value : valueParser.stringify(node.nodes).trim();
-      if (url) node.nodes = [{ type: "string", quote: '"', value: resource(url, from), sourceIndex: 0, sourceEndIndex: 0 }];
+      if (url) node.nodes = [{ type: "string", quote: '"', value: resource(cssUrl(url), from), sourceIndex: 0, sourceEndIndex: 0 }];
       return false;
     });
     return parsed.toString();
@@ -73,7 +91,7 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
       if (rule.name.toLowerCase() !== "import") { rule.params = cssValue(rule.params, from); return; }
       const params = valueParser(rule.params);
       const first = params.nodes.find(node => node.type !== "space" && node.type !== "comment");
-      if (first?.type === "string") first.value = resource(first.value, from);
+      if (first?.type === "string") first.value = resource(cssUrl(first.value), from);
       else if (first?.type === "function" && first.value.toLowerCase() === "url") rule.params = cssValue(rule.params, from);
       else error(from, "CSS @import needs a literal local URL or embedded stylesheet");
       if (first?.type === "string") rule.params = params.toString();
@@ -86,10 +104,18 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
     if (cssActive.has(path)) return "";
     cssActive.add(path); const result = css(files.get(path)!, path); cssActive.delete(path); cssCache.set(path, result); return result;
   }
-  function javascript(source: string, from: string, module: boolean, documentPath: string): string {
+  function javascript(source: string, from: string, module: boolean | "auto", documentPath?: string): string {
     type AstNode = { type: string; start: number; end: number; value?: unknown; source?: AstNode; [key: string]: unknown };
     let tree: AstNode;
-    try { tree = parseJavaScript(source, { ecmaVersion: "latest", sourceType: module ? "module" : "script", allowHashBang: true }) as unknown as AstNode; }
+    try {
+      try { tree = parseJavaScript(source, { ecmaVersion: "latest", sourceType: module ? "module" : "script", allowHashBang: true }) as unknown as AstNode; }
+      catch (cause) {
+        if (module !== "auto") throw cause;
+        // A dynamically attached script chooses classic/module mode at runtime.
+        // Preparing imports must not reject classic-only syntax such as with().
+        tree = parseJavaScript(source, { ecmaVersion: "latest", sourceType: "script", allowHashBang: true }) as unknown as AstNode;
+      }
+    }
     catch (cause) { return error(from, `invalid browser JavaScript: ${cause instanceof Error ? cause.message : String(cause)}. TypeScript, JSX, npm packages and build steps must be compiled before submission.`); }
     const edits: { start: number; end: number; text: string }[] = [];
     const visit = (node: AstNode): void => {
@@ -107,7 +133,7 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
       if (node.type === "CallExpression" && (node.callee as { name?: string } | undefined)?.name === "fetch") {
         const argument = (node.arguments as AstNode[] | undefined)?.[0];
         // Window.fetch resolves against the consuming document, including inside external modules.
-        if (typeof argument?.value === "string") local(argument.value, documentPath);
+        if (typeof argument?.value === "string" && documentPath !== undefined) local(argument.value, documentPath);
       }
       for (const child of Object.values(node)) {
         if (Array.isArray(child)) { for (const item of child) if (item && typeof item === "object" && typeof item.type === "string") visit(item as AstNode); }
@@ -120,8 +146,8 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
   }
   const imports: Record<string, string> = {};
   const validatedModules = new Set<string>();
-  function moduleFile(path: string, documentPath: string): string | undefined {
-    const validationKey = `${documentPath}\0${path}`;
+  function moduleFile(path: string, documentPath?: string): string | undefined {
+    const validationKey = `${documentPath ?? ""}\0${path}`;
     if (!validatedModules.has(validationKey)) {
       // Mark before walking imports so cycles terminate; shared modules still validate for every page.
       validatedModules.add(validationKey);
@@ -189,6 +215,9 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
   for (const [path, item] of Object.entries(resources)) {
     if (item.type === "text/css") item.url = data(cssFile(path), item.type);
     else if (item.type === "image/svg+xml") item.url = data(item.content, item.type);
+    // Dynamic script elements use the same portable import and import.meta.url
+    // preparation as static scripts. Keep content canonical for fetch and ZIPs.
+    else if (item.type === "text/javascript") item.url = data(javascript(item.content, path, "auto"), item.type);
   }
   return { pages, resources, imports };
 }

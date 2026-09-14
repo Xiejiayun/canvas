@@ -76,6 +76,9 @@ importers:
         specifier: 7.29.0
         version: 7.29.0
     devDependencies:
+      '@societas/browser-protocol':
+        specifier: workspace:*
+        version: link:../../packages/browser-protocol
       '@societas/product':
         specifier: workspace:*
         version: link:../product

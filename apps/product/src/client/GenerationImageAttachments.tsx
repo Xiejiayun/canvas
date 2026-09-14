@@ -1,0 +1,87 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { ImagePlus, LoaderCircle, X } from "lucide-react";
+
+import { generationImageBytes, generationImageFile, prepareGenerationImage, type GenerationImageAttachment } from "./generation-image-attachments";
+import "./generation-images.css";
+
+export interface GenerationImageAttachmentsProps {
+  images: GenerationImageAttachment[];
+  onChange(images: GenerationImageAttachment[]): void;
+  onBusyChange?(busy: boolean): void;
+  upload?(file: File): Promise<{ revisionId: string }>;
+  disabled?: boolean;
+  pasteTargetRef?: RefObject<HTMLTextAreaElement | null>;
+}
+
+export function GenerationImageAttachments(props: GenerationImageAttachmentsProps) {
+  // The upload function is bound to its Project. A new destination gets a new
+  // instance so the old request cannot update that destination's composer.
+  const scope = useMemo(() => ({ upload: props.upload, key: crypto.randomUUID() }), [props.upload]);
+  return <ScopedImageAttachments key={scope.key} {...props} upload={scope.upload} />;
+}
+
+function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabled = false, pasteTargetRef }: GenerationImageAttachmentsProps) {
+  const input = useRef<HTMLInputElement>(null), mounted = useRef(true), sequence = useRef(0);
+  const pending = useRef<{ id: number; release?: (busy: boolean) => void } | undefined>(undefined);
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [role, setRole] = useState<GenerationImageAttachment["role"]>("reference");
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const active = pending.current; pending.current = undefined;
+      active?.release?.(false);
+    };
+  }, []);
+  const prepare = useCallback(async (file: File, purpose: GenerationImageAttachment["role"], current: () => boolean) => {
+    const image = await prepareGenerationImage(file, purpose);
+    if (!current()) return undefined;
+    if (upload !== undefined) image.revisionId = (await upload(generationImageFile(image))).revisionId;
+    return current() ? image : undefined;
+  }, [upload]);
+  const add = useCallback(async (files: File[]) => {
+    if (disabled || pending.current || files.length === 0) return;
+    if (images.length + files.length > 4) { setError("Attach at most four images."); return; }
+    const id = ++sequence.current;
+    pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
+    const current = () => mounted.current && pending.current?.id === id;
+    try {
+      const next = [...images];
+      for (const file of files) {
+        const image = await prepare(file, role, current);
+        if (image === undefined) return;
+        if (next.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(image)) > 6 * 1024 * 1024) throw new Error("Attached images must total at most 6 MiB.");
+        next.push(image);
+      }
+      if (current()) onChange(next);
+    } catch (failure) { if (current()) setError(failure instanceof Error ? failure.message : "Image upload failed."); }
+    finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
+  }, [disabled, images, onBusyChange, onChange, prepare, role]);
+  useEffect(() => {
+    const target = pasteTargetRef?.current;
+    if (target == null) return;
+    const paste = (event: ClipboardEvent) => {
+      const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith("image/"));
+      if (files.length > 0) { event.preventDefault(); void add(files); }
+    };
+    target.addEventListener("paste", paste);
+    return () => target.removeEventListener("paste", paste);
+  }, [add, pasteTargetRef]);
+  const changeRole = async (image: GenerationImageAttachment, purpose: GenerationImageAttachment["role"]) => {
+    if (pending.current) return;
+    if (purpose !== "asset" || generationImageBytes(image) <= 250 * 1024) { onChange(images.map(item => item === image ? { ...item, role: purpose } : item)); return; }
+    const id = ++sequence.current;
+    pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
+    const current = () => mounted.current && pending.current?.id === id;
+    try { const prepared = await prepare(generationImageFile(image), purpose, current); if (prepared !== undefined && current()) onChange(images.map(item => item === image ? prepared : item)); }
+    catch (failure) { if (current()) setError(failure instanceof Error ? failure.message : "Image preparation failed."); }
+    finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
+  };
+  return <div className="generation-image-attachments">
+    <div className="generation-image-actions"><input ref={input} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={disabled || busy} onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void add(files); }} />
+      <button type="button" aria-label={busy ? "Preparing image" : "Attach image"} disabled={disabled || busy || images.length >= 4} onClick={() => input.current?.click()}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <ImagePlus size={15} />}<span>{busy ? "Preparing image…" : "Attach image"}</span></button>
+      <select aria-label="Purpose of attached images" value={role} disabled={disabled || busy} onChange={event => setRole(event.target.value as GenerationImageAttachment["role"])}><option value="reference">Design reference</option><option value="asset">Use in App</option></select>
+      <small>{images.length}/4 · paste images into the prompt</small></div>
+    {images.length === 0 ? null : <ul className="generation-image-list">{images.map(image => <li key={image.revisionId}><img src={`data:${image.mediaType};base64,${image.base64}`} alt={image.name} width={64} height={64} /><div><strong>{image.name}</strong><select aria-label={`Image purpose: ${image.name}`} disabled={disabled || busy} value={image.role} onChange={event => void changeRole(image, event.target.value as GenerationImageAttachment["role"])}><option value="reference">Design reference</option><option value="asset">Use in App</option></select></div><button type="button" aria-label={`Remove image ${image.name}`} disabled={disabled || busy} onClick={() => onChange(images.filter(item => item !== image))}><X size={14} /></button></li>)}</ul>}
+    {error === undefined ? null : <p className="generation-image-error" role="alert">{error}</p>}
+  </div>;
+}

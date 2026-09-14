@@ -6,6 +6,12 @@ New Web and Mobile App requests generate native HTML/CSS/JavaScript source. The 
 
 Describe the App in the home composer or create a Web/Mobile artifact in a workspace. The model returns an entrypoint and a portable file tree. Canvas displays that entrypoint in a sandboxed browser viewport. Use **Interact with …** to operate the App on the Canvas, or open **Preview**.
 
+Choose **Auto**, **Design** or **Prototype** for the requested deliverable. Auto classifies a new request from its purpose: visual page designs emphasize complete page content and composition; interactive prototypes also implement working journeys and state changes. An explicit selection overrides that classification. Existing HTML edits retain their purpose unless explicitly switched; legacy Apps are treated as prototypes. Purpose and visual style are independent: both purposes can use any suitable design direction.
+
+Use **Attach image** or paste an image into the prompt. Choose **Design reference** to guide composition, typography and visual hierarchy, or **Use in App** to include the actual image in the page. The model receives image inputs, not just filenames or URLs. Reference screenshots are not pasted into the generated product. Page assets are optimized before upload and retained in canonical source, so preview and exported HTML do not depend on a private image URL. Up to four images can be attached; raw inputs are validated against their actual format and dimensions. Durable project generation resolves pinned image revisions under the authenticated project and actor. Local desktop sessions send validated image inputs through the separate account/local generation route.
+
+An Image workflow result connected to App instructions now supplies the real image as a page asset. Large workflow images must fit the portable App image budget; oversize images are rejected before model generation with a resize/compression instruction.
+
 Select the App, then choose **Edit App** in the Canvas toolbar. **Content** lets you choose a page, click its text in the edit preview or select it from **Page content**, and change the text, color, background, font size, alignment and bold formatting. Choose **Save changes** to update the Canvas. **Reset edits** discards unsaved changes. Undo/Redo, draft saves, Keep/history, reload and exports all use the edited original source.
 
 The edit preview pauses App scripts and navigation so clicks select content. **Open interactive preview** runs the saved App normally. Text created at runtime by JavaScript can be changed through **Source** or **Ask Canvas**. Text with inline markup is edited in separate text runs so links, emphasis and other child elements remain intact. Content editing does not convert the App into a node graph.
@@ -16,9 +22,21 @@ The renderer supports ordinary browser layout, inline SVG, local stylesheets and
 
 During new Copilot Web/Mobile generation, Canvas can show the planned pages immediately and replace each placeholder with its validated page preview as it becomes ready. Completed previews remain visible while later pages are being created, and remain available if generation stops. These are temporary previews; the complete App is saved once final generation succeeds. Each preview refers to a distinct HTML entrypoint, so a single-page App is shown as one page rather than treating its scripts or stylesheets as additional pages.
 
+## Design and rendered review
+
+Generation includes a concrete visual direction and content hierarchy instead of prescribing one generic dashboard layout. Optional portable Inter and Newsreader fonts and Lucide outline icons are supplied with redistribution notices; only referenced assets are added. The App chooses its own composition, palette and typography.
+
+Before source creation, the model records the audience, primary task, hierarchy, visual direction, responsive strategy, critical states and resolved purpose. Design work then plans each page's goal, actual copy/content and composition. Each planned HTML entrypoint must be present and independently reviewed. Review compares product fit, information density, visual expression and craft with the request and page plan. Design drafts may contain static presentational controls; they do not need simulated transactions to count as complete page designs.
+
+With the configured hosted browser runner, Copilot sees actual desktop and mobile screenshots through `inspect_canvas_app`. Compatible Responses/Chat models receive screenshots during a separate visual review and refinement loop. Desktop local models use a hidden, isolated Electron inspection window. Each HTML entrypoint is checked at 1280 and 390 CSS pixels. Interactive prototype pages also require an exercised primary flow, including relevant intermediate states and return/reopen behavior; screenshots are captured after each probe. Source changes invalidate prior evidence. A screenshot-only recheck cannot erase a failed interaction on unchanged source. A browser-runner outage is reported as unavailable review, rather than repeatedly regenerating otherwise valid source.
+
+Inspection reports runtime errors, overflow, broken images and basic accessible-name problems, with separate warnings for issues needing visual judgment. The model sees original design references alongside current screenshots. An empty findings list does not prove an excellent design or certify accessibility; release acceptance additionally inspects representative complete products and their interactions. Multi-page image review is processed in bounded batches.
+
+Canvas, Preview and shared Apps show loading and runtime-error states. **Reload App** restarts the isolated page from the unchanged source. A failure is not silently replaced with a different generated page or template.
+
 ## Save and export
 
-The canonical document records `kind: "html"`, the Web/Mobile preset, viewport, entrypoint, files, artifact identity and timestamps. Source trees are bounded to 64 UTF-8 files and 2 MiB total. Missing or unsafe local references produce a validation error rather than an apparently successful broken App.
+The canonical document records `kind: "html"`, resolved `purpose`, the Web/Mobile preset, viewport, entrypoint, files, artifact identity and timestamps. Source trees are bounded to 64 UTF-8 files and 2 MiB total. Missing or unsafe local references produce a validation error rather than an apparently successful broken App.
 
 Preview and the standalone HTML download use the same source preparation. The original-source ZIP preserves the file paths and bytes; serve its entrypoint with an ordinary static server when the App uses JavaScript modules or local fetch. A saved server revision also supports PNG/PDF rendering of its initial entry surface through either browser-runner engine, subject to the existing image-size budget. The isolated renderer captures the prepared entry source directly to avoid clipping long pages in nested iframe screenshots; the downloadable HTML retains its sandbox. Native HTML PDFs contain the rendered page image. PNG/PDF do not enumerate every state of a running App. Node-based editable Office exports remain specific to node-UI prototypes.
 
@@ -36,8 +54,12 @@ Local HTML link navigation is supported. Direct relative assignments to `window.
 pnpm verify
 pnpm test:postgres
 pnpm exec tsx scripts/verify_html_apps.ts
+pnpm exec tsx scripts/verify_html_app_quality_live.ts
+pnpm --filter @societas/desktop test:html-inspector
 ```
 
-The last command is opt-in: it uses the current authorized GitHub credential in process memory to run real Copilot generation and editing, launches isolated PostgreSQL and real product/browser services, and writes evidence under `output/html-apps/product/`. Google identity and selected-model metadata are explicitly local fixtures. It checks source editing, queued AI Preview/Apply, save/reload, reopened HTML/ZIP interactions at desktop/mobile widths, PNG/PDF, process restart and history restoration. Inspect `result.json` and the screenshots; the existence of the script is not a passing acceptance result.
+`verify_html_apps.ts` is opt-in: it uses the current authorized GitHub credential in process memory to run real Copilot generation and editing, launches isolated PostgreSQL and real product/browser services, and writes evidence under `output/html-apps/product/`. Google identity and selected-model metadata are explicitly local fixtures. It checks source editing, queued AI Preview/Apply, save/reload, reopened HTML/ZIP interactions at desktop/mobile widths, PNG/PDF, process restart and history restoration. Inspect `result.json` and the screenshots; the existence of the script is not a passing acceptance result.
+
+`verify_html_app_quality_live.ts` generates distinct bookshop, booking and habit-recording briefs, records exact inspection source and screenshots, and checks primary interactions at 1280/390/320 pixels. Set `CANVAS_QUALITY_SCENARIO` to `fieldnotes`, `morrow` or `huanhuan` to run one case. `test:html-inspector` runs the actual Electron inspection window on the supported desktop host. `verify_reference_app_design_live.ts` additionally accepts `CANVAS_DESIGN_REFERENCE` and locally prepared photo assets for reference-driven visual acceptance; these user-supplied artifacts remain under ignored `output/`.
 
 `pnpm exec tsx scripts/verify_generation_pages.ts` checks progressive page previews through the real product server, NDJSON transport and browser UI with controlled generation events. It covers pages appearing before completion, failure retention, sandbox isolation, Web viewport fitting and final App navigation. Its report and screenshots are written to `output/playwright/generation-pages/`; this transport/UI check does not claim live model inference or production persistence.

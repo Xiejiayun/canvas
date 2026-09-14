@@ -5,9 +5,10 @@ import { ArrowUpRight, Check, Clock3, Copy, ExternalLink, Link2, LoaderCircle, L
 import type { AuthUser } from "./auth-client";
 import { nextClientId } from "./client-id";
 import { InfiniteCanvas } from "./InfiniteCanvas";
+import { HtmlAppFrame } from "./HtmlAppFrame";
 import { isHtmlPrototype, type Prototype, type WorkspaceSnapshot } from "./model";
 import { prototypePreviewHtml } from "./preview-html";
-import { prototypeFromRevisionResponse, workspaceSnapshotFromBody } from "./product-adapter";
+import { prototypeDocumentForContext, prototypeFromRevisionResponse, workspaceSnapshotFromBody } from "./product-adapter";
 import { createInitialWorkspaceState } from "./workspace-state";
 
 import "@xyflow/react/dist/style.css";
@@ -328,7 +329,16 @@ export function SharedLinkPage({ linkId, user, onSignOut }: { linkId: string; us
 
   const preview = useMemo(() => result === undefined ? undefined : sharedPreview(result), [result]);
   const canvasState = useMemo(() => preview?.kind === "board_snapshot" ? createInitialWorkspaceState(preview.snapshot) : undefined, [preview]);
-  const artifactHtml = useMemo(() => preview?.kind === "artifact_revision" ? prototypePreviewHtml(preview.prototype) : undefined, [preview]);
+  const artifactPreview = useMemo(() => {
+    if (preview?.kind !== "artifact_revision") return undefined;
+    try {
+      if (isHtmlPrototype(preview.prototype)) {
+        const document = prototypeDocumentForContext(preview.prototype);
+        if (document.kind === "html") return { document };
+      }
+      return { html: prototypePreviewHtml(preview.prototype) };
+    } catch (failure) { return { error: failure instanceof Error ? failure.message : "This shared App could not be prepared." }; }
+  }, [preview]);
 
   return <main className="shared-view-shell">
     <header className="shared-view-header"><div className="shared-view-brand"><span><Share2 size={17} /></span><div><small>Canvas / secure shared view</small><strong>{result?.shareLink.target.label ?? "Opening shared view"}</strong></div></div><div className="shared-view-account"><span>{user.displayName}</span><small>{user.email}</small><button type="button" onClick={() => void onSignOut()} aria-label="Sign out"><LogOut size={15} /></button></div></header>
@@ -338,7 +348,10 @@ export function SharedLinkPage({ linkId, user, onSignOut }: { linkId: string; us
           : preview === undefined ? <section className="shared-view-state error"><LockKeyhole size={24} /><h1>Pinned target unavailable</h1><p>The immutable target could not be rendered.</p></section>
             : <section className={`shared-preview ${preview.kind}`}>
               <aside className="shared-preview-meta"><div><span className="share-status active"><i />Active</span><strong>{targetDescription(result.shareLink.target)}</strong></div><dl><div><dt>Audience</dt><dd>Project members</dd></div><div><dt>Capability</dt><dd>View only</dd></div><div><dt>Expires</dt><dd>{SHARE_DATE_TIME_FORMATTER.format(new Date(result.shareLink.expiresAt))}</dd></div></dl><p><ShieldCheck size={13} />Pinned content cannot be edited from this view.</p></aside>
-              {preview.kind === "artifact_revision" ? <iframe title={`${preview.prototype.title} shared preview`} sandbox={isHtmlPrototype(preview.prototype) ? "allow-scripts allow-forms" : "allow-scripts"} referrerPolicy="no-referrer" srcDoc={artifactHtml} /> : canvasState === undefined ? null : <div className="shared-canvas"><InfiniteCanvas state={canvasState} dispatch={() => undefined} readOnly onToggleFrame={() => undefined} onBookmarkFrame={() => undefined} onMoveFrame={() => undefined} /></div>}
+              {preview.kind === "artifact_revision" ? artifactPreview?.error !== undefined ? <p className="preview-error" role="alert">{artifactPreview.error}</p>
+                : artifactPreview?.document !== undefined ? <HtmlAppFrame document={artifactPreview.document} title={`${preview.prototype.title} shared preview`} />
+                  : <iframe title={`${preview.prototype.title} shared preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={artifactPreview?.html} />
+                : canvasState === undefined ? null : <div className="shared-canvas"><InfiniteCanvas state={canvasState} dispatch={() => undefined} readOnly onToggleFrame={() => undefined} onBookmarkFrame={() => undefined} onMoveFrame={() => undefined} /></div>}
             </section>}
     <footer className="shared-view-footer"><span><ShieldCheck size={12} />Authenticated Project-member access</span><span><Clock3 size={12} />Revision pinned</span><a href="/"><ArrowUpRight size={12} />Open Canvas</a></footer>
   </main>;

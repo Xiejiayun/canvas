@@ -1,6 +1,7 @@
 import { parseGenerationInteractionResponse, type GenerationInteraction, type GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import { createGenerationFetch } from "@societas/product-runtime/generation-fetch";
 import type { ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
+import type { PrototypeGenerationImage } from "@societas/product-runtime/generation-images";
 import type { ModelSettingsDraft, PublicModelSettings } from "./model-settings.js";
 import { parseGenerationProgress, readGenerationResponse, type PrototypeGenerationProgress } from "../../../product/src/client/generation-progress.js";
 import { normalizeCanvasAccountOrigin } from "./desktop-account-config.js";
@@ -13,6 +14,8 @@ export interface AccountModelSettings extends PublicModelSettings {
 }
 
 export interface AccountPrototypeInput {
+  purpose?: "design" | "prototype";
+  referenceImages?: PrototypeGenerationImage[];
   intent: string;
   prototypeId: string;
   artifactKind: string;

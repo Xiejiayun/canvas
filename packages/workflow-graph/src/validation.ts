@@ -366,8 +366,9 @@ function validateConfig(kind: WorkflowBlockKind, value: unknown, path: string): 
       fail("invalid_value", `${path}.expand.prompt`, "generated expansion requires a prompt");
     }
   } else if (kind === "prototype" || kind === "diagram") {
-    closed(config, ["intent"], path);
+    closed(config, kind === "prototype" ? ["intent", "purpose"] : ["intent"], path);
     string(config, "intent", path, true);
+    if (kind === "prototype" && config["purpose"] !== undefined) enumValue(config, "purpose", ["design", "prototype"] as const, path);
   } else if (kind === "review") {
     closed(config, ["rubric"], path);
     string(config, "rubric", path, true);

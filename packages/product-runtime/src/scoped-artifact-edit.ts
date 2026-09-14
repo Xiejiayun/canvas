@@ -44,6 +44,7 @@ const sourceFiles = { type: "array", items: { type: "object", additionalProperti
 export const HTML_ARTIFACT_EDIT_SCHEMA = closedObject({
   schemaVersion: { const: 1 }, kind: { const: "html" }, prototypeId: text, name: text, createdAt: text, updatedAt: text,
   preset: { enum: ["web", "mobile"] }, entrypoint: text, files: sourceFiles, sourceFiles,
+  purpose: { enum: ["design", "prototype"] },
   defaultViewport: closedObject({ width: number, height: number }, ["width", "height"]),
 }, ["schemaVersion", "kind", "prototypeId", "name", "preset", "entrypoint", "files", "defaultViewport", "createdAt", "updatedAt"]);
 
@@ -90,6 +91,7 @@ export function validateScopedArtifactEdit(edit: ArtifactEdit, candidate: unknow
   if (edit.document.kind === "blank") throw new Error("Blank artifacts do not support semantic edits.");
   if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) throw new Error("An edited Canvas document is required.");
   const normalized = structuredClone(candidate) as Record<string, unknown>;
+  if (normalized["purpose"] === undefined && edit.document.kind === "html" && edit.document.purpose !== undefined) normalized["purpose"] = edit.document.purpose;
   if (normalized["sourceFiles"] === undefined && edit.document.sourceFiles !== undefined) normalized["sourceFiles"] = structuredClone(edit.document.sourceFiles);
   normalized["updatedAt"] = now;
   validatePrototypeArtifactDocument(normalized);

@@ -2,6 +2,7 @@ import type { ID, ISODateTime } from "@societas/board-schema";
 import type { DiagramNodeType, DiagramType } from "./diagram-types.js";
 
 export type UiPrototypePreset = "mobile" | "web";
+export type HtmlAppPurpose = "design" | "prototype";
 export type PrototypeArtifactKind = "ui" | "html" | "diagram" | "blank";
 export type PrototypeRevisionStatus = "draft" | "kept";
 
@@ -153,6 +154,8 @@ export interface HtmlPrototypeDocument {
   prototypeId: ID;
   name: string;
   preset: UiPrototypePreset;
+  /** Optional on older documents; generation may produce page designs or an interactive prototype. */
+  purpose?: HtmlAppPurpose;
   defaultViewport: Size;
   entrypoint: string;
   files: GeneratedSourceFile[];
