@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect x="32" y="32" width="960" height="960" rx="240" fill="#171717"/>
-  <path fill="#ffffff" d="M488 176l42 144 144 42-144 42-42 144-42-144-144-42 144-42 42-144zm256 368 28 96 96 28-96 28-28 96-28-96-96-28 96-28 28-96zM270 530l22 74 74 22-74 22-22 74-22-74-74-22 74-22 22-74z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 96 96"><title>Canvas · 错位边界</title><desc>错开的画布边界与跨区域内容，表达可以继续延伸的无限画板。</desc><rect width="96" height="96" rx="25" fill="#171717"/><path d="M17 39V22h39M40 74h39V57" fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="square" stroke-linejoin="round"/><rect x="23" y="44" width="23" height="20" rx="4" fill="#FFFFFF"/><rect x="51" y="32" width="25" height="20" rx="4" fill="#B3B3B3"/></svg>

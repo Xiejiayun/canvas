@@ -20,6 +20,7 @@ import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
 import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 import { clearWorkspaceBrowserCache } from "./workspace-browser-cache";
+import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { createCanvasSessionsClient, withBoardScope, type CanvasSession } from "./canvas-sessions";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
@@ -193,7 +194,7 @@ export function IntentEntry({
       <a className="skip-link" href="#home-main">Skip to main content</a>
       <aside className="session-sidebar">
         <header className="brand-lockup">
-          <span className="brand-symbol"><Sparkles size={16} /></span>
+          <span className="brand-symbol"><CanvasBrandIcon size={36} /></span>
           <span><strong>Canvas</strong><small>Agent workspace</small></span>
         </header>
         <div className="workspace-switcher" aria-label={workspaceLabel}>

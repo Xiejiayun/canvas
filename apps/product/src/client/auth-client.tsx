@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, LoaderCircle, LockKeyhole } from "lucide-react";
+import { ArrowRight, LoaderCircle } from "lucide-react";
+import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { workspaceUrlAfterAccountChange } from "./workspace-browser-cache";
 
 export interface AuthUser {
@@ -150,7 +151,7 @@ export function AuthGate({ children, anonymous }: {
 
   return <main className="auth-shell">
     <section className="auth-card" aria-live="polite">
-      <header><span><LockKeyhole size={20} /></span><div><strong>Canvas</strong><small>Secure AI workspace</small></div></header>
+      <header><span><CanvasBrandIcon size={42} /></span><div><strong>Canvas</strong><small>Secure AI workspace</small></div></header>
       {state.status === "loading" ? <div className="auth-loading"><LoaderCircle size={22} /><strong>Checking your session…</strong></div> : <>
         <div className="auth-intro"><h1>Welcome back</h1><p>Sign in with your verified Google account to open projects, workflows, and Agent runs.</p></div>
         {state.status === "error" ? <p className="auth-error" role="alert">{state.message}</p> : <>

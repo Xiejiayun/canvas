@@ -18,6 +18,7 @@ declare const CANVAS_GOOGLE_CLIENT_ID: string;
 declare const CANVAS_ACCOUNT_ORIGIN: string;
 
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
+const applicationIcon = join(moduleDirectory, "../../assets", process.platform === "win32" ? "icon.ico" : "icon.png");
 const developmentRenderer = join(moduleDirectory, "../../../product/dist/desktop/index.html");
 const packagedRenderer = join(process.resourcesPath, "renderer/index.html");
 let localSessions: LocalSessionStore | undefined;
@@ -135,6 +136,7 @@ function createWindow(): BrowserWindow {
     backgroundColor: "#f7f8fa",
     autoHideMenuBar: true,
     title: "Canvas",
+    icon: applicationIcon,
     webPreferences: {
       contextIsolation: true,
       devTools: !app.isPackaged,
@@ -303,7 +305,7 @@ if (!ownsInstance) {
       copyright: "Copyright © 2026 Societas",
     });
     if (process.platform === "darwin" && !app.isPackaged && app.dock !== undefined) {
-      app.dock.setIcon(join(moduleDirectory, "../../assets/icon.png"));
+      app.dock.setIcon(applicationIcon);
     }
     const userData = app.getPath("userData");
     localSessions = new LocalSessionStore(join(userData, "canvas.sqlite3"));
