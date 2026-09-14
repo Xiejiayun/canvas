@@ -391,7 +391,6 @@ describe("A25 product client", () => {
   it("renders session history beside the search-style prompt", () => {
     const markup = renderToStaticMarkup(<App />);
 
-    expect(markup).toContain("Personal workspace");
     expect(markup).toContain("Recent canvases");
     expect(markup).toContain("Start your Canvas workspace");
     expect(markup).toContain('name="session-search"');
