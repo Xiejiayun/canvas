@@ -69,16 +69,23 @@ $workspaceId = az monitor log-analytics workspace show `
   --subscription $subscriptionId --resource-group $resourceGroupName `
   --workspace-name $workspaceName --query customerId --output tsv
 
-az monitor log-analytics query --subscription $subscriptionId --workspace $workspaceId --analytics-query @'
+$query = @'
 union isfuzzy=true ContainerAppConsoleLogs, ContainerAppConsoleLogs_CL
 | where TimeGenerated > ago(1h)
-| extend AppName=coalesce(column_ifexists("ContainerAppName", ""), column_ifexists("ContainerAppName_s", "")),
-    Revision=coalesce(column_ifexists("RevisionName", ""), column_ifexists("RevisionName_s", "")),
-    Container=coalesce(column_ifexists("ContainerName", ""), column_ifexists("ContainerName_s", ""))
-| where AppName == "canvas"
+| extend AppName=coalesce(column_ifexists('ContainerAppName', ''), column_ifexists('ContainerAppName_s', '')),
+    Revision=coalesce(column_ifexists('RevisionName', ''), column_ifexists('RevisionName_s', '')),
+    Container=coalesce(column_ifexists('ContainerName', ''), column_ifexists('ContainerName_s', ''))
+| where AppName == 'canvas'
 | summarize Records=count(), LastSeen=max(TimeGenerated) by Revision, Container
 '@
+$oneLineQuery = $query -replace '\r?\n', ' '
+az monitor log-analytics query --subscription $subscriptionId --workspace $workspaceId --analytics-query $oneLineQuery
 ```
+
+On Windows, `az.cmd` can truncate multiline arguments and strip embedded double
+quotes. Use single-quoted KQL literals and flatten newlines as above. For a KQL
+file, set `$oneLineQuery = (Get-Content -Raw -LiteralPath '<query.kql>') -replace
+'\r?\n', ' '` before passing it to `--analytics-query`.
 
 To investigate a generation incident, select its UTC interval (Beijing time is
 UTC+8), parse the structured application log, and filter by its request or
@@ -87,13 +94,13 @@ generation ID. Project only the diagnostic fields needed for the incident.
 ```kusto
 union isfuzzy=true ContainerAppConsoleLogs, ContainerAppConsoleLogs_CL
 | where TimeGenerated > ago(1h)
-| extend AppName=coalesce(column_ifexists("ContainerAppName", ""), column_ifexists("ContainerAppName_s", "")),
-    Revision=coalesce(column_ifexists("RevisionName", ""), column_ifexists("RevisionName_s", "")),
-    Container=coalesce(column_ifexists("ContainerName", ""), column_ifexists("ContainerName_s", "")),
-    Message=coalesce(column_ifexists("Log", ""), column_ifexists("Log_s", ""))
-| where AppName == "canvas"
+| extend AppName=coalesce(column_ifexists('ContainerAppName', ''), column_ifexists('ContainerAppName_s', '')),
+    Revision=coalesce(column_ifexists('RevisionName', ''), column_ifexists('RevisionName_s', '')),
+    Container=coalesce(column_ifexists('ContainerName', ''), column_ifexists('ContainerName_s', '')),
+    Message=coalesce(column_ifexists('Log', ''), column_ifexists('Log_s', ''))
+| where AppName == 'canvas'
 | extend diagnostic = parse_json(Message)
-| where tostring(diagnostic.event) startswith "generation."
+| where tostring(diagnostic.event) startswith 'generation.'
 | project TimeGenerated, Revision, Container,
     Event=tostring(diagnostic.event), RequestId=tostring(diagnostic.requestId),
     DiagnosticId=tostring(diagnostic.diagnosticId), Outcome=tostring(diagnostic.outcome),
@@ -116,10 +123,10 @@ For container crashes and platform changes:
 ```kusto
 union isfuzzy=true ContainerAppSystemLogs, ContainerAppSystemLogs_CL
 | where TimeGenerated > ago(1h)
-| extend AppName=coalesce(column_ifexists("ContainerAppName", ""), column_ifexists("ContainerAppName_s", "")),
-    Revision=coalesce(column_ifexists("RevisionName", ""), column_ifexists("RevisionName_s", "")),
-    Message=coalesce(column_ifexists("Log", ""), column_ifexists("Log_s", ""))
-| where AppName == "canvas"
+| extend AppName=coalesce(column_ifexists('ContainerAppName', ''), column_ifexists('ContainerAppName_s', '')),
+    Revision=coalesce(column_ifexists('RevisionName', ''), column_ifexists('RevisionName_s', '')),
+    Message=coalesce(column_ifexists('Log', ''), column_ifexists('Log_s', ''))
+| where AppName == 'canvas'
 | project TimeGenerated, Revision, Message
 | order by TimeGenerated asc
 ```
