@@ -99,7 +99,15 @@ async function verifyPages(result: PrototypeGenerationResult, mode: "design" | "
       if (entrypoint === "session.html") { assert.match(body, /Lin Chen/); for (const text of ["Interface audit", "Foundations and tokens", "Component checklist", "15:30", "screenshot"]) assert.ok(body.includes(text), `Missing session content: ${text}`); }
       if (entrypoint === "register.html") { assert.equal(await app.getByLabel("Full name", { exact: true }).count(), 1); assert.equal(await app.getByLabel("Email", { exact: true }).count(), 1); assert.match(body, /Live workshop/); assert.match(body, /Recording only/); }
       const overflow = await app.locator("html").evaluate(element => element.scrollWidth - element.clientWidth); assert.ok(overflow <= 2, `${entrypoint} ${width}px overflows ${overflow}px`);
-      await page.screenshot({ path: join(directory, `${prefix}.png`), animations: "disabled" }); await app.locator("body").screenshot({ path: join(directory, `${prefix}-full.png`), animations: "disabled" });
+      await page.screenshot({ path: join(directory, `${prefix}.png`), animations: "disabled" });
+      // An element screenshot cannot paint content beyond an opaque iframe's viewport.
+      const maximumScroll = await app.locator("html").evaluate(element => Math.max(0, element.scrollHeight - element.clientHeight));
+      for (let offset = viewport.height - 96, part = 1; maximumScroll > 0; offset += viewport.height - 96, part++) {
+        const top = Math.min(offset, maximumScroll);
+        await app.locator("body").evaluate(async (_element, top) => { window.scrollTo({ top, behavior: "instant" }); await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); }, top);
+        await page.screenshot({ path: join(directory, `${prefix}-scroll-${part}.png`), animations: "disabled" });
+        if (top === maximumScroll) break;
+      }
       assert.deepEqual(errors, []); assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-error"), null); assert.equal(inspection.findings.filter(item => item.severity === "error").length, 0);
       checks.push({ entrypoint, width, status: "passed", overflow, bodyText: body }); console.log(`PAGE PASS ${mode} ${entrypoint} ${width}px`);
     } catch (error) { checks.push({ entrypoint, width, status: "failed", error: String(error) }); console.log(`PAGE FAIL ${mode} ${entrypoint} ${width}px ${String(error)}`); }
@@ -117,9 +125,18 @@ async function verifyPrototype(document: HtmlPrototypeDocument, browser: Browser
       await app.getByRole("link", { name: "View session details" }).click(); await settled(page, "session.html");
       await app.getByRole("link", { name: "Reserve a place" }).first().click(); await settled(page, "register.html");
       await app.getByRole("button", { name: "Submit registration" }).click(); await app.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
+      assert.equal(await app.getByRole("status").isVisible(), false, "Empty submission must not confirm");
       await page.screenshot({ path: join(directory, `flow-invalid-${width}.png`), animations: "disabled" });
       await app.getByLabel("Full name", { exact: true }).fill("Alex Chen"); await app.getByLabel("Email", { exact: true }).fill("not-an-email");
-      await app.getByRole("button", { name: "Submit registration" }).click(); await app.getByRole("alert").filter({ hasText: /email/iu }).waitFor();
+      await app.getByRole("button", { name: "Submit registration" }).click(); await app.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
+      const emailField = app.getByLabel("Email", { exact: true });
+      const descriptionIds = (await emailField.getAttribute("aria-describedby") ?? "").split(/\s+/u).filter(Boolean);
+      const hasVisibleDescription = (await Promise.all(descriptionIds.map(async id => {
+        const description = app.locator(`#${id}`);
+        return await description.isVisible() && (await description.innerText()).trim().length > 0;
+      }))).some(Boolean);
+      assert.ok(await emailField.getAttribute("aria-invalid") === "true" || hasVisibleDescription, "Invalid email must identify the affected field or provide visible associated feedback");
+      assert.equal(await app.getByRole("status").isVisible(), false, "Invalid email must not confirm");
       await app.getByLabel("Email", { exact: true }).fill("alex@example.invalid");
       const select = app.getByRole("combobox");
       if (await select.count()) await select.selectOption({ label: "Live workshop" }); else await app.getByRole("radio", { name: "Live workshop", exact: true }).check();
@@ -129,7 +146,10 @@ async function verifyPrototype(document: HtmlPrototypeDocument, browser: Browser
       await page.screenshot({ path: join(directory, `flow-confirmation-${width}.png`), animations: "disabled" });
       await app.getByRole("button", { name: "Edit registration" }).click(); assert.equal(await app.getByLabel("Full name", { exact: true }).inputValue(), "Alex Chen"); assert.equal(await app.getByLabel("Email", { exact: true }).inputValue(), "alex@example.invalid");
       if (await select.count()) await select.selectOption({ label: "Recording only" }); else await app.getByRole("radio", { name: "Recording only", exact: true }).check();
-      await app.getByRole("button", { name: "Submit registration" }).click(); await status.filter({ hasText: "Recording only" }).waitFor(); assert.ok(!(await status.innerText()).includes("Live workshop"));
+      await app.getByRole("button", { name: "Submit registration" }).click(); await status.filter({ hasText: "Recording" }).waitFor();
+      const updatedConfirmation = (await status.innerText()).replace(/\s+/gu, " ");
+      assert.ok(!updatedConfirmation.includes("Live workshop"));
+      for (const text of ["Alex Chen", "alex@example.invalid", "Design Systems", "24 September 2026"]) assert.ok(updatedConfirmation.includes(text), `Updated confirmation missing ${text}`);
       await page.screenshot({ path: join(directory, `flow-reconfirmed-${width}.png`), animations: "disabled" });
       await app.getByRole("link", { name: /Session details$/u }).first().click(); await settled(page, "session.html");
       await app.getByRole("link", { name: /Workshop overview$/u }).first().click(); await settled(page, "index.html");

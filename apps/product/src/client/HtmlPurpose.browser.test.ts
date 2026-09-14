@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -24,7 +24,15 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
         mode==='home'?React.createElement(IntentEntry,{state,dispatch,purpose,onPurposeChange:setPurpose,onCreate:event=>event.preventDefault(),onOpenSession:noop}):mode==='workflow'?React.createElement(WorkflowBlockInspector,{block,disabled:false,models:[],projectId:'project',researchSources:[],onChange:setBlock,onDelete:noop,onExpandList:noop,onUploadImage:noop}):
         React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view:'canvas',dispatch,onViewChange:noop,onHome:()=>setMode('home'),onPrompt:value=>window.submissions.push(value),onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop}));}
     createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
-  const vite = await createServer({ root: resolve(root), configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  // Parallel browser harnesses must not replace one another's optimized dependencies.
+  const cacheRoot = resolve(root, "node_modules/.cache/canvas-purpose-tests");
+  mkdirSync(cacheRoot, { recursive: true });
+  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  onTestFinished(() => {
+    if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite test cache escaped its cleanup directory.");
+    rmSync(cacheDir, { recursive: true, force: true });
+  });
+  const vite = await createServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "purpose-ui-test", resolveId(id) { if (id === "virtual:purpose-test") return "\0purpose-test"; }, load(id) { if (id === "\0purpose-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
@@ -74,7 +82,7 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
       const outer = await (await host.elementHandle())!.contentFrame();
       // Chromium can omit an already-rendered opaque child from its CDP frame
       // tree. Reattach the identical source, as in html-renderer.browser.test.
-      if (outer?.childFrames().length === 0) await host.evaluate((frame: HTMLIFrameElement) => { frame.srcdoc = frame.srcdoc; });
+      if (outer?.childFrames().length === 0) await host.evaluate((frame: HTMLIFrameElement) => { const source = frame.srcdoc; frame.srcdoc = source; });
     };
     await attachPreviewFrame();
     await preview.locator("h1").filter({ hasText: "Details design" }).waitFor({ timeout: 10_000 }).catch(async (error: unknown) => {
