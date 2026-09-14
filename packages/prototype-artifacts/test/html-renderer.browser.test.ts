@@ -19,11 +19,18 @@ test("content editor selects authored text through the opaque wrapper while disa
   };
   const preview = renderHtmlContentEditorHtml(document, "index.html", "trusted-test-channel");
   const expected = getHtmlContentTargets(document.files[0]!.content)[0]!;
+  const hostHtml = '<!doctype html><html><head><title>Content editor host</title></head><body><iframe id="editor" sandbox="allow-scripts allow-forms" style="width:900px;height:700px"></iframe></body></html>';
+  const server = createServer((request, response) => {
+    response.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "host_session=host-secret; SameSite=Lax" });
+    response.end(request.url === "/interactive" ? renderHtmlPrototypeHtml(document) : hostHtml);
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address === "object");
   const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
   try {
     const page = await browser.newPage();
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
-    await page.setContent('<iframe id="editor" sandbox="allow-scripts allow-forms" style="width:900px;height:700px"></iframe>');
+    await page.goto(`http://127.0.0.1:${address.port}/`);
     await page.evaluate(`(() => {
       const frame = document.querySelector("#editor");
       window.addEventListener("message", event => {
@@ -33,9 +40,16 @@ test("content editor selects authored text through the opaque wrapper while disa
     })()`);
     const wrapper = page.frameLocator("#editor"), app = wrapper.frameLocator("#canvas-html-app");
     await wrapper.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
-    const inner = await (await wrapper.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(inner);
+    const outer = await (await page.locator("#editor").elementHandle())!.contentFrame(); assert.ok(outer);
+    if (outer.childFrames().length === 0) {
+      // Chromium can render nested srcdoc without exposing its frame to DevTools.
+      // Reopen the unchanged outer document once after attachment, as in product acceptance.
+      await page.evaluate('(() => { const frame = document.querySelector("#editor"); frame.srcdoc = frame.srcdoc; })()');
+    }
+    await app.locator("body").waitFor();
     const heading = app.getByRole("heading", { name: "Editable title" });
     await heading.click();
+    const inner = await (await wrapper.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(inner);
     await page.waitForFunction("document.body.dataset.selection !== undefined");
     assert.deepEqual(JSON.parse((await page.locator("body").getAttribute("data-selection"))!), { type: "canvas-html-content-select", channel: "trusted-test-channel", id: expected.id });
     assert.equal(await heading.getAttribute("data-canvas-content-selected"), "true");
@@ -46,15 +60,14 @@ test("content editor selects authored text through the opaque wrapper while disa
     await page.waitForFunction(`JSON.parse(document.body.dataset.selection ?? "{}").id === ${JSON.stringify(expected.id)}`);
     const isolated = await inner.evaluate<boolean>("(() => { let blocked = false; try { void parent.document.cookie; } catch { blocked = true; } return blocked; })()");
     assert.equal(isolated, true);
-    const outer = await (await page.locator("#editor").elementHandle())!.contentFrame(); assert.ok(outer);
     await page.evaluate("delete document.body.dataset.selection");
     await page.evaluate('document.querySelector("#editor").contentWindow.postMessage({ type: "canvas-html-content-select", channel: "trusted-test-channel", id: "spoofed" }, "*")');
     await outer.evaluate("new Promise(resolve => requestAnimationFrame(() => resolve()))");
     assert.equal(await page.locator("body").getAttribute("data-selection"), null, "Wrapper ignores messages whose source is not its own inner frame");
     assert.deepEqual(errors, []);
-    await page.setContent(renderHtmlPrototypeHtml(document));
+    await page.goto(`http://127.0.0.1:${address.port}/interactive`);
     await page.frameLocator("#canvas-html-app").getByRole("heading", { name: "Authored script executed" }).waitFor();
-  } finally { await browser.close(); }
+  } finally { await browser.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
 
 test("native source works in an opaque browser frame with modules, CSS imports, SVG, local fetch and page navigation", { timeout: 60_000 }, async () => {
