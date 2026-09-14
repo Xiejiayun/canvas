@@ -354,8 +354,6 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
 .desktop-secret-input { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 6px; padding-left: 11px; border: 1px solid #d9dce1; border-radius: 10px; color: #7c8490; }
 .desktop-secret-input:focus-within { border-color: #8b8f98; box-shadow: 0 0 0 3px rgb(17 24 39 / 6%); }
 .desktop-secret-input input { min-height: 40px !important; padding-left: 0 !important; border: 0 !important; box-shadow: none !important; }
-.desktop-timeout { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
-.desktop-timeout em { color: #7c8490; font-size: 10px; font-style: normal; font-weight: 500; }
 .desktop-clear-key { display: flex !important; grid-template-columns: none; align-items: center; gap: 8px !important; color: #6b7280 !important; font-weight: 500 !important; }
 .desktop-clear-key input { width: 15px; height: 15px; accent-color: #171717; }
 .desktop-security-note { display: flex; align-items: center; gap: 9px; padding: 11px 12px; border-radius: 10px; background: #f4f7f2; color: #557044; font-size: 10px; }

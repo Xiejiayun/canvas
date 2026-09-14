@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createGenerationFetch } from "./generation-fetch.js";
 
 import {
   DIAGRAM_NODE_TYPES,
@@ -687,7 +688,6 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
   readonly #apiKey: string | undefined;
   readonly #apiKeyFile: string | undefined;
   readonly #model: string;
-  readonly #timeoutMs: number;
   readonly #protocol: OpenAiPrototypeGenerationProtocol;
   readonly #fetch: typeof fetch;
   readonly #readApiKey: (path: string) => Promise<string>;
@@ -701,7 +701,6 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
     this.#apiKey = options.apiKey;
     this.#apiKeyFile = options.apiKeyFile;
     this.#model = options.model;
-    this.#timeoutMs = options.timeoutMs;
     this.#protocol = options.protocol;
     this.#fetch = options.fetchImpl ?? fetch;
     this.#readApiKey = options.readApiKey ?? ((path) => readFile(path, "utf8"));
@@ -709,10 +708,11 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
 
   async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {
     const startedAt = Date.now();
-    const diagnostic: GenerationFailureDiagnostic = { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "authentication", timeoutMs: this.#timeoutMs };
+    const diagnostic: GenerationFailureDiagnostic = { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "authentication" };
     const failure = (code: GenerationFailureCode) => new GenerationFailure(code, { ...diagnostic, elapsedMs: Math.max(0, Date.now() - startedAt) });
-    let requestSignal: AbortSignal | undefined;
+    const transport = createGenerationFetch(this.#fetch);
     try {
+      input.signal?.throwIfAborted();
       const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
       const ui = input.kind === "mobile" || input.kind === "web";
       const requestContext = prototypeGenerationRequest(input);
@@ -727,8 +727,8 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         };
         const responsesProtocol = this.#protocol === "openai-responses";
         diagnostic.stage = "request";
-        requestSignal = AbortSignal.timeout(this.#timeoutMs);
-        const response = await this.#fetch(`${this.#baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {
+        input.signal?.throwIfAborted();
+        const response = await transport.fetch(`${this.#baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {
           method: "POST",
           headers: {
             ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }),
@@ -752,7 +752,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
                 json_schema: schemaFormat,
               },
             }),
-          signal: requestSignal,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
         });
         if (!response.ok) {
           diagnostic.httpStatus = response.status;
@@ -760,6 +760,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         }
         diagnostic.stage = "response";
         const payload = await response.json() as AerialResponse | ChatCompletionsResponse;
+        input.signal?.throwIfAborted();
         const generatedText = responsesProtocol
           ? outputText(payload as AerialResponse)
           : chatOutputText(payload as ChatCompletionsResponse);
@@ -775,9 +776,11 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       }
       throw failure("generation_artifact_invalid");
     } catch (error) {
+      if (input.signal?.aborted) throw failure("generation_cancelled");
       if (error instanceof GenerationFailure) throw error;
-      if (requestSignal?.aborted) throw failure("generation_timeout");
       throw failure(diagnostic.stage === "authentication" ? "generation_provider_authentication_failed" : diagnostic.stage === "response" ? "generation_response_invalid" : "generation_provider_failed");
+    } finally {
+      await transport.close();
     }
   }
 }

@@ -1576,6 +1576,33 @@ describe("product server", () => {
   });
 });
 
+it.each(["disconnect", "shutdown"])("cancels an anonymous generation on %s", async (mode) => {
+  let upstreamSignal: AbortSignal | null | undefined;
+  let started!: () => void;
+  const upstreamStarted = new Promise<void>((resolve) => { started = resolve; });
+  const modelFetch: typeof fetch = async (_url, init) => {
+    upstreamSignal = init?.signal;
+    started();
+    return new Promise((_resolve, reject) => upstreamSignal?.addEventListener("abort", () => reject(upstreamSignal?.reason), { once: true }));
+  };
+  const server = await createProductServer({ serveStatic: false, modelFetch });
+  servers.push(server);
+  const address = await server.listen({ port: 0, host: "127.0.0.1" });
+  const controller = new AbortController();
+  const request = fetch(`${address}/api/local/prototype-generation`, {
+    method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
+    body: JSON.stringify({ connection: { protocol: "openai-responses", baseUrl: "http://127.0.0.1:9000/v1", model: "gpt-test", timeoutMs: 180000 }, intent: "Create a diagram", prototypeId: "prototype-cancel", artifactKind: "diagram" }),
+  }).catch(() => undefined);
+  try {
+    await upstreamStarted;
+    expect(upstreamSignal?.aborted).toBe(false);
+    if (mode === "disconnect") controller.abort();
+    else await server.close();
+    await vi.waitFor(() => expect(upstreamSignal?.aborted).toBe(true));
+    await request;
+  } finally { controller.abort(); }
+});
+
 describe("generation progress streams", () => {
   function captureGenerationLogs(server: Awaited<ReturnType<typeof createProductServer>>) {
     const logs: Array<Record<string, unknown>> = [];
@@ -1610,17 +1637,19 @@ describe("generation progress streams", () => {
     expect(JSON.stringify(logs)).not.toMatch(/private-/);
   });
 
-  it("records timeout inside HTTP 200 and ignores late completion", async () => {
-    let finishLate: ((response: ApiHandlerResponse) => void) | undefined;
-    const workspace: ApiHandler = async () => new Promise((resolve) => { finishLate = resolve; });
+  it.each(["application/x-ndjson", "application/json"])("lets generation outlive the normal handler deadline for %s", async (accept) => {
+    const workspace: ApiHandler = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return { statusCode: 200, body: { status: "complete" } };
+    };
     const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false, httpBoundary: httpBoundary({ handlerExecutionTimeoutMs: 20 }) });
     servers.push(server);
     const logs = captureGenerationLogs(server);
-    const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept: "application/x-ndjson" } });
-    finishLate?.({ statusCode: 200, body: { status: "complete" } });
-    await new Promise((resolve) => setImmediate(resolve));
+    const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept } });
     expect(response.statusCode).toBe(200);
-    expect(logs.filter((entry) => entry["event"] === "generation.finished")).toEqual([expect.objectContaining({ statusCode: 504, outcome: "failed", failureCode: "handler_execution_timeout", timeoutMs: 20 })]);
+    const finished = logs.filter((entry) => entry["event"] === "generation.finished");
+    expect(finished).toEqual([expect.objectContaining({ statusCode: 200, outcome: "completed" })]);
+    expect(finished[0]).not.toHaveProperty("timeoutMs");
   });
 
   it("isolates concurrent generations and deduplicates repeated progress", async () => {
@@ -1720,21 +1749,22 @@ describe("generation progress streams", () => {
     }
   });
 
-  it("ends a timed-out stream with a 504 result and cancels its provider", async () => {
+  it("allows a long step to finish without cancelling its provider", async () => {
     let observedSignal: AbortSignal | undefined;
     const workspace: ApiHandler = async (_raw, _identity, signal, onProgress) => {
       observedSignal = signal;
       onProgress?.(generationProgress);
-      return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return { statusCode: 201, body: { status: "complete" } };
     };
     const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false, httpBoundary: httpBoundary({ handlerExecutionTimeoutMs: 20 }) });
     servers.push(server);
     const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept: "application/x-ndjson" } });
     const events = response.body.trim().split("\n").map((line) => JSON.parse(line));
     expect(events[0]).toEqual({ type: "progress", progress: generationProgress });
-    expect(events[1]).toMatchObject({ type: "result", statusCode: 504, body: { error: { code: "handler_execution_timeout" } } });
+    expect(events[1]).toMatchObject({ type: "result", statusCode: 201, body: { status: "complete" } });
     expect(events).toHaveLength(2);
-    expect(observedSignal?.aborted).toBe(true);
+    expect(observedSignal?.aborted).toBe(false);
   });
 
   it("emits one terminal failure without exposing internal exception details", async () => {

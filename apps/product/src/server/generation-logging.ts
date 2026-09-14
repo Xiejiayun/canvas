@@ -9,7 +9,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 /** Log only lifecycle metadata; never serialize a prompt, progress label, or exception. */
-export function createGenerationLog(request: Pick<FastifyRequest, "id" | "log">, timeoutMs: number) {
+export function createGenerationLog(request: Pick<FastifyRequest, "id" | "log">) {
   const diagnosticId = randomUUID();
   const startedAt = performance.now();
   const common = { diagnosticId, requestId: request.id };
@@ -17,7 +17,7 @@ export function createGenerationLog(request: Pick<FastifyRequest, "id" | "log">,
   let previousStep = "";
   let stepState: { stepIndex?: number; stepCount: number; completedSteps: number } | undefined;
   const elapsedMs = () => Math.round(performance.now() - startedAt);
-  request.log.info({ ...common, event: "generation.started", stage: "request", elapsedMs: 0, timeoutMs }, "Generation started");
+  request.log.info({ ...common, event: "generation.started", stage: "request", elapsedMs: 0 }, "Generation started");
 
   return {
     diagnosticId,
@@ -56,7 +56,6 @@ export function createGenerationLog(request: Pick<FastifyRequest, "id" | "log">,
         // Total request time remains distinct from the provider's own elapsed time.
         ...(diagnostic?.elapsedMs === undefined ? {} : { providerElapsedMs: diagnostic.elapsedMs }),
         elapsedMs: elapsedMs(),
-        timeoutMs: diagnostic?.timeoutMs ?? timeoutMs,
         ...(failed ? { failureCode: code } : {}),
       };
       if (failed) request.log.warn(fields, "Generation finished");

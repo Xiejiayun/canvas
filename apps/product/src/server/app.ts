@@ -109,7 +109,7 @@ const DEFAULT_HTTP_BOUNDARY: ProductHttpBoundaryOptions = {
 type RateLimitBucket = "auth" | "read" | "write";
 type RequestIdentityCache = WeakMap<FastifyRequest, ProductRequestIdentity>;
 const REQUEST_IDENTITIES: RequestIdentityCache = new WeakMap();
-const GENERATION_INTERACTIONS = new WeakMap<FastifyInstance, { broker: GenerationInteractionBroker; timeoutMs: number }>();
+const GENERATION_INTERACTIONS = new WeakMap<FastifyInstance, { broker: GenerationInteractionBroker; controllers: Set<AbortController> }>();
 
 interface NormalizedHttpBoundary extends ProductHttpBoundaryOptions {
   publicOrigin?: string;
@@ -193,7 +193,7 @@ async function executeApiHandler(
   handler: ApiHandler,
   raw: unknown,
   identity: ProductRequestIdentity | undefined,
-  timeoutMs: number,
+  timeoutMs: number | undefined,
   signal?: AbortSignal,
   onProgress?: (progress: PrototypeGenerationProgress) => void,
   onInteraction?: GenerationInteractionHandler,
@@ -210,6 +210,7 @@ async function executeApiHandler(
     else controller.signal.addEventListener("abort", rejectAborted, { once: true });
   });
   const deadline = new Promise<never>((_resolve, reject) => {
+    if (timeoutMs === undefined) return;
     timeout = setTimeout(() => {
       const error = new ApiHandlerExecutionTimeoutError(timeoutMs);
       reject(error);
@@ -248,12 +249,20 @@ function handlerExecutionTimeoutResponse(): ApiHandlerResponse {
 function withApiHandlerExecutionDeadline(handler: ApiHandler, timeoutMs: number): ApiHandler {
   return async (raw, identity, signal, onProgress, onInteraction) => {
     try {
-      return await executeApiHandler(handler, raw, identity, timeoutMs, signal, onProgress, onInteraction);
+      const request = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {};
+      const generation = isGenerationRoute(request["method"], request["path"]);
+      return await executeApiHandler(handler, raw, identity, generation ? undefined : timeoutMs, signal, onProgress, onInteraction);
     } catch (error) {
       if (error instanceof ApiHandlerExecutionTimeoutError) return handlerExecutionTimeoutResponse();
       throw error;
     }
   };
+}
+
+function isGenerationRoute(method: unknown, path: unknown): boolean {
+  if (method !== "POST" || typeof path !== "string") return false;
+  const pathname = path.split("?", 1)[0] ?? "";
+  return /^\/api\/projects\/[^/]+\/generations$/u.test(pathname) || pathname === "/api/account/model-connection/generate";
 }
 
 function withApiHandlerExecutionDeadlines(handlers: ProductApiHandlers, timeoutMs: number): ProductApiHandlers {
@@ -412,11 +421,9 @@ async function callApiHandler(
       .send({ error: "authentication_required" });
   }
   const acceptsProgress = request.headers.accept?.split(",").some((value) => value.trim().split(";", 1)[0] === "application/x-ndjson") === true;
-  const generationRoute = request.method === "POST"
-    && (/^\/api\/projects\/[^/]+\/generations$/u.test(requestPath(request))
-      || requestPath(request) === "/api/account/model-connection/generate");
+  const generationRoute = isGenerationRoute(request.method, requestPath(request));
   if (generationRoute) reply.header("vary", "Accept");
-  const generationLog = generationRoute ? createGenerationLog(request, GENERATION_INTERACTIONS.get(request.server)!.timeoutMs) : undefined;
+  const generationLog = generationRoute ? createGenerationLog(request) : undefined;
   if (generationLog !== undefined) reply.header("x-generation-id", generationLog.diagnosticId);
   const failedGeneration = (error: unknown, cancelled: boolean): ApiHandlerResponse => {
     const failure = generationFailureDetails(error);
@@ -432,8 +439,15 @@ async function callApiHandler(
   if (acceptsProgress && generationRoute) {
     const stream = new PassThrough();
     const controller = new AbortController();
+    const interactions = GENERATION_INTERACTIONS.get(request.server)!;
+    interactions.controllers.add(controller);
+    const heartbeat = setInterval(() => {
+      if (!stream.destroyed && !stream.writableEnded) stream.write("\n");
+    }, 15_000);
+    heartbeat.unref();
     const disconnect = () => {
       if (!reply.raw.writableEnded) controller.abort(new Error("Generation client disconnected."));
+      clearInterval(heartbeat);
       stream.destroy();
     };
     reply.raw.once("close", disconnect);
@@ -441,9 +455,8 @@ async function callApiHandler(
       if (!stream.destroyed && !stream.writableEnded) stream.write(`${JSON.stringify(value)}\n`);
     };
     reply.header("content-type", "application/x-ndjson; charset=utf-8").header("cache-control", "no-store").header("x-accel-buffering", "no");
-    const interactions = GENERATION_INTERACTIONS.get(request.server);
-    const scope = identity?.authMethod !== "google" || interactions === undefined ? undefined : interactions.broker.open(
-      identity.actorId, controller.signal, Date.now() + interactions.timeoutMs,
+    const scope = identity?.authMethod !== "google" ? undefined : interactions.broker.open(
+      identity.actorId, controller.signal, undefined,
       (interaction) => write({ type: "interaction", interaction }),
       () => controller.abort(new Error("Generation was cancelled while awaiting user input.")),
     );
@@ -460,6 +473,8 @@ async function callApiHandler(
         const response = generationLog!.finish(failedGeneration(error, controller.signal.aborted));
         write({ type: "result", statusCode: response.statusCode, body: response.body });
       } finally {
+        clearInterval(heartbeat);
+        interactions.controllers.delete(controller);
         scope?.close();
         stream.end();
       }
@@ -467,10 +482,16 @@ async function callApiHandler(
     return reply.send(stream);
   }
   let response: ApiHandlerResponse;
-  try { response = await handler(raw, identity); }
+  const controller = generationRoute ? new AbortController() : undefined;
+  const activeGenerations = GENERATION_INTERACTIONS.get(request.server)!.controllers;
+  const disconnect = () => { if (!reply.raw.writableEnded) controller?.abort(new Error("Generation client disconnected.")); };
+  if (controller !== undefined) { activeGenerations.add(controller); reply.raw.once("close", disconnect); }
+  try { response = await handler(raw, identity, controller?.signal); }
   catch (error) {
     if (generationLog === undefined) throw error;
-    response = failedGeneration(error, false);
+    response = failedGeneration(error, controller?.signal.aborted ?? false);
+  } finally {
+    if (controller !== undefined) { activeGenerations.delete(controller); reply.raw.removeListener("close", disconnect); }
   }
   response = generationLog?.finish(response) ?? response;
   for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
@@ -660,6 +681,11 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
     }
   });
   app.post("/api/local/prototype-generation", async (request, reply) => {
+    const controller = new AbortController();
+    const activeGenerations = GENERATION_INTERACTIONS.get(app)!.controllers;
+    const disconnect = () => { if (!reply.raw.writableEnded) controller.abort(new Error("Generation client disconnected.")); };
+    activeGenerations.add(controller);
+    reply.raw.once("close", disconnect);
     try {
       const body = requestRecord(request.body, "Prototype generation request");
       const settings = await connection(body, true);
@@ -677,10 +703,13 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
         ...(settings.apiKey === undefined ? {} : { apiKey: settings.apiKey }),
         providerId: "user-ephemeral-model",
         fetchImpl,
-      }).generate({ kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), now: new Date().toISOString(), ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind) }) });
+      }).generate({ kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), now: new Date().toISOString(), signal: controller.signal, ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind) }) });
       return reply.code(200).send(result);
     } catch (error) {
       return reply.code(error instanceof TypeError ? 400 : 502).send({ error: { message: error instanceof Error ? error.message : "Prototype generation failed." } });
+    } finally {
+      activeGenerations.delete(controller);
+      reply.raw.removeListener("close", disconnect);
     }
   });
 }
@@ -1049,8 +1078,12 @@ export async function createProductServer(
     maxRequestsPerSocket: httpBoundary.maxRequestsPerSocket,
   });
   const generationInteractions = options.generationInteractions ?? new GenerationInteractionBroker();
-  GENERATION_INTERACTIONS.set(app, { broker: generationInteractions, timeoutMs: httpBoundary.handlerExecutionTimeoutMs });
-  app.addHook("preClose", async () => { generationInteractions.close(); });
+  const generationControllers = new Set<AbortController>();
+  GENERATION_INTERACTIONS.set(app, { broker: generationInteractions, controllers: generationControllers });
+  app.addHook("preClose", async () => {
+    for (const controller of generationControllers) controller.abort(new Error("Generation server is shutting down."));
+    generationInteractions.close();
+  });
   app.server.headersTimeout = httpBoundary.headersTimeoutMs;
   app.server.maxHeadersCount = httpBoundary.maxHeadersCount;
   registerHttpBoundary(app, httpBoundary);

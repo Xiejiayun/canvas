@@ -2,7 +2,7 @@ export type GenerationInteractionRequest =
   | { kind: "question"; question: string; choices?: string[]; allowFreeform?: boolean }
   | { kind: "permission"; toolName: string; description: string; details?: string };
 
-export type GenerationInteraction = GenerationInteractionRequest & { id: string; expiresAt: string };
+export type GenerationInteraction = GenerationInteractionRequest & { id: string; expiresAt?: string };
 
 export type GenerationInteractionResponse =
   | { kind: "answer"; answer: string; wasFreeform: boolean }
@@ -44,9 +44,9 @@ export function parseGenerationInteraction(value: unknown): GenerationInteractio
   const input = record(value);
   const id = text(input["id"], 100);
   if (!/^[a-zA-Z0-9-]+$/u.test(id)) throw new TypeError("Generation interaction id is invalid.");
-  const expiresAt = text(input["expiresAt"], 40);
-  if (!Number.isFinite(Date.parse(expiresAt))) throw new TypeError("Generation interaction expiry is invalid.");
-  return { ...parseGenerationInteractionRequest(input), id, expiresAt };
+  const expiresAt = input["expiresAt"] === undefined ? undefined : text(input["expiresAt"], 40);
+  if (expiresAt !== undefined && !Number.isFinite(Date.parse(expiresAt))) throw new TypeError("Generation interaction expiry is invalid.");
+  return { ...parseGenerationInteractionRequest(input), id, ...(expiresAt === undefined ? {} : { expiresAt }) };
 }
 
 export function parseGenerationInteractionResponse(value: unknown, request?: GenerationInteractionRequest): GenerationInteractionResponse {

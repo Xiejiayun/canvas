@@ -293,7 +293,10 @@ and a restrictive Permissions Policy; every API response is `no-store`, and
 production adds one-year HSTS. Azure also sets a 15-second header timeout, a
 330-second request-body receipt timeout, a 5-second keep-alive timeout, at most 64
 headers, at most 100 requests per socket, and an independent 300-second Product API
-Handler execution deadline. Expiry aborts the cooperative Handler signal and returns
+Handler execution deadline for ordinary operations. Generation routes wait for
+completion, failure or cancellation without that elapsed-time deadline and send
+NDJSON keepalive blank lines every 15 seconds. Ordinary-operation expiry aborts
+the cooperative Handler signal and returns
 `504 handler_execution_timeout`; it does not claim that an in-flight idempotent
 transaction rolled back, so operators and clients inspect operation status before
 retrying. The Browser Runner keeps its separate 300-second downstream deadline.

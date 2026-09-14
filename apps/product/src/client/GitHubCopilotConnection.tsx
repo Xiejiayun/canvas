@@ -16,7 +16,6 @@ export function GitHubCopilotConnection({ api, accountAvailable, accountId, acco
 }) {
   const [state, setState] = useState(initialState);
   const [model, setModel] = useState(initialState?.connection.model ?? "");
-  const [timeoutMs, setTimeoutMs] = useState(initialState?.connection.timeoutMs ?? 180_000);
   const [models, setModels] = useState<GitHubCopilotModel[]>([]);
   const [status, setStatus] = useState<"loading" | "idle" | "connecting" | "testing" | "saving" | "disconnecting">(accountAvailable ? "loading" : "idle");
   const [verified, setVerified] = useState<string>();
@@ -30,7 +29,6 @@ export function GitHubCopilotConnection({ api, accountAvailable, accountId, acco
   const apply = (value: GitHubCopilotState) => {
     setState(value);
     setModel(value.connection.model ?? "");
-    setTimeoutMs(value.connection.timeoutMs);
     onChanged(value);
   };
 
@@ -79,13 +77,13 @@ export function GitHubCopilotConnection({ api, accountAvailable, accountId, acco
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountAvailable, accountId, api, desktop]);
 
-  const draft: GitHubCopilotDraft = { model: model.trim(), timeoutMs };
+  const draft: GitHubCopilotDraft = { model: model.trim(), timeoutMs: state?.connection.timeoutMs ?? 180_000 };
   const signature = JSON.stringify(draft);
   const busy = status !== "idle";
   const hasConnection = accountAvailable && (state?.connection.version ?? 0) > 0;
   const authorized = accountAvailable && state?.connection.authorized === true;
   const enabled = state?.enabled === true;
-  const valid = draft.model !== "" && Number.isFinite(timeoutMs) && timeoutMs >= 5_000 && timeoutMs <= 300_000;
+  const valid = draft.model !== "";
   const connect = () => run("connecting", async (isCurrent) => {
     if (desktop) focusRefreshUntil.current = Date.now() + 10 * 60_000;
     const result = await startGitHubCopilotAuthorization(api, (url) => window.location.assign(url), isCurrent);
@@ -132,7 +130,6 @@ export function GitHubCopilotConnection({ api, accountAvailable, accountId, acco
     {hasConnection ? <div className="desktop-connected-account"><span><UserRound size={24} /></span><div><small>Connected GitHub account</small><strong>{state?.connection.githubUser?.login ?? "GitHub user"}</strong><p>{!authorized ? "Authorization expired. Reconnect GitHub to continue." : state?.connection.selected ? "Selected for Canvas generation" : "Choose a model and save to use Copilot"}</p></div>{authorized ? <CheckCircle2 size={19} /> : null}</div> : null}
     {accountAvailable && enabled && authorized ? <>
       <label><span>Copilot model</span><select required value={model} disabled={busy} onChange={(event) => { setModel(event.target.value); setVerified(undefined); }}><option value="" disabled>Choose a model</option>{model !== "" && !models.some((entry) => entry.id === model) ? <option value={model}>{model}</option> : null}{models.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
-      <label><span>Timeout</span><div className="desktop-timeout"><input required type="number" min={5} max={300} disabled={busy} value={Math.round(timeoutMs / 1000)} onChange={(event) => { setTimeoutMs(Number(event.target.value) * 1000); setVerified(undefined); }} /><em>seconds</em></div></label>
     </> : null}
     <div className="desktop-security-note"><ShieldCheck size={16} /><span>GitHub credentials are encrypted on the server and never included in Canvas documents.</span></div>
     {error === undefined ? null : <p className="desktop-settings-error" role="alert">{error}</p>}

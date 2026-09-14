@@ -81,6 +81,44 @@ function manyPageArtifact(pageCount: number) {
   return value;
 }
 
+test("OpenAI generation outlives saved timeouts and honors cancellation without leaking its reason", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  context.mock.method(AbortSignal, "timeout", (milliseconds: number) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new Error("Generation timed out")), milliseconds);
+    return controller.signal;
+  });
+  const controller = new AbortController();
+  let requested!: () => void;
+  const waiting = new Promise<void>((resolve) => { requested = resolve; });
+  let requestSignal: AbortSignal | null | undefined;
+  const provider = new OpenAiPrototypeGenerationProvider({
+    baseUrl: "https://openai.example.test/v1", model: "test-model", protocol: "openai-responses", timeoutMs: 180_000,
+    fetchImpl: async (_url, init) => {
+      requestSignal = init?.signal;
+      requested();
+      return new Promise<Response>((_resolve, reject) => { requestSignal?.addEventListener("abort", () => reject(requestSignal?.reason), { once: true }); });
+    },
+  });
+  let settled = false;
+  const generation = provider.generate({ kind: "web", prototypeId: "long-generation", intent: "Create a dispatch application", now: "2026-09-14T00:00:00.000Z", signal: controller.signal });
+  void generation.then(() => { settled = true; }, () => { settled = true; });
+  const rejected = assert.rejects(generation, (error: unknown) => {
+    const failure = generationFailureDetails(error);
+    assert.equal(failure.code, "generation_cancelled");
+    assert.equal(failure.diagnostic?.timeoutMs, undefined);
+    assert.doesNotMatch(JSON.stringify(failure), /private-cancellation-reason/);
+    return true;
+  });
+  await waiting;
+  context.mock.timers.tick(360_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  assert.equal(requestSignal, controller.signal);
+  controller.abort(new Error("private-cancellation-reason"));
+  await rejected;
+});
+
 for (const protocol of ["openai-responses", "openai-chat-completions"] as const) {
   test(`${protocol} keeps strict creation and non-strict canonical account edits with bounded repair`, async () => {
     const requests: Record<string, unknown>[] = [];

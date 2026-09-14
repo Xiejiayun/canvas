@@ -11,6 +11,7 @@
     "./artifact-edit-input": "./src/artifact-edit-input.ts",
     "./generation-interaction": "./src/generation-interaction.ts",
     "./generation-failure": "./src/generation-failure.ts",
+    "./generation-fetch": "./src/generation-fetch.ts",
     "./generation-interaction-broker": "./src/generation-interaction-broker.ts"
   },
   "scripts": {
@@ -41,7 +42,8 @@
     "@societas/prototype-artifacts": "workspace:*",
     "@societas/research-sources": "workspace:*",
     "@societas/workflow-graph": "workspace:*",
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "undici": "7.29.0"
   },
   "devDependencies": {
     "@testcontainers/postgresql": "12.0.4",

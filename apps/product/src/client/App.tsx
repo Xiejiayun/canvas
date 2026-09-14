@@ -637,7 +637,6 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     taskMonitors.current.get(taskId)?.abort();
     const controller = new AbortController();
     taskMonitors.current.set(taskId, controller);
-    const timer = window.setTimeout(() => controller.abort(new Error("Canvas Agent did not finish within the monitoring window.")), 300_000);
     const seenInteractions = new Set<string>();
     let afterSequence = 0;
     try {
@@ -674,7 +673,6 @@ export function App({ adapter: injectedAdapter, lifecycleApi: injectedLifecycleA
     } catch (error) {
       if (taskMonitors.current.get(taskId) === controller) throw error;
     } finally {
-      window.clearTimeout(timer);
       if (taskMonitors.current.get(taskId) === controller) {
         taskMonitors.current.delete(taskId);
         setGenerationInteractions((current) => current.filter((pending) => pending.taskId !== taskId));

@@ -3,7 +3,7 @@ import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
-import type { CopilotClientOptions, SessionConfig, ToolInvocation } from "@github/copilot-sdk";
+import type { CopilotClientOptions, SessionConfig, SessionEvent, SessionEventHandler, ToolInvocation } from "@github/copilot-sdk";
 
 import {
   CopilotPrototypeGenerationProvider,
@@ -67,9 +67,9 @@ function mockSdk() {
   const prompts: string[] = [];
   let clientOptions: CopilotClientOptions | undefined;
   let configuration: SessionConfig | undefined;
-  const session: CopilotSdkSession = {
-    sessionId: "isolated-session",
-    sendAndWait: async (message) => {
+  const handlers = new Set<SessionEventHandler>();
+  const emit = (event: SessionEvent) => { for (const handler of handlers) handler(event); };
+  const respond: CopilotSdkSession["sendAndWait"] = async (message) => {
       calls.push("send");
       const prompt = typeof message === "string" ? message : message.prompt;
       prompts.push(prompt);
@@ -84,7 +84,18 @@ function mockSdk() {
         return undefined;
       }
       return await state.onSend(prompt);
+  };
+  const session: CopilotSdkSession = {
+    sessionId: "isolated-session",
+    sendAndWait: respond,
+    send: async (message) => {
+      assert.equal(handlers.size, 1, "Subscribe before sending each generation turn");
+      const response = await respond(typeof message === "string" ? { prompt: message } : message);
+      if (response !== undefined) emit(response);
+      emit({ id: "idle", timestamp: input.now, parentId: null, type: "session.idle", ephemeral: true, data: {} });
+      return "message-id";
     },
+    on: (handler) => { handlers.add(handler); return () => { handlers.delete(handler); }; },
     abort: async () => { calls.push("abort"); },
     disconnect: async () => { calls.push("disconnect"); },
   };
@@ -95,12 +106,16 @@ function mockSdk() {
     forceStop: async () => { calls.push("forceStop"); },
     deleteSession: async (sessionId) => { assert.equal(sessionId, session.sessionId); calls.push("delete"); },
     listModels: async () => { calls.push("models"); return []; },
+    ping: async () => ({ message: "", timestamp: input.now }),
   };
   const state = {
     calls,
     prompts,
     client,
     session,
+    emit,
+    clearSessionListeners: () => handlers.clear(),
+    get listenerCount() { return handlers.size; },
     automatePlan: true,
     tasks: [{ label: "Identify the browser, API, and database", kind: "analyze" }, { label: "Draw their request and data paths", kind: "artifact" }],
     onTask: async (_taskId: string) => { void _taskId; },
@@ -127,6 +142,7 @@ function options(sdk: ReturnType<typeof mockSdk>) {
 }
 
 async function assertCleaned(sdk: ReturnType<typeof mockSdk>, expectedSession = true): Promise<void> {
+  assert.equal(sdk.listenerCount, 0);
   assert.ok(sdk.calls.includes("stop"));
   if (expectedSession) {
     assert.ok(sdk.calls.includes("disconnect"));
@@ -470,30 +486,38 @@ test("overlapping Copilot questions do not leave a stale user-input stage after 
   await assertCleaned(sdk);
 });
 
-test("Copilot timeout records when a user answer is still pending", async (context) => {
+test("Copilot waits beyond five minutes for user input and remains cancellable", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const sdk = mockSdk();
+  const controller = new AbortController();
   let questionStarted!: () => void;
   const waitingForQuestion = new Promise<void>((resolve) => { questionStarted = resolve; });
   sdk.onTask = async () => {
     await sdk.configuration!.onUserInputRequest!({ question: "Private pending question?", allowFreeform: true }, { sessionId: sdk.session.sessionId });
   };
-  const rejected = assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({
+  let settled = false;
+  const generation = new CopilotPrototypeGenerationProvider(options(sdk)).generate({
     ...input,
+    signal: controller.signal,
     onInteraction: async () => { questionStarted(); return new Promise(() => {}); },
-  }), (error: unknown) => {
+  });
+  void generation.then(() => { settled = true; }, () => { settled = true; });
+  const rejected = assert.rejects(generation, (error: unknown) => {
     const details = generationFailureDetails(error);
-    assert.equal(details.code, "generation_timeout");
+    assert.equal(details.code, "generation_cancelled");
     assert.equal(details.diagnostic?.stage, "user_input");
     assert.equal(details.diagnostic?.stepIndex, 1);
     assert.equal(details.diagnostic?.taskKind, "analyze");
-    assert.equal(details.diagnostic?.timeoutMs, 2_000);
-    assert.equal(details.diagnostic?.elapsedMs, 2_000);
+    assert.equal(details.diagnostic?.timeoutMs, undefined);
+    assert.equal(details.diagnostic?.elapsedMs, 360_000);
     assert.doesNotMatch(JSON.stringify(details), /private/iu);
     return true;
   });
   await waitingForQuestion;
-  context.mock.timers.tick(2_000);
+  context.mock.timers.tick(360_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  controller.abort();
   await rejected;
   await assertCleaned(sdk);
 });
@@ -673,7 +697,7 @@ test("Copilot SDK failures never expose upstream credentials and still clean up"
     assert.equal(details.diagnostic?.stepIndex, 2);
     assert.equal(details.diagnostic?.taskKind, "artifact");
     assert.equal(details.diagnostic?.attempt, 1);
-    assert.equal(details.diagnostic?.timeoutMs, 2_000);
+    assert.equal(details.diagnostic?.timeoutMs, undefined);
     assert.equal(details.diagnostic?.model, "test-model");
     assert.doesNotMatch(JSON.stringify(details), /test-private-token|Authorization|cause|stack/);
     return true;
@@ -714,7 +738,7 @@ for (const phase of ["authentication", "startup", "session"] as const) test(`Cop
     assert.equal(details.code, phase === "authentication" ? "generation_provider_authentication_failed" : phase === "startup" ? "generation_provider_startup_failed" : "generation_session_failed");
     assert.equal(details.diagnostic?.stage, phase);
     assert.equal(details.diagnostic?.model, "test-model");
-    assert.equal(details.diagnostic?.timeoutMs, 2_000);
+    assert.equal(details.diagnostic?.timeoutMs, undefined);
     assert.ok((details.diagnostic?.elapsedMs ?? -1) >= 0);
     assert.doesNotMatch(JSON.stringify(details), /Bearer|private-upstream-token|secret-endpoint|stack|cause/);
     return true;
@@ -742,22 +766,27 @@ test("Copilot refuses delivery and reports cleanup when shell cleanup fails", as
   await assertCleaned(sdk);
 });
 
-test("Copilot timeout aborts the active session and stops the owned client", async () => {
+test("Copilot generation completes after its former provider and HTTP budgets", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const sdk = mockSdk();
-  sdk.onSend = async () => new Promise(() => {});
-  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), timeoutMs: 2_000 }).generate(input), (error: unknown) => {
-    const details = generationFailureDetails(error);
-    assert.equal(details.code, "generation_timeout");
-    assert.equal(details.diagnostic?.stage, "task");
-    assert.equal(details.diagnostic?.stepIndex, 2);
-    assert.equal(details.diagnostic?.taskKind, "artifact");
-    assert.equal(details.diagnostic?.attempt, 1);
-    assert.equal(details.diagnostic?.timeoutMs, 2_000);
-    assert.ok((details.diagnostic?.elapsedMs ?? -1) >= 1_900);
-    return true;
-  });
-  assert.ok(sdk.calls.includes("send"));
-  assert.ok(sdk.calls.includes("abort"));
+  let started!: () => void;
+  let finish!: () => void;
+  const waiting = new Promise<void>((resolve) => { started = resolve; });
+  const completion = new Promise<void>((resolve) => { finish = resolve; });
+  sdk.onSend = async () => { started(); await completion; await sdk.submit(artifact); return undefined; };
+  sdk.session.sendAndWait = async () => { throw new Error("Generation must not call the SDK's timed helper"); };
+  let settled = false;
+  const generation = new CopilotPrototypeGenerationProvider({ ...options(sdk), timeoutMs: 180_000 }).generate(input);
+  void generation.then(() => { settled = true; }, () => { settled = true; });
+  await waiting;
+  context.mock.timers.tick(360_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  assert.equal(sdk.listenerCount, 1);
+  finish();
+  const result = await generation;
+  assert.equal(result.document.kind, "diagram");
+  assert.equal(sdk.calls.includes("abort"), false);
   await assertCleaned(sdk);
 });
 
@@ -768,6 +797,82 @@ test("Copilot caller cancellation aborts work without exposing the caller's abor
   await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, signal: controller.signal }), /request was cancelled/);
   assert.ok(sdk.calls.includes("abort"));
   await assertCleaned(sdk);
+});
+
+test("Copilot captures session errors while send acknowledgement remains pending and removes its listener", { timeout: 5_000 }, async () => {
+  const sdk = mockSdk();
+  sdk.session.send = async () => {
+    sdk.emit({ id: "session-error", timestamp: input.now, parentId: null, type: "session.error", data: { errorType: "test", message: "private-provider-response" } });
+    return new Promise(() => {});
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate(input), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_session_failed");
+    assert.equal(details.diagnostic?.stage, "planning");
+    assert.doesNotMatch(JSON.stringify(details), /private-provider-response/);
+    return true;
+  });
+  await assertCleaned(sdk);
+});
+
+test("Copilot detects a runtime disconnect after send acknowledgement without session events", { timeout: 5_000 }, async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.now() });
+  const sdk = mockSdk();
+  let acknowledged!: () => void;
+  const sent = new Promise<void>((resolve) => { acknowledged = resolve; });
+  sdk.session.send = async () => { acknowledged(); return "message-id"; };
+  let probes = 0;
+  sdk.client.ping = async () => { probes += 1; throw new Error("private SDK transport disconnected"); };
+  const generation = new CopilotPrototypeGenerationProvider(options(sdk)).generate(input);
+  const rejected = assert.rejects(generation, (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_session_failed");
+    assert.equal(details.diagnostic?.stage, "planning");
+    assert.equal(details.diagnostic?.timeoutMs, undefined);
+    assert.doesNotMatch(JSON.stringify(details), /private SDK transport/);
+    return true;
+  });
+  await sent;
+  // The SDK clears all session handlers when its JSON-RPC transport closes.
+  sdk.clearSessionListeners();
+  context.mock.timers.tick(10_000);
+  await rejected;
+  assert.equal(probes, 1);
+  assert.ok(sdk.calls.includes("abort"));
+  await assertCleaned(sdk);
+  context.mock.timers.tick(60_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(probes, 1, "Cleanup must stop liveness observation");
+});
+
+test("Copilot never overlaps runtime probes or turns a pending probe into a generation deadline", { timeout: 5_000 }, async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.now() });
+  const sdk = mockSdk();
+  const controller = new AbortController();
+  let acknowledged!: () => void;
+  const sent = new Promise<void>((resolve) => { acknowledged = resolve; });
+  sdk.session.send = async () => { acknowledged(); return "message-id"; };
+  let rejectProbe!: (error: Error) => void;
+  let probes = 0;
+  sdk.client.ping = async () => { probes += 1; return new Promise((_resolve, reject) => { rejectProbe = reject; }); };
+  let settled = false;
+  const generation = new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, signal: controller.signal });
+  void generation.then(() => { settled = true; }, () => { settled = true; });
+  const cancelled = assert.rejects(generation, { code: "generation_cancelled" });
+  await sent;
+  context.mock.timers.tick(10_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  context.mock.timers.tick(360_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(probes, 1);
+  assert.equal(settled, false);
+  controller.abort();
+  await cancelled;
+  await assertCleaned(sdk);
+  rejectProbe(new Error("private late RPC rejection"));
+  context.mock.timers.tick(60_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(probes, 1);
 });
 
 test("Copilot does not read a token or start a client for an already cancelled request", async () => {
@@ -791,11 +896,12 @@ test("Copilot cleans up startup failure and force stops after graceful shutdown 
   await assertCleaned(sdk, false);
 });
 
-test("Copilot disconnects a session that arrives after request timeout", async () => {
+test("Copilot disconnects a session that arrives after request cancellation", async () => {
   const sdk = mockSdk();
+  const controller = new AbortController();
   let finishCreate: ((session: CopilotSdkSession) => void) | undefined;
-  sdk.client.createSession = async () => new Promise((resolveSession) => { finishCreate = resolveSession; });
-  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), timeoutMs: 2_000 }).generate(input), /timed out/);
+  sdk.client.createSession = async () => new Promise((resolveSession) => { finishCreate = resolveSession; controller.abort(); });
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, signal: controller.signal }), /cancelled/);
   assert.ok(finishCreate);
   finishCreate(sdk.session);
   await new Promise<void>((resolveTurn) => setImmediate(resolveTurn));
@@ -815,6 +921,22 @@ test("Copilot model listing filters disabled models and releases the client", as
   assert.deepEqual(await listCopilotModels(options(sdk)), [{ id: "allowed", name: "Allowed model" }, { id: "default", name: "Default model" }]);
   assert.equal(sdk.calls.includes("create"), false);
   await assertCleaned(sdk, false);
+});
+
+for (const operation of ["list", "test"] as const) test(`Copilot ${operation} connection operation retains its deadline`, async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const sdk = mockSdk();
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => { started = resolve; });
+  const pending = async (): Promise<never> => { started(); return new Promise(() => {}); };
+  sdk.client.listModels = pending;
+  sdk.onSend = pending;
+  const result = operation === "list" ? listCopilotModels(options(sdk)) : testCopilotConnection(options(sdk));
+  const rejected = assert.rejects(result, { code: "generation_timeout" });
+  await waiting;
+  context.mock.timers.tick(2_000);
+  await rejected;
+  await assertCleaned(sdk, operation === "test");
 });
 
 test("Copilot connection test performs no-tool inference and checks the exact response", async () => {

@@ -3,6 +3,28 @@ import { GenerationInteractionBroker } from "./generation-interactions";
 import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 
 describe("generation interaction ownership and lifetime", () => {
+  it("keeps a generation and late questions active beyond five minutes until answered or cancelled", async () => {
+    vi.useFakeTimers();
+    const broker = new GenerationInteractionBroker();
+    try {
+      const scope = broker.createTaskScope({ actorId: "actor", taskId: "long-generation" });
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(scope.signal.aborted).toBe(false);
+      const answer = scope.onInteraction({ kind: "question", question: "Continue building?" });
+      const question = broker.pending("actor", "long-generation")[0]!;
+      expect(question.expiresAt).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(broker.respond("actor", question.id, { kind: "answer", answer: "Yes", wasFreeform: true })).toBe("accepted");
+      await expect(answer).resolves.toEqual({ kind: "answer", answer: "Yes", wasFreeform: true });
+      const permission = scope.onInteraction({ kind: "permission", toolName: "edit", description: "Apply the changes" });
+      const rejected = expect(permission).rejects.toThrow(/no longer active/);
+      expect(broker.cancelTask("actor", "long-generation")).toBe(true);
+      await rejected;
+      expect(scope.signal.aborted).toBe(true);
+      expect(broker.pending("actor", "long-generation")).toEqual([]);
+    } finally { broker.close(); vi.useRealTimers(); }
+  });
+
   it("requires the creating actor and a valid one-time response within the same server", async () => {
     const broker = new GenerationInteractionBroker();
     const controller = new AbortController();

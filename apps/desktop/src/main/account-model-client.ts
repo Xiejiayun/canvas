@@ -1,4 +1,5 @@
 import { parseGenerationInteractionResponse, type GenerationInteraction, type GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
+import { createGenerationFetch } from "@societas/product-runtime/generation-fetch";
 import type { ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { ModelSettingsDraft, PublicModelSettings } from "./model-settings.js";
 import { parseGenerationProgress, readGenerationResponse, type PrototypeGenerationProgress } from "../../../product/src/client/generation-progress.js";
@@ -95,7 +96,7 @@ export class AccountModelClient {
     return record(value, label);
   }
 
-  async #request(path: string, init: RequestInit = {}): Promise<AccountResponse> {
+  async #request(path: string, init: RequestInit = {}, fetchImpl: typeof fetch = this.#fetch): Promise<AccountResponse> {
     const actorId = this.#currentActor();
     this.#cachedConnection();
     let token: string;
@@ -103,12 +104,12 @@ export class AccountModelClient {
     finally { this.#assertActor(actorId); }
     let response: Response;
     try {
-      response = await this.#fetch(`${this.#origin}${path}`, {
+      response = await fetchImpl(`${this.#origin}${path}`, {
         ...init,
         credentials: "omit",
         headers: { ...Object.fromEntries(new Headers(init.headers)), authorization: `Bearer ${token}` },
         redirect: "error",
-        signal: init.signal ?? AbortSignal.timeout(300_000),
+        signal: init.signal === undefined ? AbortSignal.timeout(300_000) : init.signal,
       });
     } finally { this.#assertActor(actorId); }
     if (response.status === 401) throw new Error("Canvas account authentication expired. Sign in again.");
@@ -186,30 +187,37 @@ export class AccountModelClient {
   }
 
   async generatePrototype(input: AccountPrototypeInput, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }> {
-    const request = await this.#request("/api/account/model-connection/generate", {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/x-ndjson" },
-      body: JSON.stringify(input),
-      ...(signal === undefined ? {} : { signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]) }),
-    });
-    const response = this.#response(request);
-    let result: Awaited<ReturnType<typeof readGenerationResponse>>;
-    const interactionIds = new Set<string>();
+    const actorId = this.#currentActor();
+    const generationFetch = createGenerationFetch(this.#fetch);
     try {
-      result = await readGenerationResponse(response, (progress) => { this.#assertActor(request.actorId); onProgress?.(progress); }, onInteraction === undefined ? undefined : (interaction) => {
+      const request = await this.#request("/api/account/model-connection/generate", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+        body: JSON.stringify(input),
+        signal: signal ?? null,
+      }, generationFetch.fetch);
+      const response = this.#response(request);
+      let result: Awaited<ReturnType<typeof readGenerationResponse>>;
+      const interactionIds = new Set<string>();
+      try {
+        result = await readGenerationResponse(response, (progress) => { this.#assertActor(request.actorId); onProgress?.(progress); }, onInteraction === undefined ? undefined : (interaction) => {
+          this.#assertActor(request.actorId);
+          interactionIds.add(interaction.id);
+          this.#interactions.set(interaction.id, { actorId: request.actorId, interaction });
+          onInteraction(interaction);
+        });
+      } finally {
+        for (const id of interactionIds) this.#interactions.delete(id);
         this.#assertActor(request.actorId);
-        interactionIds.add(interaction.id);
-        this.#interactions.set(interaction.id, { actorId: request.actorId, interaction });
-        onInteraction(interaction);
-      });
+      }
+      if (result.statusCode === 499) throw new Error("Generation was cancelled.");
+      if (result.statusCode >= 400) throw new Error(`Canvas account prototype generation failed with HTTP ${result.statusCode}.`);
+      const body = record(result.body, "Account prototype response");
+      if (typeof body["providerId"] !== "string" || body["document"] === undefined) throw new Error("Account prototype response is malformed.");
+      return { document: structuredClone(body["document"]), providerId: body["providerId"], ...(body["progress"] === undefined ? {} : { progress: parseGenerationProgress(body["progress"]) }) };
     } finally {
-      for (const id of interactionIds) this.#interactions.delete(id);
-      this.#assertActor(request.actorId);
+      try { await generationFetch.close(); }
+      finally { this.#assertActor(actorId); }
     }
-    if (result.statusCode === 499) throw new Error("Generation was cancelled.");
-    if (result.statusCode >= 400) throw new Error(`Canvas account prototype generation failed with HTTP ${result.statusCode}.`);
-    const body = record(result.body, "Account prototype response");
-    if (typeof body["providerId"] !== "string" || body["document"] === undefined) throw new Error("Account prototype response is malformed.");
-    return { document: structuredClone(body["document"]), providerId: body["providerId"], ...(body["progress"] === undefined ? {} : { progress: parseGenerationProgress(body["progress"]) }) };
   }
 }

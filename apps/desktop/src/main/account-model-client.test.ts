@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AccountModelClient, CanvasAccountChangedError } from "./account-model-client";
 
@@ -150,6 +150,92 @@ describe("AccountModelClient", () => {
     actor = "account-b";
     await client.saveSettings(DRAFT);
     expect(savedVersion).toBe(0);
+  });
+});
+
+describe("account generation lifetime", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((delay) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), delay);
+      return controller.signal;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { stage: "headers", callerSignal: false },
+    { stage: "headers", callerSignal: true },
+    { stage: "stream", callerSignal: true },
+  ])("completes generation after five minutes while waiting for $stage (caller signal: $callerSignal)", async ({ stage, callerSignal }) => {
+    const started = deferred<void>();
+    const controller = new AbortController();
+    const body = { document: { kind: "ui" }, providerId: "account-model-connection" };
+    const client = new AccountModelClient("https://canvas.example.com", async () => "account-token", async (_input, init) => {
+      if (stage === "headers") {
+        const response = deferred<Response>();
+        init?.signal?.addEventListener("abort", () => response.reject(init.signal!.reason as Error), { once: true });
+        setTimeout(() => response.resolve(Response.json(body)), 360_001);
+        started.resolve();
+        return response.promise;
+      }
+      return new Response(new ReadableStream<Uint8Array>({ start(stream) {
+        init?.signal?.addEventListener("abort", () => stream.error(init.signal!.reason), { once: true });
+        setTimeout(() => {
+          stream.enqueue(new TextEncoder().encode(`${JSON.stringify({ type: "result", statusCode: 200, body })}\n`));
+          stream.close();
+        }, 360_001);
+        started.resolve();
+      } }), { headers: { "content-type": "application/x-ndjson" } });
+    });
+    let settled = false;
+    const pending = client.generatePrototype(GENERATION, undefined, callerSignal ? controller.signal : undefined)
+      .catch((error: unknown) => error).finally(() => { settled = true; });
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(300_001);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await pending).toEqual(body);
+  });
+
+  it.each(["headers", "stream"] as const)("honors manual cancellation while waiting for generation %s", async (stage) => {
+    const started = deferred<void>();
+    const controller = new AbortController();
+    const client = new AccountModelClient("https://canvas.example.com", async () => "account-token", async (_input, init) => {
+      if (stage === "headers") {
+        const response = deferred<Response>();
+        init?.signal?.addEventListener("abort", () => response.reject(init.signal!.reason as Error), { once: true });
+        started.resolve();
+        return response.promise;
+      }
+      return new Response(new ReadableStream<Uint8Array>({ start(stream) {
+        init?.signal?.addEventListener("abort", () => stream.error(init.signal!.reason), { once: true });
+        started.resolve();
+      } }), { headers: { "content-type": "application/x-ndjson" } });
+    });
+    const pending = client.generatePrototype(GENERATION, undefined, controller.signal).catch((error: unknown) => error);
+    await started.promise;
+    const reason = new Error("User cancelled generation");
+    controller.abort(reason);
+    expect(await pending).toBe(reason);
+  });
+
+  it("retains the timeout for account settings requests", async () => {
+    const started = deferred<void>();
+    const client = new AccountModelClient("https://canvas.example.com", async () => "account-token", async (_input, init) => {
+      const response = deferred<Response>();
+      init?.signal?.addEventListener("abort", () => response.reject(init.signal!.reason as Error), { once: true });
+      started.resolve();
+      return response.promise;
+    });
+    const pending = client.getSettings().catch((error: unknown) => error);
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(300_001);
+    expect(await pending).toMatchObject({ name: "TimeoutError" });
   });
 });
 

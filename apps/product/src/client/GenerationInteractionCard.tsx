@@ -14,8 +14,9 @@ export function GenerationInteractionCard({ interaction, onRespond }: {
   const [answer, setAnswer] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const [expired, setExpired] = useState(() => Date.now() >= Date.parse(interaction.expiresAt));
+  const [expired, setExpired] = useState(() => interaction.expiresAt !== undefined && Date.now() >= Date.parse(interaction.expiresAt));
   useEffect(() => {
+    if (interaction.expiresAt === undefined) return;
     const timer = setTimeout(() => setExpired(true), Math.max(0, Date.parse(interaction.expiresAt) - Date.now()));
     return () => clearTimeout(timer);
   }, [interaction.expiresAt]);
@@ -46,7 +47,7 @@ export function GenerationInteractionCard({ interaction, onRespond }: {
       {interaction.details === undefined ? null : <details><summary>Review operation</summary><pre>{interaction.details}</pre></details>}
       <div className="generation-permission-actions"><button type="button" disabled={sending || expired} onClick={() => void send({ kind: "permission", approved: true })}>Approve once</button><button type="button" disabled={sending || expired} onClick={() => void send({ kind: "permission", approved: false })}>Reject</button></div>
     </>}
-    <small>{expired ? "This request has expired." : <>Waiting until <time dateTime={interaction.expiresAt}>{new Date(interaction.expiresAt).toLocaleTimeString()}</time></>}</small>
+    <small>{expired ? "This request has expired." : interaction.expiresAt === undefined ? "Waiting for your response." : <>Waiting until <time dateTime={interaction.expiresAt}>{new Date(interaction.expiresAt).toLocaleTimeString()}</time></>}</small>
     {error ? <p role="alert">{error}</p> : null}
     <button className="generation-interaction-cancel" type="button" disabled={sending || expired} onClick={() => void send({ kind: "cancel" })}>Cancel generation</button>
   </section>;

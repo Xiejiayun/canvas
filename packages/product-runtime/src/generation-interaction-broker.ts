@@ -25,10 +25,10 @@ export class GenerationInteractionBroker {
   readonly #scopeClosers = new Set<() => void>();
   #closed = false;
 
-  open(actorId: string, signal: AbortSignal, expiresAt: number, publish: (interaction: GenerationInteraction) => void, cancel: () => void, taskId?: string): { onInteraction: GenerationInteractionHandler; close(): void } {
+  open(actorId: string, signal: AbortSignal, expiresAt: number | undefined, publish: (interaction: GenerationInteraction) => void, cancel: () => void, taskId?: string): { onInteraction: GenerationInteractionHandler; close(): void } {
     identity(actorId, "actor");
     if (taskId !== undefined) identity(taskId, "task");
-    if (!Number.isSafeInteger(expiresAt)) throw new Error("Invalid interaction expiry.");
+    if (expiresAt !== undefined && !Number.isSafeInteger(expiresAt)) throw new Error("Invalid interaction expiry.");
     const ids = new Set<string>();
     let closed = false;
     const close = () => {
@@ -43,12 +43,12 @@ export class GenerationInteractionBroker {
     return {
       close,
       onInteraction: async (raw) => {
-        if (closed || this.#closed || signal.aborted || Date.now() >= expiresAt) throw new Error("Generation interaction has expired.");
+        if (closed || this.#closed || signal.aborted || (expiresAt !== undefined && Date.now() >= expiresAt)) throw new Error("Generation interaction has expired.");
         if (ids.size >= 32 || this.#pending.size >= 1000) throw new Error("Too many pending generation interactions.");
-        const interaction: GenerationInteraction = { ...parseGenerationInteractionRequest(raw), id: randomUUID(), expiresAt: new Date(expiresAt).toISOString() };
+        const interaction: GenerationInteraction = { ...parseGenerationInteractionRequest(raw), id: randomUUID(), ...(expiresAt === undefined ? {} : { expiresAt: new Date(expiresAt).toISOString() }) };
         return new Promise<GenerationInteractionResponse>((resolve, reject) => {
           const clear = () => { clearTimeout(timer); ids.delete(interaction.id); this.#pending.delete(interaction.id); };
-          const timer = setTimeout(() => { clear(); reject(new Error("Generation interaction expired without a response.")); cancel(); }, Math.max(1, Math.min(2147483647, expiresAt - Date.now())));
+          const timer = expiresAt === undefined ? undefined : setTimeout(() => { clear(); reject(new Error("Generation interaction expired without a response.")); cancel(); }, Math.max(1, Math.min(2147483647, expiresAt - Date.now())));
           ids.add(interaction.id);
           this.#pending.set(interaction.id, { actorId, ...(taskId === undefined ? {} : { taskId }), interaction,
             respond: (response) => { clear(); resolve(response); if (response.kind === "cancel") cancel(); },
@@ -63,8 +63,8 @@ export class GenerationInteractionBroker {
   createTaskScope(options: { actorId: string; taskId: string; signal?: AbortSignal; expiresAt?: number }): GenerationTaskScope {
     identity(options.actorId, "actor"); identity(options.taskId, "task");
     if (this.#closed) throw new Error("Generation interactions are closed.");
-    const expiresAt = options.expiresAt ?? Date.now() + 300000;
-    if (!Number.isSafeInteger(expiresAt)) throw new Error("Invalid interaction expiry.");
+    const expiresAt = options.expiresAt;
+    if (expiresAt !== undefined && !Number.isSafeInteger(expiresAt)) throw new Error("Invalid interaction expiry.");
     const key = JSON.stringify([options.actorId, options.taskId]);
     this.#tasks.get(key)?.close();
     if (this.#tasks.size >= 1000) throw new Error("Too many active generation tasks.");
@@ -78,23 +78,23 @@ export class GenerationInteractionBroker {
       requestScope.close(); controller.abort(new Error("Generation task is no longer active."));
       if (this.#tasks.get(key) === scope) this.#tasks.delete(key);
     };
-    const timer = setTimeout(cancel, Math.max(1, Math.min(2147483647, expiresAt - Date.now())));
+    const timer = expiresAt === undefined ? undefined : setTimeout(cancel, Math.max(1, Math.min(2147483647, expiresAt - Date.now())));
     const scope = { onInteraction: requestScope.onInteraction, signal: controller.signal, close };
     this.#tasks.set(key, scope);
     controller.signal.addEventListener("abort", close, { once: true });
     options.signal?.addEventListener("abort", cancel, { once: true });
-    if (options.signal?.aborted || Date.now() >= expiresAt) cancel();
+    if (options.signal?.aborted || (expiresAt !== undefined && Date.now() >= expiresAt)) cancel();
     return scope;
   }
 
   pending(actorId: string, taskId: string): GenerationInteraction[] {
     identity(actorId, "actor"); identity(taskId, "task");
-    return [...this.#pending.values()].filter((entry) => entry.actorId === actorId && entry.taskId === taskId && Date.now() < Date.parse(entry.interaction.expiresAt)).map((entry) => structuredClone(entry.interaction));
+    return [...this.#pending.values()].filter((entry) => entry.actorId === actorId && entry.taskId === taskId && (entry.interaction.expiresAt === undefined || Date.now() < Date.parse(entry.interaction.expiresAt))).map((entry) => structuredClone(entry.interaction));
   }
 
   respond(actorId: string, id: string, raw: unknown): "accepted" | "unavailable" {
     const pending = this.#pending.get(id);
-    if (pending === undefined || pending.actorId !== actorId || Date.now() >= Date.parse(pending.interaction.expiresAt)) return "unavailable";
+    if (pending === undefined || pending.actorId !== actorId || (pending.interaction.expiresAt !== undefined && Date.now() >= Date.parse(pending.interaction.expiresAt))) return "unavailable";
     pending.respond(parseGenerationInteractionResponse(raw, pending.interaction)); return "accepted";
   }
 

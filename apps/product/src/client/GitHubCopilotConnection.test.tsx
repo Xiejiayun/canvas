@@ -31,6 +31,7 @@ describe("GitHub Copilot connection settings", () => {
     expect(markup).toContain("Disconnect");
     expect(markup).not.toContain('type="password"');
     expect(markup).not.toContain("Base URL");
+    expect(markup).not.toContain("Timeout");
   });
 
   it("opens the Copilot panel after authorization and keeps the desktop OpenAI dialog unchanged", () => {
@@ -42,6 +43,7 @@ describe("GitHub Copilot connection settings", () => {
     const desktop = renderToStaticMarkup(<ModelConnectionDialog open models={models} onClose={() => undefined} />);
     expect(desktop).toContain("Base URL");
     expect(desktop).toContain("API protocol");
+    expect(desktop).not.toContain("Timeout");
     expect(desktop).not.toContain("GitHub Copilot");
     expect(desktop).not.toContain(">Provider<");
   });

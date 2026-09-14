@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { CopilotClient, CopilotClientOptions, CopilotSession, SessionConfig, Tool } from "@github/copilot-sdk";
+import type { AssistantMessageEvent, CopilotClient, CopilotClientOptions, CopilotSession, SessionConfig, SessionEventHandler, Tool } from "@github/copilot-sdk";
 import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
 
 import { canvasResearchAgents, canvasToolPolicy, CANVAS_NATIVE_TOOLS, GITHUB_RESEARCH_TOOLS, nativeToolName } from "./copilot-tool-policy.js";
@@ -22,8 +22,10 @@ import {
   type PrototypeGenerationResult,
 } from "./prototype-generation-provider.js";
 
-export type CopilotSdkSession = Pick<CopilotSession, "sessionId" | "sendAndWait" | "abort" | "disconnect">;
-export type CopilotSdkClient = Pick<CopilotClient, "start" | "stop" | "forceStop" | "deleteSession" | "listModels"> & {
+export type CopilotSdkSession = Pick<CopilotSession, "sessionId" | "send" | "sendAndWait" | "abort" | "disconnect"> & {
+  on(handler: SessionEventHandler): () => void;
+};
+export type CopilotSdkClient = Pick<CopilotClient, "start" | "stop" | "forceStop" | "deleteSession" | "listModels" | "ping"> & {
   createSession(config: SessionConfig): Promise<CopilotSdkSession>;
 };
 
@@ -52,10 +54,10 @@ const PROCESS_ENV_KEYS = new Set([
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY",
 ]);
 
-function copilotDiagnostics(timeoutMs: number, model?: string) {
+function copilotDiagnostics(timeoutMs: number | undefined, model?: string) {
   const startedAt = Date.now();
   let pendingQuestions = 0;
-  const details: GenerationFailureDiagnostic = { provider: "copilot-sdk", stage: "configuration", timeoutMs, ...(model === undefined ? {} : { model }) };
+  const details: GenerationFailureDiagnostic = { provider: "copilot-sdk", stage: "configuration", ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(model === undefined ? {} : { model }) };
   return {
     details,
     beginUserInput: () => { pendingQuestions += 1; },
@@ -92,6 +94,30 @@ function waitFor<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T
   });
 }
 
+/** SDK sendAndWait always installs a timer; generation instead waits for an actual terminal event. */
+async function sendCopilotTurn(session: CopilotSdkSession, prompt: string, signal: AbortSignal): Promise<AssistantMessageEvent | undefined> {
+  signal.throwIfAborted();
+  let finish!: (outcome: "idle" | "error") => void;
+  const outcome = new Promise<"idle" | "error">((resolveOutcome) => { finish = resolveOutcome; });
+  let lastAssistantMessage: AssistantMessageEvent | undefined;
+  const unsubscribe = session.on((event) => {
+    if (event.type === "assistant.message") lastAssistantMessage = event;
+    else if (event.type === "session.idle" && event.data.mode !== "autopilot") finish("idle");
+    else if (event.type === "session.error") finish("error");
+  });
+  try {
+    return await waitFor(async () => {
+      await Promise.all([
+        session.send({ prompt }),
+        outcome.then((result) => { if (result === "error") throw new Error("Copilot session failed."); }),
+      ]);
+      return lastAssistantMessage;
+    }, signal);
+  } finally {
+    unsubscribe();
+  }
+}
+
 async function cleanupWithin(operation: () => Promise<unknown>): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -108,23 +134,24 @@ interface CopilotOperation {
   client: CopilotSdkClient;
   createSession(config: SessionConfig): Promise<CopilotSdkSession>;
   wait<T>(operation: () => Promise<T>): Promise<T>;
-  remainingMs(): number;
+  remainingMs(): number | undefined;
   directory: string;
   skillsDirectory: string;
   signal: AbortSignal;
 }
 
-async function withCopilot<T>(options: CopilotConnectionOptions, operation: (context: CopilotOperation) => Promise<T>, diagnostics = copilotDiagnostics(options.timeoutMs)): Promise<T> {
-  if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0) throw diagnostics.failure("generation_configuration_invalid");
+async function withCopilot<T>(options: Omit<CopilotConnectionOptions, "timeoutMs"> & { timeoutMs?: number | undefined }, operation: (context: CopilotOperation) => Promise<T>, diagnostics = copilotDiagnostics(options.timeoutMs)): Promise<T> {
+  if (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0)) throw diagnostics.failure("generation_configuration_invalid");
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(diagnostics.failure("generation_timeout")), options.timeoutMs);
+  const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => controller.abort(diagnostics.failure("generation_timeout")), options.timeoutMs);
   const cancel = () => controller.abort(diagnostics.failure("generation_cancelled"));
   options.signal?.addEventListener("abort", cancel, { once: true });
   if (options.signal?.aborted) cancel();
-  const expiresAt = Date.now() + options.timeoutMs;
+  const expiresAt = options.timeoutMs === undefined ? undefined : Date.now() + options.timeoutMs;
   let directory: string | undefined;
   let client: CopilotSdkClient | undefined;
   let session: CopilotSdkSession | undefined;
+  let runtimeCheck: ReturnType<typeof setInterval> | undefined;
   let closed = false;
   let succeeded = false;
   try {
@@ -163,10 +190,21 @@ async function withCopilot<T>(options: CopilotConnectionOptions, operation: (con
         await removeIsolatedDirectory(directory!);
       }
     }, controller.signal);
+    if (options.timeoutMs === undefined) {
+      let checkingRuntime = false;
+      runtimeCheck = setInterval(() => {
+        if (closed || checkingRuntime || controller.signal.aborted) return;
+        checkingRuntime = true;
+        // A disconnected SDK clears session listeners without a terminal event. RPC failure is terminal; elapsed time is not.
+        void Promise.resolve().then(() => ownedClient.ping()).catch(() => {
+          if (!closed && !controller.signal.aborted) controller.abort(diagnostics.failure("generation_session_failed"));
+        }).finally(() => { checkingRuntime = false; });
+      }, 10_000);
+    }
     const result = await operation({
       client,
       wait: (pending) => waitFor(pending, controller.signal),
-      remainingMs: () => Math.max(1, expiresAt - Date.now()),
+      remainingMs: () => expiresAt === undefined ? undefined : Math.max(1, expiresAt - Date.now()),
       directory: workingDirectory,
       skillsDirectory,
       signal: controller.signal,
@@ -207,7 +245,8 @@ async function withCopilot<T>(options: CopilotConnectionOptions, operation: (con
     throw diagnostics.failure(copilotFailureCode(diagnostics.details.stage));
   } finally {
     closed = true;
-    clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
+    if (runtimeCheck !== undefined) clearInterval(runtimeCheck);
     options.signal?.removeEventListener("abort", cancel);
     let cleanupFailed = false;
     if (session !== undefined) {
@@ -312,14 +351,14 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
   }
 
   async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {
-    const diagnostics = copilotDiagnostics(this.#options.timeoutMs, this.#options.model);
+    const diagnostics = copilotDiagnostics(undefined, this.#options.model);
     if (input.modelId !== undefined && input.modelId !== this.#options.model) {
       throw diagnostics.failure("generation_model_mismatch");
     }
     const signal = input.signal ?? this.#options.signal;
     let latestProgress: PrototypeGenerationProgress | undefined;
     try {
-    return await withCopilot({ ...this.#options, ...(signal === undefined ? {} : { signal }) }, async (context) => {
+    return await withCopilot({ ...this.#options, timeoutMs: undefined, ...(signal === undefined ? {} : { signal }) }, async (context) => {
       diagnostics.details.stage = "workspace";
       const shell = await (this.#options.createShellTools ?? resolveCopilotShellTools)({ directory: context.directory, signal: context.signal, ...(input.onInteraction === undefined ? {} : { onInteraction: input.onInteraction }) });
       const shellAvailable = shell.backend !== "none";
@@ -521,7 +560,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         diagnostics.details.stage = "planning";
         for (let attempt = 0; attempt < 2 && tasks.length === 0; attempt += 1) {
           diagnostics.details.attempt = attempt + 1;
-          await context.wait(() => session.sendAndWait({ prompt: `${requestContext}\n\nPlan the request now. First analyze the user's intent, desired result, and constraints. Then call ${PLAN_TOOL} with concrete work items specific to this request, in the user's language. Do not use generic understand/structure/validate/render phases as TODOs. Do not generate the artifact yet.` }, context.remainingMs()));
+          await sendCopilotTurn(session, `${requestContext}\n\nPlan the request now. First analyze the user's intent, desired result, and constraints. Then call ${PLAN_TOOL} with concrete work items specific to this request, in the user's language. Do not use generic understand/structure/validate/render phases as TODOs. Do not generate the artifact yet.`, context.signal);
         }
         if (tasks.length === 0) throw diagnostics.failure("generation_plan_invalid");
         for (activeTask = 0; activeTask < tasks.length; activeTask += 1) {
@@ -541,7 +580,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           let prompt = `Execute only TODO ${step.id}: ${task.label}\nTask kind: ${task.kind}. ${task.kind === "artifact" ? `If you created a candidate graph file, call ${SUBMIT_FILE_TOOL} with its path (usually artifact.json). Otherwise call ${SUBMIT_TOOL} with the complete validated graph. Follow the user's requested submission workflow.` : `Call ${COMPLETE_TOOL} with taskId "${step.id}" and a concise result when done.`}`;
           for (let attempt = 0; attempt < 2; attempt += 1) {
             diagnostics.details.attempt = attempt + 1;
-            const response = await context.wait(() => session.sendAndWait({ prompt }, context.remainingMs()));
+            const response = await sendCopilotTurn(session, prompt, context.signal);
             if (task.kind === "artifact") {
               const content = terminalJson(response?.data.content);
               if (document === undefined && content.length > 0 && submissions < 2 && agents.size === 0 && validatedCandidatePath === undefined) {

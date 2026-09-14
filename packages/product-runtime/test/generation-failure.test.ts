@@ -61,21 +61,24 @@ for (const phase of ["authentication", "request", "response", "artifact_validati
   assert.equal(calls, phase === "authentication" ? 0 : phase === "artifact_validation" ? 2 : 1);
 });
 
-test("OpenAI request timeouts preserve elapsed time and configured timeout", async () => {
+test("OpenAI caller cancellation preserves elapsed time and stage without retaining a timeout or private reason", async () => {
+  const controller = new AbortController();
   const provider = new OpenAiPrototypeGenerationProvider({
     protocol: "openai-responses", baseUrl: "https://provider.example.test", model: "gpt-5.6-sol", timeoutMs: 10,
     fetchImpl: (async (_url, options) => new Promise<Response>((_resolve, reject) => {
-      const watchdog = setTimeout(() => reject(new Error("Timeout was not enforced")), 1_000);
-      options!.signal!.addEventListener("abort", () => { clearTimeout(watchdog); reject(options!.signal!.reason); }, { once: true });
+      assert.equal(options?.signal, controller.signal);
+      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+      controller.abort(new Error("secret-token private cancellation reason"));
     })) as typeof fetch,
   });
-  await assert.rejects(provider.generate(input), (error: unknown) => {
+  await assert.rejects(provider.generate({ ...input, signal: controller.signal }), (error: unknown) => {
     const details = generationFailureDetails(error);
-    assert.equal(details.code, "generation_timeout");
+    assert.equal(details.code, "generation_cancelled");
     assert.equal(details.diagnostic?.stage, "request");
-    assert.equal(details.diagnostic?.timeoutMs, 10);
+    assert.equal(details.diagnostic?.timeoutMs, undefined);
     assert.equal(details.diagnostic?.attempt, 1);
     assert.ok((details.diagnostic?.elapsedMs ?? -1) >= 0);
+    assert.doesNotMatch(JSON.stringify(details), /secret-token|private cancellation reason|private user prompt|cause|stack/);
     return true;
   });
 });

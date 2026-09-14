@@ -7,3 +7,15 @@ The signed-in requester polls `GET /api/account/generation-interactions?taskId=.
 An accepted durable task cancellation aborts the active provider scope immediately. Failed or unauthorized cancellation does not abort another user's work. Worker and server shutdown close pending scopes before waiting for provider completion. UI polling clears task cards on terminal status and ignores older polls for already answered dialogs.
 
 Dialogs are intentionally in memory for the current single-replica deployment. They are not durable across restart: old replies return unavailable, and a reclaimed or retried worker attempt asks again with new IDs. Multiple Product replicas would require a shared broker or request routing tied to the worker before enabling these dialogs across replicas.
+
+Generation has no fixed elapsed-time limit. The provider, generation HTTP routes,
+desktop request and task monitor wait for completion, failure or cancellation.
+Existing connection `timeoutMs` fields remain compatible with saved settings and
+older clients; generation does not use them as a deadline. Connection probes and
+ordinary API operations retain their own deadlines.
+
+Generation dialogs omit `expiresAt` and remain answerable while their scope is
+active. Callers that explicitly supply an expiry still receive an expiring dialog.
+Client disconnect, task cancellation and server shutdown abort active providers
+and reject pending dialogs. NDJSON responses send a blank line every 15 seconds
+to keep an otherwise quiet stream active; clients ignore blank lines.
