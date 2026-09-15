@@ -139,7 +139,7 @@ export function GitHubCopilotConnection({ api, accountAvailable, accountId, acco
       {desktop && accountAvailable ? <button type="button" className="secondary" disabled={busy} onClick={() => run("loading", async () => { await refreshConnection.current?.refresh(); })}><RefreshCw size={15} />Refresh connection</button> : null}
       {hasConnection ? <button type="button" className="secondary" disabled={busy} onClick={disconnect}>{status === "disconnecting" ? <LoaderCircle size={15} className="spin" /> : null}Disconnect</button> : null}
       {accountAvailable && enabled ? <button type="button" className="secondary" disabled={busy} onClick={connect}>{status === "connecting" ? <LoaderCircle size={15} className="spin" /> : <ExternalLink size={15} />}{hasConnection ? "Reconnect GitHub" : "Connect GitHub"}</button> : null}
-      {accountAvailable && enabled && authorized ? <><button type="button" className="secondary" disabled={busy || !valid} onClick={test}>{status === "testing" ? <LoaderCircle size={15} className="spin" /> : <PlugZap size={15} />}Test connection</button><button type="submit" disabled={busy || !valid || verified !== signature}>{status === "saving" ? <LoaderCircle size={15} className="spin" /> : null}Use Copilot</button></> : null}
+      {accountAvailable && enabled && authorized ? <><button type="button" className="secondary" aria-busy={status === "testing"} disabled={busy || !valid} onClick={test}>{status === "testing" ? <LoaderCircle size={15} className="spin" /> : <PlugZap size={15} />}Test connection</button><button type="submit" disabled={busy || !valid || verified !== signature}>{status === "saving" ? <LoaderCircle size={15} className="spin" /> : null}Use Copilot</button></> : null}
     </footer>
   </form>;
 }
