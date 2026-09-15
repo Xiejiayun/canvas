@@ -13,6 +13,9 @@ export interface UiPrototypeHtmlOptions {
   sourceRevisionId?: string;
   mode?: "interactive" | "print";
   pageIds?: string[];
+  /** Render only the app surface without preview controls. */
+  embedded?: boolean;
+  initialPageId?: string;
 }
 
 function escapeHtml(value: string): string {
@@ -97,9 +100,10 @@ export function renderUiPrototypeHtml(document: UiPrototypeDocument, options: Ui
   const pageIds = options.pageIds ?? document.pageOrder;
   if (pageIds.length === 0 || pageIds.some(id => document.pages[id] === undefined) || new Set(pageIds).size !== pageIds.length) throw new Error("UI renderer page selection is invalid");
   if (!print && options.pageIds !== undefined) throw new Error("Page selection is only supported in print mode");
+  if (options.initialPageId !== undefined && document.pages[options.initialPageId] === undefined) throw new Error("UI renderer initial page is invalid");
   const title = escapeHtml(options.title ?? document.name);
   const metadata = [options.builderVersion === undefined ? "" : `<meta name="canvas:builder" content="${escapeHtml(options.builderVersion)}">`, options.sourceRevisionId === undefined ? "" : `<meta name="canvas:source-revision" content="${escapeHtml(options.sourceRevisionId)}">`].join("");
   const csp = `default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; base-uri 'none'; form-action 'none'${print ? "" : "; script-src 'unsafe-inline'"}`;
-  const content = print ? printPages(document, pageIds) : `<div id="prototype-root"></div><script>(()=>{const prototype=${scriptJson(document)};${UI_PROTOTYPE_SCRIPT}\nmountUiPrototype(document.getElementById("prototype-root"),prototype);})();</script>`;
+  const content = print ? printPages(document, pageIds) : `<div id="prototype-root"></div><script>(()=>{const prototype=${scriptJson(document)};${UI_PROTOTYPE_SCRIPT}\nmountUiPrototype(document.getElementById("prototype-root"),prototype,${scriptJson({ embedded: options.embedded ?? false, initialPageId: options.initialPageId })});})();</script>`;
   return `<!doctype html>\n<html lang="${escapeHtml(document.experience?.language ?? "en")}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"><meta name="color-scheme" content="light"><meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}">${metadata}<title>${title}</title><style>${UI_PROTOTYPE_CSS}</style></head><body${print ? ' class="canvas-render-body"' : ""}>${content}</body></html>\n`;
 }
