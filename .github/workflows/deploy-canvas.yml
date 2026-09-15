@@ -1,14 +1,15 @@
 name: Deploy Canvas
+run-name: Deploy Canvas from CI ${{ github.event.workflow_run.id || inputs.ci_run_id }}
 
 on:
-  workflow_call:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
     inputs:
-      product-image:
-        description: Verified digest-pinned Product image
-        required: true
-        type: string
-      browser-runner-image:
-        description: Verified digest-pinned Browser Runner image
+      ci_run_id:
+        description: Successful CI run ID on main whose verified images should be deployed
         required: true
         type: string
       bootstrap_generation_drain:
@@ -21,7 +22,11 @@ permissions:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: >-
+      ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+           github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+           github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:
@@ -29,6 +34,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
       id-token: write
     env:
       AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
@@ -43,29 +49,57 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Check out repository
+      - name: Check out trusted release validation tooling
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Resolve the successful CI run and source commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id || inputs.ci_run_id }}
+        run: node scripts/canvas_release.mjs resolve "$RUNNER_TEMP/canvas-ci-run.json"
 
       # This check runs after acquiring the production lock. API failures fail closed.
       - name: Skip superseded releases
         id: current
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
         run: |
           set -euo pipefail
           latest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
-          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+          if [[ "$latest" != "$SOURCE_SHA" ]]; then
             echo "deploy=false" >> "$GITHUB_OUTPUT"
-            echo "Skipped superseded commit $GITHUB_SHA; main is $latest." >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipped superseded commit $SOURCE_SHA; main is $latest." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Set up Node.js
+      - name: Check out the verified source commit
         if: steps.current.outputs.deploy == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 24
+          ref: ${{ steps.source.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Download and validate the exact CI release artifact
+        if: steps.current.outputs.deploy == 'true'
+        id: images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ steps.source.outputs.run_id }}
+          RELEASE_ARTIFACT: ${{ steps.source.outputs.artifact_name }}
+        run: |
+          set -euo pipefail
+          gh run download "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$RELEASE_ARTIFACT" --dir "$RUNNER_TEMP/canvas-release"
+          node scripts/canvas_release.mjs verify "$RUNNER_TEMP/canvas-ci-run.json" "$RUNNER_TEMP/canvas-release/release.json"
 
       - name: Validate deployment configuration
         if: steps.current.outputs.deploy == 'true'
@@ -87,8 +121,8 @@ jobs:
         if: steps.current.outputs.deploy == 'true'
         id: release
         env:
-          PRODUCT_IMAGE: ${{ inputs.product-image }}
-          BROWSER_RUNNER_IMAGE: ${{ inputs.browser-runner-image }}
+          PRODUCT_IMAGE: ${{ steps.images.outputs.product_image }}
+          BROWSER_RUNNER_IMAGE: ${{ steps.images.outputs.browser_runner_image }}
           REVISION_SUFFIX: release-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
@@ -202,9 +236,14 @@ jobs:
 
       - name: Write deployment summary
         if: success() && steps.current.outputs.deploy == 'true'
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+          CI_RUN_ID: ${{ steps.source.outputs.run_id }}
+          CI_RUN_ATTEMPT: ${{ steps.source.outputs.run_attempt }}
         run: |
           {
             echo "Canvas production deployment completed."
+            echo "Source: $SOURCE_SHA (CI run $CI_RUN_ID, attempt $CI_RUN_ATTEMPT)"
             echo "Revision: $(jq -er '.revisionName' "$RUNNER_TEMP/canvas-release.json")"
             echo "Product: $(jq -er '.productUrl' "$RUNNER_TEMP/canvas-release.json")"
           } >>"$GITHUB_STEP_SUMMARY"

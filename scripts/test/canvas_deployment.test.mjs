@@ -233,14 +233,14 @@ test("verifies deployed health, Google configuration and protected Copilot endpo
 
 test("deploys verified image inputs to the existing production app and keeps bootstrap deployment manual", () => {
   const workflow = workspaceFile(".github/workflows/deploy-canvas.yml");
-  assert.match(workflow, /on:\s+workflow_call:/u);
-  assert.match(workflow, /if: .*github\.ref == 'refs\/heads\/main'/u);
+  assert.match(workflow, /on:\s+workflow_run:/u);
+  assert.match(workflow, /github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/u);
   assert.doesNotMatch(workflow, /\n\s+environment:/u);
   assert.doesNotMatch(workflow, /pull_request|deployment (?:group|sub) create|\.bicep|secrets\./u);
   assert.match(workflow, /id-token: write/u);
   assert.ok(workflow.includes("GOOGLE_ACCESS_RESTRICTED: ${{ vars.GOOGLE_ACCESS_RESTRICTED || 'false' }}"));
-  assert.ok(workflow.includes("PRODUCT_IMAGE: ${{ inputs.product-image }}"));
-  assert.ok(workflow.includes("BROWSER_RUNNER_IMAGE: ${{ inputs.browser-runner-image }}"));
+  assert.ok(workflow.includes("PRODUCT_IMAGE: ${{ steps.images.outputs.product_image }}"));
+  assert.ok(workflow.includes("BROWSER_RUNNER_IMAGE: ${{ steps.images.outputs.browser_runner_image }}"));
   assert.match(workflow, /az containerapp secret set/u);
   for (const [command] of workflow.matchAll(/az (?:acr|containerapp|rest)\b[^\n]*/gu)) assert.match(command, /--subscription "\$AZURE_SUBSCRIPTION_ID"/u);
   assert.match(workflow, /Restore previous template on deployment failure/u);

@@ -49,17 +49,23 @@ PTY for stdin, as required by Azure CLI, while preserving parseable output.
 
 An older image does not have the local control server. Automatic deployment fails
 closed in that case. For the first installation only, a maintainer must pause
-generation traffic, let existing requests finish, then manually run **CI** on
-`main` with both `deploy` and `bootstrap_generation_drain` enabled. CI passes the
-bootstrap input to the reusable deployment workflow only for this explicit
-manual release after its validation and image checks pass. This is an explicit
-maintenance rollout; the legacy process cannot enforce the admission pause.
+generation traffic and let existing requests finish. Obtain a successful **CI**
+run for the current `main`, then manually run **Deploy Canvas** on `main` with
+that run's ID in `ci_run_id` and `bootstrap_generation_drain` enabled. Deploy
+consumes the verified images from that CI run's release artifact. The bootstrap
+input applies only to this explicit manual release. This is a maintenance
+rollout; the legacy process cannot enforce the admission pause.
+
+`ECONNREFUSED` at `127.0.0.1:3001` means the local drain listener is unavailable;
+it does not mean Azure exec failed. Check the serving revision to establish
+whether it predates the listener before using the first-rollout exception.
 
 The exception applies only when the local control port refuses the connection and
-the Product health endpoint succeeds. It cannot bypass an active generation, an
-invalid control response, a different replica, or a lease owned by another
-release. After installation, leave this input disabled; normal pushes use the
-enforced protocol.
+the Product health endpoint succeeds. With the control server available, the
+flag cannot bypass active-generation, protocol, replica, or lease checks. On a
+legacy instance, the maintainer must establish that generation has stopped;
+the health check cannot prove this. After installation, leave this input
+disabled; normal pushes use the enforced protocol.
 
 ## Incident evidence: 2026-09-15
 

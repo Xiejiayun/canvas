@@ -126,6 +126,8 @@ test("only explicit legacy bootstrap can bypass ECONNREFUSED with healthy Produc
   }
   const unhealthy = controlFixture([refused(), { status: "failed" }]);
   await assert.rejects(executeDrainControl({ command: "drain", leaseId: STATE.leaseId, bootstrapLegacy: true }, unhealthy.dependencies), /health check failed/u);
+  const unavailable = controlFixture([refused(), refused()]);
+  await assert.rejects(executeDrainControl({ command: "drain", leaseId: STATE.leaseId, bootstrapLegacy: true }, unavailable.dependencies), /health check failed/u);
 });
 
 test("assert renews an owned empty drain and legacy assertion never bypasses available control", async () => {
@@ -310,6 +312,59 @@ test("complete remote command runs as actual Node code and keeps injected inputs
     assert.throws(() => parseDrainExecOutput(error.stdout, NONCE), /Unknown generation drain operation/u);
     return true;
   });
+});
+
+test("a real remote connection refusal explains the explicit legacy rollout even when Azure exits zero", async () => {
+  const server = createServer();
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const port = server.address().port;
+  await new Promise((done) => server.close(done));
+  const redirect = `const originalFetch=fetch;globalThis.fetch=(url,options)=>originalFetch(String(url).replace(/127\\.0\\.0\\.1:300[01]/u,'127.0.0.1:${port}'),options);`;
+  for (const bootstrapLegacy of [false, true]) {
+    const command = drainExecCommand({ command: "drain", leaseId: STATE.leaseId, bootstrapLegacy }, NONCE);
+    const source = /^node -e "([^"]+)"$/u.exec(command)?.[1];
+    assert.ok(source);
+    const failure = await promisify(execFile)(process.execPath, ["-e", `${redirect}${source}`]).catch((error) => error);
+    assert.equal(failure.code, 1);
+    const message = JSON.parse(failure.stdout.trim().slice(`CANVAS_GENERATION_DRAIN:${NONCE}:`.length));
+    assert.equal(message.protocolStatus, "error");
+    assert.equal(message.errorCode, bootstrapLegacy ? undefined : "ECONNREFUSED");
+    const fixture = cliFixture();
+    const original = fixture.dependencies.runAzure;
+    fixture.dependencies.runAzure = async (args) => args[1] === "exec" ? { code: 0, stdout: failure.stdout } : original(args);
+    await assert.rejects(runCanvasGenerationDrain(["assert", "state.json"], fixture.dependencies), (error) => {
+      assert.match(error.message, /Azure exec exit 0/u);
+      if (bootstrapLegacy) {
+        assert.match(error.message, /Legacy product health check failed/u);
+        assert.doesNotMatch(error.message, /3001|bootstrap_generation_drain/u);
+      } else {
+        assert.match(error.message, /127\.0\.0\.1:3001 refused the connection \(ECONNREFUSED\)/u);
+        assert.match(error.message, /Older Product images/u);
+        assert.match(error.message, /pause new generation requests, let active generations finish/u);
+        assert.match(error.message, /manually run Deploy Canvas on main with bootstrap_generation_drain=true/u);
+      }
+      return true;
+    });
+  }
+});
+
+test("remote failure markers include only the allowlisted cause code, never raw causes or stacks", async () => {
+  const command = drainExecCommand({ command: "drain", leaseId: STATE.leaseId }, NONCE);
+  const source = /^node -e "([^"]+)"$/u.exec(command)?.[1];
+  assert.ok(source);
+  for (const code of ["ECONNREFUSED", "https://private.example/?access_token=private-token"]) {
+    const cause = { code, message: "private-token", stack: "private-stack", address: "private-address" };
+    const setup = `globalThis.fetch=async()=>{throw new TypeError('fetch failed',{cause:${JSON.stringify(cause)}})};`;
+    const failure = await promisify(execFile)(process.execPath, ["-e", `${setup}${source}`]).catch((error) => error);
+    assert.equal(failure.code, 1);
+    const message = JSON.parse(failure.stdout.trim().slice(`CANVAS_GENERATION_DRAIN:${NONCE}:`.length));
+    assert.equal(message.errorCode, code === "ECONNREFUSED" ? code : undefined);
+    assert.doesNotMatch(failure.stdout, /private|access_token|stack|address/u);
+    assert.throws(() => parseDrainExecOutput(failure.stdout, NONCE), (error) => {
+      assert.doesNotMatch(error.message, /private|access_token|stack|address/u);
+      return true;
+    });
+  }
 });
 
 test("real loopback HTTP verifies POST, PUT and DELETE response parsing", async () => {

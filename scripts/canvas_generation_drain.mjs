@@ -73,7 +73,8 @@ export async function executeDrainControl(operation, dependencies = {}) {
 
   async function legacyWhenRefused(error) {
     if (!operation.bootstrapLegacy || !(error?.code === "ECONNREFUSED" || error?.cause?.code === "ECONNREFUSED")) return false;
-    const health = await fetchImpl("http://127.0.0.1:3000/health", { signal: AbortSignal.timeout(10_000) });
+    const health = await fetchImpl("http://127.0.0.1:3000/health", { signal: AbortSignal.timeout(10_000) })
+      .catch(() => { throw new Error("Legacy product health check failed."); });
     if (health.status !== 200 || (await health.json())?.status !== "ok") throw new Error("Legacy product health check failed.");
     return true;
   }
@@ -121,6 +122,9 @@ export function parseDrainExecOutput(output, operationId) {
   if (markers.length !== 1 || !markers[0].startsWith(`${MARKER}${operationId}:`)) throw new Error("Azure exec did not return exactly one matching generation drain marker.");
   let message;
   try { message = JSON.parse(markers[0].slice(`${MARKER}${operationId}:`.length)); } catch { throw new Error("Azure exec returned an invalid generation drain marker."); }
+  if (message?.operationId === operationId && message.protocolStatus === "error" && message.errorCode === "ECONNREFUSED") {
+    throw new Error("Generation drain control at 127.0.0.1:3001 refused the connection (ECONNREFUSED). Older Product images do not have this listener. For a one-time legacy rollout, pause new generation requests, let active generations finish, then manually run Deploy Canvas on main with bootstrap_generation_drain=true.");
+  }
   if (message?.operationId !== operationId || message.protocolStatus !== "ok" || typeof message.result?.legacy !== "boolean") {
     throw new Error(typeof message?.error === "string" ? `Generation drain failed: ${message.error}` : "Azure exec did not confirm generation drain success.");
   }
@@ -133,7 +137,7 @@ export function parseDrainExecOutput(output, operationId) {
 
 export function drainExecCommand(operation, operationId) {
   requireValue(operationId, "operation id", UUID);
-  const source = `(${executeDrainControl.toString()})(${JSON.stringify(operation)}).then(result=>{console.log(${JSON.stringify(`${MARKER}${operationId}:`)}+JSON.stringify({operationId:${JSON.stringify(operationId)},protocolStatus:'ok',result}))}).catch(error=>{console.log(${JSON.stringify(`${MARKER}${operationId}:`)}+JSON.stringify({operationId:${JSON.stringify(operationId)},protocolStatus:'error',error:error.message}));process.exitCode=1})`;
+  const source = `(${executeDrainControl.toString()})(${JSON.stringify(operation)}).then(result=>{console.log(${JSON.stringify(`${MARKER}${operationId}:`)}+JSON.stringify({operationId:${JSON.stringify(operationId)},protocolStatus:'ok',result}))}).catch(error=>{console.log(${JSON.stringify(`${MARKER}${operationId}:`)}+JSON.stringify({operationId:${JSON.stringify(operationId)},protocolStatus:'error',error:error.message,errorCode:error.code==='ECONNREFUSED'||error.cause?.code==='ECONNREFUSED'?'ECONNREFUSED':undefined}));process.exitCode=1})`;
   // Azure puts the entire command in the WebSocket query. Uncompressed
   // source exceeds its query limit and fails the handshake before Node runs.
   const encoded = brotliCompressSync(Buffer.from(source), { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).toString("base64url");
