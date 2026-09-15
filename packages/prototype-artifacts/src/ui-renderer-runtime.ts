@@ -1,6 +1,6 @@
 /** Trusted, dependency-free source. The same bytes power Preview, HTML and the exported React host. */
 export const UI_PROTOTYPE_RUNTIME_SOURCE = String.raw`
-export function mountUiPrototype(root, prototype) {
+export function mountUiPrototype(root, prototype, options = {}) {
   const doc = root.ownerDocument;
   const win = doc.defaultView;
   const responsive = prototype.experience?.layout === "responsive";
@@ -9,10 +9,10 @@ export function mountUiPrototype(root, prototype) {
   const errors = Object.create(null);
   const history = [];
   const fields = prototype.pageOrder.flatMap(pageId => Object.values(prototype.pages[pageId].nodes).filter(node => node.type === "input").map(node => ({node, pageId})));
-  let activePageId = prototype.experience?.flows?.[0]?.entryPageId || prototype.pageOrder[0];
+  let activePageId = options.initialPageId || prototype.experience?.flows?.[0]?.entryPageId || prototype.pageOrder[0];
   let pending = false;
   let failNext = false;
-  let fitMode = true;
+  let fitMode = !options.embedded;
   let submission = 0;
   let timer;
   let feedback = "";
@@ -55,7 +55,7 @@ export function mountUiPrototype(root, prototype) {
     if (style.borderColor) { item.style.borderStyle = "solid"; item.style.borderWidth = "1px"; }
   }
   root.replaceChildren();
-  root.className = "deliverable-app " + (responsive ? "deliverable-responsive" : "deliverable-fixed");
+  root.className = "deliverable-app " + (responsive ? "deliverable-responsive" : "deliverable-fixed") + (options.embedded ? " deliverable-embedded" : "");
   const skip = element("a", "deliverable-skip", "Skip to prototype"); skip.href = "#prototype-page";
   const toolbar = element("header", "deliverable-toolbar");
   const identity = element("div", "deliverable-title");
