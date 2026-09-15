@@ -77,6 +77,155 @@ describe("home canvas library in the browser", () => {
     }
   }, 30_000);
 
+  it.each([
+    { width: 1366, height: 768 },
+    { width: 1440, height: 900 },
+    { width: 1920, height: 1080 },
+    { width: 2048, height: 1176 },
+  ])("fits the default home and all six previews in a $width × $height desktop viewport", async viewport => {
+    const page = await browser.newPage({ viewport });
+    try {
+      await page.goto(url);
+      const cards = page.locator(".home-recent-card");
+      await cards.first().waitFor({ timeout: 20_000 });
+      await expect.poll(() => cards.count()).toBe(6);
+      await page.evaluate(() => document.fonts.ready);
+      await expect.poll(() => page.locator(".home-main").evaluate((element: HTMLElement) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+      const layout = await page.evaluate(() => {
+        const bounds = (element: Element) => {
+          const { top, right, bottom, left, height } = element.getBoundingClientRect();
+          return { top, right, bottom, left, height };
+        };
+        const cards = document.querySelectorAll(".home-recent-card");
+        return {
+          containers: [document.documentElement, document.body, document.querySelector<HTMLElement>(".home-main")!].map(element => ({
+            verticalOverflow: element.scrollHeight - element.clientHeight,
+            horizontalOverflow: element.scrollWidth - element.clientWidth,
+            scrollTop: element.scrollTop,
+          })),
+          controls: [cards[0]!, cards[cards.length - 1]!, document.querySelector(".home-create")!, document.querySelector(".home-footer")!].map(bounds),
+          previews: Array.from(document.querySelectorAll(".recent-card-preview"), bounds),
+        };
+      });
+      for (const container of layout.containers) {
+        expect(container.verticalOverflow).toBeLessThanOrEqual(1);
+        expect(container.horizontalOverflow).toBeLessThanOrEqual(1);
+        expect(container.scrollTop).toBe(0);
+      }
+      for (const control of layout.controls) {
+        expect(control.top).toBeGreaterThanOrEqual(0);
+        expect(control.left).toBeGreaterThanOrEqual(0);
+        expect(control.bottom).toBeLessThanOrEqual(viewport.height + 1);
+        expect(control.right).toBeLessThanOrEqual(viewport.width + 1);
+      }
+      expect(layout.previews).toHaveLength(6);
+      for (const preview of layout.previews) expect(preview.height).toBeGreaterThanOrEqual(96);
+    } finally { await page.close(); }
+  }, 60_000);
+
+  it.each([1, 2, 3])("keeps a single row of %i recent canvases compact and fully visible", async count => {
+    const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    try {
+      await page.goto(url);
+      const cards = page.locator(".home-recent-card");
+      await cards.first().waitFor({ timeout: 20_000 });
+      await page.evaluate((count: number) => {
+        (window as unknown as { setRecentSessions(update: (sessions: unknown[]) => unknown[]): void }).setRecentSessions(sessions => sessions.slice(0, count));
+      }, count);
+      await expect.poll(() => cards.count()).toBe(count);
+      const grid = await page.locator(".home-recent-grid").boundingBox();
+      expect(grid).not.toBeNull();
+      expect(grid!.height).toBeLessThanOrEqual(281);
+      expect(grid!.y).toBeGreaterThanOrEqual(0);
+      expect(grid!.y + grid!.height).toBeLessThanOrEqual(1081);
+      for (let index = 0; index < count; index++) {
+        const card = await cards.nth(index).boundingBox();
+        expect(card).not.toBeNull();
+        expect(card!.height).toBeLessThanOrEqual(281);
+        expect(card!.y + card!.height).toBeLessThanOrEqual(1081);
+      }
+      expect(await page.locator(".home-main").evaluate((element: HTMLElement) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+    } finally { await page.close(); }
+  }, 60_000);
+
+  it("keeps search, categories, and the full library reachable beyond the six home previews at desktop height", async () => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    try {
+      await page.goto(url);
+      const cards = page.locator(".home-recent-card");
+      await cards.first().waitFor({ timeout: 20_000 });
+      await expect.poll(() => cards.count()).toBe(6);
+      const search = page.getByRole("searchbox", { name: "Search sessions", exact: true });
+      await search.fill("第七个");
+      await expect.poll(() => cards.count()).toBe(1);
+      await cards.first().click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["hidden-app"]);
+
+      await search.fill("");
+      const types = page.getByRole("group", { name: "作品类型", exact: true });
+      await types.getByRole("button", { name: "图表", exact: true }).click();
+      await expect.poll(() => cards.locator(".recent-card-copy strong").allTextContents()).toEqual(["Cloud deployment", "第八个 · 支付架构"]);
+      await cards.last().click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["hidden-app", "hidden-diagram"]);
+
+      await page.locator(".home-view-all").click();
+      await expect.poll(() => cards.count()).toBe(9);
+      const main = page.locator(".home-main");
+      expect(await main.evaluate((element: HTMLElement) => element.scrollHeight > element.clientHeight)).toBe(true);
+      await cards.last().scrollIntoViewIfNeeded();
+      await cards.last().click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["hidden-app", "hidden-diagram", "unavailable"]);
+      expect(await main.evaluate((element: HTMLElement) => element.scrollTop)).toBeGreaterThan(0);
+      expect(await main.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    } finally { await page.close(); }
+  }, 60_000);
+
+  it("allows natural scrolling on a short screen so attachments, creation, and the final canvas stay usable", async () => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 540 } });
+    try {
+      await page.goto(url);
+      const prompt = page.getByRole("textbox", { name: "Creation prompt", exact: true });
+      await prompt.waitFor({ timeout: 20_000 });
+      await prompt.fill("根据四张参考图设计一个咖啡品牌网站。");
+      await page.locator('input[type="file"]').setInputFiles([1, 2, 3, 4].map(index => ({ name: `reference-${index}.png`, mimeType: "image/png", buffer: png })));
+      for (let index = 0; index < 4; index++) {
+        await page.waitForFunction((count: number) => (window as unknown as { uploads: unknown[] }).uploads.length === count, index + 1);
+        await page.evaluate((index: number) => (window as unknown as { uploads: { finish(): void }[] }).uploads[index]!.finish(), index);
+      }
+      const attachments = page.locator(".generation-image-list li");
+      await expect.poll(() => attachments.count()).toBe(4);
+      for (let index = 0; index < 4; index++) {
+        await attachments.nth(index).scrollIntoViewIfNeeded();
+        const bounds = await attachments.nth(index).boundingBox();
+        expect(bounds).not.toBeNull();
+        expect(bounds!.height).toBeGreaterThan(0);
+        expect(bounds!.y).toBeGreaterThanOrEqual(0);
+        expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(541);
+      }
+      const create = page.getByRole("button", { name: "Create session", exact: true });
+      await expect.poll(() => create.isEnabled()).toBe(true);
+      await create.scrollIntoViewIfNeeded();
+      await create.click();
+      expect(await page.evaluate("window.created[0].images")).toEqual(["uploaded:reference-1.png", "uploaded:reference-2.png", "uploaded:reference-3.png", "uploaded:reference-4.png"]);
+
+      const main = page.locator(".home-main");
+      expect(await main.evaluate((element: HTMLElement) => element.scrollHeight > element.clientHeight)).toBe(true);
+      await main.evaluate((element: HTMLElement) => element.scrollTo({ top: 0 }));
+      await page.mouse.move(1100, 430);
+      await page.mouse.wheel(0, 5000);
+      await expect.poll(() => main.evaluate((element: HTMLElement) => element.scrollTop)).toBeGreaterThan(0);
+      await expect.poll(() => page.locator(".home-footer").evaluate((element: HTMLElement) => element.getBoundingClientRect().bottom)).toBeLessThanOrEqual(541);
+      const lastCard = page.locator(".home-recent-card").last();
+      const bounds = await lastCard.boundingBox();
+      expect(bounds).not.toBeNull();
+      expect(bounds!.y).toBeGreaterThanOrEqual(0);
+      expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(541);
+      await lastCard.click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["notes"]);
+      expect(await main.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    } finally { await page.close(); }
+  }, 60_000);
+
   it("searches every saved canvas and resolves real types only when requested, keeping failures visible", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
     const errors: string[] = [];
