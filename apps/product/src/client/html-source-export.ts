@@ -1,13 +1,29 @@
-import { validatePrototypeArtifactDocument, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { validatePrototypeArtifactDocument, type GeneratedSourceFile, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 
-/** A standard, uncompressed ZIP works offline without a server or build tool. */
 export function htmlSourceZip(document: HtmlPrototypeDocument): Uint8Array<ArrayBuffer> {
   validatePrototypeArtifactDocument(document);
+  return sourceFilesZip(document.files);
+}
+
+export function sourceArchiveFiles(files: readonly GeneratedSourceFile[]): GeneratedSourceFile[] {
+  const paths = new Set<string>();
+  // Callers put canonical App files first so sidecars cannot replace them.
+  return files.filter(file => {
+    const path = file.path.toLowerCase();
+    if (paths.has(path)) return false;
+    paths.add(path);
+    return true;
+  });
+}
+
+/** A standard, uncompressed ZIP of validated source files works offline. */
+export function sourceFilesZip(files: readonly GeneratedSourceFile[]): Uint8Array<ArrayBuffer> {
+  const archiveFiles = sourceArchiveFiles(files);
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [];
   const directory: Uint8Array[] = [];
   let offset = 0;
-  for (const file of [...document.files].sort((a, b) => a.path.localeCompare(b.path))) {
+  for (const file of archiveFiles.sort((a, b) => a.path.localeCompare(b.path))) {
     const name = encoder.encode(file.path);
     const content = encoder.encode(file.content);
     let crc = 0xffffffff;
@@ -47,8 +63,8 @@ export function htmlSourceZip(document: HtmlPrototypeDocument): Uint8Array<Array
   const end = new Uint8Array(22);
   const footer = new DataView(end.buffer);
   footer.setUint32(0, 0x06054b50, true);
-  footer.setUint16(8, document.files.length, true);
-  footer.setUint16(10, document.files.length, true);
+  footer.setUint16(8, archiveFiles.length, true);
+  footer.setUint16(10, archiveFiles.length, true);
   footer.setUint32(12, directorySize, true);
   footer.setUint32(16, offset, true);
   const result = new Uint8Array(offset + directorySize + end.length);

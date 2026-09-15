@@ -1066,11 +1066,12 @@
 
 .generated-source-files { display: grid; gap: 10px; padding: 14px; border: 1px solid #d8dce6; border-radius: 10px; background: #f9fafc; }
 .generated-source-files header { display: grid; gap: 3px; }
-.generated-source-files header small { color: #677087; }
-.generated-source-files ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.generated-source-files header small { color: #677087; overflow-wrap: anywhere; }
+.generated-source-files summary { cursor: pointer; color: #677087; font-size: 11px; }
+.generated-source-files ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; max-height: 240px; overflow: auto; }
 .generated-source-files li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .generated-source-files code { font-size: 11px; overflow-wrap: anywhere; }
-.generated-source-files button { display: inline-flex; gap: 5px; align-items: center; border: 1px solid #cfd5e1; padding: 6px 8px; border-radius: 7px; background: white; cursor: pointer; font-size: 11px; }
+.generated-source-files button { display: inline-flex; gap: 5px; align-items: center; justify-content: center; border: 1px solid #cfd5e1; padding: 6px 8px; border-radius: 7px; background: white; cursor: pointer; font-size: 11px; }
 .generation-tools ul { list-style: none; padding: 0; display: grid; gap: 6px; }
 .generation-tools li { display: flex; gap: 8px; justify-content: space-between; font-size: 11px; }
 .generation-activity, .canvas-generation-placeholder > .generation-activity { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; color: #64748b; font-size: 12px; line-height: 1.5; text-align: left; }
