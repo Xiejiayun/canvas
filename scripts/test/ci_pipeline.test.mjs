@@ -64,14 +64,41 @@ test("only main pushes can prepare a version and explicitly dispatch its CI with
   }
   assert.equal(prepare.jobs.prepare.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 0);
   const version = prepare.jobs.prepare.steps.findIndex((step) => step.run === "node scripts/prepare_canvas_release.mjs prepare");
-  const dispatch = prepare.jobs.prepare.steps.findIndex((step) => step.run?.includes("gh workflow run ci.yml"));
+  const dispatch = prepare.jobs.prepare.steps.findIndex((step) => step.run?.includes("actions/workflows/ci.yml/dispatches"));
   assert.ok(version >= 0 && dispatch > version);
   const step = prepare.jobs.prepare.steps[dispatch];
   assert.equal(step.env.RELEASE_SHA, "${{ steps.version.outputs.release_sha }}");
-  assert.ok(step.run.includes('--ref main -f expected_source_sha="$RELEASE_SHA"'));
+  assert.ok(step.run.includes('-f ref=main -f "inputs[expected_source_sha]=$RELEASE_SHA" -F return_run_details=true'));
+  assert.ok(step.run.includes("--jq '.workflow_run_id'"));
+  assert.ok(step.run.includes('[[ "$run_id" =~ ^[1-9][0-9]*$ ]]'));
+  assert.equal(prepare.jobs.prepare.outputs.ci_run_id, "${{ steps.ci.outputs.run_id }}");
   for (const dispatch_ci of ["true", "false", ""]) {
     assert.equal(evaluate(step.if, { steps: { version: { outputs: { dispatch_ci } } } }), dispatch_ci === "true");
   }
+});
+
+test("release deployment waits outside the preparation lock and dispatches only after its exact CI succeeds", () => {
+  const job = prepare.jobs.deploy;
+  assert.equal(job.needs, "prepare");
+  assert.equal(job.concurrency, undefined, "Waiting for CI must not hold the version preparation lock");
+  const maximumCiMinutes = ci.jobs["release-source"]["timeout-minutes"] + Math.max(...PREFLIGHT.map((name) => ci.jobs[name]["timeout-minutes"] ?? image.jobs.build["timeout-minutes"])) + ci.jobs.verify["timeout-minutes"];
+  assert.ok(job["timeout-minutes"] > maximumCiMinutes, "Wait through the complete CI budget with room for job scheduling");
+  assert.deepEqual(job.permissions, { contents: "read", actions: "write", checks: "read" });
+  assert.equal(job.env.CI_RUN_ID, "${{ needs.prepare.outputs.ci_run_id }}");
+  assert.equal(job.env.RELEASE_SHA, "${{ needs.prepare.outputs.release_sha }}");
+  for (const ci_run_id of ["12345", ""]) {
+    assert.equal(evaluate(job.if, { needs: { prepare: { outputs: { ci_run_id } } } }), ci_run_id !== "");
+  }
+  const [wait, dispatch] = job.steps;
+  assert.ok(wait.run.includes('"$source" == "$RELEASE_SHA"'));
+  assert.ok(wait.run.includes('gh run watch "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" --compact --exit-status'));
+  assert.match(wait.run, /set -euo pipefail/u);
+  assert.notEqual(wait["continue-on-error"], true);
+  assert.equal(dispatch.if, undefined, "Deploy must retain GitHub's default successful-previous-steps condition");
+  assert.match(dispatch.run, /set -euo pipefail/u);
+  assert.ok(dispatch.run.includes('"$latest" != "$RELEASE_SHA"'));
+  assert.ok(dispatch.run.indexOf('exit 0') < dispatch.run.indexOf('gh workflow run deploy-canvas.yml'));
+  assert.ok(dispatch.run.includes('--ref main -f ci_run_id="$CI_RUN_ID"'));
 });
 
 test("a stale or unprepared dispatch cannot start any release job or cancel another source's checks", () => {
@@ -152,7 +179,7 @@ test("CI only publishes main push or manual images and never dispatches a deploy
   assert.doesNotMatch(read(".github/workflows/ci.yml"), /deploy-canvas|bootstrap_generation_drain|workflow run|repository_dispatch/u);
 });
 
-test("Deploy automatically accepts successful prepared main CI and allows explicit main deployment", () => {
+test("Deploy accepts legacy main push completion and explicit prepared release deployment", () => {
   for (const event_name of ["workflow_run", "workflow_dispatch", "push", "pull_request"]) {
     for (const ref of ["refs/heads/main", "refs/heads/feature"]) {
       for (const event of ["push", "workflow_dispatch", "pull_request"]) {
@@ -161,7 +188,7 @@ test("Deploy automatically accepts successful prepared main CI and allows explic
             for (const full_name of ["owner/canvas", "fork/canvas"]) {
               const context = { github: { event_name, ref, repository: "owner/canvas", event: { workflow_run: { event, conclusion, head_branch, head_repository: { full_name } } } } };
               const expected = (event_name === "workflow_dispatch" && ref === "refs/heads/main") ||
-                (event_name === "workflow_run" && ["push", "workflow_dispatch"].includes(event) && conclusion === "success" && head_branch === "main" && full_name === "owner/canvas");
+                (event_name === "workflow_run" && event === "push" && conclusion === "success" && head_branch === "main" && full_name === "owner/canvas");
               assert.equal(evaluate(deploy.jobs.deploy.if, context), expected);
             }
           }

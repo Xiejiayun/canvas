@@ -12,7 +12,10 @@ before that push. If unchanged, it increments patch; if the push already contain
 a higher version, it keeps that version. Lower or inconsistent versions fail.
 The workflow creates a preparation commit containing the three synchronized
 versions, records the source and baseline commits, and explicitly starts CI for
-that commit. A manually bumped version needs only an empty preparation commit.
+that commit. A separate job waits for that exact CI run to succeed, then starts
+Deploy Canvas if the prepared commit is still current. Waiting does not hold
+the version-preparation lock. A manually bumped version needs only an empty
+preparation commit.
 
 Ordinary releases need no manual version command. To select a stage or milestone
 version, include the corresponding version change in the PR:
@@ -42,8 +45,9 @@ visible Canvas brand. A stale or missing version fails deployment verification
 and follows the existing rollback path. The deployment summary reports version,
 source commit, and revision.
 
-For retries, rerun the failed preparation/CI run or select its successful CI run
-in **Deploy Canvas**. A new manual CI run on main requires `expected_source_sha`
+For retries, rerun the failed **Prepare Canvas release** run (including its CI
+wait/deployment job), or select a successful CI run in **Deploy Canvas**. A new
+manual CI run on main requires `expected_source_sha`
 to match the prepared main commit. Desktop tags must match the product version:
 `desktop-v1.0.0` on Windows and `desktop-mac-v1.0.0` on macOS.
 
