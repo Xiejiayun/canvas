@@ -473,6 +473,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
       return {
         ...current, ...generated, x: current.x, y: current.y, locked: current.locked,
         artifactRevisionId: current.artifactRevisionId, version: current.version + 1,
+        ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") ? { deviceFrame: generated.deviceFrame } : {}),
         ...(current.kind === "diagram" && generated.kind === "diagram" ? { width: current.width, height: current.height } : {}),
         ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") && generated.pages.some((page) => page.id === current.activePageId) ? { activePageId: current.activePageId } : {}),
       };
@@ -546,7 +547,7 @@ export class ProductApiError extends Error {
 
 type ArtifactDocument = { sourceFiles?: import("@societas/prototype-artifacts").GeneratedSourceFile[] } & (
   | HtmlPrototypeDocument
-  | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; experience?: UiExperience; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; state?: ArtifactUiPage["state"]; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }>; createdAt?: string; updatedAt?: string }
+  | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; experience?: UiExperience; deviceFrame?: string; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; state?: ArtifactUiPage["state"]; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }>; createdAt?: string; updatedAt?: string }
   | { kind: "diagram"; prototypeId: string; name: string; diagramType: DiagramType; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>>; createdAt?: string; updatedAt?: string }
   | { kind: "blank"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string });
 
@@ -824,7 +825,7 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
   } as const;
   if (document.kind === "html") {
     validatePrototypeArtifactDocument(document);
-    return { ...base, kind: document.preset, html: { entrypoint: document.entrypoint, files: structuredClone(document.files), ...(document.purpose === undefined ? {} : { purpose: document.purpose }) }, defaultViewport: { ...document.defaultViewport }, activePageId: document.entrypoint,
+    return { ...base, kind: document.preset, ...(document.deviceFrame === undefined ? {} : { deviceFrame: document.deviceFrame }), html: { entrypoint: document.entrypoint, files: structuredClone(document.files), ...(document.purpose === undefined ? {} : { purpose: document.purpose }) }, defaultViewport: { ...document.defaultViewport }, activePageId: document.entrypoint,
       pages: [{ id: document.entrypoint, name: document.name, ...document.defaultViewport, background: "#ffffff", nodes: [] }] };
   }
   if (document.kind === "ui") {
@@ -834,7 +835,7 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
       const nodes = Object.values(page.nodes).map((node) => uiNodeFromArtifact(node, document.experience)).sort((left, right) => Number(left.kind !== "container") - Number(right.kind !== "container"));
       return { id: page.id, name: page.name, width: page.width, height: page.height, ...(page.state === undefined ? {} : { state: page.state }), background: "#f8fafc", rootNodeIds: page.rootNodeIds ?? nodes.filter((node) => node.parentId === undefined).map((node) => node.id), nodes };
     });
-    return { ...base, kind: document.preset, pages, activePageId: pages[0]?.id ?? "", defaultViewport: { ...document.defaultViewport }, ...(document.experience === undefined ? {} : { experience: structuredClone(document.experience) }) };
+    return { ...base, kind: document.preset, pages, activePageId: pages[0]?.id ?? "", defaultViewport: { ...document.defaultViewport }, ...(document.deviceFrame === undefined ? {} : { deviceFrame: document.deviceFrame }), ...(document.experience === undefined ? {} : { experience: structuredClone(document.experience) }) };
   }
   if (document.kind === "diagram") {
     const nodes = document.nodeOrder.map((nodeId) => {
@@ -894,7 +895,8 @@ function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocu
   const updatedAt = prototype.artifactUpdatedAt ?? createdAt;
   const sourceFiles = prototype.sourceFiles === undefined ? {} : { sourceFiles: structuredClone(prototype.sourceFiles) };
   if (prototype.kind === "mobile" || prototype.kind === "web") {
-    if (prototype.html !== undefined) return { ...sourceFiles, schemaVersion: 1, kind: "html", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, entrypoint: prototype.html.entrypoint, files: structuredClone(prototype.html.files), ...(prototype.html.purpose === undefined ? {} : { purpose: prototype.html.purpose }), createdAt, updatedAt };
+    const deviceFrame = prototype.deviceFrame === undefined ? {} : { deviceFrame: prototype.deviceFrame };
+    if (prototype.html !== undefined) return { ...sourceFiles, ...deviceFrame, schemaVersion: 1, kind: "html", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, entrypoint: prototype.html.entrypoint, files: structuredClone(prototype.html.files), ...(prototype.html.purpose === undefined ? {} : { purpose: prototype.html.purpose }), createdAt, updatedAt };
     const pages = Object.fromEntries(prototype.pages.map((page) => {
       const rootIds = page.rootNodeIds?.filter((rootId) => page.nodes.some((node) => node.id === rootId)) ?? page.nodes.filter((node) => node.parentId === undefined).map((node) => node.id);
       const root = page.nodes.find((node) => rootIds.includes(node.id)) ?? page.nodes.find((node) => node.kind === "container") ?? page.nodes[0];
@@ -917,7 +919,7 @@ function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocu
       }));
       return [page.id, { id: page.id, name: page.name, width: page.width, height: page.height, ...(page.state === undefined ? {} : { state: page.state }), rootNodeIds: rootIds.length > 0 ? rootIds : root === undefined ? [] : [root.id], nodes }];
     }));
-    return { ...sourceFiles, schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, ...(prototype.experience === undefined ? {} : { experience: structuredClone(prototype.experience) }), defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt, updatedAt };
+    return { ...sourceFiles, ...deviceFrame, schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, ...(prototype.experience === undefined ? {} : { experience: structuredClone(prototype.experience) }), defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt, updatedAt };
   }
   if (prototype.kind === "diagram") {
     const nodes = Object.fromEntries(prototype.nodes.map((node) => [node.id, { id: node.id, type: node.semanticType, label: node.label, x: node.x, y: node.y, width: node.width, height: node.height }]));

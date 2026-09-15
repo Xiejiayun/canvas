@@ -1,7 +1,8 @@
-import { DIAGRAM_TYPE_LABELS, diagramSvgNodeShape, diagramSvgNodeStyle, generateDemoPrototype, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
+import { DIAGRAM_TYPE_LABELS, diagramSvgNodeShape, diagramSvgNodeStyle, generateDemoPrototype, getDeviceFrame, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
 import type { ArtifactReferencePin } from "@societas/project-context";
 import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "./generation-progress";
+import { deviceFrameSize } from "./device-frame-geometry";
 
 export type { DiagramType } from "@societas/prototype-artifacts";
 
@@ -183,6 +184,7 @@ interface UiPrototypeBase extends PrototypeBase {
   activePageId: string;
   experience?: UiExperience;
   defaultViewport?: Size;
+  deviceFrame?: string;
 }
 
 export interface MobilePrototype extends UiPrototypeBase {
@@ -516,7 +518,14 @@ export function prototypeSize(prototype: Prototype): Size {
     };
   }
   if (prototype.kind === "diagram" || prototype.kind === "blank") return { width: prototype.width, height: prototype.height };
-  if (prototype.html !== undefined && prototype.defaultViewport !== undefined) return prototype.defaultViewport;
+  if (prototype.html !== undefined && prototype.defaultViewport !== undefined) return deviceFrameSize(prototype.defaultViewport, prototype.deviceFrame);
+  if (getDeviceFrame(prototype.deviceFrame) !== undefined) {
+    const frames = prototype.pages.map((page) => deviceFrameSize(page, prototype.deviceFrame));
+    return {
+      width: frames.reduce((sum, frame) => sum + frame.width, 0) + Math.max(0, frames.length - 1) * 32 + 32,
+      height: Math.max(...frames.map((frame) => frame.height), 240) + 32,
+    };
+  }
   const width = prototype.pages.reduce((sum, page) => sum + page.width, 0) + Math.max(0, prototype.pages.length - 1) * 32;
   const height = Math.max(...prototype.pages.map((page) => page.height), 240);
   return { width, height };

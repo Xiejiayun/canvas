@@ -1,3 +1,5 @@
+import { getDeviceFrame, renderUiPrototypeHtml } from "@societas/prototype-artifacts";
+import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, Type, Undo2, UserRound, X } from "lucide-react";
@@ -680,8 +682,11 @@ export function PreviewModal({ prototype, onClose, onSelectPage, onEditPage }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const htmlApp = isHtmlPrototype(prototype);
-  const [previewWidth, setPreviewWidth] = useState<number | "fit">(htmlApp && prototype.kind === "mobile" ? 390 : "fit");
-  const [pagePath, setPagePath] = useState(htmlApp ? htmlDesignPagePath(prototype.html, prototype.activePageId) : undefined);
+  const uiApp = prototype.kind === "mobile" || prototype.kind === "web";
+  const [deviceId, setDeviceId] = useState(uiApp ? prototype.deviceFrame : undefined);
+  const device = getDeviceFrame(deviceId);
+  const [previewWidth, setPreviewWidth] = useState<number | "fit">(htmlApp && prototype.kind === "mobile" ? prototype.defaultViewport?.width ?? 390 : "fit");
+  const [pagePath, setPagePath] = useState(htmlApp ? htmlDesignPagePath(prototype.html, prototype.activePageId) : uiApp ? prototype.activePageId : undefined);
   const result = useMemo(() => {
     try {
       if (htmlApp) {
@@ -689,10 +694,15 @@ export function PreviewModal({ prototype, onClose, onSelectPage, onEditPage }: {
         if (document.kind !== "html") throw new Error("Expected an HTML App.");
         return { document: htmlDesignPreviewDocument(document, pagePath) };
       }
+      if (uiApp && device !== undefined) {
+        const document = prototypeDocumentForContext(prototype);
+        if (document.kind !== "ui") throw new Error("Expected a UI prototype.");
+        return { srcDoc: renderUiPrototypeHtml(document, { embedded: true, initialPageId: pagePath }) };
+      }
       return { srcDoc: prototypePreviewHtml(prototype) };
     }
     catch (error) { return { error: error instanceof Error ? error.message : "This prototype cannot be previewed." }; }
-  }, [prototype, htmlApp, pagePath]);
+  }, [prototype, htmlApp, uiApp, pagePath, device]);
   useEffect(() => {
     const previousFocus = document.activeElement;
     const current = dialog.current;
@@ -706,9 +716,24 @@ export function PreviewModal({ prototype, onClose, onSelectPage, onEditPage }: {
     window.addEventListener("message", closeFromPreview);
     return () => window.removeEventListener("message", closeFromPreview);
   }, [onClose]);
-  const previewFrame = result.document === undefined ? <iframe ref={frame} title={`${prototype.title} preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={result.srcDoc} />
-    : <HtmlAppFrame document={result.document} title={`${prototype.title} preview`} style={{ width: previewWidth === "fit" ? "100%" : previewWidth, height: "100%" }} />;
-  return <dialog ref={dialog} className="preview-dialog" aria-label={`${prototype.title} preview`} onCancel={(event) => { event.preventDefault(); onClose(); }}><div className={`preview-modal${htmlApp ? " html-app-preview" : ""}`}><header><div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div><div className="preview-title"><span>{htmlApp && prototype.html.purpose === "design" ? "Design preview" : "Interactive preview"}</span><strong>{prototype.title}</strong></div>{htmlApp && prototype.html.purpose === "design" ? <><HtmlDesignPagePicker html={prototype.html} selected={pagePath} onChange={(path) => { setPagePath(path); onSelectPage?.(path); }} />{onEditPage === undefined ? null : <button className="html-design-edit-page" type="button" onClick={() => onEditPage(htmlDesignPagePath(prototype.html, pagePath))}>Edit page</button>}</> : null}{htmlApp ? <div className="html-preview-viewport" aria-label="Preview viewport"><button type="button" aria-pressed={previewWidth === "fit"} onClick={() => setPreviewWidth("fit")}>Fit</button><button type="button" aria-pressed={previewWidth === 1440} onClick={() => setPreviewWidth(1440)}>Desktop</button><button type="button" aria-pressed={previewWidth === 390} onClick={() => setPreviewWidth(390)}>Mobile</button></div> : null}<button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button></header>{result.error === undefined ? htmlApp ? <div className="html-preview-stage">{previewFrame}</div> : previewFrame : <p className="preview-error" role="alert">{result.error}</p>}</div></dialog>;
+  const previewSize = device === undefined ? { width: previewWidth === "fit" ? "100%" : previewWidth, height: "100%" } : { width: device.width, height: device.height };
+  const previewFrame = result.document === undefined ? <iframe ref={frame} title={`${prototype.title} preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" style={previewSize} srcDoc={result.srcDoc} />
+    : <HtmlAppFrame document={result.document} title={`${prototype.title} preview`} style={previewSize} />;
+  const selectWidth = (width: number | "fit") => { setDeviceId(undefined); setPreviewWidth(width); };
+  return <dialog ref={dialog} className="preview-dialog" aria-label={`${prototype.title} preview`} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <div className={`preview-modal${htmlApp ? " html-app-preview" : ""}`}>
+      <header>
+        <div className="preview-window-controls" aria-hidden="true"><i /><i /><i /></div>
+        <div className="preview-title"><span>{htmlApp && prototype.html.purpose === "design" ? "Design preview" : "Interactive preview"}</span><strong>{prototype.title}</strong></div>
+        {htmlApp && prototype.html.purpose === "design" ? <><HtmlDesignPagePicker html={prototype.html} selected={pagePath} onChange={(path) => { setPagePath(path); onSelectPage?.(path); }} />{onEditPage === undefined ? null : <button className="html-design-edit-page" type="button" onClick={() => onEditPage(htmlDesignPagePath(prototype.html, pagePath))}>Edit page</button>}</> : null}
+        {uiApp && !htmlApp && device !== undefined ? <label className="html-design-page-picker">Screen<select aria-label="Preview screen" value={pagePath} onChange={(event) => setPagePath(event.target.value)}>{prototype.pages.map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}</select></label> : null}
+        {uiApp ? <DeviceFramePicker compact label="Preview device" value={deviceId} onChange={setDeviceId} /> : null}
+        {htmlApp ? <div className="html-preview-viewport" aria-label="Preview viewport"><button type="button" aria-pressed={device === undefined && previewWidth === "fit"} onClick={() => selectWidth("fit")}>Fit</button><button type="button" aria-pressed={device === undefined && previewWidth === 1440} onClick={() => selectWidth(1440)}>Desktop</button><button type="button" aria-pressed={device === undefined && previewWidth === 390} onClick={() => selectWidth(390)}>Mobile</button></div> : null}
+        <button type="button" onClick={onClose} aria-label="Close preview"><X size={16} /></button>
+      </header>
+      {result.error !== undefined ? <p className="preview-error" role="alert">{result.error}</p> : device !== undefined ? <DevicePreviewStage deviceFrame={device.id} viewport={{ width: device.width, height: device.height }}>{previewFrame}</DevicePreviewStage> : htmlApp ? <div className="html-preview-stage">{previewFrame}</div> : previewFrame}
+    </div>
+  </dialog>;
 }
 
 export function ProjectMembersDrawer({
@@ -1110,8 +1135,8 @@ export function WorkspaceShell({ generationImageUpload, generationInteractions, 
       </>}
     </main>
     {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
-    {isHtmlPrototype(htmlEditorPrototype) ? <div hidden={view !== "canvas"}><HtmlAppEditor key={htmlEditorPrototype.id} prototype={htmlEditorPrototype} readOnly={readOnly} saveStatus={state.saveErrorPrototypeIds.includes(htmlEditorPrototype.id) ? "error" : state.pendingSavePrototypeIds.includes(htmlEditorPrototype.id) ? "saving" : htmlEditorPrototype.artifactRevisionId?.startsWith("development:") || htmlEditorPrototype.artifactRevisionId === undefined ? "local" : "saved"} projectId={serverFeaturesAvailable ? state.projectId : undefined} onClose={() => setHtmlEditorPrototypeId(undefined)} onPreview={() => dispatch({ type: "openPreview", prototypeId: htmlEditorPrototype.id })} onSave={(html) => dispatch({ type: "updateHtmlSource", prototypeId: htmlEditorPrototype.id, html })} onResize={(viewport) => dispatch({ type: "resizeHtmlViewport", prototypeId: htmlEditorPrototype.id, viewport })} /></div> : null}
-    {view !== "canvas" || !designReviewOpen || isHtmlPrototype(htmlEditorPrototype) || (selected?.kind !== "web" && selected?.kind !== "mobile") || isHtmlPrototype(selected) ? null : <PrototypeDesignReview prototype={selected} node={reviewNode} readOnly={readOnly} onClose={() => setDesignReviewOpen(false)} onPreview={() => dispatch({ type: "openPreview", prototypeId: selected.id })} onSelect={(pageId, nodeId) => { dispatch({ type: "focusPrototype", prototypeId: selected.id }); dispatch({ type: "setActivePage", prototypeId: selected.id, pageId }); if (nodeId !== undefined) dispatch({ type: "selectNode", prototypeId: selected.id, pageId, nodeId, additive: false }); else dispatch({ type: "clearNodeSelection" }); }} onUpdateNode={(fields) => { if (reviewNode !== undefined && reviewPage !== undefined) dispatch({ type: "updateNode", prototypeId: selected.id, pageId: reviewPage.id, nodeId: reviewNode.id, fields }); }} onUpdateExperience={(experience) => dispatch({ type: "updateUiExperience", prototypeId: selected.id, experience })} />}
+    {isHtmlPrototype(htmlEditorPrototype) ? <div hidden={view !== "canvas"}><HtmlAppEditor key={htmlEditorPrototype.id} prototype={htmlEditorPrototype} readOnly={readOnly} saveStatus={state.saveErrorPrototypeIds.includes(htmlEditorPrototype.id) ? "error" : state.pendingSavePrototypeIds.includes(htmlEditorPrototype.id) ? "saving" : htmlEditorPrototype.artifactRevisionId?.startsWith("development:") || htmlEditorPrototype.artifactRevisionId === undefined ? "local" : "saved"} projectId={serverFeaturesAvailable ? state.projectId : undefined} onClose={() => setHtmlEditorPrototypeId(undefined)} onPreview={() => dispatch({ type: "openPreview", prototypeId: htmlEditorPrototype.id })} onSave={(html) => dispatch({ type: "updateHtmlSource", prototypeId: htmlEditorPrototype.id, html })} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: htmlEditorPrototype.id, deviceFrame })} onResize={(viewport) => dispatch({ type: "resizeHtmlViewport", prototypeId: htmlEditorPrototype.id, viewport })} /></div> : null}
+    {view !== "canvas" || !designReviewOpen || isHtmlPrototype(htmlEditorPrototype) || (selected?.kind !== "web" && selected?.kind !== "mobile") || isHtmlPrototype(selected) ? null : <PrototypeDesignReview prototype={selected} node={reviewNode} readOnly={readOnly} onClose={() => setDesignReviewOpen(false)} onPreview={() => dispatch({ type: "openPreview", prototypeId: selected.id })} onSelect={(pageId, nodeId) => { dispatch({ type: "focusPrototype", prototypeId: selected.id }); dispatch({ type: "setActivePage", prototypeId: selected.id, pageId }); if (nodeId !== undefined) dispatch({ type: "selectNode", prototypeId: selected.id, pageId, nodeId, additive: false }); else dispatch({ type: "clearNodeSelection" }); }} onUpdateNode={(fields) => { if (reviewNode !== undefined && reviewPage !== undefined) dispatch({ type: "updateNode", prototypeId: selected.id, pageId: reviewPage.id, nodeId: reviewNode.id, fields }); }} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: selected.id, deviceFrame })} onUpdateExperience={(experience) => dispatch({ type: "updateUiExperience", prototypeId: selected.id, experience })} />}
     {collaborationAvailable && view === "canvas" && commentsOpen && state.projectId !== undefined ? <CanvasCommentsDrawer key={pendingCommentAnchor === undefined ? `${activeCommentId ?? "comments"}:${commentMutationVersion}` : "new-comment"} threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor} canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} onSelect={setActiveCommentId} onStartPlacement={() => { setCommentPlacementActive(true); setPendingCommentAnchor(undefined); setCommentMessage(undefined); }} onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} onCreate={(body) => {
       const anchor = pendingCommentAnchor;
       if (anchor === undefined) return;

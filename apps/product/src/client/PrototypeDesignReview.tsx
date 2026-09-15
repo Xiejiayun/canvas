@@ -5,6 +5,7 @@ import { Check, ChevronRight, X } from "lucide-react";
 import type { UiNode, UiNodeEdit, UiPrototype } from "./model";
 import { prototypeDocumentForContext } from "./product-adapter";
 import { prototypePreviewHtml } from "./preview-html";
+import { DeviceFramePicker } from "./DeviceFrame";
 import "./prototype-design-review.css";
 
 interface Props {
@@ -16,9 +17,10 @@ interface Props {
   onSelect(pageId: string, nodeId?: string): void;
   onUpdateNode(fields: UiNodeEdit): void;
   onUpdateExperience(experience: UiExperience): void;
+  onDeviceFrame?(deviceFrame: string | undefined): void;
 }
 
-export function PrototypeDesignReview({ prototype, node, readOnly, onClose, onPreview, onSelect, onUpdateNode, onUpdateExperience }: Props) {
+export function PrototypeDesignReview({ prototype, node, readOnly, onClose, onPreview, onSelect, onUpdateNode, onUpdateExperience, onDeviceFrame }: Props) {
   const result = useMemo(() => {
     try {
       const document = prototypeDocumentForContext(prototype);
@@ -48,6 +50,7 @@ export function PrototypeDesignReview({ prototype, node, readOnly, onClose, onPr
   return <aside className="prototype-design-review" aria-label="Prototype design review">
     <header><div><small>Design review · Version {prototype.version}</small><h2>{prototype.title}</h2></div><button type="button" onClick={onClose} aria-label="Close design review"><X size={18} /></button></header>
     <div className="design-review-content">
+      {onDeviceFrame === undefined ? null : <section><h3>iPhone frames</h3><DeviceFramePicker value={prototype.deviceFrame} disabled={readOnly || prototype.locked} onChange={onDeviceFrame} /><p>Replace the frame and screen size across all pages. Fixed artboard objects keep their positions; responsive layouts reflow in Preview.</p></section>}
       <section className="design-review-overview"><span>{experience?.platform ?? prototype.kind} · Browser simulation</span><h3>{experience?.layout === "responsive" ? "Responsive layout" : "Fixed artboard"}</h3><p>{experience?.layout === "responsive" ? "Preview reflows the layout at the available width. Check the actual rendering and interactions before accepting it." : "Fit-to-window scales the drawing. This prototype has no declared responsive layout."}</p><button type="button" className="design-review-primary" onClick={onPreview}>Open interactive preview<ChevronRight size={16} /></button></section>
       {experience === undefined ? <section><h3>Design brief</h3><p>This legacy prototype has no recorded design brief. Describe the user, task and platform in the assistant to generate an app with a brief.</p></section> : <>
         <section><h3>Design brief</h3><label>Audience<input key={`${prototype.id}:audience:${experience.brief.audience}`} defaultValue={experience.brief.audience} disabled={readOnly} onBlur={(event) => updateBrief("audience", event.target.value)} /></label><label>Primary task<textarea key={`${prototype.id}:task:${experience.brief.primaryTask}`} defaultValue={experience.brief.primaryTask} disabled={readOnly} rows={2} onBlur={(event) => updateBrief("primaryTask", event.target.value)} /></label><label>Visual direction<textarea key={`${prototype.id}:direction:${experience.brief.artDirection}`} defaultValue={experience.brief.artDirection} disabled={readOnly} rows={2} onBlur={(event) => updateBrief("artDirection", event.target.value)} /></label><details><summary>Original request and assumptions</summary><p>{experience.brief.originalPrompt}</p><ul>{experience.brief.assumptions.map((assumption, index) => <li key={index}>{assumption}</li>)}</ul></details></section>

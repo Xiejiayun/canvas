@@ -1,3 +1,4 @@
+import { getDeviceFrame } from "@societas/prototype-artifacts";
 import {
   canvasLightDiagramNodeStyle,
   countSelectableObjects,
@@ -120,6 +121,7 @@ export type WorkspaceAction =
   | { type: "updateUiExperience"; prototypeId: string; experience: NonNullable<Extract<Prototype, { kind: "web" }>["experience"]> }
   | { type: "updateHtmlSource"; prototypeId: string; html: NonNullable<Extract<Prototype, { kind: "web" }>["html"]> }
   | { type: "resizeHtmlViewport"; prototypeId: string; viewport: Size }
+  | { type: "setDeviceFrame"; prototypeId: string; deviceFrame?: string }
   | { type: "addNode"; node: UiNode }
   | { type: "duplicateSelection"; idSuffix: string }
   | { type: "deleteSelection" }
@@ -909,15 +911,30 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       if (!isHtmlPrototype(prototype)) return;
       prototype.html = structuredClone(action.html);
       prototype.activePageId = action.html.entrypoint;
-      prototype.pages = [{ id: action.html.entrypoint, name: prototype.title, ...prototypeSize(prototype), background: "#ffffff", nodes: [] }];
+      const viewport = prototype.defaultViewport ?? prototype.pages[0] ?? { width: 390, height: 844 };
+      prototype.pages = [{ id: action.html.entrypoint, name: prototype.title, width: viewport.width, height: viewport.height, background: "#ffffff", nodes: [] }];
     }, "Saved App source");
       return updated === state && state.saveErrorPrototypeIds.includes(action.prototypeId) ? queueDraftSaves(state, [action.prototypeId]) : updated;
     }
     case "resizeHtmlViewport": return updatePrototype(state, action.prototypeId, (prototype) => {
       if (!isHtmlPrototype(prototype) || !Number.isInteger(action.viewport.width) || !Number.isInteger(action.viewport.height) || action.viewport.width < 240 || action.viewport.height < 240 || action.viewport.width > 4096 || action.viewport.height > 4096) return;
       prototype.defaultViewport = { ...action.viewport };
+      const frame = getDeviceFrame(prototype.deviceFrame);
+      if (frame !== undefined && (frame.width !== action.viewport.width || frame.height !== action.viewport.height)) delete prototype.deviceFrame;
       prototype.pages = [{ id: prototype.html.entrypoint, name: prototype.title, ...action.viewport, background: "#ffffff", nodes: [] }];
     }, "Resized App viewport");
+    case "setDeviceFrame": return updatePrototype(state, action.prototypeId, (prototype) => {
+      if ((prototype.kind !== "mobile" && prototype.kind !== "web") || prototype.locked || prototype.status === "generating" || prototype.status === "failed") return;
+      if (action.deviceFrame === undefined) {
+        delete prototype.deviceFrame;
+        return;
+      }
+      const frame = getDeviceFrame(action.deviceFrame);
+      if (frame === undefined) return;
+      prototype.deviceFrame = frame.id;
+      prototype.defaultViewport = { width: frame.width, height: frame.height };
+      prototype.pages = prototype.pages.map((page) => ({ ...page, width: frame.width, height: frame.height }));
+    }, action.deviceFrame === undefined ? "Removed device frame" : "Changed device frame");
     case "addNode": {
       const prototypeId = state.selection.prototypeId;
       if (prototypeId === undefined) return state;

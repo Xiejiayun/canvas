@@ -139,6 +139,8 @@ export interface UiPrototypeDocument {
   name: string;
   preset: UiPrototypePreset;
   defaultViewport: Size;
+  /** Explicit preview device; absent on legacy documents and unframed canvases. */
+  deviceFrame?: string;
   pageOrder: ID[];
   pages: Record<ID, UiPage>;
   createdAt: ISODateTime;
@@ -157,6 +159,7 @@ export interface HtmlPrototypeDocument {
   /** Optional on older documents; generation may produce page designs or an interactive prototype. */
   purpose?: HtmlAppPurpose;
   defaultViewport: Size;
+  deviceFrame?: string;
   entrypoint: string;
   files: GeneratedSourceFile[];
   createdAt: ISODateTime;

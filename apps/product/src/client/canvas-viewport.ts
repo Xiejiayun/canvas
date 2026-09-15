@@ -1,4 +1,6 @@
 import { prototypeSize, type Point, type Prototype, type Viewport } from "./model";
+import { getDeviceFrame } from "@societas/prototype-artifacts";
+import { deviceFrameSize } from "./device-frame-geometry";
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
@@ -34,14 +36,18 @@ export function prototypeFocusBounds(prototype: Prototype, origin: Point): Proto
     const size = prototypeSize(prototype);
     return { x: origin.x, y: origin.y, width: size.width, height: size.height + PROTOTYPE_CHROME_HEIGHT };
   }
+  const framed = getDeviceFrame(prototype.deviceFrame) !== undefined;
+  const pagePadding = framed ? 16 : PROTOTYPE_PAGE_PADDING;
+  const pageGap = framed ? 32 : PROTOTYPE_PAGE_GAP;
   const precedingWidth = prototype.pages
     .slice(0, activePageIndex)
-    .reduce((total, page) => total + page.width, 0);
+    .reduce((total, page) => total + (framed ? deviceFrameSize(page, prototype.deviceFrame).width : page.width), 0);
+  const size = framed ? deviceFrameSize(activePage, prototype.deviceFrame) : activePage;
   return {
-    x: origin.x + PROTOTYPE_PAGE_PADDING + precedingWidth + activePageIndex * PROTOTYPE_PAGE_GAP,
-    y: origin.y + PROTOTYPE_CHROME_HEIGHT + PROTOTYPE_PAGE_PADDING,
-    width: activePage.width,
-    height: activePage.height,
+    x: origin.x + pagePadding + precedingWidth + activePageIndex * pageGap,
+    y: origin.y + PROTOTYPE_CHROME_HEIGHT + pagePadding,
+    width: size.width,
+    height: size.height,
   };
 }
 
