@@ -12,6 +12,7 @@ import { GenerationFailure, type GenerationFailureCode, type GenerationFailureDi
 import { HtmlAppQualityReview, HtmlAppReviewUnavailableError, HTML_VISUAL_REVIEW_GUIDANCE } from "./html-app-quality.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
 import { parsePrototypeGenerationImages } from "./generation-images.js";
+import { formatUiUxProMaxContext } from "./ui-ux-pro-max.js";
 import { HTML_APP_DESIGN_SCHEMA, HTML_APP_DESIGN_PLANNING_PROMPT, HTML_APP_REVIEW_GUIDANCE, HTML_APP_PAGE_PLAN_SCHEMA, parseHtmlAppDesignBrief, formatHtmlAppDesignBrief, parseHtmlAppPagePlan, formatHtmlAppPagePlan, assertHtmlAppPagePlan, type HtmlAppDesignBrief, type HtmlAppPlannedPage } from "./html-app-design.js";
 
 import {
@@ -563,9 +564,11 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
             if (lockedPurpose !== undefined && brief.purpose !== lockedPurpose) return fail(`The requested App purpose is ${lockedPurpose}; record a brief for that purpose. Purpose cannot change during this generation.`);
             await shell.beforeWorkspaceAccess();
             await writeFile(join(context.directory, "design-brief.json"), JSON.stringify(brief, null, 2));
+            const designContext = formatUiUxProMaxContext([brief.visualDirection, brief.audience, brief.primaryTask].join("\n"), { preserveExistingDesign: input.artifactEdit?.document.kind === "html" });
+            await writeFile(join(context.directory, "design-context.md"), designContext);
             designBrief = brief;
             input = { ...input, purpose: brief.purpose };
-            return success(`${formatHtmlAppDesignBrief(brief)}\n${htmlAppPurposeGuidance(brief.purpose)}\nThe brief is saved as design-brief.json for source work and rendered review.${brief.purpose === "design" ? ` Now call ${PLAN_PAGES_TOOL} with each page's contentBrief: goal, requiredContent and composition. For edits retain existing pages and focus on requested content changes. Complete actual page copy and design; static controls are valid.` : ""} Continue the active TODO.`);
+            return success(`${formatHtmlAppDesignBrief(brief)}\n${htmlAppPurposeGuidance(brief.purpose)}\n${designContext}\nThe brief is saved as design-brief.json and its offline references as design-context.md for source work and rendered review.${brief.purpose === "design" ? ` Now call ${PLAN_PAGES_TOOL} with each page's contentBrief: goal, requiredContent and composition. For edits retain existing pages and focus on requested content changes. Complete actual page copy and design; static controls are valid.` : ""} Continue the active TODO.`);
           } catch (error) { return fail(error instanceof Error ? error.message : "Provide concrete design decisions."); }
         },
       };

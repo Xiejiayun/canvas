@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "repository": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+  "commit": "d8ce090f82580c68f5471cc6dd3f56faf9a37afb",
+  "license": "MIT",
+  "copyright": "Copyright (c) 2024 Next Level Builder",
+  "retrievedAt": "2026-09-15",
+  "description": "Unmodified offline subset of the UI UX Pro Max design guidance catalog. Font binaries, icons, remote scripts, and other upstream data files are not included.",
+  "files": [
+    {
+      "path": "LICENSE",
+      "upstreamPath": "LICENSE",
+      "commit": "d8ce090f82580c68f5471cc6dd3f56faf9a37afb",
+      "bytes": 1075,
+      "sha256": "738f69dfa83db5c347c678fb9d90e560877059f0de93a327c39001bff92dc014"
+    },
+    {
+      "path": "data/styles.csv",
+      "upstreamPath": "src/ui-ux-pro-max/data/styles.csv",
+      "commit": "d8ce090f82580c68f5471cc6dd3f56faf9a37afb",
+      "bytes": 149478,
+      "sha256": "a93a4d9d7025856575d7b7583bda020be9043013432c5af7c58af9dbdfb206b7"
+    },
+    {
+      "path": "data/colors.csv",
+      "upstreamPath": "src/ui-ux-pro-max/data/colors.csv",
+      "commit": "d8ce090f82580c68f5471cc6dd3f56faf9a37afb",
+      "bytes": 37940,
+      "sha256": "8162429222bce22df62b564085946a30d07cc9722c58d0a3a494bd0d1d00841c"
+    },
+    {
+      "path": "data/typography.csv",
+      "upstreamPath": "src/ui-ux-pro-max/data/typography.csv",
+      "commit": "d8ce090f82580c68f5471cc6dd3f56faf9a37afb",
+      "bytes": 49997,
+      "sha256": "321fc446e89024488ebae96dda93efc4d2307bd8bddb240857ad51364f6782c8"
+    },
+    {
+      "path": "data/products.csv",
+      "upstreamPath": "src/ui-ux-pro-max/data/products.csv",
+      "commit": "d8ce090f82580c68f5471cc6dd3f56faf9a37afb",
+      "bytes": 75623,
+      "sha256": "42473f75e8dde5987bdf89ce55d8c168091b80a356cae691dd60247d80720b70"
+    },
+    {
+      "path": "data/ui-reasoning.csv",
+      "upstreamPath": "src/ui-ux-pro-max/data/ui-reasoning.csv",
+      "commit": "d8ce090f82580c68f5471cc6dd3f56faf9a37afb",
+      "bytes": 77360,
+      "sha256": "f0774dd741cecdad5eec842034bd6d5e9ea50e9f220a1910069748daa0bb8e9a"
+    },
+    {
+      "path": "data/landing.csv",
+      "upstreamPath": "src/ui-ux-pro-max/data/landing.csv",
+      "commit": "d8ce090f82580c68f5471cc6dd3f56faf9a37afb",
+      "bytes": 25449,
+      "sha256": "9a2edd3bb676c2a58f00ade7a062e285222d4297bfd847c8d5b056f0dbbf52d0"
+    }
+  ]
+}

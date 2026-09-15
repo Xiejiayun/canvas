@@ -6,6 +6,8 @@ import { validatePrototypeArtifactDocument, type PrototypeArtifactDocument, type
 import { buildDocument, prototypeGenerationSchema, prototypeModelContextDocument, type PrototypeGenerationInput } from "./prototype-generation-provider.js";
 import { HTML_DESIGN_ASSET_GUIDANCE } from "./html-design-assets.js";
 import { HTML_DESIGN_ICON_CATALOG } from "./html-design-icon-catalog.js";
+import { UI_UX_PRO_MAX_STYLE_REFERENCE } from "./ui-ux-pro-max.js";
+import { UI_UX_PRO_MAX_LICENSE } from "./ui-ux-pro-max-data.js";
 
 export const MAX_TOOL_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_WORKSPACE_BYTES = 8 * 1024 * 1024;
@@ -80,6 +82,8 @@ ${HTML_DESIGN_ASSET_GUIDANCE}
 
 For Web/Mobile Apps, search /workspace/icon-catalog.txt with native grep/view when the common icon shortlist does not fit the domain. It contains all exact available Lucide names; read relevant matches instead of the entire catalog. The catalog is reference material outside app/ and must not be copied into the deliverable.
 
+For native HTML Apps, /workspace/design-catalog.txt contains the offline UI UX Pro Max design reference. Use native grep/view to find relevant visual styles before plan_canvas_design, then use the chosen brief and /workspace/design-context.md for implementation. Explicit user directions and the existing design during narrow edits take priority over catalog suggestions. The reference and its /workspace/ui-ux-pro-max-LICENSE.txt are workspace context, not page content; do not copy the catalog into app/. The host retains the required copyright notice in new App source exports.
+
 1. Inspect /workspace/artifact.schema.json before creating a graph. Use native view, glob and grep to locate needed context.
 2. Research current facts with web_search and web_fetch; read relevant GitHub repositories with the available GitHub tools. Cite only successfully retrieved sources.
 3. Use ask_user when a consequential choice is missing. The application will show the question and return the user's answer.
@@ -106,6 +110,12 @@ export async function prepareToolWorkspace(directory: string, skillsDirectory: s
   ]);
   if (input.kind === "web" || input.kind === "mobile" || input.artifactEdit?.document.kind === "html") {
     await writeFile(join(directory, "icon-catalog.txt"), HTML_DESIGN_ICON_CATALOG);
+  }
+  if (input.artifactEdit?.document.kind === "html" || (input.artifactEdit === undefined && (input.kind === "web" || input.kind === "mobile"))) {
+    await Promise.all([
+      writeFile(join(directory, "design-catalog.txt"), UI_UX_PRO_MAX_STYLE_REFERENCE),
+      writeFile(join(directory, "ui-ux-pro-max-LICENSE.txt"), UI_UX_PRO_MAX_LICENSE),
+    ]);
   }
   if (input.artifactEdit !== undefined) {
     validatePrototypeArtifactDocument(input.artifactEdit.document);

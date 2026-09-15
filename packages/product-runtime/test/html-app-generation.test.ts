@@ -11,6 +11,7 @@ import { validateScopedArtifactEdit } from "../src/scoped-artifact-edit.js";
 import { AerialPrototypeSemanticEditProvider } from "../src/prototype-semantic-edit-provider.js";
 import { htmlAppResponse, htmlAppDocument } from "./fixtures/html-app.js";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
+import { materializeUiUxProMaxLicense } from "../src/ui-ux-pro-max.js";
 
 const input: PrototypeGenerationInput = { kind: "web", prototypeId: "html-app", intent: "Create a responsive booking App", now: "2026-09-14T00:00:00.000Z" };
 
@@ -37,7 +38,7 @@ test("HTML generation preserves native content and rejects incorrect presets and
   const document = buildDocument(source, { ...input, prototypeId: "p".repeat(320), intent: "A".repeat(20_000) });
   assert.equal(document.kind, "html");
   if (document.kind !== "html") throw new Error("Expected HTML App");
-  assert.deepEqual(document.files, source.files);
+  assert.deepEqual(document.files, materializeUiUxProMaxLicense(source.files));
   validatePrototypeArtifactDocument(JSON.parse(JSON.stringify(document)));
   assert.match(renderHtmlPrototypeHtml(document), /认识新朋友/);
   assert.throws(() => buildDocument({ ...source, preset: "mobile" }, input), /preset/);
@@ -68,7 +69,7 @@ test("Copilot file submission persists app source as canonical files with separa
   const document = await readWorkspaceArtifact(directory, "artifact.json", input);
   assert.equal(document.kind, "html");
   if (document.kind !== "html") throw new Error("Expected HTML App");
-  assert.deepEqual(new Map(document.files.map((file) => [file.path, file.content])), new Map(source.files.map((file) => [file.path, file.content])));
+  assert.deepEqual(new Map(document.files.map((file) => [file.path, file.content])), new Map(materializeUiUxProMaxLicense(source.files).map((file) => [file.path, file.content])));
   assert.deepEqual(document.sourceFiles, [{ path: "README.md", content: "Additional notes.\n" }]);
   assert.ok(document.files.every((file) => file.path !== "README.md"));
 });
