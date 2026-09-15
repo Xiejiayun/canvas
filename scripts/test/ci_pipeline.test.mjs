@@ -16,10 +16,11 @@ const workflow = (name) => parse(read(`.github/workflows/${name}.yml`));
 const ci = workflow("ci");
 const image = workflow("build-image");
 const deploy = workflow("deploy-canvas");
+const prepare = workflow("prepare-canvas-release");
 const runText = (job) => (job.steps ?? []).map((step) => step.run ?? "").join("\n");
 const evaluate = (expression, context) => runInNewContext(expression
   .replace(/^\s*\$\{\{\s*|\s*\}\}\s*$/gu, "")
-  .replace(/steps\.([\w-]+)/gu, "steps['$1']"), context, { timeout: 100 });
+  .replace(/(steps|needs)\.([\w-]+)/gu, "$1['$2']"), context, { timeout: 100 });
 
 function assertReleaseGraph(pipeline) {
   assert.equal(pipeline.concurrency, undefined, "A newer CI run must not cancel an active production update");
@@ -28,7 +29,7 @@ function assertReleaseGraph(pipeline) {
   assert.equal(pipeline.jobs.deploy, undefined, "Deploy must have its own workflow result");
   for (const name of PREFLIGHT) {
     const job = pipeline.jobs[name];
-    assert.equal(job.needs, undefined, `${name} must run independently`);
+    assert.equal(job.needs, "release-source", `${name} must wait for the prepared source gate, then run in parallel`);
     assert.notEqual(job["continue-on-error"], true, `${name} must remain required`);
     for (const step of job.steps ?? []) assert.notEqual(step["continue-on-error"], true);
   }
@@ -42,9 +43,8 @@ function assertReleaseGraph(pipeline) {
 }
 
 test("CI retains every parallel required check while Deploy Canvas has an independent result", () => {
-  assert.deepEqual(Object.keys(ci.on).sort(), ["pull_request", "push", "workflow_dispatch"]);
-  assert.deepEqual(ci.on.push.branches, ["main"]);
-  assert.equal(ci.on.workflow_dispatch, null);
+  assert.deepEqual(Object.keys(ci.on).sort(), ["pull_request", "workflow_dispatch"]);
+  assert.equal(ci.on.workflow_dispatch.inputs.expected_source_sha.type, "string");
   assert.deepEqual(Object.keys(image.on), ["workflow_call"]);
   assert.deepEqual(Object.keys(deploy.on).sort(), ["workflow_dispatch", "workflow_run"]);
   assert.deepEqual(deploy.on.workflow_run, { workflows: ["CI"], types: ["completed"], branches: ["main"] });
@@ -52,6 +52,55 @@ test("CI retains every parallel required check while Deploy Canvas has an indepe
   assert.equal(deploy.on.workflow_dispatch.inputs.ci_run_id.required, true);
   assert.equal(deploy.on.workflow_dispatch.inputs.ci_run_id.type, "string");
   assertReleaseGraph(ci);
+});
+
+test("only main pushes can prepare a version and explicitly dispatch its CI with write permissions", () => {
+  assert.deepEqual(prepare.on, { push: { branches: ["main"] } });
+  assert.deepEqual(prepare.permissions, { contents: "read" });
+  assert.deepEqual(prepare.jobs.prepare.permissions, { contents: "write", actions: "write" });
+  assert.deepEqual(prepare.jobs.prepare.concurrency, { group: "canvas-release-preparation", "cancel-in-progress": false });
+  for (const ref of ["refs/heads/main", "refs/heads/feature", "refs/pull/1/merge"]) {
+    assert.equal(evaluate(prepare.jobs.prepare.if, { github: { ref } }), ref === "refs/heads/main");
+  }
+  assert.equal(prepare.jobs.prepare.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 0);
+  const version = prepare.jobs.prepare.steps.findIndex((step) => step.run === "node scripts/prepare_canvas_release.mjs prepare");
+  const dispatch = prepare.jobs.prepare.steps.findIndex((step) => step.run?.includes("gh workflow run ci.yml"));
+  assert.ok(version >= 0 && dispatch > version);
+  const step = prepare.jobs.prepare.steps[dispatch];
+  assert.equal(step.env.RELEASE_SHA, "${{ steps.version.outputs.release_sha }}");
+  assert.ok(step.run.includes('--ref main -f expected_source_sha="$RELEASE_SHA"'));
+  for (const dispatch_ci of ["true", "false", ""]) {
+    assert.equal(evaluate(step.if, { steps: { version: { outputs: { dispatch_ci } } } }), dispatch_ci === "true");
+  }
+});
+
+test("a stale or unprepared dispatch cannot start any release job or cancel another source's checks", () => {
+  const gate = ci.jobs["release-source"];
+  assert.equal(gate.steps[0].env.EXPECTED_SOURCE_SHA, "${{ inputs.expected_source_sha }}");
+  assert.ok(gate.steps[0].run.includes('"$EXPECTED_SOURCE_SHA" == "$GITHUB_SHA"'));
+  assert.match(gate.steps[0].run, /\[a-f0-9\]\{40\}/u);
+  assert.equal(gate.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 0);
+  assert.match(runText(gate), /prepare_canvas_release\.mjs check/u);
+  for (const [event_name, ref, result, expected] of [
+    ["pull_request", "refs/pull/1/merge", "skipped", true],
+    ["workflow_dispatch", "refs/heads/feature", "skipped", true],
+    ["workflow_dispatch", "refs/heads/main", "success", true],
+    ["workflow_dispatch", "refs/heads/main", "failure", false],
+    ["workflow_dispatch", "refs/heads/main", "skipped", false],
+    ["workflow_dispatch", "refs/heads/main", "cancelled", false],
+  ]) {
+    assert.equal(evaluate(gate.if, { github: { event_name, ref } }), event_name === "workflow_dispatch" && ref === "refs/heads/main");
+    for (const name of PREFLIGHT) {
+      for (const cancelled of [false, true]) {
+        assert.equal(evaluate(ci.jobs[name].if, { cancelled: () => cancelled, github: { event_name, ref }, needs: { "release-source": { result } } }), expected && !cancelled, name);
+      }
+    }
+  }
+  for (const job of [ci.jobs.quality, ci.jobs.tests, ci.jobs.postgres, ci.jobs["renderer-performance"], image.jobs.build]) {
+    assert.ok(job.concurrency.group.includes("github.event_name == 'workflow_dispatch' && github.sha || github.ref"));
+  }
+  assert.deepEqual(ci.permissions, { contents: "read" });
+  assert.equal(ci.jobs["release-source"].permissions?.contents ?? ci.permissions.contents, "read");
 });
 
 test("the release graph rejects missing gates, unchecked image refs and cancellation of production", () => {
@@ -103,7 +152,7 @@ test("CI only publishes main push or manual images and never dispatches a deploy
   assert.doesNotMatch(read(".github/workflows/ci.yml"), /deploy-canvas|bootstrap_generation_drain|workflow run|repository_dispatch/u);
 });
 
-test("Deploy automatically accepts only successful main push CI and allows explicit main dispatch", () => {
+test("Deploy automatically accepts successful prepared main CI and allows explicit main deployment", () => {
   for (const event_name of ["workflow_run", "workflow_dispatch", "push", "pull_request"]) {
     for (const ref of ["refs/heads/main", "refs/heads/feature"]) {
       for (const event of ["push", "workflow_dispatch", "pull_request"]) {
@@ -112,7 +161,7 @@ test("Deploy automatically accepts only successful main push CI and allows expli
             for (const full_name of ["owner/canvas", "fork/canvas"]) {
               const context = { github: { event_name, ref, repository: "owner/canvas", event: { workflow_run: { event, conclusion, head_branch, head_repository: { full_name } } } } };
               const expected = (event_name === "workflow_dispatch" && ref === "refs/heads/main") ||
-                (event_name === "workflow_run" && event === "push" && conclusion === "success" && head_branch === "main" && full_name === "owner/canvas");
+                (event_name === "workflow_run" && ["push", "workflow_dispatch"].includes(event) && conclusion === "success" && head_branch === "main" && full_name === "owner/canvas");
               assert.equal(evaluate(deploy.jobs.deploy.if, context), expected);
             }
           }
@@ -235,6 +284,7 @@ test("only current main releases acquire production access and their rollback ca
   assert.match(steps[images].run, /gh run download "\$CI_RUN_ID" --repo "\$GITHUB_REPOSITORY" --name "\$RELEASE_ARTIFACT"/u);
   assert.match(steps[images].run, /canvas_release\.mjs verify/u);
   assert.equal(steps.find((step) => step.id === "release").env.PRODUCT_IMAGE, "${{ steps.images.outputs.product_image }}");
+  assert.equal(steps.find((step) => step.id === "release").env.PRODUCT_VERSION, "${{ steps.images.outputs.product_version }}");
   assert.equal(steps.find((step) => step.id === "release").env.BROWSER_RUNNER_IMAGE, "${{ steps.images.outputs.browser_runner_image }}");
   assert.match(steps[current].run, /set -euo pipefail/u);
   assert.ok(steps[current].run.includes('gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main"'));
@@ -274,6 +324,7 @@ const CI_RUN = {
 };
 const CI_CONTEXT = { repository: "owner/canvas", repositoryId: "66", runId: "12345", eventName: "workflow_dispatch" };
 const IMAGES = {
+  productVersion: JSON.parse(read("package.json")).version,
   productImage: `registry.azurecr.io/canvas-product@sha256:${"a".repeat(64)}`,
   browserRunnerImage: `registry.azurecr.io/canvas-browser-runner@sha256:${"b".repeat(64)}`,
 };
@@ -293,7 +344,7 @@ test("CI lookup verifies the workflow, run, source repository, branch, SHA and s
   assert.throws(() => validateCiRun(CI_RUN, { ...CI_CONTEXT, eventName: "pull_request" }), /Unsupported/u);
 });
 
-test("automatic deployment binds the triggering CI run attempt and SHA; manual CI never auto-deploys", async () => {
+test("automatic deployment binds the triggering CI run attempt and SHA, including prepared dispatches", async () => {
   const context = { ...CI_CONTEXT, eventName: "workflow_run", eventRun: CI_RUN, apiUrl: "https://api.github.com", token: "test-token" };
   const source = await resolveVerifiedCiRun(context, async (url, options) => {
     assert.equal(url, "https://api.github.com/repos/owner/canvas/actions/runs/12345/attempts/2");
@@ -308,7 +359,7 @@ test("automatic deployment binds the triggering CI run attempt and SHA; manual C
     { head_repository: { id: 67, full_name: "owner/canvas" } }, { head_repository: { id: 66, full_name: "fork/canvas" } },
   ]) assert.throws(() => validateCiRun(CI_RUN, { ...context, eventRun: { ...CI_RUN, ...patch } }), /triggering/u);
   const manual = { ...CI_RUN, event: "workflow_dispatch" };
-  assert.throws(() => validateCiRun(manual, { ...context, eventRun: manual }), /triggering/u);
+  assert.equal(validateCiRun(manual, { ...context, eventRun: manual }).event, "workflow_dispatch");
   await assert.rejects(resolveVerifiedCiRun({ ...context, eventRun: { ...CI_RUN, run_attempt: undefined } }), /attempt/u);
 });
 
@@ -329,20 +380,25 @@ test("release metadata preserves exact verified digests and rejects missing or m
   const source = validateCiRun(CI_RUN, CI_CONTEXT);
   const release = createReleaseManifest(source, IMAGES);
   assert.equal(releaseArtifactName(source), "canvas-release-12345-2");
-  assert.deepEqual(validateReleaseManifest(release, source), { ...source, ...IMAGES });
+  assert.deepEqual(validateReleaseManifest(release, source, IMAGES.productVersion), { ...source, ...IMAGES });
   for (const key of Object.keys(source)) {
-    assert.throws(() => validateReleaseManifest({ ...release, [key]: "different" }, source), /does not match/u, key);
+    assert.throws(() => validateReleaseManifest({ ...release, [key]: "different" }, source, IMAGES.productVersion), /does not match/u, key);
     const missing = { ...release };
     delete missing[key];
-    assert.throws(() => validateReleaseManifest(missing, source), /does not match/u, key);
+    assert.throws(() => validateReleaseManifest(missing, source, IMAGES.productVersion), /does not match/u, key);
   }
   for (const badImages of [
     { productImage: "registry.azurecr.io/canvas-product:latest" },
     { productImage: IMAGES.browserRunnerImage }, { productImage: "" },
     { browserRunnerImage: undefined }, { browserRunnerImage: `${IMAGES.browserRunnerImage}\nextra=value` },
     { browserRunnerImage: IMAGES.browserRunnerImage.replace("registry", "other") },
-  ]) assert.throws(() => validateReleaseManifest({ ...release, ...badImages }, source), /digest-pinned|one registry/u);
-  assert.throws(() => validateReleaseManifest(undefined, source), /does not match/u);
+  ]) assert.throws(() => validateReleaseManifest({ ...release, ...badImages }, source, IMAGES.productVersion), /digest-pinned|one registry/u);
+  assert.throws(() => validateReleaseManifest(undefined, source, IMAGES.productVersion), /does not match/u);
+  for (const productVersion of [undefined, "", "1.01.0", "1.0", "1.0.0-beta"]) {
+    assert.throws(() => createReleaseManifest(source, { ...IMAGES, productVersion }), /product version/u);
+  }
+  assert.throws(() => validateReleaseManifest(release, source, "9.0.0"), /version does not match/u);
+  assert.throws(() => validateReleaseManifest({ ...release, productVersion: undefined }, source, IMAGES.productVersion), /version does not match/u);
 });
 
 test("the real release CLI writes CI metadata and consumes it without using the Deploy workflow SHA", (t) => {
@@ -365,7 +421,7 @@ test("the real release CLI writes CI metadata and consumes it without using the 
   writeFileSync(sourcePath, JSON.stringify(source));
   const verified = execute(["verify", sourcePath, manifestPath], { GITHUB_SHA: "b".repeat(40), GITHUB_RUN_ID: "99999", GITHUB_RUN_ATTEMPT: "1" });
   assert.equal(verified.status, 0, verified.stderr);
-  assert.equal(readFileSync(outputPath, "utf8"), `product_image=${IMAGES.productImage}\nbrowser_runner_image=${IMAGES.browserRunnerImage}\n`);
+  assert.equal(readFileSync(outputPath, "utf8"), `product_image=${IMAGES.productImage}\nbrowser_runner_image=${IMAGES.browserRunnerImage}\nproduct_version=${IMAGES.productVersion}\n`);
   for (const overrides of [{ GITHUB_REF: "refs/heads/feature" }, { GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_WORKFLOW_REF: "owner/canvas/.github/workflows/other.yml@refs/heads/main" }]) {
     assert.equal(execute(["create", manifestPath], overrides).status, 1);
   }
@@ -373,6 +429,6 @@ test("the real release CLI writes CI metadata and consumes it without using the 
   const rejected = execute(["verify", sourcePath, manifestPath]);
   assert.equal(rejected.status, 1);
   assert.match(rejected.stderr, /does not match/u);
-  assert.equal(readFileSync(outputPath, "utf8"), `product_image=${IMAGES.productImage}\nbrowser_runner_image=${IMAGES.browserRunnerImage}\n`, "Rejected metadata must not emit image outputs");
+  assert.equal(readFileSync(outputPath, "utf8"), `product_image=${IMAGES.productImage}\nbrowser_runner_image=${IMAGES.browserRunnerImage}\nproduct_version=${IMAGES.productVersion}\n`, "Rejected metadata must not emit image outputs");
   assert.equal(execute(["verify", sourcePath, join(directory, "missing.json")]).status, 1);
 });

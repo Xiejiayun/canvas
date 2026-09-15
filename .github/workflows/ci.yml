@@ -2,21 +2,45 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
   workflow_dispatch:
+    inputs:
+      expected_source_sha:
+        description: Prepared main release commit; required for main, omitted for other branches
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 # Cancel superseded checks individually; Deploy Canvas has its own production lock.
 jobs:
+  release-source:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the dispatched source before running release jobs
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SOURCE_SHA" == "$GITHUB_SHA" ]]
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - name: Require a prepared release version
+        run: node scripts/prepare_canvas_release.mjs check
+
   quality:
+    needs: release-source
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || needs.release-source.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: ci-quality-${{ github.ref }}
+      group: ci-quality-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -25,10 +49,12 @@ jobs:
         run: pnpm version:check && pnpm lint && pnpm typecheck && pnpm build
 
   tests:
+    needs: release-source
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || needs.release-source.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: ci-tests-${{ github.ref }}
+      group: ci-tests-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -39,10 +65,12 @@ jobs:
         run: pnpm test
 
   postgres:
+    needs: release-source
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || needs.release-source.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: ci-postgres-${{ github.ref }}
+      group: ci-postgres-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -53,10 +81,12 @@ jobs:
           pnpm --filter @societas/product-runtime exec tsx --test --test-concurrency=1 test-postgres/canvas-session.contract.test.ts test-postgres/personal-workspace.contract.test.ts test-postgres/personal-workspace-runtime.contract.test.ts test-postgres/generation-recovery.contract.test.ts
 
   renderer-performance:
+    needs: release-source
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || needs.release-source.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: ci-renderer-performance-${{ github.ref }}
+      group: ci-renderer-performance-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -79,6 +109,8 @@ jobs:
           retention-days: 14
 
   product-image:
+    needs: release-source
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || needs.release-source.result == 'success') }}
     permissions:
       contents: read
       id-token: write
@@ -88,6 +120,8 @@ jobs:
       publish: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
 
   browser-runner-image:
+    needs: release-source
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || needs.release-source.result == 'success') }}
     permissions:
       contents: read
       id-token: write

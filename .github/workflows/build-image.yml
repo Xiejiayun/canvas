@@ -27,7 +27,7 @@ jobs:
       contents: read
       id-token: write
     concurrency:
-      group: ci-image-${{ inputs.image }}-${{ github.ref }}
+      group: ci-image-${{ inputs.image }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
       cancel-in-progress: true
     outputs:
       image: ${{ steps.verified.outputs.image }}
