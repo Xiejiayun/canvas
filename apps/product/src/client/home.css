@@ -121,7 +121,7 @@
 @media (min-width: 941px) {
   .home-start { padding-bottom: 18px; }
   .home-start .home-topbar { display: none; }
-  .home-start .home-hero { width: 100%; max-width: 760px; margin: clamp(24px, 4vh, 48px) auto 24px; }
+  .home-start .home-hero { width: 100%; max-width: 760px; margin: clamp(24px, 4vh, 48px) auto 20px; }
   .home-start .home-intro { margin-bottom: 18px; }
   .home-start .home-intro h1 { font-size: clamp(28px, 2.3vw, 34px); }
   .home-start .home-intro p { margin-top: 8px; line-height: 1.5; }
