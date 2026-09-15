@@ -1,67 +1,331 @@
-# canvas
+# Canvas
 
-## Product versions
+Canvas is an AI-assisted workspace for turning ideas and reference images into
+editable Web/Mobile Apps and diagrams. Generate a first version, refine it on an
+infinite canvas, compare drafts, keep useful versions, and export the result.
+The project includes a browser application, Windows and macOS desktop clients,
+and APIs for workflow and agent integrations.
 
-Canvas starts at **1.0.0** and shows its version beside the Canvas name in the
-home sidebar. The root `package.json` is the version source; Web and desktop
-package versions are kept in sync.
+[Getting started](#getting-started) · [Model connections](#model-connections) ·
+[Architecture](#architecture-and-repository-layout) ·
+[Development](#development-and-verification) ·
+[Releases](#versions-and-deployment) · [Documentation](#documentation)
 
-New releases are prepared automatically when changes reach `main`. The
-**Prepare Canvas release** workflow compares the version with the main commit
-before that push. If unchanged, it increments patch; if the push already contains
-a higher version, it keeps that version. Lower or inconsistent versions fail.
-The workflow creates a preparation commit containing the three synchronized
-versions, records the source and baseline commits, and explicitly starts CI for
-that commit. A manually bumped version needs only an empty preparation commit.
+## What you can do
 
-Ordinary releases need no manual version command. To select a stage or milestone
-version, include the corresponding version change in the PR:
+- **Create and refine Apps.** Generate native HTML/CSS/JavaScript from a prompt
+  or image reference. Choose Design for static layouts or Prototype for working
+  interactions; Auto defaults new Web/Mobile Apps to Prototype.
+- **Edit the actual artifact.** Change page content and styling visually, edit
+  source files, or ask Canvas for a scoped change. Preview interactions in a
+  sandbox and select desktop/mobile viewports and device frames.
+- **Work across a canvas.** Keep Apps and diagrams together, organize recent
+  canvases, compare drafts, and use Undo/Redo and Keep/history where supported
+  by the runtime.
+- **Connect workflows.** Build graphs of input, source, list/table, generation,
+  review, and export blocks. Supported server workflows also have scheduling
+  and signed webhooks.
+- **Keep work available.** Signed-in Web sessions use PostgreSQL; desktop
+  sessions use local SQLite. Supported Web generation requests save checkpoints
+  so interrupted work can be resumed from its last persisted step.
+- **Export and integrate.** Download HTML or a source ZIP with referenced
+  resources and license notices. Saved server revisions support PNG/PDF export.
+  TypeScript/Python SDKs and an MCP server expose workflow, agent, and artifact
+  operations.
+
+Generated Apps contain browser-ready frontend source. JSX/TypeScript and npm
+dependencies must be compiled before import; Canvas does not run an arbitrary
+package build or provision an App's business backend. Workflow execution depends
+on the configured provider and account capabilities. See [HTML Apps](docs/HTML_APPS.md)
+and [personal workspace capabilities](docs/GOOGLE_AUTH.md) for the supported scope.
+
+## Getting started
+
+### Prerequisites
+
+- **Node.js 24 or newer**; CI uses Node.js 24.
+- **pnpm 10.33.0**, pinned by the root `packageManager` field.
+- **Python 3.11 or newer**, available as `python`, for the Python SDK and full
+  workspace build/test commands.
+- **PostgreSQL** for the full Product server. Repository database tests use
+  PostgreSQL 16 through Docker/Testcontainers.
+- **Playwright browsers** for browser tests and Browser Runner rendering.
+  The basic Vite interface does not require a database or browser installation.
+
+```sh
+git clone https://github.com/Xiejiayun/canvas.git
+cd canvas
+npm install --global pnpm@10.33.0
+pnpm install --frozen-lockfile
+```
+
+Choose the runtime that matches your work:
+
+| Runtime | Start | Data and capabilities |
+| --- | --- | --- |
+| UI development | `pnpm dev` | Vite at `http://localhost:5173`; development UI and model endpoints, without the full authenticated server. |
+| Full Web application | Build and start as described below | Fastify at `http://127.0.0.1:3000`; PostgreSQL-backed sessions, APIs, workers, and authentication. |
+| Desktop | `pnpm desktop:dev` | Electron with local SQLite sessions and encrypted local model credentials. |
+
+### UI development
+
+```sh
+pnpm dev
+```
+
+Open [localhost:5173](http://localhost:5173). This mode bypasses the server sign-in
+gate and uses a fixture workspace rather than durable server saves. Its model
+connection is held in memory and is lost on refresh. Configure an
+OpenAI-compatible connection in **Model Settings** to use a model. Web/Mobile
+HTML generation also requires the [Browser Runner](#browser-runner) environment
+variables in the Vite process; a working model connection alone is insufficient.
+Use the full server to develop authenticated persistence and API flows.
+
+### Full Product server
+
+Create a local PostgreSQL database, then create an ignored `.env` file in the
+repository root with your connection details. This example assumes the database
+and role already exist:
+
+```dotenv
+DATABASE_URL=postgresql://canvas:canvas@127.0.0.1:5432/canvas
+NODE_ENV=development
+HOST=127.0.0.1
+PORT=3000
+PRODUCT_PUBLIC_ORIGIN=http://127.0.0.1:3000
+DEV_AUTH_ENABLED=true
+PROVIDER_MODE=fake
+```
+
+From the repository root:
+
+```sh
+pnpm --filter @societas/product build
+node --env-file=.env apps/product/dist/server/index.js
+```
+
+Open [127.0.0.1:3000](http://127.0.0.1:3000). Startup applies database migrations
+and prepares the development workspace. `/health` reports process health;
+`/ready` reports runtime readiness. Development authentication is for local
+use, and `PROVIDER_MODE=fake` supplies a deterministic service provider rather
+than live model inference.
+
+`pnpm start` starts the same built server when its environment is already set.
+It does **not** load the root `.env` automatically. Server defaults and validation
+live in [runtime configuration](packages/product-runtime/src/config.ts).
+For real Google login, personal workspaces, and production requirements, follow
+the [Google authentication guide](docs/GOOGLE_AUTH.md).
+
+### Browser Runner
+
+Browser Runner provides isolated HTML inspection and server-side rendering/export.
+It is required for new Web/Mobile HTML generation in the Web and Vite runtimes.
+Desktop uses its own Electron HTML inspector.
+
+```sh
+pnpm --filter @societas/browser-runner exec playwright install chromium firefox
+pnpm --filter @societas/browser-runner build
+```
+
+On Linux, add `--with-deps` to the browser installation command when system
+libraries are missing. Create a private file containing a random shared token
+of at least 24 characters, and use an absolute path to that file:
+
+| Process | Environment |
+| --- | --- |
+| Browser Runner | `HOST=127.0.0.1`, `PORT=3200`, `BROWSER_RUNNER_TOKEN_FILE=<absolute token-file path>` |
+| Product or Vite | `BROWSER_RUNNER_URL=http://127.0.0.1:3200`, `BROWSER_RUNNER_TOKEN_FILE=<same absolute token-file path>` |
+
+With the runner's environment set, start it in a separate terminal:
+
+```sh
+pnpm --filter @societas/browser-runner start
+```
+
+Add the Product variables to the root `.env` when using the full-server command
+above. For `pnpm dev`, set them in the shell before starting Vite: its server-side
+generation middleware reads `process.env`. Keep the runner token private and
+bind local development services to loopback. Diagram rendering also requires
+`rsvg-convert` from librsvg; the [Browser Runner image](Dockerfile.browser-runner)
+includes that dependency. Production runs the runner as a private sidecar.
+
+### Desktop
+
+```sh
+pnpm desktop:dev
+```
+
+Local editing and saved sessions work without sign-in. Local model connections
+support OpenAI-compatible Chat Completions and Responses APIs. A connected
+GitHub Copilot account uses the configured Canvas account server and requires
+internet access.
+
+Build Windows packages on Windows with `pnpm desktop:package:windows`, or macOS
+packages on macOS with `pnpm desktop:package:macos`. The current macOS artifacts
+use ad-hoc signing and are not notarized. Cloud synchronization is not complete;
+desktop has local sessions and a sync outbox, and server-only collaboration and
+workflow features remain capability-gated. See the [Windows](docs/DESKTOP_WINDOWS.md)
+and [macOS](docs/DESKTOP_MAC.md) guides for setup, packaging, and platform limits.
+
+## Model connections
+
+| Connection | Setup and scope |
+| --- | --- |
+| OpenAI-compatible | Enter the base URL, model, API type, and optional key in Model Settings. Loopback HTTP is supported for local models; remote endpoints use HTTPS. |
+| GitHub Copilot | Sign into Canvas with Google, connect GitHub, select an entitled model, and test the connection. The server must have the OAuth App and credential encryption configured. |
+| Service provider | `PROVIDER_MODE=fake` is the local deterministic default. `aerial` requires its endpoint, credential file, and Browser Runner; it serves explicitly configured service workflows. |
+
+Account model credentials are stored encrypted by the Product server; local
+desktop keys use Electron `safeStorage`. Saving an account connection with an
+API key requires `MODEL_CONNECTION_ENCRYPTION_KEY_FILE`, including in development.
+The Canvas backend receives and uses the user's Copilot credentials for server
+generation. OAuth client secrets are server configuration, not frontend or
+desktop build settings.
+
+Personal model connections support interactive Canvas generation/editing and
+Workflow Diagram/Prototype blocks. AI List/Table, Research, Deep Research, Browser,
+Image, and folder synthesis are not currently supported by the personal provider
+path; manual List/Table editing remains available. See [Google authentication](docs/GOOGLE_AUTH.md)
+and [GitHub Copilot](docs/GITHUB_COPILOT.md) for account, provider, and OAuth details.
+
+## Architecture and repository layout
+
+The Web and desktop applications share the React editor and artifact contracts.
+The hosted Product runtime owns authenticated persistence and background work;
+the desktop main process owns local persistence and credentials.
+
+```mermaid
+flowchart LR
+  Web[Web editor] --> Product[Product API and workers]
+  SDK[TypeScript / Python SDKs] --> Product
+  MCP[MCP server] --> Product
+  Product --> DB[(PostgreSQL)]
+  Product --> Runner[Browser Runner]
+  Product --> Models[Configured model providers]
+  Desktop[Electron desktop] --> Local[(SQLite and encrypted credentials)]
+  Desktop --> Models
+  Desktop -->|Account Copilot| Product
+```
+
+| Path | Responsibility |
+| --- | --- |
+| [`apps/product`](apps/product) | React/Vite editor, Fastify HTTP server, authentication, and Web APIs. |
+| [`apps/desktop`](apps/desktop) | Electron main/preload processes, local sessions, native integration, and packaging. |
+| [`apps/browser-runner`](apps/browser-runner) | Playwright browser sessions, HTML inspection, and artifact rendering. |
+| [`apps/mcp`](apps/mcp) | MCP tools backed by Product HTTP APIs and project API tokens. |
+| [`packages/product-runtime`](packages/product-runtime) | Runtime composition, generation providers, workflows, persistence wiring, and workers. |
+| [`packages/prototype-artifacts`](packages/prototype-artifacts), [`packages/artifacts`](packages/artifacts) | HTML/UI/diagram documents, artifact revisions, validation, and render/export contracts. |
+| [`packages/board-schema`](packages/board-schema), [`packages/operations`](packages/operations), [`packages/workflow-graph`](packages/workflow-graph) | Board structure, commands, and workflow definitions. |
+| [`packages/persistence-postgres`](packages/persistence-postgres), [`packages/persistence-ports`](packages/persistence-ports) | Migrations, database adapters, and storage interfaces. |
+| Other [`packages`](packages) | Agent lifecycle, candidate preview/apply, undo/redo, context, presence, and outbox services. |
+| [`packages/canvas-sdk`](packages/canvas-sdk), [`packages/canvas-sdk-python`](packages/canvas-sdk-python) | Typed client SDKs. |
+| [`scripts`](scripts) | Verification, acceptance evidence, performance, versioning, and deployment tools. |
+| [`infra/azure`](infra/azure), [`.github/workflows`](.github/workflows) | Infrastructure templates, CI, release preparation, and deployment workflows. |
+| [`docs`](docs) | Feature contracts, operating guides, design decisions, and acceptance evidence. |
+
+## Development and verification
+
+Run commands from the repository root. Install the Playwright browsers above
+before running browser tests. PostgreSQL integration tests additionally require
+a running Docker daemon and access to the PostgreSQL container image.
+
+| Command | Checks or output |
+| --- | --- |
+| `pnpm version:check` | Root, Product, and desktop version consistency. |
+| `pnpm lint` | Workspace ESLint checks. |
+| `pnpm typecheck` | Workspace TypeScript checks. |
+| `pnpm test` | Version, Azure/CI script, performance-unit, and workspace tests. |
+| `pnpm build` | Workspace production builds. |
+| `pnpm verify` | Version check, lint, typecheck, tests, and build in sequence. |
+| `pnpm test:postgres` | PostgreSQL persistence and runtime integration contracts. |
+| `pnpm performance:canvas` | Renderer performance acceptance and evidence. |
+
+`pnpm verify` does not include `pnpm test:postgres` or the standalone renderer
+performance run. CI runs those categories separately, alongside Product and
+Browser Runner image builds and smoke checks; the aggregate `verify` check
+requires all six validation/image jobs to pass.
+
+For a focused change, use the relevant package script, for example
+`pnpm --filter @societas/product typecheck`. Feature guides document their browser
+acceptance scripts and write evidence under ignored `output/` directories.
+Tests using controlled providers prove their stated behavior; live OAuth and
+model inference require separately configured accounts.
+
+## Versions and deployment
+
+The root [`package.json`](package.json) is the product version source. Product
+and desktop package versions stay synchronized, and the Web UI displays that
+version beside the Canvas name and in the `canvas-version` meta tag.
+
+### Release flow
+
+1. Pull requests run [CI](.github/workflows/ci.yml).
+2. Changes reaching `main` trigger [Prepare Canvas release](.github/workflows/prepare-canvas-release.yml).
+   If the version is unchanged from the main commit before the push, preparation
+   increments patch. An explicitly increased version is retained; lower or
+   inconsistent versions fail. Preparation commits the release metadata and
+   synchronized versions, then dispatches CI for that exact commit.
+3. Successful main CI publishes verified Product and Browser Runner image digests
+   and a release artifact bound to the repository, commit, run, and attempt.
+4. [Deploy Canvas](.github/workflows/deploy-canvas.yml) validates the artifact,
+   skips superseded main commits, drains interactive generation, and updates the
+   existing Azure app with those images. It verifies readiness, public routes,
+   and product version, with rollback on failure.
+
+Ordinary releases need no manual version change. Use these commands when a PR
+should select an explicit release version:
 
 | Release | Command | Example |
 | --- | --- | --- |
-| Ordinary release | Automatic patch (or explicit `pnpm version:patch`) | `1.0.0` → `1.0.1` → `1.0.2` |
-| Stage release | `pnpm version:minor` | `1.0.9` → `1.1.0` |
-| Milestone release | `pnpm version:major` | `1.4.2` → `2.0.0` |
+| Patch | Automatic, or `pnpm version:patch` | `1.0.9` → `1.0.10` |
+| Stage | `pnpm version:minor` | `1.0.9` → `1.1.0` |
+| Milestone | `pnpm version:major` | `1.4.2` → `2.0.0` |
 
-A minor release resets patch; a major release resets minor and patch. After
-`1.0.9`, an ordinary release becomes `1.0.10`. Retrying the preparation workflow
-reuses its already-pushed version commit. CI reruns, deployment retries, and
-rollbacks reuse the release's existing version.
+Commit all three version manifests together. A manually bumped release still
+receives a preparation commit. Preparation retries, CI reruns, deployment
+retries, and rollbacks reuse the existing release version.
 
-`pnpm version:check` still checks format and consistency for local work and PRs.
-Main CI additionally requires a valid prepared version commit and the exact SHA
-requested by the preparation workflow before starting its parallel checks and
-image builds. Preparation has `contents: write` and `actions: write`; PR checks
-retain read-only repository permissions. Non-fast-forward pushes never overwrite
-another main update, and superseded releases do not deploy.
+For a retry, rerun the failed preparation/CI run or select the successful main
+CI run ID in **Deploy Canvas**. A new manual CI run on main requires
+`expected_source_sha` to match the prepared main commit. Desktop release tags
+must match the product version: `desktop-v<version>` for Windows and
+`desktop-mac-v<version>` for macOS.
 
-Successful main CI publishes the product version with its verified image
-digests. Deployment checks that version against the source package and the
-homepage's `canvas-version` meta tag, which uses the same root version as the
-visible Canvas brand. A stale or missing version fails deployment verification
-and follows the existing rollback path. The deployment summary reports version,
-source commit, and revision.
+### Deployment checklist
 
-For retries, rerun the failed preparation/CI run or select its successful CI run
-in **Deploy Canvas**. A new manual CI run on main requires `expected_source_sha`
-to match the prepared main commit. Desktop tags must match the product version:
-`desktop-v1.0.0` on Windows and `desktop-mac-v1.0.0` on macOS.
+1. Confirm the intended version and run the release checks. Version consistency
+   alone does not prove that a new release incremented its version.
+2. Confirm both **CI** and **Deploy Canvas** results; a successful CI run does not
+   by itself establish a successful deployment.
+3. Verify the website's displayed version, deployed commit/images, and health.
+4. Include the version, source commit, deployed revision, and verification result
+   in the deployment handoff.
 
-New Web/Mobile Apps use native HTML/CSS/JavaScript with source editing, sandboxed
-preview and source exports. See [docs/HTML_APPS.md](docs/HTML_APPS.md).
+The existing-app release workflow is separate from the manual Azure foundation
+bootstrap. Use [generation deployment](docs/GENERATION_DEPLOYMENT.md) for drain,
+rollback, and the one-time legacy bootstrap procedure; use the
+[Azure infrastructure guide](infra/azure/README.md) for a new environment.
 
-Web/Mobile prototype examples, design standards, responsive interactions and
-verification are documented in [docs/WEB_MOBILE_PROTOTYPES.md](docs/WEB_MOBILE_PROTOTYPES.md).
+## Documentation
 
-Google account authentication and production configuration are documented in
-[docs/GOOGLE_AUTH.md](docs/GOOGLE_AUTH.md).
+| Topic | Guide |
+| --- | --- |
+| Native Apps, content/source editing, design resources, exports | [HTML Apps](docs/HTML_APPS.md) |
+| UI-node prototypes, diagrams, and reference experiences | [Web/Mobile prototypes](docs/WEB_MOBILE_PROTOTYPES.md) |
+| Design guidance used during generation | [UI UX Pro Max](docs/UI_UX_PRO_MAX.md) |
+| Google login, personal workspaces, account capabilities | [Google authentication](docs/GOOGLE_AUTH.md) |
+| GitHub connection, models, credential handling | [GitHub Copilot](docs/GITHUB_COPILOT.md) |
+| Interrupted Web generation and checkpoints | [Generation recovery](docs/GENERATION_RECOVERY.md) |
+| Windows, macOS, and Windows release procedure | [Windows](docs/DESKTOP_WINDOWS.md) · [macOS](docs/DESKTOP_MAC.md) · [Windows releases](docs/DESKTOP_WINDOWS_RELEASE.md) |
+| Workflow schedules and signed outbound delivery | [Scheduled runs](docs/SCHEDULED_RUNS.md) · [Webhooks](docs/WEBHOOKS.md) |
+| Programmatic access | [TypeScript SDK](packages/canvas-sdk/README.md) · [Python SDK](packages/canvas-sdk-python/README.md) · [MCP server](apps/mcp/README.md) |
+| New Azure infrastructure and repository resource contract | [Azure setup](infra/azure/README.md) · [Resources](docs/AZURE_RESOURCES.md) |
+| Release drain and retained generation logs | [Generation deployment](docs/GENERATION_DEPLOYMENT.md) · [Azure diagnostics](infra/azure/DIAGNOSTICS.md) |
+| Cloudflare DNS, Azure HTTPS, and Google callbacks | [Illustrated Chinese guide](docs/CUSTOM_DOMAIN_CLOUDFLARE_AZURE.zh-CN.md) |
 
-Authenticated outbound automation, signing, verification, and retry behavior are
-documented in [docs/WEBHOOKS.md](docs/WEBHOOKS.md).
+## License
 
-Azure infrastructure, OIDC deployment, secret bootstrap, verification, rollback,
-and owner actions are documented in [infra/azure/README.md](infra/azure/README.md).
-
-For the illustrated Cloudflare DNS, Azure custom domain/HTTPS, and Google callback
-setup guide in Chinese, see
-[docs/CUSTOM_DOMAIN_CLOUDFLARE_AZURE.zh-CN.md](docs/CUSTOM_DOMAIN_CLOUDFLARE_AZURE.zh-CN.md).
+Canvas is licensed under the [MIT License](LICENSE). Bundled design resources
+retain their upstream licenses; see the [asset notices](packages/product-runtime/assets/html-design/LICENSES.md)
+and [UI UX Pro Max license](packages/product-runtime/assets/ui-ux-pro-max/LICENSE).
+Preserve applicable notices when redistributing generated or exported resources.
