@@ -93,9 +93,26 @@ it("replaces and saves iPhone frames, keeps source intact, and previews interact
     await editor.getByRole("button", { name: "Content", exact: true }).click();
     await editor.locator('.device-preview-fit').waitFor({ state: "visible" });
     const contentHost = editor.locator('iframe[title="Editable App content"]');
-    const contentWrapper = await (await contentHost.elementHandle())!.contentFrame();
-    if (contentWrapper?.childFrames().length === 0) await contentHost.evaluate((frame: HTMLIFrameElement) => { const source = frame.srcdoc; frame.srcdoc = source; });
-    await page.frameLocator('iframe[title="Editable App content"]').frameLocator('iframe').getByRole("heading", { name: "Make room for a good day.", exact: true }).waitFor();
+    const contentPreview = page.frameLocator('iframe[title="Editable App content"]');
+    try {
+      // The device container is visible before its opaque child finishes loading.
+      // Wait for runtime readiness before deciding whether CDP missed that child.
+      await contentPreview.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+      const contentWrapper = await (await contentHost.elementHandle())!.contentFrame();
+      if (contentWrapper?.childFrames().length === 0) await contentHost.evaluate((frame: HTMLIFrameElement) => { const source = frame.srcdoc; frame.srcdoc = source; });
+      await contentPreview.frameLocator('#canvas-html-app').getByRole("heading", { name: "Make room for a good day.", exact: true }).waitFor();
+    } catch (error: unknown) {
+      await page.screenshot({ path: resolve(output, "content-editor-diagnostic.png"), animations: "disabled" }).catch(() => undefined);
+      const frames = await Promise.all(page.frames().map(async (frame: { url(): string; childFrames(): unknown[]; evaluate(callback: () => unknown): Promise<unknown> }) => ({
+        url: frame.url(), children: frame.childFrames().length,
+        state: await frame.evaluate(() => {
+          const observedDocument = window.document;
+          const app = observedDocument.getElementById("canvas-html-app");
+          return { readyState: observedDocument.readyState, ready: observedDocument.documentElement.dataset.canvasHtmlReady, appReady: app?.getAttribute("data-canvas-html-ready"), appError: app?.getAttribute("data-canvas-html-error"), headings: [...observedDocument.querySelectorAll("h1")].map(element => element.textContent) };
+        }).catch(() => "unavailable"),
+      })));
+      throw new Error(`${String(error)}\n${JSON.stringify(frames)}\n${errors.join("\n")}`);
+    }
     expect(await editor.evaluate((element: HTMLElement) => getComputedStyle(element).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
     await page.screenshot({ path: resolve(output, "content-editor-iphone-1440x900.png"), animations: "disabled", style: 'nav[aria-label="Test controls"] { visibility:hidden !important; }' });
     await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
