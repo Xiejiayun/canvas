@@ -1375,6 +1375,36 @@ test("Copilot initial planning sees attached design pixels instead of base64 ins
   await assertCleaned(sdk);
 });
 
+test("Copilot restores reference and asset images on the first resumed turn only", async () => {
+  const sdk = mockSdk();
+  const provider = new CopilotPrototypeGenerationProvider(options(sdk));
+  const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const referenceImages: NonNullable<PrototypeGenerationInput["referenceImages"]> = [
+    { revisionId: "saved-reference", name: "Saved design reference", role: "reference", mediaType: "image/png", base64, width: 1, height: 1 },
+    { revisionId: "saved-asset", name: "Saved brand photo", role: "asset", mediaType: "image/png", base64, width: 1, height: 1 },
+  ];
+  let checkpoint: PrototypeGenerationCheckpoint = {
+    version: 1, providerId: provider.id, prototypeId: input.prototypeId,
+    tasks: [
+      { id: "task-1", label: "Identify the visual requirements", kind: "analyze", status: "complete", summary: "Preserve the provided design and brand imagery." },
+      { id: "task-2", label: "Finish the remaining page details", kind: "analyze", status: "active" },
+      { id: "task-3", label: "Deliver the completed App", kind: "artifact", status: "pending" },
+    ],
+    progress: { steps: [], sources: [] },
+  };
+  sdk.onTask = async taskId => { assert.equal(taskId, "task-2", "Skip the completed analysis in the restored session."); };
+  sdk.onSend = async () => { await sdk.submit(htmlAppResponse()); return undefined; };
+  const result = await provider.generate({ ...input, kind: "web", referenceImages, resumeCheckpoint: checkpoint, onCheckpoint: async saved => { checkpoint = saved; } });
+  assert.equal(sdk.messages.length, 2, "Resume directly into remaining work without planning again.");
+  assert.match(sdk.messages[0]!.prompt, /TODO task-2/);
+  assert.deepEqual(sdk.messages[0]!.attachments, referenceImages.map(image => ({ type: "blob", data: image.base64, mimeType: image.mediaType, displayName: `${image.role}: ${image.name}` })));
+  assert.equal(sdk.messages[1]!.attachments, undefined, "Images are already present in this SDK session.");
+  assert.ok(sdk.prompts.every(prompt => !prompt.includes(base64)));
+  await assertCleaned(sdk);
+  const replay = new CopilotPrototypeGenerationProvider({ ...options(mockSdk()), createClient: () => { throw new Error("A completed checkpoint must not create a model session."); } });
+  assert.deepEqual((await replay.generate({ ...input, kind: "web", referenceImages, resumeCheckpoint: checkpoint })).document, result.document);
+});
+
 test("native HTML cannot publish or submit before recording a task-specific design brief", async () => {
   const sdk = mockSdk(); sdk.automateDesign = false;
   const fixture = htmlAppResponse();

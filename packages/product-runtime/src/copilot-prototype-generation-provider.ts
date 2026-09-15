@@ -827,11 +827,17 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           },
         });
         const requestContext = prototypeGenerationRequest(input);
+        let referenceAttachments = input.referenceImages?.map(image => ({ type: "blob" as const, data: image.base64, mimeType: image.mediaType, displayName: `${image.role}: ${image.name}` }));
+        const sendTurn = (prompt: string) => {
+          const attachments = referenceAttachments;
+          referenceAttachments = undefined;
+          return sendCopilotTurn(session, prompt, context.signal, attachments);
+        };
         diagnostics.details.stage = "planning";
         observeActivity("thinking");
         for (let attempt = 0; attempt < 2 && tasks.length === 0; attempt += 1) {
           diagnostics.details.attempt = attempt + 1;
-          await sendCopilotTurn(session, `${requestContext}\n\nPlan the request now. First analyze the user's intent, desired result, and constraints. Then call ${PLAN_TOOL} with concrete work items specific to this request, in the user's language. Do not use generic understand/structure/validate/render phases as TODOs. Do not generate the artifact yet.`, context.signal, attempt === 0 ? input.referenceImages?.map(image => ({ type: "blob" as const, data: image.base64, mimeType: image.mediaType, displayName: `${image.role}: ${image.name}` })) : undefined);
+          await sendTurn(`${requestContext}\n\nPlan the request now. First analyze the user's intent, desired result, and constraints. Then call ${PLAN_TOOL} with concrete work items specific to this request, in the user's language. Do not use generic understand/structure/validate/render phases as TODOs. Do not generate the artifact yet.`);
           if (checkpointFailure !== undefined) throw checkpointFailure;
         }
         if (tasks.length === 0) throw diagnostics.failure("generation_plan_invalid");
@@ -856,7 +862,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           if (nativeHtml) prompt += `\n${designBrief === undefined ? `Before source work, call ${PLAN_DESIGN_TOOL} to make the design decisions concrete.${requestedPurpose === undefined ? " Resolve purpose from the user's requested outcome." : ` Required purpose: ${requestedPurpose}.`}` : `${formatHtmlAppDesignBrief(designBrief)}\n${htmlAppPurposeGuidance(designBrief.purpose)}`}${pageContentPlan === undefined ? "" : `\n${formatHtmlAppPagePlan(pageContentPlan)}`}${task.kind === "review" ? `\n${HTML_APP_REVIEW_GUIDANCE}` : ""}`;
           for (let attempt = 0; attempt < 2; attempt += 1) {
             diagnostics.details.attempt = attempt + 1;
-            const response = await sendCopilotTurn(session, prompt, context.signal);
+            const response = await sendTurn(prompt);
             if (checkpointFailure !== undefined) throw checkpointFailure;
             if (visualReviewFailure !== undefined) throw visualReviewFailure;
             if (task.kind === "artifact") {
