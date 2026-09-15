@@ -267,6 +267,9 @@ version beside the Canvas name and in the `canvas-version` meta tag.
    synchronized versions, then dispatches CI for that exact commit.
 3. Successful main CI publishes verified Product and Browser Runner image digests
    and a release artifact bound to the repository, commit, run, and attempt.
+   A separate preparation-workflow job waits for that exact CI run to succeed,
+   then explicitly starts Deploy Canvas if the prepared commit is still current.
+   Waiting does not hold the version-preparation lock.
 4. [Deploy Canvas](.github/workflows/deploy-canvas.yml) validates the artifact,
    skips superseded main commits, drains interactive generation, and updates the
    existing Azure app with those images. It verifies readiness, public routes,
@@ -285,8 +288,9 @@ Commit all three version manifests together. A manually bumped release still
 receives a preparation commit. Preparation retries, CI reruns, deployment
 retries, and rollbacks reuse the existing release version.
 
-For a retry, rerun the failed preparation/CI run or select the successful main
-CI run ID in **Deploy Canvas**. A new manual CI run on main requires
+For a retry, rerun the failed **Prepare Canvas release** run, including its
+CI-wait/deployment job, or select the successful main CI run ID in **Deploy
+Canvas**. A new manual CI run on main requires
 `expected_source_sha` to match the prepared main commit. Desktop release tags
 must match the product version: `desktop-v<version>` for Windows and
 `desktop-mac-v<version>` for macOS.
