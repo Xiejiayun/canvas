@@ -11,6 +11,10 @@ on:
         description: Publish images and deploy after verification (main only)
         type: boolean
         default: false
+      bootstrap_generation_drain:
+        description: One-time legacy rollout after manually pausing generation traffic
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -129,3 +133,4 @@ jobs:
     with:
       product-image: ${{ needs.product-image.outputs.image }}
       browser-runner-image: ${{ needs.browser-runner-image.outputs.image }}
+      bootstrap_generation_drain: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy && inputs.bootstrap_generation_drain }}

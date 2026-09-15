@@ -1,0 +1,91 @@
+# Preserve interactive generation during Canvas releases
+
+The existing production app uses Azure Container Apps Single revision mode with
+one replica. Promoting a release stops the previous Product and Browser Runner
+containers. An interactive generation belongs to those processes and cannot
+survive their termination.
+
+The release workflow now waits before changing either container or its secret
+references. Product stops admitting new interactive generation requests while
+existing requests, question replies, and draft persistence finish. New generation
+requests receive HTTP 503 with `generation_deployment_in_progress` and
+`Retry-After: 30`; other product routes stay available. This covers the project,
+account, and anonymous HTTP generation routes. It does not drain background agent
+jobs or protect against an unrelated container crash or manual Azure deployment.
+
+## Release protocol
+
+Product exposes its generation count and a deployment lease only on
+`127.0.0.1:3001` in production. This is a separate server, not a public Product
+route. The workflow reaches it through Azure's authenticated Container App exec
+API, scoped to the exact ready revision, its only replica, and the Product
+container. No application credentials, provider prompts, or model output are
+read by this protocol.
+
+1. Validate Single revision mode and exactly one configured/running replica.
+2. Acquire a lease and wait for active HTTP generations to reach zero, renewing
+   only the same still-active lease. Waiting is limited to ten minutes; exceeding
+   it fails the release and resumes admission without cancelling generation.
+3. Immediately before rollout, recheck the serving revision, replica, lease owner,
+   and zero active requests. Missing or malformed evidence fails the release.
+4. Apply the release and verify it within the fifteen-minute lease. Rollback also
+   drains the currently serving revision before replacing it.
+5. On workflow exit, release a surviving instance's lease only after Azure
+   confirms a successful, stable app with no pending revision transition. A
+   timed-out management command does not cancel its cloud operation, so uncertain
+   cleanup fails visibly and keeps admission paused. If the runner disappears,
+   the lease expires automatically. A released or expired lease cannot be
+   reacquired by a delayed renewal.
+
+The lease protects the bounded release window. An Azure transition still pending
+after its fifteen-minute expiry requires operator attention; this protocol does
+not make process-bound generation durable across arbitrary platform failures.
+
+The CLI requires one matching operation marker from the remote process. Azure
+CLI exit code zero alone is insufficient. On Linux the exec wrapper supplies a
+PTY for stdin, as required by Azure CLI, while preserving parseable output.
+
+## First rollout to a legacy instance
+
+An older image does not have the local control server. Automatic deployment fails
+closed in that case. For the first installation only, a maintainer must pause
+generation traffic, let existing requests finish, then manually run **CI** on
+`main` with both `deploy` and `bootstrap_generation_drain` enabled. CI passes the
+bootstrap input to the reusable deployment workflow only for this explicit
+manual release after its validation and image checks pass. This is an explicit
+maintenance rollout; the legacy process cannot enforce the admission pause.
+
+The exception applies only when the local control port refuses the connection and
+the Product health endpoint succeeds. It cannot bypass an active generation, an
+invalid control response, a different replica, or a lease owned by another
+release. After installation, leave this input disabled; normal pushes use the
+enforced protocol.
+
+## Incident evidence: 2026-09-15
+
+The investigation window was 09:07:18–09:37:18 Beijing time
+(01:07:18–01:37:18 UTC). Retained Azure application logs contained one generation
+and one cancellation in this window, with no recorded provider failure.
+
+| UTC | Observed event |
+| --- | --- |
+| 01:19:18.306 | Request `req-fd` started on `canvas--release-34914073551-1`. |
+| 01:19:40.165 | The first of four planned tasks became active. |
+| 01:32:20.788 | The same Product revision logged `Shutting down product runtime after SIGTERM`. |
+| 01:32:20.792 | Generation ended with business HTTP 499, `generation_cancelled`, after 782,486 ms. |
+| 01:32:20.794 | The HTTP 200 stream was closed prematurely. |
+| 01:32:20.826 | Azure recorded Product termination with reason `ManuallyStopped`. |
+
+Diagnostic ID: `d47e3d2d-a759-4436-904c-e8ecf29fe698`.
+
+[Release 34916739742](https://github.com/Xiejiayun/canvas/actions/runs/34916739742)
+promoted `df42639862d5d24fbe9d81ba015c2c16f1614df4`, replacing the running
+`dfe5a0a4be2e4db91db044d5115eb549cdf5ca77` revision. The shutdown path immediately
+aborted its generation controllers, accounting for the observed cancellation.
+The existing logs do not establish why its first task had not completed before
+the rollout; this fix addresses the confirmed interruption.
+
+The incident was queried read-only. This PR does not itself deploy the change or
+replay the user's production generation. Regression tests exercise real local
+HTTP streams and the deployment protocol with controlled generation handlers.
+See [the log query guide](../infra/azure/DIAGNOSTICS.md) for independent queries.

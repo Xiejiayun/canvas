@@ -14,7 +14,9 @@ const ci = workflow("ci");
 const image = workflow("build-image");
 const deploy = workflow("deploy-canvas");
 const runText = (job) => (job.steps ?? []).map((step) => step.run ?? "").join("\n");
-const evaluate = (expression, context) => runInNewContext(expression.replace(/^\s*\$\{\{\s*|\s*\}\}\s*$/gu, ""), context, { timeout: 100 });
+const evaluate = (expression, context) => runInNewContext(expression
+  .replace(/^\s*\$\{\{\s*|\s*\}\}\s*$/gu, "")
+  .replace(/steps\.([\w-]+)/gu, "steps['$1']"), context, { timeout: 100 });
 
 function assertReleaseGraph(pipeline) {
   assert.equal(pipeline.concurrency, undefined, "A newer CI run must not cancel an active production update");
@@ -93,6 +95,30 @@ test("PRs and ordinary manual checks cannot publish images or deploy, even with 
   }
 });
 
+test("legacy generation bootstrap is forwarded only for an explicitly requested manual release", () => {
+  for (const input of [ci.on.workflow_dispatch.inputs.bootstrap_generation_drain, deploy.on.workflow_call.inputs.bootstrap_generation_drain]) {
+    assert.equal(input.type, "boolean");
+    assert.equal(input.default, false);
+  }
+  for (const ref of ["refs/heads/main", "refs/heads/feature", "refs/pull/42/merge"]) {
+    for (const event_name of ["push", "pull_request", "workflow_dispatch"]) {
+      for (const requested of [false, true]) {
+        for (const bootstrap of [false, true]) {
+          const context = { github: { ref, event_name }, inputs: { deploy: requested, bootstrap_generation_drain: bootstrap } };
+          const forwarded = evaluate(ci.jobs.deploy.with.bootstrap_generation_drain, context);
+          assert.equal(forwarded, event_name === "workflow_dispatch" && requested && bootstrap);
+          const releaseAllowed = evaluate(ci.jobs.deploy.if, context);
+          for (const step of deploy.jobs.deploy.steps.filter((value) => value.env?.BOOTSTRAP_GENERATION_DRAIN)) {
+            const enabled = evaluate(step.env.BOOTSTRAP_GENERATION_DRAIN, { ...context, inputs: { bootstrap_generation_drain: forwarded } });
+            assert.equal(releaseAllowed && enabled, ref === "refs/heads/main" && event_name === "workflow_dispatch" && requested && bootstrap);
+          }
+        }
+      }
+    }
+  }
+  assert.equal(deploy.jobs.deploy.steps.filter((step) => step.env?.BOOTSTRAP_GENERATION_DRAIN).length, 2);
+});
+
 test("workspace verification is performed once and retains database, browser and performance coverage", () => {
   const scripts = Object.values(ci.jobs).map(runText).join("\n");
   for (const command of ["version:check", "lint", "typecheck", "test", "build"]) {
@@ -161,8 +187,24 @@ test("only current main releases acquire production access and their rollback ca
   for (const step of steps.slice(current + 1)) {
     assert.ok(step.if?.includes("steps.current.outputs.deploy == 'true'") || step.if?.includes("failure()"), `${step.name} must skip a superseded release`);
   }
-  const rollback = steps.find((step) => step.name === "Restore previous template on deployment failure");
-  assert.ok(rollback.if.includes("steps.release.outcome == 'success'"));
+  const rollbackDrain = steps.find((step) => step.id === "rollback-drain");
+  assert.ok(rollbackDrain.if.includes("steps.release.outcome == 'success'"));
+  assert.ok(rollbackDrain.if.includes("steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure'"));
+  const rollbackConfirm = steps.find((step) => step.id === "rollback-confirm");
+  const rollback = steps.find((step) => step.id === "rollback");
+  assert.ok(rollbackConfirm.if.includes("steps.rollback-drain.outcome == 'success'"));
+  assert.ok(rollback.if.includes("steps.rollback-confirm.outcome == 'success'"));
   assert.match(rollback.run, /canvas-rollback\.json/u);
+  const drain = steps.find((step) => step.id === "generation-drain");
+  const confirm = steps.find((step) => step.name === "Confirm the generation lease before rollout");
+  const cleanup = steps.find((step) => step.name === "Resume generation if the drained instance is still running");
+  for (const currentRelease of ["true", "false"]) {
+    const context = { always: () => true, steps: { current: { outputs: { deploy: currentRelease } }, "generation-drain": { outcome: "success" } } };
+    for (const step of [drain, confirm, cleanup]) assert.equal(evaluate(step.if, context), currentRelease === "true");
+  }
+  for (const outcome of ["success", "failure", "cancelled", "skipped", ""]) {
+    assert.equal(evaluate(cleanup.if, { always: () => true, steps: { current: { outputs: { deploy: "true" } }, "generation-drain": { outcome } } }), !["skipped", ""].includes(outcome));
+  }
+  assert.equal(deploy.jobs.deploy["timeout-minutes"], 60, "Allow the drain and complete rollback while retaining per-step lease bounds");
   assert.doesNotMatch(runText(deploy.jobs.deploy), /pnpm (?:install|verify)|docker (?:build|pull|run)/u);
 });

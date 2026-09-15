@@ -11,6 +11,10 @@ on:
         description: Verified digest-pinned Browser Runner image
         required: true
         type: string
+      bootstrap_generation_drain:
+        description: One-time legacy rollout after manually pausing generation traffic
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     concurrency:
       group: canvas-production
       cancel-in-progress: false
@@ -93,16 +97,37 @@ jobs:
           az rest --subscription "$AZURE_SUBSCRIPTION_ID" --method get --url "https://management.azure.com${resource_id}?api-version=2024-03-01" --output json >"$RUNNER_TEMP/canvas-before.json"
           node scripts/canvas_deployment.mjs prepare "$RUNNER_TEMP/canvas-before.json" "$RUNNER_TEMP/canvas-patch.json" "$RUNNER_TEMP/canvas-rollback.json" "$RUNNER_TEMP/canvas-release.json"
 
+      - name: Wait for interactive generation before updating the app
+        if: steps.current.outputs.deploy == 'true'
+        id: generation-drain
+        timeout-minutes: 12
+        env:
+          BOOTSTRAP_GENERATION_DRAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.bootstrap_generation_drain }}
+        run: |
+          set -euo pipefail
+          bootstrap=()
+          if [[ "$BOOTSTRAP_GENERATION_DRAIN" == true ]]; then bootstrap+=(--bootstrap-legacy); fi
+          node scripts/canvas_generation_drain.mjs drain "$RUNNER_TEMP/canvas-generation-drain.json" "release-${{ github.run_id }}-${{ github.run_attempt }}" "${bootstrap[@]}"
+
       - name: Add Copilot Key Vault reference
         if: steps.current.outputs.deploy == 'true'
+        timeout-minutes: 2
         run: |
           set -euo pipefail
           reference="$(jq -er '.secretReference' "$RUNNER_TEMP/canvas-release.json")"
           az containerapp secret set --subscription "$AZURE_SUBSCRIPTION_ID" --name "$AZURE_CONTAINER_APP" --resource-group "$AZURE_RESOURCE_GROUP" --secrets "$reference" --output none
 
+      - name: Confirm the generation lease before rollout
+        if: steps.current.outputs.deploy == 'true'
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          node scripts/canvas_generation_drain.mjs assert "$RUNNER_TEMP/canvas-generation-drain.json"
+
       - name: Deploy both containers in one revision
         if: steps.current.outputs.deploy == 'true'
         id: deploy
+        timeout-minutes: 2
         run: |
           set -euo pipefail
           resource_id="$(jq -er '.resourceId' "$RUNNER_TEMP/canvas-release.json")"
@@ -110,6 +135,7 @@ jobs:
 
       - name: Verify revision readiness and Copilot routes
         if: steps.current.outputs.deploy == 'true'
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           revision="$(jq -er '.revisionName' "$RUNNER_TEMP/canvas-release.json")"
@@ -122,12 +148,40 @@ jobs:
           [[ "$ready" == true ]] || { echo "Canvas revision did not become ready in time." >&2; exit 1; }
           node scripts/canvas_deployment.mjs verify "$RUNNER_TEMP/canvas-release.json"
 
-      - name: Restore previous template on deployment failure
+      - name: Drain generation before rollback
+        id: rollback-drain
         if: ${{ failure() && steps.release.outcome == 'success' && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') }}
+        timeout-minutes: 12
+        env:
+          BOOTSTRAP_GENERATION_DRAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.bootstrap_generation_drain }}
+        run: |
+          set -euo pipefail
+          bootstrap=()
+          if [[ "$BOOTSTRAP_GENERATION_DRAIN" == true ]]; then bootstrap+=(--bootstrap-legacy); fi
+          node scripts/canvas_generation_drain.mjs drain "$RUNNER_TEMP/canvas-generation-drain.json" "release-${{ github.run_id }}-${{ github.run_attempt }}" "${bootstrap[@]}"
+
+      - name: Confirm the generation lease before rollback
+        id: rollback-confirm
+        if: ${{ failure() && steps.rollback-drain.outcome == 'success' }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          node scripts/canvas_generation_drain.mjs assert "$RUNNER_TEMP/canvas-generation-drain.json"
+
+      - name: Restore previous template on deployment failure
+        id: rollback
+        if: ${{ failure() && steps.rollback-confirm.outcome == 'success' }}
+        timeout-minutes: 2
         run: |
           set -euo pipefail
           resource_id="$(jq -er '.resourceId' "$RUNNER_TEMP/canvas-release.json")"
           az rest --subscription "$AZURE_SUBSCRIPTION_ID" --method patch --url "https://management.azure.com${resource_id}?api-version=2024-03-01" --body "@$RUNNER_TEMP/canvas-rollback.json" --output none
+
+      - name: Verify rollback readiness
+        if: ${{ failure() && steps.rollback.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
           revision="${AZURE_CONTAINER_APP}--$(jq -er '.properties.template.revisionSuffix' "$RUNNER_TEMP/canvas-rollback.json")"
           for attempt in {1..60}; do
             ready="$(az containerapp show --subscription "$AZURE_SUBSCRIPTION_ID" --name "$AZURE_CONTAINER_APP" --resource-group "$AZURE_RESOURCE_GROUP" --query properties.latestReadyRevisionName --output tsv)"
@@ -136,6 +190,15 @@ jobs:
           done
           echo "Canvas rollback did not become ready in time." >&2
           exit 1
+
+      - name: Resume generation if the drained instance is still running
+        if: ${{ always() && steps.current.outputs.deploy == 'true' && steps.generation-drain.outcome != 'skipped' && steps.generation-drain.outcome != '' }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          if [[ -f "$RUNNER_TEMP/canvas-generation-drain.json" ]]; then
+            node scripts/canvas_generation_drain.mjs resume "$RUNNER_TEMP/canvas-generation-drain.json"
+          fi
 
       - name: Write deployment summary
         if: success() && steps.current.outputs.deploy == 'true'

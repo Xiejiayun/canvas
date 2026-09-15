@@ -9,6 +9,7 @@ import {
 } from "./app";
 import type { ProductAuthService } from "./google-auth";
 import { GenerationInteractionBroker } from "./generation-interactions";
+import { GenerationDeploymentGate, startGenerationDeploymentControl } from "./generation-deployment";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 import { GenerationFailure, generationFailureDetails } from "@societas/product-runtime/generation-failure";
 
@@ -1605,6 +1606,7 @@ describe("product server", () => {
 });
 
 it.each(["disconnect", "shutdown"])("cancels an anonymous generation on %s", async (mode) => {
+  const gate = new GenerationDeploymentGate();
   let upstreamSignal: AbortSignal | null | undefined;
   let started!: () => void;
   const upstreamStarted = new Promise<void>((resolve) => { started = resolve; });
@@ -1613,7 +1615,7 @@ it.each(["disconnect", "shutdown"])("cancels an anonymous generation on %s", asy
     started();
     return new Promise((_resolve, reject) => upstreamSignal?.addEventListener("abort", () => reject(upstreamSignal?.reason), { once: true }));
   };
-  const server = await createProductServer({ serveStatic: false, modelFetch });
+  const server = await createProductServer({ serveStatic: false, modelFetch, generationDeploymentGate: gate });
   servers.push(server);
   const address = await server.listen({ port: 0, host: "127.0.0.1" });
   const controller = new AbortController();
@@ -1623,12 +1625,128 @@ it.each(["disconnect", "shutdown"])("cancels an anonymous generation on %s", asy
   }).catch(() => undefined);
   try {
     await upstreamStarted;
+    expect(gate.status().activeGenerations).toBe(1);
     expect(upstreamSignal?.aborted).toBe(false);
     if (mode === "disconnect") controller.abort();
     else await server.close();
     await vi.waitFor(() => expect(upstreamSignal?.aborted).toBe(true));
     await request;
+    await vi.waitFor(() => expect(gate.status().activeGenerations).toBe(0));
   } finally { controller.abort(); }
+});
+
+describe("generation deployment drain", () => {
+  it.each(["application/x-ndjson", "application/json"])("rejects new generation routes during drain for %s without affecting public health", async (accept) => {
+    const gate = new GenerationDeploymentGate();
+    const handler = vi.fn(async () => ({ statusCode: 200, body: { status: "complete" } }));
+    const modelFetch = vi.fn<typeof fetch>();
+    const actor = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+    const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace: handler }), auth: authService({ cookieIdentity: actor }), modelFetch, generationDeploymentGate: gate });
+    servers.push(server);
+    gate.drain("release-a");
+    for (const url of ["/api/projects/project-1/generations", "/api/account/model-connection/generate", "/api/local/prototype-generation"]) {
+      const response = await server.inject({ method: "POST", url, headers: { accept }, payload: {} });
+      expect(response.statusCode).toBe(503);
+      expect(response.headers["retry-after"]).toBe("30");
+      expect(response.json()).toEqual({ error: { code: "generation_deployment_in_progress", message: "Canvas is preparing an update. Please retry generation shortly." } });
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(modelFetch).not.toHaveBeenCalled();
+    expect(gate.status().activeGenerations).toBe(0);
+    for (const url of ["/health", "/ready"]) expect((await server.inject({ url })).statusCode).toBe(200);
+    expect((await server.inject({ url: "/status" })).statusCode).toBe(404);
+    expect((await server.inject({ method: "POST", url: "/drain/release-a" })).statusCode).toBe(404);
+    gate.resume("release-a");
+    expect((await server.inject({ method: "POST", url: "/api/projects/project-1/generations", headers: { accept }, payload: {} })).statusCode).toBe(200);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(gate.status().activeGenerations).toBe(0);
+  });
+
+  it.each(["application/x-ndjson", "application/json"])("lets concurrent active HTTP generations finish before reporting drained for %s", async (accept) => {
+    const gate = new GenerationDeploymentGate();
+    const finishers = new Map<number, () => void>();
+    const handler: ApiHandler = async (raw, _identity, signal, progress) => {
+      const id = (raw as { body: { id: number } }).body.id;
+      progress?.(generationProgress);
+      await new Promise<void>((resolve, reject) => {
+        finishers.set(id, resolve);
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+      expect(signal?.aborted).toBe(false);
+      return { statusCode: 201, body: { id, status: "complete" } };
+    };
+    const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace: handler }), generationDeploymentGate: gate });
+    servers.push(server);
+    const address = await server.listen({ host: "127.0.0.1", port: 0 });
+    const control = await startGenerationDeploymentControl(gate, { port: 0 });
+    const requests = [1, 2].map(id => fetch(`${address}/api/projects/project-1/generations`, { method: "POST", headers: { accept, "content-type": "application/json" }, body: JSON.stringify({ id }) }));
+    try {
+      await vi.waitFor(() => expect(finishers.size).toBe(2));
+      const draining = await fetch(`${control.address}/drain/release-a`, { method: "POST" });
+      expect(await draining.json()).toMatchObject({ draining: true, activeGenerations: 2 });
+      expect((await fetch(`${address}/api/projects/project-1/generations`, { method: "POST", headers: { accept, "content-type": "application/json" }, body: "{}" })).status).toBe(503);
+      finishers.get(1)!();
+      const first = await requests[0]!;
+      expect(await first.text()).toContain('"status":"complete"');
+      expect(gate.status()).toMatchObject({ draining: true, activeGenerations: 1 });
+      finishers.get(2)!();
+      const second = await requests[1]!;
+      expect(await second.text()).toContain('"status":"complete"');
+      expect(await (await fetch(`${control.address}/status`)).json()).toMatchObject({ draining: true, activeGenerations: 0 });
+    } finally {
+      for (const finish of finishers.values()) finish();
+      await Promise.allSettled(requests);
+      await control.close();
+    }
+  });
+
+  it("keeps an existing generation's user question answerable while deployment drains", async () => {
+    const gate = new GenerationDeploymentGate();
+    const actor = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+    const handler: ApiHandler = async (_raw, _identity, _signal, _progress, interaction) => {
+      const answer = await interaction!({ kind: "question", question: "Choose the final page" });
+      return { statusCode: 201, body: { status: "complete", answer } };
+    };
+    const server = await createProductServer({ serveStatic: false, auth: authService({ cookieIdentity: actor }), apiHandlers: createHandlers({ workspace: handler }), generationDeploymentGate: gate });
+    servers.push(server);
+    const address = await server.listen({ host: "127.0.0.1", port: 0 });
+    const response = await fetch(`${address}/api/projects/project-1/generations`, { method: "POST", headers: { accept: "application/x-ndjson", "content-type": "application/json" }, body: "{}" });
+    const reader = response.body!.getReader();
+    try {
+      const event = JSON.parse(new TextDecoder().decode((await reader.read()).value).trim()) as { interaction: { id: string } };
+      gate.drain("release-a");
+      expect(gate.status().activeGenerations).toBe(1);
+      const answered = await fetch(`${address}/api/account/generation-interactions/${event.interaction.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "answer", answer: "Home", wasFreeform: true }) });
+      expect(answered.status).toBe(204);
+      let remainder = "";
+      for (;;) { const chunk = await reader.read(); if (chunk.done) break; remainder += new TextDecoder().decode(chunk.value); }
+      expect(remainder).toContain('"status":"complete"');
+      expect(gate.status()).toMatchObject({ draining: true, activeGenerations: 0 });
+    } finally { await reader.cancel().catch(() => {}); }
+  });
+
+  it("does not report drained while the completed generation response is still being sent", async () => {
+    const gate = new GenerationDeploymentGate();
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    let sending = false;
+    const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers(), generationDeploymentGate: gate });
+    servers.push(server);
+    server.addHook("onSend", async (request, _reply, payload) => {
+      if (request.url.endsWith("/generations")) { sending = true; await waiting; }
+      return payload;
+    });
+    const address = await server.listen({ host: "127.0.0.1", port: 0 });
+    const request = fetch(`${address}/api/projects/project-1/generations`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    try {
+      await vi.waitFor(() => expect(sending).toBe(true));
+      gate.drain("release-a");
+      expect(gate.status().activeGenerations).toBe(1);
+      release();
+      expect((await request).status).toBe(200);
+      await vi.waitFor(() => expect(gate.status().activeGenerations).toBe(0));
+    } finally { release(); await request; }
+  });
 });
 
 describe("generation progress streams", () => {
