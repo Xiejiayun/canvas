@@ -55,6 +55,49 @@ describe("workspace reducer", () => {
     expect(workspaceReducer(next, { type: "undo" }).prototypes).toEqual(next.prototypes);
   });
 
+  it("isolates conversations and completed TODOs when creating a canvas directly from home", () => {
+    const previousSnapshot: WorkspaceSnapshot = {
+      ...snapshot(),
+      boardId: "accounting-board",
+      intent: "Design an iOS accounting app",
+      conversations: [
+        { id: "accounting-prompt", role: "user", text: "Design an iOS accounting app", createdAt: "2026-09-15T08:00:00.000Z" },
+        { id: "accounting-response", role: "assistant", text: "Created an editable Draft.", createdAt: "2026-09-15T08:01:00.000Z", generationProgress: { steps: [{ id: "accounting-home", label: "Build the accounting home screen", status: "complete" }], sources: [] } },
+      ],
+    };
+    const original = structuredClone(previousSnapshot);
+    const home = workspaceReducer(createInitialWorkspaceState(previousSnapshot), { type: "returnHome" });
+    expect(workspaceReducer(home, { type: "openSession" }).conversations).toEqual(original.conversations);
+
+    const intent = "Design a website for an independent coffee brand";
+    const prompted = workspaceReducer(home, { type: "setIntent", value: intent });
+    const creating = workspaceReducer(prompted, { type: "enterWorkspace", placeholderId: "coffee-pending", anchor: { x: 0, y: 0 }, kind: "web" });
+    expect(creating.projectName).toBe(intent.slice(0, 42));
+    expect(creating.conversations).toEqual([]);
+    expect(creating.prototypes[0]?.generationSteps).toBeUndefined();
+
+    const bound = workspaceReducer(creating, { type: "canvasCreated", placeholderId: "coffee-pending", projectId: "project-1", boardId: "coffee-board" });
+    const progress = { steps: [{ id: "coffee-home", label: "Build the coffee brand homepage", status: "active" as const }], sources: [] };
+    const working = workspaceReducer(bound, { type: "generationProgressed", placeholderId: "coffee-pending", phase: progress });
+    expect(working.conversations).toEqual([]);
+    expect(working.prototypes[0]?.generationSteps).toEqual(progress.steps);
+    expect(workspaceReducer(working, { type: "workspaceFailed", placeholderId: "coffee-pending", message: "Generation failed" }).conversations).toEqual([]);
+
+    const coffeeSnapshot: WorkspaceSnapshot = {
+      ...snapshot(),
+      boardId: "coffee-board",
+      intent,
+      conversations: [
+        { id: "coffee-prompt", role: "user", text: intent, createdAt: "2026-09-15T08:02:00.000Z" },
+        { id: "coffee-response", role: "assistant", text: "Created a coffee website.", createdAt: "2026-09-15T08:03:00.000Z" },
+      ],
+    };
+    const completed = workspaceReducer(working, { type: "workspaceLoaded", placeholderId: "coffee-pending", snapshot: coffeeSnapshot });
+    expect(completed.conversations.map((entry) => entry.id)).toEqual(["coffee-prompt", "coffee-response"]);
+    expect(completed.conversations[1]?.generationProgress?.steps.map((step) => step.id)).toEqual(["coffee-home"]);
+    expect(previousSnapshot).toEqual(original);
+  });
+
   it.each([
     ["architecture", "Architecture diagram", { width: 1120, height: 640 }],
     ["web", "Web prototype", { width: 1200, height: 760 }],
