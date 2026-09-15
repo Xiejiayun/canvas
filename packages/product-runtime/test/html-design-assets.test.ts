@@ -55,6 +55,24 @@ test("sprite fragments and query strings resolve to one materialized source", ()
   assert.match(files.find(file => file.path === "canvas-assets/icons.svg")!.content, /<symbol id="search"/u);
 });
 
+test("domain icons and literal alternate states are packaged once without copying the catalog", () => {
+  const source = [
+    { path: "index.html", content: '<!doctype html><link rel="stylesheet" href="styles/app.css"><button aria-label="Save appointment"><span class="icon" aria-hidden="true"></span></button><script src="app.js"></script>' },
+    { path: "styles/app.css", content: '.icon{background:currentColor;mask:url("../canvas-assets/icons/stethoscope.svg") center/contain no-repeat}' },
+    { path: "app.js", content: 'const states = ["canvas-assets/icons/bookmark.svg", "canvas-assets/icons/bookmark-check.svg"];document.querySelector("button").onclick=()=>{document.querySelector(".icon").style.maskImage=`url("${states[1]}")`};' },
+    { path: "appointments.html", content: '<!doctype html><img src="canvas-assets/icons/stethoscope.svg" alt=""><img src="canvas-assets/icons/calendar-check.svg" alt="">' },
+  ];
+  const files = materializeHtmlDesignAssets(source);
+  assert.deepEqual(files.slice(0, source.length), source);
+  assert.deepEqual(files.slice(source.length).map(file => file.path).sort(), [
+    "canvas-assets/LICENSES.txt", "canvas-assets/icons/bookmark-check.svg", "canvas-assets/icons/bookmark.svg",
+    "canvas-assets/icons/calendar-check.svg", "canvas-assets/icons/stethoscope.svg",
+  ]);
+  assert.ok(files.reduce((bytes, file) => bytes + Buffer.byteLength(file.content), 0) < 32 * 1024, "a few icons must not carry the full catalog or font binaries");
+  validatePrototypeArtifactDocument(document(files));
+  assert.deepEqual(materializeHtmlDesignAssets(files), files, "edits must preserve the same source and icon bytes");
+});
+
 test("existing asset and license source is preserved exactly during edits", () => {
   const files = [
     { path: "index.html", content: '<!doctype html><link rel="stylesheet" href="canvas-assets/typography.css"><img src="canvas-assets/icons/search.svg" alt="">' },

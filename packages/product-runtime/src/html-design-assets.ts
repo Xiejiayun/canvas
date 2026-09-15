@@ -1,5 +1,6 @@
 import { MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type GeneratedSourceFile } from "@societas/prototype-artifacts";
 import { HTML_DESIGN_FONTS, HTML_DESIGN_ICON_LICENSE, HTML_DESIGN_ICON_PATHS } from "./html-design-assets-data.js";
+import { HTML_DESIGN_ICON_SHORTLIST } from "./html-design-icon-catalog.js";
 
 const DIRECTORY = "canvas-assets/";
 const TYPOGRAPHY_PATH = `${DIRECTORY}typography.css`;
@@ -10,11 +11,15 @@ const ICON_ATTRIBUTES = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const LATIN_RANGE = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD";
 const ICON_LICENSE_METADATA = `<metadata>${HTML_DESIGN_ICON_LICENSE.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</metadata>`;
 
-/** A small optional catalog, not a theme or a requirement to use these assets. */
+/** Portable resources and concrete usage guidance without imposing a visual theme. */
 export const HTML_DESIGN_ASSET_GUIDANCE = `Portable design assets are available without a CDN or build step. Choose assets that fit the brief; they do not prescribe a layout, palette or visual style.
 - Add <link rel="stylesheet" href="canvas-assets/typography.css"> to use "Inter Variable" (sans, weights 100-900) and "Newsreader Variable" (editorial serif, weights 200-800). Apply these families explicitly and provide system-ui/sans-serif or Georgia/serif fallbacks. These are Latin fonts; other scripts use system fallbacks. No global styles or resets are imposed.
-- Use <img src="canvas-assets/icons/search.svg" width="20" height="20" alt=""> for decorative 24px outline icons, with an accessible label on the surrounding button. To tint an icon, use its local SVG as a CSS mask with background:currentColor. Available names: ${Object.keys(HTML_DESIGN_ICON_PATHS).join(", ")}.
+- ${Object.keys(HTML_DESIGN_ICON_PATHS).length} Lucide outline icons are available as canvas-assets/icons/NAME.svg. Choose by the action, destination, object or status the user should recognize. These are functional visual cues, not just decoration. Start with the exact names grouped below; the full catalog is available to file-enabled workflows. Reuse the same icon for the same meaning throughout the App.
+- For icons that follow text color, including dark themes and selected states, use a CSS mask: .icon{display:inline-block;width:1em;height:1em;flex-shrink:0;background:currentColor;mask:var(--icon) center/contain no-repeat}. Example: <button type="button" aria-label="Search"><span class="icon" style="--icon:url('canvas-assets/icons/search.svg')" aria-hidden="true"></span></button>. Set the parent font-size/color deliberately and give the button its own usable hit area. With visible button text, the icon stays aria-hidden and the text names the action. An SVG loaded through <img> does not inherit the page's currentColor; use <img src="canvas-assets/icons/search.svg" width="20" height="20" alt=""> only where its default dark stroke is appropriate.
+- Keep icon URLs literal, including every alternate state in HTML/CSS/JavaScript source so the host can include them. For example, a saved-item toggle can switch between literal bookmark.svg and bookmark-check.svg paths; do not build paths with string concatenation or template substitution. Repeated uses of a name share one asset file. Each distinct SVG counts toward the 64-file App budget; reuse relevant icons across pages.
 - External SVG <use> is not supported in the offline runtime; use individual SVG images/masks, or author inline SVG geometry.
+Common exact names by purpose (a starting point, not required UI sections):
+${HTML_DESIGN_ICON_SHORTLIST}
 Paths are relative to the referencing file; use ../canvas-assets/ from a nested page or stylesheet. Reference only the assets you use. Do not create placeholder asset files, invent icon names, generate/read/copy base64, or rewrite existing canvas-assets files. The host supplies the referenced assets and their licenses as canonical source before preview, saving and export. Both fonts together add about 150 KiB to the 2 MiB source limit.`;
 
 const LICENSES = [

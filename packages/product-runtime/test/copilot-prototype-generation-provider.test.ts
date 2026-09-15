@@ -29,7 +29,13 @@ const input: PrototypeGenerationInput = {
 test("Copilot research plans produce native HTML and repair missing source dependencies", async () => {
   const sdk = mockSdk();
   sdk.tasks = [{ label: "Research accessible booking patterns", kind: "web-search" }, { label: "Build the responsive booking flow", kind: "artifact" }];
-  sdk.onTask = async () => { sdk.search(); await sdk.invoke("plan_canvas_pages", { pages: [{ id: "booking", title: "Booking", entrypoint: "index.html" }] }); };
+  sdk.onTask = async () => {
+    sdk.search();
+    const catalog = await readFile(join(sdk.configuration!.workingDirectory!, "icon-catalog.txt"), "utf8");
+    assert.match(catalog, /^stethoscope$/mu, "the full icon catalog must be discoverable before page creation");
+    assert.match(catalog, /^train-front$/mu);
+    await sdk.invoke("plan_canvas_pages", { pages: [{ id: "booking", title: "Booking", entrypoint: "index.html" }] });
+  };
   const snapshots: PrototypeGenerationProgress[] = [];
   let submissions = 0;
   const fixture = htmlAppResponse();
