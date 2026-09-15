@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LayoutDashboard } from "lucide-react";
+import { ImageOff, LayoutDashboard, LoaderCircle, PenLine } from "lucide-react";
 import { renderHtmlPrototypeHtml, renderUiPrototypeHtml } from "@societas/prototype-artifacts";
 import { diagramToSvg } from "./diagram-export";
 import { htmlDesignPages } from "./html-design-pages";
@@ -7,9 +7,11 @@ import { htmlAppFrameState } from "./html-app-frame-state";
 import { prototypeDocumentForContext } from "./product-adapter";
 import { prototypePreviewHtml } from "./preview-html";
 import type { Prototype, Size, WorkspaceSnapshot } from "./model";
+import "./canvas-thumbnail.css";
 
 interface ThumbnailPage extends Size {
   id: string;
+  kind: Prototype["kind"];
   html?: string;
   image?: string;
   channel?: string;
@@ -18,31 +20,32 @@ interface ThumbnailPage extends Size {
 function previewPages(prototypes: Prototype[], channel: string): ThumbnailPage[] {
   const prototype = prototypes.find((item) => (item.status === "draft" || item.status === "kept") && (item.kind !== "blank" || item.nodes.length > 0));
   if (prototype === undefined) return [];
-  if (prototype.kind === "diagram") return [{ id: prototype.id, width: prototype.width, height: prototype.height, image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagramToSvg(prototype))}` }];
-  if (prototype.kind === "blank") return [{ id: prototype.id, width: prototype.width, height: prototype.height, html: prototypePreviewHtml(prototype) }];
+  if (prototype.kind === "diagram") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagramToSvg(prototype))}` }];
+  if (prototype.kind === "blank") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, html: prototypePreviewHtml(prototype) }];
   const document = prototypeDocumentForContext(prototype);
   const limit = prototype.kind === "mobile" ? 3 : 1;
   if (document.kind === "html") {
     const paths = document.purpose === "design" ? htmlDesignPages(document).slice(0, limit) : [document.entrypoint];
     return paths.map((path, index) => {
       const pageChannel = `${channel}:${index}`;
-      return { id: path, ...document.defaultViewport, channel: pageChannel, html: renderHtmlPrototypeHtml({ ...document, entrypoint: path }, { runtimeChannel: pageChannel }) };
+      return { id: path, kind: prototype.kind, ...document.defaultViewport, channel: pageChannel, html: renderHtmlPrototypeHtml({ ...document, entrypoint: path }, { runtimeChannel: pageChannel }) };
     });
   }
   if (document.kind !== "ui") return [];
   const firstPageId = document.pages[prototype.activePageId] === undefined ? document.pageOrder[0]! : prototype.activePageId;
   return [firstPageId, ...document.pageOrder.filter((id) => id !== firstPageId)].slice(0, limit).map((id) => {
     const page = document.pages[id]!;
-    return { id, width: page.width, height: page.height, html: renderUiPrototypeHtml(document, { embedded: true, initialPageId: id }) };
+    return { id, kind: prototype.kind, width: page.width, height: page.height, html: renderUiPrototypeHtml(document, { embedded: true, initialPageId: id }) };
   });
 }
 
 /** A read-only cover, using the same source and renderers as the open Canvas. */
-export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypes, loadSessionPreview }: {
+export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypes, loadSessionPreview, locale = "en" }: {
   sessionId: string;
   title: string;
   prototypeCount: number;
   prototypes?: Prototype[];
+  locale?: "en" | "zh";
   loadSessionPreview?(sessionId: string): Promise<WorkspaceSnapshot | undefined>;
 }) {
   const container = useRef<HTMLSpanElement>(null);
@@ -50,7 +53,7 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypes, 
   const [channel] = useState(() => globalThis.crypto.randomUUID());
   const [failedPages, setFailedPages] = useState<ThumbnailPage[]>();
   const [visible, setVisible] = useState(false);
-  const [available, setAvailable] = useState<Size>({ width: 300, height: 164 });
+  const [available, setAvailable] = useState<Size>({ width: 300, height: 212 });
   const [loaded, setLoaded] = useState<{ prototypes?: Prototype[]; failed?: boolean }>();
   useEffect(() => {
     const element = container.current;
@@ -89,19 +92,28 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypes, 
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
   }, [pages]);
-  const gap = 36;
-  const width = pages.reduce((total, page) => total + page.width, 0) + Math.max(0, pages.length - 1) * gap;
-  const height = Math.max(1, ...pages.map((page) => page.height));
-  const scale = Math.max(0, Math.min(1, (available.width - 28) / Math.max(1, width), (available.height - 24) / height));
-  const message = loaded?.failed || preview.failed || failedPages === pages || content === undefined && loadSessionPreview === undefined && prototypeCount > 0
-    ? "Preview unavailable"
-    : prototypeCount === 0 || content?.length === 0 ? "Empty canvas"
-      : content === undefined || !visible ? "Loading preview…" : "No preview yet";
-  return <span ref={container} className="recent-card-preview" aria-hidden="true">
-    {pages.length === 0 || failedPages === pages ? <span className="recent-card-preview-status"><LayoutDashboard size={24} /><span>{message}</span></span>
+  const mobile = pages[0]?.kind === "mobile";
+  const stackOffset = mobile ? 52 : 0;
+  const width = Math.max(1, ...pages.map((page, index) => page.width + index * stackOffset));
+  const height = Math.max(1, ...pages.map((page, index) => page.height + index * stackOffset / 2));
+  // Mobile covers show a recognizable first screen. The lower content is intentionally
+  // cropped; additional real pages sit behind it without shrinking the main page.
+  const scale = Math.max(0, mobile
+    ? Math.min(1, 188 / Math.max(1, pages[0]!.width), (available.width - 52) / width)
+    : Math.min(1, (available.width - 28) / width, (available.height - 24) / height));
+  const status = loaded?.failed || preview.failed || failedPages === pages || content === undefined && loadSessionPreview === undefined && prototypeCount > 0
+    ? "unavailable"
+    : prototypeCount === 0 || content?.length === 0 ? "empty"
+      : content === undefined || !visible ? "loading" : "pending";
+  const messages = locale === "zh"
+    ? { unavailable: "预览暂不可用", empty: "尚未生成 · 继续创作", loading: "正在加载预览…", pending: "预览准备中" }
+    : { unavailable: "Preview unavailable", empty: "Empty canvas", loading: "Loading preview…", pending: "No preview yet" };
+  const StatusIcon = status === "unavailable" ? ImageOff : status === "loading" ? LoaderCircle : status === "empty" ? PenLine : LayoutDashboard;
+  return <span ref={container} className={`recent-card-preview recent-card-preview-${pages[0]?.kind ?? "empty"}`} aria-hidden="true">
+    {pages.length === 0 || failedPages === pages ? <span className={`recent-card-preview-status recent-card-preview-status-${status}`}><StatusIcon size={24} /><span>{messages[status]}</span></span>
       : <span className="recent-card-preview-fit" inert style={{ width: width * scale, height: height * scale }}>
-        <span className="recent-card-preview-pages" style={{ width, height, gap, transform: `scale(${scale})` }}>
-          {pages.map((page) => <span className="recent-card-preview-page" key={page.id} style={{ width: page.width, height: page.height }}>
+        <span className="recent-card-preview-pages" style={{ width, height, transform: `scale(${scale})` }}>
+          {pages.map((page, index) => <span className="recent-card-preview-page" key={page.id} style={{ width: page.width, height: page.height, left: index * stackOffset, top: index * stackOffset / 2, zIndex: pages.length - index }}>
             {page.image === undefined
               ? <iframe ref={(frame) => { if (frame === null) frames.current.delete(page.id); else frames.current.set(page.id, frame); }} title={`${title} thumbnail · ${page.id}`} srcDoc={page.html} sandbox="allow-scripts" referrerPolicy="no-referrer" tabIndex={-1} inert onError={() => setFailedPages(pages)} onLoad={() => { if (page.channel !== undefined) frames.current.get(page.id)?.contentWindow?.postMessage({ type: "canvas-html-request-state", channel: page.channel }, "*"); }} />
               : <img src={page.image} alt="" draggable={false} onError={() => setFailedPages(pages)} />}

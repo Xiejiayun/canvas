@@ -1,0 +1,163 @@
+/* Canvas workspace chrome follows the home palette without changing canvas geometry. */
+.canvas-skill-shell { color: var(--ui-ink); background: var(--ui-bg); }
+.canvas-skill-shell .session-canvas, .canvas-skill-shell .canvas-assistant { background: var(--ui-bg); }
+.canvas-skill-shell .canvas-workspace, .canvas-skill-shell .infinite-canvas { background: var(--ui-panel); }
+.canvas-skill-shell > .workspace-topbar { border-color: var(--ui-line); background: var(--ui-bg); backdrop-filter: none; }
+.canvas-skill-shell .session-meta h1 { color: var(--ui-ink); font-weight: 650; }
+.canvas-skill-shell .workspace-symbol { background: var(--ui-accent); }
+.canvas-skill-shell .sync-badge { border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-muted); font-size: 11px; font-weight: 500; text-transform: none; }
+.canvas-skill-shell .sync-badge.local { border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-muted); }
+.canvas-skill-shell .sync-badge.local i { background: #6e8975; }
+.canvas-skill-shell .workspace-topnav { border-color: var(--ui-line); }
+.canvas-skill-shell .workspace-topnav > button, .canvas-skill-shell .workspace-more-menu > summary { color: var(--ui-muted); }
+.canvas-skill-shell .workspace-topnav > button:hover:not(:disabled), .canvas-skill-shell .workspace-more-menu > summary:hover { border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-ink); }
+.canvas-skill-shell .workspace-topnav > button.active, .canvas-skill-shell .workspace-more-menu[open] > summary { border-color: var(--ui-line); background: var(--ui-accent-soft); color: var(--ui-accent); }
+.canvas-skill-shell .workspace-telemetry > span { border-color: var(--ui-line); background: var(--ui-bg); color: var(--ui-muted); font-size: 11px; font-weight: 500; }
+.canvas-skill-shell .workspace-telemetry button { border-color: var(--ui-line); background: var(--ui-bg); color: var(--ui-ink); font-size: 12px; font-weight: 550; box-shadow: none; }
+.canvas-skill-shell .workspace-telemetry button:hover:not(:disabled) { border-color: #b6c3b5; background: var(--ui-panel); box-shadow: none; transform: none; }
+.canvas-skill-shell .workspace-telemetry .workspace-share { border-color: var(--ui-accent); background: var(--ui-accent); color: #fff; }
+.canvas-skill-shell .workspace-telemetry .workspace-share:hover:not(:disabled) { border-color: #344d3b; background: #344d3b; }
+.canvas-skill-shell .workspace-telemetry > .workspace-role { border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-muted); }
+.canvas-skill-shell .workspace-telemetry kbd { border-color: var(--ui-line); color: var(--ui-muted); font-size: 10px; }
+.canvas-skill-shell .workspace-telemetry .workspace-account-button { border-color: #d7e1d2; background: var(--ui-accent-soft); color: var(--ui-accent); font-size: 12px; }
+.canvas-skill-shell .workspace-telemetry .workspace-account-button:hover { border-color: #b6c3b5; background: #dbe6d6; }
+
+/* Tool menus and selection affordances retain their existing targets and positions. */
+.canvas-skill-shell .canvas-tool-dock { border-color: var(--ui-line); background: var(--ui-bg); box-shadow: 0 6px 20px rgb(32 39 34 / 9%); }
+.canvas-skill-shell .canvas-tool-dock > button, .canvas-skill-shell .dock-menu > summary { color: var(--ui-muted); }
+.canvas-skill-shell .canvas-tool-dock > button:hover:not(:disabled), .canvas-skill-shell .dock-menu > summary:hover { border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-ink); }
+.canvas-skill-shell .canvas-tool-dock > button.active, .canvas-skill-shell .dock-menu[open] > summary { border-color: var(--ui-accent); background: var(--ui-accent); color: #fff; }
+.canvas-skill-shell .dock-divider { background: var(--ui-line); }
+.canvas-skill-shell :is(.workspace-more-menu > div, .dock-menu-panel, .reference-suggestions) { border-color: var(--ui-line); background: var(--ui-bg); border-radius: var(--ui-radius); box-shadow: 0 12px 36px rgb(32 39 34 / 12%); }
+.canvas-skill-shell :is(.workspace-more-menu > div, .dock-menu-panel) button { color: var(--ui-ink); font-size: 12px; }
+.canvas-skill-shell :is(.workspace-more-menu > div, .dock-menu-panel) button:hover:not(:disabled) { border-color: var(--ui-line); background: var(--ui-panel); }
+.canvas-skill-shell .dock-menu-panel button.danger:hover:not(:disabled) { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+.canvas-skill-shell .selection-hud { border-color: var(--ui-line); background: var(--ui-bg); box-shadow: 0 4px 16px rgb(32 39 34 / 8%); }
+.canvas-skill-shell .selection-signal { border-color: var(--ui-line); background: var(--ui-accent-soft); color: var(--ui-accent); }
+.canvas-skill-shell .selection-hud small, .canvas-skill-shell .selection-hud kbd { color: var(--ui-muted); font-size: 11px; font-weight: 500; }
+.canvas-skill-shell .selection-hud strong { color: var(--ui-ink); font-size: 12px; }
+.canvas-skill-shell .selection-hud kbd { border-color: var(--ui-line); }
+.canvas-skill-shell .prototype-chrome { border-color: var(--ui-line); background: var(--ui-bg); }
+.canvas-skill-shell .prototype-chrome strong { color: var(--ui-ink); }
+.canvas-skill-shell .prototype-chrome span { color: var(--ui-muted); }
+.canvas-skill-shell .prototype-frame { border-color: var(--ui-line); box-shadow: 0 8px 28px rgb(32 39 34 / 10%); }
+.canvas-skill-shell .prototype-frame:hover { border-color: #b6c3b5; }
+.canvas-skill-shell .prototype-frame.selected, .canvas-skill-shell .prototype-frame.focused { border-color: #58755b; box-shadow: 0 0 0 2px rgb(88 117 91 / 18%), 0 12px 32px rgb(32 39 34 / 12%); }
+.canvas-skill-shell .react-flow__controls { border-color: var(--ui-line) !important; background: var(--ui-bg) !important; box-shadow: 0 4px 16px rgb(32 39 34 / 8%) !important; }
+.canvas-skill-shell .react-flow__controls-button { border-bottom-color: var(--ui-line) !important; color: var(--ui-muted) !important; }
+.canvas-skill-shell .react-flow__controls-button:hover { background: var(--ui-accent-soft) !important; color: var(--ui-accent) !important; }
+.rail-tooltip { border-color: var(--ui-line); background: var(--ui-bg); color: var(--ui-ink); box-shadow: 0 6px 20px rgb(32 39 34 / 12%); }
+
+/* Conversation and creation controls. */
+.canvas-skill-shell .canvas-assistant, .canvas-skill-shell .assistant-header { border-color: var(--ui-line); }
+.canvas-skill-shell .assistant-header > span { border-color: var(--ui-line); background: var(--ui-accent-soft); color: var(--ui-accent); }
+.canvas-skill-shell .assistant-header h2 { color: var(--ui-ink); font-weight: 650; }
+.canvas-skill-shell .assistant-header small { color: var(--ui-muted); font-size: 12px; }
+.canvas-skill-shell .assistant-close { border-color: var(--ui-line); color: var(--ui-muted); }
+.canvas-skill-shell .assistant-close:hover { border-color: #b6c3b5; background: var(--ui-panel); color: var(--ui-ink); }
+.canvas-skill-shell .assistant-thread { background: var(--ui-bg); scrollbar-color: #c7cfc4 transparent; }
+.canvas-skill-shell .assistant-empty { border-color: var(--ui-line); background: var(--ui-panel); border-radius: var(--ui-radius); }
+.canvas-skill-shell .assistant-empty strong { color: var(--ui-ink); font-weight: 600; }
+.canvas-skill-shell .assistant-empty p { color: var(--ui-muted); font-size: 13px; line-height: 1.65; }
+.canvas-skill-shell .assistant-message small { color: var(--ui-muted); font-size: 11px; font-weight: 550; text-transform: none; }
+.canvas-skill-shell .assistant-message p { border-color: var(--ui-line); color: var(--ui-ink); font-size: 13px; line-height: 1.65; }
+.canvas-skill-shell .assistant-message.user p { border-color: #dce5d6; background: #f0f4ed; color: var(--ui-ink); }
+.canvas-skill-shell .assistant-day { color: var(--ui-muted); font-size: 11px; font-weight: 500; }
+.canvas-skill-shell .assistant-day::before, .canvas-skill-shell .assistant-day::after { background: var(--ui-line); }
+.canvas-skill-shell .assistant-created, .canvas-skill-shell .assistant-created time { color: var(--ui-muted); }
+.canvas-skill-shell .assistant-created strong { color: var(--ui-ink); font-weight: 550; }
+.canvas-skill-shell .assistant-created > span { background: var(--ui-accent-soft); color: var(--ui-accent); }
+.canvas-skill-shell .assistant-review { border-color: var(--ui-line); border-radius: var(--ui-radius); }
+.canvas-skill-shell .assistant-review > summary { background: var(--ui-panel); color: var(--ui-ink); }
+.canvas-skill-shell .assistant-review > summary > span { font-size: 12px; font-weight: 550; }
+.canvas-skill-shell .assistant-review > summary > span:last-child { color: var(--ui-muted); font-size: 11px; }
+.canvas-skill-shell .assistant-review.working > summary > span:first-child svg { color: #58755b; }
+.canvas-skill-shell :is(.codex-progress, .agent-activity, .agent-orchestration, .candidate-card, .generated-source-files) { border-color: var(--ui-line); background: var(--ui-bg); box-shadow: none; }
+.canvas-skill-shell :is(.codex-progress strong, .agent-activity strong, .generated-source-files header strong) { color: var(--ui-ink); font-size: 12px; }
+.canvas-skill-shell :is(.codex-progress li, .agent-activity > p, .generation-tools li) { font-size: 12px; line-height: 1.6; }
+.canvas-skill-shell :is(.candidate-card button, .agent-secondary, .generated-source-files button) { border-color: var(--ui-line); color: var(--ui-ink); font-size: 12px; font-weight: 550; }
+.canvas-skill-shell .candidate-card button:last-child { border-color: var(--ui-accent); background: var(--ui-accent); color: #fff; }
+.canvas-skill-shell .canvas-chatbox { border-color: var(--ui-line); background: var(--ui-bg); }
+.canvas-skill-shell .canvas-chatbox textarea { min-height: 108px; border-color: #cad3c5; background: var(--ui-bg); color: var(--ui-ink); font-size: 14px; line-height: 1.6; box-shadow: none; }
+.canvas-skill-shell .canvas-chatbox textarea::placeholder { color: var(--ui-muted); }
+.canvas-skill-shell .canvas-chatbox textarea:focus-visible { border-color: #7c9675; box-shadow: 0 0 0 3px rgb(124 150 117 / 13%); outline: none; }
+.canvas-skill-shell .canvas-chatbox .prompt-submit { background: var(--ui-accent); box-shadow: none; }
+.canvas-skill-shell .canvas-chatbox .prompt-submit:hover:not(:disabled) { background: #344d3b; box-shadow: none; transform: none; }
+.canvas-skill-shell .canvas-chatbox .prompt-scope select, .canvas-skill-shell .canvas-chatbox .variants-button { border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-muted); font-family: inherit; font-size: 12px; text-transform: none; }
+.canvas-skill-shell .canvas-chatbox .variants-button:hover:not(:disabled) { border-color: #b6c3b5; color: var(--ui-ink); }
+.canvas-skill-shell .canvas-chatbox .prompt-scope svg, .canvas-skill-shell .canvas-chatbox footer small { color: var(--ui-muted); }
+.canvas-skill-shell .canvas-chatbox footer small { font-size: 11px; }
+.canvas-skill-shell .context-preview { border-color: var(--ui-line); background: var(--ui-panel); }
+.canvas-skill-shell .context-preview > button { min-height: 34px; color: var(--ui-muted); }
+.canvas-skill-shell .context-preview > button span { font-size: 12px; font-weight: 500; }
+.canvas-skill-shell .context-preview > button strong { color: var(--ui-ink); font-size: 11px; font-weight: 550; }
+.canvas-skill-shell .context-preview-body { border-color: var(--ui-line); }
+.canvas-skill-shell .context-preview-body dl > div, .canvas-skill-shell .context-preview-body p { font-size: 11px; line-height: 1.55; }
+.canvas-skill-shell .context-preview-body pre { color: var(--ui-muted); font-size: 11px; }
+.canvas-skill-shell .reference-suggestions strong { color: var(--ui-ink); font-size: 12px; }
+.canvas-skill-shell .reference-suggestions small { color: var(--ui-muted); font-size: 11px; }
+.canvas-skill-shell .reference-suggestions button:hover { background: var(--ui-accent-soft); }
+.canvas-skill-shell .reference-pins > span { border-color: #d5dfcf; background: var(--ui-accent-soft); color: var(--ui-accent); font-size: 11px; font-weight: 500; }
+.canvas-skill-shell .reference-pins button:hover { background: #d5dfcf; color: var(--ui-accent); }
+.canvas-skill-shell .generation-interaction { border-color: #d5dfcf; background: #f5f8f2; color: var(--ui-ink); }
+.canvas-skill-shell .generation-interaction button { border-color: var(--ui-line); color: var(--ui-ink); }
+
+/* Drawers keep their widths, stacking, and scroll containers. */
+.canvas-skill-shell :is(.project-memory-drawer, .project-members-drawer, .canvas-comments-drawer, .share-links-drawer, .canvas-organizer, .artifact-history-drawer, .prototype-design-review) { border-color: var(--ui-line); background: var(--ui-bg); color: var(--ui-ink); box-shadow: 12px 0 40px rgb(32 39 34 / 12%); }
+.canvas-skill-shell :is(.project-memory-drawer, .project-members-drawer, .canvas-comments-drawer, .share-links-drawer, .canvas-organizer, .artifact-history-drawer, .prototype-design-review) > header { border-color: var(--ui-line); background: var(--ui-bg); }
+.canvas-skill-shell :is(.project-memory-drawer, .project-members-drawer, .canvas-comments-drawer, .share-links-drawer, .canvas-organizer, .artifact-history-drawer) > header strong { color: var(--ui-ink); font-weight: 600; }
+.canvas-skill-shell :is(.project-memory-drawer, .project-members-drawer, .canvas-comments-drawer, .share-links-drawer, .canvas-organizer, .artifact-history-drawer) > header small { color: var(--ui-muted); font-size: 12px; font-weight: 400; }
+.canvas-skill-shell :is(.project-memory-drawer, .project-members-drawer, .canvas-comments-drawer, .share-links-drawer, .canvas-organizer, .artifact-history-drawer) > header > div > span { border-color: var(--ui-line); background: var(--ui-accent-soft); color: var(--ui-accent); }
+.canvas-skill-shell :is(.project-memory-drawer, .project-members-drawer, .canvas-comments-drawer, .share-links-drawer, .canvas-organizer, .artifact-history-drawer) > header > button { border-color: var(--ui-line); color: var(--ui-muted); }
+.canvas-skill-shell :is(.project-memory-drawer, .canvas-organizer, .prototype-design-review) :is(input:not([type="checkbox"]), textarea, select) { border-color: #cad3c5; background: var(--ui-bg); color: var(--ui-ink); font-size: 13px; }
+.canvas-skill-shell :is(.project-memory-drawer form > label > small, .memory-accessibility > label) { color: var(--ui-muted); font-size: 12px; line-height: 1.55; }
+.canvas-skill-shell :is(.memory-rationale, .memory-accessibility, .canvas-organizer-selection) { border-color: var(--ui-line); background: var(--ui-panel); }
+.canvas-skill-shell .project-memory-drawer form > footer { border-color: var(--ui-line); background: var(--ui-bg); box-shadow: none; }
+.canvas-skill-shell .project-memory-drawer form > footer > span { color: var(--ui-muted); font-size: 11px; }
+.canvas-skill-shell .project-memory-drawer form > footer button { border-color: var(--ui-line); color: var(--ui-ink); font-size: 12px; font-weight: 550; }
+.canvas-skill-shell .project-memory-drawer form > footer button:last-child, .canvas-skill-shell .prototype-design-review .design-review-primary { border-color: var(--ui-accent); background: var(--ui-accent); color: #fff; }
+.canvas-skill-shell .prototype-design-review button { border-color: var(--ui-line); }
+.canvas-skill-shell :is(.design-review-content section, .design-review-tokens > div) { border-color: var(--ui-line); }
+.canvas-skill-shell :is(.design-review-content p, .design-review-content li, .design-review-content summary, .design-review-tokens dd) { color: var(--ui-muted); }
+.canvas-skill-shell :is(.design-review-content a, .generation-sources a) { color: #456849; }
+.canvas-skill-shell :is(.comment-new-thread textarea, .comment-reply textarea, .canvas-organizer-selection select) { border-color: #cad3c5; color: var(--ui-ink); font-size: 13px; }
+.canvas-skill-shell :is(.comment-message-list article p, .comment-thread-closed, .canvas-frame-list article small) { font-size: 12px; line-height: 1.6; }
+
+/* Model and account dialogs are shared with the home page. */
+.desktop-settings-backdrop { background: rgb(32 39 34 / 28%); backdrop-filter: blur(4px); }
+.desktop-settings-dialog { border-color: var(--ui-line); border-radius: 18px; background: var(--ui-bg); color: var(--ui-ink); box-shadow: 0 24px 72px rgb(32 39 34 / 20%); }
+.desktop-settings-dialog > header { border-color: var(--ui-line); }
+.desktop-settings-dialog > header > div > span { background: var(--ui-accent); }
+.desktop-settings-dialog h2 { font-size: 20px; font-weight: 600; }
+.desktop-settings-dialog header p { color: var(--ui-muted); font-size: 13px; line-height: 1.55; }
+.desktop-settings-dialog header > button { color: var(--ui-muted); }
+.desktop-settings-dialog header > button:hover { background: var(--ui-panel); color: var(--ui-ink); }
+.desktop-settings-dialog form > label, .desktop-account-content > label { color: var(--ui-ink); font-size: 13px; font-weight: 550; }
+.desktop-settings-dialog label > span { flex-wrap: wrap; }
+.desktop-settings-dialog label > span em, .desktop-settings-dialog label > small, .desktop-account-content > label small { color: var(--ui-muted); font-size: 12px; line-height: 1.55; }
+.desktop-settings-dialog input:not([type="checkbox"]), .desktop-settings-dialog select, .desktop-account-content > label input { border-color: #cad3c5; background: var(--ui-bg); color: var(--ui-ink); font-size: 13px; }
+.desktop-settings-dialog input:focus, .desktop-settings-dialog select:focus, .desktop-account-content > label input:focus { border-color: #7c9675; box-shadow: 0 0 0 3px rgb(124 150 117 / 13%); }
+.desktop-settings-dialog .desktop-security-note { background: var(--ui-accent-soft); color: #4c6543; font-size: 12px; line-height: 1.55; }
+.desktop-settings-dialog .desktop-settings-error, .desktop-settings-dialog .desktop-settings-success { font-size: 12px; line-height: 1.55; }
+.desktop-settings-dialog footer, .desktop-account-content footer { flex-wrap: wrap; }
+.desktop-settings-dialog footer button, .desktop-account-content footer button { border-color: var(--ui-accent); background: var(--ui-accent); color: #fff; font-size: 12px; font-weight: 550; }
+.desktop-settings-dialog footer button:hover:not(:disabled), .desktop-account-content footer button:hover:not(:disabled) { background: #344d3b; }
+.desktop-settings-dialog footer button.secondary, .desktop-account-content footer button.secondary { border-color: var(--ui-line); background: var(--ui-bg); color: var(--ui-ink); }
+.desktop-settings-dialog footer button.secondary:hover:not(:disabled), .desktop-account-content footer button.secondary:hover:not(:disabled) { background: var(--ui-panel); }
+.desktop-account-intro { border-color: var(--ui-line); background: var(--ui-panel); }
+.desktop-account-intro strong { color: var(--ui-ink); font-size: 14px; font-weight: 600; }
+.desktop-account-intro p { color: var(--ui-muted); font-size: 13px; line-height: 1.6; }
+
+/* Focus styling is limited to application chrome, never generated app content. */
+.canvas-skill-shell :is(.workspace-topbar, .canvas-tool-dock, .canvas-assistant, .project-memory-drawer, .project-members-drawer, .canvas-comments-drawer, .share-links-drawer, .canvas-organizer, .artifact-history-drawer, .prototype-design-review) :where(button, summary, select, input, textarea, a):focus-visible,
+.desktop-settings-dialog :where(button, input, select, a):focus-visible { outline: 2px solid #7c9675; outline-offset: 3px; }
+
+@media (max-width: 1080px) {
+  .canvas-skill-shell .canvas-assistant { box-shadow: 0 16px 48px rgb(32 39 34 / 16%); }
+}
+
+@media (max-width: 720px) {
+  .canvas-skill-shell .workspace-telemetry button { font-size: 0; }
+  .canvas-skill-shell .canvas-chatbox textarea { font-size: 16px; }
+  .desktop-settings-dialog :is(input:not([type="checkbox"]), select) { font-size: 16px; }
+}

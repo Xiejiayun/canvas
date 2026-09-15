@@ -108,6 +108,29 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
       { heading: "Today, at your own pace.", width: 390, height: 844 },
     ]);
     expect(await cards.nth(1).locator("iframe").count()).toBe(3);
+    const mobileCoverGeometry = await cards.nth(1).locator(".recent-card-preview").evaluate((cover: HTMLElement) => {
+      const bounds = cover.getBoundingClientRect();
+      const screens = [...cover.querySelectorAll<HTMLElement>(".recent-card-preview-page")].map((screen) => {
+        const rect = screen.getBoundingClientRect();
+        return { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width, layer: Number(getComputedStyle(screen).zIndex) };
+      });
+      return { top: bounds.top, bottom: bounds.bottom, height: bounds.height, screens };
+    });
+    expect(mobileCoverGeometry.height).toBeGreaterThanOrEqual(200);
+    expect(mobileCoverGeometry.screens[0]!.width).toBeGreaterThan(160);
+    expect(mobileCoverGeometry.screens[0]!.top).toBeGreaterThan(mobileCoverGeometry.top);
+    expect(mobileCoverGeometry.screens[0]!.bottom).toBeGreaterThan(mobileCoverGeometry.bottom);
+    expect(mobileCoverGeometry.screens[1]!.left).toBeGreaterThan(mobileCoverGeometry.screens[0]!.left);
+    expect(mobileCoverGeometry.screens[0]!.layer).toBeGreaterThan(mobileCoverGeometry.screens[1]!.layer);
+    const webCoverGeometry = await cards.nth(0).locator(".recent-card-preview").evaluate((cover: HTMLElement) => {
+      const bounds = cover.getBoundingClientRect();
+      const screen = cover.querySelector("iframe")!.getBoundingClientRect();
+      return { cover: { top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right }, screen: { top: screen.top, bottom: screen.bottom, left: screen.left, right: screen.right } };
+    });
+    expect(webCoverGeometry.screen.top).toBeGreaterThan(webCoverGeometry.cover.top);
+    expect(webCoverGeometry.screen.bottom).toBeLessThan(webCoverGeometry.cover.bottom);
+    expect(webCoverGeometry.screen.left).toBeGreaterThan(webCoverGeometry.cover.left);
+    expect(webCoverGeometry.screen.right).toBeLessThan(webCoverGeometry.cover.right);
     await cards.nth(2).locator("img").waitFor();
     expect(await cards.nth(2).locator("img").evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0)).toBe(true);
     expect(decodeURIComponent(await cards.nth(2).locator("img").getAttribute("src"))).toContain("Orders database");
@@ -115,8 +138,8 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
     await cards.nth(3).frameLocator("iframe").nth(1).getByText("Your favorite places.", { exact: true }).waitFor();
     await cards.nth(3).frameLocator("iframe").nth(2).getByText("Every journey matters.", { exact: true }).waitFor();
     expect(await cards.nth(3).locator("iframe").count()).toBe(3);
-    expect(await cards.nth(4).locator(".recent-card-preview").innerText()).toContain("Empty canvas");
-    await cards.nth(5).getByText("Preview unavailable", { exact: true }).waitFor();
+    expect(await cards.nth(4).locator(".recent-card-preview").innerText()).toContain("尚未生成 · 继续创作");
+    await cards.nth(5).getByText("预览暂不可用", { exact: true }).waitFor();
     expect((await page.evaluate("window.previewRequests")).sort()).toEqual(["diagram", "error", "mobile", "web"]);
     expect(await cards.locator("iframe").evaluateAll((frames: HTMLIFrameElement[]) => frames.every(frame => frame.tabIndex === -1 && frame.inert && getComputedStyle(frame).pointerEvents === "none"))).toBe(true);
     await page.screenshot({ path: resolve(output, "desktop-recent.png"), animations: "disabled" });
@@ -148,8 +171,16 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
     expect((mobileBounds?.x ?? 0) + (mobileBounds?.width ?? 0)).toBeLessThanOrEqual(390);
     await mobile.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await mobile.screenshot({ path: resolve(output, "mobile-recent.png"), animations: "disabled" });
+    await mobileCards.nth(1).scrollIntoViewIfNeeded();
+    await mobileCards.nth(1).locator("iframe").first().waitFor();
+    await mobile.waitForFunction("window.renderedDocuments.some(report=>report.heading==='Make room for a good day.')");
+    const phoneCover = await mobileCards.nth(1).locator(".recent-card-preview").boundingBox();
+    const phoneScreen = await mobileCards.nth(1).locator("iframe").first().boundingBox();
+    expect(phoneScreen?.width).toBeGreaterThan(160);
+    expect((phoneScreen?.y ?? 0) + (phoneScreen?.height ?? 0)).toBeGreaterThan((phoneCover?.y ?? 0) + (phoneCover?.height ?? 0));
+    await mobile.screenshot({ path: resolve(output, "mobile-phone-cover.png"), animations: "disabled" });
     await mobileCards.nth(5).scrollIntoViewIfNeeded();
-    await mobileCards.nth(5).getByText("Preview unavailable", { exact: true }).waitFor();
+    await mobileCards.nth(5).getByText("预览暂不可用", { exact: true }).waitFor();
     expect(await mobile.evaluate("window.previewRequests.filter(id=>id==='error').length")).toBe(1);
     await mobile.close();
 
@@ -169,13 +200,14 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
     await cards.first().frameLocator("iframe").first().getByText("A better way to explore.", { exact: true }).waitFor();
     expect(await page.evaluate("window.previewRequests")).toEqual(fallbackRequests);
 
+    const requestsBeforeFailedGeneration = await page.evaluate("window.previewRequests.slice()");
     await page.evaluate("window.simulateFailedInitialGeneration()");
     await expectHtmlPreview(0, 0, "Bring home a little green.", 3);
-    expect(await page.evaluate("window.previewRequests.at(-1)")).toBe("web");
+    expect(await page.evaluate("window.previewRequests")).toEqual(requestsBeforeFailedGeneration);
     expect(errors).toEqual([]);
 
     await page.evaluate("window.setRecentSessions([{sessionId:'broken',title:'Broken app',prototypeCount:1,updatedAt:'2026-09-15T08:00:00.000Z'}])");
-    await cards.first().getByText("Preview unavailable", { exact: true }).waitFor();
+    await cards.first().getByText("预览暂不可用", { exact: true }).waitFor();
     expect(errors.filter(error => !error.includes("Thumbnail fixture startup failure"))).toEqual([]);
   } finally { await browser.close(); await vite.close(); }
 }, 120_000);
