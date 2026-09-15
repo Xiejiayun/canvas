@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Code2, Download, MessageSquareText, Play, Save } from "lucide-react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { ArrowLeft, ChevronDown, ChevronUp, Code2, Download, MessageSquareText, Play, Save } from "lucide-react";
 import type { UiPrototype, Size } from "./model";
 import { GeneratedSourceFiles, downloadGeneratedSourceFile } from "./GeneratedSourceFiles";
 import { prototypePreviewHtml } from "./preview-html";
@@ -8,6 +8,7 @@ import { downloadHtmlSourceZip } from "./html-source-export";
 import { HtmlContentEditor } from "./HtmlContentEditor";
 import { htmlDesignPagePath } from "./html-design-pages";
 import { DeviceFramePicker } from "./DeviceFrame";
+import { HtmlAppEditingContext } from "./html-app-editing";
 import "./prototype-design-review.css";
 import "./html-app.css";
 
@@ -28,8 +29,12 @@ interface Props {
 }
 
 export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visible = true, navigationBlocked = false, onDirtyChange, onAskCanvas, onClose, onPreview, onSave, onResize, onDeviceFrame }: Props) {
-  const [edit, setEdit] = useState<{ html: NonNullable<UiPrototype["html"]>; base: string }>();
-  const activePagePath = htmlDesignPagePath(prototype.html, prototype.activePageId);
+  const editing = useContext(HtmlAppEditingContext);
+  const inline = editing?.prototypeId === prototype.id;
+  const [controlsCollapsed, setControlsCollapsed] = useState(false);
+  const changedContent = useRef(new Map<string, Set<string>>());
+  const [edit, setEdit] = useState<{ html: NonNullable<UiPrototype["html"]>; base: string; contentOnly: boolean }>();
+  const activePagePath = inline ? editing?.content?.pagePath ?? prototype.html.entrypoint : htmlDesignPagePath(prototype.html, prototype.activePageId);
   const [sourceSelection, setSourceSelection] = useState({ page: activePagePath, path: activePagePath });
   const selectedPath = sourceSelection.page === activePagePath ? sourceSelection.path : activePagePath;
   const setSelectedPath = (path: string) => setSourceSelection({ page: activePagePath, path });
@@ -39,7 +44,9 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
   const [error, setError] = useState<string>();
   const draft = edit?.html ?? prototype.html;
   const canonical = JSON.stringify(prototype.html);
-  const setDraft = (html: NonNullable<UiPrototype["html"]>) => setEdit({ html, base: edit?.base ?? canonical });
+  const setDraft = (html: NonNullable<UiPrototype["html"]>, contentOnly = false) => {
+    setEdit({ html, base: edit?.base ?? canonical, contentOnly: contentOnly && edit?.contentOnly !== false });
+  };
   const file = draft.files.find((item) => item.path === selectedPath) ?? draft.files[0]!;
   const dirty = JSON.stringify(draft) !== canonical;
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
@@ -70,9 +77,18 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
       // Preparation also checks local dependencies before committing the source revision.
       prototypePreviewHtml({ ...prototype, html: draft });
       setError(undefined);
+      if (inline && edit?.contentOnly) { editing.preserveSource(draft); editing.send({ type: "canvas-html-content-commit" }); }
       onSave(structuredClone(draft));
+      changedContent.current.clear();
       setEdit(undefined);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The App source could not be saved."); }
+  };
+  const reset = () => {
+    for (const [pagePath, ids] of changedContent.current) {
+      editing?.send({ type: "canvas-html-content-reset", pagePath, ids: [...ids] });
+    }
+    changedContent.current.clear();
+    setEdit(undefined); setSelectedPath(activePagePath); setError(undefined); setResetVersion(version => version + 1);
   };
   const downloadHtml = () => {
     try { downloadGeneratedSourceFile({ path: `${prototype.title.replaceAll(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 80) || "app"}.html`, content: prototypePreviewHtml(prototype) }); }
@@ -85,11 +101,12 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The source could not be exported."); }
   };
   const close = () => { if (dirty) setError("Save changes or reset edits before closing the editor."); else onClose(); };
-  return <section ref={editor} className={`prototype-design-review html-app-editor html-app-${mode}-mode`} aria-label="App editor" onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); close(); } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && onAskCanvas !== undefined) { event.preventDefault(); onAskCanvas(); } }}>
-    <header><button type="button" className="html-app-back-action" onClick={close} aria-label="Close App editor"><ArrowLeft size={18} /><span>Back to canvas</span></button><div className="html-app-editor-title"><small>HTML App · Version {prototype.version}</small><h2>Edit {prototype.title}</h2></div>{onAskCanvas === undefined ? null : <button type="button" className="html-app-assistant-action" aria-label="Ask Canvas" onClick={onAskCanvas}><MessageSquareText size={15} /><span>Ask Canvas</span></button>}<button type="button" className="html-app-preview-action" aria-label="Open interactive preview" onClick={onPreview}><Play size={15} /><span>Preview</span></button></header>
+  return <section ref={editor} className={`prototype-design-review html-app-editor html-app-${mode}-mode`} aria-label="App editor" data-collapsed={inline && controlsCollapsed || undefined} onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); close(); } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && onAskCanvas !== undefined) { event.preventDefault(); onAskCanvas(); } }}>
+    <header><button type="button" className="html-app-back-action" onClick={close} aria-label="Close App editor"><ArrowLeft size={18} /><span>Back to canvas</span></button><div className="html-app-editor-title"><small>HTML App · Version {prototype.version}</small><h2>Edit {prototype.title}</h2></div>{onAskCanvas === undefined ? null : <button type="button" className="html-app-assistant-action" aria-label="Ask Canvas" onClick={onAskCanvas}><MessageSquareText size={15} /><span>Ask Canvas</span></button>}{inline ? <button type="button" className="html-app-collapse-action" aria-label={controlsCollapsed ? "Show editing controls" : "Hide editing controls"} onClick={() => setControlsCollapsed(value => !value)}>{controlsCollapsed ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</button> : <button type="button" className="html-app-preview-action" aria-label="Open interactive preview" onClick={onPreview}><Play size={15} /><span>Preview</span></button>}</header>
     <div className="html-app-editor-tabs" role="group" aria-label="Editing mode">{(["content", "source", "settings"] as const).map((value) => <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>{value === "content" ? "Content" : value === "source" ? "Source" : "Settings"}</button>)}</div>
     <div className="design-review-content">
-      {mode === "content" ? <HtmlContentEditor key={`${resetVersion}:${activePagePath}`} prototype={prototype} html={draft} readOnly={readOnly || sourceChanged} onChange={setDraft} /> : null}
+      {inline && mode === "content" && edit?.contentOnly === false ? <p role="status">Save or reset source changes before editing content in the App.</p> : null}
+      {mode === "content" ? <HtmlContentEditor key={`${resetVersion}:${activePagePath}`} prototype={prototype} html={draft} inline={inline} readOnly={readOnly || sourceChanged || (inline && edit?.contentOnly === false)} onContentChange={(path, id) => { const ids = changedContent.current.get(path) ?? new Set<string>(); ids.add(id); changedContent.current.set(path, ids); }} onChange={html => setDraft(html, true)} /> : null}
       {mode === "source" ? <section className="html-app-source"><div className="html-app-source-heading"><h3><Code2 size={15} />Source files</h3><p>Edit HTML, CSS and JavaScript. Save to update the Canvas and preview.</p></div><div className="html-app-source-selectors"><label>Entry page<select aria-label="App entrypoint" value={draft.entrypoint} disabled={readOnly} onChange={(event) => { setDraft({ ...draft, entrypoint: event.target.value }); setSelectedPath(event.target.value); }}>{draft.files.filter((item) => /\.html?$/iu.test(item.path)).map((item) => <option value={item.path} key={item.path}>{item.path}</option>)}</select></label><label>File<select aria-label="App source file" value={file.path} onChange={(event) => setSelectedPath(event.target.value)}>{draft.files.map((item) => <option value={item.path} key={item.path}>{item.path}</option>)}</select></label></div><textarea className="html-app-code" aria-label={`Source for ${file.path}`} value={file.content} readOnly={readOnly} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(event) => { const content = event.target.value; setDraft({ ...draft, files: draft.files.map((item) => item.path === file.path ? { ...item, content } : item) }); }} /></section> : null}
       {mode === "settings" ? <div className="html-app-settings">
         {onDeviceFrame === undefined ? null : <section><h3>iPhone frames</h3><DeviceFramePicker value={prototype.deviceFrame} disabled={readOnly || prototype.locked} onChange={onDeviceFrame} /><p>Choose a model to replace the frame and screen size across this App. Page content stays editable.</p></section>}
@@ -98,6 +115,6 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
         <GeneratedSourceFiles files={prototype.sourceFiles} title="Additional generated files" />
       </div> : null}
     </div>
-    <footer className="html-app-save"><div className="html-app-save-status"><p role="status">{dirty ? `Unsaved ${mode === "source" ? "source" : "content"} changes` : saveStatus === "saving" ? "Saving App changes…" : saveStatus === "error" ? "Save failed. Your changes remain on this Canvas; retry Save changes." : saveStatus === "local" ? "Saved in this local workspace" : mode === "source" ? "App source saved" : "App changes saved"}</p>{sourceChanged ? <p role="alert">This App changed while you were editing. Copy any changes you want to retain, then reset edits to load the latest version.</p> : null}{error === undefined && !(navigationBlocked && dirty) ? null : <p role="alert">{navigationBlocked && dirty ? "Save changes or reset edits before leaving this workspace." : error}</p>}</div><div className="html-app-source-actions"><button type="button" disabled={!dirty} onClick={() => { setEdit(undefined); setSelectedPath(activePagePath); setError(undefined); setResetVersion((version) => version + 1); }}>Reset edits</button><button type="button" className="design-review-primary" disabled={readOnly || sourceChanged || (!dirty && saveStatus !== "error")} onClick={save}><Save size={15} />{mode === "source" ? "Save source" : "Save changes"}</button></div></footer>
+    <footer className="html-app-save"><div className="html-app-save-status"><p role="status">{dirty ? `Unsaved ${mode === "source" ? "source" : "content"} changes` : saveStatus === "saving" ? "Saving App changes…" : saveStatus === "error" ? "Save failed. Your changes remain on this Canvas; retry Save changes." : saveStatus === "local" ? "Saved in this local workspace" : mode === "source" ? "App source saved" : "App changes saved"}</p>{sourceChanged ? <p role="alert">This App changed while you were editing. Copy any changes you want to retain, then reset edits to load the latest version.</p> : null}{error === undefined && !(navigationBlocked && dirty) ? null : <p role="alert">{navigationBlocked && dirty ? "Save changes or reset edits before leaving this workspace." : error}</p>}</div><div className="html-app-source-actions"><button type="button" disabled={!dirty} onClick={reset}>Reset edits</button><button type="button" className="design-review-primary" disabled={readOnly || sourceChanged || (!dirty && saveStatus !== "error")} onClick={save}><Save size={15} />{mode === "source" ? "Save source" : "Save changes"}</button></div></footer>
   </section>;
 }

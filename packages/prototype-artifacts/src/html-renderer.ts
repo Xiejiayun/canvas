@@ -2,6 +2,8 @@ import type { HtmlPrototypeDocument } from "./contracts.js";
 import { prepareHtmlSources, prependHtmlHead } from "./html-sources.js";
 import { validatePrototypeArtifactDocument } from "./validation.js";
 import { HTML_RUNTIME_ASSETS } from "./html-runtime-assets.js";
+import { instrumentHtmlLiveContent } from "./html-content-edit.js";
+import { HTML_LIVE_CONTENT_BRIDGE, HTML_LIVE_CONTENT_HOST_BRIDGE } from "./html-live-content-bridge.js";
 
 /** Hosts must also use sandbox="allow-scripts allow-forms"; form-action forbids network submission. */
 export const HTML_APP_CSP = "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -105,9 +107,11 @@ const CONTENT_EDITOR_BRIDGE = String.raw`
  * Prepare canonical browser source without evaluating authored JavaScript in the host.
  * Original files remain unchanged. The export itself encloses the App in an opaque iframe.
  */
-export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument, options: { contentEditorChannel?: string; runtimeChannel?: string } = {}): string {
+export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument, options: { contentEditorChannel?: string; runtimeChannel?: string; liveContentEditor?: boolean } = {}): string {
   validatePrototypeArtifactDocument(document);
-  const bundle = prepareHtmlSources(document);
+  const liveContentEditor = options.liveContentEditor === true;
+  if (liveContentEditor && !options.runtimeChannel) throw new Error("Live content editing requires a runtime channel.");
+  const bundle = prepareHtmlSources(liveContentEditor ? { ...document, files: document.files.map(file => /\.html?$/iu.test(file.path) ? { ...file, content: instrumentHtmlLiveContent(file.content) } : file) } : document);
   const bootstrap = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(HTML_APP_CSP)}"><script type="importmap">${scriptJson({imports:bundle.imports})}</script>`;
   const pages = Object.fromEntries(Object.entries(bundle.pages).map(([path, html]) => [path, prependHtmlHead(html, bootstrap)]));
   const editorChannel = options.contentEditorChannel;
@@ -115,7 +119,7 @@ export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument, options
   const runtimeChannel = options.runtimeChannel;
   if (runtimeChannel !== undefined && (!runtimeChannel || runtimeChannel.length > 200)) throw new Error("Runtime channel must contain 1–200 characters.");
   const editorSetup = editorChannel === undefined ? "" : `const contentEditorChannel=${scriptJson(editorChannel)};`;
-  const source = `const pages=${scriptJson(pages)},resources=${scriptJson(bundle.resources)},hostChannel=${scriptJson(runtimeChannel ?? null)},bridge=${scriptJson(editorSetup + (editorChannel === undefined ? "" : CONTENT_EDITOR_BRIDGE) + APP_BRIDGE)};` + String.raw`
+  const source = `const pages=${scriptJson(pages)},resources=${scriptJson(bundle.resources)},hostChannel=${scriptJson(runtimeChannel ?? null)},bridge=${scriptJson(editorSetup + (editorChannel === undefined ? "" : CONTENT_EDITOR_BRIDGE) + (liveContentEditor ? HTML_LIVE_CONTENT_BRIDGE : "") + APP_BRIDGE)};` + String.raw`
 const frame=document.getElementById("canvas-html-app");
 const channelSeed=Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
 let navigation=0,pageChannel,state={status:"loading"};
@@ -141,7 +145,7 @@ window.addEventListener("message",event=>{
   if(event.data.type==="canvas-html-ready") { frame.dataset.canvasHtmlReady="true"; document.documentElement.dataset.canvasHtmlReady="true"; if(state.status!=="error"){state={status:"ready"};notify();} }
   if(event.data.type==="canvas-html-runtime-error" && typeof event.data.message==="string") {const message=event.data.message.slice(0,1000);frame.dataset.canvasHtmlError=message;state={status:"error",message};notify();}
 });
-` + `show(${scriptJson(document.entrypoint.split("/").map(encodeURIComponent).join("/"))});`;
+` + (liveContentEditor ? HTML_LIVE_CONTENT_HOST_BRIDGE : "") + `show(${scriptJson(document.entrypoint.split("/").map(encodeURIComponent).join("/"))});`;
   const output = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${escapeHtml(HTML_APP_CSP)}"><title>${escapeHtml(document.name)}</title><style>html,body{margin:0;width:100%;height:100%;background:white}#canvas-html-app{display:block;width:100%;height:100vh;border:0}</style></head><body><iframe id="canvas-html-app" title="${escapeHtml(document.name)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe><script>(()=>{${source}})();</script></body></html>`;
   if (new TextEncoder().encode(output).byteLength > 16 * 1024 * 1024) throw new Error("Prepared HTML App exceeds the 16 MiB rendering budget; reduce repeated embedded assets or source size.");
   return output;
