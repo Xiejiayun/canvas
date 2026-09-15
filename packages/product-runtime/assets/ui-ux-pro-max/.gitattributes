@@ -1,0 +1,3 @@
+# Preserve the verified upstream bytes on Windows and Unix checkouts.
+/LICENSE -text
+/data/*.csv -text

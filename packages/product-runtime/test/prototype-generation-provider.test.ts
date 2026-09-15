@@ -9,6 +9,7 @@ import { htmlAppResponse, htmlAppDocument } from "./fixtures/html-app.js";
 import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
 import { HTML_APP_DESIGN_SCHEMA } from "../src/html-app-design.js";
+import { materializeUiUxProMaxLicense } from "../src/ui-ux-pro-max.js";
 
 const input = { kind: "web" as const, prototypeId: "native-app", intent: "Build a distinctive community booking App", now: "2026-09-14T00:00:00.000Z" };
 function response(protocol: string, value: unknown) {
@@ -102,7 +103,7 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
       assert.match(prompt, /design-reference/);
       assert.equal(result.document.kind, "html");
       if (result.document.kind !== "html") throw new Error("Expected native App");
-      assert.deepEqual(result.document.files, source.files);
+      assert.deepEqual(result.document.files, materializeUiUxProMaxLicense(source.files));
       assert.equal(result.document.entrypoint, source.entrypoint);
       assert.deepEqual(result.document.defaultViewport, source.defaultViewport);
       assert.equal(result.document.prototypeId, input.prototypeId);
@@ -308,7 +309,7 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
   assert.equal(artifacts, 2); assert.equal(reviews, 3);
   assert.equal(designs, 1, "Visual repairs retain the chosen direction instead of re-planning the whole product.");
   assert.deepEqual(observedProbes, ["#book"]);
-  assert.deepEqual(result.document.kind === "html" ? result.document.files : undefined, refined.files);
+  assert.deepEqual(result.document.kind === "html" ? result.document.files : undefined, materializeUiUxProMaxLicense(refined.files));
   assert.ok(result.progress?.steps.every(step => step.status === "complete"));
 });
 

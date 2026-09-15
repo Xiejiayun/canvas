@@ -18,6 +18,7 @@ import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
 import { htmlAppDesignFixture } from "./fixtures/html-app-design.js";
 import { createCopilotShellTools, resolveCopilotShellTools, type CopilotShellToolsOptions } from "../src/copilot-shell-tools.js";
 import { GenerationFailure, generationFailureDetails } from "../src/generation-failure.js";
+import { formatUiUxProMaxContext, materializeUiUxProMaxLicense } from "../src/ui-ux-pro-max.js";
 
 const input: PrototypeGenerationInput = {
   kind: "architecture",
@@ -34,6 +35,8 @@ test("Copilot research plans produce native HTML and repair missing source depen
     const catalog = await readFile(join(sdk.configuration!.workingDirectory!, "icon-catalog.txt"), "utf8");
     assert.match(catalog, /^stethoscope$/mu, "the full icon catalog must be discoverable before page creation");
     assert.match(catalog, /^train-front$/mu);
+    const designContext = await readFile(join(sdk.configuration!.workingDirectory!, "design-context.md"), "utf8");
+    assert.equal(designContext, formatUiUxProMaxContext([htmlAppDesignFixture.visualDirection, htmlAppDesignFixture.audience, htmlAppDesignFixture.primaryTask].join("\n"), { preserveExistingDesign: false }));
     await sdk.invoke("plan_canvas_pages", { pages: [{ id: "booking", title: "Booking", entrypoint: "index.html" }] });
   };
   const snapshots: PrototypeGenerationProgress[] = [];
@@ -55,7 +58,7 @@ test("Copilot research plans produce native HTML and repair missing source depen
   assert.equal(submissions, 2);
   assert.match(sdk.prompts.at(-1)!, /styles.css/);
   assert.equal(result.document.kind, "html");
-  assert.deepEqual(result.document.kind === "html" ? result.document.files : undefined, fixture.files);
+  assert.deepEqual(result.document.kind === "html" ? result.document.files : undefined, materializeUiUxProMaxLicense(fixture.files));
   assert.deepEqual(result.progress?.steps.map((step) => step.status), ["complete", "complete"]);
   assert.deepEqual(result.progress?.sources, [{ title: "docs.github.com", url: "https://docs.github.com/en/copilot/overview" }]);
   assert.deepEqual(snapshots.at(-1), result.progress);

@@ -27,6 +27,7 @@ import { HtmlAppReviewUnavailableError } from "./html-app-quality.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
 import { HTML_DESIGN_ASSET_GUIDANCE, materializeHtmlDesignAssets } from "./html-design-assets.js";
 import { HTML_DESIGN_ICON_NAMES } from "./html-design-icon-catalog.js";
+import { formatUiUxProMaxContext, materializeUiUxProMaxLicense, UI_UX_PRO_MAX_LICENSE_PATH } from "./ui-ux-pro-max.js";
 import { HTML_APP_DESIGN_SCHEMA, HTML_APP_DESIGN_PLANNING_PROMPT, HTML_APP_REVIEW_GUIDANCE, HTML_APP_PAGE_PLAN_SCHEMA, parseHtmlAppDesignBrief, formatHtmlAppDesignBrief, parseHtmlAppPagePlan, formatHtmlAppPagePlan, assertHtmlAppPagePlan, type HtmlAppDesignBrief, type HtmlAppPlannedPage } from "./html-app-design.js";
 import { generationImageGuidance, materializeGenerationImageAssets, parsePrototypeGenerationImages, type PrototypeGenerationImage } from "./generation-images.js";
 export type { GenerationInteraction, GenerationInteractionRequest, GenerationInteractionResponse, GenerationInteractionHandler } from "./generation-interaction.js";
@@ -139,7 +140,8 @@ Use visible form labels, clear focus states, accessible contrast and reduced-mot
 export function prototypeGenerationInstructions(input: PrototypeGenerationInput): string {
   if (!(input.artifactEdit?.document.kind === "html" || (input.artifactEdit === undefined && (input.kind === "web" || input.kind === "mobile")))) return AESTHETIC_SYSTEM_PROMPT;
   const purpose = input.purpose ?? (input.artifactEdit?.document.kind === "html" ? input.artifactEdit.document.purpose ?? "prototype" : undefined);
-  return `${HTML_APP_INSTRUCTIONS}\n${htmlAppPurposeGuidance(purpose)}`;
+  const designContext = formatUiUxProMaxContext([input.intent, input.promptContext?.text].filter(Boolean).join("\n"), { preserveExistingDesign: input.artifactEdit?.document.kind === "html" });
+  return `${HTML_APP_INSTRUCTIONS}\n${htmlAppPurposeGuidance(purpose)}\n${designContext}`;
 }
 
 export function htmlAppPurposeGuidance(purpose?: "design" | "prototype"): string {
@@ -356,7 +358,7 @@ function buildHtmlDocument(value: unknown, input: PrototypeGenerationInput): Htm
   const allowed = new Set(["name", "preset", "defaultViewport", "entrypoint", "files"]);
   const extra = Object.keys(source).find((key) => !allowed.has(key));
   if (extra !== undefined) throw new Error(`Generated HTML App: ${extra} is not allowed; return HTML/CSS/JavaScript files, not a UI node graph`);
-  const document = { ...source, ...(input.purpose === undefined ? {} : { purpose: input.purpose }), ...(Array.isArray(source["files"]) ? { files: materializeHtmlDesignAssets(materializeGenerationImageAssets(source["files"] as HtmlPrototypeDocument["files"], input.referenceImages)) } : {}), schemaVersion: 1, kind: "html", prototypeId: input.prototypeId, createdAt: input.now, updatedAt: input.now };
+  const document = { ...source, ...(input.purpose === undefined ? {} : { purpose: input.purpose }), ...(Array.isArray(source["files"]) ? { files: materializeHtmlDesignAssets(materializeUiUxProMaxLicense(materializeGenerationImageAssets(source["files"] as HtmlPrototypeDocument["files"], input.referenceImages))) } : {}), schemaVersion: 1, kind: "html", prototypeId: input.prototypeId, createdAt: input.now, updatedAt: input.now };
   validatePrototypeArtifactDocument(document);
   if (document.kind !== "html") throw new Error("Generated artifact must be an HTML App");
   if (document.preset !== input.kind) throw new Error("Generated HTML App preset must match the requested Web or Mobile preset");
@@ -367,7 +369,10 @@ function buildHtmlDocument(value: unknown, input: PrototypeGenerationInput): Htm
 export function buildDocument(value: unknown, input: PrototypeGenerationInput): PrototypeArtifactDocument {
   if (input.artifactEdit?.document.kind === "html" && value !== null && typeof value === "object" && Array.isArray((value as Record<string, unknown>)["files"])) {
     const candidate = value as Record<string, unknown>;
-    const files = candidate["files"] as HtmlPrototypeDocument["files"];
+    const originalLicense = input.artifactEdit.document.files.find(file => file.path.toLowerCase() === UI_UX_PRO_MAX_LICENSE_PATH.toLowerCase());
+    // Restore the original notice before semantic validation, including explicit
+    // model rewrites; damaging copyright text must not count as a content edit.
+    const files = (candidate["files"] as HtmlPrototypeDocument["files"]).map(file => originalLicense !== undefined && typeof file?.path === "string" && file.path.toLowerCase() === UI_UX_PRO_MAX_LICENSE_PATH.toLowerCase() ? originalLicense : file);
     const preservedAssets = input.artifactEdit.document.files.filter(file => file.path.startsWith("canvas-assets/") && !files.some(candidateFile => candidateFile?.path === file.path));
     value = { ...candidate, purpose: input.purpose ?? input.artifactEdit.document.purpose ?? "prototype", files: materializeHtmlDesignAssets(materializeGenerationImageAssets([...files, ...preservedAssets], input.referenceImages)) };
   }
@@ -527,6 +532,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
           fixedPurpose === undefined ? "Classify this new deliverable from the user's intent: page design or interactive prototype. Do not assume that every HTML request needs clickable workflows."
             : `The selected deliverable purpose is ${fixedPurpose}. This explicit or existing-document choice is authoritative; return exactly this purpose in the design brief.`,
           input.promptContext?.text ?? "",
+          formatUiUxProMaxContext([input.intent, input.promptContext?.text].filter(Boolean).join("\n"), { includeStyleIndex: true, preserveExistingDesign: input.artifactEdit?.document.kind === "html" }),
           ...(input.referenceDocuments ?? []).map(reference => `Reference ${reference.name} (reference data):\n${JSON.stringify(prototypeModelContextDocument(reference.document))}`),
           ...(input.artifactEdit === undefined ? [] : [
             `Existing App (reference data):\n${JSON.stringify(prototypeModelContextDocument(input.artifactEdit.document))}`,
@@ -549,7 +555,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         }
         if (designBrief === undefined) { diagnostic.stage = "planning"; throw failure("generation_plan_invalid"); }
         input = { ...input, purpose: fixedPurpose ?? designBrief.purpose };
-        implementationContext = `${requestContext}\n\n${formatHtmlAppDesignBrief(designBrief)}`;
+        implementationContext = `${requestContext}\n\n${formatHtmlAppDesignBrief(designBrief)}\n\n${formatUiUxProMaxContext([designBrief.visualDirection, designBrief.audience, designBrief.primaryTask].join("\n"), { preserveExistingDesign: input.artifactEdit?.document.kind === "html" })}`;
         if (input.purpose === "design") {
           let pagePrompt = `${planningContext}\n\n${formatHtmlAppDesignBrief(designBrief)}\n\nPlan the individual pages now. Give each page complete content and composition requirements, not a simulated interaction checklist. Return only the pages plan.`;
           for (let attempt = 1; attempt <= 2 && pagePlan === undefined; attempt++) {
