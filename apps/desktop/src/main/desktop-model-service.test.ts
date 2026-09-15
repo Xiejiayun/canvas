@@ -10,6 +10,7 @@ import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import type { HtmlAppInspector } from "@societas/product-runtime";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "../../../../packages/product-runtime/test/fixtures/html-design.js";
+import { UI_UX_PRO_MAX_LICENSE } from "../../../../packages/product-runtime/src/ui-ux-pro-max-data.js";
 
 const directories: string[] = [];
 const cipher: CredentialCipher = {
@@ -50,7 +51,9 @@ describe("DesktopModelService", () => {
     expect(JSON.stringify(requests[2])).toContain("input_image");
     expect(progress.some(update => update.steps.some(step => step.id === "review" && step.status === "active"))).toBe(true);
     expect(result.progress?.steps.find(step => step.id === "review")?.status).toBe("complete");
-    expect(result.document).toMatchObject({ ...source, kind: "html" });
+    expect(result.document).toMatchObject({ ...source, kind: "html", files: [
+      ...source.files, { path: "canvas-assets/ui-ux-pro-max-LICENSE.txt", content: UI_UX_PRO_MAX_LICENSE },
+    ] });
   });
 
   it("sends validated local image bytes to account generation without pretending they are durable Project pins", async () => {
