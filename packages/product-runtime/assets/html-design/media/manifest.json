@@ -1,0 +1,870 @@
+{
+  "generator": "node scripts/generate_html_design_media.mjs",
+  "sourcesSha256": "b6c7ee8cbc134b4873289ec848f809a05da06a3a3e28aa870b101467fe0c6e45",
+  "openPeepsSourceManifestSha256": "4caa37d5b779d35a26b5e32edb54e2cda8c8570160f63623a80ba16026f9555d",
+  "cc0LegalCode": {
+    "source": "https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt",
+    "snapshot": "licenses/cc0-1.0.txt",
+    "sha256": "6d489af6292662d9e36d34ce49423784984a5f6e41d7b58f49b01264df59fa03"
+  },
+  "packages": {
+    "@dicebear/core": {
+      "version": "9.4.3",
+      "tarball": "https://registry.npmjs.org/@dicebear/core/-/core-9.4.3.tgz",
+      "codeLicense": "MIT",
+      "designLicense": null,
+      "licenseSnapshot": "licenses/dicebear-core.txt",
+      "licenseSha256": "15102f0d5e5ddb76f5e947557b88d2be5a13addb8dcf16229a4fc9f9f1ab99f0"
+    },
+    "@dicebear/notionists": {
+      "version": "9.4.2",
+      "tarball": "https://registry.npmjs.org/@dicebear/notionists/-/notionists-9.4.2.tgz",
+      "codeLicense": "MIT",
+      "designLicense": "CC0-1.0",
+      "licenseSnapshot": "licenses/dicebear-notionists.txt",
+      "licenseSha256": "74576a6c083ed79ec80ebf5ea4f5c201862621107324cd7620b8a7ee9e6aac53"
+    },
+    "@dicebear/open-peeps": {
+      "version": "9.4.2",
+      "tarball": "https://registry.npmjs.org/@dicebear/open-peeps/-/open-peeps-9.4.2.tgz",
+      "codeLicense": "MIT",
+      "designLicense": "CC0-1.0",
+      "licenseSnapshot": "licenses/dicebear-open-peeps.txt",
+      "licenseSha256": "c8b5d4efe6900f4b04c0915b14705f269c7c62fb2764deea3fc1b19f775108b3"
+    },
+    "@dicebear/initials": {
+      "version": "9.4.2",
+      "tarball": "https://registry.npmjs.org/@dicebear/initials/-/initials-9.4.2.tgz",
+      "codeLicense": "MIT",
+      "designLicense": "CC0-1.0",
+      "licenseSnapshot": "licenses/dicebear-initials.txt",
+      "licenseSha256": "15102f0d5e5ddb76f5e947557b88d2be5a13addb8dcf16229a4fc9f9f1ab99f0"
+    },
+    "@dicebear/identicon": {
+      "version": "9.4.2",
+      "tarball": "https://registry.npmjs.org/@dicebear/identicon/-/identicon-9.4.2.tgz",
+      "codeLicense": "MIT",
+      "designLicense": "CC0-1.0",
+      "licenseSnapshot": "licenses/dicebear-identicon.txt",
+      "licenseSha256": "537e7e3ca12999b5af6017ffd2277ed23a982c2758d6085cd38ef998a2f0063a"
+    }
+  },
+  "assets": {
+    "canvas-assets/avatars/notionists-01.svg": {
+      "package": "@dicebear/notionists",
+      "version": "9.4.2",
+      "source": "https://heyzoish.gumroad.com/l/notionists",
+      "creator": "Zoish",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "e9e5ff",
+          "ffead7",
+          "def1e7",
+          "e0efff"
+        ],
+        "seed": "Maya Chen"
+      },
+      "bytes": 16806,
+      "sha256": "36f427285529c46d6ea215e4ee40b7e0f7475c4dc54a5f16831afda0423cd12f"
+    },
+    "canvas-assets/avatars/notionists-02.svg": {
+      "package": "@dicebear/notionists",
+      "version": "9.4.2",
+      "source": "https://heyzoish.gumroad.com/l/notionists",
+      "creator": "Zoish",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "e9e5ff",
+          "ffead7",
+          "def1e7",
+          "e0efff"
+        ],
+        "seed": "Leo Park"
+      },
+      "bytes": 18628,
+      "sha256": "941d189e9a71623edf0c40905f92b02ecc5ff3572bd3466be3321c221bfea87d"
+    },
+    "canvas-assets/avatars/notionists-03.svg": {
+      "package": "@dicebear/notionists",
+      "version": "9.4.2",
+      "source": "https://heyzoish.gumroad.com/l/notionists",
+      "creator": "Zoish",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "e9e5ff",
+          "ffead7",
+          "def1e7",
+          "e0efff"
+        ],
+        "seed": "Sofia Lin"
+      },
+      "bytes": 14119,
+      "sha256": "aeb6094f5f58546e5bb008f50ef6f7d45fba3b827803dbf68835f4bd66efcf2c"
+    },
+    "canvas-assets/avatars/notionists-04.svg": {
+      "package": "@dicebear/notionists",
+      "version": "9.4.2",
+      "source": "https://heyzoish.gumroad.com/l/notionists",
+      "creator": "Zoish",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "e9e5ff",
+          "ffead7",
+          "def1e7",
+          "e0efff"
+        ],
+        "seed": "Alex Morgan"
+      },
+      "bytes": 24655,
+      "sha256": "dc862f41517aa5012519497161c8c67a8f4f6d405c40f333cca4063739678b30"
+    },
+    "canvas-assets/avatars/notionists-05.svg": {
+      "package": "@dicebear/notionists",
+      "version": "9.4.2",
+      "source": "https://heyzoish.gumroad.com/l/notionists",
+      "creator": "Zoish",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "e9e5ff",
+          "ffead7",
+          "def1e7",
+          "e0efff"
+        ],
+        "seed": "Noah Kim"
+      },
+      "bytes": 12798,
+      "sha256": "5f3dcf6d801ca4bb7fff4bb4e6ceb0a58abf8a32e159a4702949bc9bcd0c46c4"
+    },
+    "canvas-assets/avatars/notionists-06.svg": {
+      "package": "@dicebear/notionists",
+      "version": "9.4.2",
+      "source": "https://heyzoish.gumroad.com/l/notionists",
+      "creator": "Zoish",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "e9e5ff",
+          "ffead7",
+          "def1e7",
+          "e0efff"
+        ],
+        "seed": "Ava Reed"
+      },
+      "bytes": 12443,
+      "sha256": "52a87f7b4e138628cc6f3dd8ec21b4a2717659ea7b219818e0a2e10c0a6f7fdf"
+    },
+    "canvas-assets/avatars/notionists-07.svg": {
+      "package": "@dicebear/notionists",
+      "version": "9.4.2",
+      "source": "https://heyzoish.gumroad.com/l/notionists",
+      "creator": "Zoish",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "e9e5ff",
+          "ffead7",
+          "def1e7",
+          "e0efff"
+        ],
+        "seed": "Theo Santos"
+      },
+      "bytes": 12678,
+      "sha256": "a4447daad0f6ff7fd46bde045a6f7dc545ef5e8434c22972c35928127a231064"
+    },
+    "canvas-assets/avatars/notionists-08.svg": {
+      "package": "@dicebear/notionists",
+      "version": "9.4.2",
+      "source": "https://heyzoish.gumroad.com/l/notionists",
+      "creator": "Zoish",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "e9e5ff",
+          "ffead7",
+          "def1e7",
+          "e0efff"
+        ],
+        "seed": "Iris Wu"
+      },
+      "bytes": 18417,
+      "sha256": "88d0cac75ee28c9c914ef3b9d91d79ddf65c303b86bda8ce1287a632c6d117c0"
+    },
+    "canvas-assets/avatars/open-peeps-01.svg": {
+      "package": "@dicebear/open-peeps",
+      "version": "9.4.2",
+      "source": "https://www.openpeeps.com/",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "ffead7",
+          "def1e7",
+          "e0efff",
+          "f6dfe8"
+        ],
+        "seed": "Maya Chen"
+      },
+      "bytes": 13608,
+      "sha256": "e1e84dc79fa681db30c0a5b3dac3890e5735a1181352da5b3689521d47e45da4"
+    },
+    "canvas-assets/avatars/open-peeps-02.svg": {
+      "package": "@dicebear/open-peeps",
+      "version": "9.4.2",
+      "source": "https://www.openpeeps.com/",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "ffead7",
+          "def1e7",
+          "e0efff",
+          "f6dfe8"
+        ],
+        "seed": "Leo Park"
+      },
+      "bytes": 15656,
+      "sha256": "9d486a2f475f9b2724a276f83a2e1e7bc12115fc06bbe1549fa6e00afcb9782f"
+    },
+    "canvas-assets/avatars/open-peeps-03.svg": {
+      "package": "@dicebear/open-peeps",
+      "version": "9.4.2",
+      "source": "https://www.openpeeps.com/",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "ffead7",
+          "def1e7",
+          "e0efff",
+          "f6dfe8"
+        ],
+        "seed": "Sofia Lin"
+      },
+      "bytes": 11383,
+      "sha256": "5b2e780b044b3405411ef55eafc7afe705d67f0baecd26183827ad4d929596f5"
+    },
+    "canvas-assets/avatars/open-peeps-04.svg": {
+      "package": "@dicebear/open-peeps",
+      "version": "9.4.2",
+      "source": "https://www.openpeeps.com/",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "ffead7",
+          "def1e7",
+          "e0efff",
+          "f6dfe8"
+        ],
+        "seed": "Alex Morgan"
+      },
+      "bytes": 12033,
+      "sha256": "ca46fa5f7f28e5f2b41b513d9614f87f9a5eaa4412c61f202e47908fe49c807d"
+    },
+    "canvas-assets/avatars/open-peeps-05.svg": {
+      "package": "@dicebear/open-peeps",
+      "version": "9.4.2",
+      "source": "https://www.openpeeps.com/",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "ffead7",
+          "def1e7",
+          "e0efff",
+          "f6dfe8"
+        ],
+        "seed": "Noah Kim"
+      },
+      "bytes": 16760,
+      "sha256": "3badcd6d76e540c86df7b623909b662dff6481d4670183b9e5455940270ae4c5"
+    },
+    "canvas-assets/avatars/open-peeps-06.svg": {
+      "package": "@dicebear/open-peeps",
+      "version": "9.4.2",
+      "source": "https://www.openpeeps.com/",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "ffead7",
+          "def1e7",
+          "e0efff",
+          "f6dfe8"
+        ],
+        "seed": "Ava Reed"
+      },
+      "bytes": 10284,
+      "sha256": "3723d8029ca3df38316965f180c1bfd4f08ecb2c785f7c3cce1a7c0eb050a65c"
+    },
+    "canvas-assets/avatars/open-peeps-07.svg": {
+      "package": "@dicebear/open-peeps",
+      "version": "9.4.2",
+      "source": "https://www.openpeeps.com/",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "ffead7",
+          "def1e7",
+          "e0efff",
+          "f6dfe8"
+        ],
+        "seed": "Theo Santos"
+      },
+      "bytes": 11004,
+      "sha256": "827cf59bb481c8493c1c4e54ba6ac7d382b8529c4d79cc9cf744bf252e146bc2"
+    },
+    "canvas-assets/avatars/open-peeps-08.svg": {
+      "package": "@dicebear/open-peeps",
+      "version": "9.4.2",
+      "source": "https://www.openpeeps.com/",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "ffead7",
+          "def1e7",
+          "e0efff",
+          "f6dfe8"
+        ],
+        "seed": "Iris Wu"
+      },
+      "bytes": 9530,
+      "sha256": "7c764cd826c473b7c12cc0f192f921f9e50aeb27e6dc8bf41de8ca2cb8e01bfa"
+    },
+    "canvas-assets/avatars/initials-01.svg": {
+      "package": "@dicebear/initials",
+      "version": "9.4.2",
+      "source": "https://github.com/dicebear/dicebear",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "fontFamily": [
+          "Arial",
+          "sans-serif"
+        ],
+        "fontWeight": 600,
+        "fontSize": 40,
+        "textColor": [
+          "ffffff"
+        ],
+        "seed": "Maya Chen"
+      },
+      "bytes": 1132,
+      "sha256": "3970ed5d7fa18464c80a991869db03793278588b8776de3951e91f667f29bba5"
+    },
+    "canvas-assets/avatars/initials-02.svg": {
+      "package": "@dicebear/initials",
+      "version": "9.4.2",
+      "source": "https://github.com/dicebear/dicebear",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "fontFamily": [
+          "Arial",
+          "sans-serif"
+        ],
+        "fontWeight": 600,
+        "fontSize": 40,
+        "textColor": [
+          "ffffff"
+        ],
+        "seed": "Leo Park"
+      },
+      "bytes": 1132,
+      "sha256": "4fdc77dc8b0cffe9ff69685c0eb0ae1f16abf319e62136c41a73046fa372bc6d"
+    },
+    "canvas-assets/avatars/initials-03.svg": {
+      "package": "@dicebear/initials",
+      "version": "9.4.2",
+      "source": "https://github.com/dicebear/dicebear",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "fontFamily": [
+          "Arial",
+          "sans-serif"
+        ],
+        "fontWeight": 600,
+        "fontSize": 40,
+        "textColor": [
+          "ffffff"
+        ],
+        "seed": "Sofia Lin"
+      },
+      "bytes": 1132,
+      "sha256": "234a90c8a4327e5a307d8f180e82de8cdbf78887f12f526a746bfab2d3fc719f"
+    },
+    "canvas-assets/avatars/initials-04.svg": {
+      "package": "@dicebear/initials",
+      "version": "9.4.2",
+      "source": "https://github.com/dicebear/dicebear",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "fontFamily": [
+          "Arial",
+          "sans-serif"
+        ],
+        "fontWeight": 600,
+        "fontSize": 40,
+        "textColor": [
+          "ffffff"
+        ],
+        "seed": "Alex Morgan"
+      },
+      "bytes": 1132,
+      "sha256": "ede7463a087e12583215dc43c1f45868f8b551931fc4884dccfdd745cb9dbb0b"
+    },
+    "canvas-assets/avatars/initials-05.svg": {
+      "package": "@dicebear/initials",
+      "version": "9.4.2",
+      "source": "https://github.com/dicebear/dicebear",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "fontFamily": [
+          "Arial",
+          "sans-serif"
+        ],
+        "fontWeight": 600,
+        "fontSize": 40,
+        "textColor": [
+          "ffffff"
+        ],
+        "seed": "Noah Kim"
+      },
+      "bytes": 1132,
+      "sha256": "02593b70cee73db8258b7e29c4fae7d34dbd81f1f911de2c9df21a33c6428568"
+    },
+    "canvas-assets/avatars/initials-06.svg": {
+      "package": "@dicebear/initials",
+      "version": "9.4.2",
+      "source": "https://github.com/dicebear/dicebear",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "fontFamily": [
+          "Arial",
+          "sans-serif"
+        ],
+        "fontWeight": 600,
+        "fontSize": 40,
+        "textColor": [
+          "ffffff"
+        ],
+        "seed": "Ava Reed"
+      },
+      "bytes": 1132,
+      "sha256": "5565a39f12ead39353ced4c144b2cb3bc5c8742c639bf70544ab510a6bcb1800"
+    },
+    "canvas-assets/avatars/initials-07.svg": {
+      "package": "@dicebear/initials",
+      "version": "9.4.2",
+      "source": "https://github.com/dicebear/dicebear",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "fontFamily": [
+          "Arial",
+          "sans-serif"
+        ],
+        "fontWeight": 600,
+        "fontSize": 40,
+        "textColor": [
+          "ffffff"
+        ],
+        "seed": "Theo Santos"
+      },
+      "bytes": 1132,
+      "sha256": "caf59017c527d4c2ca444214a4a6ac6a48b3736118f54cdf0d7be8e8e76c090d"
+    },
+    "canvas-assets/avatars/initials-08.svg": {
+      "package": "@dicebear/initials",
+      "version": "9.4.2",
+      "source": "https://github.com/dicebear/dicebear",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "fontFamily": [
+          "Arial",
+          "sans-serif"
+        ],
+        "fontWeight": 600,
+        "fontSize": 40,
+        "textColor": [
+          "ffffff"
+        ],
+        "seed": "Iris Wu"
+      },
+      "bytes": 1132,
+      "sha256": "a80e9b2758719256ba2cbead1f91c4b46c33f1df8e4305d2783ddad2a5a48d06"
+    },
+    "canvas-assets/avatars/identicon-01.svg": {
+      "package": "@dicebear/identicon",
+      "version": "9.4.2",
+      "source": "https://www.dicebear.com",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "f1f2f6"
+        ],
+        "rowColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "seed": "Maya Chen"
+      },
+      "bytes": 1198,
+      "sha256": "4f0eeda50a1b0424db2b61a8e0461364705c249cbf60b647a85f85d552fe4edc"
+    },
+    "canvas-assets/avatars/identicon-02.svg": {
+      "package": "@dicebear/identicon",
+      "version": "9.4.2",
+      "source": "https://www.dicebear.com",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "f1f2f6"
+        ],
+        "rowColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "seed": "Leo Park"
+      },
+      "bytes": 1241,
+      "sha256": "9bfaac509f7955a398fbe1165209cb9f582997acf4f2234689f09b76f8e127a7"
+    },
+    "canvas-assets/avatars/identicon-03.svg": {
+      "package": "@dicebear/identicon",
+      "version": "9.4.2",
+      "source": "https://www.dicebear.com",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "f1f2f6"
+        ],
+        "rowColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "seed": "Sofia Lin"
+      },
+      "bytes": 1256,
+      "sha256": "1c74d20602182150fb5676953bb2f6432bbb40b129e27dfd11c3d1a5147c3b5a"
+    },
+    "canvas-assets/avatars/identicon-04.svg": {
+      "package": "@dicebear/identicon",
+      "version": "9.4.2",
+      "source": "https://www.dicebear.com",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "f1f2f6"
+        ],
+        "rowColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "seed": "Alex Morgan"
+      },
+      "bytes": 1243,
+      "sha256": "8a8cdedfb91a175ea2862bf1b55710e7db4df00fd80c8b888723a85b2b256731"
+    },
+    "canvas-assets/avatars/identicon-05.svg": {
+      "package": "@dicebear/identicon",
+      "version": "9.4.2",
+      "source": "https://www.dicebear.com",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "f1f2f6"
+        ],
+        "rowColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "seed": "Noah Kim"
+      },
+      "bytes": 1243,
+      "sha256": "d5d99f5fb32f29dd83d781695e1885dbaff60544b4713421c186c056bce26c86"
+    },
+    "canvas-assets/avatars/identicon-06.svg": {
+      "package": "@dicebear/identicon",
+      "version": "9.4.2",
+      "source": "https://www.dicebear.com",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "f1f2f6"
+        ],
+        "rowColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "seed": "Ava Reed"
+      },
+      "bytes": 1239,
+      "sha256": "fc71cfb6cb1c3161df37de1cc98f8f5df9b24c0558d5a8a1e795071c656dec8a"
+    },
+    "canvas-assets/avatars/identicon-07.svg": {
+      "package": "@dicebear/identicon",
+      "version": "9.4.2",
+      "source": "https://www.dicebear.com",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "f1f2f6"
+        ],
+        "rowColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "seed": "Theo Santos"
+      },
+      "bytes": 1271,
+      "sha256": "bcb72619a54178f14f02c465867931f41ea86cddcba037a9415e2954b0959829"
+    },
+    "canvas-assets/avatars/identicon-08.svg": {
+      "package": "@dicebear/identicon",
+      "version": "9.4.2",
+      "source": "https://www.dicebear.com",
+      "creator": "DiceBear",
+      "designLicense": "CC0-1.0",
+      "options": {
+        "size": 160,
+        "radius": 20,
+        "randomizeIds": false,
+        "backgroundColor": [
+          "f1f2f6"
+        ],
+        "rowColor": [
+          "4359a8",
+          "25766b",
+          "a54569",
+          "866029"
+        ],
+        "seed": "Iris Wu"
+      },
+      "bytes": 1213,
+      "sha256": "7159745a1d5c8690f11451c648af62504251b96511579bf7ee37b8c787047b25"
+    },
+    "canvas-assets/illustrations/open-peeps/sitting-relaxed.svg": {
+      "source": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e535f438becbf2fab5619bb_peep-sitting-12.svg",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "sourceFile": "open-peeps/peep-sitting-12.svg",
+      "bytes": 39008,
+      "sha256": "1ec3e10269037194259dc76a43aca43e5f41129702b7ad0a1e2cabe6a0c36b5f"
+    },
+    "canvas-assets/illustrations/open-peeps/standing-suit.svg": {
+      "source": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e5361568e2493c0fa0ae191_peep-standing-9.svg",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "sourceFile": "open-peeps/peep-standing-9.svg",
+      "bytes": 36626,
+      "sha256": "604e17c6380d4b2de328ff1d325ae9ae588f59ea8a62fcce567bc195e793a973"
+    },
+    "canvas-assets/illustrations/open-peeps/standing-shirt.svg": {
+      "source": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e5362a27488c217864c784d_peep-standing-20.svg",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "sourceFile": "open-peeps/peep-standing-20.svg",
+      "bytes": 33028,
+      "sha256": "ba347f6a55ae2a4bf3e9e0b61d6e1aadfa250037396d1b6f844dc0d92dc75c19"
+    },
+    "canvas-assets/illustrations/open-peeps/standing-glasses.svg": {
+      "source": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e536061519705b96fa8d804_peep-standing-1.svg",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "sourceFile": "open-peeps/peep-standing-1.svg",
+      "bytes": 67527,
+      "sha256": "e1407cb746080b97d0e8b73bd2919979148ac13e5312b446b22d669b8013e449"
+    },
+    "canvas-assets/illustrations/open-peeps/sitting-kneeling.svg": {
+      "source": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e535f0d9b55b01d2056cf00_peep-sitting-10.svg",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "sourceFile": "open-peeps/peep-sitting-10.svg",
+      "bytes": 55765,
+      "sha256": "af8d7e0044c1fe1608bfa2754d0aaedbe812b5b9fe2ac74655242bf1b9d6f871"
+    },
+    "canvas-assets/illustrations/open-peeps/portrait-striped.svg": {
+      "source": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e53523cf3aa4b6f462b2ec0_peep-17.svg",
+      "creator": "Pablo Stanley",
+      "designLicense": "CC0-1.0",
+      "sourceFile": "open-peeps/peep-17.svg",
+      "bytes": 47643,
+      "sha256": "f78a4f7c9eac57d02fc9c757fae1a2a74730db261b81a810ce400772a949d769"
+    }
+  }
+}

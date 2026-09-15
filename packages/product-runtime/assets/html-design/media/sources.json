@@ -1,0 +1,42 @@
+{
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "coreVersion": "9.4.3",
+  "styleVersion": "9.4.2",
+  "seeds": ["Maya Chen", "Leo Park", "Sofia Lin", "Alex Morgan", "Noah Kim", "Ava Reed", "Theo Santos", "Iris Wu"],
+  "avatarOptions": { "size": 160, "radius": 20, "randomizeIds": false },
+  "styles": {
+    "notionists": {
+      "title": "Notionists",
+      "description": "Expressive hand-drawn portrait for team members, communities and creator profiles.",
+      "keywords": ["avatar", "portrait", "hand-drawn", "team", "community", "头像", "成员"],
+      "options": { "backgroundColor": ["e9e5ff", "ffead7", "def1e7", "e0efff"] }
+    },
+    "open-peeps": {
+      "title": "Open Peeps avatar",
+      "description": "A hand-drawn character portrait remixed by DiceBear from Open Peeps; suited to friendly profile and member cards.",
+      "keywords": ["avatar", "portrait", "hand-drawn", "people", "friendly", "头像", "人物"],
+      "options": { "backgroundColor": ["ffead7", "def1e7", "e0efff", "f6dfe8"] }
+    },
+    "initials": {
+      "title": "Initials",
+      "description": "A readable two-letter account avatar in a solid color, using system Arial with a sans-serif fallback.",
+      "keywords": ["avatar", "initials", "account", "fallback", "letters", "头像", "姓名缩写"],
+      "options": { "backgroundColor": ["4359a8", "25766b", "a54569", "866029"], "fontFamily": ["Arial", "sans-serif"], "fontWeight": 600, "fontSize": 40, "textColor": ["ffffff"] }
+    },
+    "identicon": {
+      "title": "Identicon",
+      "description": "A geometric pixel identity for anonymous accounts, developer tools and compact user lists.",
+      "keywords": ["avatar", "geometric", "pixel", "anonymous", "developer", "头像", "像素"],
+      "options": { "backgroundColor": ["f1f2f6"], "rowColor": ["4359a8", "25766b", "a54569", "866029"] }
+    }
+  },
+  "illustrations": [
+    { "id": "sitting-relaxed", "sourceId": "peep-sitting-12", "title": "Relaxed seated person", "description": "Smiling person sitting cross-legged; a warm illustration for empty states, onboarding and completion screens.", "keywords": ["illustration", "person", "sitting", "relaxed", "empty-state", "onboarding", "插画", "空状态"] },
+    { "id": "standing-suit", "sourceId": "peep-standing-9", "title": "Person in a casual suit", "description": "Full-body person in a casual suit with a hand on their hip; suited to welcome screens and team introductions.", "keywords": ["illustration", "person", "standing", "suit", "welcome", "team", "插画", "欢迎"] },
+    { "id": "standing-shirt", "sourceId": "peep-standing-20", "title": "Person in a shirt", "description": "Full-body person wearing a shirt; a neutral, friendly figure for community and team scenes.", "keywords": ["illustration", "person", "standing", "shirt", "community", "team", "插画", "团队"] },
+    { "id": "standing-glasses", "sourceId": "peep-standing-1", "title": "Person with glasses and a prosthetic leg", "description": "Full-body person with glasses, shorts and a prosthetic leg; useful for inclusive community and member illustrations.", "keywords": ["illustration", "person", "standing", "glasses", "prosthetic", "inclusion", "插画", "多样性"] },
+    { "id": "sitting-kneeling", "sourceId": "peep-sitting-10", "title": "Kneeling person", "description": "Person kneeling on the floor in a T-shirt; a casual figure for lifestyle, community and introductory scenes.", "keywords": ["illustration", "person", "sitting", "kneeling", "lifestyle", "community", "插画", "生活方式"] },
+    { "id": "portrait-striped", "sourceId": "peep-17", "title": "Portrait with striped shirt", "description": "Half-body portrait with glasses, beard and striped shirt; suited to creator, author and profile cards.", "keywords": ["illustration", "portrait", "glasses", "striped-shirt", "creator", "profile", "插画", "个人资料"] }
+  ]
+}

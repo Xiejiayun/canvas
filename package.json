@@ -30,6 +30,11 @@
     "verify": "pnpm version:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "devDependencies": {
+    "@dicebear/core": "9.4.3",
+    "@dicebear/identicon": "9.4.2",
+    "@dicebear/initials": "9.4.2",
+    "@dicebear/notionists": "9.4.2",
+    "@dicebear/open-peeps": "9.4.2",
     "@eslint/js": "9.39.4",
     "@types/node": "26.1.1",
     "@types/react": "19.2.17",

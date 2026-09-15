@@ -6,6 +6,7 @@ import { validatePrototypeArtifactDocument, type PrototypeArtifactDocument, type
 import { buildDocument, prototypeGenerationSchema, prototypeModelContextDocument, type PrototypeGenerationInput } from "./prototype-generation-provider.js";
 import { HTML_DESIGN_ASSET_GUIDANCE } from "./html-design-assets.js";
 import { HTML_DESIGN_ICON_CATALOG } from "./html-design-icon-catalog.js";
+import { HTML_DESIGN_MEDIA_CATALOG } from "./html-design-media.js";
 import { UI_UX_PRO_MAX_STYLE_REFERENCE } from "./ui-ux-pro-max.js";
 import { UI_UX_PRO_MAX_LICENSE } from "./ui-ux-pro-max-data.js";
 
@@ -82,6 +83,8 @@ ${HTML_DESIGN_ASSET_GUIDANCE}
 
 For Web/Mobile Apps, search /workspace/icon-catalog.txt with native grep/view when the common icon shortlist does not fit the domain. It contains all exact available Lucide names; read relevant matches instead of the entire catalog. The catalog is reference material outside app/ and must not be copied into the deliverable.
 
+For native HTML Apps, search /workspace/asset-catalog.txt with native grep/view for avatar and illustration paths, descriptions and keywords when these assets serve the brief. This metadata catalog stays outside app/. Reference selected literal paths; the host supplies the SVGs and notices. Do not copy the catalog or SVG bodies into the response.
+
 For native HTML Apps, /workspace/design-catalog.txt contains the offline UI UX Pro Max design reference. Use native grep/view to find relevant visual styles before plan_canvas_design, then use the chosen brief and /workspace/design-context.md for implementation. Explicit user directions and the existing design during narrow edits take priority over catalog suggestions. The reference and its /workspace/ui-ux-pro-max-LICENSE.txt are workspace context, not page content; do not copy the catalog into app/. The host retains the required copyright notice in new App source exports.
 
 1. Inspect /workspace/artifact.schema.json before creating a graph. Use native view, glob and grep to locate needed context.
@@ -113,6 +116,7 @@ export async function prepareToolWorkspace(directory: string, skillsDirectory: s
   }
   if (input.artifactEdit?.document.kind === "html" || (input.artifactEdit === undefined && (input.kind === "web" || input.kind === "mobile"))) {
     await Promise.all([
+      writeFile(join(directory, "asset-catalog.txt"), HTML_DESIGN_MEDIA_CATALOG),
       writeFile(join(directory, "design-catalog.txt"), UI_UX_PRO_MAX_STYLE_REFERENCE),
       writeFile(join(directory, "ui-ux-pro-max-LICENSE.txt"), UI_UX_PRO_MAX_LICENSE),
     ]);
