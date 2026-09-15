@@ -1,0 +1,112 @@
+name: Build and verify image
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: product or browser-runner
+        required: true
+        type: string
+      publish:
+        default: false
+        type: boolean
+    outputs:
+      image:
+        description: Verified digest-pinned registry image for a main release
+        value: ${{ jobs.build.outputs.image }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify ${{ inputs.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: ci-image-${{ inputs.image }}-${{ github.ref }}
+      cancel-in-progress: true
+    outputs:
+      image: ${{ steps.verified.outputs.image }}
+    env:
+      IMAGE_NAME: canvas-${{ inputs.image }}
+      LOCAL_IMAGE: canvas-${{ inputs.image }}:${{ github.sha }}
+      PUBLISH_IMAGE: ${{ inputs.publish && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_CONTAINER_REGISTRY: ${{ vars.AZURE_CONTAINER_REGISTRY }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Validate image selection
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          case "$IMAGE" in product|browser-runner) ;; *) exit 1 ;; esac
+      - name: Log in to Azure with GitHub OIDC
+        if: env.PUBLISH_IMAGE == 'true'
+        uses: azure/login@f5d393ae46f8fde4be8b75f32e3fc50e654ad0ca # v3.0.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Resolve registry and sign in
+        if: env.PUBLISH_IMAGE == 'true'
+        id: registry
+        run: |
+          set -euo pipefail
+          server="$(az acr show --subscription "$AZURE_SUBSCRIPTION_ID" --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_CONTAINER_REGISTRY" --query loginServer --output tsv)"
+          echo "server=$server" >> "$GITHUB_OUTPUT"
+          az acr login --subscription "$AZURE_SUBSCRIPTION_ID" --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_CONTAINER_REGISTRY"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build image
+        id: image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ${{ inputs.image == 'product' && 'Dockerfile' || 'Dockerfile.browser-runner' }}
+          platforms: linux/amd64
+          push: ${{ env.PUBLISH_IMAGE == 'true' }}
+          load: ${{ env.PUBLISH_IMAGE != 'true' }}
+          pull: true
+          tags: ${{ env.PUBLISH_IMAGE == 'true' && format('{0}/{1}:{2}-{3}', steps.registry.outputs.server, env.IMAGE_NAME, github.sha, github.run_attempt) || env.LOCAL_IMAGE }}
+          cache-from: type=gha,scope=${{ env.IMAGE_NAME }}
+          cache-to: type=gha,mode=max,scope=${{ env.IMAGE_NAME }}
+          provenance: ${{ env.PUBLISH_IMAGE == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLISH_IMAGE == 'true' }}
+      - name: Select the exact built image
+        id: reference
+        env:
+          REGISTRY: ${{ steps.registry.outputs.server }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="$LOCAL_IMAGE"
+          if [[ "$PUBLISH_IMAGE" == true ]]; then
+            [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+            image="$REGISTRY/$IMAGE_NAME@$DIGEST"
+            docker pull "$image"
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Verify packaged Copilot runtime and server bundle
+        if: inputs.image == 'product'
+        env:
+          PRODUCT_IMAGE: ${{ steps.reference.outputs.image }}
+        run: |
+          docker run --rm -i --entrypoint node "$PRODUCT_IMAGE" --input-type=module < scripts/verify_copilot_runtime.mjs
+          docker run --rm -i --network none --entrypoint node "$PRODUCT_IMAGE" --input-type=module < apps/product/scripts/verify-server-bundle.mjs
+      - name: Verify packaged export rendering
+        if: inputs.image == 'browser-runner'
+        env:
+          BROWSER_RUNNER_IMAGE: ${{ steps.reference.outputs.image }}
+        run: |
+          docker run --rm -i --network none "$BROWSER_RUNNER_IMAGE" node --input-type=module < scripts/verify_diagram_renderer.mjs
+          docker run --rm -i --network none "$BROWSER_RUNNER_IMAGE" node --input-type=module < scripts/verify_ui_renderer.mjs
+      - name: Publish verified image reference
+        if: env.PUBLISH_IMAGE == 'true'
+        id: verified
+        env:
+          IMAGE: ${{ steps.reference.outputs.image }}
+        run: echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
