@@ -1,10 +1,11 @@
-/* global AbortSignal, Buffer, URL, console, fetch, process, setTimeout */
+/* global AbortSignal, Buffer, URL, URLSearchParams, console, fetch, process, setTimeout */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { brotliCompressSync, constants } from "node:zlib";
 
 const executeFile = promisify(execFile);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -28,6 +29,10 @@ export function drainEnvironment(env) {
 // This function is also serialized and run by Node inside the product
 // container. Keep it self-contained; its injected dependencies enable real
 // loopback tests without Azure or production writes.
+// The CLI owns failure cleanup because only it can confirm Azure has no
+// pending update. Renew and recheck ownership immediately before returning,
+// including when the initial active count was zero. Keep documentation here
+// outside the function so it does not consume the Azure exec query budget.
 export async function executeDrainControl(operation, dependencies = {}) {
   const fetchImpl = dependencies.fetchImpl ?? fetch;
   const now = dependencies.now ?? Date.now;
@@ -93,8 +98,6 @@ export async function executeDrainControl(operation, dependencies = {}) {
   }
   if (operation.command !== "drain") throw new Error("Unknown generation drain operation.");
 
-  // The CLI owns failure cleanup: only it can establish that a timed-out
-  // Azure update is no longer pending before releasing this instance's lease.
   let status;
   try { status = await request("POST"); } catch (error) {
     if (await legacyWhenRefused(error)) return { legacy: true };
@@ -107,8 +110,6 @@ export async function executeDrainControl(operation, dependencies = {}) {
     if (now() >= deadline) throw new Error("Generation drain timed out after ten minutes; existing generations continue.");
     status = validateOwner(await request("PUT"));
   }
-  // Recheck ownership and renew the complete lease immediately before the
-  // deployment gate returns, including when the initial count was zero.
   status = validateOwner(await request("PUT"));
   if (status.activeGenerations !== 0) throw new Error("Generation drain is not empty.");
   return { legacy: false, status };
@@ -133,7 +134,12 @@ export function parseDrainExecOutput(output, operationId) {
 export function drainExecCommand(operation, operationId) {
   requireValue(operationId, "operation id", UUID);
   const source = `(${executeDrainControl.toString()})(${JSON.stringify(operation)}).then(result=>{console.log(${JSON.stringify(`${MARKER}${operationId}:`)}+JSON.stringify({operationId:${JSON.stringify(operationId)},protocolStatus:'ok',result}))}).catch(error=>{console.log(${JSON.stringify(`${MARKER}${operationId}:`)}+JSON.stringify({operationId:${JSON.stringify(operationId)},protocolStatus:'error',error:error.message}));process.exitCode=1})`;
-  return `node -e "eval(Buffer.from('${Buffer.from(source).toString("base64")}','base64').toString())"`;
+  // Azure puts the entire command in the WebSocket query. Uncompressed
+  // source exceeds its query limit and fails the handshake before Node runs.
+  const encoded = brotliCompressSync(Buffer.from(source), { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).toString("base64url");
+  const command = `node -e "eval(require('node:zlib').brotliDecompressSync(Buffer.from('${encoded}','base64url')).toString())"`;
+  if (new URLSearchParams({ command }).toString().length > 2000) throw new Error("Generation drain command exceeds the Azure exec query limit.");
+  return command;
 }
 
 export async function runAzure(args) {
@@ -206,7 +212,15 @@ async function remoteOperation(state, command, dependencies, bootstrapLegacy = f
   const result = await dependencies.runAzure(["containerapp", "exec", ...azureScope(state), "--revision", state.revision,
     "--replica", state.replica, "--container", "product", "--command", drainExecCommand({ command, leaseId: state.leaseId, bootstrapLegacy }, operationId)]);
   // A successful az process exit can accompany a failed remote command.
-  const response = parseDrainExecOutput(`${result.stdout ?? ""}\n${result.stderr ?? ""}`, operationId);
+  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  let response;
+  try { response = parseDrainExecOutput(output, operationId); } catch (error) {
+    // Azure tracebacks can contain URLs and credentials. Report only numeric
+    // transport status alongside the protocol error, never the raw output.
+    const handshakeStatus = /Handshake status ([1-5]\d{2})\b/u.exec(output)?.[1];
+    const exitCode = Number.isInteger(result.code) ? result.code : "unknown";
+    throw new Error(`${error.message} (Azure exec exit ${exitCode}${handshakeStatus ? `; WebSocket handshake HTTP ${handshakeStatus}` : ""}).`);
+  }
   if (result.code !== 0) throw new Error(`Azure exec failed despite a generation drain marker (exit ${result.code}).`);
   if (response.legacy && !bootstrapLegacy) throw new Error("Unexpected legacy generation drain response.");
   if (!response.legacy) {
