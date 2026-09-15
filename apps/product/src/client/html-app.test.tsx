@@ -135,7 +135,7 @@ describe("native HTML App client lifecycle", () => {
     expect(editor).toContain('title="Editable App content"');
     expect(editor).toContain("Save changes");
     expect(editor).toContain(">Source</button>");
-    expect(editor).toContain("revision-1/export.zip");
+    expect(editor).toContain(">Settings</button>");
     const history = await createHttpProductAdapter({ projectId: "project-1", fetch: async () => ({ ok: true, status: 200, json: async () => ({ schemaVersion: 1, artifact: { artifactId: "app-1", projectId: "project-1", kind: "html", currentRevisionId: "revision-1", createdBy: "human-1", createdAt: NOW }, revisions: [{ revisionId: "revision-1", artifactId: "app-1", projectId: "project-1", revisionNumber: 1, status: "draft", document: app(), contentHash: "a".repeat(64), createdBy: "human-1", createdAt: NOW }] }) }) }).loadArtifactHistory("app-1");
     expect(prototypeDocumentForContext(history.revisions[0]!.prototype)).toEqual(app());
     const markup = renderToStaticMarkup(<ArtifactHistoryDrawer projectId="project-1" history={history} status="ready" restoreStatus="idle" onSelect={vi.fn()} onPreview={vi.fn()} onRequestRestore={vi.fn()} onCancelRestore={vi.fn()} onConfirmRestore={vi.fn()} onReload={vi.fn()} onClose={vi.fn()} />);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DeviceFrame } from "./DeviceFrame";
+import { DevicePreviewStage } from "./DeviceFrame";
 import { getHtmlContentTargets, renderHtmlContentEditorHtml, updateHtmlContent, type HtmlContentTarget } from "@societas/prototype-artifacts";
 import type { UiPrototype } from "./model";
 import { prototypeDocumentForContext } from "./product-adapter";
@@ -66,13 +66,12 @@ export function HtmlContentEditor({ prototype, html, readOnly, onChange }: {
       return true;
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The content could not be changed."); return false; }
   };
+  const previewFrame = <iframe ref={frame} title="Editable App content" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview.html} />;
   return <section className="html-content-editor">
-    <h3>Edit page content</h3>
-    <p>Click text in the page below, or choose it from Page content. Your changes appear here before you save.</p>
-    <label>Page<select aria-label="Content page" value={file?.path ?? ""} onChange={(event) => { setPagePath(event.target.value); setSelection(undefined); setError(undefined); }}>{pages.map((page) => <option value={page.path} key={page.path}>{page.path}</option>)}</select></label>
+    <div className="html-content-toolbar"><div><h3>Edit page content</h3><p>Select text in the preview to edit it.</p></div><label>Page<select aria-label="Content page" value={file?.path ?? ""} onChange={(event) => { setPagePath(event.target.value); setSelection(undefined); setError(undefined); }}>{pages.map((page) => <option value={page.path} key={page.path}>{page.path}</option>)}</select></label></div>
     <div className="html-content-layout">
       <div className={`html-content-preview${prototype.deviceFrame ? " device-content-preview" : ""}`}>
-        {preview.html === undefined ? <p role="alert">{preview.error}</p> : <DeviceFrame deviceFrame={prototype.deviceFrame} viewport={prototype.defaultViewport ?? { width: 390, height: 844 }}><iframe ref={frame} title="Editable App content" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview.html} /></DeviceFrame>}
+        {preview.html === undefined ? <p role="alert">{preview.error}</p> : prototype.deviceFrame ? <DevicePreviewStage deviceFrame={prototype.deviceFrame} viewport={prototype.defaultViewport ?? { width: 390, height: 844 }}>{previewFrame}</DevicePreviewStage> : <div className="html-content-preview-page" style={{ maxWidth: prototype.defaultViewport?.width }}>{previewFrame}</div>}
       </div>
       <div className="html-content-fields">
         {target === undefined ? <p>No editable text was found on this page. Use Source or ask Canvas to change content created by JavaScript.</p> : <>
@@ -87,7 +86,7 @@ export function HtmlContentEditor({ prototype, html, readOnly, onChange }: {
           <label className="design-review-checkbox"><input type="checkbox" aria-label="Bold text" checked={target.styles.fontWeight === "bold" || Number(target.styles.fontWeight) >= 600} disabled={readOnly} onChange={(event) => update({ styles: { fontWeight: event.target.checked ? "bold" : "normal" } })} />Bold text</label>
         </>}
         {error === undefined ? null : <p role="alert">{error}</p>}
-        <p>This edit view pauses App interactions. Use Preview to try buttons and navigation. Text created by JavaScript can be changed in Source or with Ask Canvas.</p>
+        <p className="html-content-help">Use Preview to try buttons and navigation. Edit text created by JavaScript in Source or with Ask Canvas.</p>
       </div>
     </div>
   </section>;
