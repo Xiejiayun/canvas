@@ -1,0 +1,236 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { expect, it, onTestFinished } from "vitest";
+
+const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
+
+it("edits the current App tab in its mounted canvas while retaining runtime state", async () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const source = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+    *{box-sizing:border-box}body{margin:0;background:#f5f4ef;color:#202f29;font:16px Arial,sans-serif}header{padding:28px 24px 20px;background:#e5eddf;border-bottom:1px solid #ccd7c8}header small{letter-spacing:2px;font-size:11px}header strong{display:block;font-size:25px;margin-top:8px}#app-scroll{height:480px;overflow:auto;padding:28px 24px}h1{font-size:28px;line-height:1.1;margin:32px 0 14px}p{line-height:1.6;color:#52605a}.card{padding:20px;background:white;border-radius:16px;margin:22px 0;border:1px solid #e2e5dd}input{display:block;width:100%;padding:12px;margin:10px 0 20px;border:1px solid #b9c8b7;border-radius:8px;font:inherit}button{font:inherit;cursor:pointer}.card button{padding:10px 15px;background:#264b3b;color:white;border:0;border-radius:8px}.spacer{height:260px;border-top:1px solid #dce2d8;margin-top:28px;padding-top:20px}nav{display:flex;gap:8px;padding:14px;background:white;border-top:1px solid #d8dfd4}nav button{flex:1;border:0;border-radius:10px;background:transparent;padding:12px 4px;font-size:13px;color:#66736b}nav button[aria-selected=true]{background:#e6efe2;color:#254b39;font-weight:bold}[hidden]{display:none!important}
+    </style></head><body><header><small>FIELDNOTES / PERSONAL SPACE</small><strong>A quieter kind of day.</strong></header>
+    <main id="app-scroll"><section id="first" role="tabpanel"><h1>Today in the garden</h1><p>Small ideas, collected every day.</p><div class="card"><h2>Morning ritual</h2><p>Water the plants and make room for a fresh start.</p></div></section>
+    <section id="second" role="tabpanel" hidden><h1>Your saved moments</h1><p>The things you want to return to.</p></section>
+    <section id="third" role="tabpanel" hidden><h1>Make this space yours</h1><p>A little room for your daily intentions.</p><div class="card"><label for="intention">Today’s intention</label><input id="intention" placeholder="What matters today?"><button id="increment" type="button">Add a moment</button><output id="count" aria-label="Moments">0</output></div><div class="spacer"><p>Keep growing at your own pace.</p></div></section></main>
+    <nav aria-label="App tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-panel="first">Today</button><button type="button" role="tab" aria-selected="false" data-panel="second">Saved</button><button type="button" role="tab" aria-selected="false" data-panel="third">Your space</button></nav>
+    <script>window.runtimeSession=String(Math.random());window.moments=0;document.querySelectorAll('[data-panel]').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('[role=tabpanel]').forEach(panel=>panel.hidden=panel.id!==button.dataset.panel);document.querySelectorAll('[data-panel]').forEach(tab=>tab.setAttribute('aria-selected',String(tab===button)));}));document.getElementById('increment').addEventListener('click',()=>{document.getElementById('count').textContent=String(++window.moments);});</script></body></html>`;
+  const appDocument = { schemaVersion: 1, kind: "html", prototypeId: "tab-app", name: "Fieldnotes", preset: "mobile", purpose: "prototype", entrypoint: "index.html", defaultViewport: { width: 390, height: 680 }, createdAt: "2026-09-15", updatedAt: "2026-09-15", files: [{ path: "index.html", content: source }] };
+  const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{prototypeFromRevisionResponse,prototypeDocumentForContext}from'/src/client/product-adapter.ts';import'/src/client/styles.css';import'/src/client/home.css';
+    const document=${JSON.stringify(appDocument)};const prototype=prototypeFromRevisionResponse({revisionId:'development:tab-app',revisionNumber:1,status:'draft',document});const initial=createInitialWorkspaceState({projectId:'project',projectName:'Fieldnotes',intent:'A personal mobile space',prototypes:[prototype],conversations:[]});initial.selection={prototypeId:prototype.id,nodeIds:[]};initial.promptScope='prototype';const noop=()=>{};
+    function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas');window.canonical=prototypeDocumentForContext(state.prototypes[0]);window.currentState=state;return React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
+  const cacheRoot = resolve(root, "node_modules/.cache/canvas-tab-edit-tests");
+  mkdirSync(cacheRoot, { recursive: true });
+  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  onTestFinished(() => {
+    if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite test cache escaped its cleanup directory.");
+    rmSync(cacheDir, { recursive: true, force: true });
+  });
+  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+    plugins: [{ name: "tab-edit-ui-test", resolveId(id) { if (id === "virtual:tab-edit-test") return "\0tab-edit-test"; }, load(id) { if (id === "\0tab-edit-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
+      if (request.url !== "/test") return next();
+      response.setHeader("content-type", "text/html");
+      response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>App tab editing</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:tab-edit-test"></script></body></html>'));
+    }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+  await vite.listen();
+  const address = vite.httpServer!.address();
+  if (!address || typeof address === "string") throw new Error("Test server has no port");
+  const executablePath = [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(path => path && existsSync(path));
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error: Error) => errors.push(error.message));
+    const output = resolve(root, "../../output/html-app-tab-edit");
+    mkdirSync(output, { recursive: true });
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+    const canvasHost = page.locator('.canvas-workspace .html-app-canvas > iframe');
+    await page.locator('.canvas-workspace .html-app-canvas[data-app-state="ready"]').waitFor({ timeout: 15_000 }).catch(async (error: unknown) => {
+      await page.screenshot({ path: resolve(output, "initialization-diagnostic.png") });
+      throw new Error(`${String(error)}\n${errors.join("\n")}\n${await page.locator("body").innerText()}`);
+    });
+    await page.getByRole("button", { name: "Interact with Fieldnotes", exact: true }).click();
+    const attachAppFrame = async () => {
+      await page.locator('.canvas-workspace .html-app-canvas[data-app-state="ready"]').waitFor();
+      const outer = await (await canvasHost.elementHandle())!.contentFrame();
+      // Opaque srcdoc children can be missing from Chromium's initial CDP frame tree.
+      // Only reattach before runtime checks, or following an explicit Undo/Redo reload.
+      if (outer?.childFrames().length === 0) await canvasHost.evaluate((frame: HTMLIFrameElement) => { const source = frame.srcdoc; frame.srcdoc = source; });
+    };
+    await attachAppFrame();
+    const app = page.frameLocator('.canvas-workspace .html-app-canvas > iframe').frameLocator('iframe');
+    // Canvas zoom transforms both iframe levels. Native pointer coordinates avoid
+    // Chromium's locator hit-testing discrepancy for transformed opaque frames.
+    const clickApp = async (selector: string) => {
+      const bounds = await canvasHost.boundingBox();
+      if (!bounds) throw new Error("The running App must remain visible");
+      const point = await app.locator(selector).evaluate((element: HTMLElement) => { const rect = element.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: innerWidth, height: innerHeight }; });
+      await page.mouse.click(bounds.x + point.x * bounds.width / point.width, bounds.y + point.y * bounds.height / point.height);
+    };
+    await app.getByRole("heading", { name: "Today in the garden", exact: true }).waitFor();
+    await clickApp('[data-panel="third"]');
+    await app.getByRole("heading", { name: "Make this space yours", exact: true }).waitFor({ timeout: 5_000 }).catch(async (error: unknown) => {
+      await page.screenshot({ path: resolve(output, "tab-navigation-diagnostic.png") });
+      throw new Error(`${String(error)}\n${errors.join("\n")}\n${await app.locator("body").innerText()}`);
+    });
+    await app.getByLabel("Today’s intention", { exact: true }).fill("Keep my current state");
+    await clickApp("#increment");
+    await clickApp("#increment");
+    await app.locator("#app-scroll").evaluate((element: HTMLElement) => { element.scrollTop = 32; });
+    const runtime = await app.locator("body").evaluate(() => ({ session: (window as unknown as { runtimeSession: string }).runtimeSession, scrollTop: document.getElementById("app-scroll")!.scrollTop }));
+    const frameBoundsBefore = await canvasHost.boundingBox();
+    await canvasHost.evaluate((frame: HTMLIFrameElement) => { (window as unknown as { originalAppFrame: HTMLIFrameElement }).originalAppFrame = frame; });
+    await page.screenshot({ path: resolve(output, "01-third-tab-before-edit.png"), animations: "disabled" });
+    await page.getByRole("button", { name: "Edit App", exact: true }).click();
+    const editor = page.getByRole("region", { name: "App editor", exact: true });
+    await editor.waitFor();
+    await page.screenshot({ path: resolve(output, "02-open-editor.png"), animations: "disabled" });
+    expect(await page.locator(".canvas-workspace").isVisible(), "Opening Edit App must retain the visible original canvas").toBe(true);
+    expect(await canvasHost.boundingBox(), "Opening Edit App must not move or resize the prototype").toEqual(frameBoundsBefore);
+    expect(await page.locator('iframe[title="Editable App content"]').count(), "Editing must reuse the current App instead of mounting a second UI").toBe(0);
+    const expectRuntime = async (preserveScroll = true) => {
+      expect(await canvasHost.evaluate((frame: HTMLIFrameElement) => frame === (window as unknown as { originalAppFrame: HTMLIFrameElement }).originalAppFrame)).toBe(true);
+      const currentRuntime = await app.locator("body").evaluate(() => ({ session: (window as unknown as { runtimeSession: string }).runtimeSession, scrollTop: document.getElementById("app-scroll")!.scrollTop }));
+      expect(currentRuntime.session).toBe(runtime.session);
+      if (preserveScroll) expect(currentRuntime.scrollTop).toBe(runtime.scrollTop);
+      expect(await app.getByRole("tab", { name: "Your space", exact: true }).getAttribute("aria-selected")).toBe("true");
+      expect(await app.getByLabel("Today’s intention", { exact: true }).inputValue()).toBe("Keep my current state");
+      expect(await app.locator("#count").innerText()).toBe("2");
+    };
+    await expectRuntime();
+    await clickApp("#third h1");
+    const text = editor.getByRole("textbox", { name: "Text content", exact: true });
+    await text.waitFor();
+    await expect.poll(() => text.inputValue()).toBe("Make this space yours");
+    await text.fill("Your own quiet corner");
+    await editor.getByRole("textbox", { name: "Text color", exact: true }).fill("#854d0e");
+    await app.getByRole("heading", { name: "Your own quiet corner", exact: true }).waitFor();
+    await expect.poll(() => app.locator("#third h1").evaluate((element: HTMLElement) => getComputedStyle(element).color)).toBe("rgb(133, 77, 14)");
+    expect(await page.evaluate("window.canonical.files[0].content")).toBe(source);
+    await expectRuntime();
+    await editor.getByRole("button", { name: "Save changes", exact: true }).click();
+    await page.waitForFunction("window.canonical.files[0].content.includes('Your own quiet corner')");
+    const saved = await page.evaluate("window.canonical.files[0].content") as string;
+    expect(saved).toContain("Today in the garden");
+    expect(saved).toContain("Your saved moments");
+    expect(saved).not.toContain("Keep my current state");
+    expect(saved).not.toContain("canvas-html-content");
+    expect(await page.evaluate((values: { before: string; after: string }) => {
+      const original = new DOMParser().parseFromString(values.before, "text/html");
+      const updated = new DOMParser().parseFromString(values.after, "text/html");
+      updated.querySelector("#third h1")!.replaceWith(original.querySelector("#third h1")!.cloneNode(true));
+      return updated.documentElement.outerHTML === original.documentElement.outerHTML;
+    }, { before: source, after: saved })).toBe(true);
+    await expectRuntime();
+    await page.screenshot({ path: resolve(output, "03-third-tab-saved.png"), animations: "disabled" });
+    await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    await expectRuntime();
+    await page.getByRole("button", { name: "Edit App", exact: true }).click();
+    await editor.waitFor();
+    await expectRuntime();
+    await clickApp("#third h1");
+    await text.fill("Discard this draft");
+    await app.getByRole("heading", { name: "Discard this draft", exact: true }).waitFor();
+    const workspaceNavigation = page.getByRole("navigation", { name: "Workspace navigation", exact: true });
+    await workspaceNavigation.getByRole("button", { name: "Workflow builder · server required", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    expect(await canvasHost.evaluate((frame: HTMLIFrameElement) => frame === (window as unknown as { originalAppFrame: HTMLIFrameElement }).originalAppFrame && frame.isConnected)).toBe(true);
+    await workspaceNavigation.getByRole("button", { name: "Artifact canvas", exact: true }).click();
+    await editor.waitFor();
+    expect(await text.inputValue()).toBe("Discard this draft");
+    await expectRuntime();
+    await editor.getByRole("button", { name: "Source", exact: true }).click();
+    expect(await editor.getByRole("textbox", { name: "Source for index.html", exact: true }).inputValue()).toContain("Discard this draft");
+    await expectRuntime();
+    await editor.getByRole("button", { name: "Settings", exact: true }).click();
+    await expectRuntime();
+    await editor.getByRole("button", { name: "Reset edits", exact: true }).click();
+    await app.getByRole("heading", { name: "Your own quiet corner", exact: true }).waitFor();
+    await expectRuntime();
+    await editor.getByRole("button", { name: "Content", exact: true }).click();
+    await clickApp('[data-panel="first"]');
+    await app.getByRole("heading", { name: "Today in the garden", exact: true }).waitFor();
+    await clickApp("#first h1");
+    await expect.poll(() => text.inputValue()).toBe("Today in the garden");
+    const options = await editor.getByRole("combobox", { name: "Page content", exact: true }).locator("option").allTextContents();
+    expect(options.some((option: string) => option.includes("Today in the garden"))).toBe(true);
+    expect(options.some((option: string) => option.includes("Your own quiet corner") || option.includes("Your saved moments"))).toBe(false);
+    await clickApp('[data-panel="third"]');
+    await clickApp("#third h1");
+    await expect.poll(() => text.inputValue()).toBe("Your own quiet corner");
+    expect(await page.evaluate("window.canonical.files[0].content")).toBe(saved);
+    // The App itself resets scroll when switching to a shorter panel.
+    await expectRuntime(false);
+    await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await page.waitForFunction("window.canonical.files[0].content.includes('Make this space yours')");
+    await attachAppFrame();
+    await app.getByRole("heading", { name: "Today in the garden", exact: true }).waitFor();
+    await clickApp('[data-panel="third"]');
+    await app.getByRole("heading", { name: "Make this space yours", exact: true }).waitFor();
+    expect(await page.evaluate("window.canonical.files[0].content")).toBe(source);
+    await page.getByRole("button", { name: "Redo", exact: true }).click();
+    await page.waitForFunction("window.canonical.files[0].content.includes('Your own quiet corner')");
+    await attachAppFrame();
+    await app.getByRole("heading", { name: "Today in the garden", exact: true }).waitFor();
+    await clickApp('[data-panel="third"]');
+    await app.getByRole("heading", { name: "Your own quiet corner", exact: true }).waitFor();
+    expect(await page.evaluate("window.canonical.files[0].content")).toBe(saved);
+    await page.getByRole("button", { name: "Edit App", exact: true }).click();
+    await editor.waitFor();
+    await clickApp("#third h1");
+    await text.waitFor();
+    const layouts = [];
+    for (const viewport of [{ width: 1600, height: 1100 }, { width: 1280, height: 900 }, { width: 768, height: 1024 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Edit App", exact: true }).waitFor();
+      // Start each layout at its real viewport size; Enter focuses the selected App.
+      await page.keyboard.press("Enter");
+      await attachAppFrame();
+      await app.getByRole("heading", { name: "Today in the garden", exact: true }).waitFor();
+      await clickApp('[data-panel="third"]');
+      await app.getByRole("heading", { name: "Make this space yours", exact: true }).waitFor();
+      await app.getByLabel("Today’s intention", { exact: true }).fill("Keep my current state");
+      await clickApp("#increment");
+      await page.getByRole("button", { name: "Edit App", exact: true }).click();
+      await editor.waitFor();
+      await clickApp("#third h1");
+      await text.waitFor();
+      const geometry = await editor.evaluate((element: HTMLElement) => {
+        const bounds = (target: Element | null) => { if (!target) return null; const rect = target.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }; };
+        const save = element.querySelector(".html-app-source-actions > button:last-child")!;
+        const saveRect = save.getBoundingClientRect();
+        const style = getComputedStyle(save), parentStyle = getComputedStyle(save.parentElement!);
+        return { editor: bounds(element), app: bounds(document.querySelector(".canvas-workspace .html-app-canvas > iframe")!), reset: bounds(element.querySelector(".html-app-source-actions > button:first-child")!), save: bounds(save), saveDisabled: (save as HTMLButtonElement).disabled, saveDisplay: style.display, saveOpacity: style.opacity, saveColor: style.color, saveBackground: style.backgroundColor, saveVisibility: style.visibility, saveParent: bounds(save.parentElement), saveParentStyle: { display: parentStyle.display, flex: parentStyle.flex, width: parentStyle.width, overflow: parentStyle.overflow }, saveVisibleAtCenter: save.contains(document.elementFromPoint(saveRect.left + saveRect.width / 2, saveRect.top + saveRect.height / 2)) };
+      });
+      layouts.push({ viewport, ...geometry });
+      writeFileSync(resolve(output, "layout-evidence.json"), JSON.stringify(layouts, null, 2));
+      await page.screenshot({ path: resolve(output, `layout-${viewport.width}x${viewport.height}.png`), animations: "disabled" });
+      expect(geometry.editor!.bottom).toBeLessThanOrEqual(viewport.height + 1);
+      expect(geometry.reset!.bottom).toBeLessThanOrEqual(viewport.height + 1);
+      expect(geometry.save!.bottom).toBeLessThanOrEqual(viewport.height + 1);
+      expect(geometry.saveVisibleAtCenter).toBe(true);
+      if (viewport.width > 1080) expect(geometry.editor!.right).toBeLessThanOrEqual(geometry.app!.left + 1);
+      else {
+        const session = await app.locator("body").evaluate(() => (window as unknown as { runtimeSession: string }).runtimeSession);
+        await canvasHost.evaluate((frame: HTMLIFrameElement) => { (window as unknown as { layoutAppFrame: HTMLIFrameElement }).layoutAppFrame = frame; });
+        await editor.getByRole("button", { name: "Hide editing controls", exact: true }).click();
+        await clickApp('[data-panel="first"]');
+        await app.getByRole("heading", { name: "Today in the garden", exact: true }).waitFor();
+        await clickApp('[data-panel="third"]');
+        await app.getByRole("heading", { name: "Make this space yours", exact: true }).waitFor();
+        await editor.getByRole("button", { name: "Show editing controls", exact: true }).click();
+        expect(await canvasHost.evaluate((frame: HTMLIFrameElement) => frame === (window as unknown as { layoutAppFrame: HTMLIFrameElement }).layoutAppFrame)).toBe(true);
+        expect(await app.locator("body").evaluate(() => (window as unknown as { runtimeSession: string }).runtimeSession)).toBe(session);
+        expect(await app.getByLabel("Today’s intention", { exact: true }).inputValue()).toBe("Keep my current state");
+        expect(await app.locator("#count").innerText()).toBe("1");
+      }
+    }
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); await vite.close(); }
+}, 90_000);

@@ -13,7 +13,7 @@ export function HtmlAppCanvas({ prototype, focused, onInteract }: { prototype: U
     catch (error) { return { error: error instanceof Error ? error.message : "This App cannot be rendered." }; }
   }, [prototype]);
   if (result.document === undefined) return <div className="html-app-canvas" style={viewport}><p role="alert">{result.error}</p></div>;
-  return <DeviceFrame deviceFrame={prototype.deviceFrame} viewport={viewport}><HtmlAppFrame className="html-app-canvas nodrag nopan nowheel" style={viewport} document={result.document} title={`${prototype.title} App`} tabIndex={focused ? 0 : -1}>
+  return <DeviceFrame deviceFrame={prototype.deviceFrame} viewport={viewport}><HtmlAppFrame editPrototypeId={prototype.html?.purpose === "design" ? undefined : prototype.id} className="html-app-canvas nodrag nopan nowheel" style={viewport} document={result.document} title={`${prototype.title} App`} tabIndex={focused ? 0 : -1}>
     {focused ? null : <button type="button" className="html-app-activate" aria-label={`Interact with ${prototype.title}`} onClick={onInteract}><span>Interact with App</span></button>}
   </HtmlAppFrame></DeviceFrame>;
 }

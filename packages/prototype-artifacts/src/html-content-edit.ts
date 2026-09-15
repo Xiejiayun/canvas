@@ -77,6 +77,28 @@ export function getHtmlContentTargets(source: string, retainedTargetId?: string)
   return inspect(source).targets.filter(target => target.text.trim() || target.id === retainedTargetId).map(({ id, tagName, text, styles }) => ({ id, tagName, text, styles }));
 }
 
+/** Source identities for the live runtime; authored scripts and interaction attributes stay intact. */
+export function instrumentHtmlLiveContent(source: string): string {
+  const { tree, targets } = inspect(source);
+  const elements = new Map<Element, Array<{ id: string; boundary: number; text: string }>>();
+  for (const target of targets) {
+    if (!target.text.trim()) continue;
+    const slots = elements.get(target.element) ?? [];
+    slots.push({ id: target.id, boundary: Number(target.id.split("-").at(-1)), text: target.text });
+    elements.set(target.element, slots);
+  }
+  const walk = (node: Node): void => {
+    if (isElement(node)) {
+      node.attrs = node.attrs.filter(item => !["data-canvas-live-content", "data-canvas-live-selected", "data-canvas-live-editing"].includes(item.name));
+      const slots = elements.get(node);
+      if (slots) node.attrs.push({ name: "data-canvas-live-content", value: JSON.stringify(slots) });
+    }
+    if ("childNodes" in node) for (const child of node.childNodes) walk(child);
+  };
+  walk(tree);
+  return serialize(tree);
+}
+
 function validatedStyle(name: StyleName, raw: string): string {
   const value = raw.trim();
   if (!value) return "";
