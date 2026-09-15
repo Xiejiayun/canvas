@@ -1,6 +1,7 @@
-/* global Response, URL, fetch, process, structuredClone */
+/* global Response, URL, URLSearchParams, fetch, process, structuredClone */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -271,11 +272,39 @@ test("failed drain acquisition releases only after Azure confirms there is no pe
   }
 });
 
-test("remote command serialization runs as actual Node code and keeps injected inputs out of shell syntax", async () => {
+test("remote commands fit Azure exec's encoded query limit for every operation and maximum lease length", () => {
+  const operationId = "ed125964-b2f3-4a87-923c-07165e984abc";
+  const leaseId = "0123456789abcdefghijklmnopqrstuvwxyz-9876543210zyxwvutsrqponmlkjihgfedcba-123456";
+  assert.equal(leaseId.length, 80);
+  for (const command of ["drain", "assert", "resume"]) {
+    for (const bootstrapLegacy of [false, true]) {
+      const startupCommand = drainExecCommand({ command, leaseId, bootstrapLegacy }, operationId);
+      assert.ok(new URLSearchParams({ command: startupCommand }).toString().length <= 2000);
+    }
+  }
+  assert.throws(() => drainExecCommand({ command: "drain", leaseId: randomBytes(4096).toString("base64url") }, operationId), /Azure exec query limit/u);
+});
+
+test("exec marker failures report safe transport context without exposing raw Azure output", async () => {
+  const fixture = cliFixture();
+  const original = fixture.dependencies.runAzure;
+  fixture.dependencies.runAzure = async (args) => args[1] === "exec" ? {
+    code: 1, stdout: "", stderr: "ERROR: Handshake status 404 Not Found -+-+- https://exec.example/?access_token=private-token\n",
+  } : original(args);
+  await assert.rejects(runCanvasGenerationDrain(["assert", "state.json"], fixture.dependencies), (error) => {
+    assert.match(error.message, /exactly one matching generation drain marker/u);
+    assert.match(error.message, /Azure exec exit 1; WebSocket handshake HTTP 404/u);
+    assert.doesNotMatch(error.message, /exec\.example|access_token|private-token/u);
+    return true;
+  });
+});
+
+test("complete remote command runs as actual Node code and keeps injected inputs out of shell syntax", async () => {
   const command = drainExecCommand({ command: "unknown", leaseId: STATE.leaseId }, NONCE);
-  const encoded = /Buffer\.from\('([A-Za-z0-9+/=]+)'/u.exec(command)?.[1];
-  assert.ok(encoded);
-  const source = `eval(Buffer.from('${encoded}','base64').toString())`;
+  // Azure parses the surrounding double quotes. Execute the entire -e
+  // argument, including its decompression bootstrap, without rebuilding it.
+  const source = /^node -e "([^"]+)"$/u.exec(command)?.[1];
+  assert.ok(source);
   await assert.rejects(promisify(execFile)("node", ["-e", source]), (error) => {
     assert.equal(error.code, 1);
     assert.throws(() => parseDrainExecOutput(error.stdout, NONCE), /Unknown generation drain operation/u);
