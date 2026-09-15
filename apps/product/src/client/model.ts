@@ -50,6 +50,7 @@ export function generationProgressFields(progress: PrototypeGenerationProgress) 
     generationSteps: structuredClone(progress.steps),
     generationSources: structuredClone(progress.sources),
     ...(progress.tools === undefined ? {} : { generationTools: structuredClone(progress.tools) }),
+    ...(progress.activity === undefined ? {} : { generationActivity: { ...progress.activity } }),
     generationLabel: active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Analyzing your request" : "Completed"),
     generationProgress: progress.steps.length === 0 ? 0 : Math.round(progress.steps.filter((step) => step.status === "complete").length / progress.steps.length * 100),
   };
@@ -173,6 +174,9 @@ interface PrototypeBase {
   generationSteps?: GenerationStep[];
   generationSources?: PrototypeGenerationProgress["sources"];
   generationTools?: PrototypeGenerationProgress["tools"];
+  generationActivity?: PrototypeGenerationProgress["activity"];
+  generationStartedAt?: number;
+  generationUpdatedAt?: number;
   /** Temporary page previews; replaced by the authoritative artifact at completion. */
   generationPages?: GenerationPage[];
 }
@@ -506,6 +510,7 @@ export function createPlaceholder(id: string, anchor: Point, label: string, size
     ...createBlankPrototype(id, label, anchor, size),
     title: label,
     status: "generating",
+    generationStartedAt: Date.now(),
     ...generationStatusForPhase("understanding"),
   };
 }
@@ -514,7 +519,7 @@ export function prototypeSize(prototype: Prototype): Size {
   if ((prototype.status === "generating" || prototype.status === "failed") && prototype.generationPages?.length) {
     return {
       width: prototype.generationPages.reduce((width, page) => width + generationPageSize(prototype, page).width, 0) + (prototype.generationPages.length - 1) * 24 + 32,
-      height: Math.max(...prototype.generationPages.map((page) => generationPageSize(prototype, page).height)) + 40 + 32 + (prototype.status === "failed" ? 56 : 0),
+      height: Math.max(...prototype.generationPages.map((page) => generationPageSize(prototype, page).height)) + 40 + 32 + (prototype.status === "failed" ? 56 : 128),
     };
   }
   if (prototype.kind === "diagram" || prototype.kind === "blank") return { width: prototype.width, height: prototype.height };

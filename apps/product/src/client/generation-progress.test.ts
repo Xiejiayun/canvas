@@ -57,6 +57,14 @@ it("preserves bounded tool activity and rejects duplicate tool identities", () =
   expect(() => parseGenerationProgress({ ...progress, tools: [tools[0], tools[0]] })).toThrow(/tool/);
 });
 
+it("accepts activity metadata without forwarding model content and rejects malformed counters", () => {
+  const activity = { state: "responding", updatedAt: "2026-09-15T00:00:00.000Z", outputCharacters: 1_200 };
+  expect(parseGenerationProgress({ ...progress, activity: { ...activity, content: "private text" } }).activity).toEqual(activity);
+  for (const invalid of [{ state: "unknown" }, { updatedAt: "invalid" }, { outputCharacters: -1 }, { outputCharacters: 1.5 }, { outputCharacters: Number.MAX_SAFE_INTEGER + 1 }]) {
+    expect(() => parseGenerationProgress({ ...progress, activity: { ...activity, ...invalid } })).toThrow(/activity/);
+  }
+});
+
 function previewDocument(index = 0, padding = ""): HtmlPrototypeDocument {
   const entrypoint = `page-${index}.html`;
   return { schemaVersion: 1, kind: "html", prototypeId: "app", name: `Page ${index}`, preset: "mobile", defaultViewport: { width: 390, height: 844 }, entrypoint,

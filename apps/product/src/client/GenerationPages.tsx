@@ -1,6 +1,7 @@
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 import { memo, useMemo } from "react";
 import { generationPageSize, prototypeSize, type Prototype } from "./model";
+import { GenerationActivity } from "./GenerationActivity";
 
 const PagePreview = memo(function PagePreview({ document, title }: { document: HtmlPrototypeDocument; title: string }) {
   const preview = useMemo(() => {
@@ -16,8 +17,14 @@ export function GenerationPages({ prototype }: { prototype: Prototype }) {
   const pages = prototype.generationPages ?? [];
   const failed = prototype.status === "failed";
   const readyCount = pages.filter((page) => page.document !== undefined).length;
+  const steps = prototype.generationSteps ?? [];
+  const activeTask = steps.find((step) => step.status === "active")?.label ?? prototype.generationLabel;
   return <section className={`generation-pages nodrag${failed ? " failed" : ""}`} style={prototypeSize(prototype)} aria-label="Pages being generated">
-    <span className="sr-only" role="status">{readyCount} of {pages.length} pages ready</span>
+    {failed ? <span className="sr-only">{readyCount} of {pages.length} pages ready</span> : <div className="generation-pages-progress">
+      <div className="generation-pages-counts" role="status"><strong>{readyCount} of {pages.length} pages ready</strong>{steps.length === 0 ? null : <span>{steps.filter((step) => step.status === "complete").length} of {steps.length} steps complete</span>}</div>
+      <progress value={readyCount} max={pages.length} aria-label="Pages ready" />
+      <GenerationActivity prototype={prototype} />
+    </div>}
     {failed ? <p className="generation-pages-failure" role="alert"><strong>Generation stopped</strong><span>{prototype.generationLabel ?? "The request could not be completed."}</span></p> : null}
     <div className="generation-page-row">
       {pages.map((page, index) => {
@@ -29,7 +36,8 @@ export function GenerationPages({ prototype }: { prototype: Prototype }) {
             {page.document !== undefined ? <PagePreview document={page.document} title={page.title} />
               : <div className="generation-page-placeholder">
                 {!failed && page.status !== "pending" ? <span className="canvas-generation-spinner" aria-hidden="true" /> : <span className="generation-page-number" aria-hidden="true">{index + 1}</span>}
-                <strong>{label}</strong><p>{page.title}</p>
+                <strong>{label}</strong><p>{!failed && page.status === "active" ? activeTask ?? page.title : page.title}</p>
+                {failed ? null : <small>{page.status === "pending" ? "Waiting for the previous page" : "The preview appears as soon as this page is ready."}</small>}
               </div>}
           </div>
         </article>;

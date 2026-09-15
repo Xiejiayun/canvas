@@ -1073,3 +1073,12 @@
 .generated-source-files button { display: inline-flex; gap: 5px; align-items: center; border: 1px solid #cfd5e1; padding: 6px 8px; border-radius: 7px; background: white; cursor: pointer; font-size: 11px; }
 .generation-tools ul { list-style: none; padding: 0; display: grid; gap: 6px; }
 .generation-tools li { display: flex; gap: 8px; justify-content: space-between; font-size: 11px; }
+.generation-activity, .canvas-generation-placeholder > .generation-activity { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; color: #64748b; font-size: 12px; line-height: 1.5; text-align: left; }
+.codex-progress > .generation-activity { margin-top: 14px; padding-top: 10px; border-top: 1px solid #e8edf5; font-size: 11px; }
+.generation-activity-label { display: flex; min-width: 0; align-items: center; gap: 6px; color: #334155; overflow-wrap: anywhere; }
+.generation-activity-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #2563eb; animation: generationActivityPulse 1.6s ease-in-out infinite; }
+.generation-elapsed { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.generation-activity-detail, .generation-activity-quiet { flex-basis: 100%; font-variant-numeric: tabular-nums; }
+.generation-activity.quiet .generation-activity-dot { animation: none; background: #94a3b8; }
+@keyframes generationActivityPulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .generation-activity-dot { animation: none; } }

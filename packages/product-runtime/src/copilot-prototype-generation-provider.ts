@@ -422,9 +422,17 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         ? new HtmlAppQualityReview(this.#options.htmlAppInspector) : undefined;
       let inspectedCandidatePath: unknown;
       let visualReviewFailure: GenerationFailure | undefined;
+      let acceptingEvents = true;
+      let lastActivityPublication = 0;
       const publish = (pagePreview?: PrototypeGenerationProgress["pagePreview"]) => {
+        lastActivityPublication = Date.now();
         latestProgress = structuredClone(progress);
         input.onProgress?.({ ...structuredClone(progress), ...(pagePreview === undefined ? {} : { pagePreview: structuredClone(pagePreview) }) });
+      };
+      const observeActivity = (state: NonNullable<PrototypeGenerationProgress["activity"]>["state"], outputCharacters = 0) => {
+        const changed = progress.activity?.state !== state;
+        progress.activity = { state, updatedAt: new Date().toISOString(), outputCharacters: (progress.activity?.outputCharacters ?? 0) + outputCharacters };
+        return changed;
       };
       const incompletePageMessage = () => designBrief?.purpose === "design" && pageContentPlan === undefined
         ? `Call ${PLAN_PAGES_TOOL} with the contentBrief for every design page, retaining existing entrypoints on edits.`
@@ -685,6 +693,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           customAgents: canvasResearchAgents(),
           excludedBuiltinAgents: ["explore", "task", "general-purpose", "rubber-duck", "code-review", "research", "security-review"],
           customAgentsLocalOnly: true,
+          streaming: true,
           includeSubAgentStreamingEvents: false,
           enableHostGitOperations: false,
           enableFileHooks: false,
@@ -701,6 +710,14 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
             }
           },
           onEvent: (event) => {
+            if (!acceptingEvents || context.signal.aborted) return;
+            if (event.agentId === undefined && (event.type === "assistant.reasoning_delta" || event.type === "assistant.message_delta" || event.type === "assistant.tool_call_delta")) {
+              const state = event.type === "assistant.reasoning_delta" ? "thinking" : "responding";
+              const characters = event.type === "assistant.message_delta" ? event.data.deltaContent.length : event.type === "assistant.tool_call_delta" ? event.data.inputDelta.length : 0;
+              const changed = observeActivity(state, characters);
+              // Publish on real events without a trailing timer that could outlive the generation.
+              if (changed || Date.now() - lastActivityPublication >= 1_000) publish();
+            }
             if (event.type === "subagent.started") agents.set(event.data.toolCallId, activeTask);
             if (event.type === "subagent.completed" || event.type === "subagent.failed") {
               const taskIndex = agents.get(event.data.toolCallId);
@@ -714,6 +731,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
               toolCalls.set(event.data.toolCallId, { taskIndex: activeTask, name, ...(url === undefined ? {} : { url }) });
               if (progress.tools!.length >= 100) progress.tools!.splice(0, 1);
               progress.tools!.push({ id: event.data.toolCallId, name, label: name.replaceAll("_", " "), status: "active" });
+              observeActivity("tool");
               publish();
             }
             if (event.type === "tool.execution_complete") {
@@ -721,6 +739,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
               toolCalls.delete(event.data.toolCallId);
               const tool = progress.tools!.find((candidate) => candidate.id === event.data.toolCallId);
               if (tool !== undefined) tool.status = event.data.success ? "complete" : "failed";
+              observeActivity(progress.tools!.some((candidate) => candidate.status === "active") ? "tool" : "thinking");
               if (call?.taskIndex === activeTask && event.data.success) {
                 if (call.name === "web_fetch" || (GITHUB_RESEARCH_TOOLS as readonly string[]).includes(call.name)) successfulResearch += 1;
                 if (["view", "glob", "grep", "create", "edit", "apply_patch"].includes(call.name)
@@ -755,6 +774,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         });
         const requestContext = prototypeGenerationRequest(input);
         diagnostics.details.stage = "planning";
+        observeActivity("thinking");
         for (let attempt = 0; attempt < 2 && tasks.length === 0; attempt += 1) {
           diagnostics.details.attempt = attempt + 1;
           await sendCopilotTurn(session, `${requestContext}\n\nPlan the request now. First analyze the user's intent, desired result, and constraints. Then call ${PLAN_TOOL} with concrete work items specific to this request, in the user's language. Do not use generic understand/structure/validate/render phases as TODOs. Do not generate the artifact yet.`, context.signal, attempt === 0 ? input.referenceImages?.map(image => ({ type: "blob" as const, data: image.base64, mimeType: image.mediaType, displayName: `${image.role}: ${image.name}` })) : undefined);
@@ -773,6 +793,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           successfulResearch = 0;
           successfulWorkspaceTools = 0;
           successfulReviews = 0;
+          observeActivity("thinking");
           publish();
           let prompt = `Execute only TODO ${step.id}: ${task.label}\nTask kind: ${task.kind}. ${task.kind === "artifact" ? `If you created a candidate artifact file, call ${SUBMIT_FILE_TOOL} with its path (usually artifact.json). Otherwise call ${SUBMIT_TOOL} with the complete validated artifact. Follow the user's requested submission workflow.` : `Call ${COMPLETE_TOOL} with taskId "${step.id}" and a concise result when done.`}`;
           if (nativeHtml) prompt += `\n${designBrief === undefined ? `Before source work, call ${PLAN_DESIGN_TOOL} to make the design decisions concrete.${requestedPurpose === undefined ? " Resolve purpose from the user's requested outcome." : ` Required purpose: ${requestedPurpose}.`}` : `${formatHtmlAppDesignBrief(designBrief)}\n${htmlAppPurposeGuidance(designBrief.purpose)}`}${pageContentPlan === undefined ? "" : `\n${formatHtmlAppPagePlan(pageContentPlan)}`}${task.kind === "review" ? `\n${HTML_APP_REVIEW_GUIDANCE}` : ""}`;
@@ -814,6 +835,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         publish();
         throw error;
       } finally {
+        acceptingEvents = false;
         const previousStage = diagnostics.details.stage;
         diagnostics.details.stage = "cleanup";
         try { await shell.close(); }

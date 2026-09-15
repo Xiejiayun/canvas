@@ -364,6 +364,76 @@ test("Copilot streams ordered TODO snapshots and native search sources before th
   await assertCleaned(sdk);
 });
 
+test("Copilot streams bounded activity metadata during reasoning and large tool input generation", async (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse(input.now) });
+  const sdk = mockSdk();
+  const snapshots: PrototypeGenerationProgress[] = [];
+  const event = { id: "activity", timestamp: input.now, parentId: null, ephemeral: true as const };
+  const output = "private generated source ".repeat(50_000);
+  let expectedCharacters = 0;
+  sdk.onTask = async () => {
+    assert.equal(sdk.configuration!.streaming, true);
+    assert.equal(sdk.configuration!.includeSubAgentStreamingEvents, false);
+    const emit = sdk.configuration!.onEvent!;
+    const initialSnapshots = snapshots.length;
+    context.mock.timers.tick(1_000);
+    emit({ ...event, type: "assistant.reasoning_delta", data: { reasoningId: "reasoning", deltaContent: "private hidden reasoning" } });
+    assert.equal(snapshots.length, initialSnapshots + 1);
+    assert.deepEqual(snapshots.at(-1)?.activity, { state: "thinking", updatedAt: new Date().toISOString(), outputCharacters: 0 });
+
+    emit({ ...event, type: "assistant.message_delta", data: { messageId: "message", deltaContent: "Starting" } });
+    expectedCharacters += "Starting".length;
+    assert.equal(snapshots.at(-1)?.activity?.state, "responding", "Activity changes are visible immediately");
+    const beforeBurst = snapshots.length;
+    for (let index = 0; index < 100; index += 1) {
+      emit({ ...event, type: "assistant.tool_call_delta", data: { toolCallId: "write", toolName: "create", inputDelta: output } });
+      expectedCharacters += output.length;
+    }
+    assert.equal(snapshots.length, beforeBurst, "Dense output must not emit or clone a progress snapshot per delta");
+    context.mock.timers.tick(1_000);
+    emit({ ...event, type: "assistant.tool_call_delta", data: { toolCallId: "write", inputDelta: " tail" } });
+    expectedCharacters += " tail".length;
+    assert.equal(snapshots.length, beforeBurst + 1);
+    assert.equal(snapshots.at(-1)?.activity?.outputCharacters, expectedCharacters);
+
+    emit({ ...event, type: "assistant.reasoning_delta", data: { reasoningId: "reasoning", deltaContent: "private hidden reasoning again" } });
+    assert.equal(snapshots.at(-1)?.activity?.state, "thinking");
+    assert.equal(snapshots.at(-1)?.activity?.outputCharacters, expectedCharacters);
+    emit({ ...event, type: "tool.execution_start", data: { toolCallId: "write", toolName: "create", arguments: { private: "tool arguments" } } });
+    assert.equal(snapshots.at(-1)?.activity?.state, "tool");
+    emit({ ...event, type: "tool.execution_complete", data: { toolCallId: "write", success: true, result: { content: "private tool output" } } });
+    assert.equal(snapshots.at(-1)?.activity?.state, "thinking");
+
+    emit({ ...event, type: "assistant.message_delta", data: { messageId: "message", deltaContent: "Finishing" } });
+    expectedCharacters += "Finishing".length;
+    const beforeTail = snapshots.length;
+    emit({ ...event, type: "assistant.tool_call_delta", data: { toolCallId: "write", inputDelta: " final tail" } });
+    expectedCharacters += " final tail".length;
+    emit({ ...event, agentId: "delegated", type: "assistant.message_delta", data: { messageId: "subagent-message", deltaContent: "private delegated output" } });
+    assert.equal(snapshots.length, beforeTail);
+  };
+  sdk.onSend = async () => {
+    assert.equal(snapshots.at(-1)?.activity?.outputCharacters, expectedCharacters, "The next TODO flushes all received output");
+    await sdk.submit(artifact);
+    sdk.configuration!.onEvent!({ ...event, type: "assistant.message_delta", data: { messageId: "final", deltaContent: "Final" } });
+    expectedCharacters += "Final".length;
+    const beforeCompletion = snapshots.length;
+    sdk.configuration!.onEvent!({ ...event, type: "assistant.message_delta", data: { messageId: "final", deltaContent: " response tail" } });
+    expectedCharacters += " response tail".length;
+    assert.equal(snapshots.length, beforeCompletion);
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, onProgress: (progress) => snapshots.push(progress) });
+  assert.equal(result.progress?.activity?.outputCharacters, expectedCharacters);
+  assert.deepEqual(snapshots.at(-1), result.progress);
+  assert.doesNotMatch(JSON.stringify(snapshots), /private/);
+  const completedSnapshots = snapshots.length;
+  context.mock.timers.tick(10_000);
+  sdk.configuration!.onEvent!({ ...event, type: "assistant.message_delta", data: { messageId: "late", deltaContent: "late output" } });
+  assert.equal(snapshots.length, completedSnapshots, "No delayed activity may be published after generation cleanup");
+  await assertCleaned(sdk);
+});
+
 test("Copilot preserves different model-authored TODO labels for two intents (mock SDK)", async () => {
   const cases = [
     {

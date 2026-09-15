@@ -53,6 +53,8 @@ export interface PrototypeGenerationInput extends DemoGenerationInput {
 export interface PrototypeGenerationProgress {
   steps: Array<{ id: string; label: string; status: "pending" | "active" | "complete" | "failed" }>;
   sources: Array<{ title: string; url: string }>;
+  /** Observed activity only; outputCharacters counts message/tool input text, never reasoning. */
+  activity?: { state: "thinking" | "responding" | "tool"; updatedAt: string; outputCharacters: number };
   tools?: Array<{ id: string; name: string; label: string; status: "active" | "complete" | "failed" }>;
   /** Ordered page readiness. Preview source is sent only when a page changes. */
   pages?: Array<{ id: string; title: string; entrypoint: string; status: "pending" | "active" | "complete" }>;

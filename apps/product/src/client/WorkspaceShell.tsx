@@ -34,6 +34,7 @@ import { htmlDesignPagePath, htmlDesignPreviewDocument } from "./html-design-pag
 import type { GenerationImageAttachment } from "./generation-image-attachments";
 import { DiagramRevisionDownload } from "./DiagramRevisionDownload";
 import { GenerationInteractionCard, type PendingGenerationInteraction } from "./GenerationInteractionCard";
+import { GenerationActivity } from "./GenerationActivity";
 import { nextClientId } from "./client-id";
 import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
 import { isCanvasDesktop } from "./desktop-runtime";
@@ -281,7 +282,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   </form>;
 }
 
-function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationLabel" | "generationTools"> }) {
+function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationLabel" | "generationTools" | "generationActivity" | "generationStartedAt" | "generationUpdatedAt"> }) {
   const steps = prototype.generationSteps ?? [];
   const completed = steps.filter((step) => step.status === "complete").length;
   const failed = prototype.status === "failed";
@@ -297,6 +298,7 @@ function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "g
       <span>{step.label}</span>
     </li>)}</ol>}
     {showLabel ? <p>{label}</p> : null}
+    <GenerationActivity prototype={prototype} />
     {(prototype.generationTools?.length ?? 0) === 0 ? null : <details className="generation-tools"><summary>Recent tool activity</summary><ul>{prototype.generationTools!.slice(-12).map((tool) => <li key={tool.id} className={tool.status}><span>{tool.label}</span><small>{tool.status}</small></li>)}</ul></details>}
     {(prototype.generationSources?.length ?? 0) === 0 ? null : <div className="generation-sources"><strong>Sources</strong><ul>{prototype.generationSources!.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul></div>}
   </section>;
