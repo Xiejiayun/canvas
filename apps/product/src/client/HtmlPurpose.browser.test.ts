@@ -7,7 +7,7 @@ import { expect, it, onTestFinished } from "vitest";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
-it("selects output purpose in Home and chat, browses Design pages, and edits the selected canonical page", async () => {
+it("selects output purpose, browses Design pages, and edits the selected page within the workspace", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const code = `import React,{useReducer,useState} from 'react';import{createRoot}from'react-dom/client';
     import{IntentEntry}from'/src/client/App.tsx';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';
@@ -18,11 +18,11 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
     const prototype=prototypeFromRevisionResponse({revisionId:'revision-pages',revisionNumber:1,status:'draft',document});
     const initial=createInitialWorkspaceState({projectId:'project',projectName:'Pages',intent:'Design the pages',prototypes:[prototype],conversations:[]});initial.selection={prototypeId:prototype.id,nodeIds:[]};initial.promptScope='prototype';
     const noop=()=>{};window.submissions=[];window.original=JSON.stringify(document);
-    function Test(){const[mode,setMode]=useState('home'),[purpose,setPurpose]=useState('auto'),[state,dispatch]=useReducer(workspaceReducer,initial),[block,setBlock]=useState({blockId:'prototype',kind:'prototype',label:'Prototype',position:{x:0,y:0},config:{intent:'Create pages'}});
+    function Test(){const[mode,setMode]=useState('home'),[workspaceView,setWorkspaceView]=useState('canvas'),[purpose,setPurpose]=useState('auto'),[state,dispatch]=useReducer(workspaceReducer,initial),[block,setBlock]=useState({blockId:'prototype',kind:'prototype',label:'Prototype',position:{x:0,y:0},config:{intent:'Create pages'}});
       window.canonical=prototypeDocumentForContext(state.prototypes[0]);window.currentState=state;window.workflowBlock=block;
-      return React.createElement(React.Fragment,null,React.createElement('nav',{style:{position:'fixed',top:0,right:0,zIndex:9999}},['home','workspace','workflow'].map(value=>React.createElement('button',{key:value,onClick:()=>setMode(value)},'Show '+value))),
+      return React.createElement(React.Fragment,null,React.createElement('nav',{'aria-label':'Test controls',style:{position:'fixed',top:0,right:0,zIndex:9999}},['home','workspace','workflow'].map(value=>React.createElement('button',{key:value,onClick:()=>setMode(value)},'Show '+value))),
         mode==='home'?React.createElement(IntentEntry,{state,dispatch,purpose,onPurposeChange:setPurpose,onCreate:event=>event.preventDefault(),onOpenSession:noop}):mode==='workflow'?React.createElement(WorkflowBlockInspector,{block,disabled:false,models:[],projectId:'project',researchSources:[],onChange:setBlock,onDelete:noop,onExpandList:noop,onUploadImage:noop}):
-        React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view:'canvas',dispatch,onViewChange:noop,onHome:()=>setMode('home'),onPrompt:value=>window.submissions.push(value),onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop}));}
+        React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view:workspaceView,dispatch,onViewChange:setWorkspaceView,onHome:()=>setMode('home'),onPrompt:value=>window.submissions.push(value),onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop}));}
     createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
   // Parallel browser harnesses must not replace one another's optimized dependencies.
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-purpose-tests");
@@ -36,7 +36,7 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
     plugins: [{ name: "purpose-ui-test", resolveId(id) { if (id === "virtual:purpose-test") return "\0purpose-test"; }, load(id) { if (id === "\0purpose-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
-        response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Design purpose</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:purpose-test"></script></body></html>'));
+        response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Design purpose</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:purpose-test"></script></body></html>'));
       }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
   await vite.listen();
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
@@ -45,7 +45,8 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors: string[] = [];
-    page.on("pageerror", (error: Error) => errors.push(error.message));
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error: Error) => { errors.push(error.message); pageErrors.push(error.message); });
     page.on("console", (message: { type(): string; text(): string }) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`http://127.0.0.1:${address.port}/test`);
     const purpose = page.getByRole("combobox", { name: "App output", exact: true });
@@ -98,14 +99,157 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
     await preview.locator("h1").filter({ hasText: "Details design" }).waitFor();
     await page.screenshot({ path: resolve(output, "purpose-design-preview.png"), animations: "disabled" });
     await dialog.getByRole("button", { name: "Edit page", exact: true }).click();
+    const editor = page.getByRole("region", { name: "App editor", exact: true });
+    await editor.waitFor();
+    expect(await page.getByRole("dialog", { name: "App editor", exact: true }).count()).toBe(0);
+    expect(await page.locator(".canvas-workspace:visible, .canvas-tool-dock:visible, .selection-hud:visible").count()).toBe(0);
     expect(await page.getByRole("combobox", { name: "Content page", exact: true }).inputValue()).toBe("details.html");
     expect(await page.evaluate("JSON.stringify(window.canonical)")).toBe(sourceBefore);
     expect(await page.evaluate("window.currentState.pendingSavePrototypeIds")).toEqual([]);
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }, { width: 768, height: 1024 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+      await page.setViewportSize(viewport);
+      await editor.getByRole("button", { name: "Content", exact: true }).click();
+      const geometry = await editor.evaluate((element: HTMLElement) => {
+        const bounds = (selector: string) => {
+          const found = element.querySelector(selector);
+          if (!found) throw new Error(`Missing editor element: ${selector}`);
+          const rect = found.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
+        };
+        const rect = element.getBoundingClientRect();
+        const main = element.closest("main.session-canvas")?.getBoundingClientRect();
+        const topbar = document.querySelector(".workspace-topbar")?.getBoundingClientRect();
+        if (!main || !topbar) throw new Error("The editor must share the workspace with its topbar");
+        return { modal: element.matches(":modal"), position: getComputedStyle(element).position, main: { left: main.left, top: main.top, right: main.right, bottom: main.bottom }, topbarBottom: topbar.bottom, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: element.clientWidth, scrollWidth: element.scrollWidth, footer: bounds(".html-app-save"), reset: bounds(".html-app-source-actions > button:first-child"), save: bounds(".html-app-source-actions > button:last-child"), body: bounds(".design-review-content"), preview: bounds(".html-content-preview"), frame: bounds('iframe[title="Editable App content"]'), fields: bounds(".html-content-fields") };
+      });
+      expect(geometry.modal).toBe(false);
+      expect(["absolute", "fixed"]).not.toContain(geometry.position);
+      expect(geometry.left).toBeGreaterThanOrEqual(0);
+      expect(geometry.top).toBeGreaterThanOrEqual(geometry.topbarBottom - 1);
+      expect(geometry.right).toBeLessThanOrEqual(viewport.width + 1);
+      expect(geometry.bottom).toBeLessThanOrEqual(viewport.height + 1);
+      expect(geometry.left).toBeGreaterThanOrEqual(geometry.main.left - 1);
+      expect(geometry.top).toBeGreaterThanOrEqual(geometry.main.top - 1);
+      expect(geometry.right).toBeLessThanOrEqual(geometry.main.right + 1);
+      expect(geometry.bottom).toBeLessThanOrEqual(geometry.main.bottom + 1);
+      expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width + 1);
+      expect(geometry.footer.top).toBeGreaterThanOrEqual(0);
+      expect(geometry.footer.bottom).toBeLessThanOrEqual(viewport.height + 1);
+      expect(Math.abs(geometry.reset.top - geometry.save.top)).toBeLessThanOrEqual(1);
+      expect(Math.abs(geometry.reset.height - geometry.save.height)).toBeLessThanOrEqual(1);
+      expect(geometry.body.bottom).toBeLessThanOrEqual(geometry.footer.top + 1);
+      expect(geometry.frame.width).toBeGreaterThan(100);
+      expect(geometry.frame.height).toBeGreaterThan(100);
+      if (viewport.width > 760) expect(geometry.preview.right).toBeLessThanOrEqual(geometry.fields.left + 1);
+      else expect(geometry.preview.bottom).toBeLessThanOrEqual(geometry.fields.top + 1);
+      await editor.getByRole("textbox", { name: "Text content", exact: true }).scrollIntoViewIfNeeded();
+      expect(await editor.getByRole("button", { name: "Save changes", exact: true }).evaluate((element: HTMLElement) => {
+        const rect = element.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      })).toBe(true);
+      await page.screenshot({ path: resolve(output, `content-editor-${viewport.width}x${viewport.height}.png`), animations: "disabled", style: 'nav[aria-label="Test controls"] { visibility:hidden !important; }' });
+      await editor.getByRole("button", { name: "Settings", exact: true }).click();
+      expect(await editor.getByRole("combobox", { name: "Device frame", exact: true }).isVisible()).toBe(true);
+      expect(await editor.getByRole("link", { name: "Download source ZIP", exact: true }).getAttribute("href")).toContain("/revision-pages/export.zip");
+      await editor.getByRole("button", { name: "Source", exact: true }).click();
+      const source = editor.getByRole("textbox", { name: "Source for details.html", exact: true });
+      await source.scrollIntoViewIfNeeded();
+      await source.focus();
+      await page.keyboard.press("ArrowDown");
+      expect(await source.evaluate((element: HTMLElement) => document.activeElement === element)).toBe(true);
+      expect(await source.inputValue()).toContain("Details design");
+      expect(await editor.getByRole("button", { name: "Save source", exact: true }).evaluate((element: HTMLElement) => {
+        const rect = element.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      })).toBe(true);
+      if (viewport.height === 390) await page.screenshot({ path: resolve(output, "source-editor-844x390.png"), animations: "disabled", style: 'nav[aria-label="Test controls"] { visibility:hidden !important; }' });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await editor.getByRole("button", { name: "Content", exact: true }).click();
+    const text = editor.getByRole("textbox", { name: "Text content", exact: true });
+    expect(await text.inputValue()).toBe("Details design");
+    await text.fill("Edited details design");
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    expect(await editor.isVisible()).toBe(true);
+    expect(await text.inputValue()).toBe("Edited details design");
+    expect(await editor.getByRole("alert").innerText()).toContain("Save changes or reset edits before leaving this workspace");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const assistant = page.getByRole("complementary", { name: "Canvas chat", exact: true });
+    expect(await assistant.isVisible()).toBe(false);
+    await editor.getByRole("button", { name: "Ask Canvas", exact: true }).click();
+    await assistant.waitFor({ state: "visible" });
+    expect(await assistant.locator('textarea[name="canvas-prompt"]').evaluate((element: HTMLElement) => document.activeElement === element)).toBe(true);
+    expect(await editor.isVisible()).toBe(true);
+    await assistant.getByRole("button", { name: "Close Canvas Chat", exact: true }).click();
+    await assistant.waitFor({ state: "hidden" });
+    expect(await text.inputValue()).toBe("Edited details design");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const selectionBeforeShortcuts = await page.evaluate("window.currentState.selection");
+    for (const shortcut of ["Delete", "Backspace", "Control+z", "Control+d"]) {
+      await editor.getByRole("button", { name: "Content", exact: true }).focus();
+      await page.keyboard.press(shortcut);
+      expect(await editor.isVisible()).toBe(true);
+      expect(await page.evaluate("window.currentState.prototypes.map(prototype => prototype.id)")).toEqual(["pages"]);
+      expect(await page.evaluate("window.currentState.selection")).toEqual(selectionBeforeShortcuts);
+      expect(await page.evaluate("JSON.stringify(window.canonical)")).toBe(sourceBefore);
+      if (shortcut === "Control+z") await text.fill("Edited details design");
+      else expect(await text.inputValue(), `${shortcut} from a mode button must retain the editor draft`).toBe("Edited details design");
+    }
+    await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
+    expect(await editor.isVisible()).toBe(true);
+    expect(await editor.getByRole("alert").innerText()).toContain("Save changes or reset edits");
+    await page.keyboard.press("Escape");
+    expect(await text.inputValue()).toBe("Edited details design");
+    // Workspace navigation remains usable while the editor holds an unsaved draft.
+    const workspaceNavigation = page.getByRole("navigation", { name: "Workspace navigation", exact: true });
+    await workspaceNavigation.getByRole("button", { name: "Workflow builder · server required", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    expect(await workspaceNavigation.getByRole("button", { name: "Workflow builder · server required", exact: true }).getAttribute("aria-pressed")).toBe("true");
+    expect(await page.getByRole("dialog", { name: "App editor", exact: true }).count()).toBe(0);
+    await workspaceNavigation.getByRole("button", { name: "Artifact canvas", exact: true }).click();
+    await editor.waitFor({ state: "visible" });
+    expect(await text.inputValue()).toBe("Edited details design");
+    expect(await workspaceNavigation.getByRole("button", { name: "Artifact canvas", exact: true }).getAttribute("aria-pressed")).toBe("true");
+    expect(await editor.evaluate((element: HTMLElement) => element.matches(":modal"))).toBe(false);
+    expect(await page.locator(".canvas-workspace:visible, .canvas-tool-dock:visible, .selection-hud:visible").count()).toBe(0);
+    for (const shortcut of ["Delete", "Backspace", "Control+z", "Control+d"]) {
+      await workspaceNavigation.getByRole("button", { name: "Artifact canvas", exact: true }).focus();
+      await page.keyboard.press(shortcut);
+      expect(await page.evaluate("window.currentState.prototypes.map(prototype => prototype.id)")).toEqual(["pages"]);
+      expect(await page.evaluate("window.currentState.selection")).toEqual(selectionBeforeShortcuts);
+      expect(await page.evaluate("JSON.stringify(window.canonical)")).toBe(sourceBefore);
+      if (shortcut === "Control+z") await text.fill("Edited details design");
+      else expect(await text.inputValue(), `${shortcut} from the workspace topbar must retain the editor draft`).toBe("Edited details design");
+    }
+    await editor.getByRole("button", { name: "Source", exact: true }).click();
+    expect(await editor.getByRole("textbox", { name: "Source for details.html", exact: true }).inputValue()).toContain("Edited details design");
+    await editor.getByRole("button", { name: "Settings", exact: true }).click();
+    await editor.getByRole("button", { name: "Reset edits", exact: true }).click();
+    await editor.getByRole("button", { name: "Content", exact: true }).click();
+    expect(await text.inputValue()).toBe("Details design");
+    expect(await page.evaluate("JSON.stringify(window.canonical)")).toBe(sourceBefore);
+    await editor.getByRole("button", { name: "Open interactive preview", exact: true }).click();
+    await dialog.waitFor();
+    expect(await dialog.evaluate((element: HTMLElement) => element.matches(":modal"))).toBe(true);
+    await dialog.getByRole("button", { name: "Close preview", exact: true }).click();
+    expect(await editor.isVisible()).toBe(true);
+    await text.fill("Edited details design");
+    await editor.getByRole("button", { name: "Save changes", exact: true }).click();
+    await page.waitForFunction("window.canonical.files.find(file => file.path === 'details.html').content.includes('Edited details design')");
+    expect(await page.evaluate("window.canonical.files.find(file => file.path === 'index.html').content")).toBe(JSON.parse(sourceBefore).files[0].content);
+    await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
+    expect(await editor.isVisible()).toBe(false);
+    expect(await page.locator(".canvas-workspace").isVisible()).toBe(true);
+    expect(await page.getByRole("group", { name: "Canvas tools", exact: true }).isVisible()).toBe(true);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    expect(await page.locator("main.session-canvas").count()).toBe(0);
+    expect(await purpose.isVisible()).toBe(true);
     await page.getByRole("button", { name: "Show workflow", exact: true }).click();
     const workflowPurpose = page.getByRole("combobox", { name: "Workflow App output" });
     expect(await workflowPurpose.inputValue()).toBe("prototype");
     await workflowPurpose.selectOption("design");
     await page.getByLabel(/Generation intent/u).fill("Updated page direction");
     expect(await page.evaluate("window.workflowBlock.config")).toEqual({ intent: "Updated page direction", purpose: "design" });
+    expect(pageErrors).toEqual([]);
   } finally { await browser.close(); await vite.close(); }
 }, 90_000);
