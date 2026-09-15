@@ -169,7 +169,7 @@ test("workspace verification is performed once and retains database, browser and
   }
   assert.doesNotMatch(scripts, /pnpm verify/u);
   assert.match(runText(ci.jobs.postgres), /postgres\.contract\.test\.ts/u);
-  for (const name of ["canvas-session", "personal-workspace", "personal-workspace-runtime"]) assert.ok(runText(ci.jobs.postgres).includes(`${name}.contract.test.ts`));
+  for (const name of ["canvas-session", "personal-workspace", "personal-workspace-runtime", "generation-recovery"]) assert.ok(runText(ci.jobs.postgres).includes(`${name}.contract.test.ts`));
   assert.match(runText(ci.jobs["renderer-performance"]), /pnpm performance:canvas/u);
   assert.equal(ci.jobs.tests.steps.find((step) => step.with?.browsers).with.browsers, "chromium firefox");
   assert.equal(ci.jobs["renderer-performance"].steps.find((step) => step.with?.browsers).with.browsers, "chromium");
