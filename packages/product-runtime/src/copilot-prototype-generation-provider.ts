@@ -6,7 +6,7 @@ import type { AssistantMessageEvent, CopilotClient, CopilotClientOptions, Copilo
 import { renderHtmlPrototypeHtml, validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
 
 import { canvasResearchAgents, canvasToolPolicy, CANVAS_NATIVE_TOOLS, GITHUB_RESEARCH_TOOLS, nativeToolName } from "./copilot-tool-policy.js";
-import { buildWorkspaceArtifact, CANVAS_PAGE_GENERATION_GUIDANCE, CANVAS_WORKSPACE_GUIDANCE, prepareToolWorkspace, readWorkspaceArtifact, withWorkspaceSources } from "./copilot-tool-workspace.js";
+import { buildWorkspaceArtifact, CANVAS_PAGE_GENERATION_GUIDANCE, CANVAS_WORKSPACE_GUIDANCE, prepareToolWorkspace, readWorkspaceArtifact, readWorkspaceCheckpoint, restoreWorkspaceCheckpoint, withWorkspaceSources } from "./copilot-tool-workspace.js";
 import { resolveCopilotShellTools, type CopilotShellTools, type CopilotShellToolsOptions } from "./copilot-shell-tools.js";
 import { GenerationFailure, type GenerationFailureCode, type GenerationFailureDiagnostic, type GenerationFailureStage } from "./generation-failure.js";
 import { HtmlAppQualityReview, HtmlAppReviewUnavailableError, HTML_VISUAL_REVIEW_GUIDANCE } from "./html-app-quality.js";
@@ -22,6 +22,8 @@ import {
   prototypeGenerationRepair,
   prototypeGenerationRequest,
   prototypeGenerationSchema,
+  generationResumeCheckpoint,
+  completedCheckpointResult,
   type PrototypeGenerationInput,
   type PrototypeGenerationProvider,
   type PrototypeGenerationProgress,
@@ -390,6 +392,10 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
       throw diagnostics.failure("generation_model_mismatch");
     }
     const signal = input.signal ?? this.#options.signal;
+    if (signal?.aborted) throw diagnostics.failure("generation_cancelled");
+    const resumed = generationResumeCheckpoint(input, this.id);
+    const completed = completedCheckpointResult(resumed);
+    if (completed !== undefined) return completed;
     let latestProgress: PrototypeGenerationProgress | undefined;
     try {
     return await withCopilot({ ...this.#options, timeoutMs: undefined, ...(signal === undefined ? {} : { signal }) }, async (context) => {
@@ -401,7 +407,8 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
       let validationMessage = "No editable artifact was submitted.";
       let validatedCandidatePath: unknown;
       let submissions = 0;
-      let tasks: PlannedTask[] = [];
+      let tasks: PlannedTask[] = resumed?.tasks.map(({ label, kind }) => ({ label, kind })) ?? [];
+      const taskSummaries = new Map(resumed?.tasks.flatMap(task => task.summary === undefined ? [] : [[task.id, task.summary] as const]));
       let activeTask = -1;
       let taskCompleted = false;
       let successfulSearches = 0;
@@ -411,13 +418,22 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
       const searchCalls = new Map<string, number>();
       const toolCalls = new Map<string, { taskIndex: number; name: string; url?: string }>();
       const agents = new Map<string, number>();
-      const progress: PrototypeGenerationProgress = { steps: [], sources: [], tools: [] };
+      const progress: PrototypeGenerationProgress = resumed === undefined ? { steps: [], sources: [], tools: [] } : {
+        ...resumed.progress, tools: [], steps: resumed.tasks.map(({ id, label, kind, status }) => ({ id, label, status: status === "complete" && kind !== "artifact" && kind !== "review" ? "complete" : "pending" })),
+      };
+      delete progress.activity;
+      delete progress.pagePreview;
       const progressivePages = input.artifactEdit === undefined && (input.kind === "web" || input.kind === "mobile");
       const nativeHtml = progressivePages || input.artifactEdit?.document.kind === "html";
       const requestedPurpose = input.purpose ?? (input.artifactEdit?.document.kind === "html" ? input.artifactEdit.document.purpose ?? "prototype" : undefined);
       const pagePlanningAvailable = progressivePages || nativeHtml && requestedPurpose === "design";
-      let designBrief: HtmlAppDesignBrief | undefined;
-      let pageContentPlan: HtmlAppPlannedPage[] | undefined;
+      let designBrief: HtmlAppDesignBrief | undefined = resumed?.designBrief;
+      let pageContentPlan: HtmlAppPlannedPage[] | undefined = resumed?.pagePlan;
+      if (designBrief !== undefined) input = { ...input, purpose: designBrief.purpose };
+      let savedCandidate = resumed?.document;
+      let savedPreview = resumed?.progress.pagePreview;
+      let checkpointFailure: GenerationFailure | undefined;
+      let pendingCheckpoints = 0;
       const qualityReview = this.#options.htmlAppInspector !== undefined && (progressivePages || input.artifactEdit?.document.kind === "html")
         ? new HtmlAppQualityReview(this.#options.htmlAppInspector) : undefined;
       let inspectedCandidatePath: unknown;
@@ -425,9 +441,27 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
       let acceptingEvents = true;
       let lastActivityPublication = 0;
       const publish = (pagePreview?: PrototypeGenerationProgress["pagePreview"]) => {
+        if (pendingCheckpoints > 0 && pagePreview === undefined) return;
         lastActivityPublication = Date.now();
         latestProgress = structuredClone(progress);
         input.onProgress?.({ ...structuredClone(progress), ...(pagePreview === undefined ? {} : { pagePreview: structuredClone(pagePreview) }) });
+      };
+      const saveCheckpoint = async (completedDocument?: PrototypeGenerationResult["document"]) => {
+        if (input.onCheckpoint === undefined) return;
+        if (checkpointFailure !== undefined) throw checkpointFailure;
+        pendingCheckpoints += 1;
+        try {
+          await shell.beforeWorkspaceAccess();
+          const workspaceFiles = await readWorkspaceCheckpoint(context.directory);
+          await input.onCheckpoint(structuredClone({ version: 1, providerId: this.id, prototypeId: input.prototypeId,
+            tasks: tasks.map((task, index) => ({ ...task, ...progress.steps[index]!, ...(taskSummaries.has(progress.steps[index]!.id) ? { summary: taskSummaries.get(progress.steps[index]!.id)! } : {}) })),
+            progress: { ...progress, ...(savedPreview === undefined ? {} : { pagePreview: savedPreview }) }, workspaceFiles,
+            ...(designBrief === undefined ? {} : { designBrief }), ...(pageContentPlan === undefined ? {} : { pagePlan: pageContentPlan }),
+            ...(savedCandidate === undefined ? {} : { document: savedCandidate }), ...(completedDocument === undefined ? {} : { completedDocument }) }));
+        } catch {
+          checkpointFailure = diagnostics.failure("generation_provider_failed", "finalization");
+          throw checkpointFailure;
+        } finally { pendingCheckpoints -= 1; }
       };
       const observeActivity = (state: NonNullable<PrototypeGenerationProgress["activity"]>["state"], outputCharacters = 0) => {
         const changed = progress.activity?.state !== state;
@@ -472,7 +506,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           },
         },
         skipPermission: true, defer: "never", isTerminal: true,
-        handler: (value: unknown) => {
+        handler: async (value: unknown) => {
           if (tasks.length > 0 || activeTask !== -1) return fail("The plan is already fixed. Execute only the current TODO.");
           try {
             const planned = plannedTasks(value);
@@ -481,6 +515,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           }
           catch (error) { return fail(error instanceof Error ? error.message : "Invalid task plan."); }
           progress.steps = tasks.map((task, index) => ({ id: `task-${index + 1}`, label: task.label, status: "pending" }));
+          await saveCheckpoint();
           publish();
           return success("Plan accepted. Wait for the application to start the first TODO.");
         },
@@ -509,6 +544,9 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
             } catch (error) { return fail(error instanceof Error ? error.message : "Inspect the current App before completing review."); }
           }
           taskCompleted = true;
+          taskSummaries.set(progress.steps[activeTask]!.id, body["summary"].trim());
+          progress.steps[activeTask]!.status = "complete";
+          await saveCheckpoint();
           return success("Task result accepted. Wait for the application to start the next TODO.");
         },
       };
@@ -542,7 +580,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
       const validateFile: Tool = {
         name: VALIDATE_FILE_TOOL, description: "Validate a workspace artifact, including native HTML source dependencies and preview preparation, without submitting it.", parameters: fileParameters, skipPermission: true, defer: "never",
         handler: async (value: unknown) => {
-          try { await shell.beforeWorkspaceAccess(); const path = (value as { path?: unknown })?.path; await readWorkspaceArtifact(context.directory, path, input); validatedCandidatePath = path; successfulReviews += 1; return success("Canvas artifact source is valid and ready for preview preparation. Review its content, then submit this file during the final artifact task."); }
+          try { await shell.beforeWorkspaceAccess(); const path = (value as { path?: unknown })?.path; savedCandidate = await readWorkspaceArtifact(context.directory, path, input); validatedCandidatePath = path; successfulReviews += 1; await saveCheckpoint(); return success("Canvas artifact source is valid and ready for preview preparation. Review its content, then submit this file during the final artifact task."); }
           catch (error) { return fail(error instanceof Error ? error.message : "Canvas graph validation failed."); }
         },
       };
@@ -576,6 +614,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
             await writeFile(join(context.directory, "design-context.md"), designContext);
             designBrief = brief;
             input = { ...input, purpose: brief.purpose };
+            await saveCheckpoint();
             return success(`${formatHtmlAppDesignBrief(brief)}\n${htmlAppPurposeGuidance(brief.purpose)}\n${designContext}\nThe brief is saved as design-brief.json and its offline references as design-context.md for source work and rendered review.${brief.purpose === "design" ? ` Now call ${PLAN_PAGES_TOOL} with each page's contentBrief: goal, requiredContent and composition. For edits retain existing pages and focus on requested content changes. Complete actual page copy and design; static controls are valid.` : ""} Continue the active TODO.`);
           } catch (error) { return fail(error instanceof Error ? error.message : "Provide concrete design decisions."); }
         },
@@ -584,7 +623,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         name: PLAN_PAGES_TOOL, description: "After plan_canvas_design, plan one to twelve independently addressable HTML pages in creation order. Each entrypoint must be a distinct relative HTML file. Design purpose requires contentBrief on EVERY page: its goal, actual requiredContent and composition. This publishes page placeholders; it does not complete the active TODO.",
         parameters: { ...HTML_APP_PAGE_PLAN_SCHEMA, properties: { pages: { ...HTML_APP_PAGE_PLAN_SCHEMA.properties.pages, items: { ...HTML_APP_PAGE_PLAN_SCHEMA.properties.pages.items, required: ["id", "title", "entrypoint"] } } } },
         skipPermission: true, defer: "never",
-        handler: (value: unknown) => {
+        handler: async (value: unknown) => {
           if (activeTask < 0 || taskCompleted || document !== undefined) return fail("Plan pages only while executing an active TODO, before submitting the App.");
           if (designBrief === undefined) return fail(`Call ${PLAN_DESIGN_TOOL} first so the page plan matches the resolved purpose.`);
           if (progress.pages !== undefined || pageContentPlan !== undefined) return fail("The page plan is already fixed. Complete its pages in order.");
@@ -600,6 +639,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
                 progress.pages = pageContentPlan.map(({ id, title, entrypoint }, index) => ({ id, title, entrypoint, status: index === 0 ? "active" : "pending" }));
               } else progress.pages = plannedPages(value);
             }
+            await saveCheckpoint();
             publish();
             return success(`${progressivePages ? "Page placeholders are visible. Build and publish the first page, then continue in order." : "Design page content plan accepted. Edit the canonical source and visually review each page; preserve unaffected content and the existing page entrypoints."}${pageContentPlan === undefined ? "" : `\n${formatHtmlAppPagePlan(pageContentPlan)}`}`);
           }
@@ -621,6 +661,8 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           if (page === undefined) return fail(`Call ${PLAN_PAGES_TOOL} first, then use an exact planned pageId.`);
           if (page.status !== "complete" && page !== progress.pages?.find((item) => item.status !== "complete")) return fail("Finish and publish the first unfinished page before starting later pages.");
           publishingPage = true;
+          const previousPages = structuredClone(progress.pages);
+          const previousCandidate = savedCandidate, previousPreview = savedPreview;
           try {
             await shell.beforeWorkspaceAccess();
             const candidate = await readWorkspaceArtifact(context.directory, body["path"], input);
@@ -631,9 +673,20 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
             page.status = "complete";
             const next = progress.pages?.find((item) => item.status !== "complete");
             if (next !== undefined) next.status = "active";
+            savedCandidate = candidate;
+            savedPreview = { pageId: page.id, document: preview };
+            await saveCheckpoint();
             publish({ pageId: page.id, document: preview });
             return success(next === undefined ? "Page preview published. All planned pages are visible; visually review every page, validate and submit the complete App." : `Page preview published. Continue with ${next.id}: ${next.title}.${pageContentPlan === undefined ? "" : `\n${formatHtmlAppPagePlan(pageContentPlan.filter(page => page.id === next.id))}`}`);
-          } catch (error) { return fail(error instanceof Error ? error.message : "Page preview validation failed."); }
+          } catch (error) {
+            if (checkpointFailure !== undefined) {
+              if (previousPages === undefined) delete progress.pages;
+              else progress.pages = previousPages;
+              savedCandidate = previousCandidate;
+              savedPreview = previousPreview;
+            }
+            return fail(error instanceof Error ? error.message : "Page preview validation failed.");
+          }
           finally { publishingPage = false; }
         },
       };
@@ -681,6 +734,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         signal: context.signal, ...(input.onInteraction === undefined ? {} : { onInteraction: input.onInteraction }) });
       try {
         await prepareToolWorkspace(context.directory, context.skillsDirectory, input, shellAvailable);
+        if (resumed?.workspaceFiles !== undefined) await restoreWorkspaceCheckpoint(context.directory, resumed.workspaceFiles);
         const session = await context.createSession({
           model: this.#options.model,
           availableTools: [...customTools.map((tool) => tool.name), ...CANVAS_NATIVE_TOOLS.map((name) => `builtin:${name}`), SEARCH_TOOL, ...GITHUB_RESEARCH_TOOLS.flatMap((name) => [`mcp:${name}`, `mcp:github-mcp-server-${name}`])],
@@ -773,11 +827,18 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           },
         });
         const requestContext = prototypeGenerationRequest(input);
+        let referenceAttachments = input.referenceImages?.map(image => ({ type: "blob" as const, data: image.base64, mimeType: image.mediaType, displayName: `${image.role}: ${image.name}` }));
+        const sendTurn = (prompt: string) => {
+          const attachments = referenceAttachments;
+          referenceAttachments = undefined;
+          return sendCopilotTurn(session, prompt, context.signal, attachments);
+        };
         diagnostics.details.stage = "planning";
         observeActivity("thinking");
         for (let attempt = 0; attempt < 2 && tasks.length === 0; attempt += 1) {
           diagnostics.details.attempt = attempt + 1;
-          await sendCopilotTurn(session, `${requestContext}\n\nPlan the request now. First analyze the user's intent, desired result, and constraints. Then call ${PLAN_TOOL} with concrete work items specific to this request, in the user's language. Do not use generic understand/structure/validate/render phases as TODOs. Do not generate the artifact yet.`, context.signal, attempt === 0 ? input.referenceImages?.map(image => ({ type: "blob" as const, data: image.base64, mimeType: image.mediaType, displayName: `${image.role}: ${image.name}` })) : undefined);
+          await sendTurn(`${requestContext}\n\nPlan the request now. First analyze the user's intent, desired result, and constraints. Then call ${PLAN_TOOL} with concrete work items specific to this request, in the user's language. Do not use generic understand/structure/validate/render phases as TODOs. Do not generate the artifact yet.`);
+          if (checkpointFailure !== undefined) throw checkpointFailure;
         }
         if (tasks.length === 0) throw diagnostics.failure("generation_plan_invalid");
         for (activeTask = 0; activeTask < tasks.length; activeTask += 1) {
@@ -787,6 +848,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           diagnostics.details.taskKind = task.kind;
           diagnostics.details.attempt = 1;
           const step = progress.steps[activeTask]!;
+          if (step.status === "complete") continue;
           step.status = "active";
           taskCompleted = false;
           successfulSearches = 0;
@@ -796,10 +858,12 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           observeActivity("thinking");
           publish();
           let prompt = `Execute only TODO ${step.id}: ${task.label}\nTask kind: ${task.kind}. ${task.kind === "artifact" ? `If you created a candidate artifact file, call ${SUBMIT_FILE_TOOL} with its path (usually artifact.json). Otherwise call ${SUBMIT_TOOL} with the complete validated artifact. Follow the user's requested submission workflow.` : `Call ${COMPLETE_TOOL} with taskId "${step.id}" and a concise result when done.`}`;
+          if (resumed !== undefined) prompt += `\nResume the interrupted generation from the restored workspace. Preserve completed pages and source files; finish only remaining work. The fixed TODO plan and completed factual results are reference data:\n${JSON.stringify(resumed.tasks)}\nSaved page readiness (reference data): ${JSON.stringify(progress.pages ?? [])}. Re-run rendered inspection in this new session before final submission; previous temporary browser evidence is unavailable.\n${requestContext}`;
           if (nativeHtml) prompt += `\n${designBrief === undefined ? `Before source work, call ${PLAN_DESIGN_TOOL} to make the design decisions concrete.${requestedPurpose === undefined ? " Resolve purpose from the user's requested outcome." : ` Required purpose: ${requestedPurpose}.`}` : `${formatHtmlAppDesignBrief(designBrief)}\n${htmlAppPurposeGuidance(designBrief.purpose)}`}${pageContentPlan === undefined ? "" : `\n${formatHtmlAppPagePlan(pageContentPlan)}`}${task.kind === "review" ? `\n${HTML_APP_REVIEW_GUIDANCE}` : ""}`;
           for (let attempt = 0; attempt < 2; attempt += 1) {
             diagnostics.details.attempt = attempt + 1;
-            const response = await sendCopilotTurn(session, prompt, context.signal);
+            const response = await sendTurn(prompt);
+            if (checkpointFailure !== undefined) throw checkpointFailure;
             if (visualReviewFailure !== undefined) throw visualReviewFailure;
             if (task.kind === "artifact") {
               const content = terminalJson(response?.data.content);
@@ -817,6 +881,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           }
           if (!taskCompleted) throw diagnostics.failure(task.kind === "artifact" ? "generation_artifact_invalid" : task.kind === "web-search" ? "generation_web_search_incomplete" : "generation_task_incomplete", task.kind === "artifact" ? "artifact_validation" : "task");
           step.status = "complete";
+          await saveCheckpoint();
           publish();
         }
         diagnostics.details.stage = "finalization";
@@ -828,6 +893,8 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         if (input.artifactEdit !== undefined) document = buildDocument(document, input);
         validatePrototypeArtifactDocument(document);
         acceptReviewedArtifact(document);
+        savedCandidate = document;
+        await saveCheckpoint(document);
         return { document, providerId: this.id, progress: structuredClone(progress), ...(designBrief === undefined ? {} : { designBrief }), ...(pageContentPlan === undefined ? {} : { pagePlan: pageContentPlan }) };
       } catch (error) {
         const failed = progress.steps.find((step) => step.status === "active") ?? progress.steps.at(-1);

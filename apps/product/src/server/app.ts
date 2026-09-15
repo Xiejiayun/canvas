@@ -270,7 +270,7 @@ function withApiHandlerExecutionDeadline(handler: ApiHandler, timeoutMs: number)
 function isGenerationRoute(method: unknown, path: unknown): boolean {
   if (method !== "POST" || typeof path !== "string") return false;
   const pathname = path.split("?", 1)[0] ?? "";
-  return /^\/api\/projects\/[^/]+\/generations$/u.test(pathname) || pathname === "/api/account/model-connection/generate";
+  return /^\/api\/projects\/[^/]+\/generations(?:\/[^/]+\/resume)?$/u.test(pathname) || pathname === "/api/account/model-connection/generate";
 }
 
 function withApiHandlerExecutionDeadlines(handlers: ProductApiHandlers, timeoutMs: number): ProductApiHandlers {
@@ -934,6 +934,7 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/promote", handlers.workflowRun, auth);
   registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/discard", handlers.workflowRun, auth);
   registerPostRoute(app, "/api/projects/:projectId/generations", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/generations/:generationId/resume", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/canvas-organization", handlers.workspace, auth);
   registerGetRoute(
     app,

@@ -19,6 +19,19 @@ const firstPage = { steps: [{ id: "build", label: "Build pages", status: "active
 const started = () => workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 }, kind: "mobile" });
 
 describe("progressive page generation", () => {
+  it("renders restored interrupted previews without a generating spinner", () => {
+    const progressed = workspaceReducer(started(), { type: "generationProgressed", placeholderId: "pending", phase: firstPage });
+    const prototype = progressed.prototypes[0]!;
+    prototype.status = "interrupted";
+    prototype.generationRecovery = { intent: "Build pages", status: "interrupted", canResume: true, createdAt: "2026-09-15T00:00:00.000Z" };
+    const markup = renderToStaticMarkup(<BlankView prototype={prototype} />);
+    expect(markup.match(/<iframe /gu)).toHaveLength(1);
+    expect(markup).toContain("Generation stopped");
+    expect(markup).toContain("1 of 2 pages ready");
+    expect(markup).not.toContain("canvas-generation-spinner");
+    expect(prototypeSize(prototype)).toEqual({ width: 836, height: 972 });
+  });
+
   it("shows the first real page while the response remains open, adds the next page, and replaces previews with one final artifact", async () => {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let state = started();

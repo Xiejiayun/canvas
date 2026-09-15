@@ -1,0 +1,163 @@
+/** Real PostgreSQL + Fastify + browser crash/restart acceptance, with a controlled provider.
+ * No external model, OAuth flow or production service is used.
+ * Run: pnpm exec tsx scripts/verify_generation_recovery.ts
+ */
+import assert from "node:assert/strict";
+import { fork, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { createServer, type ViteDevServer } from "vite";
+import { createProductServer, type ApiHandler } from "../apps/product/src/server/app.js";
+import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
+import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
+import type { PrototypeGenerationCheckpoint, PrototypeGenerationProvider } from "../packages/product-runtime/src/prototype-generation-provider.js";
+import type { HtmlPrototypeDocument } from "../packages/prototype-artifacts/src/index.js";
+import type { Browser, Page } from "../apps/browser-runner/node_modules/playwright/index.js";
+
+const root = resolve(process.cwd());
+const output = resolve(root, "output/playwright/generation-recovery");
+const identity: ProductRequestIdentity = { actorId: "google:recovery-acceptance", email: "recovery@example.invalid", displayName: "Recovery acceptance", authMethod: "google" };
+const prompt = "为独立咖啡品牌设计一个网站，展示品牌故事、产品系列和门店信息。";
+
+function document(prototypeId: string, now: string): HtmlPrototypeDocument {
+  const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="style.css"></head><body><nav>COMMON GROUND · COFFEE</nav><main><small>INDEPENDENT COFFEE, SHARED MOMENTS</small><h1>${title}</h1><p>${body}</p><a href="index.html">Our story</a><span>Our stores are coming next.</span></main></body></html>`;
+  return { schemaVersion: 1, kind: "html", purpose: "design", prototypeId, name: "Common Ground Coffee", preset: "web", defaultViewport: { width: 1100, height: 720 }, entrypoint: "index.html", createdAt: now, updatedAt: now, files: [
+    { path: "index.html", content: page("Good coffee. Familiar faces.", "Small batches, thoughtful sourcing and a place to slow down. This original page survives the server crash unchanged.") },
+    { path: "style.css", content: "*{box-sizing:border-box}body{margin:0;background:#f3eee4;color:#2d382d;font-family:Arial,sans-serif}nav{padding:28px;border-bottom:1px solid #ccc}main{padding:60px;max-width:900px}small{letter-spacing:2px}h1{font-size:76px;line-height:1.05;max-width:700px}p{font-size:23px;line-height:1.6;max-width:680px}a{display:inline-block;margin:28px 28px 0 0;color:inherit;font-weight:bold}" },
+  ] };
+}
+
+async function serve() {
+  const config = parseProductRuntimeConfig({ DATABASE_URL: process.env["CANVAS_RECOVERY_DATABASE_URL"], NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: identity.email, WORKER_IDLE_BACKOFF_MS: "30", RELAY_POLL_MS: "30" });
+  const provider: PrototypeGenerationProvider = { id: "recovery-acceptance", async generate(input) {
+    const saved = input.resumeCheckpoint;
+    if (saved !== undefined) {
+      assert.equal(saved.document?.kind, "html");
+      assert.equal(saved.tasks[0]?.status, "complete");
+      const complete = structuredClone(saved.document) as HtmlPrototypeDocument;
+      complete.files.push({ path: "stores.html", content: "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Visit Common Ground</title><link rel='stylesheet' href='style.css'></head><body><nav>COMMON GROUND · VISIT</nav><main><h1>Your neighborhood coffee stop.</h1><p>Find our shop at 18 Market Street. Open every day, 8 am – 6 pm.</p><a href='index.html'>Our story</a></main></body></html>" });
+      const progress = { ...saved.progress, steps: saved.progress.steps.map(step => ({ ...step, status: "complete" as const })), pages: saved.progress.pages?.map(page => ({ ...page, status: "complete" as const })), pagePreview: { pageId: "stores", document: { ...complete, entrypoint: "stores.html" } } };
+      await input.onCheckpoint?.({ ...saved, tasks: saved.tasks.map(task => ({ ...task, status: "complete" })), document: complete, completedDocument: complete, progress });
+      input.onProgress?.(progress);
+      process.send?.({ type: "resumed", preservedHome: complete.files.find(file => file.path === "index.html")?.content });
+      return { document: complete, progress, providerId: "recovery-acceptance" };
+    }
+    const partial = document(input.prototypeId, input.now);
+    const checkpoint: PrototypeGenerationCheckpoint = {
+      version: 1, providerId: "recovery-acceptance", prototypeId: input.prototypeId, document: partial,
+      tasks: [{ id: "home", label: "Create the brand story", kind: "artifact", status: "complete", summary: "Brand story and shared styles saved." }, { id: "stores", label: "Create store information", kind: "artifact", status: "active" }],
+      progress: { steps: [{ id: "home", label: "Create the brand story", status: "complete" }, { id: "stores", label: "Create store information", status: "active" }], sources: [], pages: [{ id: "home", title: "Brand story", entrypoint: "index.html", status: "complete" }, { id: "stores", title: "Our stores", entrypoint: "stores.html", status: "active" }], pagePreview: { pageId: "home", document: partial } },
+    };
+    await input.onCheckpoint?.(checkpoint);
+    input.onProgress?.(checkpoint.progress);
+    process.send?.({ type: "checkpoint", home: partial.files[0]?.content });
+    return new Promise((_resolve, reject) => input.signal?.addEventListener("abort", () => reject(input.signal?.reason), { once: true }));
+  } };
+  const runtime = new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) {
+    const unavailable = async () => { throw new Error("OAuth is outside this acceptance test."); };
+    const auth: ProductAuthService = { publicConfig: () => ({ googleEnabled: false, developmentAuth: true, accessRestricted: true }), authenticate: async () => identity, authenticateApiToken: async () => undefined, beginGoogleLogin: unavailable, completeGoogleLogin: unavailable, logout: async () => "", clearStateCookie: () => "" };
+    const workspace: ApiHandler = async (raw, actor, signal, onProgress, onInteraction) => {
+      if ((raw as { path: string }).path === "/api/account/model-connection") return { statusCode: 200, body: { connection: { version: 1, protocol: "openai-responses", baseUrl: "https://acceptance.invalid", model: "controlled-recovery", timeoutMs: 120_000, hasApiKey: false, verifiedAt: new Date().toISOString(), updatedAt: new Date().toISOString() } } };
+      return input.workspaceHandler(raw, actor, signal, onProgress, onInteraction);
+    };
+    const absent: ApiHandler = async () => ({ statusCode: 404, body: {} });
+    const app = await createProductServer({ serveStatic: false, auth, apiHandlers: { workspace, workflowGraph: input.workflowGraphHandler, workflowRun: input.workflowRunHandler, workflowSchedule: input.workflowScheduleHandler, boardCommand: absent, candidateApply: input.candidateHandler, undoRedo: absent, presence: input.presenceHandler, agentLifecycle: input.handler } });
+    return { async listen() { const address = await app.listen({ host: "127.0.0.1", port: Number(process.env["CANVAS_RECOVERY_PORT"] ?? "0") }); process.send?.({ type: "ready", address }); }, async close() { await app.close(); } };
+  } }, { accountModels: { async resolveRoute() { return { providerId: provider.id, modelOrAgentId: "controlled-recovery" }; }, providerFor() { return provider; } } }));
+  await runtime.start();
+}
+
+async function acceptance() {
+  const { PostgreSqlContainer } = createRequire(resolve(root, "packages/product-runtime/package.json"))("@testcontainers/postgresql") as typeof import("../packages/product-runtime/node_modules/@testcontainers/postgresql/build/index.js");
+  const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
+  await mkdir(output, { recursive: true });
+  const database = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  let child: ChildProcess | undefined, vite: ViteDevServer | undefined, browser: Browser | undefined, page: Page | undefined;
+  let originalHome: string | undefined, resumedHome: string | undefined;
+  const checks: string[] = [], errors: string[] = [];
+  const check = (message: string) => { checks.push(message); console.log(`PASS ${message}`); };
+  async function start(port?: string): Promise<string> {
+    child = fork(resolve(root, "scripts/verify_generation_recovery.ts"), ["--server"], { execArgv: ["--import", "tsx"], cwd: root, env: { ...process.env, CANVAS_RECOVERY_DATABASE_URL: database.getConnectionUri(), ...(port === undefined ? {} : { CANVAS_RECOVERY_PORT: port }) }, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    let stderr = "";
+    child.stderr?.on("data", data => { stderr += String(data); });
+    return new Promise((resolveReady, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`Server readiness timed out: ${stderr}`)), 60_000);
+      child!.once("exit", code => { clearTimeout(timeout); reject(new Error(`Server exited ${code}: ${stderr}`)); });
+      child!.on("message", raw => {
+        const message = raw as { type: string; address: string; home?: string; preservedHome?: string };
+        if (message.type === "checkpoint") originalHome = message.home;
+        if (message.type === "resumed") resumedHome = message.preservedHome;
+        if (message.type === "ready") { clearTimeout(timeout); resolveReady(message.address); }
+      });
+    });
+  }
+  try {
+    const backend = await start();
+    const accessResponse = await fetch(`${backend}/api/workspace-access`);
+    assert.equal(accessResponse.status, 200);
+    const access = (await accessResponse.json() as { membership: { projectId: string } }).membership;
+    const entry = resolve(output, "entry.tsx");
+    await writeFile(entry, `import React from 'react';import{createRoot}from'react-dom/client';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';createRoot(document.getElementById('root')!).render(<App authUser={${JSON.stringify(identity)}} initialWorkspaceAccess={${JSON.stringify(access)}}/>);`);
+    vite = await createServer({ configFile: resolve(root, "apps/product/vite.config.ts"), root: resolve(root, "apps/product"), resolve: { dedupe: ["react", "react-dom"] }, server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] }, fs: { allow: [root] }, proxy: { "/api": { target: backend, changeOrigin: true } } }, plugins: [{ name: "generation-recovery-acceptance", configureServer(server) { server.middlewares.use("/generation-recovery", async (_request, response) => { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/generation-recovery", `<html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/@fs/${entry.replaceAll("\\", "/")}"></script></body></html>`)); }); } }] });
+    await vite.listen();
+    const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
+    browser = await chromium.launch({ headless: true });
+    page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+    page.on("pageerror", error => errors.push(error.message));
+    const initialWorkspace = page.waitForResponse(response => response.url().includes("/workspace") && response.status() === 200);
+    await page.goto(`http://127.0.0.1:${address.port}/generation-recovery`);
+    await initialWorkspace;
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("textbox", { name: "Creation prompt" }).fill(prompt);
+    assert.equal(await page.getByRole("textbox", { name: "Creation prompt" }).inputValue(), prompt);
+    await page.getByRole("button", { name: "Create session", exact: true }).click();
+    await page.locator('[data-generation-page="home"] iframe').waitFor({ timeout: 30_000 });
+    await page.screenshot({ path: resolve(output, "01-before-crash.png") });
+    assert.ok(originalHome);
+    const canvasId = new URL(page.url()).searchParams.get("canvasId"); assert.ok(canvasId);
+    const scope = `/api/projects/${encodeURIComponent(access.projectId)}/workspace?boardId=${canvasId}`;
+    const before = await (await fetch(`${backend}${scope}`)).json() as { generations: Array<{ generationId: string; canResume: boolean; status: string }>; prototypes: unknown[] };
+    assert.equal(before.prototypes.length, 0);
+    assert.equal(before.generations.length, 1);
+    assert.equal(before.generations[0]?.canResume, false);
+    check("Visible partial page was saved before the final artifact exists");
+    const killed = once(child!, "exit"); child!.kill("SIGKILL"); await killed;
+    await start(new URL(backend).port);
+    await page.goto(`${page.url()}&view=canvas`);
+    await page.locator('[data-generation-page="home"] iframe').waitFor({ timeout: 30_000 });
+    assert.ok(await page.getByText(prompt, { exact: true }).count(), "Original generation request is restored in the conversation");
+    await page.screenshot({ path: resolve(output, "02-after-restart.png") });
+    check("Fresh server process and browser reload restore original prompt and completed page");
+    const resume = page.getByRole("button", { name: "Resume generation", exact: true }).first();
+    await resume.waitFor({ timeout: 60_000 });
+    await page.screenshot({ path: resolve(output, "03-ready-to-resume.png") });
+    await resume.click({ timeout: 60_000 });
+    await page.waitForFunction(() => document.querySelectorAll(".prototype-frame.generating,.prototype-frame.failed").length === 0 && document.querySelectorAll(".prototype-frame iframe").length > 0, undefined, { timeout: 30_000 });
+    assert.equal(resumedHome, originalHome);
+    const completed = await (await fetch(`${backend}${scope}`)).json() as { prototypes: Array<{ revision: { document: HtmlPrototypeDocument } }>; generations: Array<{ status: string }> };
+    assert.equal(completed.prototypes.length, 1);
+    assert.equal(completed.prototypes[0]?.revision.document.files.find(file => file.path === "index.html")?.content, originalHome);
+    assert.ok(completed.prototypes[0]?.revision.document.files.some(file => file.path === "stores.html"));
+    assert.equal(completed.generations[0]?.status, "completed");
+    check("Resume receives the saved checkpoint, preserves original source and saves one completed artifact");
+    await page.reload();
+    await page.locator(".prototype-frame iframe").first().waitFor({ timeout: 30_000 });
+    assert.equal(await page.getByRole("button", { name: "Resume generation", exact: true }).count(), 0);
+    await page.screenshot({ path: resolve(output, "04-completed-reloaded.png") });
+    assert.deepEqual(errors, []);
+    check("Completed artifact survives another reload with no duplicate or recovery action");
+    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: true, checks, externalModel: false, oauthFlow: false, realPostgres: true, serverKilled: true, screenshots: ["01-before-crash.png", "02-after-restart.png", "03-ready-to-resume.png", "04-completed-reloaded.png"] }, null, 2));
+  } catch (error) {
+    await page?.screenshot({ path: resolve(output, "failure.png") }).catch(() => undefined);
+    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: false, checks, errors, failure: String(error) }, null, 2));
+    throw error;
+  } finally {
+    await browser?.close(); await vite?.close();
+    if (child && child.exitCode === null && child.signalCode === null) { const exited = once(child, "exit"); child.kill("SIGKILL"); await exited; }
+    await database.stop();
+  }
+}
+
+void (process.argv.includes("--server") ? serve() : acceptance()).catch(error => { console.error(error); process.exitCode = 1; });

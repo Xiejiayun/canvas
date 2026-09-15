@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createUiReferencePrototype } from "@societas/prototype-artifacts";
-import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider, HTML_APP_SCHEMA, buildDocument, prototypeGenerationRequest, prototypeGenerationSchema, deterministicPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
+import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider, HTML_APP_SCHEMA, buildDocument, prototypeGenerationRequest, prototypeGenerationSchema, deterministicPrototypeGenerationProvider, type PrototypeGenerationCheckpoint } from "../src/prototype-generation-provider.js";
 import { AccountPrototypeSemanticEditProvider } from "../src/account-prototype-semantic-edit-provider.js";
 import { HTML_ARTIFACT_EDIT_SCHEMA } from "../src/scoped-artifact-edit.js";
 import { generationFailureDetails } from "../src/generation-failure.js";
@@ -18,6 +18,43 @@ function response(protocol: string, value: unknown) {
 }
 
 for (const protocol of ["openai-responses", "openai-chat-completions"] as const) {
+  test(`${protocol} resumes a valid candidate through fresh rendered review without regenerating source`, async () => {
+    let saved: PrototypeGenerationCheckpoint | undefined;
+    let calls = 0;
+    const controller = new AbortController();
+    const first = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      htmlAppInspector: htmlInspectorFixture(() => assert.fail("The first run stops before review")),
+      fetchImpl: async (_url, init) => { calls++; return response(protocol, isHtmlDesignRequest(JSON.parse(String(init?.body))) ? htmlDesignBriefFixture() : htmlAppResponse()); },
+    });
+    await assert.rejects(first.generate({ ...input, signal: controller.signal, onCheckpoint: async checkpoint => {
+      saved = structuredClone(checkpoint);
+      if (checkpoint.document !== undefined) controller.abort();
+    } }), error => generationFailureDetails(error).code === "generation_cancelled");
+    assert.equal(calls, 2);
+    assert.ok(saved?.document);
+    assert.equal(saved.completedDocument, undefined);
+    const widths: number[] = [];
+    const inspector = htmlInspectorFixture(request => widths.push(request.viewport.width));
+    const second = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      htmlAppInspector: { inspect: async request => ({ ...await inspector.inspect(request), interactiveControls: 0 }) },
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        const format = protocol === "openai-responses" ? body.text.format : body.response_format.json_schema;
+        assert.equal(format.name, "canvas_html_visual_review", "Resumption must reuse the saved design and source");
+        return response(protocol, { approved: true, feedback: "Desktop and mobile content are complete.", probes: [] });
+      },
+    });
+    const candidate = structuredClone(saved.document);
+    const result = await second.generate({ ...input, resumeCheckpoint: saved, onCheckpoint: async checkpoint => { saved = checkpoint; } });
+    assert.deepEqual(widths, [1280, 390]);
+    assert.deepEqual(result.document, candidate);
+    assert.deepEqual(saved?.completedDocument, candidate);
+    const replay = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      fetchImpl: async () => { assert.fail("A saved final result must not be regenerated"); },
+    });
+    assert.deepEqual((await replay.generate({ ...input, resumeCheckpoint: saved! })).document, candidate);
+  });
+
   test(`${protocol} separates design output from source instructions and preserves explicit style during a narrow edit`, async () => {
     const original = htmlAppDocument(input.prototypeId, input.now);
     original.files[1]!.content = original.files[1]!.content.replace("#4338ca", "#111111").replace("color: #172033; background: #fff", "color: #111111; background: #ffe600").replace("gap: 1.5rem", "gap: .5rem");

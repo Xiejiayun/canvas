@@ -285,13 +285,13 @@ export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, r
     }
     if (!readOnly) startNodeDrag(event, prototype.id, undefined, selectedNode);
   }, [dispatch, prototype.id, readOnly, selectedNodeIds, startNodeDrag]);
-  if ((prototype.status === "generating" || prototype.status === "failed") && prototype.generationPages?.length) return <GenerationPages prototype={prototype} />;
-  if (prototype.status === "generating" || prototype.status === "failed") {
-    const failed = prototype.status === "failed";
+  if ((prototype.status === "generating" || prototype.status === "failed" || prototype.status === "interrupted") && prototype.generationPages?.length) return <GenerationPages prototype={prototype} />;
+  if (prototype.status === "generating" || prototype.status === "failed" || prototype.status === "interrupted") {
+    const failed = prototype.status !== "generating";
     return <div className={`blank-surface generation-surface nodrag ${prototype.status}`} style={{ width: size.width, height: size.height }}>
       <section className="canvas-generation-placeholder" role={failed ? "alert" : "status"}>
         {failed ? <CircleAlert className="canvas-generation-error" size={32} aria-hidden="true" /> : <span className="canvas-generation-spinner" aria-hidden="true" />}
-        <div><strong>{failed ? "Generation stopped" : "Creating"}</strong><p>{prototype.generationLabel ?? (failed ? "The request could not be completed." : "Analyzing your request")}</p></div>
+        <div><strong>{prototype.generationRecovery?.status === "running" && failed ? "Checking generation" : failed ? "Generation stopped" : "Creating"}</strong><p>{prototype.generationLabel ?? (failed ? "The request could not be completed." : "Analyzing your request")}</p></div>
         <GenerationActivity prototype={prototype} />
       </section>
     </div>;
@@ -302,7 +302,7 @@ export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, r
 
 function PrototypeNodeComponent({ data, selected }: NodeProps<PrototypeFlowNode>) {
   const { prototype, focused, selectedNodeIds, nodePreview, readOnly, dispatch, startNodeDrag, presenceSelections } = data;
-  const showGenerationState = prototype.status === "generating" || prototype.status === "failed";
+  const showGenerationState = prototype.status === "generating" || prototype.status === "failed" || prototype.status === "interrupted";
   return <article className={`prototype-frame ${prototype.kind} ${prototype.status}${selected ? " selected" : ""}${focused ? " focused" : ""}`} data-prototype={prototype.id} onDoubleClick={(event) => { event.stopPropagation(); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }}>
     {presenceSelections.length === 0 ? null : <div className="remote-selection-stack" aria-label={`${presenceSelections.length} collaborators selecting this surface`}>{presenceSelections.slice(0, 3).map((presence) => <span key={presence.actorId} style={{ "--presence-color": presence.color } as CSSProperties} title={`${presence.displayName} selected ${presence.nodeCount === 0 ? "this surface" : `${presence.nodeCount} object${presence.nodeCount === 1 ? "" : "s"}`}`}>{presence.displayName.slice(0, 1).toUpperCase()}</span>)}</div>}
     <header className="prototype-chrome" title="Drag boundary"><div><strong>{prototype.title}</strong>{showGenerationState ? null : <span>{prototype.kind} · v{prototype.version}{prototype.variantModelRoute === undefined ? "" : ` · ${prototype.variantModelRoute.displayName}`}</span>}</div>{!showGenerationState && (prototype.kind === "mobile" || prototype.kind === "web") && prototype.html?.purpose === "design" ? <HtmlDesignPagePicker html={prototype.html} selected={prototype.activePageId} onChange={(pageId) => { dispatch({ type: "setActivePage", prototypeId: prototype.id, pageId }); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }} /> : null}{!showGenerationState && (prototype.kind === "mobile" || prototype.kind === "web") ? <DeviceFramePicker compact value={prototype.deviceFrame} disabled={readOnly || prototype.locked} onChange={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: prototype.id, deviceFrame })} /> : null}<div className="prototype-status"><span>{prototype.status === "generating" ? "Creating" : prototype.status}</span>{prototype.variantBranchId === undefined ? null : <span>Variant</span>}{prototype.locked ? <span>Locked</span> : null}</div></header>

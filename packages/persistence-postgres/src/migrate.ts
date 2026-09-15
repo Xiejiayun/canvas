@@ -2163,6 +2163,26 @@ const MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE prototype_artifact ADD CONSTRAINT prototype_artifact_kind_check CHECK (kind IN ('ui', 'html', 'diagram', 'blank'))`,
     ],
   },
+  {
+    version: 37,
+    name: "durable_canvas_generations",
+    statements: [
+      `CREATE TABLE canvas_generation_run (
+         tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, board_id TEXT NOT NULL,
+         generation_id TEXT NOT NULL, prototype_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+         request JSONB NOT NULL CHECK (jsonb_typeof(request) = 'object'),
+         provider_input JSONB, checkpoint JSONB, progress JSONB,
+         page_previews JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(page_previews) = 'object'),
+         status TEXT NOT NULL CHECK (status IN ('running', 'interrupted', 'failed', 'completed')),
+         failure JSONB, owner_token TEXT, lease_expires_at TIMESTAMPTZ,
+         created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+         updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+         PRIMARY KEY (tenant_id, project_id, board_id, generation_id),
+         CHECK ((status = 'running') = (owner_token IS NOT NULL AND lease_expires_at IS NOT NULL))
+       )`,
+      `CREATE INDEX canvas_generation_run_board_idx ON canvas_generation_run (tenant_id, project_id, board_id, created_at)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

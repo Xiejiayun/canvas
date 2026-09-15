@@ -132,6 +132,7 @@ import type {
 import { ProductAgentNodeExecutor } from "./agent-node-executor.js";
 import { AccountPrototypeSemanticEditProvider } from "./account-prototype-semantic-edit-provider.js";
 import { GenerationInteractionBroker } from "./generation-interaction-broker.js";
+import { PostgresGenerationRunStore } from "./generation-run-store.js";
 import { resolveGenerationImages, type GenerationImageReader } from "./generation-image-references.js";
 import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.js";
 import { createProjectContextHandler } from "./project-context-handler.js";
@@ -1277,6 +1278,7 @@ export function createPostgresRuntimeComposition(
         idleBackoffMs: config.workerIdleBackoffMs,
       });
       const workspacePort: Parameters<typeof createWorkspaceReadHandler>[0] = {
+        generationRuns: new PostgresGenerationRunStore(resource.sql),
         readGenerationImage: generationImages.readGenerationImage,
         getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
         getProjectContextRevision: (projectId, revisionId) => projectContextStore.getRevision(projectId, revisionId),

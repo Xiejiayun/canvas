@@ -84,6 +84,7 @@ interface WorkspaceShellProps {
   generationImageUpload?: GenerationImageAttachmentsProps["upload"];
   generationInteractions?: PendingGenerationInteraction[];
   onGenerationInteractionResponse?(id: string, response: GenerationInteractionResponse): Promise<void>;
+  onResumeGeneration?(prototypeId: string): void;
   state: WorkspaceState;
   operator: OperatorState;
   view: WorkspaceView;
@@ -282,19 +283,20 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   </form>;
 }
 
-function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationLabel" | "generationTools" | "generationActivity" | "generationStartedAt" | "generationUpdatedAt"> }) {
+function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationLabel" | "generationTools" | "generationActivity" | "generationStartedAt" | "generationUpdatedAt" | "generationRecovery"> }) {
   const steps = prototype.generationSteps ?? [];
   const completed = steps.filter((step) => step.status === "complete").length;
-  const failed = prototype.status === "failed";
   const working = prototype.status === "generating";
-  const statusLabel = failed ? "Generation stopped" : working ? "Working" : "Completed";
+  const checking = !working && prototype.generationRecovery?.status === "running";
+  const failed = !checking && (prototype.status === "failed" || prototype.status === "interrupted");
+  const statusLabel = checking ? "Checking generation" : failed ? "Generation stopped" : working ? "Working" : "Completed";
   const label = prototype.generationLabel ?? (working && steps.length === 0 ? "Analyzing your request" : undefined);
   const showLabel = Boolean(label) && label !== statusLabel && !steps.some((step) => step.label === label);
   if (steps.length === 0 && !showLabel && (prototype.generationTools?.length ?? 0) === 0 && (prototype.generationSources?.length ?? 0) === 0) return null;
   return <section className={`codex-progress${failed ? " failed" : working ? " running" : ""}`} aria-live="polite">
-    {steps.length === 0 ? null : <header><span className="codex-progress-mark">{failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : <Check size={14} />}</span><div><strong>{statusLabel}</strong><small>{completed} of {steps.length} steps</small></div></header>}
-    {steps.length === 0 ? null : <ol>{steps.map((step) => <li key={step.id} className={step.status}>
-      <span aria-hidden="true">{step.status === "complete" ? <Check size={13} /> : step.status === "active" ? <LoaderCircle size={13} /> : step.status === "failed" ? <X size={13} /> : <Circle size={10} />}</span>
+    {steps.length === 0 ? null : <header><span className="codex-progress-mark">{checking ? <History size={14} /> : failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : <Check size={14} />}</span><div><strong>{statusLabel}</strong><small>{completed} of {steps.length} steps</small></div></header>}
+    {steps.length === 0 ? null : <ol>{steps.map((step) => <li key={step.id} className={step.status === "active" && !working ? "pending" : step.status}>
+      <span aria-hidden="true">{step.status === "complete" ? <Check size={13} /> : step.status === "active" && working ? <LoaderCircle size={13} /> : step.status === "failed" ? <X size={13} /> : <Circle size={10} />}</span>
       <span>{step.label}</span>
     </li>)}</ol>}
     {showLabel ? <p>{label}</p> : null}
@@ -426,11 +428,12 @@ function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate,
   </section>;
 }
 
-export function CanvasAssistant({ generationImageUpload, generationInteractions = [], onGenerationInteractionResponse, state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "generationImageUpload" | "generationInteractions" | "onGenerationInteractionResponse" | "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void }) {
+export function CanvasAssistant({ generationImageUpload, generationInteractions = [], onGenerationInteractionResponse, onResumeGeneration, state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "generationImageUpload" | "generationInteractions" | "onGenerationInteractionResponse" | "onResumeGeneration" | "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void }) {
   const activeId = state.busyGenerationIds.at(-1);
   const latestPrototype = state.prototypes.at(-1);
   const selectedSourcePrototype = currentPrototype(state) ?? latestPrototype;
-  const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId) ?? (latestPrototype?.status === "failed" ? latestPrototype : undefined);
+  const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId) ?? (latestPrototype?.status === "failed" && latestPrototype.generationRecovery === undefined ? latestPrototype : undefined);
+  const recoveredGenerations = state.prototypes.filter((prototype) => prototype.generationRecovery !== undefined && !state.busyGenerationIds.includes(prototype.id));
   const messages = state.conversations.slice(-8);
   const orchestration = operator.orchestrationRuns.at(-1);
   const activityAt = messages[0]?.createdAt ?? operator.selected?.task.task.createdAt ?? orchestration?.run.createdAt ?? state.history.at(-1)?.createdAt;
@@ -442,7 +445,7 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
   const orchestrationStepCount = orchestration?.run.phaseDag.length ?? 1;
   const agentWorking = ["created", "planning", "queued", "running"].includes(operator.selected?.task.task.status ?? "");
   const agentFailed = ["failed", "timed_out", "cancelled"].includes(operator.selected?.task.task.status ?? "");
-  const hasActivity = messages.length > 0 || activeGeneration !== undefined || operator.selected !== undefined;
+  const hasActivity = messages.length > 0 || activeGeneration !== undefined || recoveredGenerations.length > 0 || operator.selected !== undefined;
   return <aside className="canvas-assistant" aria-label="Canvas chat">
     <header className="assistant-header"><span><MessageSquareText size={16} /></span><div><h2>Canvas Chat</h2><small>Structured creation with Canvas Agent</small></div><i title="Canvas runtime available" />{onClose === undefined ? null : <button className="assistant-close" type="button" onClick={onClose} aria-label="Close Canvas Chat"><X size={16} /></button>}</header>
     <div className="assistant-thread" aria-live="polite">
@@ -459,6 +462,14 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
           ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
           : <details className="assistant-review" key={message.id} open><summary><span><Check size={14} />Reviewed</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools }} />}</details>)}
         {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? "Generation stopped" : "Working"}</span><span>{(activeGeneration.generationSteps?.length ?? 0) > 0 ? `${activeGeneration.generationSteps!.length} steps` : null}<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
+        {recoveredGenerations.map((prototype) => <details className="assistant-review" key={prototype.id} open>
+          <summary><span><History size={14} />{prototype.generationRecovery!.status === "running" ? "Checking generation" : "Saved generation"}</span><ChevronDown size={13} /></summary>
+          <article className="assistant-message"><p>{prototype.title}</p><p>Saved pages and progress are preserved.</p></article>
+          <CodexProgress prototype={prototype} />
+          {prototype.generationRecovery!.canResume && onResumeGeneration !== undefined
+            ? <button className="agent-secondary" type="button" disabled={workspaceAccess?.capabilities.edit !== true || state.busyGenerationIds.length > 0} onClick={() => onResumeGeneration(prototype.id)}>Resume generation</button>
+            : <p className="assistant-message">{prototype.generationRecovery!.status === "running" ? "Waiting for the previous run to finish or become available to resume. This updates automatically." : "The person who started this generation can resume it."}</p>}
+        </details>)}
         {operator.selected === undefined ? null : <details className={`assistant-review${agentWorking ? " working" : agentFailed ? " failed" : ""}`} open><summary><span>{agentWorking ? <LoaderCircle size={14} /> : agentFailed ? <X size={14} /> : <Check size={14} />}{agentWorking ? "Working" : agentFailed ? "Needs attention" : "Reviewed"}</span><span>{orchestrationStepCount} step{orchestrationStepCount === 1 ? "" : "s"}<ChevronDown size={13} /></span></summary><AgentActivity operator={operator} mutationDisabled={workspaceAccess?.capabilities.edit !== true} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} /></details>}
       </>}
     </div>
@@ -917,7 +928,7 @@ export function CanvasCommentsDrawer({
   </aside>;
 }
 
-export function WorkspaceShell({ generationImageUpload, generationInteractions, onGenerationInteractionResponse, state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ generationImageUpload, generationInteractions, onGenerationInteractionResponse, onResumeGeneration, state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const collaborationAvailable = !isCanvasDesktop();
   const serverFeaturesAvailable = collaborationAvailable;
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -1143,7 +1154,7 @@ export function WorkspaceShell({ generationImageUpload, generationInteractions, 
         <CanvasToolDock state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} onReview={() => { if (isHtmlPrototype(selected)) { setHtmlEditorPrototypeId((current) => isHtmlPrototype(htmlEditorPrototype) ? current : selected.id); setDesignReviewOpen(false); } else if (!isHtmlPrototype(htmlEditorPrototype)) setDesignReviewOpen(true); }} />
         {selected === undefined ? null : <aside className="selection-hud" aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>Active surface</small><strong>{selected.title}</strong></div><kbd>↵ Focus</kbd></aside>}
       </section>
-      <CanvasAssistant generationImageUpload={generationImageUpload} generationInteractions={generationInteractions} onGenerationInteractionResponse={onGenerationInteractionResponse} state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />
+      <CanvasAssistant generationImageUpload={generationImageUpload} generationInteractions={generationInteractions} onGenerationInteractionResponse={onGenerationInteractionResponse} onResumeGeneration={onResumeGeneration} state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />
       {canvasOrganizationMessage === undefined ? null : <div className="canvas-organization-error" role="alert">{canvasOrganizationMessage}</div>}
       {workspaceAccessMessage === undefined ? null : <div className="workspace-access-error" role="alert">{workspaceAccessMessage}</div>}
       </>}

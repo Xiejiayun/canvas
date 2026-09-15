@@ -20,9 +20,11 @@ import {
   createBlankPrototype,
   createDiagramPrototype,
   createMobilePrototype,
+  createPlaceholder,
   createWebPrototype,
   diagramNodeShape,
   generationProgressFields,
+  generationPlaceholderForKind,
   type EntryRequest,
   type CanvasFrame,
   type CanvasOrganizationRequest,
@@ -32,6 +34,7 @@ import {
   type GenerationPhase,
   type GenerationProgressUpdate,
   type GenerationRequest,
+  type ResumeGenerationRequest,
   type Prototype,
   type UiNode,
   type UiPrototype,
@@ -57,6 +60,7 @@ export interface ProductAdapter {
   saveProjectContext(request: ProjectContextSaveRequest): Promise<ProjectContextRevision>;
   createWorkspace(request: EntryRequest): Promise<WorkspaceSnapshot>;
   generate(request: GenerationRequest): Promise<Prototype>;
+  resumeGeneration?(request: ResumeGenerationRequest): Promise<Prototype>;
   saveDraft(prototype: Prototype): Promise<DraftSaveResult>;
   keep(prototype: Prototype): Promise<Prototype>;
   discard(prototype: Prototype): Promise<void>;
@@ -877,6 +881,59 @@ export function workspaceSnapshotFromBody(
   if (canvas !== undefined && (canvas["projectId"] !== projectId || canvas["canvasId"] !== body["boardId"])) throw new Error("Workspace canvas belongs to another scope.");
   const intent = canvas === undefined ? "" : canvas["intent"];
   if (typeof intent !== "string") throw new Error("Workspace canvas prompt is invalid.");
+  const conversations = [...(current?.conversations ?? [])];
+  const generations = body["generations"];
+  if (Array.isArray(generations)) for (const value of generations) {
+    const run = object(value);
+    const generationId = string(run["generationId"]), prototypeId = string(run["prototypeId"]);
+    const placeholderId = run["idempotencyKey"] === undefined ? prototypeId : string(run["idempotencyKey"]);
+    const prompt = string(run["intent"]), createdAt = string(run["createdAt"]), updatedAt = string(run["updatedAt"]);
+    const status = run["status"], kind = run["kind"];
+    if (!["running", "interrupted", "failed", "completed"].includes(String(status))
+      || !(kind === "mobile" || kind === "web" || kind === "diagram" || isDiagramType(kind))) throw new Error("Saved generation is invalid.");
+    const progress = run["progress"] === undefined ? undefined : parseGenerationProgress(run["progress"]);
+    const promptId = `${generationId}:prompt`;
+    if (!conversations.some((entry) => entry.id === promptId)) conversations.push({ id: promptId, role: "user", text: prompt, createdAt });
+    const completed = prototypes.find((prototype) => prototype.id === prototypeId);
+    if (completed !== undefined) {
+      completed.generationId = generationId;
+      completed.generationPlaceholderId = placeholderId;
+      if (progress !== undefined) Object.assign(completed, generationProgressFields(progress));
+    }
+    if (status === "completed") {
+      const resultId = `${generationId}:result`;
+      if (!conversations.some((entry) => entry.id === resultId)) conversations.push({ id: resultId, role: "assistant", text: "Created an editable Draft.", createdAt: updatedAt, ...(progress === undefined ? {} : { generationProgress: progress }) });
+      continue;
+    }
+    if (completed !== undefined) continue;
+    const anchor = object(run["anchor"]);
+    if (typeof anchor["x"] !== "number" || !Number.isFinite(anchor["x"]) || typeof anchor["y"] !== "number" || !Number.isFinite(anchor["y"])) throw new Error("Saved generation position is invalid.");
+    const presentation = generationPlaceholderForKind(kind as Parameters<typeof generationPlaceholderForKind>[0]);
+    const placeholder = createPlaceholder(placeholderId, { x: anchor["x"], y: anchor["y"] }, presentation.label, presentation.size);
+    const previews = run["pagePreviews"];
+    if (!Array.isArray(previews)) throw new Error("Saved generation previews are invalid.");
+    const documents = new Map(previews.map((value) => {
+      const preview = object(value), pageId = string(preview["pageId"]), document = preview["document"];
+      validatePrototypeArtifactDocument(document);
+      const page = progress?.pages?.find((page) => page.id === pageId);
+      if (document.kind !== "html" || page === undefined || page.entrypoint !== document.entrypoint) throw new Error("Saved generation preview does not match its page.");
+      return [pageId, document];
+    }));
+    const failure = run["failure"] === undefined ? undefined : object(run["failure"]);
+    Object.assign(placeholder, {
+      status: "interrupted",
+      generationId,
+      generationPlaceholderId: placeholderId,
+      generationRecovery: { intent: prompt, status, canResume: run["canResume"] === true, createdAt },
+      ...(progress === undefined ? {} : generationProgressFields(progress)),
+      generationStartedAt: Date.parse(createdAt),
+      generationUpdatedAt: Date.parse(updatedAt),
+      generationLabel: status === "running" ? "Checking the previous run. Saved work will be available to resume if it has stopped."
+        : typeof failure?.["message"] === "string" ? failure["message"] : "Generation was interrupted. Your saved progress is available.",
+      generationPages: progress?.pages?.map((page) => ({ ...page, ...(documents.has(page.id) ? { document: documents.get(page.id) } : {}) })),
+    });
+    prototypes.push(placeholder);
+  }
   return {
     projectId,
     boardId: string(body["boardId"]),
@@ -886,7 +943,7 @@ export function workspaceSnapshotFromBody(
     intent: current?.intent ?? intent,
     prototypes,
     frames,
-    conversations: current?.conversations ?? [],
+    conversations,
   };
 }
 
@@ -1079,8 +1136,8 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     async createWorkspace(entry) {
       const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], undefined, undefined, entry.onProgress, entry.onInteraction, entry.referenceScenario, entry.imageReferences, entry.purpose);
       return { projectId, boardId: created.boardId, boardRevision: created.boardRevision, contextRevisionId: created.contextRevisionId, projectName: entry.intent.trim().slice(0, 42) || "Untitled project", intent: entry.intent, prototypes: [created.prototype], conversations: [
-        { id: `${entry.placeholderId}:prompt`, role: "user", text: entry.intent, createdAt: now() },
-        { id: `${entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${created.prototype.kind} Draft.`, createdAt: now() },
+        { id: `${created.prototype.generationId ?? entry.placeholderId}:prompt`, role: "user", text: entry.intent, createdAt: now() },
+        { id: `${created.prototype.generationId ?? entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${created.prototype.kind} Draft.`, createdAt: now() },
       ] };
     },
     async generate(generation) {
@@ -1103,6 +1160,21 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
         generation.imageReferences,
         generation.purpose,
       )).prototype;
+    },
+    async resumeGeneration(resume) {
+      let progress: PrototypeGenerationProgress | undefined;
+      const body = await request(`/generations/${encodeURIComponent(resume.generationId)}/resume`, {
+        method: "POST", headers: { "content-type": "application/json", accept: "application/x-ndjson" }, body: "{}",
+      }, (update) => { progress = update; resume.onProgress?.(update); }, resume.onInteraction);
+      const terminalProgress = typeof body["generation"] === "object" && body["generation"] !== null ? object(body["generation"])["progress"] : undefined;
+      if (terminalProgress !== undefined) { progress = parseGenerationProgress(terminalProgress); resume.onProgress?.(progress); }
+      assertCompletedProgress(progress);
+      const drafts = body["drafts"];
+      if (!Array.isArray(drafts) || drafts[0] === undefined) throw new Error("Product API returned no resumed Draft.");
+      const generated = draft(drafts[0]);
+      if (generated.generationId !== resume.generationId) throw new Error("Product API returned another generation's Draft.");
+      const prototype = prototypeFromRevision(generated.revision, generated.placement, generated.generationId);
+      return { ...prototype, ...(progress === undefined ? {} : generationProgressFields(progress)) };
     },
     async saveDraft(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");

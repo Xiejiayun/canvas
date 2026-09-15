@@ -1,7 +1,7 @@
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import { describe, expect, it, vi } from "vitest";
 
-import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
+import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse, workspaceSnapshotFromBody } from "./product-adapter";
 import { generationPlaceholderForKind, type GenerationProgressUpdate } from "./model";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { PrototypeGenerationProgress } from "./generation-progress";
@@ -67,6 +67,68 @@ function response(body: unknown, status = 200) {
 }
 
 const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" };
+
+describe("durable generation recovery", () => {
+  const createdAt = "2026-09-15T00:00:00.000Z";
+  const document = { schemaVersion: 1 as const, kind: "html" as const, prototypeId: "saved-artifact", name: "Coffee home", preset: "web" as const, defaultViewport: { width: 1200, height: 760 }, entrypoint: "index.html", files: [{ path: "index.html", content: "<!doctype html><html><body>Saved coffee page</body></html>" }], createdAt, updatedAt: createdAt };
+  const progress = { steps: [{ id: "build", label: "Build coffee pages", status: "active" as const }], sources: [], pages: [{ id: "home", title: "Coffee home", entrypoint: "index.html", status: "complete" as const }, { id: "menu", title: "Menu", entrypoint: "menu.html", status: "pending" as const }] };
+  const saved = { generationId: "saved-run", prototypeId: document.prototypeId, idempotencyKey: "local-placeholder", status: "interrupted", canResume: true, intent: "Build a coffee website", kind: "web", scope: "project", anchor: { x: 12, y: 34 }, createdAt, updatedAt: createdAt, progress, pagePreviews: [{ pageId: "home", document }] };
+  const body = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" }, prototypes: [], generations: [saved] };
+
+  it("restores saved pages and prompts without declaring the browser busy, then reconciles lease and completion", () => {
+    const snapshot = workspaceSnapshotFromBody(body, "project-demo");
+    let state = createInitialWorkspaceState(snapshot);
+    expect(state.prototypes).toHaveLength(1);
+    expect(state.prototypes[0]).toMatchObject({ id: "local-placeholder", status: "interrupted", generationId: "saved-run", x: 12, y: 34, generationRecovery: { canResume: true, intent: saved.intent } });
+    expect(state.prototypes[0]?.generationPages?.[0]?.document).toEqual(document);
+    expect(state.conversations).toEqual([{ id: "saved-run:prompt", role: "user", text: saved.intent, createdAt }]);
+    expect(state.busyGenerationIds).toEqual([]);
+    expect(state.syncStatus).toBe("saved");
+    state = workspaceReducer(state, { type: "workspaceReconciled", snapshot: { ...snapshot, prototypes: [] }, basePrototypes: state.prototypes });
+    expect(state.prototypes[0]?.generationPages?.[0]?.document).toEqual(document);
+    const running = workspaceSnapshotFromBody({ ...body, generations: [{ ...saved, status: "running", canResume: false }] }, "project-demo");
+    state = workspaceReducer(state, { type: "workspaceReconciled", snapshot: running, basePrototypes: state.prototypes });
+    expect(state.prototypes[0]?.generationRecovery).toMatchObject({ status: "running", canResume: false });
+    expect(state.busyGenerationIds).toEqual([]);
+    state = workspaceReducer(state, { type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes });
+    expect(state.prototypes[0]?.generationRecovery?.canResume).toBe(true);
+    const completed = workspaceSnapshotFromBody({ ...body, prototypes: [{ elementId: "placed", transform: saved.anchor, revision: { revisionId: "saved-revision", revisionNumber: 1, status: "draft", document } }], generations: [{ ...saved, status: "completed", canResume: false }] }, "project-demo");
+    state = workspaceReducer(state, { type: "workspaceReconciled", snapshot: completed, basePrototypes: state.prototypes });
+    state = workspaceReducer(state, { type: "workspaceReconciled", snapshot: completed, basePrototypes: state.prototypes });
+    expect(state.prototypes).toHaveLength(1);
+    expect(state.prototypes[0]).toMatchObject({ id: document.prototypeId, status: "draft" });
+    expect(state.conversations.map((entry) => entry.id)).toEqual(["saved-run:prompt", "saved-run:result"]);
+  });
+
+  it("reconciles the original disconnected placeholder and resumes its scoped stream while retaining pages across another failure", async () => {
+    let state = workspaceReducer(createInitialWorkspaceState({ projectId: "project-demo", boardId: "board-demo", boardRevision: 7, projectName: "Coffee", intent: saved.intent, prototypes: [], conversations: [] }), { type: "generationStarted", placeholderId: saved.idempotencyKey, anchor: saved.anchor, label: "Coffee" });
+    state = workspaceReducer(state, { type: "generationFailed", placeholderId: saved.idempotencyKey, message: "Server disconnected" });
+    state = workspaceReducer(state, { type: "workspaceReconciled", snapshot: workspaceSnapshotFromBody(body, "project-demo"), basePrototypes: state.prototypes });
+    expect(state.prototypes).toHaveLength(1);
+    const pages = state.prototypes[0]?.generationPages;
+    state = workspaceReducer(state, { type: "generationResumed", placeholderId: saved.idempotencyKey });
+    expect(state.prototypes[0]?.generationPages).toBe(pages);
+    state = workspaceReducer(state, { type: "generationProgressed", placeholderId: saved.idempotencyKey, phase: { steps: [], sources: [], pages: [] } });
+    expect(state.prototypes[0]?.generationPages?.[0]?.document).toEqual(document);
+    state = workspaceReducer(state, { type: "generationFailed", placeholderId: saved.idempotencyKey, message: "Server unavailable again" });
+    expect(state.prototypes[0]?.generationPages?.[0]?.document).toEqual(document);
+    expect(state.prototypes[0]?.generationRecovery?.canResume).toBe(true);
+    const completeProgress = { ...progress, steps: progress.steps.map((step) => ({ ...step, status: "complete" as const })) };
+    const fetcher = vi.fn(async () => new Response(`${JSON.stringify({ type: "progress", progress: completeProgress })}\n${JSON.stringify({ type: "result", statusCode: 201, body: { ...generationMeta, drafts: [{ generationId: saved.generationId, revision: { revisionId: "saved-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "placed", transform: saved.anchor } }] } })}\n`, { headers: { "content-type": "application/x-ndjson" } }));
+    const adapter = createHttpProductAdapter({ projectId: "project-demo", boardId: "board-demo", fetch: fetcher });
+    state = workspaceReducer(state, { type: "generationResumed", placeholderId: saved.idempotencyKey });
+    const prototype = await adapter.resumeGeneration!({ generationId: saved.generationId, onProgress: (phase) => { state = workspaceReducer(state, { type: "generationProgressed", placeholderId: saved.idempotencyKey, phase }); } });
+    expect(fetcher).toHaveBeenCalledWith("/api/projects/project-demo/generations/saved-run/resume?boardId=board-demo", expect.objectContaining({ method: "POST", body: "{}" }));
+    const action = { type: "generationResolved" as const, placeholderId: saved.idempotencyKey, prototype, prompt: { id: "prompt", role: "user" as const, text: saved.intent, createdAt }, response: { id: "reply", role: "assistant" as const, text: "Resumed", createdAt } };
+    state = workspaceReducer(state, action);
+    state = workspaceReducer(state, action);
+    expect(state.prototypes).toHaveLength(1);
+    expect(state.prototypes[0]?.generationRecovery).toBeUndefined();
+    expect(state.prototypes[0]?.generationPages).toBeUndefined();
+    expect(state.busyGenerationIds).toEqual([]);
+    expect(state.conversations.map((entry) => entry.id)).toEqual(["saved-run:prompt", "saved-run:result"]);
+  });
+});
 
 it("forwards actual attached images locally and only immutable image pins to durable generation", async () => {
   const image = { revisionId: "image-revision:1", name: "Reference.png", role: "asset" as const, mediaType: "image/png" as const, base64: "AQID", width: 1, height: 1 };

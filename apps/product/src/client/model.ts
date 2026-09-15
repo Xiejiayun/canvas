@@ -34,6 +34,8 @@ export function mergeGenerationPages(previous: GenerationPage[] | undefined, pro
     if (current?.title === page.title && current.entrypoint === page.entrypoint && current.status === page.status && current.document === document) return current;
     return { ...page, ...(document === undefined ? {} : { document }) };
   });
+  // A resumed attempt can announce a new plan before it repeats the saved page list.
+  for (const page of previous ?? []) if (page.document !== undefined && !pages.some((candidate) => candidate.id === page.id)) pages.push(page);
   return previous?.length === pages.length && pages.every((page, index) => page === previous[index]) ? previous : pages;
 }
 
@@ -157,6 +159,13 @@ interface PrototypeBase {
   artifactCreatedAt?: string;
   artifactUpdatedAt?: string;
   generationId?: string;
+  generationPlaceholderId?: string;
+  generationRecovery?: {
+    intent: string;
+    status: "running" | "interrupted" | "failed";
+    canResume: boolean;
+    createdAt: string;
+  };
   title: string;
   status: PrototypeStatus;
   x: number;
@@ -300,6 +309,12 @@ export interface GenerationRequest {
   createVariant?: boolean;
   modelId?: string;
   variantBaseRevisionId?: string;
+  onProgress?(progress: GenerationProgressUpdate): void;
+  onInteraction?(interaction: GenerationInteraction): void;
+}
+
+export interface ResumeGenerationRequest {
+  generationId: string;
   onProgress?(progress: GenerationProgressUpdate): void;
   onInteraction?(interaction: GenerationInteraction): void;
 }
@@ -516,10 +531,10 @@ export function createPlaceholder(id: string, anchor: Point, label: string, size
 }
 
 export function prototypeSize(prototype: Prototype): Size {
-  if ((prototype.status === "generating" || prototype.status === "failed") && prototype.generationPages?.length) {
+  if ((prototype.status === "generating" || prototype.status === "failed" || prototype.status === "interrupted") && prototype.generationPages?.length) {
     return {
       width: prototype.generationPages.reduce((width, page) => width + generationPageSize(prototype, page).width, 0) + (prototype.generationPages.length - 1) * 24 + 32,
-      height: Math.max(...prototype.generationPages.map((page) => generationPageSize(prototype, page).height)) + 40 + 32 + (prototype.status === "failed" ? 56 : 128),
+      height: Math.max(...prototype.generationPages.map((page) => generationPageSize(prototype, page).height)) + 40 + 32 + (prototype.status === "generating" ? 128 : 56),
     };
   }
   if (prototype.kind === "diagram" || prototype.kind === "blank") return { width: prototype.width, height: prototype.height };
