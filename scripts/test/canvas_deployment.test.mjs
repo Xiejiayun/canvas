@@ -264,3 +264,27 @@ test("reads the rollback baseline with the same REST API version used for deploy
   const versions = [...workflow.matchAll(/https:\/\/management\.azure\.com\$\{resource_id\}\?api-version=([0-9-]+)/gu)].map((match) => match[1]);
   assert.deepEqual(versions, ["2024-03-01", "2024-03-01", "2024-03-01"]);
 });
+
+test("drains interactive generation before writes and rollback and always releases the lease", () => {
+  const workflow = workspaceFile(".github/workflows/deploy-canvas.yml");
+  const acquire = workflow.indexOf("node scripts/canvas_generation_drain.mjs drain");
+  const secret = workflow.indexOf("az containerapp secret set");
+  const confirm = workflow.indexOf("node scripts/canvas_generation_drain.mjs assert");
+  const deploy = workflow.indexOf("      - name: Deploy both containers in one revision");
+  assert.ok(acquire > 0 && acquire < secret && secret < confirm && confirm < deploy);
+  const rollback = workflow.slice(workflow.indexOf("      - name: Drain generation before rollback"));
+  assert.ok(rollback.indexOf("node scripts/canvas_generation_drain.mjs drain") < rollback.indexOf("az rest"));
+  assert.ok(rollback.indexOf("node scripts/canvas_generation_drain.mjs assert") < rollback.indexOf("az rest"));
+  assert.match(rollback, /if: \$\{\{ always\(\) && steps\.generation-drain\.outcome/u);
+  assert.match(rollback, /node scripts\/canvas_generation_drain\.mjs resume/u);
+  assert.match(workflow, /bootstrap_generation_drain:[\s\S]*?default: false/u);
+  assert.equal((workflow.match(/github\.event_name == 'workflow_dispatch' && inputs\.bootstrap_generation_drain/gu) ?? []).length, 2);
+  const deploymentStep = workflow.slice(deploy, workflow.indexOf("      - name: Verify revision readiness"));
+  assert.match(deploymentStep, /timeout-minutes: 2/u);
+  const verification = workflow.slice(workflow.indexOf("      - name: Verify revision readiness"), workflow.indexOf("      - name: Drain generation before rollback"));
+  assert.match(verification, /timeout-minutes: 10/u);
+  const rollbackApply = workflow.slice(workflow.indexOf("      - name: Restore previous template"), workflow.indexOf("      - name: Verify rollback readiness"));
+  assert.match(rollbackApply, /timeout-minutes: 2/u);
+  const rollbackVerify = workflow.slice(workflow.indexOf("      - name: Verify rollback readiness"), workflow.indexOf("      - name: Resume generation"));
+  assert.match(rollbackVerify, /timeout-minutes: 10/u);
+});

@@ -10,6 +10,7 @@ import { readFile } from "node:fs/promises";
 
 import { createProductServer, type ApiHandler } from "./app.js";
 import { createGoogleAuthService } from "./google-auth.js";
+import { GenerationDeploymentGate, startGenerationDeploymentControl } from "./generation-deployment.js";
 
 const unavailableHandler: ApiHandler = async () => ({
   statusCode: 501,
@@ -45,7 +46,9 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
         developmentAuth: config.devAuthEnabled,
         developmentActorId: config.callerActorId,
       });
+      const generationDeploymentGate = new GenerationDeploymentGate();
       const app = await createProductServer({
+        generationDeploymentGate,
         ...(config.browserRunnerUrl === undefined || config.browserRunnerTokenFile === undefined ? {} : {
           htmlAppInspector: new HttpHtmlAppInspector({ baseUrl: config.browserRunnerUrl, tokenFile: config.browserRunnerTokenFile, timeoutMs: config.browserRunnerTimeoutMs }),
         }),
@@ -84,12 +87,15 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
           agentLifecycle: input.handler,
         },
       });
+      let deploymentControl: Awaited<ReturnType<typeof startGenerationDeploymentControl>> | undefined;
       return {
         async listen() {
+          if (config.nodeEnv === "production") deploymentControl = await startGenerationDeploymentControl(generationDeploymentGate);
           await app.listen({ host: config.host, port: config.port });
         },
         async close() {
-          await app.close();
+          try { await app.close(); }
+          finally { await deploymentControl?.close(); }
         },
       };
     },
