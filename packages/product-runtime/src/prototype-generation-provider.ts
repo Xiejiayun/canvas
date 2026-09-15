@@ -27,6 +27,7 @@ import { HtmlAppReviewUnavailableError } from "./html-app-quality.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
 import { HTML_DESIGN_ASSET_GUIDANCE, materializeHtmlDesignAssets } from "./html-design-assets.js";
 import { HTML_DESIGN_ICON_NAMES } from "./html-design-icon-catalog.js";
+import { HTML_DESIGN_MEDIA_GUIDANCE } from "./html-design-media.js";
 import { formatUiUxProMaxContext, materializeUiUxProMaxLicense, UI_UX_PRO_MAX_LICENSE_PATH } from "./ui-ux-pro-max.js";
 import { HTML_APP_DESIGN_SCHEMA, HTML_APP_DESIGN_PLANNING_PROMPT, HTML_APP_REVIEW_GUIDANCE, HTML_APP_PAGE_PLAN_SCHEMA, parseHtmlAppDesignBrief, formatHtmlAppDesignBrief, parseHtmlAppPagePlan, formatHtmlAppPagePlan, assertHtmlAppPagePlan, type HtmlAppDesignBrief, type HtmlAppPlannedPage } from "./html-app-design.js";
 import { generationImageGuidance, materializeGenerationImageAssets, parsePrototypeGenerationImages, type PrototypeGenerationImage } from "./generation-images.js";
@@ -469,7 +470,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       const publish = () => { if (nativeHtml) input.onProgress?.(structuredClone(progress)); };
       failProgress = () => { const active = progress.steps.find(step => step.status === "active"); if (active !== undefined) { active.status = "failed"; publish(); } };
       const request = async (prompt: string, schemaFormat: { name: string; strict: boolean; schema: unknown }, images: HtmlReviewImage[] = [], phase: "planning" | "page-planning" | "generation" | "review" = "generation"): Promise<string> => {
-        const instructions = phase === "planning" ? `${HTML_APP_DESIGN_PLANNING_PROMPT}\nAvailable Lucide icon names for this design step: select relevant exact names in visualDirection when they help the task. This is a reference catalog, not content to reproduce in the brief or App. The selected names resolve as canvas-assets/icons/NAME.svg.\n${HTML_DESIGN_ICON_NAMES}`
+        const instructions = phase === "planning" ? `${HTML_APP_DESIGN_PLANNING_PROMPT}\n${HTML_DESIGN_MEDIA_GUIDANCE}\nAvailable Lucide icon names for this design step: select relevant exact names in visualDirection when they help the task. This is a reference catalog, not content to reproduce in the brief or App. The selected names resolve as canvas-assets/icons/NAME.svg.\n${HTML_DESIGN_ICON_NAMES}`
           : phase === "page-planning" ? "Plan complete pages for a page-design deliverable. Return only the page-plan JSON matching the schema. Each page needs an exact HTML entrypoint, title, content goal, required real content and a deliberate composition. Use the selected visual direction. Include every requested page and preserve existing pages during a narrow edit. Do not write source or add simulated workflows to make the design clickable."
             : phase === "review" ? `${HTML_APP_REVIEW_GUIDANCE}\nReturn only the review JSON matching the schema. Do not return App source or a new design brief.` : prototypeGenerationInstructions(input);
         const referenceParts = (input.referenceImages ?? []).map(image => ({ mediaType: image.mediaType, base64: image.base64, width: image.width, height: image.height, label: `${image.role}: ${image.name}`, entrypoint: "User-supplied image", viewport: undefined }));

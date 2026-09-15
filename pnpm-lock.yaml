@@ -9,6 +9,21 @@ importers:
 
   .:
     devDependencies:
+      '@dicebear/core':
+        specifier: 9.4.3
+        version: 9.4.3
+      '@dicebear/identicon':
+        specifier: 9.4.2
+        version: 9.4.2(@dicebear/core@9.4.3)
+      '@dicebear/initials':
+        specifier: 9.4.2
+        version: 9.4.2(@dicebear/core@9.4.3)
+      '@dicebear/notionists':
+        specifier: 9.4.2
+        version: 9.4.2(@dicebear/core@9.4.3)
+      '@dicebear/open-peeps':
+        specifier: 9.4.2
+        version: 9.4.2(@dicebear/core@9.4.3)
       '@eslint/js':
         specifier: 9.39.4
         version: 9.39.4
@@ -4736,6 +4751,34 @@ packages:
       react:
         optional: true
 
+  '@dicebear/core@9.4.3':
+    resolution: {integrity: sha1-5FB4Hk74ZALLWXAkR/kusp++tq0=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@dicebear/core/-/core-9.4.3.tgz}
+    engines: {node: '>=18.0.0'}
+
+  '@dicebear/identicon@9.4.2':
+    resolution: {integrity: sha1-ty+PuYdCGFmLErA1Jtyt0FGzOEk=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@dicebear/identicon/-/identicon-9.4.2.tgz}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      '@dicebear/core': ^9.0.0
+
+  '@dicebear/initials@9.4.2':
+    resolution: {integrity: sha1-bqtkqZE+V9rEGlpQjy/mjH6yPBs=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@dicebear/initials/-/initials-9.4.2.tgz}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      '@dicebear/core': ^9.0.0
+
+  '@dicebear/notionists@9.4.2':
+    resolution: {integrity: sha1-n37oCneTq0IeB8dAvcA6fFu3vnA=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@dicebear/notionists/-/notionists-9.4.2.tgz}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      '@dicebear/core': ^9.0.0
+
+  '@dicebear/open-peeps@9.4.2':
+    resolution: {integrity: sha1-By37IMqdR6csQLoeG4mP6wlirhA=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@dicebear/open-peeps/-/open-peeps-9.4.2.tgz}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      '@dicebear/core': ^9.0.0
+
 snapshots:
 
   '@babel/code-frame@7.29.7':
@@ -8531,3 +8574,23 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.2.17
       react: 19.2.7
+
+  '@dicebear/core@9.4.3':
+    dependencies:
+      '@types/json-schema': 7.0.15
+
+  '@dicebear/identicon@9.4.2(@dicebear/core@9.4.3)':
+    dependencies:
+      '@dicebear/core': 9.4.3
+
+  '@dicebear/initials@9.4.2(@dicebear/core@9.4.3)':
+    dependencies:
+      '@dicebear/core': 9.4.3
+
+  '@dicebear/notionists@9.4.2(@dicebear/core@9.4.3)':
+    dependencies:
+      '@dicebear/core': 9.4.3
+
+  '@dicebear/open-peeps@9.4.2(@dicebear/core@9.4.3)':
+    dependencies:
+      '@dicebear/core': 9.4.3

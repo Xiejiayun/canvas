@@ -1,0 +1,72 @@
+{
+  "name": "Open Peeps",
+  "author": "Pablo Stanley",
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "sourcePage": "https://www.openpeeps.com/",
+  "retrievedAt": "2026-09-15",
+  "licenseEvidence": "Official site: Free for commercial and personal use under CC0 License. The library is in the public domain. You can copy, modify, distribute, remix and use the work, even for commercial purposes, without asking permission.",
+  "assetNotes": "Original full SVG files downloaded unchanged from direct links on the official Open Peeps site. These are Open Peeps website assets, not DiceBear-generated Open Peeps avatars.",
+  "items": [
+    {
+      "id": "peep-standing-1",
+      "title": "站姿 · 眼镜与假肢",
+      "path": "assets/open-peeps/peep-standing-1.svg",
+      "sourceUrl": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e536061519705b96fa8d804_peep-standing-1.svg",
+      "viewBox": "0 0 213 715",
+      "bytes": 67527,
+      "sha256": "e1407cb746080b97d0e8b73bd2919979148ac13e5312b446b22d669b8013e449",
+      "suggestedUse": "多样性与社区成员"
+    },
+    {
+      "id": "peep-standing-9",
+      "title": "站姿 · 休闲西装",
+      "path": "assets/open-peeps/peep-standing-9.svg",
+      "sourceUrl": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e5361568e2493c0fa0ae191_peep-standing-9.svg",
+      "viewBox": "0 0 249 672",
+      "bytes": 36626,
+      "sha256": "604e17c6380d4b2de328ff1d325ae9ae588f59ea8a62fcce567bc195e793a973",
+      "suggestedUse": "产品引导与人物介绍"
+    },
+    {
+      "id": "peep-standing-20",
+      "title": "站姿 · 衬衫",
+      "path": "assets/open-peeps/peep-standing-20.svg",
+      "sourceUrl": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e5362a27488c217864c784d_peep-standing-20.svg",
+      "viewBox": "0 0 213 706",
+      "bytes": 33028,
+      "sha256": "ba347f6a55ae2a4bf3e9e0b61d6e1aadfa250037396d1b6f844dc0d92dc75c19",
+      "suggestedUse": "团队介绍与欢迎页"
+    },
+    {
+      "id": "peep-sitting-10",
+      "title": "坐姿 · 跪坐",
+      "path": "assets/open-peeps/peep-sitting-10.svg",
+      "sourceUrl": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e535f0d9b55b01d2056cf00_peep-sitting-10.svg",
+      "viewBox": "0 0 324 484",
+      "bytes": 55765,
+      "sha256": "af8d7e0044c1fe1608bfa2754d0aaedbe812b5b9fe2ac74655242bf1b9d6f871",
+      "suggestedUse": "轻松的生活方式场景"
+    },
+    {
+      "id": "peep-sitting-12",
+      "title": "坐姿 · 盘腿微笑",
+      "path": "assets/open-peeps/peep-sitting-12.svg",
+      "sourceUrl": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e535f438becbf2fab5619bb_peep-sitting-12.svg",
+      "viewBox": "0 0 336 504",
+      "bytes": 39008,
+      "sha256": "1ec3e10269037194259dc76a43aca43e5f41129702b7ad0a1e2cabe6a0c36b5f",
+      "suggestedUse": "空状态与完成状态"
+    },
+    {
+      "id": "peep-17",
+      "title": "半身 · 眼镜与条纹衫",
+      "path": "assets/open-peeps/peep-17.svg",
+      "sourceUrl": "https://cdn.prod.website-files.com/5e51c674258ffe10d286d30a/5e53523cf3aa4b6f462b2ec0_peep-17.svg",
+      "viewBox": "0 0 240 324",
+      "bytes": 47643,
+      "sha256": "f78a4f7c9eac57d02fc9c757fae1a2a74730db261b81a810ce400772a949d769",
+      "suggestedUse": "作者简介与成员卡片"
+    }
+  ]
+}
