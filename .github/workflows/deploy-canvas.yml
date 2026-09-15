@@ -1,5 +1,9 @@
 name: Deploy Canvas
-run-name: Deploy Canvas from CI ${{ github.event.workflow_run.id || inputs.ci_run_id }}
+run-name: >-
+  Deploy Canvas · ${{ github.event_name == 'workflow_dispatch'
+    && format('Manual deployment (CI run {0})', inputs.ci_run_id)
+    || github.event.workflow_run.display_title
+    || format('CI #{0}', github.event.workflow_run.run_number) }}
 
 on:
   workflow_run:
