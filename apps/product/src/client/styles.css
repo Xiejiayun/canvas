@@ -225,6 +225,9 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
 .desktop-settings-dialog footer button.secondary { border-color: #d7d9dd; background: #fff; color: #303640; }
 .desktop-settings-dialog footer button:disabled { cursor: not-allowed; opacity: .48; }
 .desktop-settings-dialog .spin { animation: authSpin .8s linear infinite; }
+.desktop-settings-dialog footer button[aria-busy="true"] { opacity: 1; cursor: progress; }
+/* Keep the connection's only waiting indicator active when decorative motion is reduced. */
+.desktop-settings-dialog button[aria-busy="true"] .spin { animation: authSpin .8s linear infinite !important; }
 .desktop-account-content { display: grid; gap: 16px; padding: 22px 24px 24px; }
 .desktop-account-content > label { display: grid; gap: 7px; color: #303640; font-size: 11px; font-weight: 650; }
 .desktop-account-content > label input { width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid #d9dce1; border-radius: 10px; background: #fff; color: #17191e; font: inherit; font-size: 11px; outline: 0; }
