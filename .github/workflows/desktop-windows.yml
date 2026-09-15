@@ -19,13 +19,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10.33.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.14.1
           cache: pnpm
@@ -60,7 +60,7 @@ jobs:
         run: pnpm --filter @societas/desktop test:html-inspector
       - name: Upload desktop HTML inspection evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: canvas-desktop-html-inspection-${{ github.run_id }}
           if-no-files-found: warn
@@ -73,7 +73,7 @@ jobs:
         run: pnpm --filter @societas/desktop smoke:windows
       - name: Upload packaged app verification
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: canvas-windows-verification-${{ github.run_id }}
           if-no-files-found: ignore
@@ -86,7 +86,7 @@ jobs:
               $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
               "$hash  $($_.Name)"
             } | Set-Content apps/desktop/release/SHA256SUMS.txt -Encoding ascii
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: canvas-windows-${{ github.run_id }}
           if-no-files-found: error

@@ -19,7 +19,7 @@ jobs:
       group: ci-quality-${{ github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/setup-workspace
       - name: Check versions, lint, types and builds
         run: pnpm version:check && pnpm lint && pnpm typecheck && pnpm build
@@ -31,7 +31,7 @@ jobs:
       group: ci-tests-${{ github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/setup-workspace
         with:
           browsers: chromium firefox
@@ -45,7 +45,7 @@ jobs:
       group: ci-postgres-${{ github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/setup-workspace
       - name: Verify personal workspaces and durable Canvas sessions
         run: |
@@ -59,7 +59,7 @@ jobs:
       group: ci-renderer-performance-${{ github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/setup-workspace
         with:
           browsers: chromium
@@ -71,7 +71,7 @@ jobs:
 
       - name: Upload renderer performance evidence
         if: ${{ always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure') }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: canvas-performance-${{ github.sha }}-${{ github.run_attempt }}
           path: output/performance/canvas/
@@ -116,7 +116,7 @@ jobs:
 
       - name: Check out release metadata tooling
         if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Record the verified release images
         if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
@@ -127,7 +127,7 @@ jobs:
 
       - name: Publish verified release metadata
         if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: canvas-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/canvas-release/release.json
