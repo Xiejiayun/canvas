@@ -133,6 +133,18 @@ test("module-relative media and document-relative media use their actual URL bas
   assert.equal(files.length, 5);
 });
 
+test("valid hash characters in source directories retain their document URL semantics", () => {
+  for (const name of ["my-avatar", "notionists-01"]) {
+    const source = [
+      { path: "pages#team/index.html", content: '<!doctype html><img id="person" alt="Member"><script src="app.js"></script>' },
+      { path: "pages#team/app.js", content: 'document.querySelector("#person").src="canvas-assets/avatars/' + name + '.svg";' },
+      { path: "pages#team/canvas-assets/avatars/" + name + ".svg", content: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>' },
+    ];
+    assert.deepEqual(materializeHtmlDesignAssets(source), source);
+    validatePrototypeArtifactDocument({ ...document(source), entrypoint: "pages#team/index.html" });
+  }
+});
+
 test("media, icons and their notices share the canonical file/byte budgets without mutating failed input", () => {
   const full = [...index('<img src="' + avatar + '">'), ...Array.from({ length: MAX_HTML_APP_FILES - 1 }, (_, i) => ({ path: "note-" + i + ".txt", content: "" }))];
   const before = structuredClone(full);

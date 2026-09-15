@@ -31,7 +31,8 @@ function requestedMedia(files: readonly GeneratedSourceFile[]): Set<string> {
   const scan = (source: string, basePath: string) => {
     const references = source.matchAll(/(?:^|[\s"'\x60(=])((?:\.{1,2}\/|\/)*canvas-assets\/(?:avatars|illustrations)\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.svg(?:[?#][^\s"'\x60()<>]*)?)(?=$|[\s"'\x60()<>])/gu);
     for (const reference of references) {
-      const path = new URL(reference[1]!, ASSET_ORIGIN + basePath).pathname.slice(1);
+      const base = ASSET_ORIGIN + basePath.split("/").map(encodeURIComponent).join("/");
+      const path = decodeURIComponent(new URL(reference[1]!, base).pathname.slice(1));
       if (path.startsWith("canvas-assets/")) result.add(path);
     }
   };
