@@ -13,6 +13,7 @@ const DEPLOYMENT_OPTIONS = {
   resourceGroup: "canvas-rg",
   containerApp: "canvas",
   productImage: `registry.azurecr.io/canvas-product@sha256:${"a".repeat(64)}`,
+  productVersion: "1.2.3",
   browserRunnerImage: `registry.azurecr.io/canvas-browser-runner@sha256:${"b".repeat(64)}`,
   revisionSuffix: "release-123-1",
   copilotClientId: "public-copilot-client",
@@ -69,6 +70,7 @@ test("updates both existing images and Copilot files without rewriting secrets, 
   assert.deepEqual(template.volumes[0].secrets.slice(0, 2), before.properties.template.volumes[0].secrets);
   assert.deepEqual(template.containers[0].env.at(-1), { name: "GITHUB_COPILOT_REDIRECT_URI", value: "https://canvas.example.com/api/auth/github-copilot/callback" });
   assert.equal(prepared.metadata.secretReference, `github-copilot-client-secret=keyvaultref:https://canvas-kv.vault.azure.net/secrets/github-copilot-client-secret,identityref:${DEPLOYMENT_IDENTITY}`);
+  assert.equal(prepared.metadata.productVersion, DEPLOYMENT_OPTIONS.productVersion);
   assert.deepEqual(prepared.rollback, { properties: { template: { ...before.properties.template, revisionSuffix: "rollback-release-123-1" } } });
   assert.doesNotMatch(JSON.stringify(prepared), /redacted-direct-secret|keep-certificate|readonly|provisioningState/u);
 });
@@ -209,26 +211,72 @@ test("validates explicit production deployment variables without selecting a fal
   assert.throws(() => validateCanvasDeploymentEnvironment({ ...env, AZURE_CLIENT_ID: "private-credential-value" }), (error) => !error.message.includes("private-credential-value"));
 });
 
-test("verifies deployed health, Google configuration and protected Copilot endpoints without authenticating a user", async () => {
-  const routes = new Map([
+function deploymentRoutes() {
+  return new Map([
+    ["/", () => new Response(`<html><head><meta name="canvas-version" content="${DEPLOYMENT_OPTIONS.productVersion}"></head><body></body></html>`)],
     ["/health", () => Response.json({ status: "ok" })],
     ["/ready", () => Response.json({ status: "ready" })],
     ["/api/auth/config", () => Response.json({ googleEnabled: true, developmentAuth: false, accessRestricted: false })],
     ["/api/account/github-copilot", () => Response.json({ error: { code: "authentication_required" } }, { status: 401 })],
     ["/api/auth/github-copilot/callback", () => new Response(null, { status: 302, headers: { location: "/?copilotError=session_expired" } })],
   ]);
+}
+
+test("verifies the homepage version, health, Google configuration and protected Copilot endpoints without authenticating a user", async () => {
+  const routes = deploymentRoutes();
+  const checked = [];
+  const options = { productVersion: DEPLOYMENT_OPTIONS.productVersion };
   const fetchImpl = async (url, options) => {
+    checked.push(url.pathname);
     assert.equal(options.redirect, "manual");
     assert.equal(options.headers, undefined);
     return routes.get(url.pathname)();
   };
-  await verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl);
+  await verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl, options);
+  assert.deepEqual(checked, [...routes.keys()]);
   routes.set("/api/auth/config", () => Response.json({ googleEnabled: true, developmentAuth: false, accessRestricted: true }));
-  await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl), /invalid \/api\/auth\/config/u);
-  await verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl, { googleAccessRestricted: true });
+  await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl, options), /invalid \/api\/auth\/config/u);
+  await verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl, { ...options, googleAccessRestricted: true });
   routes.set("/api/auth/config", () => Response.json({ googleEnabled: true, developmentAuth: false, accessRestricted: false }));
   routes.set("/api/account/github-copilot", () => Response.json({}, { status: 404 }));
-  await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl), /HTTP 404/u);
+  await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl, options), /HTTP 404/u);
+});
+
+test("rejects a missing or malformed expected product version before preparing or contacting a deployment", async () => {
+  for (const productVersion of [undefined, "", "v1.2.3", "1.2", "01.2.3", "1.2.3-beta"]) {
+    assert.throws(() => prepareCanvasDeployment(existingCanvas(), { ...DEPLOYMENT_OPTIONS, productVersion }), /PRODUCT_VERSION/u);
+    let fetched = false;
+    await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", async () => { fetched = true; }, { productVersion }), /PRODUCT_VERSION/u);
+    assert.equal(fetched, false);
+  }
+});
+
+test("rejects a stale, missing, or ambiguous homepage version before accepting healthy API endpoints", async () => {
+  for (const head of [
+    '<meta name="canvas-version" content="1.2.2">',
+    '<meta name="other-version" content="1.2.3">',
+    '<meta name="canvas-version">',
+    '<meta name="canvas-version" content="1.2.3"><meta name="canvas-version" content="1.2.3">',
+  ]) {
+    const routes = deploymentRoutes();
+    routes.set("/", () => new Response(`<html><head>${head}</head><body></body></html>`));
+    const checked = [];
+    await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", async (url) => {
+      checked.push(url.pathname);
+      return routes.get(url.pathname)();
+    }, { productVersion: DEPLOYMENT_OPTIONS.productVersion }), /homepage product version; expected 1\.2\.3/u);
+    assert.deepEqual(checked, ["/"]);
+  }
+});
+
+test("accepts equivalent version meta attribute ordering and rejects unsuccessful homepage responses", async () => {
+  const routes = deploymentRoutes();
+  const fetchImpl = async (url) => routes.get(url.pathname)();
+  const options = { productVersion: DEPLOYMENT_OPTIONS.productVersion };
+  routes.set("/", () => new Response("<html><head><meta content='1.2.3' name='canvas-version' /></head></html>"));
+  await verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl, options);
+  routes.set("/", () => new Response(null, { status: 503 }));
+  await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl, options), /for \/: HTTP 503/u);
 });
 
 test("deploys verified image inputs to the existing production app and keeps bootstrap deployment manual", () => {

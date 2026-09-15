@@ -1,4 +1,5 @@
 import { GENERATION_REQUEST_BODY_LIMIT } from "./src/generation-request-limits";
+import { version as canvasVersion } from "../../package.json";
 
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -110,7 +111,10 @@ function llmPrototypeDevelopmentApi(): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: mode === "desktop" ? "./" : "/",
-  plugins: [react(), tailwindcss(), llmPrototypeDevelopmentApi()],
+  plugins: [react(), tailwindcss(), llmPrototypeDevelopmentApi(), {
+    name: "canvas-product-version",
+    transformIndexHtml: () => [{ tag: "meta", attrs: { name: "canvas-version", content: canvasVersion }, injectTo: "head" }],
+  }],
   build: {
     outDir: "dist/client",
     emptyOutDir: true,

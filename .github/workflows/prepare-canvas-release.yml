@@ -1,0 +1,38 @@
+name: Prepare Canvas release
+run-name: Prepare Canvas release · ${{ github.event.head_commit.message }}
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: canvas-release-preparation
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - name: Prepare or reuse the release version
+        id: version
+        run: node scripts/prepare_canvas_release.mjs prepare
+      # GITHUB_TOKEN pushes do not trigger workflows, so dispatch the prepared source explicitly.
+      - name: Start CI for the prepared release
+        if: steps.version.outputs.dispatch_ci == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.version.outputs.release_sha }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main -f expected_source_sha="$RELEASE_SHA"

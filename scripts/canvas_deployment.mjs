@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const COPILOT_SECRET = "github-copilot-client-secret";
 
 function requireValue(value, name, pattern) {
@@ -60,6 +61,7 @@ export function prepareCanvasDeployment(resource, options) {
   const expectedResourceId = `/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.App/containerApps/${containerApp}`;
   if (resource.id.toLowerCase() !== expectedResourceId.toLowerCase() || resource.name?.toLowerCase() !== containerApp.toLowerCase()) throw new Error("Existing Container App does not match the configured subscription, resource group and app.");
   requireValue(options.revisionSuffix, "revision suffix", /^[a-z0-9][a-z0-9-]{0,39}$/u);
+  const productVersion = requireValue(options.productVersion, "PRODUCT_VERSION", RELEASE_VERSION);
   requireValue(options.copilotClientId, "COPILOT_CLIENT_ID", /^[A-Za-z0-9_.-]{1,128}$/u);
   if (resource.properties?.configuration?.activeRevisionsMode !== "Single") throw new Error("Existing Canvas deployment requires Single revision mode.");
   if (resource.properties.provisioningState !== "Succeeded" || typeof resource.properties.latestRevisionName !== "string" || resource.properties.latestRevisionName === "" || resource.properties.latestRevisionName !== resource.properties.latestReadyRevisionName) throw new Error("Existing Canvas revision must be successfully provisioned and ready before preparing a rollback template.");
@@ -112,13 +114,19 @@ export function prepareCanvasDeployment(resource, options) {
   return {
     patch: { properties: { template } },
     rollback: { properties: { template: { ...originalTemplate, revisionSuffix: `rollback-${options.revisionSuffix}` } } },
-    metadata: { resourceId: expectedResourceId, productUrl: publicUrl.origin, secretReference, revisionName: `${containerApp}--${options.revisionSuffix}`, googleAccessRestricted },
+    metadata: { resourceId: expectedResourceId, productUrl: publicUrl.origin, productVersion, secretReference, revisionName: `${containerApp}--${options.revisionSuffix}`, googleAccessRestricted },
   };
 }
 
 export async function verifyCanvasDeploymentEndpoints(productUrl, fetchImpl = fetch, options = {}) {
+  const productVersion = requireValue(options.productVersion, "PRODUCT_VERSION", RELEASE_VERSION);
   const googleAccessRestricted = options.googleAccessRestricted ?? false;
   if (typeof googleAccessRestricted !== "boolean") throw new Error("googleAccessRestricted must be a boolean.");
+  const homepage = await fetchImpl(new URL("/", productUrl), { redirect: "manual", signal: AbortSignal.timeout(15_000) });
+  if (homepage.status !== 200) throw new Error(`Canvas deployment check failed for /: HTTP ${homepage.status}.`);
+  const versionTags = ((await homepage.text()).match(/<meta\b[^>]*>/giu) ?? []).filter((tag) => /\sname\s*=\s*["']canvas-version["']/iu.test(tag));
+  const advertisedVersion = versionTags[0]?.match(/\scontent\s*=\s*["']([^"']*)["']/iu)?.[1];
+  if (versionTags.length !== 1 || advertisedVersion !== productVersion) throw new Error(`Canvas deployment returned an invalid homepage product version; expected ${productVersion}.`);
   const checks = [
     ["/health", 200, (body) => body.status === "ok"],
     ["/ready", 200, (body) => body.status === "ready"],
@@ -145,6 +153,7 @@ if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === imp
         resourceGroup: process.env.AZURE_RESOURCE_GROUP,
         containerApp: process.env.AZURE_CONTAINER_APP,
         productImage: process.env.PRODUCT_IMAGE,
+        productVersion: process.env.PRODUCT_VERSION,
         browserRunnerImage: process.env.BROWSER_RUNNER_IMAGE,
         revisionSuffix: process.env.REVISION_SUFFIX,
         copilotClientId: process.env.COPILOT_CLIENT_ID,
@@ -153,7 +162,7 @@ if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === imp
       for (const [path, value] of [[patchPath, prepared.patch], [rollbackPath, prepared.rollback], [metadataPath, prepared.metadata]]) writeFileSync(path, JSON.stringify(value), { mode: 0o600 });
     } else if (command === "verify" && paths.length === 1) {
       const release = JSON.parse(readFileSync(paths[0], "utf8"));
-      await verifyCanvasDeploymentEndpoints(release.productUrl, fetch, { googleAccessRestricted: release.googleAccessRestricted });
+      await verifyCanvasDeploymentEndpoints(release.productUrl, fetch, { productVersion: release.productVersion, googleAccessRestricted: release.googleAccessRestricted });
     } else throw new Error("Usage: canvas_deployment.mjs validate | prepare <snapshot> <patch> <rollback> <metadata> | verify <metadata>");
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Canvas deployment preparation failed.");

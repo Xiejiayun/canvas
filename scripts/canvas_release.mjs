@@ -1,4 +1,4 @@
-/* global AbortSignal, fetch */
+/* global AbortSignal, fetch, URL */
 import console from "node:console";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -6,6 +6,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 const CI_WORKFLOW = ".github/workflows/ci.yml";
+const PRODUCT_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const METADATA_KEYS = ["repository", "repositoryId", "workflow", "runId", "runAttempt", "sourceSha", "event"];
 const positiveId = (value) => typeof value === "string" && /^[1-9][0-9]*$/u.test(value) && Number.isSafeInteger(Number(value));
 
@@ -39,10 +40,10 @@ export function validateCiRun(run, context) {
   }
   if (context.eventName === "workflow_run") {
     const eventRun = context.eventRun;
-    if (metadata.event !== "push" || !eventRun ||
+    if (!["push", "workflow_dispatch"].includes(metadata.event) || !eventRun ||
         ["id", "run_attempt", "head_sha", "path", "event", "head_branch", "status", "conclusion"].some((key) => run[key] !== eventRun[key]) ||
         eventRun.head_repository?.full_name !== context.repository || String(eventRun.head_repository?.id) !== context.repositoryId) {
-      throw new Error("CI run does not match the triggering main push and attempt.");
+      throw new Error("CI run does not match the triggering main release and attempt.");
     }
   } else if (context.eventName !== "workflow_dispatch") {
     throw new Error("Unsupported deployment trigger.");
@@ -73,18 +74,20 @@ export function releaseArtifactName(metadata) {
 
 export function createReleaseManifest(metadata, images) {
   validateMetadata(metadata);
+  if (typeof images.productVersion !== "string" || !PRODUCT_VERSION.test(images.productVersion)) throw new Error("Release requires a valid product version.");
   for (const [key, repository] of [["productImage", "canvas-product"], ["browserRunnerImage", "canvas-browser-runner"]]) {
     if (typeof images[key] !== "string" || !new RegExp(`^[a-z0-9.-]+\\.azurecr\\.io/${repository}@sha256:[a-f0-9]{64}$`, "u").test(images[key])) {
       throw new Error(`${key} must be the verified digest-pinned image.`);
     }
   }
   if (images.productImage.split("/")[0] !== images.browserRunnerImage.split("/")[0]) throw new Error("Release images must share one registry.");
-  return { ...metadata, productImage: images.productImage, browserRunnerImage: images.browserRunnerImage };
+  return { ...metadata, productVersion: images.productVersion, productImage: images.productImage, browserRunnerImage: images.browserRunnerImage };
 }
 
-export function validateReleaseManifest(manifest, source) {
+export function validateReleaseManifest(manifest, source, expectedProductVersion) {
   validateMetadata(source);
   if (!manifest || METADATA_KEYS.some((key) => manifest[key] !== source[key])) throw new Error("Release artifact does not match the verified CI run, attempt and source SHA.");
+  if (manifest.productVersion !== expectedProductVersion) throw new Error("Release product version does not match the verified source package.json.");
   return createReleaseManifest(source, manifest);
 }
 
@@ -106,7 +109,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       writeJson(firstPath, createReleaseManifest({
         repository: env.GITHUB_REPOSITORY, repositoryId: env.GITHUB_REPOSITORY_ID, workflow: CI_WORKFLOW,
         runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, sourceSha: env.GITHUB_SHA, event: env.GITHUB_EVENT_NAME,
-      }, { productImage: env.PRODUCT_IMAGE, browserRunnerImage: env.BROWSER_RUNNER_IMAGE }));
+      }, { productVersion: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version, productImage: env.PRODUCT_IMAGE, browserRunnerImage: env.BROWSER_RUNNER_IMAGE }));
     } else if (command === "resolve") {
       const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
       const source = await resolveVerifiedCiRun({
@@ -116,8 +119,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       writeJson(firstPath, source);
       writeOutputs({ source_sha: source.sourceSha, run_id: source.runId, run_attempt: source.runAttempt, artifact_name: releaseArtifactName(source) });
     } else if (command === "verify") {
-      const release = validateReleaseManifest(JSON.parse(readFileSync(secondPath, "utf8")), JSON.parse(readFileSync(firstPath, "utf8")));
-      writeOutputs({ product_image: release.productImage, browser_runner_image: release.browserRunnerImage });
+      const release = validateReleaseManifest(JSON.parse(readFileSync(secondPath, "utf8")), JSON.parse(readFileSync(firstPath, "utf8")), JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+      writeOutputs({ product_image: release.productImage, browser_runner_image: release.browserRunnerImage, product_version: release.productVersion });
     } else {
       throw new Error("Usage: canvas_release.mjs create <manifest> | resolve <source> | verify <source> <manifest>");
     }
