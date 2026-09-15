@@ -32,6 +32,7 @@ const referenceExamples = [
   { intent: "Mobile work items reference example", scenario: "work-items", preset: "mobile" },
   { intent: "Mobile service booking reference example", scenario: "booking", preset: "mobile" },
 ] as const;
+const referenceTask = (intent: string) => `Review ${intent}`;
 interface CanvasSummary { canvasId: string; title: string; prototypeCount: number; updatedAt: string }
 interface WorkspaceRead { boardId: string; prototypes: Array<{ revision: { artifactId: string; revisionId: string; document: UiPrototypeDocument } }> }
 interface GenerationGate { entered: boolean; continued: boolean; blocked: Promise<void>; release(): void }
@@ -92,10 +93,10 @@ async function main() {
   const list = async () => (await api<{ canvases: CanvasSummary[] }>("/canvases")).canvases;
   const workspace = (canvasId: string) => api<WorkspaceRead>(`/workspace?boardId=${encodeURIComponent(canvasId)}`);
   async function assertLists(count: number) {
-    await waitFor(`document.querySelectorAll('.session-list .session-card').length === ${count} && document.querySelectorAll('.home-recent-card').length === ${count}`);
+    await waitFor(`document.querySelectorAll('.session-list .session-card').length === ${Math.min(count, 4)} && document.querySelectorAll('.home-recent-card').length === ${count}`);
     const titles = await browser!.evaluate<{ history: string[]; recent: string[] }>("({history:[...document.querySelectorAll('.session-card strong')].map(node=>node.textContent),recent:[...document.querySelectorAll('.home-recent-card strong')].map(node=>node.textContent)})");
-    assert.deepEqual(titles.history, titles.recent, "History and Recent must contain the same canvases in the same order.");
-    assert.deepEqual(titles.history, (await list()).map((canvas) => canvas.title));
+    assert.deepEqual(titles.history, titles.recent.slice(0, 4), "The four sidebar shortcuts must match the most recent canvases in order.");
+    assert.deepEqual(titles.recent, (await list()).map((canvas) => canvas.title));
   }
   async function home(count: number) {
     await browser!.evaluate("document.querySelector('[aria-label=\"Back to sessions\"]').click()");
@@ -106,6 +107,16 @@ async function main() {
     await browser!.evaluate(`(() => { const input = document.querySelector('[aria-label="Creation prompt"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(intent)}); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await waitFor(`document.querySelector('[aria-label="Creation prompt"]')?.defaultValue === ${JSON.stringify(intent)} && document.querySelector('[aria-label="Create session"]')?.disabled === false`);
     await browser!.evaluate("document.querySelector('[aria-label=\"Creation prompt\"]').form.requestSubmit()");
+  }
+  async function assertConversation(intent: string, requirePrompt = false) {
+    const conversation = await browser!.evaluate<{ threadExists: boolean; prompts: string[]; tasks: string[]; text: string }>("({threadExists:document.querySelector('.canvas-assistant .assistant-thread') !== null,prompts:[...document.querySelectorAll('.canvas-assistant .assistant-message.user p')].map(node=>node.textContent),tasks:[...document.querySelectorAll('.canvas-assistant .codex-progress li>span:last-child')].map(node=>node.textContent),text:document.querySelector('.canvas-assistant .assistant-thread')?.textContent ?? ''})");
+    assert.ok(conversation.threadExists, "Conversation isolation must be checked against an existing chat panel.");
+    if (requirePrompt) assert.deepEqual(conversation.prompts, [intent], "A completed Canvas must show its own user conversation.");
+    assert.ok(conversation.prompts.every((prompt) => prompt === intent), "A reopened Canvas must never show another Canvas conversation.");
+    for (const example of referenceExamples.filter((example) => example.intent !== intent)) {
+      assert.ok(!conversation.text.includes(example.intent), "Another Canvas prompt or review task must not leak into this conversation.");
+    }
+    return conversation;
   }
   async function open(canvas: CanvasSummary, from: "history" | "recent") {
     const selector = from === "history" ? ".session-card" : ".home-recent-card";
@@ -148,7 +159,12 @@ async function main() {
         if (generation && typeof raw === "object" && raw !== null && "body" in raw && typeof raw.body === "object" && raw.body !== null) {
           const body = raw.body as Record<string, unknown>;
           const example = referenceExamples.find((item) => item.intent === body.intent && item.preset === body.kind && body.scope === "project");
-          if (example !== undefined) return input.workspaceHandler({ ...raw, body: { ...body, referenceScenario: example.scenario } }, ...rest);
+          if (example !== undefined) {
+            const result = await input.workspaceHandler({ ...raw, body: { ...body, referenceScenario: example.scenario } }, ...rest);
+            // Reference generation has no model TODOs; exercise the real progress stream with a deterministic review task.
+            rest[2]?.({ sources: [], steps: [{ id: "reference-review", label: referenceTask(example.intent), status: "complete" }] });
+            return result;
+          }
         }
         return input.workspaceHandler(raw, ...rest);
       };
@@ -196,7 +212,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     await screenshot("01-legacy-listed.png");
     const createdIds: string[] = [];
     for (const [index, example] of referenceExamples.slice(0, 3).entries()) {
-      const gate = index === 0 ? holdNextGeneration() : undefined;
+      const gate = index < 2 ? holdNextGeneration() : undefined;
       await createFromPrompt(example.intent);
       if (gate !== undefined) {
         await waitFor("document.querySelectorAll('.prototype-frame.generating').length === 1 && new URL(location.href).searchParams.has('canvasId')");
@@ -207,16 +223,29 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
         const canvasId = await browser.evaluate<string>("new URL(location.href).searchParams.get('canvasId')");
         const placeholderId = await browser.evaluate<string>("document.querySelector('.prototype-frame.generating').dataset.prototype");
         assert.equal((await workspace(canvasId)).prototypes.length, 0, "The generation must remain blocked before any artifact is written.");
-        await screenshot("02-pending-before-home.png");
-        await home(2);
-        const pendingCanvas = (await list()).find((canvas) => canvas.canvasId === canvasId);
-        assert.ok(pendingCanvas);
-        assert.equal(pendingCanvas.prototypeCount, 0);
-        await browser.evaluate(`([...document.querySelectorAll('.session-card')].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(pendingCanvas.title)})).click()`);
-        await waitFor(`document.querySelector('.prototype-frame.generating')?.dataset.prototype === ${JSON.stringify(placeholderId)} && new URL(location.href).searchParams.get('canvasId') === ${JSON.stringify(canvasId)}`);
-        assert.equal((await workspace(canvasId)).prototypes.length, 0);
-        assert.equal(gate.continued, false, "Reopening the pending canvas must not release the generation barrier.");
-        await screenshot("02-pending-reopened-same-placeholder.png");
+        if (index === 1) {
+          const pendingConversation = await browser.evaluate<{ threadExists: boolean; working: number; prompts: string[]; reviews: number; tasks: string[]; text: string }>("({threadExists:document.querySelector('.canvas-assistant .assistant-thread') !== null,working:document.querySelectorAll('.canvas-assistant .assistant-review.working').length,prompts:[...document.querySelectorAll('.canvas-assistant .assistant-message.user p')].map(node=>node.textContent),reviews:document.querySelectorAll('.canvas-assistant .assistant-review:not(.working)').length,tasks:[...document.querySelectorAll('.canvas-assistant .codex-progress li>span:last-child')].map(node=>node.textContent),text:document.querySelector('.canvas-assistant .assistant-thread')?.textContent ?? ''})");
+          assert.ok(pendingConversation.threadExists, "B's chat panel must exist while checking isolation.");
+          assert.equal(pendingConversation.working, 1, "B's chat panel must show its current generation.");
+          assert.deepEqual(pendingConversation.prompts, [], "Creating B directly from Home must clear A's conversation before B finishes.");
+          assert.equal(pendingConversation.reviews, 0, "Creating B must not display A's completed review.");
+          assert.deepEqual(pendingConversation.tasks, [], "Creating B must not display A's completed TODOs.");
+          assert.ok(!pendingConversation.text.includes(referenceExamples[0].intent));
+          await screenshot("03-new-canvas-pending-isolated-conversation.png");
+          report.conversationIsolation = { previousCanvasId: createdIds[0], pendingCanvasId: canvasId, directHomeSubmission: true, artifactsBeforeRelease: 0, pendingConversation, reviewTaskFixture: "deterministic reference review sent over the real HTTP progress stream" };
+          await checkpoint("new-canvas-conversation-isolated-before-generation-completes");
+        } else {
+          await screenshot("02-pending-before-home.png");
+          await home(2);
+          const pendingCanvas = (await list()).find((canvas) => canvas.canvasId === canvasId);
+          assert.ok(pendingCanvas);
+          assert.equal(pendingCanvas.prototypeCount, 0);
+          await browser.evaluate(`([...document.querySelectorAll('.session-card')].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(pendingCanvas.title)})).click()`);
+          await waitFor(`document.querySelector('.prototype-frame.generating')?.dataset.prototype === ${JSON.stringify(placeholderId)} && new URL(location.href).searchParams.get('canvasId') === ${JSON.stringify(canvasId)}`);
+          assert.equal((await workspace(canvasId)).prototypes.length, 0);
+          assert.equal(gate.continued, false, "Reopening the pending canvas must not release the generation barrier.");
+          await screenshot("02-pending-reopened-same-placeholder.png");
+        }
         gate.release();
         await waitFor("document.querySelectorAll('.prototype-frame:not(.generating):not(.failed)').length === 1 && document.querySelector('.sync-badge')?.textContent === 'saved'", 120_000);
         assert.equal(gate.continued, true);
@@ -224,14 +253,17 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
         assert.equal(generated.prototypes.length, 1);
         assert.equal(await browser.evaluate("document.querySelector('.prototype-frame').dataset.prototype"), generated.prototypes[0]!.revision.artifactId, "The pending creation must finish visibly without a page refresh.");
         assert.deepEqual(await workspace(config.boardId), legacyBefore);
-        report.pendingNavigation = { canvasId, placeholderId, artifactsBeforeRelease: 0, samePlaceholderAfterReopen: true, visibleResultWithoutRefresh: true };
-        await checkpoint("pending-generation-survives-home-and-same-card-reopen");
+        if (index === 0) {
+          report.pendingNavigation = { canvasId, placeholderId, artifactsBeforeRelease: 0, samePlaceholderAfterReopen: true, visibleResultWithoutRefresh: true };
+          await checkpoint("pending-generation-survives-home-and-same-card-reopen");
+        }
       }
       await waitFor("document.querySelectorAll('.prototype-frame:not(.generating):not(.failed)').length === 1 && document.querySelector('.sync-badge')?.textContent === 'saved'", 120_000);
       const canvasId = await browser.evaluate<string>("new URL(location.href).searchParams.get('canvasId')");
       assert.ok(canvasId && canvasId !== config.boardId && !createdIds.includes(canvasId), "Each homepage creation needs a distinct durable Canvas id.");
       createdIds.push(canvasId);
       assert.equal((await workspace(canvasId)).prototypes.length, 1);
+      assert.deepEqual((await assertConversation(example.intent, true)).tasks, [referenceTask(example.intent)], "Each completed Canvas must have its own review TODO before navigating Home.");
       await screenshot(`0${index + 2}-new-canvas.png`);
       await home(index + 2);
       await checkpoint(`created-${index + 1}-independent-canvas`);
@@ -245,10 +277,13 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     const documentsBefore: Record<string, WorkspaceRead> = {};
     for (const [index, canvas] of canvases.entries()) {
       documentsBefore[canvas.canvasId] = await open(canvas, index % 2 === 0 ? "history" : "recent");
+      const exampleIndex = createdIds.indexOf(canvas.canvasId);
+      if (exampleIndex !== -1) await assertConversation(referenceExamples[exampleIndex]!.intent);
+      if (exampleIndex === 0 || exampleIndex === 1) await screenshot(`05-reopened-canvas-${exampleIndex === 0 ? "a" : "b"}-isolated-conversation.png`);
       await home(4);
     }
     assert.deepEqual(await workspace(config.boardId), legacyBefore, "New canvases must preserve the preexisting legacy board.");
-    await checkpoint("all-four-reopened-with-isolated-artifacts");
+    await checkpoint("all-four-reopened-with-isolated-artifacts-and-conversations");
 
     const editedCanvas = canvases.find((canvas) => canvas.canvasId === createdIds[0])!;
     const beforeEdit = await open(editedCanvas, "recent");
@@ -294,9 +329,12 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     for (const canvas of canvases) {
       const reopened = await open(canvas, "history");
       assert.deepEqual(reopened, canvas.canvasId === editedCanvas.canvasId ? editedWorkspace : documentsBefore[canvas.canvasId]);
+      const exampleIndex = createdIds.indexOf(canvas.canvasId);
+      if (exampleIndex !== -1) await assertConversation(referenceExamples[exampleIndex]!.intent);
       await home(4);
     }
     assert.deepEqual(await Promise.all(canvases.map((canvas) => boards.getLatestBoardSnapshot(canvas.canvasId))), snapshots, "Restart and reopening must preserve exact saved Board snapshots.");
+    await checkpoint("backend-restart-preserved-isolated-canvases");
     failNextGeneration = true;
     await createFromPrompt(referenceExamples[3].intent);
     await waitFor(`document.querySelector('.prototype-frame.failed')?.textContent.includes(${JSON.stringify(expectedGenerationError)}) === true`);
@@ -315,7 +353,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     assert.ok((workspaceReads.get(failedCanvasId) ?? 0) > readsBeforeReopen, "Reopening the failed initial generation must read the saved empty Board through HTTP.");
     await screenshot("10-failed-canvas-reopened-empty.png");
     await home(5);
-    await browser.evaluate("document.querySelector('[aria-label=\"New session\"]').click()");
+    await browser.evaluate("document.querySelector('.new-session').click()");
     await waitFor("document.querySelector('[aria-label=\"Creation prompt\"]')?.value === '' && !new URL(location.href).searchParams.has('canvasId')");
     assert.equal((await list()).length, 5, "New session must reset the composer without creating another empty Canvas.");
     const previousCanvas = canvases[0]!;
@@ -329,7 +367,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     const expectedBrowserErrors = browserErrors.filter((error) => error === `Error: ${expectedGenerationError}`);
     const unexpectedBrowserErrors = browserErrors.filter((error) => error !== `Error: ${expectedGenerationError}`);
     assert.deepEqual(unexpectedBrowserErrors, []);
-    Object.assign(report, { status: "passed", editedCanvasId: editedCanvas.canvasId, editedArtifactId: artifactId, editedNodeId: textNode.id, editedText, browserErrors, expectedBrowserErrors, unexpectedBrowserErrors, checks: ["legacy Board discovered", "pending generation retains its placeholder across Home and same-card reopening and completes without refresh", "three homepage creations have unique Canvas ids", "History and Recent each contain four entries", "both lists reopen only the selected artifact", "URL canvasId selects saved Board", "visible text edit saved to immutable PostgreSQL revision", "other canvases unchanged", "page refresh preserves saved content", "backend restart preserves all four canvases and exact snapshots", "a failed initial generation reopens its durable empty Canvas and permits new-session and existing-canvas navigation"] });
+    Object.assign(report, { status: "passed", editedCanvasId: editedCanvas.canvasId, editedArtifactId: artifactId, editedNodeId: textNode.id, editedText, browserErrors, expectedBrowserErrors, unexpectedBrowserErrors, checks: ["legacy Board discovered", "pending generation retains its placeholder across Home and same-card reopening and completes without refresh", "direct Home submission clears the previous conversation and completed TODOs before the new generation completes", "created and reopened canvases display only their own conversations, including after backend restart", "three homepage creations have unique Canvas ids", "History and Recent each contain four entries", "both lists reopen only the selected artifact", "URL canvasId selects saved Board", "visible text edit saved to immutable PostgreSQL revision", "other canvases unchanged", "page refresh preserves saved content", "backend restart preserves all four canvases and exact snapshots", "a failed initial generation reopens its durable empty Canvas and permits new-session and existing-canvas navigation"] });
     await checkpoint("passed");
   } catch (error) {
     Object.assign(report, { status: "failed", error: describeError(error) });

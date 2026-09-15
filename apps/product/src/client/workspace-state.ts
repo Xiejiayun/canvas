@@ -592,6 +592,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         projectName: state.intent.trim().slice(0, 42) || "Untitled project",
         prototypes: [placeholder],
         frames: [],
+        conversations: [],
         selection: { prototypeId: placeholder.id, nodeIds: [] },
         pendingSavePrototypeIds: [],
         editSequenceByPrototype: {},
