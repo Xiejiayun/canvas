@@ -277,12 +277,12 @@ async function main() {
     await appEditor.getByRole("textbox", { name: "Text content", exact: true }).fill("Atlas Tasks Edited");
     await appEditor.getByRole("heading", { level: 2, name: "Edit Atlas Tasks", exact: true }).click();
     await page.keyboard.press("Escape");
-    assert.equal(await appEditor.getByRole("textbox", { name: "Text content", exact: true }).inputValue(), "Atlas Tasks Edited", "Clearing Canvas selection must retain the editor draft");
+    assert.equal(await appEditor.getByRole("textbox", { name: "Text content", exact: true }).inputValue(), "Atlas Tasks Edited", "Escape must retain the editor draft");
     await page.getByRole("button", { name: "Workflow builder · server required", exact: true }).click();
     await appEditor.waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Artifact canvas", exact: true }).click();
     assert.equal(await appEditor.getByRole("textbox", { name: "Text content", exact: true }).inputValue(), "Atlas Tasks Edited", "Switching views must retain the editor draft");
-    await checked("empty content can be retyped and unsaved edits survive selection and view changes");
+    await checked("empty content can be retyped and unsaved edits survive Escape and workspace navigation");
     await appEditor.getByRole("textbox", { name: "Text color", exact: true }).fill("#123456");
     await appEditor.getByRole("button", { name: "Save changes", exact: true }).click();
     await until(async () => {

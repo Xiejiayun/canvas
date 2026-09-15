@@ -16,7 +16,7 @@ it("replaces and saves iPhone frames, keeps source intact, and previews interact
   const code = `import React,{useReducer,useState} from 'react';import{createRoot}from'react-dom/client';
     import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';
     import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{prototypeFromRevisionResponse,prototypeDocumentForContext}from'/src/client/product-adapter.ts';
-    import'/src/client/styles.css';
+    import'/src/client/styles.css';import'/src/client/home.css';
     const original=${JSON.stringify(document)};const document=JSON.parse(sessionStorage.getItem('device-frame-document')||'null')||original;
     const prototype=prototypeFromRevisionResponse({revisionId:'revision-pocket',revisionNumber:1,status:'draft',document});
     const initial=createInitialWorkspaceState({projectName:'Mobile design studio',intent:'Design a calm iOS planner',prototypes:[prototype],conversations:[]});initial.selection={prototypeId:prototype.id,nodeIds:[]};initial.promptScope='prototype';
@@ -54,13 +54,17 @@ it("replaces and saves iPhone frames, keeps source intact, and previews interact
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
     const canvasPicker = page.locator('.prototype-chrome select[aria-label="Device frame"]');
     await canvasPicker.waitFor({ timeout: 20_000 }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
-    const expectSavedDevice = async (id: string, width: number, height: number) => {
+    const expectSavedDevice = async (id: string, width: number, height: number, canvasVisible = true) => {
       await page.waitForFunction(`window.canonical.deviceFrame === '${id}' && window.canonical.defaultViewport.width === ${width} && window.canonical.defaultViewport.height === ${height}`);
-      expect(await canvasPicker.inputValue()).toBe(id);
       expect(await page.evaluate("window.canonical.files")).toEqual(document.files);
       expect(await page.evaluate("window.canonical.purpose")).toBe("design");
       expect(await page.evaluate("window.canonical.entrypoint")).toBe("index.html");
-      expect(await page.locator(`.react-flow .device-frame[data-device-frame="${id}"] .device-frame-screen`).evaluate((element: HTMLElement) => ({ width: element.clientWidth, height: element.clientHeight }))).toEqual({ width, height });
+      if (canvasVisible) {
+        expect(await canvasPicker.inputValue()).toBe(id);
+        expect(await page.locator(`.react-flow .device-frame[data-device-frame="${id}"] .device-frame-screen`).evaluate((element: HTMLElement) => ({ width: element.clientWidth, height: element.clientHeight }))).toEqual({ width, height });
+      } else {
+        expect(await page.locator(".canvas-workspace:visible, .canvas-tool-dock:visible, .selection-hud:visible").count()).toBe(0);
+      }
     };
     await expectSavedDevice("iphone-16-pro", 402, 874);
     await canvasPicker.selectOption("iphone-16-pro-max");
@@ -75,17 +79,35 @@ it("replaces and saves iPhone frames, keeps source intact, and previews interact
     await expectSavedDevice("iphone-16-pro-max", 440, 956);
 
     await page.getByRole("button", { name: "Edit App", exact: true }).click();
-    const editor = page.getByRole("complementary", { name: "App editor", exact: true });
+    const editor = page.getByRole("region", { name: "App editor", exact: true });
+    await editor.waitFor();
+    expect(await editor.evaluate((element: HTMLElement) => element.closest("main.session-canvas") !== null && !element.matches(":modal"))).toBe(true);
+    expect(await page.getByRole("dialog", { name: "App editor", exact: true }).count()).toBe(0);
+    await editor.getByRole("button", { name: "Settings", exact: true }).click();
     const editorPicker = editor.getByRole("combobox", { name: "Device frame", exact: true });
     await editorPicker.selectOption("iphone-se-3");
-    await expectSavedDevice("iphone-se-3", 375, 667);
+    await expectSavedDevice("iphone-se-3", 375, 667, false);
     expect(await editor.getByRole("spinbutton", { name: "App viewport width", exact: true }).inputValue()).toBe("375");
     expect(await editor.getByRole("spinbutton", { name: "App viewport height", exact: true }).inputValue()).toBe("667");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await editor.getByRole("button", { name: "Content", exact: true }).click();
+    await editor.locator('.device-preview-fit').waitFor({ state: "visible" });
+    const contentHost = editor.locator('iframe[title="Editable App content"]');
+    const contentWrapper = await (await contentHost.elementHandle())!.contentFrame();
+    if (contentWrapper?.childFrames().length === 0) await contentHost.evaluate((frame: HTMLIFrameElement) => { const source = frame.srcdoc; frame.srcdoc = source; });
+    await page.frameLocator('iframe[title="Editable App content"]').frameLocator('iframe').getByRole("heading", { name: "Make room for a good day.", exact: true }).waitFor();
+    expect(await editor.evaluate((element: HTMLElement) => getComputedStyle(element).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+    await page.screenshot({ path: resolve(output, "content-editor-iphone-1440x900.png"), animations: "disabled", style: 'nav[aria-label="Test controls"] { visibility:hidden !important; }' });
+    await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
+    await expectSavedDevice("iphone-se-3", 375, 667);
     await page.getByRole("button", { name: "Read-only access", exact: true }).click();
+    await page.getByRole("button", { name: "Edit App", exact: true }).click();
+    await editor.getByRole("button", { name: "Settings", exact: true }).click();
     expect(await editorPicker.isDisabled()).toBe(true);
+    await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
     expect(await canvasPicker.isDisabled()).toBe(true);
     await page.getByRole("button", { name: "Read-only access", exact: true }).click();
-    await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
+    await page.setViewportSize({ width: 1440, height: 1100 });
     await page.locator('.prototype-chrome select[aria-label="Design page"]').selectOption("today.html");
     const savedBeforePreview = await page.evaluate("JSON.stringify(window.canonical)");
     await page.getByRole("button", { name: "Preview", exact: true }).click();
