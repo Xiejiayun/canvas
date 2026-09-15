@@ -1364,6 +1364,139 @@ test("HTML Copilot sends real image tool blocks and cannot submit stale or valid
   await assertCleaned(sdk);
 });
 
+function htmlReviewRecoveryFixture() {
+  const sdk = mockSdk();
+  const fixture = htmlAppResponse();
+  sdk.tasks = [
+    { label: "Plan the booking App", kind: "analyze" },
+    { label: "Build the booking page", kind: "analyze" },
+    { label: "Review desktop and mobile booking", kind: "review" },
+    { label: "Deliver the reviewed App", kind: "artifact" },
+  ];
+  const saveSource = () => writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(fixture));
+  sdk.onTask = async (taskId) => {
+    if (taskId !== "task-2") return;
+    await saveSource();
+    await sdk.invoke("plan_canvas_pages", { pages: [{ id: "booking", title: "Booking", entrypoint: "index.html" }] });
+    await sdk.invoke("publish_canvas_page", { pageId: "booking", path: "artifact.json" });
+  };
+  const inspect = (width: number) => sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book" }] }) as Promise<{ resultType: string; textResultForLlm: string }>;
+  const completeReview = () => sdk.invoke("complete_canvas_task", { taskId: "task-3", summary: "Checked the current desktop and mobile booking flow." }) as Promise<{ resultType: string; textResultForLlm: string }>;
+  return { sdk, fixture, saveSource, inspect, completeReview };
+}
+
+test("HTML Copilot completes generation after a failed inspection recovers within the same review turn", async () => {
+  const { sdk, inspect, completeReview } = htmlReviewRecoveryFixture();
+  const snapshots: PrototypeGenerationProgress[] = [];
+  const inspectionWidths: number[] = [];
+  sdk.onSend = async (prompt) => {
+    if (prompt.includes("Task kind: review")) {
+      assert.equal((await inspect(1280)).resultType, "failure");
+      assert.equal((await inspect(1280)).resultType, "success");
+      assert.equal((await inspect(390)).resultType, "success");
+      assert.equal((await completeReview()).resultType, "success");
+    } else {
+      assert.match(prompt, /Task kind: artifact/);
+      assert.equal((await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    }
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider({ ...options(sdk), htmlAppInspector: htmlInspectorFixture(request => {
+    inspectionWidths.push(request.viewport.width);
+    if (inspectionWidths.length === 1) throw new Error("Temporary inspection failure");
+  }) }).generate({ ...input, kind: "web", onProgress: progress => snapshots.push(progress) });
+  assert.equal(result.document.kind, "html");
+  assert.deepEqual(inspectionWidths, [1280, 1280, 390]);
+  assert.deepEqual(result.progress?.steps.map(step => step.status), ["complete", "complete", "complete", "complete"]);
+  assert.ok(sdk.prompts.some(prompt => prompt.includes("Task kind: artifact")), "Delivery must actually execute after review recovers");
+  assert.ok(snapshots.every(progress => progress.steps.every(step => step.status !== "failed")));
+  await assertCleaned(sdk);
+});
+
+for (const recovery of ["only one viewport", "stale screenshots after source changes"] as const) {
+  test(`HTML Copilot cannot complete recovered review with ${recovery}`, async () => {
+    const { sdk, fixture, saveSource, inspect, completeReview } = htmlReviewRecoveryFixture();
+    const snapshots: PrototypeGenerationProgress[] = [];
+    let inspections = 0;
+    sdk.onSend = async (prompt) => {
+      assert.ok(!prompt.includes("Task kind: artifact"), "Incomplete review must not start delivery");
+      if (inspections === 0) {
+        assert.equal((await inspect(1280)).resultType, "failure");
+        assert.equal((await inspect(1280)).resultType, "success");
+        if (recovery === "stale screenshots after source changes") {
+          assert.equal((await inspect(390)).resultType, "success");
+          fixture.files[1]!.content += "\nbutton { border-radius: 12px; }";
+          await saveSource();
+          assert.equal((await inspect(1280)).resultType, "success");
+        }
+      }
+      const incomplete = await completeReview();
+      assert.equal(incomplete.resultType, "failure");
+      assert.match(incomplete.textResultForLlm, /390px needs a current screenshot/);
+      return undefined;
+    };
+    await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), htmlAppInspector: htmlInspectorFixture(() => {
+      if (++inspections === 1) throw new Error("Temporary inspection failure");
+    }) }).generate({ ...input, kind: "web", onProgress: progress => snapshots.push(progress) }), (error: unknown) => {
+      assert.ok(error instanceof GenerationFailure);
+      assert.equal(error.code, "generation_visual_review_unavailable");
+      assert.equal(error.diagnostic?.stepIndex, 3);
+      return true;
+    });
+    assert.deepEqual(snapshots.at(-1)?.steps.map(step => step.status), ["complete", "complete", "failed", "pending"]);
+    await assertCleaned(sdk);
+  });
+}
+
+test("HTML Copilot keeps delivery pending when visual inspection remains unavailable", async () => {
+  const { sdk, inspect, completeReview } = htmlReviewRecoveryFixture();
+  const snapshots: PrototypeGenerationProgress[] = [];
+  let inspections = 0;
+  sdk.onSend = async (prompt) => {
+    assert.match(prompt, /Task kind: review/);
+    assert.equal((await inspect(1280)).resultType, "failure");
+    assert.equal((await inspect(390)).resultType, "failure");
+    assert.equal((await completeReview()).resultType, "failure");
+    return undefined;
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), htmlAppInspector: htmlInspectorFixture(() => {
+    inspections += 1;
+    throw new Error("Inspection is unavailable");
+  }) }).generate({ ...input, kind: "web", onProgress: progress => snapshots.push(progress) }), (error: unknown) => {
+    assert.ok(error instanceof GenerationFailure);
+    assert.equal(error.code, "generation_visual_review_unavailable");
+    assert.equal(error.diagnostic?.stepIndex, 3);
+    assert.equal(error.diagnostic?.taskKind, "review");
+    return true;
+  });
+  assert.equal(inspections, 2);
+  assert.deepEqual(snapshots.at(-1)?.steps.map(step => step.status), ["complete", "complete", "failed", "pending"]);
+  assert.ok(!sdk.prompts.some(prompt => prompt.includes("Task kind: artifact")));
+  await assertCleaned(sdk);
+});
+
+test("HTML Copilot attributes a session failure after review completion to review instead of pending delivery", async () => {
+  const { sdk, inspect, completeReview } = htmlReviewRecoveryFixture();
+  const snapshots: PrototypeGenerationProgress[] = [];
+  sdk.onSend = async (prompt) => {
+    assert.match(prompt, /Task kind: review/);
+    assert.equal((await inspect(1280)).resultType, "success");
+    assert.equal((await inspect(390)).resultType, "success");
+    assert.equal((await completeReview()).resultType, "success");
+    throw new Error("The session failed after accepting the review result");
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), htmlAppInspector: htmlInspectorFixture() }).generate({
+    ...input, kind: "web", onProgress: progress => snapshots.push(progress),
+  }), (error: unknown) => {
+    assert.ok(error instanceof GenerationFailure);
+    assert.equal(error.diagnostic?.stepIndex, 3);
+    return true;
+  });
+  assert.deepEqual(snapshots.at(-1)?.steps.map(step => step.status), ["complete", "complete", "failed", "pending"]);
+  assert.ok(!sdk.prompts.some(prompt => prompt.includes("Task kind: artifact")));
+  await assertCleaned(sdk);
+});
+
 test("Copilot initial planning sees attached design pixels instead of base64 inside the text prompt", async () => {
   const sdk = mockSdk();
   const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";

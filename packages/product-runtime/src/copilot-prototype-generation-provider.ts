@@ -864,7 +864,17 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
             diagnostics.details.attempt = attempt + 1;
             const response = await sendTurn(prompt);
             if (checkpointFailure !== undefined) throw checkpointFailure;
-            if (visualReviewFailure !== undefined) throw visualReviewFailure;
+            if (visualReviewFailure !== undefined) {
+              const failure = visualReviewFailure;
+              try {
+                await shell.beforeWorkspaceAccess();
+                const candidate = await readWorkspaceArtifact(context.directory, inspectedCandidatePath, input);
+                if (candidate.kind !== "html" || qualityReview === undefined) throw failure;
+                // Only a complete review of the current source can recover an earlier inspection failure.
+                qualityReview.assertReviewed(candidate);
+              } catch { throw failure; }
+              visualReviewFailure = undefined;
+            }
             if (task.kind === "artifact") {
               const content = terminalJson(response?.data.content);
               validationMessage = incompletePageMessage() ?? validationMessage;
@@ -897,7 +907,8 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         await saveCheckpoint(document);
         return { document, providerId: this.id, progress: structuredClone(progress), ...(designBrief === undefined ? {} : { designBrief }), ...(pageContentPlan === undefined ? {} : { pagePlan: pageContentPlan }) };
       } catch (error) {
-        const failed = progress.steps.find((step) => step.status === "active") ?? progress.steps.at(-1);
+        const stepIndex = (error instanceof GenerationFailure ? error.diagnostic?.stepIndex : undefined) ?? diagnostics.details.stepIndex;
+        const failed = progress.steps[(stepIndex ?? 0) - 1] ?? progress.steps.find((step) => step.status === "active") ?? progress.steps.at(-1);
         if (failed !== undefined) failed.status = "failed";
         publish();
         throw error;
@@ -915,7 +926,8 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
     }, diagnostics);
     } catch (error) {
       if (latestProgress !== undefined && !latestProgress.steps.some((step) => step.status === "failed")) {
-        const failed = latestProgress.steps.find((step) => step.status === "active") ?? latestProgress.steps.at(-1);
+        const stepIndex = (error instanceof GenerationFailure ? error.diagnostic?.stepIndex : undefined) ?? diagnostics.details.stepIndex;
+        const failed = latestProgress.steps[(stepIndex ?? 0) - 1] ?? latestProgress.steps.find((step) => step.status === "active") ?? latestProgress.steps.at(-1);
         if (failed !== undefined) failed.status = "failed";
         try { input.onProgress?.(latestProgress); } catch { /* Preserve the sanitized generation error when its consumer has disconnected. */ }
       }
