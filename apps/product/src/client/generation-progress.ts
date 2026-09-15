@@ -55,6 +55,15 @@ export function parseGenerationProgress(value: unknown): PrototypeGenerationProg
       return { id, name, label, status };
     });
   }
+  let activity: PrototypeGenerationProgress["activity"];
+  if (input["activity"] !== undefined) {
+    const value = record(input["activity"]);
+    const state = value["state"], updatedAt = value["updatedAt"], outputCharacters = value["outputCharacters"];
+    if ((state !== "thinking" && state !== "responding" && state !== "tool")
+      || typeof updatedAt !== "string" || updatedAt.length > 40 || !Number.isFinite(Date.parse(updatedAt))
+      || typeof outputCharacters !== "number" || !Number.isSafeInteger(outputCharacters) || outputCharacters < 0) throw new Error("Generation activity is malformed.");
+    activity = { state, updatedAt, outputCharacters };
+  }
   let pages: PrototypeGenerationProgress["pages"];
   if (input["pages"] !== undefined) {
     if (!Array.isArray(input["pages"]) || input["pages"].length > 12) throw new Error("Generation pages are malformed.");
@@ -81,7 +90,7 @@ export function parseGenerationProgress(value: unknown): PrototypeGenerationProg
     if (document.kind !== "html" || document.entrypoint !== page.entrypoint) throw new Error("Generation page preview does not match its page.");
     pagePreview = { pageId, document };
   }
-  return { steps, sources, ...(tools === undefined ? {} : { tools }), ...(pages === undefined ? {} : { pages }), ...(pagePreview === undefined ? {} : { pagePreview }) };
+  return { steps, sources, ...(tools === undefined ? {} : { tools }), ...(activity === undefined ? {} : { activity }), ...(pages === undefined ? {} : { pages }), ...(pagePreview === undefined ? {} : { pagePreview }) };
 }
 
 /** Accept old JSON responses and the opt-in progress stream with one terminal result. */

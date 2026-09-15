@@ -115,7 +115,10 @@ async function run(scenario: "success" | "failure" | "web") {
     page.on("request", request => { if (request.url().endsWith("/generations")) streamOpen = true; });
     page.on("requestfinished", request => { if (request.url().endsWith("/generations")) streamOpen = false; });
     page.on("requestfailed", request => { if (request.url().endsWith("/generations")) streamOpen = false; });
+    if (!replay) await page.clock.install();
     await page.goto(`http://127.0.0.1:${address.port}/generation-pages`);
+    // The initial workspace snapshot hydrates the composer; fill only after it has loaded.
+    await page.waitForLoadState("networkidle");
     await page.getByRole("textbox", { name: "Creation prompt" }).fill(`创建一个 ${scenario === "web" ? "web" : "mobile"} 跑步应用，包含跑步首页和目标设置页，逐页展示生成结果。`);
     await page.getByRole("button", { name: "Create session", exact: true }).click();
     const input = await Promise.race([started.promise, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Generation request did not start")), 20_000))]);
@@ -134,8 +137,70 @@ async function run(scenario: "success" | "failure" | "web") {
       checked(scenario, "both planned Web pages are visible without manual zoom", await page.locator("[data-generation-page]").evaluateAll(elements => elements.map(element => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; })));
     }
     await capture(page, `${scenario}-00-planned`);
+    if (!replay) {
+      const planned = progress[firstIndex - 1]!;
+      const plannedPages = planned.pages!;
+      const activePage = plannedPages.find(candidate => candidate.status === "active")!;
+      const waitingPage = plannedPages.find(candidate => candidate.status === "pending")!;
+      const activeStep = planned.steps.find(step => step.status === "active")!;
+      const summary = page.locator(".generation-pages-progress");
+      await summary.waitFor({ state: "visible" });
+      assert.ok((await summary.innerText()).includes(`0 of ${plannedPages.length} pages ready`));
+      assert.ok((await summary.innerText()).includes(`${planned.steps.filter(step => step.status === "complete").length} of ${planned.steps.length} steps`));
+      assert.equal(await summary.locator("progress").getAttribute("value"), "0");
+      assert.ok((await page.locator(`[data-generation-page="${activePage.id}"]`).innerText()).includes(activeStep.label), "The active page shows the actual current TODO");
+      assert.match(await page.locator(`[data-generation-page="${waitingPage.id}"]`).innerText(), /waiting for (the )?previous page/i);
+      checked(scenario, "Canvas shows visible page and step counts, the current TODO and the reason another page is waiting", { summary: await summary.innerText(), currentTask: activeStep.label });
+
+      const surfaces = [page.locator(".prototype-frame .generation-activity").first(), page.locator(".codex-progress .generation-activity").first()];
+      for (const outputCharacters of [1_200, 2_600]) {
+        input.onProgress?.({ ...planned, activity: { state: "responding", updatedAt: await page.evaluate(() => new Date().toISOString()), outputCharacters } });
+        await until(async () => {
+          for (const surface of surfaces) {
+            if (!await surface.isVisible()) return false;
+            if (!(await surface.locator(".generation-activity-label").innerText()).includes("Receiving output")) return false;
+            if (!(await surface.locator(".generation-activity-detail").innerText()).includes(`${outputCharacters.toLocaleString("en-US")} characters received`)) return false;
+          }
+          return true;
+        }, `Canvas and chat display ${outputCharacters} received characters before the result`);
+        assert.equal(requestOpen, true); assert.equal(streamOpen, true);
+        assert.equal(await page.locator(".prototype-frame iframe").count(), 0, "Activity arrives before any completed page source");
+      }
+      for (const surface of surfaces) assert.equal(await surface.locator(".generation-elapsed").isVisible(), true);
+      checked(scenario, "Canvas and chat update from 1,200 to 2,600 received characters while the NDJSON request stays open", { requestOpen, streamOpen, activities: await Promise.all(surfaces.map(surface => surface.innerText())) });
+      await capture(page, `${scenario}-00-live-output`);
+
+      const elapsedBefore = await Promise.all(surfaces.map(surface => surface.locator(".generation-elapsed").innerText()));
+      await page.clock.fastForward(31_000);
+      await until(async () => {
+        for (const surface of surfaces) {
+          const quiet = surface.locator(".generation-activity-quiet");
+          if (!await quiet.isVisible()) return false;
+          const text = await quiet.innerText();
+          if (!/No new activity/i.test(text) || !/Waiting for the next update/i.test(text)) return false;
+        }
+        return true;
+      }, "Canvas and chat explain that no new activity arrived for 30 seconds");
+      for (const [index, surface] of surfaces.entries()) assert.notEqual(await surface.locator(".generation-elapsed").innerText(), elapsedBefore[index], "Elapsed time continues updating during silence");
+      assert.equal(await summary.locator("progress").getAttribute("value"), "0", "Elapsed time alone must not advance page completion");
+      assert.equal(requestOpen, true); assert.equal(streamOpen, true);
+      checked(scenario, "after 30 seconds of silence both surfaces show an honest waiting message and elapsed time continues", { activities: await Promise.all(surfaces.map(surface => surface.innerText())), requestOpen, streamOpen });
+      await capture(page, `${scenario}-00-waiting-for-update`);
+
+      input.onProgress?.({ ...planned, activity: { state: "thinking", updatedAt: await page.evaluate(() => new Date().toISOString()), outputCharacters: 2_600 } });
+      await until(async () => {
+        for (const surface of surfaces) {
+          if (await surface.locator(".generation-activity-quiet").isVisible()) return false;
+          if (!(await surface.locator(".generation-activity-label").innerText()).includes("Working on the current task")) return false;
+        }
+        return true;
+      }, "new progress clears the quiet state in Canvas and chat");
+      checked(scenario, "new progress clears the quiet state and shows the resumed task without inventing completion", { activities: await Promise.all(surfaces.map(surface => surface.innerText())) });
+      await capture(page, `${scenario}-00-activity-resumed`);
+    }
     input.onProgress?.(first);
     await until(async () => (await readyPreviews(page!)).length === 1, "first rendered page load before terminal result");
+    assert.equal(await page.locator(".generation-pages-progress progress").getAttribute("value"), "1");
     assert.equal(requestOpen, true); assert.equal(streamOpen, true);
     const firstTexts = await visibleContent(page);
     const pendingPage = first.pages!.find(candidate => candidate.id !== first.pagePreview!.pageId)!;
@@ -156,14 +221,17 @@ async function run(scenario: "success" | "failure" | "web") {
       outcome.reject(new Error("Controlled failure after the first completed page"));
       await until(async () => !streamOpen, "failure response stream closes");
       await page.locator(".prototype-frame.failed").waitFor();
+      assert.equal(await page.locator(".prototype-frame.failed .canvas-generation-spinner, .prototype-frame.failed .generation-activity, .codex-progress.failed .generation-activity").count(), 0, "Stopped generation must not keep an activity spinner running");
       assert.equal((await readyPreviews(page)).length, 1);
       assert.equal(await page.locator(".prototype-frame iframe").count(), 1);
       if (firstTexts.length) assert.deepEqual(await visibleContent(page), firstTexts);
       checked(scenario, "failure retains the completed first page", { observedText: await visibleContent(page), rendererReadiness: await readyPreviews(page), streamOpen });
+      checked(scenario, "failure removes active generation spinners from Canvas and chat");
       await capture(page, "failure-02-retained-page");
     } else {
       for (const update of progress.slice(firstIndex + 1, secondIndex + 1)) input.onProgress?.(update);
       await until(async () => (await readyPreviews(page!)).length === 2, "second rendered page load before terminal result");
+      assert.equal(await page.locator(".generation-pages-progress progress").getAttribute("value"), "2");
       assert.equal(requestOpen, true); assert.equal(streamOpen, true);
       checked(scenario, "second page appears separately while generation is still running", { requestOpen, streamOpen, observedText: await visibleContent(page), rendererReadiness: await readyPreviews(page) });
       await capture(page, `${scenario}-02-both-pages`);

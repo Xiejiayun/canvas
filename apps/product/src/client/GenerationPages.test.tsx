@@ -73,7 +73,7 @@ describe("progressive page generation", () => {
     expect(state.history).toBe(initialHistory);
     expect(state.past).toEqual([]);
     expect(state.prototypes[0]).toMatchObject({ id: "pending", status: "generating" });
-    expect(prototypeSize(state.prototypes[0]!)).toEqual({ width: 836, height: 916 });
+    expect(prototypeSize(state.prototypes[0]!)).toEqual({ width: 836, height: 1044 });
   });
 
   it.each(["generationFailed", "workspaceFailed"] as const)("keeps completed previews visible after %s and ignores later events", (type) => {
@@ -98,6 +98,34 @@ describe("progressive page generation", () => {
     expect(completed.prototypes[0]?.generationPages).toBeUndefined();
     const late = workspaceReducer(completed, { type: "generationProgressed", placeholderId: "pending", phase: firstPage });
     expect(late.prototypes[0]).toBe(completed.prototypes[0]);
+  });
+
+  it("shows real activity between page deliveries without advancing completion, and stops after failure", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-09-15T00:00:00.000Z"));
+      let state = started();
+      const activity = { state: "responding" as const, updatedAt: new Date().toISOString(), outputCharacters: 1_200 };
+      const progress = { steps: firstPage.steps, sources: [], pages: pagePlan.map((page, index) => ({ ...page, status: index === 0 ? "active" as const : "pending" as const })), activity };
+      state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase: progress });
+      const markup = () => renderToStaticMarkup(<BlankView prototype={state.prototypes[0]!} />);
+      expect(markup()).toContain("0 of 2 pages ready");
+      expect(markup()).toContain('value="0" max="2"');
+      expect(markup()).toContain("Build pages");
+      expect(markup()).toContain("Waiting for the previous page");
+      expect(markup()).toContain("Receiving output");
+      expect(markup()).toContain("1,200 characters received");
+      vi.setSystemTime(new Date("2026-09-15T00:00:31.000Z"));
+      expect(markup()).toContain("31s elapsed");
+      expect(markup()).toContain("No new activity for 31s");
+      expect(markup()).toContain('value="0" max="2"');
+      state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase: { ...progress, activity: { ...activity, outputCharacters: 2_600 } } });
+      expect(markup()).not.toContain("No new activity");
+      expect(markup()).toContain("2,600 characters received");
+      state = workspaceReducer(state, { type: "generationFailed", placeholderId: "pending", message: "Connection interrupted" });
+      expect(markup()).not.toContain("generation-activity");
+      expect(markup()).not.toContain("canvas-generation-spinner");
+    } finally { vi.useRealTimers(); }
   });
 
   it.each(["generating", "failed"] as const)("keeps %s previews out of undo snapshots and preserves the latest progress on undo and redo", (status) => {

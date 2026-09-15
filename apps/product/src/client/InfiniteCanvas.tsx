@@ -15,6 +15,7 @@ import { HtmlAppCanvas } from "./HtmlAppCanvas";
 import { HtmlDesignPagePicker } from "./HtmlDesignPagePicker";
 import { DeviceFrame, DeviceFramePicker } from "./DeviceFrame";
 import { GenerationPages } from "./GenerationPages";
+import { GenerationActivity } from "./GenerationActivity";
 
 export interface CanvasNavigationTarget { nodeId: string; requestId: number }
 interface CanvasProps {
@@ -291,6 +292,7 @@ export function BlankView({ prototype, selectedNodeIds = [], nodePreview = {}, r
       <section className="canvas-generation-placeholder" role={failed ? "alert" : "status"}>
         {failed ? <CircleAlert className="canvas-generation-error" size={32} aria-hidden="true" /> : <span className="canvas-generation-spinner" aria-hidden="true" />}
         <div><strong>{failed ? "Generation stopped" : "Creating"}</strong><p>{prototype.generationLabel ?? (failed ? "The request could not be completed." : "Analyzing your request")}</p></div>
+        <GenerationActivity prototype={prototype} />
       </section>
     </div>;
   }

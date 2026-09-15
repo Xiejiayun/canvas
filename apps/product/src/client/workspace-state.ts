@@ -285,6 +285,9 @@ function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: P
       generationSteps: latest.generationSteps,
       generationSources: latest.generationSources,
       generationTools: latest.generationTools,
+      generationActivity: latest.generationActivity,
+      generationStartedAt: latest.generationStartedAt,
+      generationUpdatedAt: latest.generationUpdatedAt,
       generationPages: latest.generationPages,
     });
     if (latest?.artifactRevisionId === undefined) return prototype;
@@ -761,7 +764,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "generationProgressed": return {
       ...state,
       prototypes: state.prototypes.map((prototype) => prototype.id === action.placeholderId && prototype.status === "generating"
-        ? { ...prototype, ...(typeof action.phase !== "string" ? { ...generationProgressFields(action.phase), generationPages: mergeGenerationPages(prototype.generationPages, action.phase) }
+        ? { ...prototype, generationUpdatedAt: Date.now(), ...(typeof action.phase !== "string" ? { ...generationProgressFields(action.phase), generationPages: mergeGenerationPages(prototype.generationPages, action.phase) }
           : prototype.generationSteps !== undefined ? {}
           : generationStatusForPhase(action.phase)) }
         : prototype),
