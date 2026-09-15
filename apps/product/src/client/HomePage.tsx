@@ -121,7 +121,8 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, authUser, onSign
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const matching = availableSessions.filter(session => (view !== "favorites" || favorites.includes(session.sessionId)) && (!normalizedQuery || session.title.toLocaleLowerCase().includes(normalizedQuery)) && (category === "all" || categoriesFor(session)?.includes(category)));
-  const visible = view === "home" && category === "all" && !normalizedQuery ? matching.slice(0, 6) : matching;
+  const overview = view === "home" && category === "all" && !normalizedQuery;
+  const visible = overview ? matching.slice(0, 6) : matching;
   const unknownCategories = category === "all" ? [] : availableSessions.filter(session => categoriesFor(session) == null);
   const loadingCategories = loadSessionPreview !== undefined && unknownCategories.some(session => metadata[previewKey(session)] === undefined);
   const unavailableCategories = unknownCategories.length > 0 && !loadingCategories;
@@ -169,7 +170,7 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, authUser, onSign
         {authUser === undefined ? onConnectGoogle === undefined ? <p className="home-local-note">个人工作空间</p> : <button className="session-google-connect" type="button" onClick={onConnectGoogle}><span>G</span><div><strong>使用 Google 登录</strong><small>访问你的个人工作空间</small></div><ArrowUpRight size={15} aria-hidden="true" /></button> : <div className="session-account"><span className="home-avatar">{authUser.displayName.slice(0, 1).toUpperCase()}</span><div><strong>{authUser.displayName}</strong><small title={authUser.email}>个人工作空间</small></div><button type="button" onClick={() => void onSignOut?.()} aria-label="Sign out" title="退出登录"><LogOut size={16} aria-hidden="true" /></button></div>}
       </div>
     </aside>
-    <main className="home-main" id="home-main" ref={main} inert={menuOpen}>
+    <main className={`home-main${view === "home" ? " home-start" : ""}${overview ? " home-overview" : ""}`} id="home-main" ref={main} inert={menuOpen}>
       <header className="home-topbar"><div className="home-breadcrumb"><button ref={menuButton} className="home-menu-toggle" type="button" aria-controls="home-sidebar" aria-expanded={menuOpen} aria-label={menuOpen ? "收起导航菜单" : "展开导航菜单"} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={20} /> : <Menu size={20} />}</button><span className="home-mobile-brand"><CanvasBrandIcon size={25} />Canvas</span><span className="home-desktop-breadcrumb">工作空间<span>/</span><strong>{viewLabels[view]}</strong></span></div><span className="home-account-label">{authUser === undefined ? "个人工作空间" : authUser.displayName}</span></header>
       {view !== "home" ? null : <section className="home-hero" aria-labelledby="home-title">
         <div className="home-intro"><h1 id="home-title">今天，想做点什么？</h1><p>从一个想法或一张参考图开始，让它成为可编辑的作品。</p></div>
