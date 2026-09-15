@@ -36,9 +36,9 @@ function handlers(workspace: ApiHandler): ProductApiHandlers {
 it.each(["local", "account"] as const)("accepts valid large HTML edits with images through the %s generation route without relaxing content limits", async mode => {
   const png = largePng();
   const image = (index: number) => ({ revisionId: `screenshot-${index}`, name: `Reference ${index}`, role: "reference" as const, mediaType: "image/png" as const, base64: png.toString("base64"), width: 1024, height: 500 });
-  const document: HtmlPrototypeDocument = { schemaVersion: 1, kind: "html", prototypeId: "large-edit", name: "Existing App", preset: "web", defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
+  const document: HtmlPrototypeDocument = { schemaVersion: 1, kind: "html", purpose: "design", prototypeId: "large-edit", name: "Existing App", preset: "web", defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
     files: [{ path: "index.html", content: '<!doctype html><html lang="en"><head><title>Existing App</title></head><body><h1>A complete App</h1></body></html>' }, { path: "data.txt", content: "x".repeat(800_000) }] };
-  const body = { intent: "Revise the existing App using these screenshots", prototypeId: document.prototypeId, artifactKind: "web",
+  const body = { intent: "Revise the existing App using these screenshots", prototypeId: document.prototypeId, artifactKind: "web", purpose: "design",
     artifactEdit: { document, scope: "prototype", semanticObjectIds: [] }, referenceImages: [image(0), image(1), image(2)] };
   validatePrototypeArtifactDocument(document);
   expect(parsePrototypeGenerationImages(body.referenceImages)).toHaveLength(3);
@@ -46,7 +46,9 @@ it.each(["local", "account"] as const)("accepts valid large HTML edits with imag
   const connection = { protocol: "openai-responses" as const, baseUrl: "http://127.0.0.1:9000/v1", model: "test-model", timeoutMs: 30_000 };
   const modelFetch = vi.fn<typeof fetch>(async (_url, init) => {
     const request = JSON.parse(String(init?.body));
-    const content = isHtmlDesignRequest(request) ? htmlDesignBriefFixture() : request.text.format.name === "canvas_html_visual_review" ? { approved: true, feedback: "Content and presentation are complete.", probes: [] } : { ...document, name: "Revised App" };
+    const content = isHtmlDesignRequest(request) ? htmlDesignBriefFixture({ purpose: "design", primaryTask: "Read the revised page while retaining its existing content.", criticalStates: ["The complete revised page"] })
+      : request.text.format.name === "canvas_html_page_plan" ? { pages: [{ id: "app", title: "Existing App", entrypoint: "index.html", contentBrief: { goal: "Retain the existing complete page while applying the references.", requiredContent: ["A complete App"], composition: "Preserve the heading and existing page content." } }] }
+      : request.text.format.name === "canvas_html_visual_review" ? { approved: true, feedback: "Content and presentation are complete.", probes: [] } : { ...document, name: "Revised App" };
     return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(content) }] }] });
   });
   const fixtureInspector = htmlInspectorFixture();
@@ -62,7 +64,7 @@ it.each(["local", "account"] as const)("accepts valid large HTML edits with imag
   const accepted = await request(body);
   expect(accepted.statusCode, accepted.body.slice(0, 1000)).toBe(200);
   expect(accepted.json().document.name).toBe("Revised App");
-  expect(modelFetch).toHaveBeenCalledTimes(3);
+  expect(modelFetch).toHaveBeenCalledTimes(4);
 
   const oversizedDocument = { ...document, files: [document.files[0], { path: "data.txt", content: "x".repeat(2 * 1024 * 1024) }] };
   expect(() => validatePrototypeArtifactDocument(oversizedDocument)).toThrow("2048 KiB");
@@ -76,8 +78,8 @@ it.each(["local", "account"] as const)("accepts valid large HTML edits with imag
     expect(response.statusCode).not.toBe(200); expect(response.statusCode).not.toBe(413);
     expect(response.body).toContain(invalid.message);
   }
-  expect(modelFetch).toHaveBeenCalledTimes(3);
+  expect(modelFetch).toHaveBeenCalledTimes(4);
   expect((await request({ ...body, referenceImages: [], padding: "x".repeat(GENERATION_REQUEST_BODY_LIMIT) })).statusCode).toBe(413);
   expect((await server.inject({ method: "POST", url: "/api/local/model-connection/test", payload: { padding: "x".repeat(1_100_000) } })).statusCode).toBe(413);
-  expect(modelFetch).toHaveBeenCalledTimes(3);
+  expect(modelFetch).toHaveBeenCalledTimes(4);
 }, 30_000);

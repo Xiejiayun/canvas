@@ -8,24 +8,29 @@ const body = { connection, intent: "Build an interactive reading prototype", pro
 
 it("wires local HTTP generation to the configured inspector and retains explicit purpose", async () => {
   const inspections: number[] = [];
+  const inspectedProbes: unknown[] = [];
   const requests: Record<string, unknown>[] = [];
-  const fixtureInspector = htmlInspectorFixture(input => inspections.push(input.viewport.width));
-  const htmlAppInspector = { inspect: async (input: Parameters<typeof fixtureInspector.inspect>[0]) => ({ ...await fixtureInspector.inspect(input), interactiveControls: 0 }) };
+  const htmlAppInspector = htmlInspectorFixture(input => { inspections.push(input.viewport.width); if (input.probes !== undefined) inspectedProbes.push(input.probes); });
+  let reviews = 0;
   const server = await createProductServer({ serveStatic: false, htmlAppInspector, modelFetch: async (_url, init) => {
     const request = JSON.parse(String(init?.body)); requests.push(request);
-    const content = isHtmlDesignRequest(request) ? htmlDesignBriefFixture() : request.text.format.name === "canvas_html_visual_review" ? { approved: true, feedback: "The reading content is legible and complete.", probes: [] }
-      : { name: "Reading", preset: "web", defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html", files: [{ path: "index.html", content: '<!doctype html><html><body><h1>Reading room</h1><p>Your saved stories</p></body></html>' }] };
+    const content = isHtmlDesignRequest(request) ? htmlDesignBriefFixture({ primaryTask: "Open and read a saved story.", criticalStates: ["Saved story list", "The selected story is visible after opening it"] })
+      : request.text.format.name === "canvas_html_visual_review" ? { approved: true, feedback: "The selected story opens and its reading content is legible.", probes: ++reviews === 1
+        ? [{ entrypoint: "index.html", width: 390, type: "click", selector: "#open-story", value: null, key: null, expect: { selector: "#story", state: "visible", value: null } }] : [] }
+      : { name: "Reading", preset: "web", defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html", files: [{ path: "index.html", content: '<!doctype html><html lang="en"><head><title>Reading room</title></head><body><h1>Reading room</h1><button id="open-story">Read saved story</button><article id="story" hidden><h2>Your saved story</h2><p>A story ready to read.</p></article><script>document.getElementById("open-story").addEventListener("click",()=>{document.getElementById("story").hidden=false;});</script></body></html>' }] };
     return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(content) }] }] });
   } });
   try {
     const response = await server.inject({ method: "POST", url: "/api/local/prototype-generation", payload: body });
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json().document.purpose).toBe("prototype");
-    expect(inspections).toEqual([1280, 390]);
-    expect(requests).toHaveLength(3);
+    expect(inspections).toEqual([1280, 390, 390]);
+    expect(inspectedProbes).toEqual([[{ type: "click", selector: "#open-story", expect: { selector: "#story", state: "visible" } }]]);
+    expect(reviews).toBe(2);
+    expect(requests).toHaveLength(4);
     const invalid = await server.inject({ method: "POST", url: "/api/local/prototype-generation", payload: { ...body, purpose: "auto" } });
     expect(invalid.statusCode).toBe(400);
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
   } finally { await server.close(); }
 });
 

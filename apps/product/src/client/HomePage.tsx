@@ -181,7 +181,7 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, authUser, onSign
             <button className="home-create" type="submit" disabled={!state.intent.trim() || openingSession || imagesBusy} aria-label="Create session">{openingSession ? <LoaderCircle size={16} className="home-spinner" aria-hidden="true" /> : null}<span>{imagesBusy ? "准备图片…" : openingSession ? "正在打开…" : "开始创建"}</span><ArrowUpRight size={17} aria-hidden="true" /></button>
           </div>
         </form>
-        <div className="home-composer-help"><span>{purpose === "design" ? "逐页探索视觉设计与布局" : purpose === "prototype" ? "探索可以点击和切换的交互体验" : "自动理解需求，你也可以指定输出形式"}</span><kbd>Ctrl / ⌘ + Enter 创建</kbd></div>
+        <div className="home-composer-help"><span>{purpose === "design" ? "逐页探索视觉设计与布局" : purpose === "prototype" ? "探索可以点击和切换的交互体验" : "新 App 默认生成交互原型，静态稿请选择视觉设计稿"}</span><kbd>Ctrl / ⌘ + Enter 创建</kbd></div>
         <div className="prompt-examples" aria-label="创作灵感">{examples.map(({ label, icon: Icon, prompt }) => <button type="button" key={label} disabled={openingSession} onClick={() => { dispatch({ type: "setIntent", value: prompt }); composer.current?.focus(); }}><Icon size={14} aria-hidden="true" />{label}</button>)}</div>
       </section>}
       <section className="home-recent" aria-labelledby="home-recent-title">

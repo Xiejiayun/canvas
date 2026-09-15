@@ -61,7 +61,7 @@ function modelFetch(): typeof fetch {
       name: "Account Running App", preset: "mobile", defaultViewport: { width: 390, height: 844 }, entrypoint: "index.html",
       files: [{ path: "index.html", content: '<!doctype html><html><body><h1>Run with purpose</h1><p>A plan shaped around recovery.</p><button id="start">Start run</button><output id="status"></output><script>document.querySelector("#start").onclick=()=>{document.querySelector("#status").textContent="Your run has started"};</script></body></html>' }],
     };
-    const review = { approved: true, feedback: "The run starts and the confirmation remains readable.", probes: JSON.stringify(body).includes("requested interactions have now run") ? [] : [1280, 390].map(width => ({ entrypoint: "index.html", width, type: "click", selector: "#start", value: null, key: null })) };
+    const review = { approved: true, feedback: "The run starts and the confirmation remains readable.", probes: JSON.stringify(body).includes("requested interactions have now run") ? [] : [1280, 390].map(width => ({ entrypoint: "index.html", width, type: "click", selector: "#start", value: null, key: null, expect: { selector: "#status", state: "text", value: "Your run has started" } })) };
     const text = body["text"] === undefined ? "OK" : JSON.stringify(isHtmlDesignRequest(body) ? htmlDesignBriefFixture() : (body["text"] as { format?: { name?: string } }).format?.name === "canvas_html_visual_review" ? review : artifact);
     return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text }] }] }), { status: 200 });
   }) as typeof fetch;

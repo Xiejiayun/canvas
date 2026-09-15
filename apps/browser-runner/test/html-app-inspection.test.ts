@@ -28,6 +28,44 @@ try{localStorage.setItem('escape','1');throw Error('Inspection allowed storage a
 </script></body></html>`;
 
 for (const engine of ["chromium", "firefox"] as const) {
+  test(`${engine} verifies real prototype outcomes and rejects dead actions or already-satisfied expectations`, {
+    skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
+    timeout: 120_000,
+  }, async () => {
+    const renderer = engine === "firefox" ? new FirefoxUiRenderer({ maximumConcurrentRenders: 1 }) : new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+    const source = (working: boolean) => `<!doctype html><html lang="en"><head><title>Ledger</title><style>body{font:16px Arial;padding:20px}button,input{font:inherit;padding:12px}</style></head><body><h1>Ledger</h1><button id="privacy" onclick="this.textContent='Hidden'">Hide balance</button><button id="add">Add entry</button><form id="entry" hidden><label for="amount">Amount</label><input id="amount"><button id="save">Save entry</button></form><p>Total: <span id="total">0</span></p><ul id="entries"></ul><script>${working ? `document.getElementById('add').onclick=()=>document.getElementById('entry').hidden=false;document.getElementById('entry').onsubmit=event=>{event.preventDefault();const amount=document.getElementById('amount').value;document.getElementById('total').textContent=amount;const row=document.createElement('li');row.textContent=amount;document.getElementById('entries').append(row);document.getElementById('entry').hidden=true;};` : ""}</script></body></html>`;
+    try {
+      const dead = await renderer.inspect({ ...request(source(false)), probes: [{ type: "click", selector: "#add", expect: { selector: "#entry", state: "visible" } }] });
+      assert.equal(dead.probes[0]!.status, "failed");
+      assert.equal(dead.probes[0]!.failureCode, undefined, "A dispatched action that fails its outcome remains an App failure.");
+      assert.match(dead.probes[0]!.message!, /did not produce the expected/);
+      const cosmetic = await renderer.inspect({ ...request(source(false)), probes: [{ type: "click", selector: "#privacy", expect: { selector: "#entry", state: "visible" } }] });
+      assert.equal(cosmetic.probes[0]!.status, "failed", "A privacy response cannot satisfy the expected primary flow.");
+      const saved = await renderer.inspect({ ...request(source(true)), probes: [
+        { type: "click", selector: "#add", expect: { selector: "#entry", state: "visible" } },
+        { type: "fill", selector: "#amount", value: "25", expect: { selector: "#amount", state: "value", value: "25" } },
+        { type: "press", selector: "#save", key: "Enter", expect: { selector: "#total", state: "text", value: "25" } },
+      ] });
+      assert.deepEqual(saved.probes.map(probe => probe.status), ["passed", "passed", "passed"], JSON.stringify(saved.probes));
+      assert.deepEqual(saved.probes[2]!.expect, { selector: "#total", state: "text", value: "25" });
+      assert.ok(!saved.findings.some(finding => finding.severity === "error"), JSON.stringify(saved.findings));
+      const closed = await renderer.inspect({ ...request(source(true)), probes: [
+        { type: "click", selector: "#add", expect: { selector: "#entry", state: "visible" } },
+        { type: "fill", selector: "#amount", value: "25" },
+        { type: "click", selector: "#save", expect: { selector: "#entry", state: "hidden" } },
+      ] });
+      assert.equal(closed.probes[2]!.status, "passed");
+      const openedLater = await renderer.inspect({ ...request(source(true).replace("document.getElementById('entry').hidden=false", "setTimeout(()=>document.getElementById('entry').hidden=false,120)")),
+        probes: [{ type: "click", selector: "#add", expect: { selector: "#entry", state: "visible" } }] });
+      assert.equal(openedLater.probes[0]!.status, "passed", "Outcome checks wait for a bounded asynchronous state transition.");
+      const preSatisfied = await renderer.inspect({ ...request(source(false)), probes: [{ type: "click", selector: "#add", expect: { selector: "#total", state: "text", value: "0" } }] });
+      assert.equal(preSatisfied.probes[0]!.status, "failed");
+      assert.equal(preSatisfied.probes[0]!.failureCode, "invalid_expectation");
+      assert.ok(preSatisfied.findings.some(finding => finding.code === "interaction_expectation_invalid" && finding.severity === "warning"));
+      assert.match(preSatisfied.probes[0]!.message!, /already satisfied before/);
+    } finally { await renderer.close(); }
+  });
+
   test(`${engine} inspects rendered mobile/desktop DOM and executes interactions inside the opaque App`, {
     skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
     timeout: 120_000,

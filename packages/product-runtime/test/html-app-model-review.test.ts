@@ -8,8 +8,8 @@ import { GenerationFailure, generationFailureDetails } from "../src/generation-f
 import { htmlAppDocument, htmlAppResponse } from "./fixtures/html-app.js";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
 
-function multiPageDocument(count = 3) {
-  const document = htmlAppDocument();
+function multiPageDocument(count = 3, purpose: "design" | "prototype" = "design") {
+  const document = { ...htmlAppDocument(), purpose };
   for (let index = 1; index < count; index++) document.files.push({ path: `page-${index}.html`, content: document.files[0]!.content });
   return document;
 }
@@ -24,7 +24,7 @@ function inspector(options: { image?: string; probeImage?: string; interactive?:
         // This fixture deliberately understates decoded size: payload budgeting must use actual encoded data.
         bytes: 3, sha256: `sha256:${"1".repeat(64)}`, ...input.viewport })),
       interactiveControls: options.interactive ? 1 : 0, findings: [],
-      probes: (input.probes ?? []).map(probe => ({ type: probe.type, selector: probe.selector, status: "passed" })), rendererVersion: "unit-fixture",
+      probes: (input.probes ?? []).map(probe => ({ type: probe.type, selector: probe.selector, ...(probe.expect === undefined ? {} : { expect: probe.expect }), status: "passed" })), rendererVersion: "unit-fixture",
     };
   } };
 }
@@ -73,14 +73,14 @@ test("every page is reviewed at both widths before the next page is rendered", a
 });
 
 test("each page gets its own primary-flow probes and final before/after assessment", async () => {
-  const document = multiPageDocument(2);
+  const document = multiPageDocument(2, "prototype");
   const requests: Array<{ page: string; labels: string[] }> = [];
   const probedWidths: number[] = [];
   const result = await reviewHtmlAppWithModel(document, inspector({ interactive: true, observe: input => { if (input.probes?.length) probedWidths.push(input.viewport.width); } }), async (_prompt, _schema, images) => {
     assert.equal(new Set(images.map(image => image.entrypoint)).size, 1);
     const page = images[0]!.entrypoint, labels = images.map(image => image.label);
     requests.push({ page, labels });
-    if (!labels.includes("after-probes")) return JSON.stringify({ approved: true, feedback: "Exercise booking.", probes: [{ entrypoint: page, width: 390, type: "click", selector: "#book", value: null, key: null }] });
+    if (!labels.includes("after-probes")) return JSON.stringify({ approved: true, feedback: "Exercise booking.", probes: [{ entrypoint: page, width: 390, type: "click", selector: "#book", value: null, key: null, expect: { selector: "#confirmation", state: "visible", value: null } }] });
     return approved("The local confirmation is visible after the action.");
   });
   assert.deepEqual(requests.map(request => request.page), ["index.html", "index.html", "page-1.html", "page-1.html"]);
@@ -120,12 +120,12 @@ test("all failed-page feedback survives when only some representative images fit
 
 test("a mobile interaction failure supplies its after-action image as the page representative", async () => {
   const base = inspector({ interactive: true });
-  const result = await reviewHtmlAppWithModel(multiPageDocument(1), { async inspect(input) {
+  const result = await reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), { async inspect(input) {
     const result = await base.inspect(input);
     if (input.probes?.length) result.probes = result.probes.map(probe => ({ ...probe, status: "failed" }));
     return result;
   } }, async (_prompt, _schema, images) => images.some(image => image.label === "after-probes") ? approved("The screenshot looks good.")
-    : JSON.stringify({ approved: true, feedback: "Check the mobile primary action.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null }] }));
+    : JSON.stringify({ approved: true, feedback: "Check the mobile primary action.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null, expect: { selector: "#confirmation", state: "visible", value: null } }] }));
   assert.equal(result.approved, false, "A model approval cannot hide a failed browser action");
   assert.equal(result.images[0]?.width, 390);
   assert.equal(result.images[0]?.label, "after-probes");
@@ -133,7 +133,34 @@ test("a mobile interaction failure supplies its after-action image as the page r
 });
 
 test("cross-page probes cannot skip the current page's independent review", async () => {
-  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(2), inspector(), async () => JSON.stringify({ approved: true, feedback: "Probe another page.", probes: [{ entrypoint: "page-1.html", width: 390, type: "click", selector: "#book", value: null, key: null }] })), /different App page/u);
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(2, "prototype"), inspector(), async () => JSON.stringify({ approved: true, feedback: "Probe another page.", probes: [{ entrypoint: "page-1.html", width: 390, type: "click", selector: "#book", value: null, key: null }] })), /different App page/u);
+});
+
+test("model approval cannot turn action-only probes into verified prototype outcomes", async () => {
+  const result = await reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), inspector({ interactive: true }), async (prompt, schema, images) => {
+    assert.match(prompt, /primary journey and navigation/);
+    const properties = (schema.properties as { probes: { items: { required: string[] } } }).probes.items;
+    assert.ok(properties.required.includes("expect"));
+    return images.some(image => image.label === "after-probes") ? approved("The button was clicked.")
+      : JSON.stringify({ approved: true, feedback: "Exercise booking.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null, expect: null }] });
+  });
+  assert.equal(result.approved, false);
+  assert.match(result.feedback, /expected outcome/);
+});
+
+test("whole-App review rejects entirely static Prototypes while allowing static supporting pages", async () => {
+  const document = multiPageDocument(2, "prototype");
+  const staticResult = await reviewHtmlAppWithModel(document, inspector(), async () => approved());
+  assert.equal(staticResult.approved, false);
+  assert.match(staticResult.feedback, /completely static App/);
+  const interactiveResult = await reviewHtmlAppWithModel(document, inspector(), async (_prompt, _schema, images) => {
+    if (images[0]!.entrypoint === "index.html" && !images.some(image => image.label === "after-probes")) {
+      return JSON.stringify({ approved: true, feedback: "Exercise the primary booking outcome.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null,
+        expect: { selector: "#confirmation", state: "visible", value: null } }] });
+    }
+    return approved();
+  });
+  assert.equal(interactiveResult.approved, true);
 });
 
 test("oversized initial image payload fails explicitly before calling the model reviewer", async () => {
@@ -145,7 +172,7 @@ test("oversized initial image payload fails explicitly before calling the model 
 
 test("the before/after review has the same encoded-image budget", async () => {
   let calls = 0;
-  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(1), inspector({ image: "A".repeat(4 * 1024 * 1024), probeImage: "A".repeat(5 * 1024 * 1024) }), async () => {
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), inspector({ image: "A".repeat(4 * 1024 * 1024), probeImage: "A".repeat(5 * 1024 * 1024) }), async () => {
     calls++;
     return JSON.stringify({ approved: true, feedback: "Check booking.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null }] });
   }), error => error instanceof HtmlAppReviewUnavailableError && /12 MiB/u.test(error.message));

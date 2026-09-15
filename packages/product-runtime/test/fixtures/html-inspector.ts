@@ -11,6 +11,6 @@ export function htmlInspectorFixture(onInspect?: (input: Parameters<HtmlAppInspe
     }));
     return { schemaVersion: 1, inspectionId: input.inspectionId, htmlContentHash: input.htmlContentHash, viewport: input.viewport,
       screenshots,
-      interactiveControls: 1, findings: [], probes: (input.probes ?? []).map(probe => ({ type: probe.type, selector: probe.selector, status: "passed" })), rendererVersion: "unit-fixture" };
+      interactiveControls: 1, findings: [], probes: (input.probes ?? []).map(probe => ({ type: probe.type, selector: probe.selector, ...(probe.expect === undefined ? {} : { expect: probe.expect }), status: "passed" })), rendererVersion: "unit-fixture" };
   } };
 }

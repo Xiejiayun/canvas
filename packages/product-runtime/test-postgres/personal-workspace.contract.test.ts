@@ -29,6 +29,10 @@ const person = (actorId: string, email = `${actorId}@example.com`): ProductReque
 test("personal homes are atomic, durable, and isolated in PostgreSQL", { timeout: 120_000 }, async (t) => {
   const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
   const pool = new Pool({ connectionString: container.getConnectionUri(), max: 12 });
+  const clientClosures: Promise<void>[] = [];
+  pool.on("connect", (client) => {
+    clientClosures.push(new Promise<void>((resolve) => { client.once("end", resolve); }));
+  });
   const sql = createPgSqlClient(pool);
   const config = parseProductRuntimeConfig({
     DATABASE_URL: container.getConnectionUri(),
@@ -172,6 +176,8 @@ test("personal homes are atomic, durable, and isolated in PostgreSQL", { timeout
     });
   } finally {
     await pool.end();
+    // pg-pool can finish ending before the clients' physical connections close.
+    await Promise.all(clientClosures);
     await container.stop();
   }
 });

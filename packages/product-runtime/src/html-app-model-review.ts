@@ -1,5 +1,5 @@
 import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
-import { HTML_APP_INSPECTION_KEYS } from "@societas/browser-protocol";
+import { HTML_APP_INSPECTION_KEYS, parseHtmlAppInspectionExpectation, type HtmlAppInspectionExpectation } from "@societas/browser-protocol";
 import { HtmlAppQualityReview, HtmlAppReviewUnavailableError, htmlAppPages, HTML_REVIEW_WIDTHS } from "./html-app-quality.js";
 import type { HtmlAppInspection, HtmlAppInspector, HtmlAppInspectionProbe } from "./html-app-inspector.js";
 import { GenerationFailure } from "./generation-failure.js";
@@ -19,17 +19,21 @@ const REVIEW_SCHEMA = {
   properties: {
     approved: { type: "boolean" }, feedback: { type: "string", minLength: 1, maxLength: 8000 },
     probes: { type: "array", maxItems: 8, items: {
-      type: "object", additionalProperties: false, required: ["entrypoint", "width", "type", "selector", "value", "key"],
+      type: "object", additionalProperties: false, required: ["entrypoint", "width", "type", "selector", "value", "key", "expect"],
       properties: { entrypoint: { type: "string" }, width: { type: "integer", enum: [1280, 390] },
         type: { type: "string", enum: ["click", "fill", "press"] }, selector: { type: "string", minLength: 1, maxLength: 500 },
-        value: { type: ["string", "null"] }, key: { type: ["string", "null"], enum: [...INSPECTION_KEYS, null] } },
+        value: { type: ["string", "null"] }, key: { type: ["string", "null"], enum: [...INSPECTION_KEYS, null] },
+        expect: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["selector", "state", "value"], properties: {
+          selector: { type: "string", minLength: 1, maxLength: 300 }, state: { type: "string", enum: ["visible", "hidden", "text", "value"] },
+          value: { type: ["string", "null"], maxLength: 1000, description: "Exact expected text/value; null for visible/hidden. Must become true after the action, not already be true beforehand." },
+        } }] } },
     } },
   },
 };
 
 interface ModelReview {
   approved: boolean; feedback: string;
-  probes: Array<{ entrypoint: string; width: number; type: "click" | "fill" | "press"; selector: string; value: string | null; key: string | null }>;
+  probes: Array<{ entrypoint: string; width: number; type: "click" | "fill" | "press"; selector: string; value: string | null; key: string | null; expect?: HtmlAppInspectionExpectation | null }>;
 }
 
 function readReview(text: string): ModelReview {
@@ -38,6 +42,10 @@ function readReview(text: string): ModelReview {
   for (const probe of result.probes) {
     if (!probe || typeof probe.entrypoint !== "string" || ![1280, 390].includes(probe.width) || !["click", "fill", "press"].includes(probe.type) || typeof probe.selector !== "string" || !probe.selector || probe.selector.length > 500
       || (probe.type === "fill" && (typeof probe.value !== "string" || probe.value.length > 4000)) || (probe.type === "press" && (typeof probe.key !== "string" || !INSPECTION_KEYS.includes(probe.key)))) throw new Error("The model returned invalid interaction probes.");
+    if (probe.expect !== undefined && probe.expect !== null) {
+      const { value, ...expectation } = probe.expect as unknown as Record<string, unknown>;
+      probe.expect = parseHtmlAppInspectionExpectation({ ...expectation, ...(value === null || value === undefined ? {} : { value }) });
+    }
   }
   return result;
 }
@@ -75,15 +83,15 @@ export async function reviewHtmlAppWithModel(document: HtmlPrototypeDocument, in
   let refinementBytes = 0, approved = true;
   const requireInteractions = (document.purpose ?? design?.designBrief.purpose ?? "prototype") === "prototype";
   const purposeReview = requireInteractions
-    ? "This is an interactive prototype. Propose a short ordered critical-state test using actual CSS selectors from the source: click, fill and press only. Include desktop/mobile probes as useful; return an empty probes array only when no interaction is present or when evaluating already-completed probes."
+    ? "This is an interactive prototype. Propose a short ordered critical-state test of the brief's primary journey and navigation using actual CSS selectors from the source: click, fill and press only. Include at least one click/press with expect describing a meaningful outcome that is false before and true after the action; use state visible/hidden with value null, or text/value with an exact expected string. Input filling, an unrelated privacy/theme toggle or a generic toast does not establish that the main workflow works. Inspect saving and affected lists/totals as applicable. Include desktop/mobile probes as useful; return an empty probes array only when no interaction is present or when evaluating already-completed probes."
     : "This is a page-design deliverable. Review each page's actual copy, required content, visual hierarchy, composition and responsive presentation. Static presentational controls are valid. Do not reject it for absent click handlers, simulated confirmations, validation logic or other prototype behavior. Return probes: []; no interaction execution is required.";
   const directions = `${HTML_APP_REVIEW_GUIDANCE}\n${design === undefined ? "" : `Original user intent: ${design.userIntent}\n${formatHtmlAppDesignBrief(design.designBrief)}\n`}Compare the chosen direction and primary task with the actual screenshots. Support each defect with its page, viewport and relevant visual state and give a focused repair. Do not change the user's style merely because another theme is familiar. Approve only a complete result with no blocking runtime/DOM findings. ${purposeReview} The layout viewport is separate from screenshot pixel dimensions: screenshots may be proportionally reduced to fit the image budget.`;
 
+  const review = new HtmlAppQualityReview(inspector);
   for (const entrypoint of design?.pagePlan?.map(page => page.entrypoint) ?? htmlAppPages(document)) {
     signal?.throwIfAborted();
     // Keep image inputs scoped to one page; the evidence map retains only
     // source-linked findings and probe outcomes, never accumulated image bytes.
-    const review = new HtmlAppQualityReview(inspector);
     const inspections: HtmlAppInspection[] = [];
     for (const width of HTML_REVIEW_WIDTHS) {
       signal?.throwIfAborted();
@@ -102,9 +110,9 @@ export async function reviewHtmlAppWithModel(document: HtmlPrototypeDocument, in
       }
       for (const [width, probes] of groups) {
         signal?.throwIfAborted();
-        const actions = probes.map(probe => probe.type === "click" ? { type: "click" as const, selector: probe.selector }
+        const actions = probes.map(probe => ({ ...(probe.type === "click" ? { type: "click" as const, selector: probe.selector }
           : probe.type === "fill" ? { type: "fill" as const, selector: probe.selector, value: probe.value! }
-            : { type: "press" as const, selector: probe.selector, key: probe.key as InspectionKey });
+            : { type: "press" as const, selector: probe.selector, key: probe.key as InspectionKey }), ...(probe.expect == null ? {} : { expect: probe.expect }) }));
         const result = await review.inspect(document, entrypoint, width, actions, signal);
         inspections[inspections.findIndex(item => item.viewport.width === width)] = result;
       }
@@ -129,6 +137,11 @@ export async function reviewHtmlAppWithModel(document: HtmlPrototypeDocument, in
         feedback.push(`${entrypoint}: its screenshots were reviewed; no image is attached for refinement because it would exceed the ${HTML_REFINEMENT_IMAGE_BUDGET_BYTES / 1024 / 1024} MiB image budget. Apply the textual findings above.`);
       }
     }
+  }
+  const remaining = review.missing(document);
+  if (remaining.length > 0) {
+    approved = false;
+    feedback.push(...remaining.filter(item => !feedback.includes(item)));
   }
   return { approved, feedback: feedback.join("\n"), images: refinementImages };
 }

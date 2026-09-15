@@ -4,7 +4,7 @@ import type { HtmlAppInspection, HtmlAppInspector } from "./html-app-inspector.j
 
 export const HTML_REVIEW_WIDTHS = [1280, 390] as const;
 
-export const HTML_VISUAL_REVIEW_GUIDANCE = `A real isolated browser is available through inspect_canvas_app. Include a review TODO before final submission. Build one complete screen, publish it, and inspect it before extending the design to the remaining screens. Call inspect_canvas_app with artifact.json, an HTML entrypoint, and width 1280 or 390. The tool returns real screenshots, runtime/DOM findings and optional interaction results. Look at the images: assess composition, hierarchy, reading size, whitespace, contrast, responsive navigation and content density. For prototype purpose, test the primary action with click/fill/press probes when present. For design purpose, compare each page with its planned copy and composition; presentational controls may be static and probes are optional. Fix concrete defects, then inspect again. Before submission every HTML entrypoint must have current desktop (1280px) and mobile (390px) screenshots without blocking findings. Shared source changes invalidate earlier screenshots, so finish shared styles before the final complete review. Validation alone cannot complete visual review. Describe actual observations and repairs in the review TODO result; never claim aesthetics from the absence of DOM errors.`;
+export const HTML_VISUAL_REVIEW_GUIDANCE = `A real isolated browser is available through inspect_canvas_app. Include a review TODO before final submission. Build one complete screen, publish it, and inspect it before extending the design to the remaining screens. Call inspect_canvas_app with artifact.json, an HTML entrypoint, and width 1280 or 390. The tool returns real screenshots, runtime/DOM findings and optional interaction results. Look at the images: assess composition, hierarchy, reading size, whitespace, contrast, responsive navigation and content density. For prototype purpose, exercise the brief's primary journey and navigation using ordered click/fill/press probes. At least one click or press must assert a meaningful outcome with expect: {selector, state: "visible" | "hidden" | "text" | "value", value?}; text/value compare exact values (text normalizes whitespace). The expectation must be unsatisfied before and satisfied after the action. Verify form opening, validation, saving and affected lists/totals as applicable; a privacy/theme toggle or generic toast cannot substitute for the requested business flow. Filled input alone and dispatched actions without outcome assertions do not verify the journey. For design purpose, compare each page with its planned copy and composition; presentational controls may be static and probes are optional. Fix concrete defects, then inspect again. Before submission every HTML entrypoint must have current desktop (1280px) and mobile (390px) screenshots without blocking findings. Shared source changes invalidate earlier screenshots, so finish shared styles before the final complete review. Validation alone cannot complete visual review. Describe actual observations and repairs in the review TODO result; never claim aesthetics from the absence of DOM errors.`;
 
 export function htmlAppSourceHash(document: HtmlPrototypeDocument): string {
   return `sha256:${createHash("sha256").update(JSON.stringify({
@@ -16,6 +16,11 @@ export function htmlAppSourceHash(document: HtmlPrototypeDocument): string {
 
 export function htmlAppPages(document: HtmlPrototypeDocument): string[] {
   return [document.entrypoint, ...document.files.map(file => file.path).filter(path => /\.html?$/iu.test(path) && path !== document.entrypoint)];
+}
+
+function hasVerifiedInteraction(inspection: Pick<HtmlAppInspection, "probes">): boolean {
+  return !inspection.probes.some(probe => probe.failureCode === "invalid_expectation")
+    && inspection.probes.some(probe => probe.status === "passed" && probe.type !== "fill" && probe.expect !== undefined);
 }
 
 export class HtmlAppReviewUnavailableError extends Error {
@@ -59,13 +64,13 @@ export class HtmlAppQualityReview {
 
   missing(document: HtmlPrototypeDocument, entrypoints: readonly string[] = htmlAppPages(document)): string[] {
     const sourceHash = htmlAppSourceHash(document);
-    return entrypoints.flatMap(page => {
+    const missing = entrypoints.flatMap(page => {
       const missing = HTML_REVIEW_WIDTHS.flatMap(width => {
         const record = this.#reviews.get(`${page}:${width}`);
         if (record === undefined || record.sourceHash !== sourceHash) return [`${page} at ${width}px needs a current screenshot`];
         const runs = [...record.runs.values()];
         const errors = runs.flatMap(inspection => inspection.findings.filter(finding => finding.severity === "error"));
-        const failedProbes = runs.flatMap(inspection => inspection.probes.filter(probe => probe.status === "failed"));
+        const failedProbes = runs.flatMap(inspection => inspection.probes.filter(probe => probe.status === "failed" && probe.failureCode !== "invalid_expectation"));
         return [...errors.map(finding => `${page} at ${width}px: ${finding.message}`),
           ...failedProbes.map(probe => `${page} at ${width}px: ${probe.type} ${probe.selector} failed${probe.message ? `: ${probe.message}` : ""}`)];
         });
@@ -73,11 +78,17 @@ export class HtmlAppQualityReview {
         const record = this.#reviews.get(`${page}:${width}`);
         return record?.sourceHash === sourceHash ? [...record.runs.values()] : [];
       });
-      if (document.purpose !== "design" && current.some(inspection => inspection.interactiveControls > 0) && !current.some(inspection => inspection.probes.some(probe => probe.status === "passed"))) {
-        missing.push(`${page} has interactive controls; test its primary flow with click/fill/press probes`);
+      if (document.purpose !== "design" && current.some(inspection => inspection.interactiveControls > 0) && !current.some(hasVerifiedInteraction)) {
+        missing.push(`${page} has interactive controls; test its primary flow with click/press probes asserting an expected outcome via expect`);
       }
       return [...new Set(missing)];
     });
+    const pages = htmlAppPages(document);
+    if (document.purpose !== "design" && pages.length === entrypoints.length && pages.every(page => entrypoints.includes(page))
+      && ![...this.#reviews.values()].some(record => record.sourceHash === sourceHash && [...record.runs.values()].some(hasVerifiedInteraction))) {
+      missing.push("The prototype needs at least one working primary interaction with a click/press and an expected outcome; a completely static App cannot complete Prototype output");
+    }
+    return missing;
   }
 
   assertReviewed(document: HtmlPrototypeDocument): void {

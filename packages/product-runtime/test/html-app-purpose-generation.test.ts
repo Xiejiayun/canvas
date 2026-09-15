@@ -36,7 +36,31 @@ test("materializing the legacy prototype default cannot mask a no-op edit, while
 });
 
 for (const protocol of ["openai-responses", "openai-chat-completions"] as const) {
-  test(`${protocol} automatically chooses page design, plans full page content and reviews static controls visually`, async () => {
+  test(`${protocol} locks a new App to prototype when automatic output receives a design request`, async () => {
+    const intent = "设计一款 iOS 记账App，工业风，有些赛博朋克的感觉";
+    let designCalls = 0, sourceCalls = 0;
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        assert.ok(JSON.stringify(body).includes(intent));
+        if (isHtmlDesignRequest(body)) {
+          designCalls++;
+          return response(protocol, htmlDesignBriefFixture({ purpose: designCalls === 1 ? "design" : "prototype" }));
+        }
+        assert.equal(designCalls, 2, "The model must correct a static design classification before authoring source.");
+        assert.equal(format(body, protocol)["name"], "canvas_html_app");
+        sourceCalls++;
+        return response(protocol, { ...source, preset: "mobile", defaultViewport: { width: 390, height: 844 } });
+      },
+    });
+    const result = await provider.generate({ ...input, kind: "mobile", intent });
+    assert.equal(result.document.kind === "html" && result.document.purpose, "prototype");
+    assert.equal(result.designBrief?.purpose, "prototype");
+    assert.equal(result.pagePlan, undefined);
+    assert.equal(designCalls, 2); assert.equal(sourceCalls, 1);
+  });
+
+  test(`${protocol} honors explicit page design, plans full page content and reviews static controls visually`, async () => {
     const phases: string[] = [], inspected: Array<{ width: number; probes: unknown }> = [], reviewPrompts: string[] = [];
     const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
       htmlAppInspector: htmlInspectorFixture(value => inspected.push({ width: value.viewport.width, probes: value.probes })),
@@ -57,7 +81,7 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
         return response(protocol, { approved: true, feedback: "This page has complete copy and deliberate composition matching its content brief.", probes: [] });
       },
     });
-    const result = await provider.generate(input);
+    const result = await provider.generate({ ...input, purpose: "design" });
     assert.equal(result.document.kind, "html");
     assert.equal(result.document.kind === "html" && result.document.purpose, "design");
     assert.equal(result.designBrief?.purpose, "design"); assert.deepEqual(result.pagePlan, pages);
@@ -77,6 +101,7 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     const original = { ...htmlAppDocument(input.prototypeId, input.now), ...(scenario.existing === undefined ? {} : { purpose: scenario.existing }) };
     const candidate = structuredClone(original);
     candidate.files[0]!.content = candidate.files[0]!.content.replace("Time for something new", "Choose your next local class");
+    if (scenario.expected === "prototype") candidate.purpose = "design";
     let designCalls = 0, sourceCalls = 0, pageCalls = 0;
     const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
       fetchImpl: async (_url, init) => {

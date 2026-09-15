@@ -425,7 +425,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
       delete progress.pagePreview;
       const progressivePages = input.artifactEdit === undefined && (input.kind === "web" || input.kind === "mobile");
       const nativeHtml = progressivePages || input.artifactEdit?.document.kind === "html";
-      const requestedPurpose = input.purpose ?? (input.artifactEdit?.document.kind === "html" ? input.artifactEdit.document.purpose ?? "prototype" : undefined);
+      const requestedPurpose = input.purpose ?? (input.artifactEdit?.document.kind === "html" ? input.artifactEdit.document.purpose ?? "prototype" : nativeHtml ? "prototype" : undefined);
       const pagePlanningAvailable = progressivePages || nativeHtml && requestedPurpose === "design";
       let designBrief: HtmlAppDesignBrief | undefined = resumed?.designBrief;
       let pageContentPlan: HtmlAppPlannedPage[] | undefined = resumed?.pagePlan;
@@ -690,14 +690,18 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           finally { publishingPage = false; }
         },
       };
+      const probeExpectation = { oneOf: [
+        { type: "object", additionalProperties: false, required: ["selector", "state"], properties: { selector: { type: "string", maxLength: 300 }, state: { enum: ["visible", "hidden"] } } },
+        { type: "object", additionalProperties: false, required: ["selector", "state", "value"], properties: { selector: { type: "string", maxLength: 300 }, state: { enum: ["text", "value"] }, value: { type: "string", maxLength: 1000 } } },
+      ] };
       const inspectApp: Tool = {
-        name: "inspect_canvas_app", description: "Render this App in an isolated browser and return real screenshots plus runtime, responsive and accessibility findings. Inspect each HTML page at width 1280 and 390, look at the images, fix defects and repeat after source changes. Optional probes exercise the primary interaction locally.",
+        name: "inspect_canvas_app", description: "Render this App in an isolated browser and return real screenshots plus runtime, responsive and accessibility findings. Inspect each HTML page at width 1280 and 390, look at the images, fix defects and repeat after source changes. Prototype primary journeys and navigation require click/press probes with expect asserting a meaningful outcome that changes from false before to true after the action. Text/value assertions match exactly; visible/hidden omit value. Input filling or a privacy toggle cannot substitute for the brief's main workflow.",
         parameters: { type: "object", additionalProperties: false, required: ["path", "entrypoint", "width"], properties: {
           path: { type: "string", description: "Artifact JSON path, usually artifact.json." }, entrypoint: { type: "string" }, width: { type: "integer", enum: [320, 390, 768, 1280] },
           probes: { type: "array", maxItems: 8, items: { oneOf: [
-            { type: "object", additionalProperties: false, required: ["type", "selector"], properties: { type: { const: "click" }, selector: { type: "string" } } },
-            { type: "object", additionalProperties: false, required: ["type", "selector", "value"], properties: { type: { const: "fill" }, selector: { type: "string" }, value: { type: "string" } } },
-            { type: "object", additionalProperties: false, required: ["type", "selector", "key"], properties: { type: { const: "press" }, selector: { type: "string" }, key: { type: "string" } } },
+            { type: "object", additionalProperties: false, required: ["type", "selector"], properties: { type: { const: "click" }, selector: { type: "string" }, expect: probeExpectation } },
+            { type: "object", additionalProperties: false, required: ["type", "selector", "value"], properties: { type: { const: "fill" }, selector: { type: "string" }, value: { type: "string" }, expect: probeExpectation } },
+            { type: "object", additionalProperties: false, required: ["type", "selector", "key"], properties: { type: { const: "press" }, selector: { type: "string" }, key: { type: "string" }, expect: probeExpectation } },
           ] } },
         } },
         skipPermission: true, defer: "never",
