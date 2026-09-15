@@ -377,37 +377,38 @@ function orchestrationUiFixture(): { run: AgentOrchestrationRun; output: AgentAr
 }
 
 describe("A25 product client", () => {
-  it("renders the full canvas catalog in history and the latest six in Recent", () => {
+  it("renders recent shortcuts and six covers with a route to the full canvas catalog", () => {
     const sessions = Array.from({ length: 8 }, (_, i) => ({ sessionId: `canvas-${i}`, title: `Canvas ${i}`, updatedAt: NOW, prototypeCount: i + 1 }));
     const markup = renderToStaticMarkup(<IntentEntry state={createInitialWorkspaceState()} sessions={sessions} activeSessionId="canvas-2" dispatch={() => undefined} onCreate={() => undefined} onOpenSession={() => undefined} />);
-    expect([...markup.matchAll(/class="session-card"/gu)]).toHaveLength(8);
+    expect([...markup.matchAll(/class="session-card"/gu)]).toHaveLength(4);
     expect([...markup.matchAll(/class="home-recent-card"/gu)]).toHaveLength(6);
-    expect(markup).toContain("8 canvases");
+    expect(markup).toContain("全部画布");
+    expect(markup).toContain("查看全部");
+    expect(markup).toContain('class="home-catalog-count">8');
     expect(markup).toContain('aria-current="page"');
   });
 
   it("shows catalog failures with retry instead of disguising them as an empty history", () => {
     const markup = renderToStaticMarkup(<IntentEntry state={createInitialWorkspaceState()} sessions={[]} sessionsMessage="Canvases could not be loaded." onReloadSessions={() => undefined} dispatch={() => undefined} onCreate={() => undefined} onOpenSession={() => undefined} />);
     expect(markup).toContain('role="alert"');
-    expect(markup).toContain("Try again");
+    expect(markup).toContain("重试");
     expect(markup).not.toContain("No sessions yet.");
   });
 
   it("renders session history beside the search-style prompt", () => {
     const markup = renderToStaticMarkup(<App />);
 
-    expect(markup).toContain("Recent canvases");
-    expect(markup).toContain("Start your Canvas workspace");
+    expect(markup).toContain("最近的画布");
+    expect(markup).toContain("今天，想做点什么？");
     expect(markup).toContain('name="session-search"');
     expect(markup).toContain('autoComplete="off"');
     expect(markup).toContain('aria-label="Creation prompt"');
     expect(markup).toContain("Enter");
-    expect(markup).toContain("Shared with me");
-    expect(markup).toContain("All canvases");
-    expect(markup).toContain("Deliverables");
-    expect(markup).toContain("Automations");
-    expect(markup).toContain("Visualize multi-agent orchestration");
-    expect(markup).toContain("Design an MCP server integration");
+    expect(markup).toContain("已收藏");
+    expect(markup).toContain("全部画布");
+    expect(markup).not.toContain("自动化");
+    expect(markup).toContain("设计移动 App");
+    expect(markup).toContain("绘制架构图");
     expect(markup).not.toContain("Examples");
     expect(markup).not.toContain("Creative intelligence online");
     expect(markup).not.toContain("Start with a signal");
@@ -484,7 +485,7 @@ describe("A25 product client", () => {
     expect(markup).toContain("Waiting for an Owner");
     expect(markup).toContain("Request pending");
     expect(markup).toContain("member@example.com");
-    expect(markup).not.toContain("Start your Canvas workspace");
+    expect(markup).not.toContain("今天，想做点什么？");
   });
 
   it("keeps every primary Canvas action in one accessible tool dock", () => {
@@ -562,7 +563,7 @@ describe("A25 product client", () => {
 
     try {
       const markup = renderToStaticMarkup(<App />);
-      expect(markup).toContain("Start your Canvas workspace");
+      expect(markup).toContain("今天，想做点什么？");
       expect(markup).not.toContain("Opening Canvas");
     } finally {
       Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });

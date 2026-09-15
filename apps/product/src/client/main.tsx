@@ -8,6 +8,8 @@ import { AuthGate } from "./auth-client";
 import { WorkspaceAccessGate } from "./WorkspaceAccessGate";
 import { isCanvasDesktop } from "./desktop-runtime";
 import "./styles.css";
+import "./workspace.css";
+import "./workspace-theme.css";
 
 const root = document.getElementById("root");
 const SharedLinkPage = lazy(() => import("./share-links").then((module) => ({ default: module.SharedLinkPage })));

@@ -1,0 +1,81 @@
+.recent-card-preview {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: var(--canvas-cover-height, 212px);
+  grid-column: 1 / -1;
+  place-items: center;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid #e4e8e0;
+  border-radius: 15px;
+  background: #f1f4ee;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.recent-card-preview-mobile { background: #edf1e9; }
+.recent-card-preview-web { background: #eef1f4; }
+.recent-card-preview-diagram { background: #f4f2ed; }
+.recent-card-preview-blank { background: #f2f1f5; }
+
+.recent-card-preview-fit { position: relative; pointer-events: none; }
+.recent-card-preview-mobile .recent-card-preview-fit {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.recent-card-preview-pages {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: top left;
+}
+
+.recent-card-preview-page {
+  position: absolute;
+  display: block;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 30px #263d3024, 0 0 0 1px #263d3014;
+}
+
+.recent-card-preview-mobile .recent-card-preview-page {
+  border-radius: 28px;
+  box-shadow: 0 14px 36px #263d3030, 0 0 0 6px #fff, 0 0 0 7px #263d3012;
+}
+
+.recent-card-preview-page iframe,
+.recent-card-preview-page img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  pointer-events: none;
+}
+.recent-card-preview-page img { object-fit: contain; }
+
+.recent-card-preview-status {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 20px;
+  color: #697361;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+.recent-card-preview-status svg { opacity: .8; }
+.recent-card-preview-status-loading svg { animation: canvas-preview-loading 1.3s linear infinite; }
+.recent-card-preview-status-unavailable { color: #72756f; }
+.home-recent-card:hover .recent-card-preview {
+  border-color: #b8c3b0;
+  box-shadow: 0 6px 18px #1227160b;
+}
+
+@keyframes canvas-preview-loading { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .recent-card-preview { transition: none; }
+  .recent-card-preview-status-loading svg { animation: none; }
+}

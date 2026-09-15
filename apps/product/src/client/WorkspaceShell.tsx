@@ -14,6 +14,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import "konsta/react/theme.css";
 import "./workspace.css";
+import "./workspace-theme.css";
 import { buildCanvasSearchIndex, searchCanvas, type CanvasSearchResult } from "./canvas-search";
 import {
   changeCanvasCommentStatus,

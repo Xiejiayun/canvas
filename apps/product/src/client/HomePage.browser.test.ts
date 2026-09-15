@@ -1,0 +1,257 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+
+const fixture = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';
+  import{HomePage}from'/src/client/HomePage.tsx';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';
+  import{createMobilePrototype,createWebPrototype,createDiagramPrototype}from'/src/client/model.ts';import'/src/client/styles.css';
+  const anchor={x:0,y:0};
+  const mobile=id=>createMobilePrototype(id,'A thoughtful daily planner',anchor,0,4);
+  const web=id=>createWebPrototype(id,'A useful product website',anchor,0,4);
+  const diagram=id=>createDiagramPrototype(id,'Application architecture',anchor);
+  const content={active:[mobile('active-mobile')],web:[web('web-page')],diagram:[diagram('diagram-page')],empty:[],mixed:[mobile('mixed-mobile'),web('mixed-web')],notes:[web('notes-page')],'hidden-app':[mobile('travel-mobile')],'hidden-diagram':[diagram('payment-diagram')]};
+  const snapshot=(sessionId,prototypes)=>({projectId:'workspace-a',boardId:sessionId,projectName:'Personal workspace',intent:'',prototypes,conversations:[]});
+  const sessions=[['active','给我创建一个任务 App的设计稿',1],['web','Mobile App 产品网站',1],['diagram','Cloud deployment',1],['empty','还没有生成的想法',0],['mixed','Mixed mobile and website',2],['notes','Team knowledge base',1],['hidden-app','第七个 · 旅行计划',1],['hidden-diagram','第八个 · 支付架构',1],['unavailable','第九个 · 暂时不可用',1]].map(([sessionId,title,prototypeCount])=>({sessionId,title,prototypeCount,updatedAt:'2026-09-15T08:00:00.000Z'}));
+  window.previewRequests=[];window.pendingPreviews=[];window.openedSessions=[];window.created=[];window.uploads=[];window.settingsOpened=0;
+  window.releasePreviews=()=>{window.deferHidden=false;window.pendingPreviews.splice(0).forEach(resolve=>resolve())};
+  const loadSessionPreview=async sessionId=>{window.previewRequests.push(sessionId);if(window.deferHidden&&['hidden-app','hidden-diagram','unavailable'].includes(sessionId))await new Promise(resolve=>window.pendingPreviews.push(resolve));if(sessionId==='unavailable'&&!window.recoverUnavailable)throw Error('Saved workspace temporarily unavailable');return snapshot(sessionId,sessionId==='unavailable'?[web('recovered-web')]:content[sessionId])};
+  const upload=file=>new Promise(resolve=>window.uploads.push({name:file.name,finish:()=>resolve({revisionId:'uploaded:'+file.name})}));
+  function Test(){const[state,dispatch]=useReducer(workspaceReducer,createInitialWorkspaceState(snapshot('active',content.active))),[actor,setActor]=useState('actor-a'),[workspace,setWorkspace]=useState('workspace-a'),[libraryScope,setLibraryScope]=useState(undefined),[recent,setRecent]=useState(sessions),[images,setImages]=useState([]),[busy,setBusy]=useState(false),[purpose,setPurpose]=useState('auto');
+    window.setIdentity=(nextActor,nextWorkspace)=>{setActor(nextActor);setWorkspace(nextWorkspace)};
+    window.setLibraryScope=setLibraryScope;
+    window.setRecentSessions=setRecent;
+    return React.createElement(HomePage,{state:{...state,projectId:workspace},dispatch,sessions:recent,activeSessionId:'active',loadSessionPreview,libraryScope,
+      authUser:{actorId:actor,email:actor+'@example.com',displayName:'Canvas designer',authMethod:'development'},
+      onCreate:event=>{event.preventDefault();window.created.push({intent:state.intent,images:images.map(image=>image.revisionId),purpose})},
+      onOpenSession:id=>window.openedSessions.push(id),onOpenSettings:()=>window.settingsOpened++,modelConfigured:true,
+      images,onImagesChange:setImages,imagesBusy:busy,onImagesBusyChange:setBusy,imageUpload:upload,purpose,onPurposeChange:setPurpose})}
+  createRoot(document.getElementById('root')).render(React.createElement(Test));`;
+
+describe("home canvas library in the browser", () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const cacheRoot = resolve(root, "node_modules/.cache/home-page-tests");
+  let cacheDir: string;
+  let vite: Awaited<ReturnType<typeof createServer>>;
+  let browser: Awaited<ReturnType<typeof chromium.launch>>;
+  let url: string;
+
+  beforeAll(async () => {
+    mkdirSync(cacheRoot, { recursive: true });
+    cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+    vite = await createServer({
+      root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+      plugins: [{
+        name: "home-page-behavior-test",
+        resolveId(id) { if (id === "virtual:home-page-test") return "\0home-page-test"; },
+        load(id) { if (id === "\0home-page-test") return fixture; },
+        configureServer(server) {
+          server.middlewares.use(async (request, response, next) => {
+            if (request.url !== "/test") return next();
+            response.setHeader("content-type", "text/html");
+            response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Canvas home behavior</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:home-page-test"></script></body></html>'));
+          });
+        },
+      }],
+      server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
+    });
+    await vite.listen();
+    const address = vite.httpServer!.address();
+    if (!address || typeof address === "string") throw new Error("The home test server has no port.");
+    url = `http://127.0.0.1:${address.port}/test`;
+    const executablePath = [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(path => path && existsSync(path));
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    await vite?.close();
+    if (cacheDir !== undefined) {
+      if (dirname(cacheDir) !== cacheRoot) throw new Error("The Vite cache escaped its cleanup directory.");
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("searches every saved canvas and resolves real types only when requested, keeping failures visible", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error: Error) => errors.push(error.message));
+    try {
+      await page.goto(url);
+      const cards = page.locator(".home-recent-card");
+      await cards.first().waitFor({ timeout: 20_000 });
+      await expect.poll(() => cards.count()).toBe(6);
+      await page.waitForFunction("window.previewRequests.includes('web')");
+      expect(await page.evaluate("window.previewRequests.some(id=>['hidden-app','hidden-diagram','unavailable'].includes(id))")).toBe(false);
+      expect(await cards.first().locator(".recent-card-copy strong").textContent()).toBe("任务 App的设计稿");
+
+      const search = page.getByRole("searchbox", { name: "Search sessions", exact: true });
+      await search.fill("第七个");
+      await expect.poll(() => cards.count()).toBe(1);
+      expect(await cards.first().locator(".recent-card-copy strong").textContent()).toBe("第七个 · 旅行计划");
+      await cards.first().click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["hidden-app"]);
+      await search.fill("does-not-exist");
+      await page.getByRole("heading", { name: "没有找到匹配的画布", exact: true }).waitFor();
+      expect(await cards.count()).toBe(0);
+      await search.fill("");
+      await expect.poll(() => cards.count()).toBe(6);
+
+      await page.evaluate("window.deferHidden=true");
+      const types = page.getByRole("group", { name: "作品类型", exact: true });
+      await types.getByRole("button", { name: "App 设计", exact: true }).click();
+      await page.getByText("正在读取作品类型…", { exact: true }).waitFor();
+      await page.waitForFunction("window.previewRequests.includes('hidden-diagram') && window.previewRequests.includes('unavailable')");
+      await page.evaluate("window.releasePreviews()");
+      await page.getByText("部分画布暂时无法识别类型，可在“全部”中查看。", { exact: false }).waitFor();
+      await expect.poll(() => cards.locator(".recent-card-copy strong").allTextContents()).toEqual(["任务 App的设计稿", "Mixed mobile and website", "第七个 · 旅行计划"]);
+      await types.getByRole("button", { name: "网站", exact: true }).click();
+      await expect.poll(() => cards.locator(".recent-card-copy strong").allTextContents()).toEqual(["Mobile App 产品网站", "Mixed mobile and website", "Team knowledge base"]);
+      await types.getByRole("button", { name: "图表", exact: true }).click();
+      await expect.poll(() => cards.locator(".recent-card-copy strong").allTextContents()).toEqual(["Cloud deployment", "第八个 · 支付架构"]);
+      expect(await page.evaluate("window.previewRequests.filter(id=>id==='unavailable').length")).toBe(1);
+
+      await page.locator(".home-view-all").click();
+      await expect.poll(() => cards.count()).toBe(9);
+      await cards.last().scrollIntoViewIfNeeded();
+      await cards.last().getByText("预览暂不可用", { exact: true }).waitFor();
+      await cards.last().click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["hidden-app", "unavailable"]);
+
+      await types.getByRole("button", { name: "网站", exact: true }).click();
+      const healthyRequests = await page.evaluate("window.previewRequests.filter(id=>id!=='unavailable')");
+      await page.evaluate("window.recoverUnavailable=true");
+      await page.getByRole("button", { name: "重试读取", exact: true }).click();
+      await expect.poll(() => cards.locator(".recent-card-copy strong").allTextContents()).toEqual(["Mobile App 产品网站", "Mixed mobile and website", "Team knowledge base", "第九个 · 暂时不可用"]);
+      expect(await page.evaluate("window.previewRequests.filter(id=>id==='unavailable').length")).toBe(2);
+      expect(await page.evaluate("window.previewRequests.filter(id=>id!=='unavailable')")).toEqual(healthyRequests);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 60_000);
+
+  it("persists favorites per actor and workspace, calls settings and workflow, and protects composing and uploading", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+    try {
+      await page.goto(url);
+      await page.getByRole("button", { name: "收藏 任务 App的设计稿", exact: true }).waitFor({ timeout: 20_000 });
+      await page.getByRole("button", { name: "收藏 任务 App的设计稿", exact: true }).click();
+      await page.getByRole("navigation", { name: "画布库", exact: true }).getByRole("button", { name: /^已收藏/ }).click();
+      await expect.poll(() => page.locator(".home-recent-card").count()).toBe(1);
+      expect(await page.getByText("收藏保存在此设备上，方便下次继续。", { exact: true }).isVisible()).toBe(true);
+      await page.reload();
+      await page.getByRole("button", { name: "取消收藏 任务 App的设计稿", exact: true }).waitFor();
+
+      await page.evaluate("window.setIdentity('actor-b','workspace-a')");
+      await page.getByRole("button", { name: "收藏 任务 App的设计稿", exact: true }).waitFor();
+      await page.evaluate("window.setIdentity('actor-a','workspace-b')");
+      await page.getByRole("button", { name: "收藏 任务 App的设计稿", exact: true }).waitFor();
+      await page.getByRole("button", { name: "收藏 Mobile App 产品网站", exact: true }).click();
+      await page.evaluate("window.setIdentity('actor-a','workspace-a')");
+      await page.getByRole("button", { name: "取消收藏 任务 App的设计稿", exact: true }).waitFor();
+      expect(await page.getByRole("button", { name: "收藏 Mobile App 产品网站", exact: true }).isVisible()).toBe(true);
+      await page.getByRole("button", { name: "模型设置", exact: true }).click();
+      expect(await page.getByRole("button", { name: "自动化", exact: true }).count()).toBe(0);
+      expect(await page.evaluate("window.settingsOpened")).toBe(1);
+
+      await page.evaluate("window.setLibraryScope('desktop')");
+      await page.getByRole("button", { name: "收藏 任务 App的设计稿", exact: true }).waitFor();
+      await page.getByRole("button", { name: "收藏 任务 App的设计稿", exact: true }).click();
+      await page.evaluate("window.setIdentity('actor-a','workspace-b')");
+      await page.getByRole("button", { name: "取消收藏 任务 App的设计稿", exact: true }).waitFor();
+      await page.evaluate("window.setIdentity('actor-b','workspace-b')");
+      await page.getByRole("button", { name: "收藏 任务 App的设计稿", exact: true }).waitFor();
+      await page.evaluate("window.setIdentity('actor-a','workspace-a')");
+      await page.getByRole("button", { name: "取消收藏 任务 App的设计稿", exact: true }).waitFor();
+
+      const prompt = page.getByRole("textbox", { name: "Creation prompt", exact: true });
+      const create = page.getByRole("button", { name: "Create session", exact: true });
+      await prompt.fill("设计一款跑步 App");
+      await prompt.press("Enter");
+      expect(await prompt.inputValue()).toBe("设计一款跑步 App\n");
+      expect(await page.evaluate("window.created.length")).toBe(0);
+      await prompt.dispatchEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, isComposing: true });
+      await prompt.dispatchEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, keyCode: 229 });
+      expect(await page.evaluate("window.created.length")).toBe(0);
+      await page.getByRole("combobox", { name: "App output", exact: true }).selectOption("design");
+      await prompt.press("Control+Enter");
+      await expect.poll(() => page.evaluate("window.created.length")).toBe(1);
+      expect(await page.evaluate("window.created[0].purpose")).toBe("design");
+
+      await page.locator('input[type="file"]').setInputFiles({ name: "reference.png", mimeType: "image/png", buffer: png });
+      await page.waitForFunction("window.uploads.length === 1");
+      expect(await create.isDisabled()).toBe(true);
+      await prompt.press("Control+Enter");
+      expect(await page.evaluate("window.created.length")).toBe(1);
+      await page.evaluate("document.querySelector('.home-composer').requestSubmit()");
+      expect(await page.evaluate("window.created.length")).toBe(1);
+      await page.evaluate("window.uploads[0].finish()");
+      await expect.poll(() => create.isEnabled()).toBe(true);
+      await page.getByRole("img", { name: "reference.png", exact: true }).waitFor();
+      await create.click();
+      expect(await page.evaluate("window.created[1].images")).toEqual(["uploaded:reference.png"]);
+    } finally { await page.close(); }
+  }, 60_000);
+
+  it("returns to the existing prompt from an empty All or Favorites view", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+    try {
+      await page.goto(url);
+      const prompt = page.getByRole("textbox", { name: "Creation prompt", exact: true });
+      await prompt.waitFor({ timeout: 20_000 });
+      await prompt.fill("继续完善原来的跑步 App，保留已有设计方向。");
+      await page.evaluate("window.setRecentSessions([])");
+      await expect.poll(() => page.locator(".home-recent-card").count()).toBe(0);
+      const navigation = page.getByRole("navigation", { name: "画布库", exact: true });
+      for (const view of ["全部画布", "已收藏"]) {
+        await navigation.getByRole("button", { name: new RegExp(`^${view}`) }).click();
+        expect(await prompt.count()).toBe(0);
+        await page.getByRole("button", { name: "开始一个想法", exact: true }).click();
+        await prompt.waitFor();
+        await expect.poll(() => prompt.evaluate((element: Element) => document.activeElement === element)).toBe(true);
+        expect(await prompt.inputValue()).toBe("继续完善原来的跑步 App，保留已有设计方向。");
+        expect(await page.getByRole("heading", { name: "今天，想做点什么？", exact: true }).isVisible()).toBe(true);
+      }
+      expect(await page.evaluate("window.created.length")).toBe(0);
+    } finally { await page.close(); }
+  }, 60_000);
+
+  it("keeps all nine canvases reachable at 390px and provides keyboard-safe mobile navigation", async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(url);
+      const menu = page.locator(".home-menu-toggle");
+      await menu.waitFor({ timeout: 20_000 });
+      await menu.click();
+      await expect.poll(() => menu.getAttribute("aria-expanded")).toBe("true");
+      expect(await page.locator("main").evaluate((element: HTMLElement) => element.inert)).toBe(true);
+      await expect.poll(() => page.evaluate("document.getElementById('home-sidebar').contains(document.activeElement)")).toBe(true);
+      await page.keyboard.press("Shift+Tab");
+      expect(await page.evaluate("document.activeElement?.getAttribute('aria-label')")).toBe("Sign out");
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate("document.activeElement?.getAttribute('aria-label')")).toBe("关闭导航菜单");
+      await page.keyboard.press("Escape");
+      await expect.poll(() => menu.getAttribute("aria-expanded")).toBe("false");
+      await expect.poll(() => menu.evaluate((element: Element) => document.activeElement === element)).toBe(true);
+      expect(await page.locator("main").evaluate((element: HTMLElement) => element.inert)).toBe(false);
+
+      await menu.click();
+      await page.getByRole("navigation", { name: "画布库", exact: true }).getByRole("button", { name: /^全部画布/ }).click();
+      await expect.poll(() => menu.getAttribute("aria-expanded")).toBe("false");
+      const cards = page.locator(".home-recent-card");
+      await expect.poll(() => cards.count()).toBe(9);
+      await cards.nth(7).scrollIntoViewIfNeeded();
+      await cards.nth(7).click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["hidden-diagram"]);
+      await page.getByRole("searchbox", { name: "Search sessions", exact: true }).fill("第九个");
+      await expect.poll(() => cards.count()).toBe(1);
+      expect(await cards.first().locator(".recent-card-copy strong").textContent()).toBe("第九个 · 暂时不可用");
+      expect(await page.locator(".home-main").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(true);
+    } finally { await page.close(); }
+  }, 60_000);
+});

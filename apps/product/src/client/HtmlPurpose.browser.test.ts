@@ -52,9 +52,9 @@ it("selects output purpose in Home and chat, browses Design pages, and edits the
     await purpose.waitFor({ timeout: 15_000 }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
     expect(await purpose.inputValue()).toBe("auto");
     await purpose.selectOption("design");
-    expect(await page.getByText("Page-by-page visual designs", { exact: true }).isVisible()).toBe(true);
+    expect(await page.getByText("逐页探索视觉设计与布局", { exact: true }).isVisible()).toBe(true);
     await purpose.selectOption("prototype");
-    expect(await page.getByText("A working interactive prototype", { exact: true }).isVisible()).toBe(true);
+    expect(await page.getByText("探索可以点击和切换的交互体验", { exact: true }).isVisible()).toBe(true);
     const output = resolve(root, "../../output/html-app-quality"); mkdirSync(output, { recursive: true });
     await page.screenshot({ path: resolve(output, "purpose-home.png"), animations: "disabled" });
     await page.getByRole("button", { name: "Show workspace", exact: true }).click();

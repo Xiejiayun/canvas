@@ -12,3 +12,11 @@
 .home-composer .generation-image-actions>button{font-size:12px;min-width:0;min-height:34px;background:transparent;color:#52615b;border-color:#dce3de;padding:7px 10px}
 .home-composer .generation-image-actions>button span{display:inline}
 .home-composer .generation-image-list li>button{min-width:24px;min-height:24px;background:transparent;color:#52615b}
+.home-composer-toolbar .generation-image-attachments-compact{display:contents}
+.home-composer-toolbar .generation-image-actions{flex:0 1 auto;min-width:0;padding:0}
+.home-composer-toolbar .generation-image-actions>button{min-height:36px;padding:6px 3px;border:0;border-radius:6px;color:var(--ui-muted,#68716b);font-size:12px}
+.home-composer-toolbar .generation-image-actions>button:hover:not(:disabled){background:var(--ui-panel,#f6f6f5);color:var(--ui-ink,#202722)}
+.home-composer-toolbar .generation-image-list{flex-basis:100%;order:-1;margin:0;padding:0 0 8px}
+.home-composer-toolbar .generation-image-list li{background:var(--ui-panel,#f6f6f5);border-color:var(--ui-line,#e2e6df)}
+.home-composer-toolbar .generation-image-error{flex-basis:100%;order:2;margin-top:8px;font-size:12px}
+@media(max-width:680px){.home-composer-toolbar .generation-image-actions{flex-basis:100%}.home-composer-toolbar .generation-image-list li{max-width:100%}.home-composer-toolbar .generation-image-list select{max-width:130px}}
