@@ -33,11 +33,13 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
           assert.deepEqual(format.schema, HTML_APP_DESIGN_SCHEMA);
           assert.match(instructions, /Return only the short design brief/);
           assert.doesNotMatch(instructions, /Return the requested source-file artifact/);
+          assert.match(instructions, /^sailboat$/mu, "models without file tools must also see icons outside the common shortlist during planning");
           assert.match(JSON.stringify(body), /Preserve the existing visual identity/);
           return response(protocol, brief);
         }
         assert.match(JSON.stringify(body), /dense black-and-yellow industrial style/);
         assert.match(instructions, /Return the requested source-file artifact/);
+        assert.doesNotMatch(instructions, /^sailboat$/mu, "source generation should use the selected brief without repeating the full catalog");
         return response(protocol, candidate);
       },
     });
