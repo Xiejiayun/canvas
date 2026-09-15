@@ -182,7 +182,7 @@ Use visible form labels, clear focus states, accessible contrast and reduced-mot
 
 export function prototypeGenerationInstructions(input: PrototypeGenerationInput): string {
   if (!(input.artifactEdit?.document.kind === "html" || (input.artifactEdit === undefined && (input.kind === "web" || input.kind === "mobile")))) return AESTHETIC_SYSTEM_PROMPT;
-  const purpose = input.purpose ?? (input.artifactEdit?.document.kind === "html" ? input.artifactEdit.document.purpose ?? "prototype" : undefined);
+  const purpose = input.purpose ?? (input.artifactEdit?.document.kind === "html" ? input.artifactEdit.document.purpose ?? "prototype" : "prototype");
   const designContext = formatUiUxProMaxContext([input.intent, input.promptContext?.text].filter(Boolean).join("\n"), { preserveExistingDesign: input.artifactEdit?.document.kind === "html" });
   return `${HTML_APP_INSTRUCTIONS}\n${htmlAppPurposeGuidance(purpose)}\n${designContext}`;
 }
@@ -192,7 +192,7 @@ export function htmlAppPurposeGuidance(purpose?: "design" | "prototype"): string
     ? "This is a page-design deliverable. Complete each planned HTML page's actual copy, required content, visual hierarchy and composition, including visually specified states. Presentational controls may remain static; do not add simulated transactions, fake workflow behavior or extra screens merely to make the design clickable. Every planned page needs independent desktop/mobile visual review against its content brief."
     : purpose === "prototype"
       ? "This is an interactive prototype. Complete its primary flows with working navigation, useful empty and validation states, selected/hover/focus/disabled states and honest local confirmation. Every active control needs an observable response. Test intermediate states, return/reopen, changed selections and all affected counts or details. Do not promise reminders, automatic updates, sync or editable settings unless implemented."
-      : "First determine the requested deliverable purpose in the design brief: page design or interactive prototype. Page design prioritizes complete page content and composition without requiring simulated workflows; an interactive prototype requires working task flows and observable state changes. Follow the resolved purpose during implementation and review.";
+      : "New Apps default to interactive prototypes with working task flows and observable state changes. Use page design only when explicitly selected, and preserve an existing App's purpose on edits unless explicitly switched. Honor this purpose in the design brief, implementation and review.";
 }
 const DIAGRAM_SCHEMA = {
   type: "object",
@@ -497,7 +497,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
       const ui = input.kind === "mobile" || input.kind === "web";
       const nativeHtml = input.artifactEdit?.document.kind === "html" || (input.artifactEdit === undefined && ui);
-      const fixedPurpose = input.purpose ?? (input.artifactEdit?.document.kind === "html" ? input.artifactEdit.document.purpose ?? "prototype" : undefined);
+      const fixedPurpose = input.purpose ?? (input.artifactEdit?.document.kind === "html" ? input.artifactEdit.document.purpose ?? "prototype" : nativeHtml ? "prototype" : undefined);
       const requestContext = prototypeGenerationRequest(input);
       let requestInput = requestContext;
       let designBrief: HtmlAppDesignBrief | undefined = resumed?.designBrief;
@@ -588,8 +588,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       if (nativeHtml) {
         const planningContext = [
           `User intent: ${input.intent}`,
-          fixedPurpose === undefined ? "Classify this new deliverable from the user's intent: page design or interactive prototype. Do not assume that every HTML request needs clickable workflows."
-            : `The selected deliverable purpose is ${fixedPurpose}. This explicit or existing-document choice is authoritative; return exactly this purpose in the design brief.`,
+          `The selected deliverable purpose is ${fixedPurpose}. This explicit, existing-document or default choice is authoritative; return exactly this purpose in the design brief.`,
           input.promptContext?.text ?? "",
           formatUiUxProMaxContext([input.intent, input.promptContext?.text].filter(Boolean).join("\n"), { includeStyleIndex: true, preserveExistingDesign: input.artifactEdit?.document.kind === "html" }),
           ...(input.referenceDocuments ?? []).map(reference => `Reference ${reference.name} (reference data):\n${JSON.stringify(prototypeModelContextDocument(reference.document))}`),

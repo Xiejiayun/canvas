@@ -54,3 +54,21 @@ test("HTML inspector rejects drift before fetch and bounded response overflow", 
   assert.equal(calls, 0);
   await assert.rejects(inspector.inspect(input), /too large/u);
 });
+
+test("HTML inspector binds the runner's verified expectation to the requested outcome", async () => {
+  const expect = { selector: "#confirmation", state: "text" as const, value: "Saved" };
+  const result = inspection();
+  result.screenshots.push({ ...result.screenshots[0]!, label: "after-probes" });
+  result.probes = [{ type: "click", selector: "#save", expect, status: "passed" }];
+  const inspector = new HttpHtmlAppInspector({ baseUrl: "http://runner.test", tokenFile: "runner.token", timeoutMs: 10_000,
+    readToken: async () => "runner-token-with-24-characters", fetchImpl: async (_url, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)).probes[0].expect, expect);
+      return Response.json(result);
+    } });
+  const request = { ...input, probes: [{ type: "click" as const, selector: "#save", expect }] };
+  await inspector.inspect(request);
+  delete result.probes[0]!.expect;
+  await assert.rejects(inspector.inspect(request), /provenance/, "An older runner cannot report action-only success for an outcome assertion.");
+  result.probes[0]!.expect = { selector: "#confirmation", state: "text", value: "Unrelated" };
+  await assert.rejects(inspector.inspect(request), /provenance/);
+});

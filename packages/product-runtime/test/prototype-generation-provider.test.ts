@@ -35,18 +35,21 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     assert.equal(saved.completedDocument, undefined);
     const widths: number[] = [];
     const inspector = htmlInspectorFixture(request => widths.push(request.viewport.width));
+    let reviews = 0;
     const second = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
-      htmlAppInspector: { inspect: async request => ({ ...await inspector.inspect(request), interactiveControls: 0 }) },
+      htmlAppInspector: inspector,
       fetchImpl: async (_url, init) => {
         const body = JSON.parse(String(init?.body));
         const format = protocol === "openai-responses" ? body.text.format : body.response_format.json_schema;
         assert.equal(format.name, "canvas_html_visual_review", "Resumption must reuse the saved design and source");
-        return response(protocol, { approved: true, feedback: "Desktop and mobile content are complete.", probes: [] });
+        return response(protocol, { approved: true, feedback: "Desktop and mobile content and the local booking confirmation are complete.", probes: ++reviews === 1
+          ? [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null, expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } }] : [] });
       },
     });
     const candidate = structuredClone(saved.document);
     const result = await second.generate({ ...input, resumeCheckpoint: saved, onCheckpoint: async checkpoint => { saved = checkpoint; } });
-    assert.deepEqual(widths, [1280, 390]);
+    assert.deepEqual(widths, [1280, 390, 390]);
+    assert.equal(reviews, 2);
     assert.deepEqual(result.document, candidate);
     assert.deepEqual(saved?.completedDocument, candidate);
     const replay = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
@@ -338,7 +341,7 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
       assert.match(JSON.stringify(content), /Chosen App design brief/);
       assert.match(JSON.stringify(content), /layout viewport 390x844px; screenshot 390x844px/);
       if (reviews === 1) return response(protocol, { approved: false, feedback: "Increase the heading scale and hierarchy.", probes: [] });
-      if (reviews === 2) return response(protocol, { approved: true, feedback: "The refined hierarchy is clear; exercise booking.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null }] });
+      if (reviews === 2) return response(protocol, { approved: true, feedback: "The refined hierarchy is clear; exercise booking.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null, expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } }] });
       return response(protocol, { approved: true, feedback: "Both widths and the visible local booking confirmation are acceptable.", probes: [] });
     },
   });

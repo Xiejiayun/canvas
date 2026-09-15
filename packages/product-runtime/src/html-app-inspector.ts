@@ -64,7 +64,7 @@ export class HttpHtmlAppInspector implements HtmlAppInspector {
     }
     const result = parseHtmlAppInspection(body);
     if (result.inspectionId !== input.inspectionId || result.htmlContentHash !== input.htmlContentHash || result.viewport.width !== input.viewport.width || result.viewport.height !== input.viewport.height
-      || result.probes.length !== request.probes.length || result.probes.some((probe, index) => probe.type !== request.probes[index]!.type || probe.selector !== request.probes[index]!.selector)
+      || result.probes.length !== request.probes.length || result.probes.some((probe, index) => probe.type !== request.probes[index]!.type || probe.selector !== request.probes[index]!.selector || JSON.stringify(probe.expect) !== JSON.stringify(request.probes[index]!.expect))
       || result.screenshots.reduce((sum, screenshot) => sum + screenshot.bytes, 0) > maximumOutputBytes) throw new Error("HTML inspection provenance did not match the request.");
     for (const screenshot of result.screenshots) {
       const png = Buffer.from(screenshot.base64, "base64");

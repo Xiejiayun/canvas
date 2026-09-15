@@ -38,20 +38,22 @@ describe("DesktopModelService", () => {
     const requests: Array<Record<string, unknown>> = [];
     const service = new DesktopModelService(settings, async (_url, init) => {
       const payload = JSON.parse(String(init?.body)); requests.push(payload);
-      const content = isHtmlDesignRequest(payload) ? htmlDesignBriefFixture() : payload.text.format.name === "canvas_html_app" ? source : { approved: true, feedback: "The rendered page is readable and complete.", probes: [] };
+      const content = isHtmlDesignRequest(payload) ? htmlDesignBriefFixture({ purpose: "design", primaryTask: "Read the page's clear priorities.", criticalStates: ["The complete priorities page"] })
+        : payload.text.format.name === "canvas_html_page_plan" ? { pages: [{ id: "priorities", title: "Priorities", entrypoint: "index.html", contentBrief: { goal: "Make the priorities easy to read.", requiredContent: ["Clear priorities"], composition: "Lead with the priorities heading in a readable page layout." } }] }
+        : payload.text.format.name === "canvas_html_app" ? source : { approved: true, feedback: "The rendered page is readable and complete.", probes: [] };
       return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(content) }] }] });
     }, undefined, undefined, inspector);
     const progress: PrototypeGenerationProgress[] = [];
-    const result = await service.generatePrototype({ intent: "A clear page of priorities", prototypeId: "local-reviewed", artifactKind: "web", referenceImages: [referenceImage] }, update => progress.push(update));
+    const result = await service.generatePrototype({ intent: "A clear page of priorities", prototypeId: "local-reviewed", artifactKind: "web", purpose: "design", referenceImages: [referenceImage] }, update => progress.push(update));
     expect(inspections.map(input => input.viewport.width)).toEqual([1280, 390]);
     expect(inspections.every(input => input.html.includes("Clear priorities") && !input.html.includes("local-model-secret"))).toBe(true);
-    expect(requests).toHaveLength(3);
-    expect(requests.map(request => (request.text as { format: { name: string } }).format.name)).toEqual(["canvas_html_design_brief", "canvas_html_app", "canvas_html_visual_review"]);
+    expect(requests).toHaveLength(4);
+    expect(requests.map(request => (request.text as { format: { name: string } }).format.name)).toEqual(["canvas_html_design_brief", "canvas_html_page_plan", "canvas_html_app", "canvas_html_visual_review"]);
     expect(JSON.stringify(requests[0])).toContain(referenceImage.base64);
-    expect(JSON.stringify(requests[2])).toContain("input_image");
+    expect(JSON.stringify(requests[3])).toContain("input_image");
     expect(progress.some(update => update.steps.some(step => step.id === "review" && step.status === "active"))).toBe(true);
     expect(result.progress?.steps.find(step => step.id === "review")?.status).toBe("complete");
-    expect(result.document).toMatchObject({ ...source, kind: "html", files: [
+    expect(result.document).toMatchObject({ ...source, kind: "html", purpose: "design", files: [
       ...source.files,
       { path: "canvas-assets/ui-ux-pro-max-LICENSE.txt", content: UI_UX_PRO_MAX_LICENSE },
     ] });

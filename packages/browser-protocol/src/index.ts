@@ -112,10 +112,14 @@ export interface UiRenderResponse {
 }
 
 export const HTML_APP_INSPECTION_KEYS = ["Enter", "Escape", "Tab", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const;
-export type HtmlAppInspectionProbe =
+export type HtmlAppInspectionExpectation =
+  | { selector: string; state: "visible" | "hidden" }
+  | { selector: string; state: "text" | "value"; value: string };
+export type HtmlAppInspectionProbe = (
   | { type: "click"; selector: string }
   | { type: "fill"; selector: string; value: string }
-  | { type: "press"; selector: string; key: typeof HTML_APP_INSPECTION_KEYS[number] };
+  | { type: "press"; selector: string; key: typeof HTML_APP_INSPECTION_KEYS[number] }
+) & { expect?: HtmlAppInspectionExpectation };
 
 export interface HtmlAppInspectionFinding {
   severity: "error" | "warning";
@@ -153,7 +157,7 @@ export interface HtmlAppInspection {
   screenshots: HtmlAppInspectionScreenshot[];
   interactiveControls: number;
   findings: HtmlAppInspectionFinding[];
-  probes: Array<{ type: HtmlAppInspectionProbe["type"]; selector: string; status: "passed" | "failed"; message?: string }>;
+  probes: Array<{ type: HtmlAppInspectionProbe["type"]; selector: string; expect?: HtmlAppInspectionExpectation; status: "passed" | "failed"; failureCode?: "invalid_expectation"; message?: string }>;
   rendererVersion: string;
 }
 
@@ -430,6 +434,20 @@ function inspectionViewport(value: unknown, path: string): { width: number; heig
   return { width: integer(viewport, "width", path, 240, 2_048), height: integer(viewport, "height", path, 240, 2_048) };
 }
 
+export function parseHtmlAppInspectionExpectation(value: unknown, path = "$.expect"): HtmlAppInspectionExpectation {
+  const expectation = record(value, path), selector = text(expectation, "selector", path, 300), state = text(expectation, "state", path, 12);
+  if (state === "visible" || state === "hidden") {
+    closed(expectation, ["selector", "state"], path);
+    return { selector, state };
+  }
+  if (state === "text" || state === "value") {
+    closed(expectation, ["selector", "state", "value"], path);
+    if (typeof expectation["value"] !== "string" || expectation["value"].length > 1_000) fail(`${path}.value`, "must be a string of at most 1000 characters");
+    return { selector, state, value: expectation["value"] };
+  }
+  return fail(`${path}.state`, "must be visible, hidden, text or value");
+}
+
 export function parseHtmlAppInspectionRequest(value: unknown): HtmlAppInspectionRequest {
   const input = record(value, "$");
   closed(input, ["schemaVersion", "inspectionId", "htmlBase64", "htmlBytes", "htmlContentHash", "viewport", "probes", "maxOutputBytes"], "$");
@@ -441,17 +459,18 @@ export function parseHtmlAppInspectionRequest(value: unknown): HtmlAppInspection
   const probes = input["probes"].map((raw, index): HtmlAppInspectionProbe => {
     const path = `$.probes[${index}]`, probe = record(raw, path);
     const type = text(probe, "type", path, 12), selector = text(probe, "selector", path, 300);
-    if (type === "click") { closed(probe, ["type", "selector"], path); return { type, selector }; }
+    const expectation = probe["expect"] === undefined ? {} : { expect: parseHtmlAppInspectionExpectation(probe["expect"], `${path}.expect`) };
+    if (type === "click") { closed(probe, ["type", "selector", "expect"], path); return { type, selector, ...expectation }; }
     if (type === "fill") {
-      closed(probe, ["type", "selector", "value"], path);
+      closed(probe, ["type", "selector", "value", "expect"], path);
       if (typeof probe["value"] !== "string" || probe["value"].length > 1_000) fail(`${path}.value`, "must be a string of at most 1000 characters");
-      return { type, selector, value: probe["value"] };
+      return { type, selector, value: probe["value"], ...expectation };
     }
     if (type === "press") {
-      closed(probe, ["type", "selector", "key"], path);
+      closed(probe, ["type", "selector", "key", "expect"], path);
       const key = text(probe, "key", path, 20);
       if (!HTML_APP_INSPECTION_KEYS.includes(key as typeof HTML_APP_INSPECTION_KEYS[number])) fail(`${path}.key`, "is unsupported");
-      return { type, selector, key: key as typeof HTML_APP_INSPECTION_KEYS[number] };
+      return { type, selector, key: key as typeof HTML_APP_INSPECTION_KEYS[number], ...expectation };
     }
     return fail(`${path}.type`, "must be click, fill or press");
   });
@@ -489,11 +508,14 @@ export function parseHtmlAppInspection(value: unknown): HtmlAppInspection {
   if (!Array.isArray(input["probes"]) || input["probes"].length > 8) fail("$.probes", "must contain at most eight outcomes");
   const probes = input["probes"].map((raw, index): HtmlAppInspection["probes"][number] => {
     const path = `$.probes[${index}]`, probe = record(raw, path);
-    closed(probe, ["type", "selector", "status", "message"], path);
+    closed(probe, ["type", "selector", "expect", "status", "failureCode", "message"], path);
     const type = text(probe, "type", path, 12), status = text(probe, "status", path, 12);
     if (type !== "click" && type !== "fill" && type !== "press") fail(`${path}.type`, "is unsupported");
     if (status !== "passed" && status !== "failed") fail(`${path}.status`, "is unsupported");
+    if (probe["failureCode"] !== undefined && (probe["failureCode"] !== "invalid_expectation" || status !== "failed" || probe["expect"] === undefined)) fail(`${path}.failureCode`, "requires a failed outcome assertion with invalid_expectation");
     return { type, selector: text(probe, "selector", path, 300), status,
+      ...(probe["expect"] === undefined ? {} : { expect: parseHtmlAppInspectionExpectation(probe["expect"], `${path}.expect`) }),
+      ...(probe["failureCode"] === undefined ? {} : { failureCode: "invalid_expectation" as const }),
       ...(probe["message"] === undefined ? {} : { message: text(probe, "message", path, 1_000) }) };
   });
   if (screenshots.length !== probes.length + 1) fail("$.screenshots", "must include the initial viewport and a screenshot after every probe");

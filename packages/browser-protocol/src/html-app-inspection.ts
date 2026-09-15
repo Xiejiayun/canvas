@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { parseHtmlAppInspectionRequest, type HtmlAppInspection, type HtmlAppInspectionFinding, type HtmlAppInspectionProbe, type HtmlAppInspectionRequest } from "./index.js";
+import { parseHtmlAppInspectionRequest, type HtmlAppInspection, type HtmlAppInspectionExpectation, type HtmlAppInspectionFinding, type HtmlAppInspectionProbe, type HtmlAppInspectionRequest } from "./index.js";
 
 export function inspectionSource(raw: HtmlAppInspectionRequest): { input: HtmlAppInspectionRequest; html: string } {
   const input = parseHtmlAppInspectionRequest(raw), bytes = Buffer.from(input.htmlBase64, "base64");
@@ -106,6 +106,27 @@ export function inspectionFillScript(probe: Extract<HtmlAppInspectionProbe, { ty
   return `(() => { const element = document.querySelector(${JSON.stringify(probe.selector)}); if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) || element.readOnly || element.disabled || (element instanceof HTMLInputElement && ['file','hidden','checkbox','radio','submit','button','reset'].includes(element.type))) throw new Error('Fill requires an editable text input or textarea.'); const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(prototype,'value').set.call(element,${JSON.stringify(probe.value)}); element.dispatchEvent(new Event('input',{bubbles:true})); element.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`;
 }
 
+function inspectionExpectationScript(expectation: HtmlAppInspectionExpectation, waitForMatch = false): string {
+  return `(async () => {
+    const matches=() => {
+    const expected=${JSON.stringify(expectation)}, elements=document.querySelectorAll(expected.selector);
+    if(elements.length>1)throw new Error('Expected outcome selector must match at most one element.');
+    const element=elements[0];
+    const visible=!!element && element.checkVisibility({opacityProperty:true,visibilityProperty:true}) && element.getClientRects().length>0;
+    if(expected.state==='hidden')return !visible;
+    if(!visible)return false;
+    if(expected.state==='visible')return true;
+    if(expected.state==='text')return (element.innerText ?? element.textContent ?? '').replace(/\\s+/gu,' ').trim()===expected.value.replace(/\\s+/gu,' ').trim();
+    return (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) && element.value===expected.value;
+    };
+    for(let attempt=0;${waitForMatch} && attempt<40;attempt++) {
+      if(matches())return true;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    return matches();
+  })()`;
+}
+
 interface InspectionBrowser {
   evaluate<T>(expression: string): Promise<T>;
   probe(probe: HtmlAppInspectionProbe): Promise<void>;
@@ -149,13 +170,28 @@ export async function inspectHtmlApp(input: HtmlAppInspectionRequest, rendererVe
   };
   await capture("initial");
   for (const [index, probe] of input.probes.entries()) {
+    const expectation = probe.expect === undefined ? {} : { expect: probe.expect };
+    let failureCode: "invalid_expectation" | undefined = probe.expect === undefined ? undefined : "invalid_expectation";
+    let failureMessage = probe.expect === undefined ? "The target was unavailable, ambiguous, or could not perform this action." : "The expected outcome selector is invalid or ambiguous; correct the test before evaluating the App.";
     try {
+      if (probe.expect !== undefined && await browser.evaluate<boolean>(inspectionExpectationScript(probe.expect))) {
+        failureMessage = "The expected outcome was already satisfied before the action; assert a state transition caused by this action.";
+        throw new Error(failureMessage);
+      }
+      failureCode = undefined;
+      failureMessage = "The target was unavailable, ambiguous, or could not perform this action.";
       await browser.probe(probe);
       await browser.evaluate(INSPECTION_READY_SCRIPT);
-      probes.push({ type: probe.type, selector: probe.selector, status: "passed", message: "The browser executed this action; inspect the resulting screen to verify the intended outcome." });
+      if (probe.expect !== undefined) {
+        failureMessage = "The action did not produce the expected visible, hidden, text or value state.";
+        if (!await browser.evaluate<boolean>(inspectionExpectationScript(probe.expect, true))) throw new Error(failureMessage);
+      }
+      probes.push({ type: probe.type, selector: probe.selector, ...expectation, status: "passed", message: probe.expect === undefined
+        ? "The browser executed this action without an outcome assertion; this alone does not verify an interaction."
+        : "The expected outcome changed from unsatisfied to satisfied after this action. Review the screenshots against the primary task." });
     } catch {
-      probes.push({ type: probe.type, selector: probe.selector, status: "failed", message: "The target was unavailable, ambiguous, or could not perform this action." });
-      findings.push({ severity: "error", code: "interaction_failed", message: "A requested interaction could not be executed.", selector: probe.selector });
+      probes.push({ type: probe.type, selector: probe.selector, ...expectation, status: "failed", ...(failureCode === undefined ? {} : { failureCode }), message: failureMessage });
+      findings.push({ severity: failureCode === undefined ? "error" : "warning", code: failureCode === undefined ? "interaction_failed" : "interaction_expectation_invalid", message: failureMessage, selector: probe.selector });
     }
     await capture(index === input.probes.length - 1 ? "after-probes" : `after-probe-${index + 1}` as HtmlAppInspection["screenshots"][number]["label"]);
   }

@@ -917,7 +917,7 @@ test("Copilot repeats completed visual review after restoring a new session", as
     if (prompt.includes("Task kind: review")) {
       assert.equal((await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Use the old screenshots." }) as { resultType: string }).resultType, "failure");
       for (const width of [1280, 390]) {
-        assert.equal((await sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book" }] }) as { resultType: string }).resultType, "success");
+        assert.equal((await sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book", expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } }] }) as { resultType: string }).resultType, "success");
       }
       assert.equal((await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Inspected the saved source in both current viewports." }) as { resultType: string }).resultType, "success");
     } else assert.equal((await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" }) as { resultType: string }).resultType, "success");
@@ -1331,9 +1331,9 @@ test("HTML Copilot sends real image tool blocks and cannot submit stale or valid
   const fixture = htmlAppResponse();
   const inspectionWidths: number[] = [];
   sdk.onTask = async () => { await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(fixture)); };
-  const inspect = async () => {
+  const inspect = async (verifyOutcome = true) => {
     for (const width of [1280, 390]) {
-      const result = await sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book" }] }) as { resultType: string; binaryResultsForLlm: Array<{ type: string; data: string; mimeType: string }> };
+      const result = await sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book", ...(verifyOutcome ? { expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } } : {}) }] }) as { resultType: string; binaryResultsForLlm: Array<{ type: string; data: string; mimeType: string }> };
       assert.equal(result.resultType, "success");
       assert.equal(result.binaryResultsForLlm[0]?.type, "image");
       assert.equal(result.binaryResultsForLlm[0]?.data, "cG5n");
@@ -1344,6 +1344,10 @@ test("HTML Copilot sends real image tool blocks and cannot submit stale or valid
     if (prompt.includes("Task kind: review")) {
       await sdk.invoke("validate_canvas_artifact", { path: "artifact.json" });
       assert.equal((await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Source checks passed." }) as { resultType: string }).resultType, "failure");
+      await inspect(false);
+      const actionOnly = await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "The booking button was clicked." }) as { resultType: string; textResultForLlm: string };
+      assert.equal(actionOnly.resultType, "failure");
+      assert.match(actionOnly.textResultForLlm, /expected outcome/);
       await inspect();
       assert.equal((await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Reviewed both rendered viewports and the booking confirmation." }) as { resultType: string }).resultType, "success");
     } else {
@@ -1359,7 +1363,7 @@ test("HTML Copilot sends real image tool blocks and cannot submit stale or valid
   };
   const result = await new CopilotPrototypeGenerationProvider({ ...options(sdk), htmlAppInspector: htmlInspectorFixture(value => inspectionWidths.push(value.viewport.width)) }).generate({ ...input, kind: "web" });
   assert.equal(result.document.kind, "html");
-  assert.deepEqual(inspectionWidths, [1280, 390, 1280, 390]);
+  assert.deepEqual(inspectionWidths, [1280, 390, 1280, 390, 1280, 390]);
   assert.match(JSON.stringify(sdk.configuration?.systemMessage), /real isolated browser/);
   await assertCleaned(sdk);
 });
@@ -1380,7 +1384,7 @@ function htmlReviewRecoveryFixture() {
     await sdk.invoke("plan_canvas_pages", { pages: [{ id: "booking", title: "Booking", entrypoint: "index.html" }] });
     await sdk.invoke("publish_canvas_page", { pageId: "booking", path: "artifact.json" });
   };
-  const inspect = (width: number) => sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book" }] }) as Promise<{ resultType: string; textResultForLlm: string }>;
+  const inspect = (width: number) => sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book", expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } }] }) as Promise<{ resultType: string; textResultForLlm: string }>;
   const completeReview = () => sdk.invoke("complete_canvas_task", { taskId: "task-3", summary: "Checked the current desktop and mobile booking flow." }) as Promise<{ resultType: string; textResultForLlm: string }>;
   return { sdk, fixture, saveSource, inspect, completeReview };
 }
@@ -1559,17 +1563,15 @@ test("native HTML cannot publish or submit before recording a task-specific desi
   await assertCleaned(sdk);
 });
 
-test("Copilot auto design requires per-page content, persists purpose, and honors explicit prototype switching", async () => {
-  for (const purpose of [undefined, "prototype"] as const) {
+test("Copilot defaults new Apps to prototype and honors explicitly selected page design", async () => {
+  for (const purpose of [undefined, "prototype", "design"] as const) {
     const sdk = mockSdk(); sdk.automateDesign = false;
     const fixture = htmlAppResponse();
-    const expectedPurpose = purpose ?? "design";
+    const expectedPurpose = purpose ?? "prototype";
     const page = { id: "booking", title: "Booking", entrypoint: "index.html" };
     sdk.onTask = async () => {
-      if (purpose !== undefined) {
-        const wrong = await sdk.invoke("plan_canvas_design", { ...htmlAppDesignFixture, purpose: "design" }) as { resultType: string; textResultForLlm: string };
-        assert.equal(wrong.resultType, "failure"); assert.match(wrong.textResultForLlm, /requested App purpose is prototype/);
-      }
+      const wrong = await sdk.invoke("plan_canvas_design", { ...htmlAppDesignFixture, purpose: expectedPurpose === "prototype" ? "design" : "prototype" }) as { resultType: string; textResultForLlm: string };
+      assert.equal(wrong.resultType, "failure"); assert.ok(wrong.textResultForLlm.includes(`requested App purpose is ${expectedPurpose}`));
       assert.equal((await sdk.invoke("plan_canvas_design", { ...htmlAppDesignFixture, purpose: expectedPurpose }) as { resultType: string }).resultType, "success");
       if (expectedPurpose === "design") assert.equal((await sdk.invoke("plan_canvas_pages", { pages: [page] }) as { resultType: string }).resultType, "failure", "A generic page list does not plan design content");
       const planned = expectedPurpose === "design" ? { ...page, contentBrief: { goal: "Explain this community session.", requiredContent: ["Community gardening on Sunday at 10am", "Tools are provided; bring gloves."], composition: "Lead with the session and date, then preparation and a booking area." } } : page;
@@ -1578,7 +1580,7 @@ test("Copilot auto design requires per-page content, persists purpose, and honor
       assert.equal((await sdk.invoke("publish_canvas_page", { pageId: page.id, path: "artifact.json" }) as { resultType: string }).resultType, "success");
     };
     sdk.onSend = async () => { await sdk.submit(fixture); return undefined; };
-    const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", ...(purpose === undefined ? {} : { purpose }) });
+    const result = await new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", intent: "设计一款 iOS 记账App，工业风，有些赛博朋克的感觉", ...(purpose === undefined ? {} : { purpose }) });
     assert.equal(result.document.kind === "html" ? result.document.purpose : undefined, expectedPurpose);
     assert.equal(result.designBrief?.purpose, expectedPurpose);
     if (expectedPurpose === "design") assert.match(sdk.prompts.at(-1)!, /Tools are provided; bring gloves/);

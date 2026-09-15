@@ -66,9 +66,12 @@ it("selects canonical Design pages without changing saved source, viewport geome
 });
 
 it("offers Auto, Design and Prototype with a clear Auto preservation explanation", () => {
+  expect(renderToStaticMarkup(<GenerationPurposeControl value="auto" onChange={() => undefined} />)).toContain("New Apps default to interactive prototypes");
+  expect(renderToStaticMarkup(<GenerationPurposeControl value="auto" locale="zh" onChange={() => undefined} />)).toContain("新 App 默认生成交互原型");
   const markup = renderToStaticMarkup(<GenerationPurposeControl value="auto" savedPurpose="design" onChange={() => undefined} />);
   expect(markup).toContain('value="auto" selected=""');
   expect(markup).toContain('value="design"');
   expect(markup).toContain('value="prototype"');
   expect(markup).toContain("Keep this App as Design");
+  expect(renderToStaticMarkup(<GenerationPurposeControl value="auto" savedPurpose="design" locale="zh" onChange={() => undefined} />)).toContain("保持当前视觉设计稿");
 });
