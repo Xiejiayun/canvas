@@ -231,28 +231,22 @@ test("verifies deployed health, Google configuration and protected Copilot endpo
   await assert.rejects(verifyCanvasDeploymentEndpoints("https://canvas.example.com", fetchImpl), /HTTP 404/u);
 });
 
-test("deploys the existing production app only from main and keeps bootstrap deployment manual", () => {
+test("deploys verified image inputs to the existing production app and keeps bootstrap deployment manual", () => {
   const workflow = workspaceFile(".github/workflows/deploy-canvas.yml");
-  assert.match(workflow, /on:\s+push:\s+branches:\s+- main\s+workflow_dispatch:/u);
-  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/u);
+  assert.match(workflow, /on:\s+workflow_call:/u);
+  assert.match(workflow, /if: .*github\.ref == 'refs\/heads\/main'/u);
   assert.doesNotMatch(workflow, /\n\s+environment:/u);
   assert.doesNotMatch(workflow, /pull_request|deployment (?:group|sub) create|\.bicep|secrets\./u);
   assert.match(workflow, /id-token: write/u);
   assert.ok(workflow.includes("GOOGLE_ACCESS_RESTRICTED: ${{ vars.GOOGLE_ACCESS_RESTRICTED || 'false' }}"));
-  assert.match(workflow, /canvas-product@\$\{\{ steps\.product\.outputs\.digest \}\}/u);
-  assert.match(workflow, /canvas-browser-runner@\$\{\{ steps\.runner\.outputs\.digest \}\}/u);
+  assert.ok(workflow.includes("PRODUCT_IMAGE: ${{ inputs.product-image }}"));
+  assert.ok(workflow.includes("BROWSER_RUNNER_IMAGE: ${{ inputs.browser-runner-image }}"));
   assert.match(workflow, /az containerapp secret set/u);
   for (const [command] of workflow.matchAll(/az (?:acr|containerapp|rest)\b[^\n]*/gu)) assert.match(command, /--subscription "\$AZURE_SUBSCRIPTION_ID"/u);
   assert.match(workflow, /Restore previous template on deployment failure/u);
-  assert.match(workflow, /docker run --rm -i --entrypoint node "\$PRODUCT_IMAGE" --input-type=module < scripts\/verify_copilot_runtime\.mjs/u);
-  assert.ok(workflow.indexOf("scripts/verify_copilot_runtime.mjs") < workflow.indexOf("az rest --subscription"));
-  assert.match(workflow, /docker run --rm -i --network none "\$BROWSER_RUNNER_IMAGE" node --input-type=module < scripts\/verify_diagram_renderer\.mjs/u);
-  assert.ok(workflow.indexOf("scripts/verify_diagram_renderer.mjs") < workflow.indexOf("az rest --subscription"));
-  assert.match(workflow, /docker run --rm -i --network none "\$BROWSER_RUNNER_IMAGE" node --input-type=module < scripts\/verify_ui_renderer\.mjs/u);
-  assert.ok(workflow.indexOf("scripts/verify_ui_renderer.mjs") < workflow.indexOf("az rest --subscription"));
+  assert.doesNotMatch(workflow, /pnpm (?:install|verify)|docker (?:build|pull|run)|docker\/build-push-action/u);
   assert.match(workspaceFile("Dockerfile.browser-runner"), /apt-get install -y --no-install-recommends librsvg2-bin tini/u);
   assert.match(workspaceFile("Dockerfile.browser-runner"), /ENTRYPOINT \["\/usr\/bin\/tini", "--"\]/u);
-  assert.ok(workflow.indexOf("pnpm verify") < workflow.indexOf("azure/login@"));
   assert.doesNotMatch(workspaceFile(".github/workflows/deploy-azure.yml"), /\n {2}push:/u);
 });
 
@@ -275,7 +269,7 @@ test("drains interactive generation before writes and rollback and always releas
   const rollback = workflow.slice(workflow.indexOf("      - name: Drain generation before rollback"));
   assert.ok(rollback.indexOf("node scripts/canvas_generation_drain.mjs drain") < rollback.indexOf("az rest"));
   assert.ok(rollback.indexOf("node scripts/canvas_generation_drain.mjs assert") < rollback.indexOf("az rest"));
-  assert.match(rollback, /if: \$\{\{ always\(\) && steps\.generation-drain\.outcome/u);
+  assert.match(rollback, /if: \$\{\{ always\(\) && steps\.current\.outputs\.deploy == 'true' && steps\.generation-drain\.outcome/u);
   assert.match(rollback, /node scripts\/canvas_generation_drain\.mjs resume/u);
   assert.match(workflow, /bootstrap_generation_drain:[\s\S]*?default: false/u);
   assert.equal((workflow.match(/github\.event_name == 'workflow_dispatch' && inputs\.bootstrap_generation_drain/gu) ?? []).length, 2);

@@ -49,8 +49,10 @@ PTY for stdin, as required by Azure CLI, while preserving parseable output.
 
 An older image does not have the local control server. Automatic deployment fails
 closed in that case. For the first installation only, a maintainer must pause
-generation traffic, let existing requests finish, then manually run **Deploy
-Canvas** on `main` with `bootstrap_generation_drain` enabled. This is an explicit
+generation traffic, let existing requests finish, then manually run **CI** on
+`main` with both `deploy` and `bootstrap_generation_drain` enabled. CI passes the
+bootstrap input to the reusable deployment workflow only for this explicit
+manual release after its validation and image checks pass. This is an explicit
 maintenance rollout; the legacy process cannot enforce the admission pause.
 
 The exception applies only when the local control port refuses the connection and

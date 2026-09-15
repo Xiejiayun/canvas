@@ -5,62 +5,81 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Publish images and deploy after verification (main only)
+        type: boolean
+        default: false
+      bootstrap_generation_drain:
+        description: One-time legacy rollout after manually pausing generation traffic
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
+# Cancel superseded checks individually; never cancel a running production update.
 jobs:
-  verify:
+  quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    concurrency:
+      group: ci-quality-${{ github.ref }}
+      cancel-in-progress: true
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Check versions, lint, types and builds
+        run: pnpm version:check && pnpm lint && pnpm typecheck && pnpm build
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-tests-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup-workspace
         with:
-          version: 10.33.0
-          run_install: false
+          browsers: chromium firefox
+      - name: Run all workspace tests
+        run: pnpm test
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install pinned Chromium and Firefox
-        run: pnpm --filter @societas/browser-runner exec playwright install --with-deps chromium firefox
-
-      - name: Configure Chromium sandbox
-        run: bash scripts/setup_ci_chromium_sandbox.sh
-
-      - name: Verify workspace
-        run: pnpm verify
-
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ci-postgres-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup-workspace
       - name: Verify personal workspaces and durable Canvas sessions
         run: |
           pnpm --filter @societas/persistence-postgres exec tsx --test --test-concurrency=1 --test-name-pattern='\[(CV|CC|PM)' test-postgres/postgres.contract.test.ts
           pnpm --filter @societas/product-runtime exec tsx --test --test-concurrency=1 test-postgres/canvas-session.contract.test.ts test-postgres/personal-workspace.contract.test.ts test-postgres/personal-workspace-runtime.contract.test.ts
 
-      - name: Verify existing Canvas deployment tooling
-        run: node --test scripts/test/canvas_deployment.test.mjs
-
+  renderer-performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ci-renderer-performance-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup-workspace
+        with:
+          browsers: chromium
       - name: Capture hosted renderer performance evidence
-        id: renderer-performance
+        id: capture
         env:
           A26_PERFORMANCE_AUTHORITY: hosted-report
         run: pnpm performance:canvas
 
       - name: Upload renderer performance evidence
-        if: ${{ always() && (steps.renderer-performance.outcome == 'success' || steps.renderer-performance.outcome == 'failure') }}
+        if: ${{ always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure') }}
         uses: actions/upload-artifact@v6
         with:
           name: canvas-performance-${{ github.sha }}-${{ github.run_attempt }}
@@ -68,8 +87,50 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Build container image
-        run: docker build --tag societas-canvas:${{ github.sha }} .
+  product-image:
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/build-image.yml
+    with:
+      image: product
+      publish: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy)) }}
 
-      - name: Verify packaged Copilot runtime
-        run: docker run --rm -i --entrypoint node societas-canvas:${{ github.sha }} --input-type=module < scripts/verify_copilot_runtime.mjs
+  browser-runner-image:
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/build-image.yml
+    with:
+      image: browser-runner
+      publish: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy)) }}
+
+  # Keep the existing required check name and fail closed on failed/skipped jobs.
+  verify:
+    if: ${{ always() }}
+    needs: [quality, tests, postgres, renderer-performance, product-image, browser-runner-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every validation and image check
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node --input-type=module <<'NODE'
+          const failed = Object.entries(JSON.parse(process.env.RESULTS))
+            .filter(([, job]) => job.result !== 'success');
+          for (const [name, job] of failed) console.error(`${name}: ${job.result}`);
+          if (failed.length > 0) process.exit(1);
+          NODE
+
+  deploy:
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy)) }}
+    needs: [verify, product-image, browser-runner-image]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-canvas.yml
+    with:
+      product-image: ${{ needs.product-image.outputs.image }}
+      browser-runner-image: ${{ needs.browser-runner-image.outputs.image }}
+      bootstrap_generation_drain: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy && inputs.bootstrap_generation_drain }}

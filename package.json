@@ -16,8 +16,9 @@
     "lint": "pnpm --recursive --if-present run lint",
     "performance:canvas": "tsx scripts/a24-acceptance/run-renderer.ts",
     "start": "pnpm --filter @societas/product start",
-    "test": "pnpm test:version && pnpm test:azure && pnpm test:performance && pnpm --recursive --if-present run test",
+    "test": "pnpm test:version && pnpm test:azure && pnpm test:ci && pnpm test:performance && pnpm --recursive --if-present run test",
     "test:azure": "node --test scripts/test/verify_azure_deployment.test.mjs scripts/test/validate_azure_inputs.test.mjs scripts/test/canvas_generation_drain.test.mjs",
+    "test:ci": "node --test scripts/test/ci_pipeline.test.mjs scripts/test/canvas_deployment.test.mjs",
     "test:performance": "tsx --test scripts/a24-acceptance/*.test.ts",
     "test:postgres": "pnpm --filter @societas/persistence-postgres test:postgres && pnpm --filter @societas/product-runtime test:postgres",
     "test:version": "node --test scripts/test/canvas_version.test.mjs",
@@ -43,6 +44,7 @@
     "typescript": "5.9.3",
     "typescript-eslint": "8.62.0",
     "vite": "7.2.4",
-    "vitest": "4.1.10"
+    "vitest": "4.1.10",
+    "yaml": "2.9.0"
   }
 }

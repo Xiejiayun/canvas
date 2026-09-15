@@ -52,7 +52,8 @@ describe("DesktopModelService", () => {
     expect(progress.some(update => update.steps.some(step => step.id === "review" && step.status === "active"))).toBe(true);
     expect(result.progress?.steps.find(step => step.id === "review")?.status).toBe("complete");
     expect(result.document).toMatchObject({ ...source, kind: "html", files: [
-      ...source.files, { path: "canvas-assets/ui-ux-pro-max-LICENSE.txt", content: UI_UX_PRO_MAX_LICENSE },
+      ...source.files,
+      { path: "canvas-assets/ui-ux-pro-max-LICENSE.txt", content: UI_UX_PRO_MAX_LICENSE },
     ] });
   });
 
