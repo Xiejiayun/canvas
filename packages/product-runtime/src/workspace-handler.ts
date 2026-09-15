@@ -15,6 +15,7 @@ import {
   DIAGRAM_TYPES,
   HTML_APP_CSP,
   createUiReferencePrototype,
+  parseHtmlAppPurpose,
   validatePrototypeArtifactDocument,
   type DemoGenerationKind,
   type PrototypeArtifactDocument,
@@ -44,11 +45,14 @@ import {
   type PrototypeGenerationResult,
 } from "./prototype-generation-provider.js";
 
+import { parseGenerationImageReferences, resolveGenerationImages, type GenerationImageReader, type GenerationImageReference } from "./generation-image-references.js";
+
 export interface WorkspaceReadPort {
   getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined>;
 }
 
 export interface WorkspaceProductPort extends WorkspaceReadPort {
+  readGenerationImage?: GenerationImageReader["readGenerationImage"];
   getProjectContextRevision(projectId: ID, revisionId: ID): Promise<ProjectContextRevision | undefined>;
   getDesignSystemProjection?(projectId: ID, revisionId: ID): Promise<ResolvedDesignSystemProjection | undefined>;
   getArtifact(artifactId: ID): Promise<PrototypeArtifactRecord | undefined>;
@@ -94,6 +98,7 @@ interface RequestEnvelope {
 }
 
 interface GenerationInput {
+  purpose?: "design" | "prototype";
   idempotencyKey: string;
   intent: string;
   kind: Exclude<DemoGenerationKind, "blank">;
@@ -101,6 +106,7 @@ interface GenerationInput {
   anchor: { x: number; y: number };
   contextRevisionId?: string;
   artifactReferences: ArtifactReferencePin[];
+  imageReferences: GenerationImageReference[];
   modelId?: string;
   variantBaseRevisionId?: string;
   referenceScenario?: "booking" | "work-items";
@@ -343,7 +349,7 @@ function canvasOrganizationInput(value: unknown): CanvasOrganizationInput | unde
 }
 
 function generationInput(body: unknown): GenerationInput | undefined {
-  const record = closedObject(body, ["idempotencyKey", "intent", "kind", "scope", "anchor", "contextRevisionId", "artifactReferences", "modelId", "variantBaseRevisionId", "referenceScenario"]);
+  const record = closedObject(body, ["idempotencyKey", "intent", "kind", "purpose", "scope", "anchor", "contextRevisionId", "artifactReferences", "imageReferences", "modelId", "variantBaseRevisionId", "referenceScenario"]);
   if (record === undefined) return undefined;
   const idempotencyKey = nonEmptyString(record["idempotencyKey"]);
   const intent = nonEmptyString(record["intent"]);
@@ -361,8 +367,12 @@ function generationInput(body: unknown): GenerationInput | undefined {
     ? undefined
     : nonEmptyString(record["variantBaseRevisionId"]);
   let artifactReferences: ArtifactReferencePin[];
+  let imageReferences: GenerationImageReference[];
+  let purpose: GenerationInput["purpose"];
   try {
+    purpose = parseHtmlAppPurpose(record["purpose"]);
     artifactReferences = validateArtifactReferencePins(record["artifactReferences"]);
+    imageReferences = parseGenerationImageReferences(record["imageReferences"]);
   } catch {
     return undefined;
   }
@@ -386,12 +396,14 @@ function generationInput(body: unknown): GenerationInput | undefined {
     idempotencyKey,
     intent,
     kind: kind as GenerationInput["kind"],
+    ...(purpose === undefined ? {} : { purpose }),
     scope: scope as GenerationInput["scope"],
     anchor: { x, y },
     ...(contextRevisionId === undefined ? {} : { contextRevisionId }),
     ...(modelId === undefined ? {} : { modelId }),
     ...(variantBaseRevisionId === undefined ? {} : { variantBaseRevisionId }),
     artifactReferences,
+    imageReferences,
     ...(referenceScenario === undefined ? {} : { referenceScenario: referenceScenario as "booking" | "work-items" }),
   };
 }
@@ -1022,6 +1034,9 @@ export function createWorkspaceReadHandler(
       } | undefined;
       let providerId = input.referenceScenario === undefined ? generationProvider.id : "reference-example";
       let progress: PrototypeGenerationProgress | undefined;
+      if (revision?.document.kind === "html" && input.purpose !== undefined && (revision.document.purpose ?? "prototype") !== input.purpose) {
+        return rejection(409, "generation_purpose_identity_conflict", "Generation key was reused with a different App purpose.");
+      }
       if (revision !== undefined && (referenceScenarioOf(revision.document) !== input.referenceScenario || (input.referenceScenario !== undefined && (revision.document.kind !== "ui" || revision.document.preset !== input.kind)))) {
         return rejection(409, "generation_reference_identity_conflict", "Generation key was reused with a different reference scenario or preset.");
       }
@@ -1084,13 +1099,16 @@ export function createWorkspaceReadHandler(
         let providerReturned = false;
         try {
           signal?.throwIfAborted();
+          const referenceImages = await resolveGenerationImages(products.readGenerationImage === undefined ? undefined : { readGenerationImage: products.readGenerationImage.bind(products) }, projectId, config.actorId, input.imageReferences);
           const generated: PrototypeGenerationResult = input.referenceScenario !== undefined && (input.kind === "web" || input.kind === "mobile")
             ? { document: createUiReferencePrototype({ scenario: input.referenceScenario, preset: input.kind, prototypeId: ids.prototypeId, now: createdAt }), providerId: "reference-example" }
             : await generationProvider.generate({
             kind: input.kind,
+            ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
             prototypeId: ids.prototypeId,
             intent: input.intent,
             promptContext,
+            ...(referenceImages.length === 0 ? {} : { referenceImages }),
             referenceDocuments: [
               ...referenceSources.map(({ label: name, document }) => ({ name, document })),
               ...(variantBase === undefined ? [] : [{ name: "Variant base", document: variantBase.document }]),

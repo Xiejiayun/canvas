@@ -5,6 +5,10 @@ import test from "node:test";
 import { chromium, firefox } from "playwright";
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../src/index.js";
 
+function browserExecutable(engine: typeof chromium | typeof firefox): string | undefined {
+  return [process.env["BROWSER_EXECUTABLE_PATH"], engine.executablePath(), ...(engine === chromium ? ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"] : [])].find((path): path is string => !!path && existsSync(path));
+}
+
 const document: HtmlPrototypeDocument = {
   schemaVersion: 1, kind: "html", prototypeId: "dynamic-assets", name: "Dynamic assets", preset: "web", defaultViewport: { width: 900, height: 700 },
   entrypoint: "pages/index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
@@ -24,7 +28,7 @@ test("dynamic image, srcset, DOM markup and CSS sinks resolve declared assets sy
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address === "object");
   const engine = process.env["HTML_ASSET_BROWSER_ENGINE"] === "firefox" ? firefox : chromium;
-  const executablePath = [process.env["BROWSER_EXECUTABLE_PATH"], engine.executablePath(), ...(engine === chromium ? ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"] : [])].find((path): path is string => !!path && existsSync(path));
+  const executablePath = browserExecutable(engine);
   const browser = await engine.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   try {
     const page = await browser.newPage();
@@ -78,4 +82,79 @@ test("dynamic image, srcset, DOM markup and CSS sinks resolve declared assets sy
     await page.waitForFunction("document.getElementById('canvas-html-app').dataset.canvasHtmlError?.includes('Binary asset')");
     assert.deepEqual(requests.filter(path => path !== "/favicon.ico"), ["/"], "Missing/external dynamic assets must never reach the Canvas host.");
   } finally { await browser.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
+test("static image-set backgrounds retain local images across stylesheets, style elements and inline styles", { timeout: 60_000 }, async () => {
+  const app: HtmlPrototypeDocument = {
+    ...document,
+    files: [
+      { path: "pages/index.html", content: '<!doctype html><html><head><link rel="stylesheet" href="../css/app.css"><style>.inline{background-image:image-set("../assets/mark%20%23%25.svg" 1x, url("../assets/double.svg") 2x)}</style></head><body><div class="external"></div><div class="inline"></div><div class="attribute" style="background-image:-webkit-image-set(&quot;../assets/mark%20%23%25.svg&quot; 1x, &quot;../assets/double.svg&quot; 2x)"></div></body></html>' },
+      { path: "css/app.css", content: 'body{margin:0}div{width:74px;height:46px}.external{background-image:image-set("../assets/mark\\20 %23%25.svg" type("image/svg+xml") 1x, url("../assets/double.svg") 2x)}' },
+      ...document.files.filter(file => file.path.startsWith("assets/") && file.path.endsWith(".svg")).map(file => ({ ...file, content: file.content.replace("#cb602f", "#235747") })),
+    ],
+  };
+  const original = structuredClone(app);
+  const html = renderHtmlPrototypeHtml(app);
+  assert.deepEqual(app, original);
+  assert.equal(renderHtmlPrototypeHtml(JSON.parse(JSON.stringify(app)) as HtmlPrototypeDocument), html, "Persistence and standalone export prepare the same canonical source");
+  assert.throws(() => renderHtmlPrototypeHtml({ ...app, files: app.files.filter(file => file.path !== "assets/mark #%.svg") }), /missing local file/u);
+  const engine = process.env["HTML_ASSET_BROWSER_ENGINE"] === "firefox" ? firefox : chromium;
+  const executablePath = browserExecutable(engine);
+  const browser = await engine.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  try {
+    const page = await browser.newPage({ deviceScaleFactor: 1 });
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    await page.setContent(html);
+    await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+    const appFrame = await (await page.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(appFrame);
+    for (const selector of [".external", ".inline", ".attribute"]) {
+      const box = appFrame.locator(selector);
+      const background: string = await appFrame.evaluate<string>(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundImage`);
+      assert.ok(background.includes("data:image/svg+xml"), `${selector} embeds its image-set candidates`);
+      assert.ok(!background.includes("../assets/"), `${selector} does not retain a URL relative to an embedded stylesheet`);
+      const actual = await box.screenshot();
+      await appFrame.evaluate(`document.querySelector(${JSON.stringify(selector)}).style.backgroundImage = 'url("../assets/mark%20%23%25.svg")'`);
+      assert.deepEqual(actual, await box.screenshot(), `${selector} paints the selected image, matching the normal local URL`);
+    }
+    assert.deepEqual(errors, []);
+    assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-error"), null);
+  } finally { await browser.close(); }
+});
+
+test("dynamically attached classic and module scripts preserve imports, import.meta.url and document-relative fetch", { timeout: 60_000 }, async () => {
+  const source = (prefix: string, next: string) => `<!doctype html><html><body><button id="load">Load details</button><output id="module"></output><output id="classic"></output><a href="${next}">Next page</a><script>document.getElementById('load').onclick=()=>{for(const [file,type] of [['widget.js','module'],['classic.js','']]){const script=document.createElement('script');script.src='${prefix}js/'+file;script.type=type;document.body.append(script)}};</script></body></html>`;
+  const app: HtmlPrototypeDocument = {
+    ...document, entrypoint: "index.html",
+    files: [
+      { path: "index.html", content: source("", "pages/index.html") },
+      { path: "pages/index.html", content: source("../", "../index.html") },
+      { path: "js/widget.js", content: 'import {label} from "./label.js";const metadata=await(await fetch(new URL("./metadata.json",import.meta.url))).json();const page=await(await fetch("./page.json")).json();document.getElementById("module").textContent=[label,metadata,page].join(" / ");' },
+      { path: "js/label.js", content: 'export {label} from "./labels/en.js";' },
+      { path: "js/labels/en.js", content: 'export const label="Loaded details";' },
+      { path: "js/classic.js", content: 'with({label:"Classic loaded"}){document.getElementById("classic").textContent=label;}' },
+      { path: "js/metadata.json", content: '"shared metadata"' },
+      { path: "page.json", content: '"root page"' },
+      { path: "pages/page.json", content: '"nested page"' },
+    ],
+  };
+  const original = structuredClone(app), html = renderHtmlPrototypeHtml(app);
+  assert.deepEqual(app, original, "Prepared dynamic JavaScript never overwrites saved or exported source");
+  assert.equal(renderHtmlPrototypeHtml(JSON.parse(JSON.stringify(app)) as HtmlPrototypeDocument), html);
+  const engine = process.env["HTML_ASSET_BROWSER_ENGINE"] === "firefox" ? firefox : chromium;
+  const executablePath = browserExecutable(engine);
+  const browser = await engine.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  try {
+    const page = await browser.newPage();
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    await page.setContent(html);
+    const frame = page.frameLocator("#canvas-html-app");
+    for (const name of ["root page", "nested page"]) {
+      await frame.getByRole("button", { name: "Load details" }).click();
+      await frame.locator("#module").filter({ hasText: `Loaded details / shared metadata / ${name}` }).waitFor();
+      assert.equal(await frame.locator("#classic").textContent(), "Classic loaded");
+      if (name === "root page") await frame.getByRole("link", { name: "Next page" }).click();
+    }
+    assert.deepEqual(errors, []);
+    assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-error"), null);
+  } finally { await browser.close(); }
 });

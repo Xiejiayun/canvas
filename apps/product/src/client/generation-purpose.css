@@ -1,0 +1,8 @@
+.generation-purpose { display:flex; align-items:center; gap:8px; min-width:0; color:#64748b; font-size:11px; }
+.generation-purpose select { padding:5px 24px 5px 9px; border:1px solid #d9dfe7; border-radius:7px; color:#334155; background:#fff; font:inherit; }
+.generation-purpose select:focus-visible { outline:2px solid #0f766e; outline-offset:2px; }
+.generation-purpose > small { overflow:hidden; color:#64748b; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
+.home-composer > .generation-purpose { margin-top:12px; padding-right:32px; }
+.canvas-chatbox footer { flex-wrap:wrap; }
+.canvas-chatbox footer .generation-purpose > small { display:none; }
+@media(max-width:600px) { .generation-purpose > small { display:none; } }

@@ -7,6 +7,7 @@ import { LocalSessionStore } from "./local-session-store.js";
 import { DesktopAccountStore } from "./desktop-account-store.js";
 import { DesktopGoogleOAuthService } from "./desktop-google-oauth.js";
 import { DesktopModelService } from "./desktop-model-service.js";
+import { ElectronHtmlAppInspector } from "./electron-html-app-inspector.js";
 import { applicationMenuTemplate } from "./application-menu.js";
 import { ModelSettingsStore, type CredentialCipher, type ModelSettingsDraft } from "./model-settings.js";
 import { isExternalUrl, shouldCancelGenerationNavigation } from "./navigation.js";
@@ -81,7 +82,8 @@ function focusWindow(window: BrowserWindow): void {
 }
 
 function ensureWindow(): BrowserWindow {
-  return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? createWindow();
+  const windows = BrowserWindow.getAllWindows().filter(window => applicationWindows.has(window.webContents.id));
+  return windows.find(window => window.isFocused()) ?? windows[0] ?? createWindow();
 }
 
 function sendToApplication(channel: string): void {
@@ -337,13 +339,13 @@ if (!ownsInstance) {
       CANVAS_ACCOUNT_ORIGIN, accountAccessToken, modelSettings, async (url) => { await shell.openExternal(url); },
       fetch, () => accountStore().state().account?.actorId,
     );
-    desktopModels = new DesktopModelService(modelSettings, fetch, accountModels, desktopCopilot);
+    desktopModels = new DesktopModelService(modelSettings, fetch, accountModels, desktopCopilot, new ElectronHtmlAppInspector());
     localSessions.setActiveAccount(desktopAccounts.state().account?.actorId);
     installApplicationMenu();
     installNativeDownloads();
     createWindow();
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (applicationWindows.size === 0) createWindow();
     });
   });
   app.on("will-quit", () => {

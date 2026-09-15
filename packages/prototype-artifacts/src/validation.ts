@@ -473,11 +473,17 @@ export function validateGeneratedSourceFiles(input: unknown): asserts input is G
 export const MAX_HTML_APP_FILES = 64;
 export const MAX_HTML_APP_BYTES = 2 * 1024 * 1024;
 
+export function parseHtmlAppPurpose(value: unknown): "design" | "prototype" | undefined {
+  if (value === undefined || value === "design" || value === "prototype") return value;
+  throw new TypeError("HTML App purpose must be design or prototype; omit it for automatic selection.");
+}
+
 function validateHtml(input: Record<string, unknown>, path: string): void {
-  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "defaultViewport", "entrypoint", "files", "createdAt", "updatedAt", "sourceFiles"], path);
+  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "purpose", "defaultViewport", "entrypoint", "files", "createdAt", "updatedAt", "sourceFiles"], path);
   if (input["schemaVersion"] !== 1 || input["kind"] !== "html") fail(path, "must be an HTML prototype v1");
   for (const key of ["prototypeId", "name", "createdAt", "updatedAt"]) string(input, key, path);
   if (!["web", "mobile"].includes(string(input, "preset", path))) fail(`${path}.preset`, "must be web or mobile");
+  parseHtmlAppPurpose(input["purpose"]);
   const viewport = object(input["defaultViewport"], `${path}.defaultViewport`);
   closed(viewport, ["width", "height"], `${path}.defaultViewport`);
   for (const key of ["width", "height"]) {

@@ -5,6 +5,15 @@ import { PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "../s
 import { AccountPrototypeSemanticEditProvider } from "../src/account-prototype-semantic-edit-provider.js";
 
 const now = "2026-09-13T12:00:00.000Z";
+test("HTML source edits preserve a saved purpose when omitted and accept an explicit switch", () => {
+  const document = { schemaVersion: 1 as const, kind: "html" as const, purpose: "design" as const, prototypeId: "design", name: "Design", preset: "web" as const, defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html", files: [{ path: "index.html", content: "<!doctype html><html><body><h1>Design</h1></body></html>" }], createdAt: now, updatedAt: now };
+  const { purpose: _purpose, ...legacy } = document;
+  const candidate = { ...legacy, name: "Revised Design" };
+  const edit = { document, scope: "prototype" as const, semanticObjectIds: [] };
+  assert.equal((validateScopedArtifactEdit(edit, candidate, now) as typeof document).purpose, "design");
+  assert.equal((validateScopedArtifactEdit(edit, { ...candidate, purpose: "prototype" }, now) as typeof document).purpose, "prototype");
+  assert.ok(!Object.hasOwn(validateScopedArtifactEdit({ ...edit, document: legacy }, candidate, now), "purpose"));
+});
 const diagram: DiagramPrototypeDocument = {
   schemaVersion: 1, kind: "diagram", prototypeId: "diagram", name: "Existing architecture", diagramType: "architecture", createdAt: now, updatedAt: now,
   nodeOrder: ["api", "db"], nodes: { api: { id: "api", type: "service", label: "API", x: 0, y: 0, width: 180, height: 90 }, db: { id: "db", type: "database", label: "Database", x: 300, y: 0, width: 180, height: 90 } },

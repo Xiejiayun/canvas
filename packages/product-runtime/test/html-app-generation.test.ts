@@ -10,6 +10,7 @@ import { parseArtifactEditInput } from "../src/artifact-edit-input.js";
 import { validateScopedArtifactEdit } from "../src/scoped-artifact-edit.js";
 import { AerialPrototypeSemanticEditProvider } from "../src/prototype-semantic-edit-provider.js";
 import { htmlAppResponse, htmlAppDocument } from "./fixtures/html-app.js";
+import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
 
 const input: PrototypeGenerationInput = { kind: "web", prototypeId: "html-app", intent: "Create a responsive booking App", now: "2026-09-14T00:00:00.000Z" };
 
@@ -97,7 +98,9 @@ test("Aerial semantic edit routes HTML through full source editing rather than a
   const changed = structuredClone(original); changed.files[0]!.content = changed.files[0]!.content.replace("Time for something new", "A place to belong");
   let request: Record<string, unknown> | undefined;
   const provider = new AerialPrototypeSemanticEditProvider({ baseUrl: "http://model.test/v1", apiKeyFile: "test", model: "test", timeoutMs: 1000, readApiKey: async () => "test-key", fetchImpl: async (_url, init) => {
-    request = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    if (isHtmlDesignRequest(body)) return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(htmlDesignBriefFixture()) }] }] });
+    request = body;
     return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(changed) }] }] });
   } });
   const result = await provider.edit({ document: original, scope: "prototype", semanticObjectIds: [], intent: "Improve the heading", now: input.now });

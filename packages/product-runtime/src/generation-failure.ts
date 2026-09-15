@@ -12,6 +12,8 @@ const FAILURE_MESSAGES = {
   generation_task_incomplete: "The generation provider did not complete the active TODO.",
   generation_web_search_incomplete: "The generation provider's web search did not complete. Check search access and try again.",
   generation_artifact_invalid: "The generation provider did not return a valid editable artifact.",
+  generation_visual_review_unavailable: "The App could not be visually inspected. The isolated browser runner is unavailable or returned invalid evidence. Try again when it is ready.",
+  generation_visual_review_failed: "The App has unresolved visual or interaction defects after review. Refine the request or retry generation.",
   generation_artifact_missing: "The generation provider did not produce an editable artifact.",
   generation_delegation_incomplete: "Delegated work is still running; the Canvas artifact cannot be finalized.",
   generation_user_input_required: "This generation needs a user answer. Use a Canvas client that supports interactive generation.",

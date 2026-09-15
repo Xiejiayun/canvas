@@ -3,7 +3,7 @@ import {
   type SaveUserModelConnectionInput,
   type StoredUserModelConnection,
 } from "@societas/persistence-postgres";
-import { isDiagramType, type DemoGenerationKind } from "@societas/prototype-artifacts";
+import { isDiagramType, parseHtmlAppPurpose, type DemoGenerationKind } from "@societas/prototype-artifacts";
 import { parseArtifactEditInput } from "./artifact-edit-input.js";
 
 import type { ProductRequestIdentity } from "./google-auth-store.js";
@@ -21,6 +21,9 @@ import {
 import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationInput, type PrototypeGenerationProgress, type PrototypeGenerationProvider } from "./prototype-generation-provider.js";
 import { GenerationFailure, generationFailureDetails } from "./generation-failure.js";
 import type { GitHubCopilotConnectionService } from "./github-copilot-connection.js";
+import type { HtmlAppInspector } from "./html-app-inspector.js";
+import { inspectedHtmlGenerationProvider } from "./html-generation-boundary.js";
+import { parsePrototypeGenerationImages } from "./generation-images.js";
 
 export interface UserModelConnectionStorePort {
   get(tenantId: string, actorId: string): Promise<StoredUserModelConnection | undefined>;
@@ -29,6 +32,7 @@ export interface UserModelConnectionStorePort {
 }
 
 export interface UserModelConnectionServiceOptions {
+  htmlAppInspector?: HtmlAppInspector;
   copilot?: Pick<GitHubCopilotConnectionService, "resolveProvider" | "deactivate">;
   tenantId: string;
   cipher?: ModelCredentialCipher;
@@ -64,6 +68,7 @@ export class UserModelConnectionService {
   readonly #now: () => string;
   readonly #resolveHost: ModelEndpointResolver | undefined;
   readonly #copilot: UserModelConnectionServiceOptions["copilot"];
+  readonly #htmlAppInspector: HtmlAppInspector | undefined;
 
   constructor(store: UserModelConnectionStorePort, options: UserModelConnectionServiceOptions) {
     this.#store = store;
@@ -74,6 +79,7 @@ export class UserModelConnectionService {
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#resolveHost = options.resolveHost;
     this.#copilot = options.copilot;
+    this.#htmlAppInspector = options.htmlAppInspector;
   }
 
   async get(actorId: string): Promise<PublicModelConnection | undefined> {
@@ -165,7 +171,7 @@ export class UserModelConnectionService {
   }
 
   providerFor(actorId: string): PrototypeGenerationProvider {
-    return {
+    return inspectedHtmlGenerationProvider({
       id: "account-model-connection",
       generate: async (input) => {
         const copilot = await this.#copilot?.resolveProvider(actorId);
@@ -175,6 +181,7 @@ export class UserModelConnectionService {
         if (!this.#allowLoopbackHttp) await assertPublicModelEndpoint(connection.baseUrl, this.#resolveHost);
         const apiKey = this.#decrypt(actorId, connection);
         return new OpenAiPrototypeGenerationProvider({
+          ...(this.#htmlAppInspector === undefined ? {} : { htmlAppInspector: this.#htmlAppInspector }),
           baseUrl: connection.baseUrl,
           model: connection.model,
           timeoutMs: connection.timeoutMs,
@@ -184,11 +191,12 @@ export class UserModelConnectionService {
           fetchImpl: this.#fetch,
         }).generate(input);
       },
-    };
+    }, this.#htmlAppInspector);
   }
 
   async generate(actorId: string, raw: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: GenerationInteractionHandler) {
-    const input = closedBody(raw, ["intent", "prototypeId", "artifactKind", "artifactEdit"]);
+    const input = closedBody(raw, ["intent", "prototypeId", "artifactKind", "purpose", "artifactEdit", "referenceImages"]);
+    const purpose = parseHtmlAppPurpose(input["purpose"]);
     const intent = input["intent"];
     const prototypeId = input["prototypeId"];
     const artifactKind = input["artifactKind"];
@@ -198,6 +206,8 @@ export class UserModelConnectionService {
       throw new TypeError("Requested prototype kind is unsupported.");
     }
     const generationInput: PrototypeGenerationInput = {
+      ...(purpose === undefined ? {} : { purpose }),
+      ...(input["referenceImages"] === undefined ? {} : { referenceImages: parsePrototypeGenerationImages(input["referenceImages"]) }),
       kind: artifactKind as Exclude<DemoGenerationKind, "blank">,
       prototypeId: prototypeId.trim(),
       intent: intent.trim(),

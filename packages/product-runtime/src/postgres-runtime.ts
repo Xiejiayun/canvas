@@ -58,7 +58,7 @@ import {
   type CanvasSummary,
 } from "@societas/persistence-postgres";
 import { Pool } from "pg";
-import type { PrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { parseHtmlAppPurpose, type PrototypeArtifactDocument } from "@societas/prototype-artifacts";
 import {
   buildPromptContextProjection,
   validateArtifactReferencePins,
@@ -83,6 +83,8 @@ import {
 import { buildWorkspaceProjection, createWorkspaceReadHandler } from "./workspace-handler.js";
 import { canvasBoardScope, canvasView, createCanvasCollectionHandler, isCanvasCollectionRequest, withoutCanvasBoardQuery } from "./canvas-handler.js";
 import { HttpUiDeliverableRenderer } from "./ui-deliverable-renderer.js";
+import { HttpHtmlAppInspector } from "./html-app-inspector.js";
+import { assertHtmlAppInspectionAvailable, inspectedHtmlGenerationProvider } from "./html-generation-boundary.js";
 import { createWorkflowGraphHandler } from "./workflow-graph-handler.js";
 import { ProductWorkflowBlockExecutor } from "./workflow-block-executor.js";
 import {
@@ -130,6 +132,7 @@ import type {
 import { ProductAgentNodeExecutor } from "./agent-node-executor.js";
 import { AccountPrototypeSemanticEditProvider } from "./account-prototype-semantic-edit-provider.js";
 import { GenerationInteractionBroker } from "./generation-interaction-broker.js";
+import { resolveGenerationImages, type GenerationImageReader } from "./generation-image-references.js";
 import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.js";
 import { createProjectContextHandler } from "./project-context-handler.js";
 import { createResearchSourceHandler } from "./research-source-handler.js";
@@ -426,6 +429,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     private readonly accountEditProvider?: (task: AgentTask, attempt: AgentAttempt) => Promise<PrototypeSemanticEditProvider>,
     private readonly generationInteractions?: GenerationInteractionBroker,
     private readonly getCurrentTaskAttempt?: (taskId: string) => Promise<DurableTaskAttempt | undefined>,
+    private readonly generationImages?: GenerationImageReader,
   ) {
     this.#persistence = persistence;
     this.#artifactStore = artifactStore;
@@ -669,8 +673,11 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
       const editProvider = task.requestedByActorId === undefined ? this.#semanticEditProvider : await this.accountEditProvider?.(task, attempt);
       if (editProvider === undefined) throw new Error("The requesting account's model connection is unavailable.");
       interaction?.signal.throwIfAborted();
+      const referenceImages = await resolveGenerationImages(this.generationImages, task.projectId, task.requestedByActorId ?? this.#config.agentActorId, task.structuredIntent["imageReferences"]);
+      const purpose = parseHtmlAppPurpose(task.structuredIntent["purpose"]);
       const semanticEdit = await editProvider.edit({
         document: baseRevision.document,
+        ...(purpose === undefined ? {} : { purpose }),
         scope: semanticScope,
         ...(task.selectionProjection.selectedPageId === undefined
           ? {}
@@ -680,6 +687,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
           ? task.structuredIntent["goal"]
           : task.capability,
         promptContext,
+        ...(referenceImages.length === 0 ? {} : { referenceImages }),
         now: generatedAt,
         ...(task.requestedByActorId === undefined ? {} : { modelId: attempt.modelOrAgentId }),
         ...(interaction === undefined ? {} : { signal: interaction.signal, onInteraction: interaction.onInteraction }),
@@ -1150,6 +1158,14 @@ export function createPostgresRuntimeComposition(
       const researchSourceStore = new PostgresResearchSourceStore(resource.sql);
       const researchFolderStore = new PostgresResearchFolderStore(resource.sql);
       const imageArtifactStore = new PostgresImageArtifactStore(resource.sql);
+      const generationImages: GenerationImageReader = {
+        readGenerationImage: async (projectId, revisionId, actorId) => {
+          const content = await imageArtifactStore.readContent(projectId, revisionId, actorId);
+          if (content === undefined || content.record.artifact.deletedAt !== undefined || content.record.artifact.projectId !== projectId
+            || content.record.revision.id !== revisionId || !["image/png", "image/jpeg", "image/webp"].includes(content.record.mediaType)) return undefined;
+          return { revisionId, mediaType: content.record.mediaType as "image/png" | "image/jpeg" | "image/webp", base64: Buffer.from(content.bytes).toString("base64"), width: content.record.width, height: content.record.height };
+        },
+      };
       const projectMembershipStore = new PostgresProjectMembershipStore(resource.sql);
       const projectShareLinkStore = new PostgresProjectShareLinkStore(resource.sql);
       const projectApiTokenStore = new PostgresProjectApiTokenStore(resource.sql);
@@ -1170,6 +1186,8 @@ export function createPostgresRuntimeComposition(
       const modelCredentialCipher = config.modelConnectionEncryptionKeyFile === undefined
         ? undefined
         : await loadModelCredentialCipher(config.modelConnectionEncryptionKeyFile);
+      const htmlAppInspector = config.browserRunnerUrl === undefined || config.browserRunnerTokenFile === undefined
+        ? undefined : new HttpHtmlAppInspector({ baseUrl: config.browserRunnerUrl, tokenFile: config.browserRunnerTokenFile, timeoutMs: config.browserRunnerTimeoutMs });
       let githubCopilot: GitHubCopilotIntegration | undefined;
       let copilotConnections: GitHubCopilotConnectionService | undefined;
       if (config.githubCopilot !== undefined) {
@@ -1177,12 +1195,14 @@ export function createPostgresRuntimeComposition(
         const store = new PostgresGitHubCopilotConnectionStore(resource.sql);
         const client = await GitHubCopilotOAuthClient.create(config.githubCopilot);
         copilotConnections = new GitHubCopilotConnectionService(store, {
+          ...(htmlAppInspector === undefined ? {} : { htmlAppInspector }),
           tenantId: config.tenantId, cipher: modelCredentialCipher, now,
           refreshCredential: (credential) => client.refreshCredential(credential),
         });
         githubCopilot = { connections: copilotConnections, oauth: new GitHubCopilotOAuthService(store, copilotConnections, client, config.tenantId) };
       }
       const userModelConnections = new UserModelConnectionService(userModelConnectionStore, {
+        ...(htmlAppInspector === undefined ? {} : { htmlAppInspector }),
         ...(copilotConnections === undefined ? {} : { copilot: copilotConnections }),
         tenantId: config.tenantId,
         ...(modelCredentialCipher === undefined ? {} : { cipher: modelCredentialCipher }),
@@ -1203,17 +1223,25 @@ export function createPostgresRuntimeComposition(
         providerFor: (actorId: string) => userModelConnections.providerFor(actorId),
       };
       const aerialOptions = {
+        ...(htmlAppInspector === undefined ? {} : { htmlAppInspector }),
         baseUrl: config.aerialBaseUrl,
         apiKeyFile: config.aerialApiKeyFile!,
         model: config.modelOrAgentId,
         timeoutMs: config.aerialTimeoutMs,
       };
       const generationProvider = config.providerMode === "aerial"
-        ? new AerialPrototypeGenerationProvider(aerialOptions)
+        ? inspectedHtmlGenerationProvider(new AerialPrototypeGenerationProvider(aerialOptions), htmlAppInspector)
         : deterministicPrototypeGenerationProvider;
-      const semanticEditProvider = config.providerMode === "aerial"
+      const rawSemanticEditProvider = config.providerMode === "aerial"
         ? new AerialPrototypeSemanticEditProvider(aerialOptions)
         : deterministicPrototypeSemanticEditProvider;
+      const semanticEditProvider: PrototypeSemanticEditProvider = {
+        id: rawSemanticEditProvider.id,
+        edit(input) {
+          if (config.providerMode === "aerial") assertHtmlAppInspectionAvailable(htmlAppInspector, input.document.kind === "html");
+          return rawSemanticEditProvider.edit(input);
+        },
+      };
       const provider = new PrototypeCandidateLifecycleProvider(
         adapter,
         artifactStore,
@@ -1232,6 +1260,7 @@ export function createPostgresRuntimeComposition(
         },
         generationInteractions,
         (taskId) => facade.getCurrentTaskAttempt(taskId),
+        generationImages,
       );
       const service = new AgentLifecycleService(facade, provider, {
         now,
@@ -1248,6 +1277,7 @@ export function createPostgresRuntimeComposition(
         idleBackoffMs: config.workerIdleBackoffMs,
       });
       const workspacePort: Parameters<typeof createWorkspaceReadHandler>[0] = {
+        readGenerationImage: generationImages.readGenerationImage,
         getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
         getProjectContextRevision: (projectId, revisionId) => projectContextStore.getRevision(projectId, revisionId),
         getDesignSystemProjection: (projectId, revisionId) => projectContextStore.getDesignSystemProjection(projectId, revisionId),

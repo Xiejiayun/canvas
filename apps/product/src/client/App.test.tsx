@@ -114,6 +114,11 @@ describe("prompt artifact routing", () => {
     expect(recommendedPreset("Create a web dashboard with 图片")).toBe("web");
     expect(recommendedPreset("Create a shopping app")).toBe("mobile");
     expect(recommendedPreset("Create a web app")).toBe("web");
+    expect(recommendedPreset("设计三个页面，逐页完善文案和构图")).toBe("web");
+    expect(recommendedPreset("绘制活动报名界面设计图")).toBe("web");
+    expect(recommendedPreset("Design three UI screens with complete page content")).toBe("web");
+    expect(recommendedPreset("请设计手机端课程页面")).toBe("mobile");
+    expect(recommendedPreset("请画移动端登录时序图")).toBe("custom");
   });
 });
 

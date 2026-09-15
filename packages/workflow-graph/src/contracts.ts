@@ -152,7 +152,7 @@ export interface ImageWorkflowBlock extends WorkflowBlockBase {
 
 export interface PrototypeWorkflowBlock extends WorkflowBlockBase {
   kind: "prototype";
-  config: { intent: string };
+  config: { intent: string; purpose?: "design" | "prototype" };
 }
 
 export interface DiagramWorkflowBlock extends WorkflowBlockBase {

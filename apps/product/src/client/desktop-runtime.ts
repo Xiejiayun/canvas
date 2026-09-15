@@ -87,7 +87,7 @@ export interface CanvasDesktopBridge {
   };
   readonly models: ModelConnectionApi & {
     respondToGenerationInteraction(id: string, response: GenerationInteractionResponse): Promise<void>;
-    generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string; artifactEdit?: import("@societas/product-runtime/artifact-edit-input").ArtifactEditInput }, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }>;
+    generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string; purpose?: "design" | "prototype"; artifactEdit?: import("@societas/product-runtime/artifact-edit-input").ArtifactEditInput; referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[]; imageReferences?: import("./generation-image-attachments").GenerationImageReference[] }, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }>;
   };
   readonly accounts: {
     getState(): Promise<DesktopAccountState>;

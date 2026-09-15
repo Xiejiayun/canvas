@@ -6,6 +6,7 @@ import {
   parseBrowserSessionCreateRequest,
   parseDiagramRenderRequest,
   parseUiRenderRequest,
+  parseHtmlAppInspectionRequest,
 } from "@societas/browser-protocol";
 import Fastify, { type FastifyInstance } from "fastify";
 
@@ -103,6 +104,24 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
         code: clientError ? "invalid_diagram_render" : "diagram_render_failed",
         message: errorMessage(error, "Diagram render failed."),
       } });
+    }
+  });
+  app.post("/v1/html-app-inspections", { bodyLimit: 7_000_000 }, async (request, reply) => {
+    const controller = new AbortController();
+    const aborted = () => controller.abort();
+    const closed = () => { if (!reply.raw.writableEnded) controller.abort(); };
+    request.raw.once("aborted", aborted);
+    reply.raw.once("close", closed);
+    try {
+      const input = parseHtmlAppInspectionRequest(request.body);
+      if (options.renderer.inspect === undefined) return reply.code(503).send({ error: { code: "html_inspector_unavailable", message: "HTML App inspection is unavailable." } });
+      return await options.renderer.inspect(input, controller.signal);
+    } catch (error) {
+      const clientError = error instanceof BrowserProtocolError;
+      return reply.code(clientError ? 400 : 422).send({ error: { code: clientError ? "invalid_html_inspection" : "html_inspection_failed", message: errorMessage(error, "HTML App inspection failed.") } });
+    } finally {
+      request.raw.removeListener("aborted", aborted);
+      reply.raw.removeListener("close", closed);
     }
   });
   app.addHook("onClose", async () => {

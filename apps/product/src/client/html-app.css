@@ -1,5 +1,17 @@
 .html-app-canvas { position:relative; overflow:hidden; background:#fff; }
 .html-app-canvas iframe { display:block; width:100%; height:100%; border:0; background:white; }
+.html-app-frame { position:relative; min-width:0; min-height:0; width:100%; height:100%; overflow:hidden; background:#fff; }
+.html-app-frame > iframe { display:block; width:100%; height:100%; border:0; background:white; }
+.html-app-frame-status { position:absolute; z-index:2; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; overflow:auto; padding:28px; box-sizing:border-box; color:#334155; background:rgba(255,255,255,.96); text-align:center; font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif; }
+.html-app-frame-status strong { font-size:16px; }
+.html-app-frame-status p { max-width:520px; margin:0; overflow-wrap:anywhere; }
+.html-app-frame-status .html-app-frame-help { color:#64748b; font-size:12px; }
+.html-app-frame-status.error > svg { color:#b42318; flex:none; }
+.html-app-frame-status button { display:inline-flex; flex:none; align-items:center; justify-content:center; gap:7px; min-height:44px; margin-top:4px; padding:9px 16px; border:1px solid #a6b3c3; border-radius:8px; background:white; color:#172033; cursor:pointer; font:inherit; }
+.html-app-frame-status button:focus-visible { outline:3px solid #0f766e; outline-offset:3px; }
+.html-app-frame-spinner { animation:html-app-frame-spin 1s linear infinite; flex:none; color:#64748b; }
+@keyframes html-app-frame-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .html-app-frame-spinner { animation:none; } }
 .html-app-canvas > p { margin:24px; color:#9f1239; font-size:16px; }
 .html-app-activate { position:absolute; inset:0; border:0; background:transparent; cursor:pointer; }
 .html-app-activate span { position:absolute; bottom:16px; left:50%; transform:translateX(-50%); padding:9px 14px; border-radius:999px; color:#fff; background:#202532; font:500 13px Inter,sans-serif; opacity:0; transition:opacity .15s; }
@@ -30,6 +42,12 @@
 .html-app-edit-action span { font-size:12px; font-weight:600; white-space:nowrap; }
 @media(max-width:720px) { .html-content-layout { grid-template-columns:minmax(0,1fr); } .html-content-preview { min-height:260px; } .html-content-preview iframe { height:320px; } }
 .html-preview-viewport { display:flex; gap:6px; align-items:center; margin-left:auto; margin-right:12px; }
+.html-design-page-picker { display:flex; align-items:center; gap:8px; min-width:0; margin:0 12px; color:#64748b; font-size:11px; }
+.html-design-page-picker select { max-width:220px; min-width:0; padding:5px 7px; border:1px solid #d9dce3; border-radius:6px; background:#fff; color:#334155; font:inherit; }
+.prototype-chrome .html-design-page-picker { flex:0 1 auto; }
+.prototype-chrome .html-design-page-picker select { max-width:150px; padding:3px 5px; font-size:10px; }
+.html-design-edit-page { flex:0 0 auto; margin-right:8px; border:1px solid #d9dce3; border-radius:7px; padding:5px 10px; color:#135e55; background:#fff; font-size:12px; }
+.preview-modal.html-app-preview > header > .html-design-edit-page { width:auto; height:32px; white-space:nowrap; }
 .html-preview-viewport button { border:1px solid #d9dce3; background:#fff; border-radius:7px; padding:5px 10px; color:#475467; font-size:12px; }
 .html-preview-viewport button[aria-pressed=true] { color:#3d36a6; background:#f0efff; border-color:#aca6ee; }
 .preview-modal.html-app-preview { width:min(1600px,96vw); }
@@ -37,5 +55,5 @@
 .html-app-preview .preview-title { flex:1; }
 .preview-modal.html-app-preview .html-preview-viewport button { width:auto; height:30px; padding:5px 10px; }
 .preview-modal .html-preview-stage { flex:1; min-height:0; overflow:auto; display:flex; justify-content:flex-start; background:#e8eaf0; padding:20px; }
-.preview-modal .html-preview-stage iframe { flex:none; margin-inline:auto; border:0; min-height:100%; box-shadow:0 8px 40px #18243118; background:#fff; }
+.preview-modal .html-preview-stage > .html-app-frame { flex:none; margin-inline:auto; border:0; min-height:100%; box-shadow:0 8px 40px #18243118; background:#fff; }
 @media(max-width:720px) { .html-preview-viewport { margin-right:2px; gap:3px; } .html-preview-viewport button { padding:5px 6px; font-size:11px; } .preview-modal .html-preview-stage { padding:8px; justify-content:flex-start; } }

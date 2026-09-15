@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import test from "node:test";
+
+import type { HtmlAppInspectionRequest } from "@societas/browser-protocol";
+
+import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../../../packages/prototype-artifacts/src/index.js";
+import { FirefoxUiRenderer } from "../src/firefox-ui-renderer.js";
+import { PlaywrightUiRenderer } from "../src/ui-renderer.js";
+
+function request(content: string, width = 390, files: HtmlPrototypeDocument["files"] = []): HtmlAppInspectionRequest {
+  const document: HtmlPrototypeDocument = { schemaVersion: 1, kind: "html", prototypeId: "inspection", name: "Inspection fixture", preset: "web",
+    entrypoint: "index.html", defaultViewport: { width, height: 844 }, createdAt: "2026-09-14T00:00:00.000Z", updatedAt: "2026-09-14T00:00:00.000Z",
+    files: [{ path: "index.html", content }, ...files] };
+  const html = Buffer.from(renderHtmlPrototypeHtml(document));
+  return { schemaVersion: 1, inspectionId: "inspection-1", htmlBase64: html.toString("base64"), htmlBytes: html.length,
+    htmlContentHash: `sha256:${createHash("sha256").update(html).digest("hex")}`, viewport: { width, height: 844 }, probes: [], maxOutputBytes: 5_000_000 };
+}
+
+const fixture = `<!doctype html><html lang="en"><head><title>Appointment</title><style>
+*{box-sizing:border-box}body{margin:0;padding:24px;background:white;color:#172033;font:16px Arial,sans-serif}button,input{padding:14px;display:block;font:inherit}button{background:#172033;color:white;border:0;margin:16px 0}#overflow{width:600px;height:4px;background:#ccc}#result{font-size:28px}
+</style></head><body><h1>Book an appointment</h1><label for="customer">Customer</label><input id="customer"><button id="book">Book</button><p id="result">Choose a time</p><div id="overflow"></div><button id="unnamed"></button><img alt="Broken fixture" src="data:image/png;base64,AA=="><script>
+document.getElementById('book').addEventListener('click',()=>{document.getElementById('result').textContent='Appointment prepared for '+document.getElementById('customer').value;document.body.style.background='#d1fae5'});
+if(parent===window)throw Error('Inspection removed the App sandbox');
+let isolated=false;try{parent.document.body}catch{isolated=true}if(!isolated)throw Error('Inspection allowed parent access');
+try{localStorage.setItem('escape','1');throw Error('Inspection allowed storage access')}catch(error){if(error.message==='Inspection allowed storage access')throw error}
+</script></body></html>`;
+
+for (const engine of ["chromium", "firefox"] as const) {
+  test(`${engine} inspects rendered mobile/desktop DOM and executes interactions inside the opaque App`, {
+    skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
+    timeout: 120_000,
+  }, async () => {
+    const renderer = engine === "firefox" ? new FirefoxUiRenderer({ maximumConcurrentRenders: 1 }) : new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+    try {
+      const mobile = await renderer.inspect({ ...request(fixture), probes: [{ type: "fill", selector: "#customer", value: "Alex" }, { type: "click", selector: "#book" }, { type: "press", selector: "#book", key: "Enter" }] });
+      assert.deepEqual(mobile.screenshots.map(image => image.label), ["initial", "after-probe-1", "after-probe-2", "after-probes"]);
+      assert.notEqual(mobile.screenshots[0]!.sha256, mobile.screenshots.at(-1)!.sha256, "A real interaction must change the rendered screen.");
+      assert.ok(mobile.screenshots.every(image => image.width === 390 && image.height === 844));
+      assert.deepEqual(mobile.probes.map(probe => probe.status), ["passed", "passed", "passed"]);
+      assert.equal(mobile.interactiveControls, 3);
+      for (const code of ["horizontal_overflow", "missing_image", "missing_accessible_name"]) assert.ok(mobile.findings.some(finding => finding.code === code), code);
+      assert.ok(!mobile.findings.some(finding => finding.code === "runtime_error"), JSON.stringify(mobile.findings));
+      const desktop = await renderer.inspect(request(fixture, 1280));
+      assert.equal(desktop.screenshots[0]!.width, 1280);
+      assert.ok(!desktop.findings.some(finding => finding.code === "horizontal_overflow"));
+      const failed = await renderer.inspect({ ...request(fixture), probes: [{ type: "click", selector: "#absent" }] });
+      assert.equal(failed.probes[0]!.status, "failed");
+      assert.ok(failed.findings.some(finding => finding.code === "interaction_failed"));
+      const navigation = await renderer.inspect({ ...request('<!doctype html><html lang="en"><head><title>First page</title></head><body><h1>First page</h1><a id="next" href="second.html">Continue</a></body></html>', 390,
+        [{ path: "second.html", content: '<!doctype html><html lang="en"><head><title>Second page</title></head><body><h1>Second page</h1><button id="finish" onclick="document.body.style.background=\'pink\'">Finish</button></body></html>' }]),
+        probes: [{ type: "click", selector: "#next" }, { type: "click", selector: "#finish" }] });
+      assert.deepEqual(navigation.probes.map(probe => probe.status), ["passed", "passed"], JSON.stringify(navigation));
+      assert.deepEqual(navigation.screenshots.map(image => image.label), ["initial", "after-probe-1", "after-probes"]);
+      assert.notEqual(navigation.screenshots[0]!.sha256, navigation.screenshots[1]!.sha256);
+      const controls = await renderer.inspect({ ...request('<!doctype html><html lang="en"><head><title>Control visibility</title></head><body><button disabled>Disabled</button><button aria-disabled="true">Unavailable</button><button hidden>Hidden</button><button id="done" onclick="this.remove()">Finish</button></body></html>'), probes: [{ type: "click", selector: "#done" }] });
+      assert.equal(controls.interactiveControls, 1, "A disappearing action still needs its initial interaction evidence; hidden and disabled controls do not count.");
+      const staticPage = await renderer.inspect(request('<!doctype html><html lang="en"><head><title>Article</title></head><body><h1>An article</h1><p>Read this content.</p></body></html>'));
+      assert.equal(staticPage.interactiveControls, 0, "A genuinely static page does not require a meaningless action.");
+      const transient = await renderer.inspect({ ...request('<!doctype html><html lang="en"><head><title>Temporary view</title></head><body><button id="start" onclick="document.getElementById(\'view\').style.width=\'600px\'">Start</button><button id="finish" onclick="document.getElementById(\'view\').style.width=\'auto\'">Finish</button><p id="view" style="background:lightblue">Practice transcript</p></body></html>'),
+        probes: [{ type: "click", selector: "#start" }, { type: "click", selector: "#finish" }] });
+      assert.ok(transient.findings.some(finding => finding.code === "horizontal_overflow" && finding.message.startsWith("[after-probe-1]")), "A temporary broken screen must remain visible in the review even after navigation clears it.");
+      assert.notEqual(transient.screenshots[1]!.sha256, transient.screenshots[0]!.sha256);
+      assert.notEqual(transient.screenshots[1]!.sha256, transient.screenshots[2]!.sha256);
+    } finally { await renderer.close(); }
+  });
+
+  test(`${engine} reports script failures and blocks external network during App inspection`, {
+    skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
+    timeout: 60_000,
+  }, async () => {
+    let requests = 0;
+    const server = createServer((_request, response) => { requests += 1; response.end("forbidden"); });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const renderer = engine === "firefox" ? new FirefoxUiRenderer({ maximumConcurrentRenders: 1 }) : new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+    try {
+      const source = `<!doctype html><html lang="en"><head><title>Failure</title></head><body><h1>Runtime check</h1><script>const host=['http:', '', '127.0.0.1:${address.port}'].join('/');fetch(host).catch(()=>{});setTimeout(()=>{throw Error('fixture-runtime-failure')},0)</script></body></html>`;
+      const result = await renderer.inspect(request(source));
+      assert.ok(result.findings.some(finding => finding.code === "runtime_error" && finding.message.includes("fixture-runtime-failure")), JSON.stringify(result.findings));
+      assert.equal(requests, 0, "Inspection must never reach the listening network endpoint.");
+    } finally { await renderer.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+  });
+}
+
+for (const engine of ["chromium", "firefox"] as const) test(`${engine} inspection scales real captured pixels to retain every interaction within its total image budget`, {
+  timeout: 90_000, skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
+}, async () => {
+  const renderer = engine === "firefox" ? new FirefoxUiRenderer({ maximumConcurrentRenders: 1 }) : new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+  try {
+    const input = request('<!doctype html><html lang="en"><head><title>Dense image</title></head><body><button id="next" onclick="this.textContent=Number(this.textContent)+1">0</button><canvas id="photo" width="1000" height="650"></canvas><script>const context=document.getElementById("photo").getContext("2d");const pixels=context.createImageData(1000,650);let seed=12345;for(let i=0;i<pixels.data.length;i+=4){seed=(seed*1664525+1013904223)>>>0;pixels.data[i]=seed&255;pixels.data[i+1]=(seed>>>8)&255;pixels.data[i+2]=(seed>>>16)&255;pixels.data[i+3]=255}context.putImageData(pixels,0,0)</script></body></html>',1280);
+    const result = await renderer.inspect({ ...input, maxOutputBytes: 1_000_000, probes: [{ type: "click", selector: "#next" }, { type: "click", selector: "#next" }] });
+    assert.equal(result.screenshots.length, 3);
+    assert.ok(result.screenshots.reduce((total, image) => total + image.bytes, 0) <= 1_000_000);
+    assert.ok(result.screenshots.every(image => image.width < input.viewport.width && image.height < input.viewport.height));
+    assert.deepEqual(result.viewport, input.viewport, "The layout viewport stays independent of screenshot scaling.");
+  } finally { await renderer.close(); }
+});
+
+test("Chromium inspection cancellation releases its render slot for the next App", { timeout: 20_000 }, async () => {
+  const renderer = new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+  try {
+    await renderer.inspect(request(fixture));
+    const controller = new AbortController();
+    const pending = renderer.inspect(request('<!doctype html><html lang="en"><head><title>Pending App</title></head><body><h1>Pending</h1><script>Object.defineProperty(document,"fonts",{value:{ready:new Promise(()=>{})}})</script></body></html>'), controller.signal);
+    const timer = setTimeout(() => controller.abort(), 250);
+    try { await assert.rejects(pending); } finally { clearTimeout(timer); }
+    const recovered = await renderer.inspect(request(fixture));
+    assert.equal(recovered.screenshots.length, 1);
+  } finally { await renderer.close(); }
+});
+
+test("HTML inspection rejects source drift and cancellation before browser allocation", async () => {
+  for (const Renderer of [PlaywrightUiRenderer, FirefoxUiRenderer]) {
+    const renderer = new Renderer({ maximumConcurrentRenders: 1 });
+    try {
+      await assert.rejects(renderer.inspect({ ...request(fixture), htmlContentHash: `sha256:${"a".repeat(64)}` }), /digest/u);
+      await assert.rejects(renderer.inspect(request(fixture), AbortSignal.abort()), /abort/u);
+    } finally { await renderer.close(); }
+  }
+});
+
+test("inspection catches mobile controls and text covered by a persistent bottom dock", async () => {
+  const renderer = new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+  try {
+    const result = await renderer.inspect(request('<!doctype html><html lang="en"><head><title>Mobile practice</title><style>body{margin:0;font:16px Arial;color:#111;background:white}#transcript{position:absolute;bottom:65px;left:20px;margin:0;height:20px}#primary{position:absolute;bottom:15px;left:20px;width:200px;height:44px}nav{position:fixed;z-index:10;bottom:0;left:0;right:0;height:100px;background:white}</style></head><body><h1>Practice</h1><p id="transcript">Your useful practice transcript</p><button id="primary">Finish practice</button><nav aria-label="Main">Navigation</nav></body></html>'));
+    assert.ok(result.findings.some(finding => finding.code === "obscured_control" && finding.selector === "#primary"));
+    assert.ok(result.findings.some(finding => finding.code === "obscured_text" && finding.selector === "#transcript"));
+  } finally { await renderer.close(); }
+});

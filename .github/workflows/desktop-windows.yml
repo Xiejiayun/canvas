@@ -56,6 +56,18 @@ jobs:
             throw "Release tag must be $expected"
           }
       - run: pnpm verify
+      - name: Verify isolated desktop HTML inspection
+        run: pnpm --filter @societas/desktop test:html-inspector
+      - name: Upload desktop HTML inspection evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canvas-desktop-html-inspection-${{ github.run_id }}
+          if-no-files-found: warn
+          path: |
+            output/desktop-html-inspection/result.json
+            output/desktop-html-inspection/steps.log
+            output/desktop-html-inspection/*.png
       - run: pnpm desktop:package:windows
       - name: Verify packaged Windows app and Copilot connection
         run: pnpm --filter @societas/desktop smoke:windows

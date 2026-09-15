@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { GenerationFailure } from "../src/generation-failure.js";
 import { test } from "node:test";
+import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
+import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
 
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
 
@@ -59,7 +61,8 @@ function modelFetch(): typeof fetch {
       name: "Account Running App", preset: "mobile", defaultViewport: { width: 390, height: 844 }, entrypoint: "index.html",
       files: [{ path: "index.html", content: '<!doctype html><html><body><h1>Run with purpose</h1><p>A plan shaped around recovery.</p><button id="start">Start run</button><output id="status"></output><script>document.querySelector("#start").onclick=()=>{document.querySelector("#status").textContent="Your run has started"};</script></body></html>' }],
     };
-    const text = body["text"] === undefined ? "OK" : JSON.stringify(artifact);
+    const review = { approved: true, feedback: "The run starts and the confirmation remains readable.", probes: JSON.stringify(body).includes("requested interactions have now run") ? [] : [1280, 390].map(width => ({ entrypoint: "index.html", width, type: "click", selector: "#start", value: null, key: null })) };
+    const text = body["text"] === undefined ? "OK" : JSON.stringify(isHtmlDesignRequest(body) ? htmlDesignBriefFixture() : (body["text"] as { format?: { name?: string } }).format?.name === "canvas_html_visual_review" ? review : artifact);
     return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text }] }] }), { status: 200 });
   }) as typeof fetch;
 }
@@ -71,6 +74,7 @@ test("account model connection saves encrypted credentials and returns only reda
     cipher: new ModelCredentialCipher(Buffer.alloc(32, 9)),
     allowLoopbackHttp: false,
     fetchImpl: modelFetch(),
+    htmlAppInspector: htmlInspectorFixture(),
     now: () => "2026-09-04T00:00:00.000Z",
     resolveHost: async () => [{ address: "8.8.8.8", family: 4 }],
   });
@@ -155,7 +159,7 @@ test("account generation uses selected Copilot without an OpenAI row and switche
   const store = new MemoryStore();
   let selected = true;
   const service = new UserModelConnectionService(store, {
-    tenantId: "tenant-1", allowLoopbackHttp: true, fetchImpl: modelFetch(),
+    tenantId: "tenant-1", allowLoopbackHttp: true, fetchImpl: modelFetch(), htmlAppInspector: htmlInspectorFixture(),
     copilot: {
       resolveProvider: async (actorId) => {
         assert.equal(actorId, identity.actorId);
@@ -225,6 +229,7 @@ test("account Copilot generation forwards trusted progress, user interactions, a
   const observed: unknown[] = [];
   let providerCalls = 0;
   const service = new UserModelConnectionService(new MemoryStore(), {
+    htmlAppInspector: htmlInspectorFixture(),
     tenantId: "tenant-1", allowLoopbackHttp: true,
     copilot: {
       deactivate: async () => {},

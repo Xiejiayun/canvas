@@ -68,6 +68,18 @@ function response(body: unknown, status = 200) {
 
 const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" };
 
+it("forwards actual attached images locally and only immutable image pins to durable generation", async () => {
+  const image = { revisionId: "image-revision:1", name: "Reference.png", role: "asset" as const, mediaType: "image/png" as const, base64: "AQID", width: 1, height: 1 };
+  const imageReferences = [{ revisionId: image.revisionId, name: image.name, role: image.role }];
+  const document = generateDemoPrototype({ kind: "web", prototypeId: "image-app", intent: "Use this photo", now: "2026-09-14T00:00:00Z" });
+  const request = { prompt: "Use this photo", artifactKind: "web" as const, scope: "canvas" as const, placeholderId: "image-app", anchor: { x: 0, y: 0 }, selectedNodeIds: [], referenceImages: [image], imageReferences };
+  const local = createLlmProductAdapter({ fetch: async (_url, init) => { expect(JSON.parse(String(init?.body)).referenceImages).toEqual([image]); return response({ document, providerId: "fixture" }); } });
+  const durable = createHttpProductAdapter({ fetch: async (_url, init) => { const body = JSON.parse(String(init?.body)); expect(body.imageReferences).toEqual(imageReferences); expect(body.referenceImages).toBeUndefined(); return response({ ...generationMeta, drafts: [{ generationId: "generation-image", revision: { revisionId: "image-output", revisionNumber: 1, status: "draft", document }, placement: { elementId: "image-element", transform: request.anchor } }] }, 201); } });
+  await local.generate(request); await durable.generate(request);
+  await local.createWorkspace({ intent: request.prompt, preset: "web", placeholderId: "image-app", anchor: request.anchor, referenceImages: [image], imageReferences });
+  await durable.createWorkspace({ intent: request.prompt, preset: "web", placeholderId: "image-app", anchor: request.anchor, referenceImages: [image], imageReferences });
+});
+
 it("loads the selected canvas with durable metadata and rejects another board", async () => {
   const body = { boardId: "canvas-1", board: { boardRevision: 2, contextRevisionId: "context-1" }, prototypes: [], canvas: { canvasId: "canvas-1", projectId: "project-1", title: "Saved title", intent: "Saved prompt" } };
   const fetcher = vi.fn(async () => response(body));

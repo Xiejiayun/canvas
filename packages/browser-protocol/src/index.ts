@@ -111,6 +111,52 @@ export interface UiRenderResponse {
   rendererVersion: string;
 }
 
+export const HTML_APP_INSPECTION_KEYS = ["Enter", "Escape", "Tab", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const;
+export type HtmlAppInspectionProbe =
+  | { type: "click"; selector: string }
+  | { type: "fill"; selector: string; value: string }
+  | { type: "press"; selector: string; key: typeof HTML_APP_INSPECTION_KEYS[number] };
+
+export interface HtmlAppInspectionFinding {
+  severity: "error" | "warning";
+  code: string;
+  message: string;
+  selector?: string;
+}
+
+export interface HtmlAppInspectionScreenshot {
+  label: "initial" | "after-probes" | `after-probe-${1 | 2 | 3 | 4 | 5 | 6 | 7}`;
+  mediaType: "image/png";
+  base64: string;
+  bytes: number;
+  sha256: string;
+  width: number;
+  height: number;
+}
+
+export interface HtmlAppInspectionRequest {
+  schemaVersion: 1;
+  inspectionId: string;
+  htmlBase64: string;
+  htmlBytes: number;
+  htmlContentHash: string;
+  viewport: { width: number; height: number };
+  probes: HtmlAppInspectionProbe[];
+  maxOutputBytes: number;
+}
+
+export interface HtmlAppInspection {
+  schemaVersion: 1;
+  inspectionId: string;
+  htmlContentHash: string;
+  viewport: { width: number; height: number };
+  screenshots: HtmlAppInspectionScreenshot[];
+  interactiveControls: number;
+  findings: HtmlAppInspectionFinding[];
+  probes: Array<{ type: HtmlAppInspectionProbe["type"]; selector: string; status: "passed" | "failed"; message?: string }>;
+  rendererVersion: string;
+}
+
 export interface DiagramRenderRequest {
   schemaVersion: 1;
   renderId: string;
@@ -376,6 +422,83 @@ export function parseUiRenderRequest(value: unknown): UiRenderRequest {
     ...(input["renderMode"] === "html-app" ? { renderMode: "html-app" as const } : {}),
     maxOutputBytes: integer(input, "maxOutputBytes", "$", 100_000, 25_000_000),
   };
+}
+
+function inspectionViewport(value: unknown, path: string): { width: number; height: number } {
+  const viewport = record(value, path);
+  closed(viewport, ["width", "height"], path);
+  return { width: integer(viewport, "width", path, 240, 2_048), height: integer(viewport, "height", path, 240, 2_048) };
+}
+
+export function parseHtmlAppInspectionRequest(value: unknown): HtmlAppInspectionRequest {
+  const input = record(value, "$");
+  closed(input, ["schemaVersion", "inspectionId", "htmlBase64", "htmlBytes", "htmlContentHash", "viewport", "probes", "maxOutputBytes"], "$");
+  if (input["schemaVersion"] !== 1) fail("$.schemaVersion", "must be 1");
+  const encoded = base64Bytes(input["htmlBase64"], "$.htmlBase64");
+  const htmlBytes = integer(input, "htmlBytes", "$", 1, 5_000_000);
+  if (encoded.bytes !== htmlBytes) fail("$.htmlBytes", "must match the decoded HTML size");
+  if (!Array.isArray(input["probes"]) || input["probes"].length > 8) fail("$.probes", "must contain at most eight controlled actions");
+  const probes = input["probes"].map((raw, index): HtmlAppInspectionProbe => {
+    const path = `$.probes[${index}]`, probe = record(raw, path);
+    const type = text(probe, "type", path, 12), selector = text(probe, "selector", path, 300);
+    if (type === "click") { closed(probe, ["type", "selector"], path); return { type, selector }; }
+    if (type === "fill") {
+      closed(probe, ["type", "selector", "value"], path);
+      if (typeof probe["value"] !== "string" || probe["value"].length > 1_000) fail(`${path}.value`, "must be a string of at most 1000 characters");
+      return { type, selector, value: probe["value"] };
+    }
+    if (type === "press") {
+      closed(probe, ["type", "selector", "key"], path);
+      const key = text(probe, "key", path, 20);
+      if (!HTML_APP_INSPECTION_KEYS.includes(key as typeof HTML_APP_INSPECTION_KEYS[number])) fail(`${path}.key`, "is unsupported");
+      return { type, selector, key: key as typeof HTML_APP_INSPECTION_KEYS[number] };
+    }
+    return fail(`${path}.type`, "must be click, fill or press");
+  });
+  return { schemaVersion: 1, inspectionId: text(input, "inspectionId", "$", 200), htmlBase64: encoded.value, htmlBytes,
+    htmlContentHash: digest(input, "htmlContentHash", "$"), viewport: inspectionViewport(input["viewport"], "$.viewport"), probes,
+    maxOutputBytes: integer(input, "maxOutputBytes", "$", 100_000, 10_000_000) };
+}
+
+export function parseHtmlAppInspection(value: unknown): HtmlAppInspection {
+  const input = record(value, "$");
+  closed(input, ["schemaVersion", "inspectionId", "htmlContentHash", "viewport", "screenshots", "interactiveControls", "findings", "probes", "rendererVersion"], "$");
+  if (input["schemaVersion"] !== 1) fail("$.schemaVersion", "must be 1");
+  const viewport = inspectionViewport(input["viewport"], "$.viewport");
+  if (!Array.isArray(input["screenshots"]) || input["screenshots"].length < 1 || input["screenshots"].length > 9) fail("$.screenshots", "must contain the initial viewport and every interaction state, up to nine screenshots");
+  const screenshotCount = input["screenshots"].length;
+  const screenshots = input["screenshots"].map((raw, index): HtmlAppInspectionScreenshot => {
+    const path = `$.screenshots[${index}]`, screenshot = record(raw, path);
+    closed(screenshot, ["label", "mediaType", "base64", "bytes", "sha256", "width", "height"], path);
+    const label: HtmlAppInspectionScreenshot["label"] = index === 0 ? "initial" : index === screenshotCount - 1 ? "after-probes" : `after-probe-${index}` as HtmlAppInspectionScreenshot["label"];
+    if (screenshot["label"] !== label || screenshot["mediaType"] !== "image/png") fail(path, "must be an ordered PNG screenshot");
+    const encoded = base64Bytes(screenshot["base64"], `${path}.base64`), bytes = integer(screenshot, "bytes", path, 24, 10_000_000);
+    const width = integer(screenshot, "width", path, 240, 2_048), height = integer(screenshot, "height", path, 240, 2_048);
+    if (encoded.bytes !== bytes || width > viewport.width || height > viewport.height || Math.abs(width / viewport.width - height / viewport.height) > 1 / Math.min(viewport.width, viewport.height)) fail(path, "bytes and dimensions must match a proportional screenshot of the viewport");
+    return { label, mediaType: "image/png", base64: encoded.value, bytes, sha256: digest(screenshot, "sha256", path), width, height };
+  });
+  if (!Array.isArray(input["findings"]) || input["findings"].length > 100) fail("$.findings", "must contain at most 100 findings");
+  const findings = input["findings"].map((raw, index): HtmlAppInspectionFinding => {
+    const path = `$.findings[${index}]`, finding = record(raw, path);
+    closed(finding, ["severity", "code", "message", "selector"], path);
+    const severity = text(finding, "severity", path, 10);
+    if (severity !== "error" && severity !== "warning") fail(`${path}.severity`, "must be error or warning");
+    return { severity, code: text(finding, "code", path, 80), message: text(finding, "message", path, 1_000),
+      ...(finding["selector"] === undefined ? {} : { selector: text(finding, "selector", path, 300) }) };
+  });
+  if (!Array.isArray(input["probes"]) || input["probes"].length > 8) fail("$.probes", "must contain at most eight outcomes");
+  const probes = input["probes"].map((raw, index): HtmlAppInspection["probes"][number] => {
+    const path = `$.probes[${index}]`, probe = record(raw, path);
+    closed(probe, ["type", "selector", "status", "message"], path);
+    const type = text(probe, "type", path, 12), status = text(probe, "status", path, 12);
+    if (type !== "click" && type !== "fill" && type !== "press") fail(`${path}.type`, "is unsupported");
+    if (status !== "passed" && status !== "failed") fail(`${path}.status`, "is unsupported");
+    return { type, selector: text(probe, "selector", path, 300), status,
+      ...(probe["message"] === undefined ? {} : { message: text(probe, "message", path, 1_000) }) };
+  });
+  if (screenshots.length !== probes.length + 1) fail("$.screenshots", "must include the initial viewport and a screenshot after every probe");
+  return { schemaVersion: 1, inspectionId: text(input, "inspectionId", "$", 200), htmlContentHash: digest(input, "htmlContentHash", "$"), viewport,
+    screenshots, interactiveControls: integer(input, "interactiveControls", "$", 0, 100_000), findings, probes, rendererVersion: text(input, "rendererVersion", "$", 120) };
 }
 
 export function parseUiRenderResponse(value: unknown): UiRenderResponse {

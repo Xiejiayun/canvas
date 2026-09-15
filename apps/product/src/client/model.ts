@@ -178,7 +178,7 @@ interface PrototypeBase {
 
 interface UiPrototypeBase extends PrototypeBase {
   /** Canonical browser source. Pages are viewport metadata only for HTML Apps. */
-  html?: Pick<import("@societas/prototype-artifacts").HtmlPrototypeDocument, "entrypoint" | "files">;
+  html?: Pick<import("@societas/prototype-artifacts").HtmlPrototypeDocument, "entrypoint" | "files" | "purpose">;
   pages: UiPage[];
   activePageId: string;
   experience?: UiExperience;
@@ -262,6 +262,9 @@ export interface WorkspaceSnapshot {
 }
 
 export interface EntryRequest {
+  purpose?: "design" | "prototype";
+  referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[];
+  imageReferences?: import("./generation-image-attachments").GenerationImageReference[];
   intent: string;
   preset: EntryPreset;
   referenceScenario?: "booking" | "work-items";
@@ -275,6 +278,9 @@ export interface EntryRequest {
 }
 
 export interface GenerationRequest {
+  purpose?: "design" | "prototype";
+  referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[];
+  imageReferences?: import("./generation-image-attachments").GenerationImageReference[];
   prompt: string;
   artifactKind?: "mobile" | "web" | "diagram" | DiagramType;
   scope: PromptScope;

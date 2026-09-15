@@ -12,8 +12,12 @@ import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import type { PrototypeGenerationProgress } from "./prototype-generation-provider.js";
 import { AerialPrototypeGenerationProvider } from "./prototype-generation-provider.js";
 import { validateScopedArtifactEdit } from "./scoped-artifact-edit.js";
+import type { HtmlAppInspector } from "./html-app-inspector.js";
+import type { PrototypeGenerationImage } from "./generation-images.js";
 
 export interface PrototypeSemanticEditInput {
+  purpose?: "design" | "prototype";
+  referenceImages?: PrototypeGenerationImage[];
   document: PrototypeArtifactDocument;
   scope: "prototype" | "page" | "selection";
   pageId?: string;
@@ -40,6 +44,7 @@ export interface PrototypeSemanticEditProvider {
 }
 
 export interface AerialPrototypeSemanticEditProviderOptions {
+  htmlAppInspector?: HtmlAppInspector;
   baseUrl: string;
   apiKeyFile: string;
   model: string;
@@ -355,6 +360,7 @@ export class AerialPrototypeSemanticEditProvider implements PrototypeSemanticEdi
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
   readonly #readApiKey: (path: string) => Promise<string>;
+  readonly #htmlAppInspector: HtmlAppInspector | undefined;
 
   constructor(options: AerialPrototypeSemanticEditProviderOptions) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
@@ -363,13 +369,17 @@ export class AerialPrototypeSemanticEditProvider implements PrototypeSemanticEdi
     this.#timeoutMs = options.timeoutMs;
     this.#fetch = options.fetchImpl ?? fetch;
     this.#readApiKey = options.readApiKey ?? ((path) => readFile(path, "utf8"));
+    this.#htmlAppInspector = options.htmlAppInspector;
   }
 
   async edit(input: PrototypeSemanticEditInput): Promise<PrototypeSemanticEditResult> {
     if (input.document.kind === "html") {
-      const result = await new AerialPrototypeGenerationProvider({ baseUrl: this.#baseUrl, apiKeyFile: this.#apiKeyFile, model: this.#model, timeoutMs: this.#timeoutMs, fetchImpl: this.#fetch, readApiKey: this.#readApiKey }).generate({
+      const result = await new AerialPrototypeGenerationProvider({ baseUrl: this.#baseUrl, apiKeyFile: this.#apiKeyFile, model: this.#model, timeoutMs: this.#timeoutMs, fetchImpl: this.#fetch, readApiKey: this.#readApiKey, ...(this.#htmlAppInspector === undefined ? {} : { htmlAppInspector: this.#htmlAppInspector }) }).generate({
+        ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+        ...(input.referenceImages === undefined ? {} : { referenceImages: input.referenceImages }),
         kind: input.document.preset, prototypeId: input.document.prototypeId, intent: input.intent, now: input.now,
         artifactEdit: input, ...(input.promptContext === undefined ? {} : { promptContext: input.promptContext }),
+        ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
         ...(input.signal === undefined ? {} : { signal: input.signal }), ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
       });
       return { document: result.document, previewRefs: [input.document.prototypeId], providerId: result.providerId, summary: "Prepared native HTML App source edits; identity and source validation passed." };

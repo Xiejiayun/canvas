@@ -4,13 +4,16 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
-import { isDiagramType } from "@societas/prototype-artifacts";
+import { isDiagramType, parseHtmlAppPurpose } from "@societas/prototype-artifacts";
 import { parseArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
+import { parsePrototypeGenerationImages } from "@societas/product-runtime/generation-images";
+import { GENERATION_REQUEST_BODY_LIMIT } from "../generation-request-limits.js";
 import {
   assertPublicModelEndpoint,
   normalizeModelConnectionDraft,
   probeModelConnection,
   type GitHubCopilotIntegration,
+  type HtmlAppInspector,
 } from "@societas/product-runtime";
 import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 import { GenerationInteractionBroker } from "./generation-interactions.js";
@@ -77,6 +80,7 @@ export interface ProductHttpBoundaryOptions {
 }
 
 export interface ProductServerOptions {
+  htmlAppInspector?: HtmlAppInspector;
   generationInteractions?: GenerationInteractionBroker;
   githubCopilot?: GitHubCopilotIntegration;
   apiHandlers?: ProductApiHandlers;
@@ -664,7 +668,7 @@ function requestRecord(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean, fetchImpl: typeof fetch): void {
+function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean, fetchImpl: typeof fetch, htmlAppInspector?: HtmlAppInspector): void {
   const connection = async (body: Record<string, unknown>, requireModel: boolean) => {
     const value = normalizeModelConnectionDraft(body["connection"], {
       requireModel,
@@ -682,7 +686,7 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
       return reply.code(error instanceof TypeError ? 400 : 502).send({ error: { message: error instanceof Error ? error.message : "Model connection test failed." } });
     }
   });
-  app.post("/api/local/prototype-generation", { bodyLimit: APP_SOURCE_BODY_LIMIT }, async (request, reply) => {
+  app.post("/api/local/prototype-generation", { bodyLimit: GENERATION_REQUEST_BODY_LIMIT }, async (request, reply) => {
     const controller = new AbortController();
     const activeGenerations = GENERATION_INTERACTIONS.get(app)!.controllers;
     const disconnect = () => { if (!reply.raw.writableEnded) controller.abort(new Error("Generation client disconnected.")); };
@@ -694,9 +698,12 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
       const intent = body["intent"];
       const prototypeId = body["prototypeId"];
       const artifactKind = body["artifactKind"];
+      const purpose = parseHtmlAppPurpose(body["purpose"]);
       if (typeof intent !== "string" || intent.trim() === "" || intent.length > 20_000) throw new TypeError("Prototype intent is invalid.");
       if (typeof prototypeId !== "string" || prototypeId.trim() === "" || prototypeId.length > 320) throw new TypeError("Prototype id is invalid.");
       if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind)) throw new TypeError("Requested prototype kind is unsupported.");
+      const artifactEdit = body["artifactEdit"] === undefined ? undefined : parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind);
+      if ((artifactKind === "web" || artifactKind === "mobile") && artifactEdit?.document.kind !== "ui" && htmlAppInspector === undefined) throw new GenerationFailure("generation_visual_review_unavailable");
       const result = await new OpenAiPrototypeGenerationProvider({
         baseUrl: settings.baseUrl,
         model: settings.model,
@@ -705,10 +712,11 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
         ...(settings.apiKey === undefined ? {} : { apiKey: settings.apiKey }),
         providerId: "user-ephemeral-model",
         fetchImpl,
-      }).generate({ kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), now: new Date().toISOString(), signal: controller.signal, ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind) }) });
+        ...(htmlAppInspector === undefined ? {} : { htmlAppInspector }),
+      }).generate({ kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), ...(purpose === undefined ? {} : { purpose }), ...(body["referenceImages"] === undefined ? {} : { referenceImages: parsePrototypeGenerationImages(body["referenceImages"]) }), now: new Date().toISOString(), signal: controller.signal, ...(artifactEdit === undefined ? {} : { artifactEdit }) });
       return reply.code(200).send(result);
     } catch (error) {
-      return reply.code(error instanceof TypeError ? 400 : 502).send({ error: { message: error instanceof Error ? error.message : "Prototype generation failed." } });
+      return reply.code(error instanceof TypeError ? 400 : 502).send({ error: error instanceof GenerationFailure ? generationFailureDetails(error) : { message: error instanceof Error ? error.message : "Prototype generation failed." } });
     } finally {
       activeGenerations.delete(controller);
       reply.raw.removeListener("close", disconnect);
@@ -773,7 +781,7 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
     method,
     url: path,
     onRequest: authenticateAccountOnRequest(auth),
-    ...(path.endsWith("/generate") ? { bodyLimit: APP_SOURCE_BODY_LIMIT } : {}),
+    ...(path.endsWith("/generate") ? { bodyLimit: GENERATION_REQUEST_BODY_LIMIT } : {}),
     handler: async (request, reply) => callApiHandler(handlers.workspace, {
       method: request.method,
       path: request.raw.url,
@@ -1094,7 +1102,7 @@ export async function createProductServer(
   app.server.headersTimeout = httpBoundary.headersTimeoutMs;
   app.server.maxHeadersCount = httpBoundary.maxHeadersCount;
   registerHttpBoundary(app, httpBoundary);
-  registerAnonymousModelRoutes(app, httpBoundary.production, options.modelFetch ?? fetch);
+  registerAnonymousModelRoutes(app, httpBoundary.production, options.modelFetch ?? fetch, options.htmlAppInspector);
   registerGitHubCopilotRoutes(app, options.auth, options.githubCopilot);
 
   app.get("/health", async () => ({ status: "ok" as const }));

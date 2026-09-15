@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
 
-import type { UiRenderRequest, UiRenderResponse } from "@societas/browser-protocol";
+import type { HtmlAppInspection, HtmlAppInspectionRequest, UiRenderRequest, UiRenderResponse } from "@societas/browser-protocol";
 import { PDFDocument } from "pdf-lib";
 import { chromium, type Browser } from "playwright";
+
+import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionSource } from "./html-app-inspection.js";
 
 export const UI_RENDERER_VERSION = "canvas-playwright-renderer@1";
 
 export interface UiRenderer {
   render(input: UiRenderRequest, signal?: AbortSignal): Promise<UiRenderResponse>;
+  inspect?(input: HtmlAppInspectionRequest, signal?: AbortSignal): Promise<HtmlAppInspection>;
   close(): Promise<void>;
 }
 
@@ -82,12 +85,25 @@ export class PlaywrightUiRenderer implements UiRenderer {
     this.#options = options;
   }
 
-  async #acquire(): Promise<() => void> {
+  async #acquire(signal?: AbortSignal): Promise<() => void> {
     if (this.#closed) throw new Error("UI renderer is closed.");
-    if (this.#active >= this.#options.maximumConcurrentRenders) {
-      await new Promise<void>((resolve) => this.#waiters.push(resolve));
+    while (this.#active >= this.#options.maximumConcurrentRenders) {
+      if (this.#waiters.length >= 32) throw new Error("UI renderer queue is full.");
+      signal?.throwIfAborted();
+      let wake!: () => void;
+      const aborted = () => wake();
+      try {
+        await new Promise<void>(resolve => { wake = resolve; this.#waiters.push(wake); signal?.addEventListener("abort", aborted, { once: true }); });
+      } finally {
+        signal?.removeEventListener("abort", aborted);
+        const index = this.#waiters.indexOf(wake);
+        if (index >= 0) this.#waiters.splice(index, 1);
+      }
+      signal?.throwIfAborted();
+      if (this.#closed) throw new Error("UI renderer is closed.");
     }
     if (this.#closed) throw new Error("UI renderer is closed.");
+    signal?.throwIfAborted();
     this.#active += 1;
     return () => {
       this.#active -= 1;
@@ -246,6 +262,49 @@ export class PlaywrightUiRenderer implements UiRenderer {
       };
     } finally {
       release();
+    }
+  }
+
+  async inspect(raw: HtmlAppInspectionRequest, signal?: AbortSignal): Promise<HtmlAppInspection> {
+    const { input, html } = inspectionSource(raw);
+    const combined = AbortSignal.any([AbortSignal.timeout(60_000), ...(signal === undefined ? [] : [signal])]);
+    combined.throwIfAborted();
+    const release = await this.#acquire(combined);
+    let context: Awaited<ReturnType<Browser["newContext"]>> | undefined;
+    const abort = () => { void context?.close().catch(() => undefined); };
+    try {
+      combined.throwIfAborted();
+      context = await (await this.#browser()).newContext({ viewport: input.viewport, deviceScaleFactor: 1, colorScheme: "light", reducedMotion: "reduce", acceptDownloads: false, serviceWorkers: "block", permissions: [] });
+      combined.addEventListener("abort", abort, { once: true });
+      combined.throwIfAborted();
+      await context.route("**/*", route => route.abort("blockedbyclient"));
+      await context.routeWebSocket("**/*", () => undefined);
+      const page = await context.newPage(), errors: string[] = [];
+      page.setDefaultTimeout(5_000);
+      page.on("pageerror", error => { if (errors.length < 20) errors.push(error.message); });
+      page.on("dialog", dialog => void dialog.dismiss());
+      page.on("download", download => void download.cancel());
+      context.on("page", popup => { if (popup !== page) void popup.close(); });
+      await page.setContent(html, { waitUntil: "load", timeout: 30_000 });
+      const app = page.locator("#canvas-html-app");
+      if (await page.locator("iframe").count() !== 1 || (await app.getAttribute("sandbox"))?.split(/\s+/u).sort().join(" ") !== "allow-forms allow-scripts") throw new Error("HTML inspection requires the actual opaque App sandbox.");
+      await page.waitForFunction(() => document.querySelector("#canvas-html-app")?.getAttribute("data-canvas-html-ready") === "true", undefined, { timeout: 30_000 });
+      const frame = await (await app.elementHandle())?.contentFrame();
+      if (frame === null || frame === undefined) throw new Error("HTML App inspection frame is unavailable.");
+      return await inspectHtmlApp(input, UI_RENDERER_VERSION, {
+        evaluate: async <T>(expression: string) => { await page.evaluate(INSPECTION_FRAME_READY_SCRIPT); return frame.evaluate(expression) as Promise<T>; },
+        probe: async probe => {
+          const target = frame.locator(probe.selector);
+          if (probe.type === "click") await target.click();
+          else if (probe.type === "fill") await target.fill(probe.value);
+          else await target.press(probe.key === "Space" ? " " : probe.key);
+        },
+        screenshot: async () => Buffer.from(await page.screenshot({ type: "png", animations: "disabled", caret: "hide" })),
+        runtimeErrors: () => errors,
+      });
+    } finally {
+      combined.removeEventListener("abort", abort);
+      try { await context?.close(); } finally { release(); }
     }
   }
 

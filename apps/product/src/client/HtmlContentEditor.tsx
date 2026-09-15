@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getHtmlContentTargets, renderHtmlContentEditorHtml, updateHtmlContent, type HtmlContentTarget } from "@societas/prototype-artifacts";
 import type { UiPrototype } from "./model";
 import { prototypeDocumentForContext } from "./product-adapter";
+import { htmlDesignPagePath } from "./html-design-pages";
 
 type HtmlSource = NonNullable<UiPrototype["html"]>;
 
@@ -17,7 +18,7 @@ export function HtmlContentEditor({ prototype, html, readOnly, onChange }: {
   readOnly: boolean;
   onChange(html: HtmlSource): void;
 }) {
-  const [pagePath, setPagePath] = useState(html.entrypoint);
+  const [pagePath, setPagePath] = useState(htmlDesignPagePath(html, prototype.activePageId));
   const [selection, setSelection] = useState<string>();
   const [error, setError] = useState<string>();
   const frame = useRef<HTMLIFrameElement>(null);

@@ -1,17 +1,22 @@
-import { isDiagramType, type DemoGenerationKind } from "@societas/prototype-artifacts";
+import { isDiagramType, parseHtmlAppPurpose, type DemoGenerationKind } from "@societas/prototype-artifacts";
 import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import type { HtmlAppInspector } from "@societas/product-runtime";
+import { parsePrototypeGenerationImages, parsePrototypeGenerationImageReferences, type PrototypeGenerationImage, type PrototypeGenerationImageReference } from "@societas/product-runtime/generation-images";
 
 import { normalizeModelSettings, type ModelSettingsDraft, type ModelSettingsStore, type PublicModelSettings } from "./model-settings.js";
 import { AccountModelClient, CanvasAccountChangedError, type AccountModelSettings } from "./account-model-client.js";
 import type { DesktopCopilotService } from "./desktop-copilot-service.js";
 
 interface GeneratePrototypeInput {
+  purpose?: "design" | "prototype";
   intent: string;
   prototypeId: string;
   artifactKind: Exclude<DemoGenerationKind, "blank">;
   artifactEdit?: ArtifactEditInput;
+  imageReferences?: PrototypeGenerationImageReference[];
+  referenceImages?: PrototypeGenerationImage[];
 }
 
 export interface ModelConnectionResult {
@@ -29,7 +34,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 function generationInput(value: unknown): GeneratePrototypeInput {
   const input = record(value);
   if (input === undefined) throw new Error("Prototype generation input must be an object.");
-  if (Object.keys(input).some((key) => !["intent", "prototypeId", "artifactKind", "artifactEdit"].includes(key))) throw new Error("Prototype generation input contains an unsupported field.");
+  if (Object.keys(input).some((key) => !["intent", "prototypeId", "artifactKind", "artifactEdit", "imageReferences", "referenceImages", "purpose"].includes(key))) throw new Error("Prototype generation input contains an unsupported field.");
   const intent = input["intent"];
   const prototypeId = input["prototypeId"];
   const artifactKind = input["artifactKind"];
@@ -42,7 +47,12 @@ function generationInput(value: unknown): GeneratePrototypeInput {
   if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind)) {
     throw new Error("Requested artifact kind is unsupported.");
   }
-  return { intent: intent.trim(), prototypeId, artifactKind, ...(input["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(input["artifactEdit"], prototypeId, artifactKind) }) };
+  const imageReferences = parsePrototypeGenerationImageReferences(input["imageReferences"]);
+  const referenceImages = parsePrototypeGenerationImages(input["referenceImages"]);
+  const purpose = parseHtmlAppPurpose(input["purpose"]);
+  if (imageReferences.length > 0 && referenceImages.length > 0 && (imageReferences.length !== referenceImages.length || imageReferences.some(reference => !referenceImages.some(image => image.revisionId === reference.revisionId && image.name === reference.name && image.role === reference.role)))) throw new Error("Image data must match the selected image references.");
+  return { intent: intent.trim(), prototypeId, artifactKind, ...(purpose === undefined ? {} : { purpose }), ...(input["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(input["artifactEdit"], prototypeId, artifactKind) }),
+    ...(imageReferences.length === 0 ? {} : { imageReferences }), ...(referenceImages.length === 0 ? {} : { referenceImages }) };
 }
 
 export class DesktopModelService {
@@ -50,7 +60,7 @@ export class DesktopModelService {
   readonly #fetch: typeof fetch;
   readonly #account: AccountModelClient | undefined;
 
-  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch, account?: AccountModelClient, private readonly copilot?: DesktopCopilotService) {
+  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch, account?: AccountModelClient, private readonly copilot?: DesktopCopilotService, private readonly htmlAppInspector?: HtmlAppInspector) {
     this.#settings = settings;
     this.#fetch = fetchImpl;
     this.#account = account;
@@ -124,9 +134,15 @@ export class DesktopModelService {
 
   async generatePrototype(value: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }> {
     const input = generationInput(value);
+    if (input.imageReferences?.length && !input.referenceImages?.length) throw new Error("Image data is unavailable for this generation. Reattach the images before generating.");
     if (this.#settings.usesAccountSource()) {
       if (this.#account === undefined) throw new Error("Canvas account server is not configured.");
-      return this.#account.generatePrototype(input, onProgress, signal, onInteraction);
+      // Account generation also works on this local session. Its attachment IDs
+      // are not durable Project revisions; send the validated image bytes.
+      return this.#account.generatePrototype({ intent: input.intent, prototypeId: input.prototypeId, artifactKind: input.artifactKind,
+        ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+        ...(input.artifactEdit === undefined ? {} : { artifactEdit: input.artifactEdit }),
+        ...(input.referenceImages === undefined ? {} : { referenceImages: input.referenceImages }) }, onProgress, signal, onInteraction);
     }
     const settings = this.#settings.resolve();
     const provider = new OpenAiPrototypeGenerationProvider({
@@ -137,12 +153,15 @@ export class DesktopModelService {
       ...(settings.apiKey === undefined ? {} : { apiKey: settings.apiKey }),
       providerId: `desktop:${settings.protocol}`,
       fetchImpl: this.#fetch,
+      htmlAppInspector: this.htmlAppInspector,
     });
     return provider.generate({
       kind: input.artifactKind,
       prototypeId: input.prototypeId,
       intent: input.intent,
+      ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
       ...(input.artifactEdit === undefined ? {} : { artifactEdit: input.artifactEdit }),
+      ...(input.referenceImages === undefined ? {} : { referenceImages: input.referenceImages }),
       now: new Date().toISOString(),
       onProgress,
       signal,

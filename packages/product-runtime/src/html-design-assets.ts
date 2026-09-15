@@ -1,0 +1,78 @@
+import { MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type GeneratedSourceFile } from "@societas/prototype-artifacts";
+import { HTML_DESIGN_FONTS, HTML_DESIGN_ICON_LICENSE, HTML_DESIGN_ICON_PATHS } from "./html-design-assets-data.js";
+
+const DIRECTORY = "canvas-assets/";
+const TYPOGRAPHY_PATH = `${DIRECTORY}typography.css`;
+const SPRITE_PATH = `${DIRECTORY}icons.svg`;
+const LICENSE_PATH = `${DIRECTORY}LICENSES.txt`;
+const SOURCE_ORIGIN = "https://canvas-app.invalid/";
+const ICON_ATTRIBUTES = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"';
+const LATIN_RANGE = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD";
+const ICON_LICENSE_METADATA = `<metadata>${HTML_DESIGN_ICON_LICENSE.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</metadata>`;
+
+/** A small optional catalog, not a theme or a requirement to use these assets. */
+export const HTML_DESIGN_ASSET_GUIDANCE = `Portable design assets are available without a CDN or build step. Choose assets that fit the brief; they do not prescribe a layout, palette or visual style.
+- Add <link rel="stylesheet" href="canvas-assets/typography.css"> to use "Inter Variable" (sans, weights 100-900) and "Newsreader Variable" (editorial serif, weights 200-800). Apply these families explicitly and provide system-ui/sans-serif or Georgia/serif fallbacks. These are Latin fonts; other scripts use system fallbacks. No global styles or resets are imposed.
+- Use <img src="canvas-assets/icons/search.svg" width="20" height="20" alt=""> for decorative 24px outline icons, with an accessible label on the surrounding button. To tint an icon, use its local SVG as a CSS mask with background:currentColor. Available names: ${Object.keys(HTML_DESIGN_ICON_PATHS).join(", ")}.
+- External SVG <use> is not supported in the offline runtime; use individual SVG images/masks, or author inline SVG geometry.
+Paths are relative to the referencing file; use ../canvas-assets/ from a nested page or stylesheet. Reference only the assets you use. Do not create placeholder asset files, invent icon names, generate/read/copy base64, or rewrite existing canvas-assets files. The host supplies the referenced assets and their licenses as canonical source before preview, saving and export. Both fonts together add about 150 KiB to the 2 MiB source limit.`;
+
+const LICENSES = [
+  "Canvas portable design assets. Fonts are unchanged Latin WOFF2 subsets; icon paths are unchanged Lucide geometry.",
+  ...HTML_DESIGN_FONTS.map(font => `${font.family}: ${font.source}/files/${font.file}\nSHA-256: ${font.sha256}\n\n${font.license}`),
+  `Lucide icons: lucide-react@1.24.0\n\n${HTML_DESIGN_ICON_LICENSE}`,
+].join("\n\n--------------------\n\n") + "\n";
+
+function typography(): string {
+  return HTML_DESIGN_FONTS.map(font => `/* ${font.source}/files/${font.file}\n${font.license}\n*/
+@font-face{font-family:"${font.family}";font-style:normal;font-display:swap;font-weight:${font.weight};src:url("data:font/woff2;base64,${font.base64}") format("woff2");unicode-range:${LATIN_RANGE};}`).join("\n\n") + "\n";
+}
+
+function iconSource(name: keyof typeof HTML_DESIGN_ICON_PATHS): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" ${ICON_ATTRIBUTES}>${ICON_LICENSE_METADATA}${HTML_DESIGN_ICON_PATHS[name]}</svg>\n`;
+}
+
+function sprite(): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg">${ICON_LICENSE_METADATA}<defs>${Object.entries(HTML_DESIGN_ICON_PATHS).map(([name, paths]) => `<symbol id="${name}" ${ICON_ATTRIBUTES}>${paths}</symbol>`).join("")}</defs></svg>\n`;
+}
+
+function requestedAssets(files: GeneratedSourceFile[]): Set<string> {
+  const paths = new Set<string>();
+  for (const file of files) {
+    if (!/\.(?:html?|css|m?js|svg)$/iu.test(file.path) || file.path.startsWith(DIRECTORY)) continue;
+    // Literal HTML attributes, CSS URLs/imports and JavaScript resource strings.
+    // Resolve relative paths just as the canonical offline source preparer does.
+    const references = file.content.matchAll(/(?:^|[\s"'`(=])((?:\.{1,2}\/|\/)*canvas-assets\/(?:typography\.css|icons(?:\/[a-z0-9-]+)?\.svg)(?:[?#][^\s"'`()<>]*)?)(?=$|[\s"'`()<>])/gu);
+    for (const match of references) {
+      const url = new URL(match[1]!, `${SOURCE_ORIGIN}${file.path}`);
+      const path = url.pathname.slice(1);
+      if (path.startsWith(DIRECTORY)) paths.add(path);
+    }
+  }
+  return paths;
+}
+
+/** Add only referenced host assets. Preserve every authored file and enforce the canonical source budget. */
+export function materializeHtmlDesignAssets(files: GeneratedSourceFile[]): GeneratedSourceFile[] {
+  const output = [...files];
+  const existing = new Set(files.map(file => file.path.toLowerCase()));
+  const append = (path: string, content: string) => {
+    if (existing.has(path.toLowerCase())) return;
+    output.push({ path, content }); existing.add(path.toLowerCase());
+  };
+  for (const path of requestedAssets(files)) {
+    if (existing.has(path.toLowerCase())) continue;
+    if (path === TYPOGRAPHY_PATH) append(path, typography());
+    else if (path === SPRITE_PATH) append(path, sprite());
+    else {
+      const name = path.slice(`${DIRECTORY}icons/`.length, -".svg".length);
+      if (!Object.hasOwn(HTML_DESIGN_ICON_PATHS, name)) throw new Error(`Unknown portable icon ${JSON.stringify(name)}. Choose a name from the design asset catalog.`);
+      append(path, iconSource(name as keyof typeof HTML_DESIGN_ICON_PATHS));
+    }
+  }
+  if (output.length !== files.length) append(LICENSE_PATH, LICENSES);
+  if (output.length > MAX_HTML_APP_FILES) throw new Error(`HTML App including portable design assets exceeds ${MAX_HTML_APP_FILES} source files. Use fewer icon files or author simple inline SVG geometry.`);
+  const bytes = output.reduce((total, file) => total + new TextEncoder().encode(file.content).byteLength, 0);
+  if (bytes > MAX_HTML_APP_BYTES) throw new Error(`HTML App including portable design assets exceeds ${MAX_HTML_APP_BYTES / 1024} KiB. Reduce source size before submitting.`);
+  return output;
+}

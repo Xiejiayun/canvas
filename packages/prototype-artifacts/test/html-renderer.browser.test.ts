@@ -9,6 +9,94 @@ function executablePath(): string | undefined {
   return [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((path): path is string => !!path && existsSync(path));
 }
 
+test("literal replacement tokens and currency source survive bootstrap injection and navigation", { timeout: 60_000 }, async () => {
+  const tokens = ["$'", "$`", "$&", "$1", "$$"];
+  const html = '<!doctype html><html lang="en"><head data-kind="price"><title>Book prices</title></head><body><h1>Book price</h1><output id="price"></output><output id="tokens"></output><a href="detail.html">Details</a><script src="app.js"></script></body></html>';
+  const document: HtmlPrototypeDocument = {
+    schemaVersion: 1, kind: "html", prototypeId: "literal-currency", name: "Literal currency", preset: "web", defaultViewport: { width: 900, height: 700 }, entrypoint: "index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
+    files: [{ path: "index.html", content: html }, { path: "detail.html", content: html },
+      { path: "app.js", content: `document.querySelector('#price').textContent = '$' + (24).toFixed(2); document.querySelector('#tokens').textContent = JSON.stringify(${JSON.stringify(tokens)});` }],
+  };
+  const original = structuredClone(document);
+  const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
+  try {
+    const page = await browser.newPage();
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    await page.setContent(renderHtmlPrototypeHtml(document));
+    const app = page.frameLocator("#canvas-html-app");
+    for (const pagePath of ["index.html", "detail.html"]) {
+      if (pagePath === "detail.html") await app.getByRole("link", { name: "Details" }).click();
+      await app.locator("#price").waitFor();
+      assert.deepEqual(errors, [], "Authored replacement tokens must never corrupt the trusted bootstrap");
+      await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+      assert.equal(await app.locator("#price").textContent(), "$24.00");
+      assert.equal(await app.locator("#tokens").textContent(), JSON.stringify(tokens));
+      assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-path"), pagePath);
+      assert.equal(await app.locator("h1").count(), 1, "Bootstrap insertion must not duplicate authored markup");
+      assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-error"), null);
+    }
+    assert.deepEqual(document, original);
+  } finally { await browser.close(); }
+});
+
+test("HTML runtime reports loading, failures and reload recovery only through its bound frame channel", { timeout: 60_000 }, async () => {
+  const document: HtmlPrototypeDocument = {
+    schemaVersion: 1, kind: "html", prototypeId: "frame-states", name: "Frame states", preset: "web", defaultViewport: { width: 900, height: 700 }, entrypoint: "index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
+    files: [
+      { path: "index.html", content: '<!doctype html><html><body><h1>Ready App</h1><button onclick="throw new Error(\'The primary interaction failed\')">Fail interaction</button><button onclick="const image=new Image();image.src=\'data:image/png;base64,invalid\';document.body.append(image)">Fail resource</button><a href="detail.html#discount-50%">Open details</a></body></html>' },
+      { path: "detail.html", content: '<!doctype html><html><body><h1 id="discount-50%">Detail page</h1></body></html>' },
+      { path: "startup.html", content: '<!doctype html><html><body><h1>Failed startup</h1><script>throw new Error("Startup failed before load")</script></body></html>' },
+    ],
+  };
+  const original = structuredClone(document);
+  const channel = "host-render-channel", html = renderHtmlPrototypeHtml(document, { runtimeChannel: channel });
+  const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><html><body><iframe id="host" sandbox="allow-scripts allow-forms" style="width:900px;height:700px"></iframe></body></html>');
+    await page.evaluate(`(() => {
+      const frame=document.getElementById("host");window.frameStates=[];
+      window.addEventListener("message", event=>{if(event.source===frame.contentWindow && event.data?.type==="canvas-html-frame-state" && event.data.channel===${JSON.stringify(channel)}){window.frameStates.push(event.data);document.body.dataset.frameStatus=event.data.status;document.body.dataset.frameMessage=event.data.message||"";}});
+      frame.srcdoc=${JSON.stringify(html)};
+    })()`);
+    await page.waitForFunction('document.body.dataset.frameStatus === "ready"');
+    const outer = await (await page.locator("#host").elementHandle())!.contentFrame(); assert.ok(outer);
+    if (outer.childFrames().length === 0) await page.evaluate('document.getElementById("host").srcdoc=document.getElementById("host").srcdoc');
+    const app = page.frameLocator("#host").frameLocator("#canvas-html-app");
+    await app.getByRole("heading", { name: "Ready App" }).waitFor();
+    await page.evaluate('document.getElementById("host").contentWindow.postMessage({type:"canvas-html-runtime-error",channel:"spoofed",message:"Not this App"},"*")');
+    const inner = await (await outer.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(inner);
+    await inner.evaluate('parent.postMessage({type:"canvas-html-runtime-error",channel:"wrong-page",message:"Wrong channel"},"*")');
+    await outer.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    assert.equal(await page.locator("body").getAttribute("data-frame-status"), "ready");
+    await app.getByRole("button", { name: "Fail interaction" }).click();
+    await page.waitForFunction('document.body.dataset.frameStatus === "error"');
+    assert.match((await page.locator("body").getAttribute("data-frame-message"))!, /primary interaction failed/u);
+    await page.evaluate(`document.getElementById("host").contentWindow.postMessage({type:"canvas-html-request-state",channel:${JSON.stringify(channel)}},"*")`);
+    await outer.evaluate("new Promise(resolve=>requestAnimationFrame(resolve))");
+    assert.equal(await page.locator("body").getAttribute("data-frame-status"), "error", "State requests retain the error instead of treating iframe load as success");
+    await page.evaluate('document.getElementById("host").srcdoc=document.getElementById("host").srcdoc');
+    await page.waitForFunction('document.body.dataset.frameStatus === "ready"');
+    await app.getByRole("button", { name: "Fail resource" }).click();
+    await page.waitForFunction('document.body.dataset.frameStatus === "error"');
+    assert.match((await page.locator("body").getAttribute("data-frame-message"))!, /img resource could not load/u);
+    await page.evaluate('document.getElementById("host").srcdoc=document.getElementById("host").srcdoc');
+    await page.waitForFunction('document.body.dataset.frameStatus === "ready"');
+    await app.getByRole("link", { name: "Open details" }).click();
+    await app.getByRole("heading", { name: "Detail page" }).waitFor();
+    await page.waitForFunction('document.body.dataset.frameStatus === "ready"');
+    assert.equal(await page.locator("body").getAttribute("data-frame-message"), "", "Valid percent characters in anchor IDs do not strand loading");
+    const states = await page.evaluate<string[]>('window.frameStates.map(state=>state.status)');
+    assert.ok(states.includes("loading")); assert.ok(states.includes("ready")); assert.ok(states.includes("error"));
+    const startup = renderHtmlPrototypeHtml({ ...document, entrypoint: "startup.html" }, { runtimeChannel: channel });
+    await page.evaluate(`document.getElementById("host").srcdoc=${JSON.stringify(startup)}`);
+    await page.waitForFunction('document.body.dataset.frameMessage?.includes("Startup failed before load")');
+    await page.frameLocator("#host").locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+    assert.equal(await page.locator("body").getAttribute("data-frame-status"), "error", "Later load notification must not erase a startup error");
+    assert.deepEqual(document, original, "Retry and navigation do not mutate canonical App source");
+  } finally { await browser.close(); }
+});
+
 test("content editor selects authored text through the opaque wrapper while disabling App scripts and navigation", { timeout: 60_000 }, async () => {
   const document: HtmlPrototypeDocument = {
     schemaVersion: 1, kind: "html", prototypeId: "content-editor", name: "Content editor", preset: "web", defaultViewport: { width: 900, height: 700 }, entrypoint: "index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
