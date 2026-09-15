@@ -1,0 +1,35 @@
+name: Set up Canvas workspace
+description: Install pinned tooling and optionally cached browsers with their OS dependencies
+inputs:
+  browsers:
+    description: Space-separated Playwright browser names; empty skips browser setup
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      with:
+        version: 10.33.0
+        run_install: false
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: 24
+        cache: pnpm
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+    - name: Restore Playwright browsers
+      if: inputs.browsers != ''
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/browser-runner/package.json') }}-${{ inputs.browsers }}
+    - name: Install browsers and OS dependencies
+      if: inputs.browsers != ''
+      shell: bash
+      env:
+        BROWSERS: ${{ inputs.browsers }}
+      run: |
+        read -r -a browsers <<< "$BROWSERS"
+        pnpm --filter @societas/browser-runner exec playwright install --with-deps "${browsers[@]}"
+        bash scripts/setup_ci_chromium_sandbox.sh
