@@ -1,4 +1,5 @@
 export * from "./contracts.js";
+export * from "./device-frames.js";
 export * from "./diagram-types.js";
 export * from "./generator.js";
 export * from "./html-demo.js";

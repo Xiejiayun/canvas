@@ -12,6 +12,7 @@ import type {
   UiExperience,
 } from "./contracts.js";
 import { isDiagramNodeType, isDiagramType } from "./diagram-types.js";
+import { getDeviceFrame, type DeviceFrame } from "./device-frames.js";
 import { prepareHtmlSources } from "./html-sources.js";
 
 export class PrototypeArtifactValidationError extends Error {
@@ -332,12 +333,13 @@ function validatePage(input: unknown, path: string, experience: UiExperience | u
 }
 
 function validateUi(input: Record<string, unknown>, path: string): void {
-  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "defaultViewport", "pageOrder", "pages", "createdAt", "updatedAt", "experience", "sourceFiles"], path);
+  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "defaultViewport", "deviceFrame", "pageOrder", "pages", "createdAt", "updatedAt", "experience", "sourceFiles"], path);
   if (input["schemaVersion"] !== 1 || input["kind"] !== "ui") fail(path, "must be a UI prototype v1");
   string(input, "prototypeId", path);
   string(input, "name", path);
   const preset = string(input, "preset", path);
   if (preset !== "mobile" && preset !== "web") fail(`${path}.preset`, "is unsupported");
+  const deviceFrame = validateDeviceFrame(input, path);
   if (input["experience"] !== undefined) validateExperience(input["experience"], `${path}.experience`);
   const experience = input["experience"] as UiExperience | undefined;
   const viewport = object(input["defaultViewport"], `${path}.defaultViewport`);
@@ -350,6 +352,7 @@ function validateUi(input: Record<string, unknown>, path: string): void {
   for (const [pageId, page] of Object.entries(pages)) {
     validatePage(page, `${path}.pages.${pageId}`, experience);
     if (page.id !== pageId) fail(`${path}.pages.${pageId}.id`, "must match its record key");
+    if (deviceFrame !== undefined && (page.width !== deviceFrame.width || page.height !== deviceFrame.height)) fail(`${path}.pages.${pageId}`, "must match the selected device frame's portrait viewport");
   }
   if (pageOrder.length !== Object.keys(pages).length || pageOrder.some((id) => !Object.hasOwn(pages, id))) fail(`${path}.pageOrder`, "must enumerate every page exactly once");
   const stateKeys = new Set(Object.keys(experience?.initialState ?? {}));
@@ -478,12 +481,23 @@ export function parseHtmlAppPurpose(value: unknown): "design" | "prototype" | un
   throw new TypeError("HTML App purpose must be design or prototype; omit it for automatic selection.");
 }
 
+function validateDeviceFrame(input: Record<string, unknown>, path: string): DeviceFrame | undefined {
+  const id = optionalString(input, "deviceFrame", path);
+  if (id === undefined) return undefined;
+  const frame = getDeviceFrame(id);
+  if (frame === undefined) fail(`${path}.deviceFrame`, "must reference a supported device frame");
+  const viewport = object(input["defaultViewport"], `${path}.defaultViewport`);
+  if (viewport["width"] !== frame.width || viewport["height"] !== frame.height) fail(`${path}.defaultViewport`, "must match the selected device frame's portrait viewport");
+  return frame;
+}
+
 function validateHtml(input: Record<string, unknown>, path: string): void {
-  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "purpose", "defaultViewport", "entrypoint", "files", "createdAt", "updatedAt", "sourceFiles"], path);
+  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "preset", "purpose", "defaultViewport", "deviceFrame", "entrypoint", "files", "createdAt", "updatedAt", "sourceFiles"], path);
   if (input["schemaVersion"] !== 1 || input["kind"] !== "html") fail(path, "must be an HTML prototype v1");
   for (const key of ["prototypeId", "name", "createdAt", "updatedAt"]) string(input, key, path);
   if (!["web", "mobile"].includes(string(input, "preset", path))) fail(`${path}.preset`, "must be web or mobile");
   parseHtmlAppPurpose(input["purpose"]);
+  validateDeviceFrame(input, path);
   const viewport = object(input["defaultViewport"], `${path}.defaultViewport`);
   closed(viewport, ["width", "height"], `${path}.defaultViewport`);
   for (const key of ["width", "height"]) {

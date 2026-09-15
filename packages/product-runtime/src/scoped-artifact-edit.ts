@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { evaluateUiPrototype, renderHtmlPrototypeHtml, validatePrototypeArtifactDocument, type PrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { DEVICE_FRAMES, evaluateUiPrototype, getDeviceFrame, renderHtmlPrototypeHtml, validatePrototypeArtifactDocument, type PrototypeArtifactDocument } from "@societas/prototype-artifacts";
 import type { PrototypeGenerationInput } from "./prototype-generation-provider.js";
 import { minimumGeneratedTextHeight } from "./generated-text-fit.js";
 
@@ -40,11 +40,12 @@ const node = {
 } as const;
 const nodeMap = { type: "object", additionalProperties: node } as const;
 const sourceFiles = { type: "array", items: { type: "object", additionalProperties: false, properties: { path: text, content: text }, required: ["path", "content"] } } as const;
+const deviceFrame = { type: "string", enum: DEVICE_FRAMES.map((frame) => frame.id) } as const;
 
 export const HTML_ARTIFACT_EDIT_SCHEMA = closedObject({
   schemaVersion: { const: 1 }, kind: { const: "html" }, prototypeId: text, name: text, createdAt: text, updatedAt: text,
   preset: { enum: ["web", "mobile"] }, entrypoint: text, files: sourceFiles, sourceFiles,
-  purpose: { enum: ["design", "prototype"] },
+  purpose: { enum: ["design", "prototype"] }, deviceFrame,
   defaultViewport: closedObject({ width: number, height: number }, ["width", "height"]),
 }, ["schemaVersion", "kind", "prototypeId", "name", "preset", "entrypoint", "files", "defaultViewport", "createdAt", "updatedAt"]);
 
@@ -54,7 +55,7 @@ export const PERSISTED_ARTIFACT_EDIT_SCHEMA = {
   properties: {
     schemaVersion: { const: 1 }, kind: { enum: ["ui", "diagram"] }, prototypeId: text, name: text, createdAt: text, updatedAt: text,
     sourceFiles,
-    preset: { enum: ["mobile", "web"] }, experience,
+    preset: { enum: ["mobile", "web"] }, experience, deviceFrame,
     defaultViewport: { type: "object", additionalProperties: false, properties: { width: number, height: number }, required: ["width", "height"] },
     pageOrder: ids,
     pages: { type: "object", additionalProperties: { type: "object", additionalProperties: false, properties: { id: text, name: text, width: number, height: number, rootNodeIds: ids, nodes: nodeMap, state: { enum: ["normal", "loading", "empty", "error", "success"] } }, required: ["id", "name", "width", "height", "rootNodeIds", "nodes"] } },
@@ -91,6 +92,14 @@ export function validateScopedArtifactEdit(edit: ArtifactEdit, candidate: unknow
   if (edit.document.kind === "blank") throw new Error("Blank artifacts do not support semantic edits.");
   if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) throw new Error("An edited Canvas document is required.");
   const normalized = structuredClone(candidate) as Record<string, unknown>;
+  if (edit.document.kind === "html" || edit.document.kind === "ui") {
+    const frameId = normalized["deviceFrame"] === undefined ? edit.document.deviceFrame : normalized["deviceFrame"];
+    const frame = typeof frameId === "string" ? getDeviceFrame(frameId) : undefined;
+    if (frame !== undefined) {
+      if (isDeepStrictEqual(normalized["defaultViewport"], { width: frame.width, height: frame.height })) normalized["deviceFrame"] = frame.id;
+      else if (normalized["deviceFrame"] === edit.document.deviceFrame) delete normalized["deviceFrame"];
+    }
+  }
   if (normalized["purpose"] === undefined && edit.document.kind === "html" && edit.document.purpose !== undefined) normalized["purpose"] = edit.document.purpose;
   if (normalized["sourceFiles"] === undefined && edit.document.sourceFiles !== undefined) normalized["sourceFiles"] = structuredClone(edit.document.sourceFiles);
   normalized["updatedAt"] = now;

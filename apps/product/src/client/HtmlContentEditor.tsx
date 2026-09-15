@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DeviceFrame } from "./DeviceFrame";
 import { getHtmlContentTargets, renderHtmlContentEditorHtml, updateHtmlContent, type HtmlContentTarget } from "@societas/prototype-artifacts";
 import type { UiPrototype } from "./model";
 import { prototypeDocumentForContext } from "./product-adapter";
@@ -70,8 +71,8 @@ export function HtmlContentEditor({ prototype, html, readOnly, onChange }: {
     <p>Click text in the page below, or choose it from Page content. Your changes appear here before you save.</p>
     <label>Page<select aria-label="Content page" value={file?.path ?? ""} onChange={(event) => { setPagePath(event.target.value); setSelection(undefined); setError(undefined); }}>{pages.map((page) => <option value={page.path} key={page.path}>{page.path}</option>)}</select></label>
     <div className="html-content-layout">
-      <div className="html-content-preview">
-        {preview.html === undefined ? <p role="alert">{preview.error}</p> : <iframe ref={frame} title="Editable App content" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview.html} />}
+      <div className={`html-content-preview${prototype.deviceFrame ? " device-content-preview" : ""}`}>
+        {preview.html === undefined ? <p role="alert">{preview.error}</p> : <DeviceFrame deviceFrame={prototype.deviceFrame} viewport={prototype.defaultViewport ?? { width: 390, height: 844 }}><iframe ref={frame} title="Editable App content" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview.html} /></DeviceFrame>}
       </div>
       <div className="html-content-fields">
         {target === undefined ? <p>No editable text was found on this page. Use Source or ask Canvas to change content created by JavaScript.</p> : <>
