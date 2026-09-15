@@ -397,6 +397,13 @@ const routeCases = [
     body: { preset: "mobile", intent: "Design a habit tracker" },
   },
   {
+    name: "resume generation",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/generations/generation-1/resume?boardId=canvas-1",
+    body: {},
+  },
+  {
     name: "read generation",
     handler: "workspace",
     method: "GET",
@@ -1644,7 +1651,7 @@ describe("generation deployment drain", () => {
     const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace: handler }), auth: authService({ cookieIdentity: actor }), modelFetch, generationDeploymentGate: gate });
     servers.push(server);
     gate.drain("release-a");
-    for (const url of ["/api/projects/project-1/generations", "/api/account/model-connection/generate", "/api/local/prototype-generation"]) {
+    for (const url of ["/api/projects/project-1/generations", "/api/projects/project-1/generations/generation-1/resume", "/api/account/model-connection/generate", "/api/local/prototype-generation"]) {
       const response = await server.inject({ method: "POST", url, headers: { accept }, payload: {} });
       expect(response.statusCode).toBe(503);
       expect(response.headers["retry-after"]).toBe("30");
@@ -1828,7 +1835,7 @@ describe("generation progress streams", () => {
     expect(response.body).not.toContain("private-provider-token");
   });
 
-  it.each(["/api/projects/project-1/generations", "/api/account/model-connection/generate"])("streams trusted progress and the terminal result for %s", async (url) => {
+  it.each(["/api/projects/project-1/generations", "/api/projects/project-1/generations/generation-1/resume?boardId=canvas-1", "/api/account/model-connection/generate"])("streams trusted progress and the terminal result for %s", async (url) => {
     const identity = { actorId: "google:user", email: "user@example.test", displayName: "User", authMethod: "google" as const };
     const body = { generation: { status: "completed", progress: generationProgress } };
     const workspace: ApiHandler = vi.fn(async (raw, actor, signal, onProgress) => {
@@ -1861,7 +1868,7 @@ describe("generation progress streams", () => {
     const workspace = vi.fn(async () => ({ statusCode: 200, body: {} }));
     const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), auth: authService(), serveStatic: false });
     servers.push(server);
-    for (const url of ["/api/projects/project-1/generations", "/api/account/model-connection/generate"]) {
+    for (const url of ["/api/projects/project-1/generations", "/api/projects/project-1/generations/generation-1/resume", "/api/account/model-connection/generate"]) {
       const response = await server.inject({ method: "POST", url, payload: {}, headers: { accept: "application/x-ndjson" } });
       expect(response.statusCode).toBe(401);
       expect(response.headers["content-type"]).toContain("application/json");
@@ -1895,7 +1902,7 @@ describe("generation progress streams", () => {
     }
   });
 
-  it("allows a long step to finish without cancelling its provider", async () => {
+  it.each(["/api/projects/project-1/generations", "/api/projects/project-1/generations/generation-1/resume?boardId=canvas-1"])("allows a long step to finish without cancelling its provider at %s", async (url) => {
     let observedSignal: AbortSignal | undefined;
     const workspace: ApiHandler = async (_raw, _identity, signal, onProgress) => {
       observedSignal = signal;
@@ -1905,7 +1912,7 @@ describe("generation progress streams", () => {
     };
     const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false, httpBoundary: httpBoundary({ handlerExecutionTimeoutMs: 20 }) });
     servers.push(server);
-    const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept: "application/x-ndjson" } });
+    const response = await server.inject({ method: "POST", url, payload: {}, headers: { accept: "application/x-ndjson" } });
     const events = response.body.trim().split("\n").map((line) => JSON.parse(line));
     expect(events[0]).toEqual({ type: "progress", progress: generationProgress });
     expect(events[1]).toMatchObject({ type: "result", statusCode: 201, body: { status: "complete" } });

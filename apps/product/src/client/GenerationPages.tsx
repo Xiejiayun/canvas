@@ -15,7 +15,7 @@ const PagePreview = memo(function PagePreview({ document, title }: { document: H
 
 export function GenerationPages({ prototype }: { prototype: Prototype }) {
   const pages = prototype.generationPages ?? [];
-  const failed = prototype.status === "failed";
+  const failed = prototype.status === "failed" || prototype.status === "interrupted";
   const readyCount = pages.filter((page) => page.document !== undefined).length;
   const steps = prototype.generationSteps ?? [];
   const activeTask = steps.find((step) => step.status === "active")?.label ?? prototype.generationLabel;
@@ -25,7 +25,7 @@ export function GenerationPages({ prototype }: { prototype: Prototype }) {
       <progress value={readyCount} max={pages.length} aria-label="Pages ready" />
       <GenerationActivity prototype={prototype} />
     </div>}
-    {failed ? <p className="generation-pages-failure" role="alert"><strong>Generation stopped</strong><span>{prototype.generationLabel ?? "The request could not be completed."}</span></p> : null}
+    {failed ? <p className="generation-pages-failure" role="status"><strong>{prototype.generationRecovery?.status === "running" ? "Checking generation" : "Generation stopped"}</strong><span>{prototype.generationLabel ?? "The request could not be completed."}</span></p> : null}
     <div className="generation-page-row">
       {pages.map((page, index) => {
         const size = generationPageSize(prototype, page);

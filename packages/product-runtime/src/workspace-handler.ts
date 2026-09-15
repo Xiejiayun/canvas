@@ -46,12 +46,14 @@ import {
 } from "./prototype-generation-provider.js";
 
 import { parseGenerationImageReferences, resolveGenerationImages, type GenerationImageReader, type GenerationImageReference } from "./generation-image-references.js";
+import { executeDurableGeneration, generationRunView, type GenerationRunStore, type SavedGenerationProviderInput } from "./generation-run-store.js";
 
 export interface WorkspaceReadPort {
   getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined>;
 }
 
 export interface WorkspaceProductPort extends WorkspaceReadPort {
+  generationRuns?: GenerationRunStore;
   readGenerationImage?: GenerationImageReader["readGenerationImage"];
   getProjectContextRevision(projectId: ID, revisionId: ID): Promise<ProjectContextRevision | undefined>;
   getDesignSystemProjection?(projectId: ID, revisionId: ID): Promise<ResolvedDesignSystemProjection | undefined>;
@@ -558,6 +560,8 @@ export async function buildWorkspaceProjection(
   snapshot: BoardSnapshotRecord,
   projectId: ID,
   boardId: ID,
+  actorId?: ID,
+  tenantId = "tenant-demo",
 ): Promise<Record<string, unknown>> {
   const prototypes = (await Promise.all(
     Object.values(snapshot.document.elements).map((element) => placementWithRevision(port, element)),
@@ -572,7 +576,7 @@ export async function buildWorkspaceProjection(
     board: snapshot.document,
     prototypes,
     frames,
-    generations: [],
+    generations: (await productPort(port)?.generationRuns?.list({ tenantId, projectId, boardId }) ?? []).map(run => generationRunView(run, actorId)),
     conversation: [],
   };
 }
@@ -938,7 +942,7 @@ export function createWorkspaceReadHandler(
     if (projectId !== config.projectId) {
       return rejection(404, "project_not_found", "Project was not found.");
     }
-    const suffix = route[2];
+    let suffix = route[2];
     if (suffix === undefined) {
       return rejection(400, "invalid_workspace_request", "Workspace request path is malformed.");
     }
@@ -950,13 +954,22 @@ export function createWorkspaceReadHandler(
       }
       return {
         statusCode: 200,
-        body: await buildWorkspaceProjection(port, snapshot, projectId, config.boardId),
+        body: await buildWorkspaceProjection(port, snapshot, projectId, config.boardId, config.actorId, config.tenantId),
       };
     }
 
     const products = productPort(port);
     if (products === undefined) {
       return rejection(501, "workspace_route_not_available", "This product workspace route is not available yet.");
+    }
+    const generationScope = { tenantId: config.tenantId ?? "tenant-demo", projectId, boardId: config.boardId };
+    const resumeMatch = /^\/generations\/([^/]+)\/resume$/.exec(suffix);
+    if (request.method === "POST" && resumeMatch !== null) {
+      const generationId = decodePathSegment(resumeMatch[1]);
+      const run = generationId === undefined ? undefined : await products.generationRuns?.get(generationScope, generationId);
+      if (run === undefined || run.actorId !== (config.actorId ?? "human-demo")) return rejection(404, "generation_not_found", "Generation was not found.");
+      request.body = run.request;
+      suffix = "/generations";
     }
 
     if (request.method === "POST" && suffix === "/canvas-organization") {
@@ -1003,7 +1016,7 @@ export function createWorkspaceReadHandler(
       return {
         statusCode: 200,
         body: {
-          ...await buildWorkspaceProjection(products, latest, projectId, config.boardId),
+          ...await buildWorkspaceProjection(products, latest, projectId, config.boardId, config.actorId, config.tenantId),
           organization: {
             action: input.action,
             ...(planned.frameId === undefined ? {} : { frameId: planned.frameId }),
@@ -1026,6 +1039,13 @@ export function createWorkspaceReadHandler(
         return rejection(404, "workspace_not_found", "Project workspace was not found.");
       }
       const ids = generatedIds(config.idempotencyScope === undefined ? projectId : `${projectId}\0${config.idempotencyScope}`, input.idempotencyKey);
+      return executeDurableGeneration(products.generationRuns, {
+        ...generationScope, generationId: ids.generationId, prototypeId: ids.prototypeId,
+        actorId: config.actorId ?? "human-demo", request: { ...input },
+      }, signal, onProgress, products.commitDraftSave.bind(products), async execution => {
+      const signal = execution.signal;
+      const onProgress = execution.onProgress;
+      if (snapshot === undefined) return rejection(404, "workspace_not_found", "Project workspace was not found.");
       let revision = await products.getRevision(ids.revisionId);
       let artifact = await products.getArtifact(ids.artifactId);
       let revisionWrite: {
@@ -1054,6 +1074,12 @@ export function createWorkspaceReadHandler(
         return rejection(409, "generation_variant_identity_conflict", "Generation key was reused with different variant lineage.");
       }
       if (revision === undefined || artifact === undefined) {
+        let providerInput: SavedGenerationProviderInput | undefined = execution.run?.providerInput;
+        const variantBase = input.variantBaseRevisionId === undefined ? undefined : await products.getRevision(input.variantBaseRevisionId);
+        if (input.variantBaseRevisionId !== undefined && (variantBase === undefined || variantBase.projectId !== projectId)) {
+          return rejection(409, "generation_variant_base_missing", "The immutable variant base revision could not be resolved.");
+        }
+        if (providerInput === undefined) {
         const contextRevisionId = input.contextRevisionId ?? snapshot.document.contextRevisionId;
         if (contextRevisionId !== snapshot.document.contextRevisionId) {
           return rejection(409, "generation_context_changed", "Project memory changed before Generation started.");
@@ -1085,39 +1111,39 @@ export function createWorkspaceReadHandler(
         const designSystem = projectContext.designSystemRevisionId === undefined ? undefined
           : await products.getDesignSystemProjection?.(projectId, projectContext.designSystemRevisionId);
         const promptContext = buildPromptContextProjection(projectContext, referenceSources, designSystem);
-        const variantBase = input.variantBaseRevisionId === undefined
-          ? undefined
-          : await products.getRevision(input.variantBaseRevisionId);
-        if (
-          input.variantBaseRevisionId !== undefined
-          && (variantBase === undefined || variantBase.projectId !== projectId)
-        ) {
-          return rejection(409, "generation_variant_base_missing", "The immutable variant base revision could not be resolved.");
-        }
         const createdAt = identity.now();
+        let referenceImages;
+        try { referenceImages = await resolveGenerationImages(products.readGenerationImage === undefined ? undefined : { readGenerationImage: products.readGenerationImage.bind(products) }, projectId, config.actorId, input.imageReferences); }
+        catch (error) { const failure = generationFailureDetails(error); return rejection(502, failure.code, failure.message, failure.diagnostic); }
+        providerInput = {
+          kind: input.kind, prototypeId: ids.prototypeId, intent: input.intent, promptContext, now: createdAt,
+          ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+          ...(referenceImages.length === 0 ? {} : { referenceImages }),
+          referenceDocuments: [
+            ...referenceSources.map(({ label: name, document }) => ({ name, document })),
+            ...(variantBase === undefined ? [] : [{ name: "Variant base", document: variantBase.document }]),
+          ],
+          ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
+        };
+        await execution.saveProviderInput(providerInput);
+        }
+        const createdAt = providerInput.now;
         let document: PrototypeArtifactDocument;
         let providerReturned = false;
         try {
           signal?.throwIfAborted();
-          const referenceImages = await resolveGenerationImages(products.readGenerationImage === undefined ? undefined : { readGenerationImage: products.readGenerationImage.bind(products) }, projectId, config.actorId, input.imageReferences);
-          const generated: PrototypeGenerationResult = input.referenceScenario !== undefined && (input.kind === "web" || input.kind === "mobile")
+          const completedCheckpoint = execution.run?.checkpoint;
+          const generated: PrototypeGenerationResult = completedCheckpoint?.completedDocument !== undefined
+            ? { document: completedCheckpoint.completedDocument, providerId: completedCheckpoint.providerId, progress: completedCheckpoint.progress }
+            : input.referenceScenario !== undefined && (input.kind === "web" || input.kind === "mobile")
             ? { document: createUiReferencePrototype({ scenario: input.referenceScenario, preset: input.kind, prototypeId: ids.prototypeId, now: createdAt }), providerId: "reference-example" }
             : await generationProvider.generate({
-            kind: input.kind,
-            ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
-            prototypeId: ids.prototypeId,
-            intent: input.intent,
-            promptContext,
-            ...(referenceImages.length === 0 ? {} : { referenceImages }),
-            referenceDocuments: [
-              ...referenceSources.map(({ label: name, document }) => ({ name, document })),
-              ...(variantBase === undefined ? [] : [{ name: "Variant base", document: variantBase.document }]),
-            ],
-            ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
-            now: createdAt,
+            ...providerInput,
             ...(signal === undefined ? {} : { signal }),
             ...(onProgress === undefined ? {} : { onProgress }),
             ...(onInteraction === undefined ? {} : { onInteraction }),
+            ...(execution.onCheckpoint === undefined ? {} : { onCheckpoint: execution.onCheckpoint }),
+            ...(execution.run?.checkpoint === undefined ? {} : { resumeCheckpoint: execution.run.checkpoint }),
           });
           providerReturned = true;
           signal?.throwIfAborted();
@@ -1138,6 +1164,11 @@ export function createWorkspaceReadHandler(
         if (variantBase !== undefined && variantBase.document.kind !== document.kind) {
           return rejection(409, "generation_variant_kind_conflict", "Variant output kind does not match its immutable base revision.");
         }
+        await execution.onCheckpoint?.({
+          ...(execution.run?.checkpoint ?? { version: 1 as const, tasks: [] }),
+          providerId, prototypeId: ids.prototypeId, document, completedDocument: document,
+          progress: progress ?? execution.run?.progress ?? { steps: [], sources: [] },
+        });
         revision = {
           revisionId: ids.revisionId,
           artifactId: ids.artifactId,
@@ -1177,6 +1208,8 @@ export function createWorkspaceReadHandler(
       if (artifact.deletedAt !== undefined) {
         return rejection(409, "generation_was_discarded", "This Generation was already discarded.");
       }
+      snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      if (snapshot === undefined || snapshot.document.projectId !== projectId) return rejection(404, "workspace_not_found", "Project workspace was not found.");
       const existing = snapshot.document.elements[ids.elementId];
       let boardWrite: { command: BoardCommand; context: ApplyCommandContext } | undefined;
       if (existing === undefined) {
@@ -1219,7 +1252,7 @@ export function createWorkspaceReadHandler(
 
       if (revisionWrite !== undefined || boardWrite !== undefined) {
         if (signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
-        const result = await products.commitDraftSave({
+        const result = await execution.commitDraft({
           ...(revisionWrite === undefined ? {} : { revision: revisionWrite }),
           ...(boardWrite === undefined ? {} : { board: boardWrite }),
         });
@@ -1255,11 +1288,16 @@ export function createWorkspaceReadHandler(
           drafts: [draftBody(ids.generationId, artifact, revision, placement)],
         },
       };
+      });
     }
 
     const generationMatch = /^\/generations\/([^/]+)(\/drafts)?$/.exec(suffix);
     if (request.method === "GET" && generationMatch !== null) {
       const generationId = decodePathSegment(generationMatch[1]);
+      const savedRun = generationId === undefined ? undefined : await products.generationRuns?.get(generationScope, generationId);
+      if (savedRun !== undefined && generationMatch[2] === undefined) {
+        return { statusCode: 200, body: { schemaVersion: 1, generation: generationRunView(savedRun, config.actorId) } };
+      }
       const revisionId = generationId === undefined ? undefined : revisionIdForGeneration(generationId);
       const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
       const artifact = revision === undefined ? undefined : await products.getArtifact(revision.artifactId);
@@ -1589,7 +1627,7 @@ export function createWorkspaceReadHandler(
       return {
         statusCode: 200,
         body: {
-          ...await buildWorkspaceProjection(products, latest, projectId, config.boardId),
+          ...await buildWorkspaceProjection(products, latest, projectId, config.boardId, config.actorId, config.tenantId),
           artifact: restoredArtifact,
           revision: restoredRevision,
           revisions: await products.listArtifactRevisions(artifact.artifactId),

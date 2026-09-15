@@ -8,7 +8,7 @@ import type { AuthUser } from "./auth-client";
 import type { WorkspaceAccess } from "./workspace-access";
 import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
-import { createDiagramPrototype, createRendererSpikeSnapshot, createWebPrototype } from "./model";
+import { createDiagramPrototype, createPlaceholder, createRendererSpikeSnapshot, createWebPrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
 import { ShareLinksDrawer, SharedLinkPage } from "./share-links";
 import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
@@ -47,6 +47,29 @@ it("shows a failed edit request even when no task could be selected", () => {
   const markup = renderToStaticMarkup(<CanvasAssistant state={createInitialWorkspaceState()} operator={{ ...initialOperatorState, rejection: { code: "model_connection_required", message: "Connect an account model before editing this artifact." } }} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
   expect(markup).toContain('role="alert"');
   expect(markup).toContain("Connect an account model before editing this artifact.");
+});
+
+it("offers resume for saved interrupted generations and explains waiting and ownership", () => {
+  const placeholder = createPlaceholder("saved", { x: 0, y: 0 }, "Coffee website");
+  placeholder.status = "interrupted";
+  placeholder.generationId = "run-saved";
+  placeholder.generationLabel = "Your saved progress is available.";
+  placeholder.generationSteps = [{ id: "build", label: "Build pages", status: "active" }];
+  placeholder.generationRecovery = { intent: "Create coffee pages", status: "interrupted", canResume: true, createdAt: NOW };
+  const state = createInitialWorkspaceState({ projectId: "project-1", projectName: "Coffee", intent: "Create coffee pages", prototypes: [placeholder], conversations: [{ id: "run-saved:prompt", role: "user", text: "Create coffee pages", createdAt: NOW }] });
+  const access: WorkspaceAccess = { projectId: "project-1", actor: { actorId: "owner-1", email: "owner@example.com", displayName: "Owner" }, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
+  const render = () => renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} workspaceAccess={access} dispatch={() => undefined} onPrompt={() => undefined} onResumeGeneration={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+  expect(render()).toContain("Resume generation");
+  expect(render()).toContain("Saved pages and progress are preserved.");
+  expect(render()).toContain("Create coffee pages");
+  expect(render()).not.toContain("Waiting for the previous run");
+  state.prototypes[0]!.generationRecovery = { ...placeholder.generationRecovery, status: "running", canResume: false };
+  expect(render()).toContain("Waiting for the previous run to finish or become available to resume");
+  expect(render()).not.toContain("Generation stopped");
+  expect(render()).not.toContain("Resume generation");
+  state.prototypes[0]!.generationRecovery = { ...placeholder.generationRecovery, status: "interrupted", canResume: false };
+  expect(render()).toContain("The person who started this generation can resume it.");
+  expect(render()).not.toContain("Resume generation");
 });
 
 describe("prompt artifact routing", () => {

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import type { PermissionRequest } from "@github/copilot-sdk";
 import { canvasToolPolicy, publicToolUrl } from "../src/copilot-tool-policy.js";
-import { assertWorkspaceFiles, resolveWorkspacePath } from "../src/copilot-tool-workspace.js";
+import { assertWorkspaceFiles, readWorkspaceCheckpoint, restoreWorkspaceCheckpoint, resolveWorkspacePath } from "../src/copilot-tool-workspace.js";
 
 async function fixture() {
   const base = await mkdtemp(join(tmpdir(), "canvas-policy-test-"));
@@ -30,6 +30,26 @@ test("native file tools cannot traverse, follow links, or expand host variables"
     await link(join(f.base, "private.txt"), join(f.directory, "linked.txt"));
     await assert.rejects(assertWorkspaceFiles(f.directory), /Linked or special/);
     assert.equal((await f.hook("grep", { paths: ".", pattern: "data" }))?.permissionDecision, "deny");
+  } finally { await f.close(); }
+});
+
+test("workspace recovery restores source exactly without reviving deleted files or overwriting request context", async () => {
+  const f = await fixture();
+  try {
+    await mkdir(join(f.directory, "app"));
+    await writeFile(join(f.directory, "request.json"), "Current authorized request");
+    await writeFile(join(f.directory, "app", "keep.html"), "Original source");
+    await writeFile(join(f.directory, "app", "deleted.html"), "Deleted during the interrupted edit");
+    const saved = [{ path: "app/keep.html", content: "Completed source\n" }, { path: "deliverables/notes.md", content: "Saved findings\n" }];
+    for (const path of ["../private.txt", "/private.txt", "app/../../private.txt", "Request.json", "references/1.json", "C:\\private.txt"]) {
+      await assert.rejects(restoreWorkspaceCheckpoint(f.directory, [{ path, content: "invalid" }]), /saved workspace/);
+    }
+    assert.equal(await readFile(join(f.directory, "app", "keep.html"), "utf8"), "Original source", "Invalid snapshots must not mutate the existing workspace");
+    await restoreWorkspaceCheckpoint(f.directory, saved);
+    assert.deepEqual((await readWorkspaceCheckpoint(f.directory)).sort((a, b) => a.path.localeCompare(b.path)), saved);
+    await assert.rejects(readFile(join(f.directory, "app", "deleted.html")), { code: "ENOENT" });
+    assert.equal(await readFile(join(f.directory, "request.json"), "utf8"), "Current authorized request");
+    assert.equal(await readFile(join(f.base, "private.txt"), "utf8"), "another tenant's data");
   } finally { await f.close(); }
 });
 

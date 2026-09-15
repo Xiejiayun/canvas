@@ -12,7 +12,7 @@ import {
   type CopilotSdkClient,
   type CopilotSdkSession,
 } from "../src/copilot-prototype-generation-provider.js";
-import { buildDocument, type PrototypeGenerationInput, type PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
+import { buildDocument, type PrototypeGenerationInput, type PrototypeGenerationProgress, type PrototypeGenerationCheckpoint } from "../src/prototype-generation-provider.js";
 import { htmlAppResponse } from "./fixtures/html-app.js";
 import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
 import { htmlAppDesignFixture } from "./fixtures/html-app-design.js";
@@ -822,6 +822,123 @@ test("Copilot publishes validated HTML pages in order before final submission wi
   assert.deepEqual(result.progress?.pages?.map((page) => page.status), ["complete", "complete"]);
   assert.match(JSON.stringify(sdk.configuration?.systemMessage), /immediately call publish_canvas_page/);
   await assertCleaned(sdk);
+});
+
+test("Copilot resumes saved pages and completed task results in a fresh workspace without rebuilding them", async () => {
+  const first = mockSdk();
+  const fixture = htmlAppResponse();
+  const homeSource = fixture.files[0]!.content;
+  fixture.files.push({ path: "settings.html", content: "<!doctype html><html><head><title>Settings</title></head><body><h1>Settings are being created</h1></body></html>" });
+  const pages = [{ id: "home", title: "Home", entrypoint: "index.html" }, { id: "settings", title: "Settings", entrypoint: "settings.html" }];
+  let saved: PrototypeGenerationCheckpoint | undefined;
+  let published = false;
+  first.onTask = async () => { await first.invoke("plan_canvas_pages", { pages }); first.search(); };
+  first.onSend = async () => {
+    const workspace = first.configuration!.workingDirectory!;
+    await writeFile(join(workspace, "artifact.json"), JSON.stringify({ ...fixture, files: [] }));
+    for (const file of fixture.files) await writeFile(join(workspace, "app", file.path), file.content);
+    await writeFile(join(workspace, "deliverables", "decisions.md"), "Retain the chosen design and completed home page.\n");
+    assert.equal((await first.invoke("publish_canvas_page", { pageId: "home", path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    throw new Error("Server interrupted before the next page");
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(first)).generate({ ...input, kind: "web",
+    onCheckpoint: async checkpoint => { saved = structuredClone(checkpoint); },
+    onProgress: progress => {
+      if (progress.pagePreview === undefined) return;
+      assert.equal(saved?.progress.pagePreview?.pageId, progress.pagePreview.pageId, "Ready pages must be durable before becoming visible");
+      published = true;
+    },
+  }));
+  assert.ok(published && saved);
+  assert.deepEqual(saved.progress.pages?.map(page => page.status), ["complete", "active"]);
+  assert.equal(saved.tasks[0]?.status, "complete");
+  assert.match(saved.tasks[0]!.summary!, /components and their relationships/);
+  await assertCleaned(first);
+
+  const second = mockSdk();
+  second.automateDesign = false;
+  second.onTask = async () => { assert.fail("Completed analysis must not run again"); };
+  second.onSend = async prompt => {
+    assert.match(prompt, /Resume the interrupted generation/);
+    assert.match(prompt, /Established the components and their relationships/);
+    const workspace = second.configuration!.workingDirectory!;
+    assert.equal(await readFile(join(workspace, "app", "index.html"), "utf8"), homeSource);
+    assert.equal(await readFile(join(workspace, "deliverables", "decisions.md"), "utf8"), "Retain the chosen design and completed home page.\n");
+    await writeFile(join(workspace, "app", "settings.html"), "<!doctype html><html><head><title>Settings</title></head><body><h1>Your completed settings</h1></body></html>");
+    assert.equal((await second.invoke("publish_canvas_page", { pageId: "settings", path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    assert.equal((await second.invoke("submit_canvas_artifact_file", { path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(second)).generate({ ...input, kind: "web", resumeCheckpoint: saved, onCheckpoint: async checkpoint => { saved = checkpoint; } });
+  assert.equal(second.prompts.length, 1);
+  assert.equal(result.document.kind, "html");
+  if (result.document.kind !== "html") throw new Error("HTML required");
+  assert.equal(result.document.entrypoint, "index.html");
+  assert.equal(result.document.files.find(file => file.path === "index.html")?.content, homeSource);
+  assert.deepEqual(result.document.sourceFiles, [{ path: "decisions.md", content: "Retain the chosen design and completed home page.\n" }]);
+  assert.deepEqual(result.progress?.pages?.map(page => page.status), ["complete", "complete"]);
+  assert.deepEqual(saved?.completedDocument, result.document);
+  await assertCleaned(second);
+  const replay = new CopilotPrototypeGenerationProvider({ ...options(mockSdk()), createClient: () => { throw new Error("A completed checkpoint must not call the model again"); } });
+  assert.deepEqual((await replay.generate({ ...input, kind: "web", resumeCheckpoint: saved! })).document, result.document);
+});
+
+test("Copilot does not publish a ready page when its checkpoint cannot be saved", async () => {
+  const sdk = mockSdk();
+  const snapshots: PrototypeGenerationProgress[] = [];
+  sdk.onTask = async () => { await sdk.invoke("plan_canvas_pages", { pages: [{ id: "home", title: "Home", entrypoint: "index.html" }] }); };
+  sdk.onSend = async () => {
+    await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(htmlAppResponse()));
+    const result = await sdk.invoke("publish_canvas_page", { pageId: "home", path: "artifact.json" }) as { resultType: string };
+    assert.equal(result.resultType, "failure");
+    return undefined;
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).generate({ ...input, kind: "web", onProgress: progress => snapshots.push(progress), onCheckpoint: async checkpoint => {
+    if (checkpoint.document !== undefined) {
+      sdk.configuration?.onEvent?.({ id: "during-save", timestamp: input.now, parentId: null, type: "assistant.message_delta", ephemeral: true, data: { messageId: "response", deltaContent: "The page is ready" } });
+      throw new Error("Database unavailable");
+    }
+  } }), error => generationFailureDetails(error).code === "generation_provider_failed");
+  assert.equal(snapshots.filter(progress => progress.pagePreview !== undefined).length, 0);
+  assert.equal(snapshots.some(progress => progress.pages?.some(page => page.status === "complete")), false);
+  await assertCleaned(sdk);
+});
+
+test("Copilot repeats completed visual review after restoring a new session", async () => {
+  const first = mockSdk();
+  first.tasks = [{ label: "Prepare the booking page", kind: "analyze" }, { label: "Review the rendered booking page", kind: "review" }, { label: "Deliver the reviewed App", kind: "artifact" }];
+  let savedReview: PrototypeGenerationCheckpoint | undefined;
+  first.onTask = async () => {
+    await writeFile(join(first.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(htmlAppResponse()));
+    await first.invoke("plan_canvas_pages", { pages: [{ id: "home", title: "Home", entrypoint: "index.html" }] });
+    await first.invoke("publish_canvas_page", { pageId: "home", path: "artifact.json" });
+  };
+  const execute = (sdk: ReturnType<typeof mockSdk>) => async (prompt: string) => {
+    if (prompt.includes("Task kind: review")) {
+      assert.equal((await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Use the old screenshots." }) as { resultType: string }).resultType, "failure");
+      for (const width of [1280, 390]) {
+        assert.equal((await sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book" }] }) as { resultType: string }).resultType, "success");
+      }
+      assert.equal((await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Inspected the saved source in both current viewports." }) as { resultType: string }).resultType, "success");
+    } else assert.equal((await sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    return undefined;
+  };
+  first.onSend = execute(first);
+  await new CopilotPrototypeGenerationProvider({ ...options(first), htmlAppInspector: htmlInspectorFixture() }).generate({ ...input, kind: "web", onCheckpoint: async checkpoint => {
+    if (checkpoint.tasks[1]?.status === "complete" && checkpoint.completedDocument === undefined) savedReview = checkpoint;
+  } });
+  assert.ok(savedReview);
+  await assertCleaned(first);
+  const second = mockSdk();
+  second.automateDesign = false;
+  second.onTask = async () => assert.fail("Completed source preparation must be preserved");
+  second.onSend = execute(second);
+  const widths: number[] = [];
+  await new CopilotPrototypeGenerationProvider({ ...options(second), htmlAppInspector: htmlInspectorFixture(request => widths.push(request.viewport.width)) }).generate({ ...input, kind: "web", resumeCheckpoint: savedReview });
+  assert.equal(second.prompts.length, 2);
+  assert.match(second.prompts[0]!, /Task kind: review/);
+  assert.deepEqual(widths, [1280, 390]);
+  await assertCleaned(second);
 });
 
 test("Copilot rejects duplicate SPA entrypoints and malformed page plans without fixing an invalid plan", async () => {

@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { validatePrototypeArtifactDocument, type PrototypeArtifactDocument, type GeneratedSourceFile } from "@societas/prototype-artifacts";
@@ -144,6 +144,50 @@ export async function prepareToolWorkspace(directory: string, skillsDirectory: s
       validatePrototypeArtifactDocument(reference.document);
       await writeFile(join(directory, "references", `${index + 1}.json`), JSON.stringify({ name: reference.name, document: prototypeModelContextDocument(reference.document) }, null, 2));
     }
+  }
+  await assertWorkspaceFiles(directory);
+}
+
+const preparedWorkspaceFiles = new Set(["request.json", "context.md", "artifact.schema.json", "icon-catalog.txt", "asset-catalog.txt", "design-catalog.txt", "ui-ux-pro-max-LICENSE.txt"]);
+
+/** Save authored UTF-8 files, including unfinished source and research notes, at task milestones. */
+export async function readWorkspaceCheckpoint(directory: string): Promise<Array<{ path: string; content: string }>> {
+  await assertWorkspaceFiles(directory);
+  const files: Array<{ path: string; content: string }> = [];
+  const visit = async (folder: string): Promise<void> => {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      const target = await resolveWorkspacePath(directory, join(folder, entry.name));
+      const path = relative(directory, target).split(sep).join("/");
+      if (preparedWorkspaceFiles.has(path.toLowerCase()) || path.toLowerCase() === "references") continue;
+      if (entry.isDirectory()) await visit(target);
+      else {
+        const content = await readFile(target);
+        try {
+          const text = new TextDecoder("utf-8", { fatal: true }).decode(content);
+          if (!text.includes("\0")) files.push({ path, content: text });
+        } catch { /* Binary scratch files are not source deliverables. */ }
+      }
+    }
+  };
+  await visit(directory);
+  return files;
+}
+
+export async function restoreWorkspaceCheckpoint(directory: string, files: Array<{ path: string; content: string }>): Promise<void> {
+  if (files.length > MAX_WORKSPACE_FILES || files.reduce((bytes, file) => bytes + Buffer.byteLength(file.content), 0) > MAX_WORKSPACE_BYTES) throw new Error("Saved workspace exceeds its file or size limit.");
+  for (const file of files) {
+    if (preparedWorkspaceFiles.has(file.path.toLowerCase()) || file.path.toLowerCase().startsWith("references/") || !file.path || /[\\:]/u.test(file.path) || file.path.split("/").some(part => !part || part === "." || part === "..") || Buffer.byteLength(file.content) > MAX_TOOL_FILE_BYTES) throw new Error("Invalid saved workspace source path or size.");
+  }
+  // An edit may already have deleted original files. Its snapshot replaces the
+  // seeded source instead of resurrecting those files from the original App.
+  const paths = new Set(files.map(file => file.path));
+  for (const previous of await readWorkspaceCheckpoint(directory)) {
+    if (!paths.has(previous.path)) await unlink(await resolveWorkspacePath(directory, previous.path));
+  }
+  for (const file of files) {
+    const target = await resolveWorkspacePath(directory, file.path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, file.content);
   }
   await assertWorkspaceFiles(directory);
 }
