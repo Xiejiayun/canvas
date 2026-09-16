@@ -3,6 +3,7 @@ import { parseGenerationProgress, readGenerationResponse } from "./generation-pr
 import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 
 const progress = { steps: [{ id: "search", label: "查找官方架构文档", status: "active" }], sources: [{ title: "GitHub Docs", url: "https://docs.github.com/" }] };
+const searchWarning = { code: "generation_web_search_incomplete", message: "Web search did not complete. Online information could not be verified.", stepId: "search" };
 
 describe("generation response stream", () => {
   it("delivers split UTF-8 progress before the final response", async () => {
@@ -22,6 +23,29 @@ describe("generation response stream", () => {
     expect(await readGenerationResponse(Response.json({ legacy: true }))).toEqual({ statusCode: 200, body: { legacy: true } });
     const response = new Response(`${JSON.stringify({ type: "result", statusCode: 502, body: { rejection: { message: "Search unavailable" } } })}\n`, { headers: { "content-type": "application/x-ndjson" } });
     expect((await readGenerationResponse(response)).statusCode).toBe(502);
+  });
+
+  it("keeps skipped steps and safe warnings in a stream that finishes successfully", async () => {
+    const completed = { steps: [{ id: "search", label: "Search references", status: "skipped" }, { id: "build", label: "Build the draft", status: "complete" }], sources: [], warnings: [searchWarning] };
+    const updates = vi.fn();
+    const response = new Response([{ type: "progress", progress: completed }, { type: "result", statusCode: 201, body: { document: "draft", progress: completed } }].map((event) => JSON.stringify(event)).join("\n"), { headers: { "content-type": "application/x-ndjson" } });
+    expect(await readGenerationResponse(response, updates)).toEqual({ statusCode: 201, body: { document: "draft", progress: completed } });
+    expect(updates).toHaveBeenCalledWith(completed);
+    expect(parseGenerationProgress({ ...completed, warnings: [{ ...searchWarning, message: "private provider content", diagnostic: { token: "private" } }] }).warnings).toEqual([searchWarning]);
+    expect(parseGenerationProgress({ ...completed, warnings: [{ ...searchWarning, stepId: "previous-search" }] }).warnings?.[0]?.stepId).toBe("previous-search");
+  });
+
+  it.each([
+    "warning",
+    Array.from({ length: 33 }, () => searchWarning),
+    [{ ...searchWarning, code: "unknown_failure" }],
+    [{ ...searchWarning, message: "" }],
+    [{ ...searchWarning, message: "x".repeat(1_001) }],
+    [{ ...searchWarning, stepId: 1 }],
+    [{ ...searchWarning, stepId: "" }],
+    [{ ...searchWarning, stepId: "s".repeat(201) }],
+  ])("rejects malformed warning metadata %j", (warnings) => {
+    expect(() => parseGenerationProgress({ ...progress, warnings })).toThrow(/warning/i);
   });
 
   it.each([

@@ -116,7 +116,11 @@ export async function executeDurableGeneration(
       run: claimed.run, signal: executionSignal,
       onProgress(progress) {
         const saved = structuredClone(progress);
-        void enqueue(async () => { await store.save(input, input.generationId, token, { progress: saved }); claimed.run.progress = saved; onProgress?.(saved); });
+        void enqueue(async () => {
+          await store.save(input, input.generationId, token, { progress: saved });
+          claimed.run.progress = saved;
+          try { onProgress?.(saved); } catch { /* An observer failure must not cancel durably saved work. */ }
+        });
       },
       onCheckpoint(checkpoint) {
         const saved = structuredClone(checkpoint);

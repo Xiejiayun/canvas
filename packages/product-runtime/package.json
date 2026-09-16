@@ -12,6 +12,7 @@
     "./generation-interaction": "./src/generation-interaction.ts",
     "./generation-images": "./src/generation-images.ts",
     "./generation-failure": "./src/generation-failure.ts",
+    "./generation-warning": "./src/generation-warning.ts",
     "./generation-fetch": "./src/generation-fetch.ts",
     "./generation-interaction-broker": "./src/generation-interaction-broker.ts"
   },

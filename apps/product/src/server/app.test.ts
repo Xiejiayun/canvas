@@ -1824,6 +1824,23 @@ describe("generation progress streams", () => {
     }
   });
 
+  it("logs final skipped work and safe warning codes even when a completed run has no progress events", async () => {
+    const progress = { steps: [{ id: "search", label: "Private research", status: "skipped" }, { id: "artifact", label: "Private artifact", status: "complete" }], sources: [], warnings: [
+      { code: "generation_web_search_incomplete", message: "Private upstream response" },
+      { code: "untrusted-private-token", message: "Private credential" },
+    ] };
+    for (const terminalBody of [{ progress }, { generation: { status: "completed", progress } }]) {
+      const workspace: ApiHandler = async () => ({ statusCode: 201, body: terminalBody });
+      const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+      servers.push(server);
+      const logs = captureGenerationLogs(server);
+      await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {} });
+      const finished = logs.filter(entry => entry["event"] === "generation.finished");
+      expect(finished).toEqual([expect.objectContaining({ outcome: "completed", stepCount: 2, completedSteps: 1, skippedSteps: 1, warningCodes: ["generation_web_search_incomplete"] })]);
+      expect(JSON.stringify(finished)).not.toMatch(/Private|untrusted-private-token/);
+    }
+  });
+
   it("does not log raw thrown exceptions or arbitrary handler failure fields", async () => {
     const workspace: ApiHandler = async () => { throw new Error("private-provider-token"); };
     const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });

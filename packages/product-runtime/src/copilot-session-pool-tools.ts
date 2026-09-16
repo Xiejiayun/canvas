@@ -45,13 +45,22 @@ function missingSession(response: { status: number; body: unknown }): boolean {
 }
 
 /** Azure's pool router assigns each generation its own Hyper-V session. */
-export function createSessionPoolShellTools(options: CopilotShellToolsOptions, transport: SessionPoolTransportOptions = {}): { tools: Tool[]; toolNames: string[]; beforeWorkspaceAccess(): Promise<void>; close(): Promise<void> } {
+export function createSessionPoolShellTools(options: CopilotShellToolsOptions, transport: SessionPoolTransportOptions = {}): { tools: Tool[]; toolNames: string[]; beforeWorkspaceAccess(): Promise<void>; settle(): Promise<void>; close(): Promise<void> } {
   const origin = endpoint(transport.endpoint ?? process.env["CANVAS_COPILOT_SESSION_POOL_ENDPOINT"]);
   const identifier = randomUUID(), request = transport.request ?? fetch, getToken = transport.getToken ?? getSessionPoolIdentityToken;
   let initialized: Promise<void> | undefined;
   let allocationAttempted = false, dirty = false, closed = false, busy = false;
   let baseline: ShellWorkspace = Object.create(null) as ShellWorkspace;
   let closing: Promise<void> | undefined;
+  let currentOperation = Promise.resolve();
+  let settling: Promise<void> | undefined;
+
+  function beginOperation(): () => void {
+    busy = true;
+    let finished!: () => void;
+    currentOperation = new Promise<void>((resolveOperation) => { finished = resolveOperation; });
+    return () => { busy = false; finished(); };
+  }
 
   async function call(path: string, method: string, value?: unknown, cleanup = false): Promise<{ status: number; body: unknown }> {
     if (!cleanup) { options.signal.throwIfAborted(); if (closed) throw new Error("Azure shell session is closed."); }
@@ -83,8 +92,35 @@ export function createSessionPoolShellTools(options: CopilotShellToolsOptions, t
   }
   async function beforeWorkspaceAccess(): Promise<void> {
     options.signal.throwIfAborted();
-    if (closed || busy) throw new Error("Wait for the current shell operation before accessing workspace files.");
-    busy = true; try { await synchronize(); } finally { busy = false; }
+    if (closed || busy || settling !== undefined) throw new Error("Wait for the current shell operation before accessing workspace files.");
+    const finishOperation = beginOperation();
+    try { await synchronize(); } finally { finishOperation(); }
+  }
+  async function settle(): Promise<void> {
+    if (settling !== undefined) return settling;
+    settling = (async () => {
+      await currentOperation;
+      options.signal.throwIfAborted();
+      if (closed) throw new Error("Azure shell session is closed.");
+      if (initialized === undefined) return;
+      const finishOperation = beginOperation();
+      try {
+        await initialized;
+        const value = (await call("/v1/tools/canvas_list_bash", "POST", {})).body as Partial<ToolResultObject> | null;
+        if (value?.resultType !== "success" || typeof value.textResultForLlm !== "string") throw new Error("Azure shell returned an invalid command list.");
+        const listing = JSON.parse(value.textResultForLlm) as { shells?: Array<{ shellId?: unknown; status?: unknown }> } | null;
+        if (!Array.isArray(listing?.shells) || listing.shells.length > 64) throw new Error("Azure shell returned an invalid command list.");
+        for (const shell of listing.shells) {
+          if (shell === null || typeof shell !== "object" || typeof shell.shellId !== "string" || !shell.shellId || shell.shellId.length > 200 || (shell.status !== "running" && shell.status !== "completed")) throw new Error("Azure shell returned an invalid command list.");
+          if (shell.status === "running") await call("/v1/tools/canvas_stop_bash", "POST", { shellId: shell.shellId });
+        }
+        // Status is authoritative: a stop response alone does not prove commands ended.
+        await synchronize();
+        options.signal.throwIfAborted();
+        if (closed) throw new Error("Azure shell session is closed.");
+      } finally { finishOperation(); }
+    })();
+    try { await settling; } finally { settling = undefined; }
   }
   const id = { type: "string", description: "The shellId returned by canvas_bash." };
   const schemas: Record<string, { properties: Record<string, unknown>; required: string[] }> = {
@@ -97,7 +133,8 @@ export function createSessionPoolShellTools(options: CopilotShellToolsOptions, t
     name, description: name === "canvas_bash" ? "Run Bash, Node.js or Python in this generation's isolated Linux session at /workspace. No network, host files or credentials. Files synchronize on completion. Use async and canvas_read_bash/canvas_write_bash for interactive commands; one command runs at a time." : `${name}: control this generation's isolated Bash commands. Read returns new output and status; write sends stdin; stop terminates the process group; list shows command IDs.`,
     parameters: { type: "object", additionalProperties: false, ...schemas[name]! },
     handler: async (args: unknown) => {
-      if (busy) return failure("Another shell operation is in progress."); busy = true;
+      if (busy || settling !== undefined) return failure("Another shell operation is in progress.");
+      const finishOperation = beginOperation();
       try {
         options.signal.throwIfAborted(); if (closed) throw new Error("Azure shell session is closed.");
         if (name === "canvas_bash") { await ready(); await synchronize(); baseline = await readShellWorkspace(options.directory); await call("/v1/workspace", "PUT", baseline); dirty = true; }
@@ -109,7 +146,7 @@ export function createSessionPoolShellTools(options: CopilotShellToolsOptions, t
         const output = JSON.parse(result.textResultForLlm) as { status?: string };
         if (output.status === "completed" || output.status === "timed-out") await synchronize(); return result;
       } catch (error) { return failure(error instanceof Error ? error.message : "Azure shell operation failed."); }
-      finally { busy = false; }
+      finally { finishOperation(); }
     },
   }));
   async function close(): Promise<void> {
@@ -124,5 +161,5 @@ export function createSessionPoolShellTools(options: CopilotShellToolsOptions, t
   }
   function abort(): void { void close().catch(() => {}); }
   options.signal.addEventListener("abort", abort, { once: true });
-  return { tools, toolNames: [...TOOL_NAMES], beforeWorkspaceAccess, close };
+  return { tools, toolNames: [...TOOL_NAMES], beforeWorkspaceAccess, settle, close };
 }

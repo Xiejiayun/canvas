@@ -732,7 +732,6 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
       if (typeof prototypeId !== "string" || prototypeId.trim() === "" || prototypeId.length > 320) throw new TypeError("Prototype id is invalid.");
       if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind)) throw new TypeError("Requested prototype kind is unsupported.");
       const artifactEdit = body["artifactEdit"] === undefined ? undefined : parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind);
-      if ((artifactKind === "web" || artifactKind === "mobile") && artifactEdit?.document.kind !== "ui" && htmlAppInspector === undefined) throw new GenerationFailure("generation_visual_review_unavailable");
       const result = await new OpenAiPrototypeGenerationProvider({
         baseUrl: settings.baseUrl,
         model: settings.model,

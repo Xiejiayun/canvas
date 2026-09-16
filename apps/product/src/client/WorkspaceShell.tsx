@@ -2,7 +2,7 @@ import { getDeviceFrame, renderUiPrototypeHtml } from "@societas/prototype-artif
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, Type, Undo2, UserRound, X } from "lucide-react";
+import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, Minus, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, TriangleAlert, Type, Undo2, UserRound, X } from "lucide-react";
 import {
   MAX_ARTIFACT_REFERENCE_PINS,
   buildPromptContextProjection,
@@ -284,23 +284,27 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   </form>;
 }
 
-function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationLabel" | "generationTools" | "generationActivity" | "generationStartedAt" | "generationUpdatedAt" | "generationRecovery"> }) {
+function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationWarnings" | "generationLabel" | "generationTools" | "generationActivity" | "generationStartedAt" | "generationUpdatedAt" | "generationRecovery"> }) {
   const steps = prototype.generationSteps ?? [];
   const completed = steps.filter((step) => step.status === "complete").length;
+  const skipped = steps.filter((step) => step.status === "skipped").length;
+  const warnings = prototype.generationWarnings ?? [];
+  const hasWarnings = warnings.length > 0 || skipped > 0;
   const working = prototype.status === "generating";
   const checking = !working && prototype.generationRecovery?.status === "running";
   const failed = !checking && (prototype.status === "failed" || prototype.status === "interrupted");
-  const statusLabel = checking ? "Checking generation" : failed ? "Generation stopped" : working ? "Working" : "Completed";
+  const statusLabel = checking ? "Checking generation" : failed ? "Generation stopped" : working ? "Working" : hasWarnings ? "Completed with warnings" : "Completed";
   const label = prototype.generationLabel ?? (working && steps.length === 0 ? "Analyzing your request" : undefined);
   const showLabel = Boolean(label) && label !== statusLabel && !steps.some((step) => step.label === label);
-  if (steps.length === 0 && !showLabel && (prototype.generationTools?.length ?? 0) === 0 && (prototype.generationSources?.length ?? 0) === 0) return null;
+  if (steps.length === 0 && !showLabel && warnings.length === 0 && (prototype.generationTools?.length ?? 0) === 0 && (prototype.generationSources?.length ?? 0) === 0) return null;
   return <section className={`codex-progress${failed ? " failed" : working ? " running" : ""}`} aria-live="polite">
-    {steps.length === 0 ? null : <header><span className="codex-progress-mark">{checking ? <History size={14} /> : failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : <Check size={14} />}</span><div><strong>{statusLabel}</strong><small>{completed} of {steps.length} steps</small></div></header>}
+    {steps.length === 0 && warnings.length === 0 ? null : <header><span className="codex-progress-mark" aria-hidden="true">{checking ? <History size={14} /> : failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : hasWarnings ? <TriangleAlert size={14} /> : <Check size={14} />}</span><div><strong>{statusLabel}</strong>{steps.length === 0 ? null : <small>{completed} of {steps.length} steps complete{skipped === 0 ? null : ` · ${skipped} skipped`}</small>}</div></header>}
     {steps.length === 0 ? null : <ol>{steps.map((step) => <li key={step.id} className={step.status === "active" && !working ? "pending" : step.status}>
-      <span aria-hidden="true">{step.status === "complete" ? <Check size={13} /> : step.status === "active" && working ? <LoaderCircle size={13} /> : step.status === "failed" ? <X size={13} /> : <Circle size={10} />}</span>
-      <span>{step.label}</span>
+      <span aria-hidden="true">{step.status === "complete" ? <Check size={13} /> : step.status === "skipped" ? <Minus size={13} /> : step.status === "active" && working ? <LoaderCircle size={13} /> : step.status === "failed" ? <X size={13} /> : <Circle size={10} />}</span>
+      <span>{step.label}{step.status === "skipped" ? <small className="generation-step-skipped">Skipped</small> : null}</span>
     </li>)}</ol>}
     {showLabel ? <p>{label}</p> : null}
+    {warnings.length === 0 ? null : <div className="generation-warnings" role="status" aria-label="Generation warnings"><strong>Generation warnings</strong><ul>{warnings.map((warning, index) => <li key={`${warning.code}:${warning.stepId ?? "run"}:${index}`}>{warning.message}</li>)}</ul></div>}
     <GenerationActivity prototype={prototype} />
     {(prototype.generationTools?.length ?? 0) === 0 ? null : <details className="generation-tools"><summary>Recent tool activity</summary><ul>{prototype.generationTools!.slice(-12).map((tool) => <li key={tool.id} className={tool.status}><span>{tool.label}</span><small>{tool.status}</small></li>)}</ul></details>}
     {(prototype.generationSources?.length ?? 0) === 0 ? null : <div className="generation-sources"><strong>Sources</strong><ul>{prototype.generationSources!.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul></div>}
@@ -461,7 +465,7 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
         {creator === undefined ? null : <div className="assistant-created"><span>{creator.slice(0, 1).toUpperCase()}</span><p>Canvas created by <strong>{creator}</strong>{activityAt === undefined ? null : <time dateTime={activityAt}>{UI_DATE_FORMATTER.format(new Date(activityAt))}</time>}</p></div>}
         {messages.map((message) => message.role === "user"
           ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
-          : <details className="assistant-review" key={message.id} open><summary><span><Check size={14} />Reviewed</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools }} />}</details>)}
+          : <details className="assistant-review" key={message.id} open><summary><span>{(message.generationProgress?.warnings?.length ?? 0) > 0 || message.generationProgress?.steps.some((step) => step.status === "skipped") ? <><TriangleAlert size={14} />Completed with warnings</> : <><Check size={14} />Completed</>}</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools, generationWarnings: message.generationProgress.warnings }} />}</details>)}
         {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? "Generation stopped" : "Working"}</span><span>{(activeGeneration.generationSteps?.length ?? 0) > 0 ? `${activeGeneration.generationSteps!.length} steps` : null}<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
         {recoveredGenerations.map((prototype) => <details className="assistant-review" key={prototype.id} open>
           <summary><span><History size={14} />{prototype.generationRecovery!.status === "running" ? "Checking generation" : "Saved generation"}</span><ChevronDown size={13} /></summary>

@@ -170,6 +170,19 @@ describe("workspace reducer", () => {
     expect(failed.busyGenerationIds).toEqual([]);
   });
 
+  it("keeps optional-step warnings through lifecycle updates, completion and history", () => {
+    const progress = { steps: [{ id: "search", label: "Search references", status: "skipped" as const }, { id: "build", label: "Build the draft", status: "complete" as const }], sources: [], warnings: [{ code: "generation_web_search_incomplete" as const, message: "Web search did not complete. Online information could not be verified.", stepId: "search" }] };
+    let state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating" });
+    state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase: progress });
+    expect(state.prototypes[0]).toMatchObject({ generationProgress: 100, generationLabel: "Completed with warnings" });
+    state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase: "rendering" });
+    expect(state.prototypes[0]?.generationWarnings).toEqual(progress.warnings);
+    state = workspaceReducer(state, { type: "generationResolved", placeholderId: "pending", prototype: createMobilePrototype("result", "Draft", { x: 0, y: 0 }), prompt: { id: "question", role: "user", text: "Build a draft", createdAt: "now" }, response: { id: "answer", role: "assistant", text: "Done", createdAt: "now" } });
+    expect(state.prototypes[0]).toMatchObject({ status: "draft", generationWarnings: progress.warnings, generationLabel: "Completed with warnings" });
+    expect(state.conversations.at(-1)?.generationProgress).toEqual(progress);
+    expect(state.busyGenerationIds).toEqual([]);
+  });
+
   it("loads session history without auto-opening and supports home navigation", () => {
     const initial = createInitialWorkspaceState();
     const loaded = workspaceReducer(initial, { type: "sessionLoaded", snapshot: snapshot() });

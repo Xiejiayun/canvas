@@ -21,7 +21,7 @@ export function GenerationPages({ prototype }: { prototype: Prototype }) {
   const activeTask = steps.find((step) => step.status === "active")?.label ?? prototype.generationLabel;
   return <section className={`generation-pages nodrag${failed ? " failed" : ""}`} style={prototypeSize(prototype)} aria-label="Pages being generated">
     {failed ? <span className="sr-only">{readyCount} of {pages.length} pages ready</span> : <div className="generation-pages-progress">
-      <div className="generation-pages-counts" role="status"><strong>{readyCount} of {pages.length} pages ready</strong>{steps.length === 0 ? null : <span>{steps.filter((step) => step.status === "complete").length} of {steps.length} steps complete</span>}</div>
+      <div className="generation-pages-counts" role="status"><strong>{readyCount} of {pages.length} pages ready</strong>{steps.length === 0 ? null : <span>{steps.filter((step) => step.status === "complete").length} of {steps.length} steps complete{steps.some((step) => step.status === "skipped") ? ` · ${steps.filter((step) => step.status === "skipped").length} skipped` : null}</span>}</div>
       <progress value={readyCount} max={pages.length} aria-label="Pages ready" />
       <GenerationActivity prototype={prototype} />
     </div>}

@@ -1,16 +1,17 @@
-import { GenerationFailure } from "./generation-failure.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
 import type { PrototypeGenerationProvider } from "./prototype-generation-provider.js";
+import { addGenerationWarning } from "./generation-warning.js";
 
-export function assertHtmlAppInspectionAvailable(inspector: HtmlAppInspector | undefined, nativeHtml: boolean): void {
-  if (nativeHtml && inspector === undefined) throw new GenerationFailure("generation_visual_review_unavailable");
-}
-
-/** Published generation hosts require review; standalone providers may still be used in isolation. */
+/** A missing review service must not prevent creation of an editable draft. */
 export function inspectedHtmlGenerationProvider(provider: PrototypeGenerationProvider, inspector: HtmlAppInspector | undefined): PrototypeGenerationProvider {
   return { id: provider.id, async generate(input) {
     const nativeHtml = input.artifactEdit?.document.kind === "html" || (input.artifactEdit === undefined && (input.kind === "web" || input.kind === "mobile"));
-    assertHtmlAppInspectionAvailable(inspector, nativeHtml);
-    return provider.generate(input);
+    const result = await provider.generate(input);
+    if (!nativeHtml || inspector !== undefined || input.resumeCheckpoint?.completedDocument !== undefined) return result;
+    const progress = structuredClone(result.progress ?? { steps: [], sources: [] });
+    if (!progress.warnings?.some(warning => warning.code === "generation_visual_review_unavailable")) {
+      addGenerationWarning(progress, "generation_visual_review_unavailable");
+    }
+    return { ...result, progress };
   } };
 }

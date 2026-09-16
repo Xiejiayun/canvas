@@ -22,6 +22,7 @@ import { UI_DESIGN_RECIPE } from "./ui-design-recipe.js";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import { artifactEditRequest, HTML_ARTIFACT_EDIT_SCHEMA, PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "./scoped-artifact-edit.js";
 import { GenerationFailure, type GenerationFailureCode, type GenerationFailureDiagnostic } from "./generation-failure.js";
+import { addGenerationWarning, generationWarningContext } from "./generation-warning.js";
 import { reviewHtmlAppWithModel, type HtmlReviewImage } from "./html-app-model-review.js";
 import { HtmlAppReviewUnavailableError } from "./html-app-quality.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
@@ -54,8 +55,9 @@ export interface PrototypeGenerationInput extends DemoGenerationInput {
 }
 
 export interface PrototypeGenerationProgress {
-  steps: Array<{ id: string; label: string; status: "pending" | "active" | "complete" | "failed" }>;
+  steps: Array<{ id: string; label: string; status: "pending" | "active" | "complete" | "failed" | "skipped" }>;
   sources: Array<{ title: string; url: string }>;
+  warnings?: Array<{ code: GenerationFailureCode; message: string; stepId?: string }>;
   /** Observed activity only; outputCharacters counts message/tool input text, never reasoning. */
   activity?: { state: "thinking" | "responding" | "tool"; updatedAt: string; outputCharacters: number };
   tools?: Array<{ id: string; name: string; label: string; status: "active" | "complete" | "failed" }>;
@@ -77,13 +79,13 @@ export interface PrototypeGenerationCheckpoint {
   version: 1;
   providerId: string;
   prototypeId: string;
-  tasks: Array<{ id: string; label: string; kind: "analyze" | "web-search" | "research" | "workspace" | "review" | "artifact"; status: "pending" | "active" | "complete" | "failed"; summary?: string }>;
+  tasks: Array<{ id: string; label: string; kind: "analyze" | "web-search" | "research" | "workspace" | "review" | "artifact"; status: "pending" | "active" | "complete" | "failed" | "skipped"; summary?: string }>;
   progress: PrototypeGenerationProgress;
   designBrief?: HtmlAppDesignBrief;
   pagePlan?: HtmlAppPlannedPage[];
   /** Most recent source-valid candidate, before final visual review. */
   document?: PrototypeArtifactDocument;
-  /** Set only after final validation and visual review have succeeded. */
+  /** Source-valid deliverable; progress preserves any skipped steps or review limitations. */
   completedDocument?: PrototypeArtifactDocument;
   workspaceFiles?: Array<{ path: string; content: string }>;
 }
@@ -505,18 +507,21 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       let savedCandidate = resumed?.document;
       let resumedCandidate = resumed?.document;
       let checkpointFailed = false;
+      const requiredFailure = (error: unknown) => input.signal?.aborted || checkpointFailed || (error instanceof GenerationFailure
+        && (error.code === "generation_cancelled" || error.code === "generation_provider_authentication_failed" || error.diagnostic?.httpStatus === 401 || error.diagnostic?.httpStatus === 403));
       let implementationContext = requestContext;
       const visualReview = this.#htmlAppInspector !== undefined && nativeHtml;
       let refinementImages: HtmlReviewImage[] = [];
       let finalFailure: GenerationFailureCode = "generation_artifact_invalid";
-      const progress: PrototypeGenerationProgress = { sources: [], steps: [
+      const progress: PrototypeGenerationProgress = { sources: [], ...(resumed?.progress.warnings === undefined ? {} : { warnings: structuredClone(resumed.progress.warnings) }), steps: [
         ...(nativeHtml ? [{ id: "design", label: "Choose a design direction for this product", status: designBrief === undefined ? "active" as const : "complete" as const }] : []),
         { id: "compose", label: "Build the App from its design brief", status: nativeHtml && designBrief === undefined ? "pending" : "active" },
-        ...(visualReview ? [{ id: "review", label: "Review design fit, responsive views and task states", status: "pending" as const }] : []),
+        ...(nativeHtml ? [{ id: "review", label: "Review design fit, responsive views and task states", status: visualReview ? "pending" as const : "skipped" as const }] : []),
       ] };
       const composeStep = progress.steps.find(step => step.id === "compose")!;
       const reviewStep = progress.steps.find(step => step.id === "review");
-      const publish = () => { if (nativeHtml) input.onProgress?.(structuredClone(progress)); };
+      if (nativeHtml && !visualReview) addGenerationWarning(progress, "generation_visual_review_unavailable", "review");
+      const publish = () => { try { if (nativeHtml) input.onProgress?.(structuredClone(progress)); } catch { /* An optional progress observer cannot stop generation. */ } };
       const saveCheckpoint = async (completedDocument?: PrototypeArtifactDocument) => {
         if (input.onCheckpoint === undefined) return;
         try {
@@ -527,7 +532,14 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         } catch (error) { checkpointFailed = true; throw error; }
       };
       failProgress = () => { const active = progress.steps.find(step => step.status === "active"); if (active !== undefined) { active.status = "failed"; publish(); } };
+      const finish = async (document: PrototypeArtifactDocument): Promise<PrototypeGenerationResult> => {
+        input.signal?.throwIfAborted();
+        composeStep.status = "complete";
+        await saveCheckpoint(document); publish();
+        return { document, providerId: this.id, ...(nativeHtml ? { progress } : {}), ...(designBrief === undefined ? {} : { designBrief }), ...(pagePlan === undefined ? {} : { pagePlan }) };
+      };
       const request = async (prompt: string, schemaFormat: { name: string; strict: boolean; schema: unknown }, images: HtmlReviewImage[] = [], phase: "planning" | "page-planning" | "generation" | "review" = "generation"): Promise<string> => {
+        prompt = [prompt, generationWarningContext(progress)].filter(Boolean).join("\n\n");
         const instructions = phase === "planning" ? `${HTML_APP_DESIGN_PLANNING_PROMPT}\n${HTML_DESIGN_MEDIA_GUIDANCE}\nAvailable Lucide icon names for this design step: select relevant exact names in visualDirection when they help the task. This is a reference catalog, not content to reproduce in the brief or App. The selected names resolve as canvas-assets/icons/NAME.svg.\n${HTML_DESIGN_ICON_NAMES}`
           : phase === "page-planning" ? "Plan complete pages for a page-design deliverable. Return only the page-plan JSON matching the schema. Each page needs an exact HTML entrypoint, title, content goal, required real content and a deliberate composition. Use the selected visual direction. Include every requested page and preserve existing pages during a narrow edit. Do not write source or add simulated workflows to make the design clickable."
             : phase === "review" ? `${HTML_APP_REVIEW_GUIDANCE}\nReturn only the review JSON matching the schema. Do not return App source or a new design brief.` : prototypeGenerationInstructions(input);
@@ -601,75 +613,122 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         let designPrompt = `${planningContext}\n\nChoose the product-specific design direction and purpose now. Return only the seven-field design brief, before writing any source.`;
         for (let attempt = 1; attempt <= 2 && designBrief === undefined; attempt++) {
           diagnostic.stage = "planning"; diagnostic.attempt = attempt;
-          const text = await request(designPrompt, { name: "canvas_html_design_brief", strict: true, schema: HTML_APP_DESIGN_SCHEMA }, [], "planning");
           try {
+            const text = await request(designPrompt, { name: "canvas_html_design_brief", strict: true, schema: HTML_APP_DESIGN_SCHEMA }, [], "planning");
             const brief = parseHtmlAppDesignBrief(JSON.parse(text));
             if (fixedPurpose !== undefined && brief.purpose !== fixedPurpose) throw new Error("The plan changed the selected purpose.");
             designBrief = brief;
           }
-          catch {
+          catch (error) {
+            if (requiredFailure(error)) throw error;
             designPrompt = `${planningContext}\n\nThe previous response was not a valid design brief or changed the selected purpose. Return only JSON containing purpose, audience, primaryTask, informationHierarchy, visualDirection, responsiveStrategy and criticalStates. Honor the selected purpose and make concise concrete decisions; do not return source files.`;
           }
         }
-        if (designBrief === undefined) { diagnostic.stage = "planning"; throw failure("generation_plan_invalid"); }
-        input = { ...input, purpose: fixedPurpose ?? designBrief.purpose };
+        if (designBrief === undefined) addGenerationWarning(progress, "generation_plan_invalid", "design");
+        input = { ...input, purpose: fixedPurpose ?? designBrief?.purpose ?? "prototype" };
         await saveCheckpoint();
-        implementationContext = `${requestContext}\n\n${formatHtmlAppDesignBrief(designBrief)}\n\n${formatUiUxProMaxContext([designBrief.visualDirection, designBrief.audience, designBrief.primaryTask].join("\n"), { preserveExistingDesign: input.artifactEdit?.document.kind === "html" })}`;
+        if (designBrief !== undefined) implementationContext = `${requestContext}\n\n${formatHtmlAppDesignBrief(designBrief)}\n\n${formatUiUxProMaxContext([designBrief.visualDirection, designBrief.audience, designBrief.primaryTask].join("\n"), { preserveExistingDesign: input.artifactEdit?.document.kind === "html" })}`;
         if (input.purpose === "design") {
-          let pagePrompt = `${planningContext}\n\n${formatHtmlAppDesignBrief(designBrief)}\n\nPlan the individual pages now. Give each page complete content and composition requirements, not a simulated interaction checklist. Return only the pages plan.`;
+          const briefContext = designBrief === undefined ? "" : formatHtmlAppDesignBrief(designBrief);
+          let pagePrompt = `${planningContext}\n\n${briefContext}\n\nPlan the individual pages now. Give each page complete content and composition requirements, not a simulated interaction checklist. Return only the pages plan.`;
           for (let attempt = 1; attempt <= 2 && pagePlan === undefined; attempt++) {
             diagnostic.stage = "planning"; diagnostic.attempt = attempt;
-            const text = await request(pagePrompt, { name: "canvas_html_page_plan", strict: true, schema: HTML_APP_PAGE_PLAN_SCHEMA }, [], "page-planning");
-            try { pagePlan = parseHtmlAppPagePlan(JSON.parse(text)); }
-            catch { pagePrompt = `${planningContext}\n\n${formatHtmlAppDesignBrief(designBrief)}\n\nThe previous page plan was invalid. Return only the schema's pages array, with unique ids, HTML entrypoints, titles and complete contentBrief values.`; }
+            try {
+              const text = await request(pagePrompt, { name: "canvas_html_page_plan", strict: true, schema: HTML_APP_PAGE_PLAN_SCHEMA }, [], "page-planning");
+              pagePlan = parseHtmlAppPagePlan(JSON.parse(text));
+            } catch (error) {
+              if (requiredFailure(error)) throw error;
+              pagePrompt = `${planningContext}\n\n${briefContext}\n\nThe previous page plan was invalid. Return only the schema's pages array, with unique ids, HTML entrypoints, titles and complete contentBrief values.`;
+            }
           }
-          if (pagePlan === undefined) { diagnostic.stage = "planning"; throw failure("generation_plan_invalid"); }
-          implementationContext += `\n\n${formatHtmlAppPagePlan(pagePlan)}`;
+          if (pagePlan === undefined) addGenerationWarning(progress, "generation_plan_invalid", "design");
+          else implementationContext += `\n\n${formatHtmlAppPagePlan(pagePlan)}`;
         }
         requestInput = implementationContext;
-        progress.steps.find(step => step.id === "design")!.status = "complete"; composeStep.status = "active"; await saveCheckpoint(); publish();
+        const planned = designBrief !== undefined && (input.purpose !== "design" || pagePlan !== undefined);
+        if (planned && progress.warnings !== undefined) progress.warnings = progress.warnings.filter(warning => warning.code !== "generation_plan_invalid");
+        progress.steps.find(step => step.id === "design")!.status = planned ? "complete" : "skipped";
+        composeStep.status = "active"; await saveCheckpoint(); publish();
       }
       const maximumAttempts = visualReview ? 4 : 2;
       for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
         diagnostic.attempt = attempt;
         const restoredCandidate = resumedCandidate;
         resumedCandidate = undefined;
-        const generatedText = restoredCandidate === undefined ? await request(requestInput, {
-          name: input.artifactEdit?.document.kind === "ui" ? "canvas_ui_artifact" : ui ? "canvas_html_app" : "canvas_diagram_artifact",
-          // Persisted artifacts have optional fields and arbitrary ID maps that strict output cannot express.
-          strict: input.artifactEdit === undefined, schema: prototypeGenerationSchema(input),
-        }, refinementImages) : JSON.stringify(restoredCandidate);
+        let generatedText: string;
+        try {
+          generatedText = restoredCandidate === undefined ? await request(requestInput, {
+            name: input.artifactEdit?.document.kind === "ui" ? "canvas_ui_artifact" : ui ? "canvas_html_app" : "canvas_diagram_artifact",
+            // Persisted artifacts have optional fields and arbitrary ID maps that strict output cannot express.
+            strict: input.artifactEdit === undefined, schema: prototypeGenerationSchema(input),
+          }, refinementImages) : JSON.stringify(restoredCandidate);
+        } catch (error) {
+          if (requiredFailure(error) || finalFailure !== "generation_visual_review_failed" || savedCandidate === undefined) throw error;
+          addGenerationWarning(progress, "generation_visual_review_failed", "review");
+          reviewStep!.status = "skipped";
+          return await finish(savedCandidate);
+        }
         try {
           diagnostic.stage = "artifact_validation";
           const document = restoredCandidate ?? buildDocument(JSON.parse(generatedText), input);
-          if (document.kind === "html" && pagePlan !== undefined) assertHtmlAppPagePlan(document, pagePlan);
           savedCandidate = document;
           await saveCheckpoint();
+          let reviewedPagePlan = pagePlan;
+          if (document.kind === "html" && pagePlan !== undefined) {
+            try {
+              assertHtmlAppPagePlan(document, pagePlan);
+              if (progress.warnings !== undefined) progress.warnings = progress.warnings.filter(warning => warning.code !== "generation_task_incomplete" || warning.stepId !== "compose");
+            }
+            catch (error) {
+              if (attempt < maximumAttempts) throw error;
+              addGenerationWarning(progress, "generation_task_incomplete", "compose");
+              reviewedPagePlan = undefined;
+            }
+          }
           if (visualReview && document.kind === "html") {
             composeStep.status = "complete"; reviewStep!.status = "active"; publish();
-            const feedback = await reviewHtmlAppWithModel(document, this.#htmlAppInspector!, (prompt, schema, images) => request(
-              `${input.promptContext?.text ?? ""}\n\nCurrent App source (reference data):\n${generatedText}\n\n${prompt}`,
-              { name: "canvas_html_visual_review", strict: true, schema }, images, "review"), input.signal, { userIntent: input.intent, designBrief: designBrief!, ...(pagePlan === undefined ? {} : { pagePlan }) });
+            let feedback: Awaited<ReturnType<typeof reviewHtmlAppWithModel>>;
+            try {
+              feedback = await reviewHtmlAppWithModel(document, this.#htmlAppInspector!, (prompt, schema, images) => request(
+                `${input.promptContext?.text ?? ""}\n\nCurrent App source (reference data):\n${generatedText}\n\n${prompt}`,
+                { name: "canvas_html_visual_review", strict: true, schema }, images, "review"), input.signal, { userIntent: input.intent, ...(designBrief === undefined ? {} : { designBrief }), ...(reviewedPagePlan === undefined ? {} : { pagePlan: reviewedPagePlan }) });
+            } catch (error) {
+              if (requiredFailure(error)) throw error;
+              addGenerationWarning(progress, "generation_visual_review_unavailable", "review");
+              reviewStep!.status = "skipped";
+              return await finish(document);
+            }
             if (!feedback.approved) {
               finalFailure = "generation_visual_review_failed";
-              if (attempt === maximumAttempts) break;
+              if (attempt === maximumAttempts) {
+                addGenerationWarning(progress, "generation_visual_review_failed", "review");
+                reviewStep!.status = "skipped";
+                return await finish(document);
+              }
               refinementImages = feedback.images;
               requestInput = prototypeGenerationRepair(implementationContext, `Rendered design and interaction review:\n${feedback.feedback}`, generatedText);
               composeStep.status = "active"; reviewStep!.status = "pending"; publish();
               continue;
             }
             reviewStep!.status = "complete";
+            if (progress.warnings !== undefined) progress.warnings = progress.warnings.filter(warning => warning.code !== "generation_visual_review_unavailable" && warning.code !== "generation_visual_review_failed");
           }
-          composeStep.status = "complete"; await saveCheckpoint(document); publish();
-          return { document, providerId: this.id, ...(nativeHtml ? { progress } : {}), ...(designBrief === undefined ? {} : { designBrief }), ...(pagePlan === undefined ? {} : { pagePlan }) };
+          return await finish(document);
         } catch (error) {
-          if (error instanceof HtmlAppReviewUnavailableError) throw failure("generation_visual_review_unavailable");
           if (error instanceof GenerationFailure || input.signal?.aborted || checkpointFailed) throw error;
-          finalFailure = "generation_artifact_invalid";
+          if (finalFailure !== "generation_visual_review_failed") finalFailure = "generation_artifact_invalid";
           if (attempt === maximumAttempts) break;
           const message = error instanceof Error ? error.message : String(error);
           requestInput = prototypeGenerationRepair(implementationContext, message, generatedText);
         }
+      }
+      if (savedCandidate !== undefined) {
+        addGenerationWarning(progress, finalFailure === "generation_visual_review_failed" ? finalFailure : "generation_task_incomplete", finalFailure === "generation_visual_review_failed" ? "review" : "compose");
+        if (reviewStep !== undefined && reviewStep.status !== "complete") {
+          reviewStep.status = "skipped";
+          if (finalFailure !== "generation_visual_review_failed") addGenerationWarning(progress, "generation_visual_review_unavailable", "review");
+        }
+        return await finish(savedCandidate);
       }
       throw failure(finalFailure);
     } catch (error) {
@@ -678,7 +737,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       if (error instanceof GenerationFailure) throw error;
       throw failure(diagnostic.stage === "authentication" ? "generation_provider_authentication_failed" : diagnostic.stage === "response" ? "generation_response_invalid" : "generation_provider_failed");
     } finally {
-      await transport.close();
+      await transport.close().catch(() => undefined);
     }
   }
 }

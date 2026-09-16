@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { createProductServer } from "./app";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "../../../../packages/product-runtime/test/fixtures/html-design.js";
 import { htmlInspectorFixture } from "../../../../packages/product-runtime/test/fixtures/html-inspector.js";
+import { htmlAppResponse } from "../../../../packages/product-runtime/test/fixtures/html-app.js";
 
 const connection = { protocol: "openai-responses", baseUrl: "http://127.0.0.1:9000/v1", model: "test", timeoutMs: 30_000 };
 const body = { connection, intent: "Build an interactive reading prototype", prototypeId: "reviewed", artifactKind: "web", purpose: "prototype" };
@@ -32,15 +33,21 @@ it("wires local HTTP generation to the configured inspector and retains explicit
     expect(invalid.statusCode).toBe(400);
     expect(requests).toHaveLength(4);
   } finally { await server.close(); }
-});
+}, 30_000);
 
-it("reports unavailable visual review honestly before calling a model on the local route", async () => {
-  let called = false;
-  const server = await createProductServer({ serveStatic: false, modelFetch: async () => { called = true; throw new Error("Unexpected model call"); } });
+it("creates a valid draft with its selected purpose and a review warning when the local inspector is unavailable", async () => {
+  let calls = 0;
+  const server = await createProductServer({ serveStatic: false, modelFetch: async (_url, init) => {
+    calls++;
+    const content = isHtmlDesignRequest(JSON.parse(String(init?.body))) ? htmlDesignBriefFixture() : htmlAppResponse();
+    return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify(content) }] }] });
+  } });
   try {
     const response = await server.inject({ method: "POST", url: "/api/local/prototype-generation", payload: body });
-    expect(response.statusCode).toBe(502);
-    expect(response.json().error.code).toBe("generation_visual_review_unavailable");
-    expect(called).toBe(false);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().document.purpose).toBe("prototype");
+    expect(response.json().progress.warnings).toEqual([expect.objectContaining({ code: "generation_visual_review_unavailable" })]);
+    expect(response.json().progress.steps.find((step: { id: string }) => step.id === "review").status).toBe("skipped");
+    expect(calls).toBe(2);
   } finally { await server.close(); }
-});
+}, 30_000);

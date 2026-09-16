@@ -67,6 +67,28 @@ function response(body: unknown, status = 200) {
 }
 
 const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" };
+const completedWithWarnings: PrototypeGenerationProgress = {
+  steps: [{ id: "search", label: "Search references", status: "skipped" }, { id: "build", label: "Build the draft", status: "complete" }], sources: [],
+  warnings: [{ code: "generation_web_search_incomplete", message: "Web search did not complete. Online information could not be verified.", stepId: "search" }],
+};
+
+it.each([["local", "search"], ["http", "search"], ["desktop", "search"], ["http", "previous-search"]] as const)("accepts an artifact through %s generation with a warning for %s", async (transport, stepId) => {
+  const document = generateDemoPrototype({ kind: "web", prototypeId: "warning-output", intent: "Build a dashboard", now: "2026-09-16T00:00:00Z" });
+  const progress = { ...completedWithWarnings, warnings: completedWithWarnings.warnings!.map((warning) => ({ ...warning, stepId })) };
+  const result = { document, providerId: "fixture", progress };
+  const durableResult = { ...generationMeta, generation: { progress }, drafts: [{ generationId: "warning-run", revision: { revisionId: "warning-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "placed", transform: { x: 0, y: 0 } } }] };
+  const bridge = { models: { generatePrototype: async () => result } } as unknown as CanvasDesktopBridge;
+  const adapter = transport === "desktop" ? createDesktopProductAdapter(bridge) : transport === "http" ? createHttpProductAdapter({ fetch: async () => response(durableResult, 201) }) : createLlmProductAdapter({ fetch: async () => response(result) });
+  const prototype = await adapter.generate({ prompt: "Build a dashboard", artifactKind: "web", scope: "canvas", placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] });
+  expect(prototype).toMatchObject({ status: "draft", generationSteps: progress.steps, generationWarnings: progress.warnings, generationLabel: "Completed with warnings", generationProgress: 100 });
+});
+
+it.each(["pending", "active", "failed"] as const)("rejects an artifact whose final TODO remains %s", async (status) => {
+  const document = generateDemoPrototype({ kind: "web", prototypeId: "incomplete-output", intent: "Build a dashboard", now: "2026-09-16T00:00:00Z" });
+  const progress = { ...completedWithWarnings, steps: completedWithWarnings.steps.map((step) => step.id === "build" ? { ...step, status } : step) };
+  const adapter = createLlmProductAdapter({ fetch: async () => response({ document, providerId: "fixture", progress }) });
+  await expect(adapter.generate({ prompt: "Build a dashboard", artifactKind: "web", scope: "canvas", placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] })).rejects.toThrow("Generation returned before its TODO plan was completed.");
+});
 
 describe("durable generation recovery", () => {
   const createdAt = "2026-09-15T00:00:00.000Z";
@@ -74,6 +96,21 @@ describe("durable generation recovery", () => {
   const progress = { steps: [{ id: "build", label: "Build coffee pages", status: "active" as const }], sources: [], pages: [{ id: "home", title: "Coffee home", entrypoint: "index.html", status: "complete" as const }, { id: "menu", title: "Menu", entrypoint: "menu.html", status: "pending" as const }] };
   const saved = { generationId: "saved-run", prototypeId: document.prototypeId, idempotencyKey: "local-placeholder", status: "interrupted", canResume: true, intent: "Build a coffee website", kind: "web", scope: "project", anchor: { x: 12, y: 34 }, createdAt, updatedAt: createdAt, progress, pagePreviews: [{ pageId: "home", document }] };
   const body = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" }, prototypes: [], generations: [saved] };
+
+  it("preserves skipped steps and warnings through refresh and resumed completion", async () => {
+    const interrupted = { ...saved, progress: { ...completedWithWarnings, pages: progress.pages, steps: completedWithWarnings.steps.map((step) => step.id === "build" ? { ...step, status: "active" as const } : step) } };
+    const snapshot = workspaceSnapshotFromBody({ ...body, generations: [interrupted] }, "project-demo");
+    expect(snapshot.prototypes[0]?.generationWarnings).toEqual(completedWithWarnings.warnings);
+    const adapter = createHttpProductAdapter({ projectId: "project-demo", boardId: "board-demo", fetch: async () => response({ ...generationMeta, generation: { progress: completedWithWarnings }, drafts: [{ generationId: saved.generationId, revision: { revisionId: "saved-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "placed", transform: saved.anchor } }] }, 201) });
+    let state = workspaceReducer(createInitialWorkspaceState(snapshot), { type: "generationResumed", placeholderId: saved.idempotencyKey });
+    const prototype = await adapter.resumeGeneration!({ generationId: saved.generationId, onProgress: (phase) => { state = workspaceReducer(state, { type: "generationProgressed", placeholderId: saved.idempotencyKey, phase }); } });
+    state = workspaceReducer(state, { type: "generationResolved", placeholderId: saved.idempotencyKey, prototype, prompt: { id: "prompt", role: "user", text: saved.intent, createdAt }, response: { id: "reply", role: "assistant", text: "Created draft", createdAt } });
+    expect(state.prototypes[0]?.generationWarnings).toEqual(completedWithWarnings.warnings);
+    expect(state.conversations.at(-1)?.generationProgress).toEqual(completedWithWarnings);
+    const refreshed = workspaceSnapshotFromBody({ ...body, prototypes: [{ elementId: "placed", transform: saved.anchor, revision: { revisionId: "saved-revision", revisionNumber: 1, status: "draft", document } }], generations: [{ ...saved, status: "completed", progress: completedWithWarnings }] }, "project-demo");
+    expect(refreshed.prototypes[0]?.generationWarnings).toEqual(completedWithWarnings.warnings);
+    expect(refreshed.conversations.at(-1)?.generationProgress).toEqual(completedWithWarnings);
+  });
 
   it("restores saved pages and prompts without declaring the browser busy, then reconciles lease and completion", () => {
     const snapshot = workspaceSnapshotFromBody(body, "project-demo");

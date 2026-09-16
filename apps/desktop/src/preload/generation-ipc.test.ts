@@ -15,6 +15,17 @@ it("passes the optional purpose through preload without adding an Auto field", a
 });
 
 describe("desktop generation progress IPC", () => {
+  it("passes skipped steps and warnings to the renderer with a successful final result", async () => {
+    const events = new EventEmitter();
+    const progress = { steps: [{ id: "search", label: "Search references", status: "skipped" }], sources: [], warnings: [{ code: "generation_web_search_incomplete", message: "Web search did not complete. Online information could not be verified.", stepId: "search" }] };
+    const result = { document: {}, progress };
+    const ipc = Object.assign(events, { invoke: async (_channel: string, _input: unknown, requestId: unknown) => { events.emit("models:generation-progress", {}, { requestId, progress }); return result; } });
+    const updates = vi.fn();
+    await expect(generatePrototypeWithProgress(ipc, {}, updates)).resolves.toEqual(result);
+    expect(updates).toHaveBeenCalledWith(progress);
+    expect(events.listenerCount("models:generation-progress")).toBe(0);
+  });
+
   it("isolates concurrent calls and removes listeners on success and failure", async () => {
     const events = new EventEmitter();
     const requests: Array<{ id: unknown; resolve(value: unknown): void; reject(error: Error): void }> = [];

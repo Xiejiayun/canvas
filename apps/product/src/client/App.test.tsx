@@ -674,7 +674,7 @@ describe("A25 product client", () => {
     expect(render(state)).toContain("Generation stopped");
   });
 
-  it("groups completed Canvas responses under a truthful Reviewed timeline", () => {
+  it("groups completed Canvas responses without claiming an unrecorded review", () => {
     let state = createInitialWorkspaceState();
     state = workspaceReducer(state, { type: "conversationAdded", entry: { id: "message-1", role: "user", text: "Map the service boundary", createdAt: NOW } });
     state = workspaceReducer(state, { type: "conversationAdded", entry: { id: "message-2", role: "assistant", text: "Created a reviewable architecture draft.", createdAt: NOW } });
@@ -682,9 +682,30 @@ describe("A25 product client", () => {
 
     expect(markup).toContain("Canvas created by");
     expect(markup).toContain("Map the service boundary");
-    expect(markup).toContain("Reviewed");
+    expect(markup).toContain("Completed");
+    expect(markup).not.toContain("Reviewed");
     expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);
     expect(markup).toContain("Created a reviewable architecture draft.");
+  });
+
+  it("shows skipped optional work and warnings while working and in completed history", () => {
+    const progress = { steps: [{ id: "search", label: "Find official references", status: "skipped" as const }, { id: "build", label: "Build the draft", status: "complete" as const }], sources: [], warnings: [{ code: "generation_web_search_incomplete" as const, message: "Web search did not complete. Online information could not be verified.", stepId: "search" }] };
+    const render = (state: WorkspaceState) => renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+    let state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating" });
+    state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase: { ...progress, steps: progress.steps.map((step) => step.id === "build" ? { ...step, status: "active" as const } : step) } });
+    const working = render(state);
+    expect(working).toContain("Working");
+    expect(working).toContain("0 of 2 steps complete · 1 skipped");
+    expect(working).not.toContain("Generation stopped");
+    state = workspaceReducer(createInitialWorkspaceState(), { type: "conversationAdded", entry: { id: "warning-answer", role: "assistant", text: "Created the draft", createdAt: NOW, generationProgress: progress } });
+    const completed = render(state);
+    expect(completed).toContain("Completed with warnings");
+    expect(completed).toContain("1 of 2 steps complete · 1 skipped");
+    expect(completed).toContain('class="generation-step-skipped">Skipped</small>');
+    expect(completed).toContain('role="status" aria-label="Generation warnings"');
+    expect(completed).toContain(progress.warnings[0]!.message);
+    expect(completed).not.toContain("Generation stopped");
+    expect(completed).not.toContain("Reviewed");
   });
 
   it("does not borrow another artifact's TODO count for history without a plan", () => {

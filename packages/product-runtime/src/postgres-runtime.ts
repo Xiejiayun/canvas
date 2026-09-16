@@ -84,7 +84,7 @@ import { buildWorkspaceProjection, createWorkspaceReadHandler } from "./workspac
 import { canvasBoardScope, canvasView, createCanvasCollectionHandler, isCanvasCollectionRequest, withoutCanvasBoardQuery } from "./canvas-handler.js";
 import { HttpUiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import { HttpHtmlAppInspector } from "./html-app-inspector.js";
-import { assertHtmlAppInspectionAvailable, inspectedHtmlGenerationProvider } from "./html-generation-boundary.js";
+import { inspectedHtmlGenerationProvider } from "./html-generation-boundary.js";
 import { createWorkflowGraphHandler } from "./workflow-graph-handler.js";
 import { ProductWorkflowBlockExecutor } from "./workflow-block-executor.js";
 import {
@@ -1239,7 +1239,6 @@ export function createPostgresRuntimeComposition(
       const semanticEditProvider: PrototypeSemanticEditProvider = {
         id: rawSemanticEditProvider.id,
         edit(input) {
-          if (config.providerMode === "aerial") assertHtmlAppInspectionAvailable(htmlAppInspector, input.document.kind === "html");
           return rawSemanticEditProvider.edit(input);
         },
       };
