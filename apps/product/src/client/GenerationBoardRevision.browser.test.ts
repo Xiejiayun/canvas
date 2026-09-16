@@ -62,7 +62,7 @@ it("submits an edit against the new board revision immediately after generating 
           const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
           if (path === "/test") {
             response.setHeader("content-type", "text/html");
-            response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Generation board revision</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:generation-board-revision-test"></script></body></html>'));
+            response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Generation board revision</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:generation-board-revision-test"></script></body></html>'));
             return;
           }
           if (!path.startsWith("/api/")) return next();
@@ -108,22 +108,88 @@ it("submits an edit against the new board revision immediately after generating 
     await page.goto(`http://127.0.0.1:${address.port}/test?view=canvas`, { waitUntil: "domcontentloaded" });
     const prompt = page.locator('textarea[name="canvas-prompt"]');
     await prompt.waitFor({ timeout: 20_000 });
+    const options = page.getByLabel("Generation options", { exact: true });
+    const assistant = page.getByRole("complementary", { name: "Canvas chat", exact: true });
+    const composer = page.locator(".canvas-chatbox");
+    const output = resolve(root, "../../output/playwright/assistant-composer");
+    mkdirSync(output, { recursive: true });
+    expect(await page.getByRole("combobox", { name: "Prompt scope", exact: true }).count()).toBe(0);
+    expect(await page.getByRole("button", { name: "Attach image", exact: true }).isVisible()).toBe(true);
+    expect(await composer.getByText(/paste images into the prompt|0\/4/).count()).toBe(0);
+    expect((await composer.boundingBox())?.height).toBeLessThan(180);
+    await options.click();
+    expect(await page.getByRole("combobox", { name: "App output", exact: true }).isVisible()).toBe(true);
+    await page.getByRole("button", { name: /Context preview/ }).click();
+    await page.getByText("Create editable architecture diagrams", { exact: false }).waitFor();
     await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("canvas");
     await prompt.fill("Create a second architecture diagram");
     await page.getByRole("button", { name: "Send prompt", exact: true }).click();
     await page.getByText("Created Architecture 2 as an editable Draft.", { exact: true }).waitFor();
     expect(generationRequests).toHaveLength(1);
     expect(await page.locator('.react-flow__node[data-id="diagram-2"]').count()).toBe(1);
+    await assistant.screenshot({ path: resolve(output, "desktop.png") });
 
+    expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();
+    const focused = await page.locator(".prototype-frame.focused").evaluateAll((elements: HTMLElement[]) => elements.map(element => element.dataset["prototype"]));
+    await options.press("Enter");
+    expect(await page.locator(".prototype-frame.focused").evaluateAll((elements: HTMLElement[]) => elements.map(element => element.dataset["prototype"]))).toEqual(focused);
     await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("prototype");
+    await page.getByRole("combobox", { name: "App output", exact: true }).selectOption("design");
+    expect(await options.innerText()).toBe("Prototype · Design");
+    await assistant.screenshot({ path: resolve(output, "options-desktop.png") });
+    await options.press("Escape");
+    expect(await page.locator(".prototype-frame.focused").evaluateAll((elements: HTMLElement[]) => elements.map(element => element.dataset["prototype"]))).toEqual(focused);
+    await options.click();
+    await assistant.locator(".assistant-day").click();
+    expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Ask Canvas", exact: true }).click();
+    await prompt.waitFor();
+    expect(await assistant.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await assistant.screenshot({ path: resolve(output, "mobile.png") });
+    await options.click();
+    const panel = page.locator(".chatbox-options-panel");
+    expect(await page.getByRole("combobox", { name: "Prompt scope", exact: true }).isVisible()).toBe(true);
+    expect(await page.getByRole("combobox", { name: "App output", exact: true }).isVisible()).toBe(true);
+    expect(await panel.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const panelBounds = await panel.boundingBox();
+    expect(panelBounds?.x).toBeGreaterThanOrEqual(0);
+    expect(panelBounds?.y).toBeGreaterThanOrEqual(0);
+    await assistant.screenshot({ path: resolve(output, "options-mobile.png") });
+    await options.press("Escape");
+    expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    await composer.locator('input[type="file"]').setInputFiles([1, 2, 3, 4].map(index => ({ name: `reference-${index}.png`, mimeType: "image/png", buffer: png })));
+    await page.getByRole("combobox", { name: "Image purpose: reference-4.png", exact: true }).waitFor();
+    expect(await composer.locator(".generation-image-list li").count()).toBe(4);
+    expect((await composer.locator(".generation-image-list").boundingBox())?.height).toBeLessThanOrEqual(144);
+    await page.getByRole("combobox", { name: "Image purpose: reference-1.png", exact: true }).selectOption("asset");
+    for (const height of [844, 620]) {
+      await page.setViewportSize({ width: 390, height });
+      await options.click();
+      const bounds = await panel.boundingBox();
+      const assistantBounds = await assistant.boundingBox();
+      expect(bounds!.y).toBeGreaterThanOrEqual(assistantBounds!.y);
+      expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(assistantBounds!.y + assistantBounds!.height);
+      expect(await panel.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await assistant.screenshot({ path: resolve(output, `options-mobile-four-images-${height}.png`) });
+      await options.press("Escape");
+    }
+    for (const index of [1, 2, 3, 4]) await page.getByRole("button", { name: `Remove image reference-${index}.png`, exact: true }).click();
+    await page.setViewportSize({ width: 1600, height: 1000 });
     await prompt.fill("Make this diagram clearer with vertical layers");
     await page.getByRole("button", { name: "Send prompt", exact: true }).click();
-    await expect.poll(() => taskRequests.length).toBe(1);
+    await expect.poll(() => taskRequests.length, { timeout: 5_000 }).toBe(1).catch(async (error: unknown) => {
+      await assistant.screenshot({ path: resolve(output, "edit-request-failure.png") });
+      throw new Error(`${String(error)}\n${JSON.stringify({ generationRequests, taskRequests, scope: await page.locator('select[name="prompt-scope"]').inputValue(), assistant: await assistant.innerText() })}`);
+    });
     expect(taskRequests[0]).toMatchObject({
       capability: "prototype-edit", baseBoardRevision: 2, contextRevisionId: "context-1",
-      structuredIntent: { scope: "prototype", artifactRevisionId: generated.revisionId },
+      structuredIntent: { scope: "prototype", purpose: "design", artifactRevisionId: generated.revisionId },
       selectionProjection: { selectedElementIds: ["element-2"], selectedArtifactRevisionId: generated.revisionId },
     });
+    expect(await options.innerText()).toBe("Prototype · Design");
+    expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();
     expect(errors).toEqual([]);
   } finally { await browser.close(); await vite.close(); }
 }, 60_000);

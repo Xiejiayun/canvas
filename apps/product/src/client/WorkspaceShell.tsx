@@ -15,6 +15,7 @@ import "@xyflow/react/dist/style.css";
 import "konsta/react/theme.css";
 import "./workspace.css";
 import "./workspace-theme.css";
+import "./assistant-composer.css";
 import { buildCanvasSearchIndex, searchCanvas, type CanvasSearchResult } from "./canvas-search";
 import {
   changeCanvasCommentStatus,
@@ -205,6 +206,15 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   const [images, setImages] = useState<GenerationImageAttachment[]>([]), [imagesBusy, setImagesBusy] = useState(false);
   const [references, setReferences] = useState<ArtifactReferencePin[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const optionsRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const closeOptions = (event: PointerEvent) => {
+      const options = optionsRef.current;
+      if (options?.open && event.target instanceof Node && !options.contains(event.target)) options.open = false;
+    };
+    document.addEventListener("pointerdown", closeOptions);
+    return () => document.removeEventListener("pointerdown", closeOptions);
+  }, []);
   const agentActive = operator.busy !== undefined || ["created", "planning", "queued", "running"].includes(operator.selected?.task.task.status ?? "");
   const contextReady = state.contextRevisionId === undefined || projectContext?.id === state.contextRevisionId;
   const query = referenceQuery(prompt);
@@ -241,6 +251,10 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
     state.selection.nodeIds.length === 0 ? undefined : `objects=${state.selection.nodeIds.join(",")}`,
   ].filter((value): value is string => value !== undefined).join("; ");
   const totalEstimatedTokens = (promptContext?.estimatedTokens ?? 0) + Math.ceil((prompt.length + scopeDescription.length) / 4);
+  const optionsSummary = [
+    state.promptScope === "canvas" ? undefined : { prototype: "Prototype", page: "Page", selection: "Selection", "generate-here": "Here" }[state.promptScope],
+    purpose === "auto" ? undefined : purpose === "design" ? "Design" : "Interactive",
+  ].filter(Boolean).join(" · ") || "Options";
 
   const addReference = (prototype: Prototype) => {
     if (prototype.boardElementId === undefined || prototype.artifactRevisionId === undefined) return;
@@ -260,26 +274,32 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
     setPrompt("");
     setReferences([]);
     setPreviewOpen(false);
+    if (optionsRef.current !== null) optionsRef.current.open = false;
   };
   return <form className="canvas-chatbox" onSubmit={submit}>
     <div className="chatbox-input">
-      <textarea ref={inputRef} name="canvas-prompt" autoComplete="off" rows={3} value={prompt} readOnly={readOnly} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder={readOnly ? "This workspace role has read-only access…" : "Ask Canvas to create or change something…"} aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
-      <button type="submit" className="prompt-submit" disabled={readOnly || imagesBusy || prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive} aria-label="Send prompt"><ArrowUpRight size={16} /></button>
+      <textarea ref={inputRef} name="canvas-prompt" autoComplete="off" rows={3} value={prompt} readOnly={readOnly} onFocus={() => { if (optionsRef.current !== null) optionsRef.current.open = false; }} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder={readOnly ? "This workspace role has read-only access…" : "Ask Canvas to create or change something…"} aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
+      <button type="submit" className="prompt-submit" disabled={readOnly || imagesBusy || prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive} aria-label="Send prompt" title="Send prompt · Enter"><ArrowUpRight size={16} /></button>
       {suggestions.length === 0 ? null : <div className="reference-suggestions" role="listbox" aria-label="Reference an artifact">{suggestions.map((prototype) => <button type="button" role="option" key={prototype.boardElementId} onClick={() => addReference(prototype)}><strong>@{prototype.title}</strong><small>{prototype.kind} · revision {prototype.artifactRevisionId}</small></button>)}</div>}
     </div>
     {resolvedReferences.length === 0 ? null : <div className="reference-pins" aria-label="Pinned artifact references">{resolvedReferences.map((reference) => <span key={reference.boardElementId}>@{reference.label}<button type="button" aria-label={`Remove ${reference.label}`} onClick={() => setReferences((current) => current.filter((item) => item.boardElementId !== reference.boardElementId))}><X size={11} /></button></span>)}</div>}
-    <GenerationImageAttachments images={images} onChange={setImages} onBusyChange={setImagesBusy} upload={generationImageUpload} disabled={readOnly || agentActive || state.busyGenerationIds.length > 0} pasteTargetRef={inputRef} />
-    <div className="context-preview">
+    <footer className="chatbox-toolbar">
+      <GenerationImageAttachments compact images={images} onChange={setImages} onBusyChange={setImagesBusy} upload={generationImageUpload} disabled={readOnly || agentActive || state.busyGenerationIds.length > 0} pasteTargetRef={inputRef} />
+      <details ref={optionsRef} className="chatbox-options" onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
+        <summary aria-label="Generation options" title={optionsSummary === "Options" ? "Generation options" : `Generation options · ${optionsSummary}`}><Settings2 size={14} /><span>{optionsSummary}</span><ChevronDown size={12} /></summary>
+        <div className="chatbox-options-panel">
+          <GenerationPurposeControl value={purpose} onChange={setPurpose} disabled={readOnly || agentActive} savedPurpose={isHtmlPrototype(selected) && state.promptScope !== "canvas" && state.promptScope !== "generate-here" ? selected.html.purpose ?? "prototype" : undefined} />
+          <label className="chatbox-target"><span>Target</span><span className="prompt-scope"><select name="prompt-scope" value={state.promptScope} onChange={(event) => dispatch({ type: "setPromptScope", scope: event.target.value as PromptScope })} aria-label="Prompt scope">
+            <option value="canvas">Canvas</option><option value="prototype">Prototype</option><option value="page" disabled={isHtmlPrototype(selected)}>Page</option><option value="selection" disabled={isHtmlPrototype(selected)}>Selection</option><option value="generate-here">Here</option>
+          </select><ChevronDown size={13} /></span></label>
+          <button type="button" className="variants-button" onClick={onGenerateVariants} disabled={isCanvasDesktop() || readOnly || state.selection.prototypeId === undefined} title={isCanvasDesktop() ? "Cross-model variants require the connected server runtime" : undefined}><Layers3 size={14} />2 variants</button>
+          <div className="context-preview">
       <button type="button" aria-expanded={previewOpen} onClick={() => setPreviewOpen((open) => !open)}><BookOpen size={13} /><span>Context preview</span><strong>~{totalEstimatedTokens} tokens</strong><ChevronDown size={12} /></button>
       {previewOpen ? <div className="context-preview-body"><dl><div><dt>Memory</dt><dd>{promptContext === undefined ? "Loading…" : `${promptContext.projectMemory.characterCount} chars · ~${promptContext.projectMemory.estimatedTokens} tokens · r${promptContext.projectMemory.revisionNumber}`}</dd></div><div><dt>Scope</dt><dd>{scopeDescription}</dd></div><div><dt>References</dt><dd>{resolvedReferences.length === 0 ? "None" : resolvedReferences.map((reference) => `@${reference.label} · ${reference.artifactRevisionId}`).join("; ")}</dd></div></dl>{promptContext?.truncated ? <p>Context is bounded; long sections were truncated.</p> : null}<pre>{promptContext?.text ?? "Project memory is still loading."}</pre></div> : null}
-    </div>
-    <footer>
-      <GenerationPurposeControl value={purpose} onChange={setPurpose} disabled={readOnly || agentActive} savedPurpose={isHtmlPrototype(selected) && state.promptScope !== "canvas" && state.promptScope !== "generate-here" ? selected.html.purpose ?? "prototype" : undefined} />
-      <label className="prompt-scope"><select name="prompt-scope" value={state.promptScope} onChange={(event) => dispatch({ type: "setPromptScope", scope: event.target.value as PromptScope })} aria-label="Prompt scope">
-        <option value="canvas">Canvas</option><option value="prototype">Prototype</option><option value="page" disabled={isHtmlPrototype(selected)}>Page</option><option value="selection" disabled={isHtmlPrototype(selected)}>Selection</option><option value="generate-here">Here</option>
-      </select><ChevronDown size={13} /></label>
-      <button type="button" className="variants-button" onClick={onGenerateVariants} disabled={isCanvasDesktop() || readOnly || state.selection.prototypeId === undefined} title={isCanvasDesktop() ? "Cross-model variants require the connected server runtime" : undefined}><Layers3 size={14} />2 variants</button>
-      <small>Enter to send · Shift Enter for a new line</small>
+          </div>
+          <small className="chatbox-shortcut">Enter to send · Shift Enter for a new line</small>
+        </div>
+      </details>
     </footer>
   </form>;
 }
@@ -446,7 +466,6 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
   const activityDay = activityDate === undefined
     ? "Today"
     : activityDate.toDateString() === new Date().toDateString() ? "Today" : UI_DATE_FORMATTER.format(activityDate);
-  const creator = workspaceAccess?.actor.displayName;
   const orchestrationStepCount = orchestration?.run.phaseDag.length ?? 1;
   const agentWorking = ["created", "planning", "queued", "running"].includes(operator.selected?.task.task.status ?? "");
   const agentFailed = ["failed", "timed_out", "cancelled"].includes(operator.selected?.task.task.status ?? "");
@@ -461,8 +480,7 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
       <GeneratedSourceFiles files={isHtmlPrototype(selectedSourcePrototype) ? [...selectedSourcePrototype.html.files, ...(selectedSourcePrototype.sourceFiles ?? [])] : selectedSourcePrototype?.sourceFiles} title={selectedSourcePrototype?.title} />
       {operator.selected === undefined && operator.rejection !== undefined ? <p className="candidate-warning" role="alert">{operator.rejection.message}</p> : null}
       {!hasActivity ? <div className="assistant-empty"><CanvasBrandIcon size={18} /><strong>Build with Canvas</strong><p>{isHtmlPrototype(selectedSourcePrototype) ? "Describe how this App should look or behave. Select Prototype scope to ask Canvas to revise its source, then review the interactive result." : "Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects."}</p></div> : <>
-        <div className="assistant-day"><span>{activityDay}</span></div>
-        {creator === undefined ? null : <div className="assistant-created"><span>{creator.slice(0, 1).toUpperCase()}</span><p>Canvas created by <strong>{creator}</strong>{activityAt === undefined ? null : <time dateTime={activityAt}>{UI_DATE_FORMATTER.format(new Date(activityAt))}</time>}</p></div>}
+        <div className="assistant-day"><time dateTime={activityAt} title={activityDate === undefined ? undefined : UI_DATE_TIME_FORMATTER.format(activityDate)}>{activityDay}</time></div>
         {messages.map((message) => message.role === "user"
           ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
           : <details className="assistant-review" key={message.id} open><summary><span>{(message.generationProgress?.warnings?.length ?? 0) > 0 || message.generationProgress?.steps.some((step) => step.status === "skipped") ? <><TriangleAlert size={14} />Completed with warnings</> : <><Check size={14} />Completed</>}</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools, generationWarnings: message.generationProgress.warnings }} />}</details>)}
@@ -987,6 +1005,7 @@ export function WorkspaceShell({ generationImageUpload, generationInteractions, 
     selection: presenceSelection,
     viewport: state.viewport,
   });
+  const hasCollaborators = livePresence.members.some((member) => member.actorId !== (livePresence.selfActorId ?? workspaceAccess?.actor.actorId));
   const historyArtifactId = selected?.artifactRevisionId === undefined ? undefined : selected.id;
   const visibleHistoryResult = historyResult?.artifactId === historyArtifactId ? historyResult : undefined;
   const draftActionPending = state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0;
@@ -1149,7 +1168,7 @@ export function WorkspaceShell({ generationImageUpload, generationInteractions, 
           </div></details>
         </nav></Tooltip.Provider>
       </div>
-      <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />{serverFeaturesAvailable ? "Ready" : "Local"}</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{livePresence.members.length === 0 ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="Live Project presence"><Radio size={13} />{livePresence.members.length} online</span>}{!serverFeaturesAvailable || workspaceAccess === undefined ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <button className="workspace-account-button" type="button" title={authUser.email} aria-label={onOpenDesktopAccount === undefined ? `Sign out ${authUser.email}` : `Manage ${authUser.email}`} onClick={() => { leaveWorkspace(() => { if (onOpenDesktopAccount !== undefined) onOpenDesktopAccount(); else void onSignOut?.(); }); }}>{authUser.displayName.slice(0, 1)}</button>}<button className="workspace-share" type="button" title={!collaborationAvailable ? "Sharing requires the connected server runtime" : undefined} disabled={!collaborationAvailable || state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button></div>
+      <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />{serverFeaturesAvailable ? "Ready" : "Local"}</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{!hasCollaborators ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="People in this canvas"><Radio size={13} />{livePresence.members.length} online</span>}{!serverFeaturesAvailable || workspaceAccess === undefined || (workspaceAccess.role === "owner" && !hasCollaborators) ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <button className="workspace-account-button" type="button" title={authUser.email} aria-label={onOpenDesktopAccount === undefined ? `Sign out ${authUser.email}` : `Manage ${authUser.email}`} onClick={() => { leaveWorkspace(() => { if (onOpenDesktopAccount !== undefined) onOpenDesktopAccount(); else void onSignOut?.(); }); }}>{authUser.displayName.slice(0, 1)}</button>}{!collaborationAvailable ? null : <button className="workspace-share" type="button" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); }}><Share2 size={14} />Share</button>}</div>
     </header>
     <main className="session-canvas" id="workspace-main" data-view={view}>
       {serverFeaturesAvailable && view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} /> : null}<section className="canvas-workspace" hidden={view !== "canvas" || (isHtmlPrototype(htmlEditorPrototype) && !inlineHtmlEditor)}>

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, KeyRound, LoaderCircle, PlugZap, ShieldCheck, X } from "lucide-react";
 
 import { GitHubCopilotConnection } from "./GitHubCopilotConnection";
+import "./model-connection.css";
 import { saveModelConnection } from "./model-connection-client";
 import type { GitHubCopilotApi, GitHubCopilotCallback, GitHubCopilotState } from "./github-copilot-client";
 import type {
@@ -190,10 +191,11 @@ export function ModelConnectionDialog({
   const busy = status !== "idle";
   const currentSignature = signature(draft());
   return <div className="desktop-settings-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="desktop-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="model-connection-title">
-      <header><div><span><PlugZap size={18} /></span><div><h2 id="model-connection-title">Model connection</h2><p>{copilot === undefined ? "Use a local or hosted OpenAI-compatible API." : "Connect an OpenAI-compatible API or GitHub Copilot."}</p></div></div><button type="button" onClick={onClose} aria-label="Close model settings"><X size={17} /></button></header>
-      {copilot === undefined ? null : <div className="desktop-account-content" style={{ paddingBottom: 0 }}><label><span>Provider</span><select value={provider} disabled={busy} onChange={(event) => setProvider(event.target.value as typeof provider)}><option value="openai">OpenAI-compatible API</option><option value="github-copilot">GitHub Copilot</option></select><small>Selecting a provider takes effect after saving its connection.</small></label></div>}
+    <section className="desktop-settings-dialog model-connection-dialog" role="dialog" aria-modal="true" aria-labelledby="model-connection-title">
+      <header><div><span><PlugZap size={18} /></span><div><h2 id="model-connection-title">Model connection</h2><p>Choose the model Canvas uses to create.</p></div></div><button type="button" onClick={onClose} aria-label="Close model settings"><X size={17} /></button></header>
+      {copilot === undefined ? null : <div className="desktop-account-content model-connection-provider"><label><span>Provider</span><select value={provider} disabled={busy} onChange={(event) => setProvider(event.target.value as typeof provider)}><option value="openai">OpenAI-compatible API</option><option value="github-copilot">GitHub Copilot</option></select></label></div>}
       {provider === "github-copilot" && copilot !== undefined ? <GitHubCopilotConnection key={accountId ?? "anonymous"} api={copilot} accountAvailable={accountAvailable} accountId={accountId} accountEmail={accountEmail} desktop={desktop} onSignIn={onConnectAccount} initialState={copilotState} callback={copilotCallback} onChanged={updateCopilotConnection} /> : <form onSubmit={save}>
+        {status === "loading" ? <p className="model-connection-loading" role="status"><LoaderCircle size={15} className="spin" aria-hidden="true" /><span>Loading model settings…</span></p> : null}
         <label><span>API protocol</span><select value={settings.protocol} onChange={(event) => changeSettings((current) => ({ ...current, protocol: event.target.value as DesktopModelSettings["protocol"] }))}><option value="openai-chat-completions">Chat Completions</option><option value="openai-responses">Responses API</option></select><small>Choose the protocol implemented by your model server.</small></label>
         <label><span>Base URL</span><input required type="url" value={settings.baseUrl} onChange={(event) => changeSettings((current) => ({ ...current, baseUrl: event.target.value }))} placeholder="https://provider.example.com/v1" /><small>Loopback HTTP is allowed locally. Remote endpoints must use HTTPS.</small></label>
         <label><span>Model ID</span><input required list="model-connection-options" value={settings.model} onChange={(event) => changeSettings((current) => ({ ...current, model: event.target.value }))} placeholder="Select after testing or enter an ID" /><datalist id="model-connection-options">{availableModels.map((model) => <option key={model} value={model} />)}</datalist></label>
@@ -204,9 +206,9 @@ export function ModelConnectionDialog({
         {message === undefined ? null : <p className="desktop-settings-success" role="status"><CheckCircle2 size={15} />{message}</p>}
         <footer>
           {accountAvailable && accountSettings !== undefined && models.removeAccountSettings !== undefined ? <button type="button" className="secondary" disabled={busy} onClick={removeFromAccount}>{accountOnly ? "Remove account connection" : "Remove account copy"}</button> : null}
-          <button type="button" className="secondary" disabled={busy || settings.baseUrl.trim() === ""} onClick={testConnection}>{status === "testing" ? <LoaderCircle size={15} className="spin" /> : <PlugZap size={15} />}Test connection</button>
-          {accountAvailable && models.saveAccountSettings !== undefined ? <button type={accountOnly ? "submit" : "button"} disabled={busy || settings.model.trim() === "" || verified !== currentSignature} onClick={accountOnly ? undefined : saveToAccount}>Save to account</button> : null}
-          {accountOnly ? null : <button type="submit" disabled={busy || settings.model.trim() === "" || verified !== currentSignature}>{status === "saving" ? <LoaderCircle size={15} className="spin" /> : null}Save locally</button>}
+          <button type="button" className="secondary" aria-busy={status === "testing"} disabled={busy || settings.baseUrl.trim() === ""} onClick={testConnection}>{status === "testing" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <PlugZap size={15} />}Test connection</button>
+          {accountAvailable && models.saveAccountSettings !== undefined ? <button type={accountOnly ? "submit" : "button"} aria-busy={status === "saving"} disabled={busy || settings.model.trim() === "" || verified !== currentSignature} onClick={accountOnly ? undefined : saveToAccount}>{status === "saving" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : null}Save to account</button> : null}
+          {accountOnly ? null : <button type="submit" aria-busy={status === "saving"} disabled={busy || settings.model.trim() === "" || verified !== currentSignature}>{status === "saving" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : null}Save locally</button>}
         </footer>
       </form>}
     </section>

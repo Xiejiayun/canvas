@@ -18,6 +18,26 @@ async function snapshot(sql: SqlClient, canvasId: string, sequence: number, crea
 }
 
 export function registerCanvasContracts(harness: PostgresContractHarness): void {
+  test("[CV05] canvas deletion is scoped, durable, idempotent and prevents resurrection", async () => {
+    await harness.withDatabase(async (database) => {
+      const store = new PostgresCanvasStore(database.client);
+      await store.create(record("canvas-delete"));
+      await store.create(record("canvas-keep"));
+      await snapshot(database.client, "canvas-delete", 0, NOW);
+      assert.equal(await store.delete("tenant-other", "project-1", "canvas-delete", LATER), false);
+      assert.equal(await store.delete("tenant-1", "project-other", "canvas-delete", LATER), false);
+      assert.equal(await store.delete("tenant-1", "project-1", "missing", LATER), false);
+      assert.equal(await store.delete("tenant-1", "project-1", "canvas-delete", LATER), true);
+      assert.equal(await store.delete("tenant-1", "project-1", "canvas-delete", LATEST), true);
+      const reloaded = new PostgresCanvasStore(database.client);
+      assert.equal(await reloaded.get("tenant-1", "project-1", "canvas-delete"), undefined);
+      assert.equal((await reloaded.get("tenant-1", "project-1", "canvas-delete", { includeDeleted: true }))?.deletedAt, LATER);
+      assert.deepEqual((await reloaded.list("tenant-1", "project-1")).map(canvas => canvas.canvasId), ["canvas-keep"]);
+      await assert.rejects(reloaded.create(record("canvas-delete")), (error: unknown) => error instanceof CanvasStoreError && error.code === "idempotency_conflict");
+      assert.equal((await database.client.query("SELECT * FROM board_snapshot WHERE board_id = 'canvas-delete'")).rowCount, 1);
+    });
+  });
+
   test("[CV01] canvas history survives store restart and orders current board snapshots with artifact counts", async () => {
     await harness.withDatabase(async (database) => {
       const store = new PostgresCanvasStore(database.client);

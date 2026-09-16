@@ -18,7 +18,7 @@ const fixture = `import React,{useReducer,useState}from'react';import{createRoot
   const content={active:[mobile('active-mobile')],web:[web('web-page')],diagram:[diagram('diagram-page')],empty:[],mixed:[mobile('mixed-mobile'),web('mixed-web')],notes:[web('notes-page')],'hidden-app':[mobile('travel-mobile')],'hidden-diagram':[diagram('payment-diagram')]};
   const snapshot=(sessionId,prototypes)=>({projectId:'workspace-a',boardId:sessionId,projectName:'Personal workspace',intent:'',prototypes,conversations:[]});
   const sessions=[['active','给我创建一个任务 App的设计稿',1],['web','Mobile App 产品网站',1],['diagram','Cloud deployment',1],['empty','还没有生成的想法',0],['mixed','Mixed mobile and website',2],['notes','Team knowledge base',1],['hidden-app','第七个 · 旅行计划',1],['hidden-diagram','第八个 · 支付架构',1],['unavailable','第九个 · 暂时不可用',1]].map(([sessionId,title,prototypeCount])=>({sessionId,title,prototypeCount,updatedAt:'2026-09-15T08:00:00.000Z'}));
-  window.previewRequests=[];window.pendingPreviews=[];window.openedSessions=[];window.created=[];window.uploads=[];window.settingsOpened=0;
+  window.previewRequests=[];window.pendingPreviews=[];window.openedSessions=[];window.created=[];window.uploads=[];window.settingsOpened=0;window.deletedSessions=[];window.deleteRequests=[];
   window.releasePreviews=()=>{window.deferHidden=false;window.pendingPreviews.splice(0).forEach(resolve=>resolve())};
   const loadSessionPreview=async sessionId=>{window.previewRequests.push(sessionId);if(window.deferHidden&&['hidden-app','hidden-diagram','unavailable'].includes(sessionId))await new Promise(resolve=>window.pendingPreviews.push(resolve));if(sessionId==='unavailable'&&!window.recoverUnavailable)throw Error('Saved workspace temporarily unavailable');return snapshot(sessionId,sessionId==='unavailable'?[web('recovered-web')]:content[sessionId])};
   const upload=file=>new Promise(resolve=>window.uploads.push({name:file.name,finish:()=>resolve({revisionId:'uploaded:'+file.name})}));
@@ -29,6 +29,7 @@ const fixture = `import React,{useReducer,useState}from'react';import{createRoot
     return React.createElement(HomePage,{state:{...state,projectId:workspace},dispatch,sessions:recent,activeSessionId:'active',loadSessionPreview,libraryScope,
       authUser:{actorId:actor,email:actor+'@example.com',displayName:'Canvas designer',authMethod:'development'},
       onCreate:event=>{event.preventDefault();window.created.push({intent:state.intent,images:images.map(image=>image.revisionId),purpose})},
+      onDeleteSession:async id=>{window.deleteRequests.push(id);if(window.deferDelete)await new Promise(resolve=>window.finishDelete=resolve);if(window.deleteError)throw Error(window.deleteError);window.deletedSessions.push(id);setRecent(items=>items.filter(item=>item.sessionId!==id))},
       onOpenSession:id=>window.openedSessions.push(id),onOpenSettings:()=>window.settingsOpened++,modelConfigured:true,
       images,onImagesChange:setImages,imagesBusy:busy,onImagesBusyChange:setBusy,imageUpload:upload,purpose,onPurposeChange:setPurpose})}
   createRoot(document.getElementById('root')).render(React.createElement(Test));`;
@@ -76,6 +77,57 @@ describe("home canvas library in the browser", () => {
       rmSync(cacheDir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it.each([{ width: 1440, height: 900 }, { width: 390, height: 844 }])("confirms empty canvas deletion, handles failure, and keeps controls usable at $width px", async viewport => {
+    const page = await browser.newPage({ viewport, reducedMotion: "reduce", hasTouch: viewport.width < 600 });
+    try {
+      await page.goto(url);
+      const remove = page.getByRole("button", { name: "删除 还没有生成的想法", exact: true });
+      await remove.waitFor({ timeout: 20_000 });
+      await page.getByRole("button", { name: "收藏 还没有生成的想法", exact: true }).click();
+      await remove.click();
+      const dialog = page.getByRole("dialog", { name: "删除这个画布？", exact: true });
+      await dialog.waitFor();
+      expect(await page.evaluate("document.activeElement?.textContent")).toBe("取消");
+      expect(await page.evaluate("window.deleteRequests")).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect.poll(() => dialog.count()).toBe(0);
+      expect(await page.evaluate("window.openedSessions")).toEqual([]);
+      await remove.click();
+      await page.evaluate("window.deleteError='连接暂时不可用，请重试。'");
+      await dialog.getByRole("button", { name: "删除画布", exact: true }).click();
+      await dialog.getByRole("alert").waitFor();
+      expect(await page.evaluate("window.deletedSessions")).toEqual([]);
+      expect(await remove.count()).toBe(1);
+      const cardBounds = await remove.locator("..").locator("..").locator(".recent-card-copy strong").boundingBox();
+      const actionsBounds = await remove.locator("..").boundingBox();
+      expect(cardBounds!.x + cardBounds!.width).toBeLessThanOrEqual(actionsBounds!.x + 1);
+      await page.evaluate("window.deleteError=undefined;window.deferDelete=true");
+      await dialog.getByRole("button", { name: "删除画布", exact: true }).click();
+      await expect.poll(() => dialog.getByRole("button", { name: "删除画布", exact: true }).getAttribute("aria-busy")).toBe("true");
+      expect(await dialog.getByRole("button", { name: "取消", exact: true }).isEnabled()).toBe(false);
+      const spinner = dialog.locator(".home-spinner");
+      expect(await spinner.evaluate((element: Element) => getComputedStyle(element).animationName)).toBe("homeSpin");
+      await page.keyboard.press("Escape");
+      expect(await dialog.count()).toBe(1);
+      const bounds = await dialog.boundingBox();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
+      expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport.height);
+      const screenshots = resolve(root, "../../output/playwright");
+      mkdirSync(screenshots, { recursive: true });
+      await page.screenshot({ path: resolve(screenshots, `canvas-delete-${viewport.width}.png`) });
+      await page.evaluate("window.finishDelete()");
+      await expect.poll(() => dialog.count()).toBe(0);
+      await expect.poll(() => remove.count()).toBe(0);
+      expect(await page.evaluate("window.deletedSessions")).toEqual(["empty"]);
+      expect(await page.locator(".home-catalog-count").textContent()).toBe("8");
+      expect(await page.evaluate("Object.keys(localStorage).filter(key=>key.includes('favorite')).some(key=>localStorage.getItem(key).includes('empty'))")).toBe(false);
+      expect(await page.evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
+      await page.locator(".home-main").evaluate((element: HTMLElement) => element.scrollTo({ top: 0 }));
+      await page.screenshot({ path: resolve(screenshots, `canvas-home-${viewport.width}.png`) });
+    } finally { await page.close(); }
+  }, 60_000);
 
   it.each([
     { width: 1366, height: 768 },

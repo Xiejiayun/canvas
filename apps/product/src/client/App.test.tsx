@@ -601,8 +601,8 @@ describe("A25 product client", () => {
     const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} workspaceAccess={{ projectId: "project-1", actor: { actorId: "owner-1", email: "owner@example.com", displayName: "Owner" }, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } }} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
 
     expect(markup).toContain("Canvas Chat");
-    expect(markup).toContain("Canvas created by");
-    expect(markup).toContain("Owner");
+    expect(markup).not.toContain("Canvas created by");
+    expect(markup).toContain('class="assistant-day"');
     expect(markup).toContain("Working");
     expect(markup.match(/Analyzing your request/g)).toHaveLength(1);
     expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);
@@ -610,6 +610,8 @@ describe("A25 product client", () => {
     expect(markup).not.toContain("Structuring editable content");
     expect(markup).toContain("Ask Canvas to create or change something");
     expect(markup).toContain("Context preview");
+    expect(markup).toContain('aria-label="Generation options"');
+    expect(markup).not.toContain("paste images into the prompt");
     expect(markup).not.toContain("Build with Canvas");
   });
 
@@ -680,7 +682,7 @@ describe("A25 product client", () => {
     state = workspaceReducer(state, { type: "conversationAdded", entry: { id: "message-2", role: "assistant", text: "Created a reviewable architecture draft.", createdAt: NOW } });
     const markup = renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} workspaceAccess={{ projectId: "project-1", actor: { actorId: "owner-1", email: "owner@example.com", displayName: "Owner" }, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } }} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
 
-    expect(markup).toContain("Canvas created by");
+    expect(markup).not.toContain("Canvas created by");
     expect(markup).toContain("Map the service boundary");
     expect(markup).toContain("Completed");
     expect(markup).not.toContain("Reviewed");

@@ -2183,6 +2183,13 @@ const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX canvas_generation_run_board_idx ON canvas_generation_run (tenant_id, project_id, board_id, created_at)`,
     ],
   },
+  {
+    version: 38,
+    name: "canvas_soft_deletion",
+    statements: [
+      `ALTER TABLE canvas ADD COLUMN deleted_at TIMESTAMPTZ`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

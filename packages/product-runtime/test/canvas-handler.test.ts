@@ -7,7 +7,7 @@ const canvasId = "7fd05d1a-615c-4d11-a96e-3b5a07584801";
 const record: CanvasSummary = { tenantId: "tenant", projectId: "project", canvasId, title: "First canvas", intent: "First brief", createdBy: "owner", createdAt: "2026-09-14T00:00:00Z", updatedAt: "2026-09-14T00:00:00Z", prototypeCount: 1 };
 
 test("Canvas collection returns every summary and omits persistence ownership fields", async () => {
-  const handler = createCanvasCollectionHandler({ async list() { return [record, { ...record, canvasId: "legacy" }]; }, async create() { throw new Error("not called"); } }, { projectId: "project", actorId: "owner", now: () => record.createdAt });
+  const handler = createCanvasCollectionHandler({ async list() { return [record, { ...record, canvasId: "legacy" }]; }, async create() { throw new Error("not called"); }, async delete() { throw new Error("not called"); } }, { projectId: "project", actorId: "owner", now: () => record.createdAt });
   const result = await handler({ method: "GET", path: "/api/projects/project/canvases" });
   assert.equal(result.statusCode, 200);
   const canvases = (result.body as { canvases: Array<Record<string, unknown>> }).canvases;
@@ -20,7 +20,7 @@ test("Canvas creation rejects legacy ids, malformed payloads, and conflicting re
   const handler = createCanvasCollectionHandler({ async list() { return []; }, async create(input) {
     if (input.title === "conflict") throw Object.assign(new Error("different payload"), { code: "idempotency_conflict" });
     return { canvas: { ...record, ...input }, replayed: input.title === "replay" };
-  } }, { projectId: "project", actorId: "owner", now: () => record.createdAt });
+  }, async delete() { throw new Error("not called"); } }, { projectId: "project", actorId: "owner", now: () => record.createdAt });
   const send = (body: unknown) => handler({ method: "POST", path: "/api/projects/project/canvases", body });
   assert.equal((await send({ canvasId, title: "First", intent: "Brief" })).statusCode, 201);
   assert.equal((await send({ canvasId, title: "replay", intent: "Brief" })).statusCode, 200);
@@ -28,6 +28,30 @@ test("Canvas creation rejects legacy ids, malformed payloads, and conflicting re
   assert.equal((await send({ canvasId: "board-demo", title: "First", intent: "Brief" })).statusCode, 400);
   assert.equal((await send({ canvasId, title: " ", intent: "Brief" })).statusCode, 400);
   assert.equal((await send({ canvasId, title: "First", intent: "Brief", projectId: "other" })).statusCode, 400);
+});
+
+test("Canvas deletion scopes legacy and new ids, rejects payloads, and reports active generation", async () => {
+  const deleted: string[] = [];
+  const handler = createCanvasCollectionHandler({
+    async list() { throw new Error("not called"); },
+    async create() { throw new Error("not called"); },
+    async delete(id) {
+      if (id === "busy") throw Object.assign(new Error("active generation"), { code: "canvas_busy" });
+      if (id === "missing") return false;
+      deleted.push(id);
+      return true;
+    },
+  }, { projectId: "project", actorId: "owner", now: () => record.createdAt });
+  const send = (id: string, projectId = "project", body?: unknown) => handler({ method: "DELETE", path: `/api/projects/${projectId}/canvases/${encodeURIComponent(id)}`, ...(body === undefined ? {} : { body }) });
+  assert.deepEqual(await send(canvasId), { statusCode: 200, body: { deleted: true, canvasId }, headers: { "cache-control": "no-store" } });
+  assert.equal((await send("legacy:board/a")).statusCode, 200);
+  assert.equal((await send(canvasId, "other")).statusCode, 404);
+  assert.equal((await send("missing")).statusCode, 404);
+  assert.equal((await send("busy")).statusCode, 409);
+  assert.equal((await send(canvasId, "project", {})).statusCode, 400);
+  assert.equal((await handler({ method: "GET", path: `/api/projects/project/canvases/${canvasId}` })).statusCode, 405);
+  assert.equal((await handler({ method: "DELETE", path: "/api/projects/project/canvases/%invalid" })).statusCode, 400);
+  assert.deepEqual(deleted, [canvasId, "legacy:board/a"]);
 });
 
 test("Board routing resolves query, board paths, and presence bodies without accepting conflicting scope", () => {

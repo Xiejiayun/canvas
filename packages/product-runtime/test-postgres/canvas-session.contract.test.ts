@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { Pool } from "pg";
+import { createPgSqlClient } from "@societas/persistence-postgres";
 import type { ProjectContextRevision } from "@societas/project-context";
 import type { DiagramPrototypeDocument } from "@societas/prototype-artifacts";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 import { deterministicPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
+import { PostgresGenerationRunStore } from "../src/generation-run-store.js";
 
 const owner: ProductRequestIdentity = { actorId: "google:canvas-owner", email: "canvas-owner@example.com", displayName: "Canvas owner", authMethod: "google" };
 const canvasA = "3a44cf0d-7422-46bb-97a2-4f6e01d20350";
@@ -130,6 +133,73 @@ test("Web canvases persist independent boards, scope editing and collaboration, 
     assert.deepEqual(value<Workspace>(await read(canvasA)).prototypes, first.prototypes);
     assert.equal(value<Workspace>(await read(canvasB)).canvas.title, "Second canvas");
     assert.deepEqual(value<Workspace>(await read()).prototypes, legacy.prototypes);
+
+    const emptyCanvas = "df903e96-7270-467b-93c3-dce16a7d56b1";
+    const emptyInput = { canvasId: emptyCanvas, title: "Unfinished canvas", intent: "" };
+    value(await workspace({ method: "POST", path: path("/canvases"), body: emptyInput }, owner), 201);
+    const remove = (id: string, identity = owner) => workspace({ method: "DELETE", path: path(`/canvases/${encodeURIComponent(id)}`) }, identity);
+    assert.equal((await remove(emptyCanvas, { ...owner, actorId: "outsider", email: "outsider@example.com" })).statusCode, 404);
+    assert.equal((await remove(emptyCanvas, { ...owner, authMethod: "api_token", apiTokenId: "read-token", apiTokenScope: "read", apiTokenProjectId: config.projectId })).statusCode, 403);
+    assert.equal((await workspace({ method: "DELETE", path: `/api/projects/other-project/canvases/${emptyCanvas}` }, owner)).statusCode, 404);
+    assert.equal((await remove("missing-canvas")).statusCode, 404);
+
+    // Running work blocks deletion; failed/interrupted work remains removable.
+    const pool = new Pool({ connectionString: container.getConnectionUri() });
+    try {
+      const generations = new PostgresGenerationRunStore(createPgSqlClient(pool));
+      const scope = { tenantId: config.tenantId, projectId: config.projectId, boardId: emptyCanvas };
+      const claimInput = { ...scope, generationId: "delete-active", prototypeId: "delete-prototype", actorId: owner.actorId, request: { intent: "A pending generation" } };
+      const claimed = await generations.claim(claimInput);
+      assert.equal((await remove(emptyCanvas)).statusCode, 409);
+      assert.equal((await read(emptyCanvas)).statusCode, 200);
+      await generations.finish(scope, claimInput.generationId, claimed.token!, "failed", { code: "test_failure", message: "Generation failed" });
+      const raceInput = { ...claimInput, generationId: "delete-race" };
+      const [deletion, racedClaim] = await Promise.all([
+        remove(emptyCanvas),
+        generations.claim(raceInput).then(result => ({ ok: true as const, result }), error => ({ ok: false as const, error: error as Error })),
+      ]);
+      if (racedClaim.ok) {
+        assert.equal(deletion.statusCode, 409, "Deletion must not overtake a generation claim.");
+        await generations.finish(scope, raceInput.generationId, racedClaim.result.token!, "failed");
+        value(await remove(emptyCanvas));
+      } else {
+        value(deletion);
+        assert.match(racedClaim.error.message, /canvas was deleted/);
+      }
+      value(await remove(emptyCanvas));
+      await assert.rejects(generations.claim(claimInput), (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "canvas_deleted");
+      // Older accounts may have a baseline Board without a catalog record.
+      await pool.query("DELETE FROM canvas WHERE canvas_id = $1 AND project_id = $2", [config.boardId, config.projectId]);
+    } finally { await pool.end(); }
+    assert.equal((await read(emptyCanvas)).statusCode, 404);
+    assert.equal((await generate(emptyCanvas)).statusCode, 404);
+    assert.equal((await workspace({ method: "POST", path: path("/canvases"), body: emptyInput }, owner)).statusCode, 409);
+    const sharedBoard = value<Workspace>(await read(canvasB));
+    const share = value<{ shareLink: { linkId: string } }>(await workspace({ method: "POST", path: path("/share-links"), body: {
+      target: { kind: "board_snapshot", boardId: canvasB, boardSequence: sharedBoard.board.boardRevision },
+      audience: "project_members", capabilities: ["view"], expiresAt: new Date(Date.now() + 86_400_000).toISOString(), idempotencyKey: "share-before-delete",
+    } }, owner), 201);
+    const readShare = () => workspace({ method: "GET", path: `/api/share-links/${share.shareLink.linkId}` }, owner);
+    assert.equal((await readShare()).statusCode, 200);
+    value(await remove(canvasB));
+    const unavailableShare = await readShare();
+    assert.equal(unavailableShare.statusCode, 409);
+    assert.equal((unavailableShare.body as { preview?: unknown }).preview, undefined);
+    value(await remove(config.boardId));
+    assert.equal((await read(canvasB)).statusCode, 404);
+    assert.equal((await read()).statusCode, 404);
+    assert.equal((await lifecycle({ method: "GET", path: `/api/boards/${canvasB}/agent-tasks` }, owner)).statusCode, 404);
+    assert.deepEqual(value<{ canvases: Array<{ canvasId: string }> }>(await workspace({ method: "GET", path: path("/canvases") }, owner)).canvases.map(canvas => canvas.canvasId), [canvasA]);
+    await runtime.stop();
+    runtime = createRuntime();
+    await runtime.start();
+    assert.deepEqual(value<{ canvases: Array<{ canvasId: string }> }>(await workspace({ method: "GET", path: path("/canvases") }, owner)).canvases.map(canvas => canvas.canvasId), [canvasA]);
+    assert.deepEqual(value<Workspace>(await read(canvasA)).prototypes, first.prototypes);
+    assert.equal((await read()).statusCode, 404);
+    const replacementId = "d8d55d7c-f5cc-4fc0-bf65-e0c370bf17f0";
+    value(await workspace({ method: "POST", path: path("/canvases"), body: { canvasId: replacementId, title: "A fresh canvas", intent: "" } }, owner), 201);
+    assert.equal(value<Workspace>(await read(replacementId)).board.contextRevisionId, savedContext.id);
+    value(await remove(replacementId));
   } catch (error) { failure = error; }
   try { await runtime.stop(); } catch (error) { failure ??= error; }
   try { await container.stop(); } catch (error) { failure ??= error; }

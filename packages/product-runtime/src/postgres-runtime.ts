@@ -1340,6 +1340,8 @@ export function createPostgresRuntimeComposition(
               ) return undefined;
               return { kind: "artifact_revision", artifact, revision };
             }
+            const canvas = await canvasStore.get(config.tenantId, config.projectId, link.target.boardId, { includeDeleted: true });
+            if (canvas?.deletedAt !== undefined) return undefined;
             const snapshot = await adapter.getBoardSnapshot(link.target.snapshotId);
             if (
               snapshot === undefined
@@ -1389,7 +1391,8 @@ export function createPostgresRuntimeComposition(
       const canvasSummary = async (boardId: string): Promise<CanvasSummary | undefined> => {
         const snapshot = await adapter.getLatestBoardSnapshot(boardId);
         if (snapshot === undefined || snapshot.document.projectId !== config.projectId) return undefined;
-        const record = await canvasStore.get(config.tenantId, config.projectId, boardId);
+        const record = await canvasStore.get(config.tenantId, config.projectId, boardId, { includeDeleted: true });
+        if (record?.deletedAt !== undefined) return undefined;
         if (record === undefined && boardId !== config.boardId) return undefined;
         const prototypes = Object.values(snapshot.document.elements).filter((element) => element.type === "ui" || element.type === "diagram");
         const first = prototypes[0];
@@ -1403,7 +1406,8 @@ export function createPostgresRuntimeComposition(
       const resolveBoard = async (raw: unknown) => {
         const scope = canvasBoardScope(raw, config.boardId);
         if (scope === undefined) return undefined;
-        if (scope.boardId !== config.boardId && await canvasStore.get(config.tenantId, config.projectId, scope.boardId) === undefined) return undefined;
+        const canvas = await canvasStore.get(config.tenantId, config.projectId, scope.boardId, { includeDeleted: true });
+        if (canvas?.deletedAt !== undefined || (scope.boardId !== config.boardId && canvas === undefined)) return undefined;
         const snapshot = await adapter.getLatestBoardSnapshot(scope.boardId);
         return snapshot?.document.projectId === config.projectId ? scope : undefined;
       };
@@ -1430,6 +1434,29 @@ export function createPostgresRuntimeComposition(
           const canvas = await canvasSummary(result.canvas.canvasId);
           if (canvas === undefined) throw new Error("Created Canvas could not be read.");
           return { canvas, replayed: result.replayed };
+        },
+        async delete(canvasId) {
+          const legacy = canvasId === config.boardId ? await canvasSummary(canvasId) : undefined;
+          return resource.sql.transaction(async (tx) => {
+            await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`canvas-lifecycle:${JSON.stringify([config.tenantId, config.projectId, canvasId])}`]);
+            const store = new PostgresCanvasStore(bindSqlClientToTransaction(tx));
+            const existing = await store.get(config.tenantId, config.projectId, canvasId, { includeDeleted: true });
+            if (existing?.deletedAt !== undefined) return true;
+            if (existing === undefined) {
+              if (legacy === undefined) return false;
+              await store.create(legacy);
+            }
+            // The lifecycle lock also covers legacy boards without a canvas catalog record.
+            const deleted = await store.delete(config.tenantId, config.projectId, canvasId, now());
+            const active = await tx.query(
+              `SELECT generation_id FROM canvas_generation_run
+               WHERE tenant_id = $1 AND project_id = $2 AND board_id = $3
+                 AND status = 'running' AND lease_expires_at > clock_timestamp() LIMIT 1`,
+              [config.tenantId, config.projectId, canvasId],
+            );
+            if (active.rowCount > 0) throw Object.assign(new Error("Canvas generation is still running."), { code: "canvas_busy" });
+            return deleted;
+          });
         },
       }, { projectId: config.projectId, actorId, now });
       const authorizeRequest = async (

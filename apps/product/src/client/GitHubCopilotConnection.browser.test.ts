@@ -7,7 +7,7 @@ import { expect, it, onTestFinished } from "vitest";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
-it("keeps the Copilot connection spinner rotating while waiting and clears it on success", async () => {
+it("keeps Copilot loading and action spinners rotating and fits desktop and mobile", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const connection = {
     enabled: true,
@@ -24,7 +24,12 @@ it("keeps the Copilot connection spinner rotating while waiting and clears it on
       open:true,models,accountAvailable:true,copilot:createGitHubCopilotClient(),copilotState:${JSON.stringify(connection)},onClose:()=>{}
     }));`;
   const testBodies: unknown[] = [];
+  const accountBodies: { method: string; body: unknown }[] = [];
+  let finishLoading: (() => void) | undefined;
   let finishTest: (() => void) | undefined;
+  let finishAction: (() => void) | undefined;
+  let initialLoading = true;
+  let disconnected = false;
   const cacheRoot = resolve(root, "node_modules/.cache/copilot-connection-tests");
   mkdirSync(cacheRoot, { recursive: true });
   const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
@@ -48,7 +53,9 @@ it("keeps the Copilot connection spinner rotating while waiting and clears it on
           if (!request.url?.startsWith("/api/")) return next();
           response.setHeader("content-type", "application/json");
           if (request.method === "GET" && request.url === "/api/account/github-copilot") {
-            response.end(JSON.stringify(connection));
+            const respond = () => response.end(JSON.stringify(disconnected ? { ...connection, connection: { version: 0, authorized: false, selected: false, timeoutMs: 180_000 } } : connection));
+            if (initialLoading) finishLoading = () => { initialLoading = false; respond(); };
+            else respond();
           } else if (request.method === "GET" && request.url === "/api/account/github-copilot/models") {
             response.end(JSON.stringify({ models: [{ id: "grok-4.6", name: "Grok 4.6" }] }));
           } else if (request.method === "POST" && request.url === "/api/account/github-copilot/test") {
@@ -56,6 +63,16 @@ it("keeps the Copilot connection spinner rotating while waiting and clears it on
             for await (const chunk of request) body += String(chunk);
             testBodies.push(JSON.parse(body));
             finishTest = () => response.end(JSON.stringify({ ok: true, models: ["grok-4.6"], message: "Connected. Verified GitHub Copilot generation with grok-4.6." }));
+          } else if ((request.method === "PUT" || request.method === "DELETE") && request.url === "/api/account/github-copilot") {
+            let body = "";
+            for await (const chunk of request) body += String(chunk);
+            accountBodies.push({ method: request.method, body: JSON.parse(body) });
+            finishAction = () => {
+              if (request.method === "DELETE") { disconnected = true; response.statusCode = 204; response.end(); }
+              else response.end(JSON.stringify(connection));
+            };
+          } else if (request.method === "POST" && request.url === "/api/auth/github-copilot/start") {
+            finishAction = () => { response.statusCode = 503; response.end(JSON.stringify({ error: { message: "Local fixture authorization unavailable." } })); };
           } else {
             response.statusCode = 404;
             response.end(JSON.stringify({ error: { message: "Unexpected local fixture request." } }));
@@ -79,8 +96,27 @@ it("keeps the Copilot connection spinner rotating while waiting and clears it on
     await page.goto(`http://127.0.0.1:${address.port}/test`);
     const testButton = page.getByRole("button", { name: "Test connection", exact: true });
     const useButton = page.getByRole("button", { name: "Use Copilot", exact: true });
-    const model = page.getByRole("dialog").locator("form select");
+    const dialog = page.getByRole("dialog");
+    const model = dialog.locator("form select");
+    await page.getByText("Loading GitHub Copilot…", { exact: true }).waitFor();
+    const loadingSpinner = page.getByRole("status").locator("svg.spin");
+    for (const reducedMotion of ["no-preference", "reduce"] as const) {
+      await page.emulateMedia({ reducedMotion });
+      expect(await loadingSpinner.evaluate((element: SVGElement) => element.getAnimations()[0]?.playState)).toBe("running");
+      const transform = await loadingSpinner.evaluate((element: SVGElement) => getComputedStyle(element).transform);
+      await expect.poll(() => loadingSpinner.evaluate((element: SVGElement) => getComputedStyle(element).transform)).not.toBe(transform);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    const loadingBounds = await page.getByRole("status").boundingBox();
+    expect(loadingBounds?.height).toBeLessThan(25);
+    expect(await dialog.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await dialog.screenshot({ path: resolve(output, "loading-mobile.png") });
+    await expect.poll(() => finishLoading !== undefined).toBe(true);
+    finishLoading!();
     await page.waitForFunction(() => [...document.querySelectorAll("button")].some(button => button.textContent === "Test connection" && !button.disabled));
+    await dialog.screenshot({ path: resolve(output, "connected-mobile.png") });
+    expect(await dialog.locator("footer button").count()).toBe(2);
+    await page.setViewportSize({ width: 1280, height: 1000 });
     expect(await model.inputValue()).toBe("grok-4.6");
     expect(await useButton.isEnabled()).toBe(false);
     await testButton.click();
@@ -120,6 +156,32 @@ it("keeps the Copilot connection spinner rotating while waiting and clears it on
     expect(await useButton.isEnabled()).toBe(true);
     expect(testBodies).toEqual([{ connection: { model: "grok-4.6", timeoutMs: 180_000 } }]);
     await page.getByRole("dialog").screenshot({ path: resolve(output, "connected.png") });
+    for (const [name, completedText] of [
+      ["Use Copilot", "GitHub Copilot is now selected for Canvas generation."],
+      ["Reconnect GitHub", "Local fixture authorization unavailable."],
+      ["Disconnect", "GitHub Copilot disconnected from Canvas."],
+    ] as const) {
+      finishAction = undefined;
+      const action = page.getByRole("button", { name, exact: true });
+      await action.click();
+      await expect.poll(() => finishAction !== undefined).toBe(true);
+      expect(await action.getAttribute("aria-busy")).toBe("true");
+      expect(await action.isEnabled()).toBe(false);
+      expect(await action.evaluate((element: HTMLButtonElement) => getComputedStyle(element).opacity)).toBe("1");
+      const actionSpinner = action.locator("svg.spin");
+      expect(await actionSpinner.evaluate((element: SVGElement) => element.getAnimations()[0]?.playState)).toBe("running");
+      const transform = await actionSpinner.evaluate((element: SVGElement) => getComputedStyle(element).transform);
+      await expect.poll(() => actionSpinner.evaluate((element: SVGElement) => getComputedStyle(element).transform)).not.toBe(transform);
+      finishAction!();
+      await page.getByText(completedText, { exact: true }).waitFor();
+      expect(await dialog.locator("svg.spin").count()).toBe(0);
+    }
+    expect(accountBodies).toEqual([
+      { method: "PUT", body: { expectedVersion: 3, connection: { model: "grok-4.6", timeoutMs: 180_000 } } },
+      { method: "DELETE", body: { expectedVersion: 3 } },
+    ]);
+    expect(await page.getByRole("button", { name: "Connect GitHub", exact: true }).isEnabled()).toBe(true);
+    expect(await page.getByText("canvas-test-user", { exact: true }).count()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

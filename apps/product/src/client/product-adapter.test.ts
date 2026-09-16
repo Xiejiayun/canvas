@@ -79,7 +79,7 @@ it.each([["local", "search"], ["http", "search"], ["desktop", "search"], ["http"
   const durableResult = { ...generationMeta, generation: { progress }, drafts: [{ generationId: "warning-run", revision: { revisionId: "warning-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "placed", transform: { x: 0, y: 0 } } }] };
   const bridge = { models: { generatePrototype: async () => result } } as unknown as CanvasDesktopBridge;
   const adapter = transport === "desktop" ? createDesktopProductAdapter(bridge) : transport === "http" ? createHttpProductAdapter({ fetch: async () => response(durableResult, 201) }) : createLlmProductAdapter({ fetch: async () => response(result) });
-  const prototype = await adapter.generate({ prompt: "Build a dashboard", artifactKind: "web", scope: "canvas", placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] });
+  const { prototype } = await adapter.generate({ prompt: "Build a dashboard", artifactKind: "web", scope: "canvas", placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] });
   expect(prototype).toMatchObject({ status: "draft", generationSteps: progress.steps, generationWarnings: progress.warnings, generationLabel: "Completed with warnings", generationProgress: 100 });
 });
 
@@ -103,7 +103,7 @@ describe("durable generation recovery", () => {
     expect(snapshot.prototypes[0]?.generationWarnings).toEqual(completedWithWarnings.warnings);
     const adapter = createHttpProductAdapter({ projectId: "project-demo", boardId: "board-demo", fetch: async () => response({ ...generationMeta, generation: { progress: completedWithWarnings }, drafts: [{ generationId: saved.generationId, revision: { revisionId: "saved-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "placed", transform: saved.anchor } }] }, 201) });
     let state = workspaceReducer(createInitialWorkspaceState(snapshot), { type: "generationResumed", placeholderId: saved.idempotencyKey });
-    const prototype = await adapter.resumeGeneration!({ generationId: saved.generationId, onProgress: (phase) => { state = workspaceReducer(state, { type: "generationProgressed", placeholderId: saved.idempotencyKey, phase }); } });
+    const { prototype } = await adapter.resumeGeneration!({ generationId: saved.generationId, onProgress: (phase) => { state = workspaceReducer(state, { type: "generationProgressed", placeholderId: saved.idempotencyKey, phase }); } });
     state = workspaceReducer(state, { type: "generationResolved", placeholderId: saved.idempotencyKey, prototype, prompt: { id: "prompt", role: "user", text: saved.intent, createdAt }, response: { id: "reply", role: "assistant", text: "Created draft", createdAt } });
     expect(state.prototypes[0]?.generationWarnings).toEqual(completedWithWarnings.warnings);
     expect(state.conversations.at(-1)?.generationProgress).toEqual(completedWithWarnings);

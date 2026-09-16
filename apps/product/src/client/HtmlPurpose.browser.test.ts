@@ -53,16 +53,16 @@ it("selects output purpose, browses Design pages, and edits the selected page wi
     await purpose.waitFor({ timeout: 15_000 }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
     expect(await purpose.inputValue()).toBe("auto");
     await purpose.selectOption("design");
-    expect(await page.getByText("逐页探索视觉设计与布局", { exact: true }).isVisible()).toBe(true);
+    expect(await purpose.inputValue()).toBe("design");
     await purpose.selectOption("prototype");
-    expect(await page.getByText("探索可以点击和切换的交互体验", { exact: true }).isVisible()).toBe(true);
+    expect(await purpose.inputValue()).toBe("prototype");
     const output = resolve(root, "../../output/html-app-quality"); mkdirSync(output, { recursive: true });
     await page.screenshot({ path: resolve(output, "purpose-home.png"), animations: "disabled" });
     await page.getByRole("button", { name: "Show workspace", exact: true }).click();
-    await purpose.waitFor();
-    expect(await purpose.inputValue()).toBe("auto");
+    expect(await page.locator('.chatbox-options select[aria-label="App output"]').inputValue()).toBe("auto");
     const prompt = page.locator('textarea[name="canvas-prompt"]');
     for (const value of ["auto", "design", "prototype"]) {
+      await page.getByLabel("Generation options", { exact: true }).click();
       await purpose.selectOption(value); await prompt.fill("Revise the selected page"); await page.getByRole("button", { name: "Send prompt", exact: true }).click();
     }
     expect((await page.evaluate("window.submissions")).map((value: { purpose?: string }) => value.purpose)).toEqual([undefined, "design", "prototype"]);

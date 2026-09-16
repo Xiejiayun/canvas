@@ -102,6 +102,12 @@ const routeCases = [
     body: { canvasId: "3a44cf0d-7422-46bb-97a2-4f6e01d20350", title: "New canvas", intent: "A new brief" },
   },
   {
+    name: "delete a Canvas",
+    handler: "workspace",
+    method: "DELETE",
+    url: "/api/projects/project-1/canvases/3a44cf0d-7422-46bb-97a2-4f6e01d20350",
+  },
+  {
     name: "workspace access",
     handler: "workspace",
     method: "GET",

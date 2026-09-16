@@ -42,6 +42,38 @@ describe("LocalSessionStore", () => {
     store.close();
   });
 
+  it("keeps a deleted canvas hidden after reopening and rejects delayed saves", () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-session-archive-"));
+    const databasePath = join(directory, "canvas.sqlite3");
+    let store: LocalSessionStore | undefined;
+    try {
+      store = new LocalSessionStore(databasePath);
+      store.setActiveAccount("google:subject-1");
+      store.save({ sessionId: "deleted", snapshot: snapshot() });
+      store.save({ sessionId: "retained", snapshot: snapshot("Keep this canvas") });
+      store.archive("deleted");
+      store.close();
+      store = new LocalSessionStore(databasePath);
+
+      expect(store.list().map((session) => session.sessionId)).toEqual(["retained"]);
+      expect(store.read("deleted")).toBeUndefined();
+      expect(store.read("retained")?.snapshot.projectName).toBe("Keep this canvas");
+      expect(() => store?.save({ sessionId: "deleted", snapshot: snapshot("Delayed autosave") })).toThrow(/has been deleted/u);
+      expect(store.read("deleted")).toBeUndefined();
+      const mutations = store.pendingSync().filter((mutation) => mutation.sessionId === "deleted");
+      expect(mutations).toHaveLength(1);
+      expect(mutations[0]?.payload).toEqual({
+        schemaVersion: 1,
+        localRevision: 2,
+        accountId: "google:subject-1",
+        archivedAt: expect.any(String),
+      });
+    } finally {
+      store?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("claims existing local sessions for the first connected account", () => {
     const store = new LocalSessionStore(":memory:");
     store.save({ sessionId: "session-1", snapshot: snapshot() });

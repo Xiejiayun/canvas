@@ -209,8 +209,9 @@ export class LocalSessionStore {
       throw new Error("Workspace snapshot exceeds the 50 MB local-session limit.");
     }
     const existing = this.#database.prepare(
-      "SELECT local_revision, created_at, account_id FROM desktop_session WHERE session_id = ?",
-    ).get(sessionId) as { local_revision: number; created_at: string; account_id: string | null } | undefined;
+      "SELECT local_revision, created_at, account_id, archived_at FROM desktop_session WHERE session_id = ?",
+    ).get(sessionId) as { local_revision: number; created_at: string; account_id: string | null; archived_at: string | null } | undefined;
+    if (existing?.archived_at != null) throw new Error("This local canvas has been deleted.");
     const now = new Date().toISOString();
     const localRevision = (existing?.local_revision ?? 0) + 1;
     const createdAt = existing?.created_at ?? now;
