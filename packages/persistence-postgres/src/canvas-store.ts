@@ -10,6 +10,7 @@ export interface CanvasRecord {
   intent: string;
   createdBy: string;
   createdAt: string;
+  deletedAt?: string;
 }
 
 export interface CanvasSummary extends CanvasRecord {
@@ -50,16 +51,17 @@ function fromRow(row: SqlRow): CanvasRecord {
     canvasId: text(row.canvas_id, "canvasId"), title: text(row.title, "title", 320),
     intent: intent(row.intent), createdBy: text(row.created_by, "createdBy"),
     createdAt: timestamp(row.created_at),
+    ...(row.deleted_at == null ? {} : { deletedAt: timestamp(row.deleted_at) }),
   };
 }
 
 export class PostgresCanvasStore {
   constructor(private readonly sql: SqlClient) {}
 
-  async get(tenantId: string, projectId: string, canvasId: string): Promise<CanvasRecord | undefined> {
+  async get(tenantId: string, projectId: string, canvasId: string, options: { includeDeleted?: boolean } = {}): Promise<CanvasRecord | undefined> {
     const result = await this.sql.query(
-      "SELECT * FROM canvas WHERE tenant_id = $1 AND project_id = $2 AND canvas_id = $3",
-      [text(tenantId, "tenantId"), text(projectId, "projectId"), text(canvasId, "canvasId")],
+      "SELECT * FROM canvas WHERE tenant_id = $1 AND project_id = $2 AND canvas_id = $3 AND ($4 OR deleted_at IS NULL)",
+      [text(tenantId, "tenantId"), text(projectId, "projectId"), text(canvasId, "canvasId"), options.includeDeleted === true],
     );
     return result.rows[0] === undefined ? undefined : fromRow(result.rows[0]);
   }
@@ -75,11 +77,19 @@ export class PostgresCanvasStore {
          WHERE board_id = c.canvas_id AND document->>'projectId' = c.project_id
          ORDER BY board_sequence DESC LIMIT 1
        ) snapshot ON TRUE
-       WHERE c.tenant_id = $1 AND c.project_id = $2
+       WHERE c.tenant_id = $1 AND c.project_id = $2 AND c.deleted_at IS NULL
        ORDER BY updated_at DESC, c.canvas_id ASC`,
       [text(tenantId, "tenantId"), text(projectId, "projectId")],
     );
     return result.rows.map((row) => ({ ...fromRow(row), updatedAt: timestamp(row.updated_at), prototypeCount: Number(row.prototype_count) }));
+  }
+
+  async delete(tenantId: string, projectId: string, canvasId: string, deletedAt: string): Promise<boolean> {
+    const result = await this.sql.query(
+      "UPDATE canvas SET deleted_at = COALESCE(deleted_at, $4) WHERE tenant_id = $1 AND project_id = $2 AND canvas_id = $3 RETURNING canvas_id",
+      [text(tenantId, "tenantId"), text(projectId, "projectId"), text(canvasId, "canvasId"), timestamp(deletedAt)],
+    );
+    return result.rowCount === 1;
   }
 
   async create(raw: CanvasRecord): Promise<{ canvas: CanvasRecord; replayed: boolean }> {
@@ -96,7 +106,7 @@ export class PostgresCanvasStore {
         [record.tenantId, record.projectId, record.canvasId, record.title, record.intent, record.createdBy, record.createdAt],
       );
       if (inserted.rows[0] !== undefined) return { canvas: fromRow(inserted.rows[0]), replayed: false };
-      const existing = await tx.query("SELECT * FROM canvas WHERE tenant_id = $1 AND project_id = $2 AND canvas_id = $3", [record.tenantId, record.projectId, record.canvasId]);
+      const existing = await tx.query("SELECT * FROM canvas WHERE tenant_id = $1 AND project_id = $2 AND canvas_id = $3 AND deleted_at IS NULL", [record.tenantId, record.projectId, record.canvasId]);
       const canvas = existing.rows[0] === undefined ? undefined : fromRow(existing.rows[0]);
       // createdAt belongs to the first successful server request, not the retry payload.
       if (canvas === undefined || !isDeepStrictEqual({ ...canvas, createdAt: record.createdAt }, record)) {

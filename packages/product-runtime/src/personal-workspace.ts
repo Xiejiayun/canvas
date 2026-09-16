@@ -95,7 +95,7 @@ export class PersonalWorkspaceDirectory {
         throw new Error("Personal workspace requires an owner membership.");
       }
       const canvases = new PostgresCanvasStore(bound);
-      if (await canvases.get(this.config.tenantId, scope.projectId, scope.boardId) === undefined) {
+      if (await canvases.get(this.config.tenantId, scope.projectId, scope.boardId, { includeDeleted: true }) === undefined) {
         const snapshot = await new PostgresPersistenceAdapter(bound).getLatestBoardSnapshot(scope.boardId);
         const first = Object.values(snapshot?.document.elements ?? {}).find((element) => element.type === "ui" || element.type === "diagram");
         const revision = first === undefined ? undefined : await new PostgresPrototypeArtifactStore(bound).getRevision(first.artifactRevisionId);

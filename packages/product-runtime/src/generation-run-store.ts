@@ -37,7 +37,7 @@ export interface GenerationRunStore {
   commitDraft(scope: GenerationRunScope, generationId: string, token: string, input: Parameters<WorkspaceProductPort["commitDraftSave"]>[0]): ReturnType<WorkspaceProductPort["commitDraftSave"]>;
 }
 export class GenerationRunError extends Error {
-  constructor(readonly code: "generation_already_running" | "generation_identity_conflict" | "generation_lease_lost", message: string) { super(message); }
+  constructor(readonly code: "generation_already_running" | "generation_identity_conflict" | "generation_lease_lost" | "canvas_deleted", message: string) { super(message); }
 }
 class GenerationDraftConflictRollback extends Error {
   constructor(readonly result: Extract<Awaited<ReturnType<WorkspaceProductPort["commitDraftSave"]>>, { status: "conflict" }>) {
@@ -162,6 +162,9 @@ export class PostgresGenerationRunStore implements GenerationRunStore {
   }
   async claim(input: GenerationRunScope & { generationId: string; prototypeId: string; actorId: string; request: Record<string, unknown> }) {
     return this.sql.transaction(async tx => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`canvas-lifecycle:${JSON.stringify(scopeValues(input))}`]);
+      const canvas = await tx.query("SELECT deleted_at FROM canvas WHERE tenant_id = $1 AND project_id = $2 AND canvas_id = $3", scopeValues(input));
+      if (canvas.rows[0]?.deleted_at != null) throw new GenerationRunError("canvas_deleted", "This canvas was deleted. Create a new canvas to generate again.");
       await tx.query(`INSERT INTO canvas_generation_run (tenant_id, project_id, board_id, generation_id, prototype_id, actor_id, request, status)
         VALUES ($1,$2,$3,$4,$5,$6,$7,'interrupted') ON CONFLICT DO NOTHING`, [...scopeValues(input, input.generationId), input.prototypeId, input.actorId, input.request]);
       const existing = await tx.query(`SELECT *, lease_expires_at > clock_timestamp() AS lease_active FROM canvas_generation_run WHERE ${runWhere} FOR UPDATE`, scopeValues(input, input.generationId));

@@ -121,25 +121,31 @@ export function GitHubCopilotConnection({ api, accountAvailable, accountId, acco
     });
   };
 
-  return <form onSubmit={save}>
-    <div className="desktop-account-intro"><strong>Use your GitHub Copilot subscription</strong><p>Authorize GitHub separately from your Canvas sign-in. Your available models and usage follow your Copilot plan.</p></div>
-    {desktop ? <div className="desktop-account-intro"><strong>Connect in your browser</strong><p>Sign in to the Canvas website with the same Google account{accountEmail === undefined ? " as this desktop app" : ` (${accountEmail})`}, then authorize GitHub. Return here and refresh the connection.</p></div> : null}
+  return <form className="copilot-connection" onSubmit={save}>
+    <p className="copilot-connection-description">Models and usage follow your Copilot plan.</p>
+    {desktop ? <details className="model-connection-help"><summary>Connect in your browser</summary><p>Sign in to the Canvas website with the same Google account{accountEmail === undefined ? " as this desktop app" : ` (${accountEmail})`}, then authorize GitHub. Return here and refresh the connection.</p></details> : null}
     {!accountAvailable ? <p className="desktop-settings-error" role="status">Sign in to Canvas with Google before connecting GitHub Copilot.</p> : null}
-    {accountAvailable && status === "loading" ? <p role="status"><LoaderCircle size={15} className="spin" />Loading GitHub Copilot…</p> : null}
+    {accountAvailable && status === "loading" ? <p className="model-connection-loading" role="status"><LoaderCircle size={15} className="spin" aria-hidden="true" /><span>Loading GitHub Copilot…</span></p> : null}
     {accountAvailable && state !== undefined && !enabled ? <p className="desktop-settings-error" role="status">GitHub Copilot is not configured on this server yet.</p> : null}
-    {hasConnection ? <div className="desktop-connected-account"><span><UserRound size={24} /></span><div><small>Connected GitHub account</small><strong>{state?.connection.githubUser?.login ?? "GitHub user"}</strong><p>{!authorized ? "Authorization expired. Reconnect GitHub to continue." : state?.connection.selected ? "Selected for Canvas generation" : "Choose a model and save to use Copilot"}</p></div>{authorized ? <CheckCircle2 size={19} /> : null}</div> : null}
+    {hasConnection ? <div className="copilot-account">
+      <div className="desktop-connected-account"><span><UserRound size={21} /></span><div><small>GitHub account</small><strong>{state?.connection.githubUser?.login ?? "GitHub user"}</strong><p>{!authorized ? "Authorization expired. Reconnect GitHub to continue." : state?.connection.selected ? "Selected for Canvas generation" : "Choose a model and save to use Copilot"}</p></div>{authorized ? <CheckCircle2 size={18} /> : null}</div>
+      <div className="copilot-account-actions">
+        {enabled ? <button type="button" aria-busy={status === "connecting"} disabled={busy} onClick={connect}>{status === "connecting" ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <ExternalLink size={14} />}Reconnect GitHub</button> : null}
+        {desktop ? <button type="button" aria-busy={status === "loading"} disabled={busy} onClick={() => run("loading", async () => { await refreshConnection.current?.refresh(); })}>{status === "loading" ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <RefreshCw size={14} />}Refresh connection</button> : null}
+        <button type="button" className="copilot-disconnect" aria-busy={status === "disconnecting"} disabled={busy} onClick={disconnect}>{status === "disconnecting" ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : null}Disconnect</button>
+      </div>
+    </div> : null}
     {accountAvailable && enabled && authorized ? <>
       <label><span>Copilot model</span><select required value={model} disabled={busy} onChange={(event) => { setModel(event.target.value); setVerified(undefined); }}><option value="" disabled>Choose a model</option>{model !== "" && !models.some((entry) => entry.id === model) ? <option value={model}>{model}</option> : null}{models.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
     </> : null}
-    <div className="desktop-security-note"><ShieldCheck size={16} /><span>GitHub credentials are encrypted on the server and never included in Canvas documents.</span></div>
+    <div className="desktop-security-note"><ShieldCheck size={16} /><span>Credentials are encrypted on the server and excluded from Canvas documents.</span></div>
     {error === undefined ? null : <p className="desktop-settings-error" role="alert">{error}</p>}
     {message === undefined ? null : <p className="desktop-settings-success" role="status"><CheckCircle2 size={15} />{message}</p>}
-    <footer style={{ flexWrap: "wrap" }}>
+    <footer>
       {!accountAvailable && onSignIn !== undefined ? <button type="button" onClick={onSignIn}>Sign in to Canvas</button> : null}
-      {desktop && accountAvailable ? <button type="button" className="secondary" disabled={busy} onClick={() => run("loading", async () => { await refreshConnection.current?.refresh(); })}><RefreshCw size={15} />Refresh connection</button> : null}
-      {hasConnection ? <button type="button" className="secondary" disabled={busy} onClick={disconnect}>{status === "disconnecting" ? <LoaderCircle size={15} className="spin" /> : null}Disconnect</button> : null}
-      {accountAvailable && enabled ? <button type="button" className="secondary" disabled={busy} onClick={connect}>{status === "connecting" ? <LoaderCircle size={15} className="spin" /> : <ExternalLink size={15} />}{hasConnection ? "Reconnect GitHub" : "Connect GitHub"}</button> : null}
-      {accountAvailable && enabled && authorized ? <><button type="button" className="secondary" aria-busy={status === "testing"} disabled={busy || !valid} onClick={test}>{status === "testing" ? <LoaderCircle size={15} className="spin" /> : <PlugZap size={15} />}Test connection</button><button type="submit" disabled={busy || !valid || verified !== signature}>{status === "saving" ? <LoaderCircle size={15} className="spin" /> : null}Use Copilot</button></> : null}
+      {desktop && accountAvailable && !hasConnection ? <button type="button" className="secondary" aria-busy={status === "loading"} disabled={busy} onClick={() => run("loading", async () => { await refreshConnection.current?.refresh(); })}>{status === "loading" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} />}Refresh connection</button> : null}
+      {accountAvailable && enabled && !hasConnection ? <button type="button" aria-busy={status === "connecting"} disabled={busy} onClick={connect}>{status === "connecting" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <ExternalLink size={15} />}Connect GitHub</button> : null}
+      {accountAvailable && enabled && authorized ? <><button type="button" className="secondary" aria-busy={status === "testing"} disabled={busy || !valid} onClick={test}>{status === "testing" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <PlugZap size={15} />}Test connection</button><button type="submit" aria-busy={status === "saving"} disabled={busy || !valid || verified !== signature}>{status === "saving" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : null}Use Copilot</button></> : null}
     </footer>
   </form>;
 }

@@ -3,6 +3,7 @@ import type { CanvasSummary } from "@societas/persistence-postgres";
 export interface CanvasCollectionPort {
   list(): Promise<CanvasSummary[]>;
   create(input: { canvasId: string; title: string; intent: string; createdBy: string; createdAt: string }): Promise<{ canvas: CanvasSummary; replayed: boolean }>;
+  delete(canvasId: string): Promise<boolean>;
 }
 
 export function canvasView(canvas: CanvasSummary) {
@@ -15,7 +16,7 @@ export function requestPath(raw: unknown): string | undefined {
 }
 
 export function isCanvasCollectionRequest(raw: unknown): boolean {
-  return /^\/api\/projects\/[^/]+\/canvases(?:\?|$)/u.test(requestPath(raw) ?? "");
+  return /^\/api\/projects\/[^/]+\/canvases(?:\/|\?|$)/u.test(requestPath(raw) ?? "");
 }
 
 export function withoutCanvasBoardQuery(raw: unknown): unknown {
@@ -50,8 +51,17 @@ export function createCanvasCollectionHandler(port: CanvasCollectionPort, config
     const reject = (statusCode: number, code: string, message: string) => ({ statusCode, body: { rejection: { code, message } } });
     if (typeof raw !== "object" || raw === null || !("method" in raw)) return reject(400, "invalid_request", "Canvas request is invalid.");
     try {
-      const match = /^\/api\/projects\/([^/]+)\/canvases$/u.exec((requestPath(raw) ?? "").split("?", 1)[0]!);
+      const match = /^\/api\/projects\/([^/]+)\/canvases(?:\/([^/]+))?$/u.exec((requestPath(raw) ?? "").split("?", 1)[0]!);
       if (match === null || decodeURIComponent(match[1]!) !== config.projectId) return reject(404, "resource_not_found", "Resource not found.");
+      if (match[2] !== undefined) {
+        if (raw.method !== "DELETE") return reject(405, "method_not_allowed", "Individual canvases support DELETE.");
+        if ("body" in raw && raw.body !== undefined) return reject(400, "invalid_request", "Canvas deletion cannot contain a body.");
+        const canvasId = decodeURIComponent(match[2]);
+        if (canvasId.trim() !== canvasId || canvasId.length === 0 || canvasId.length > 240) return reject(400, "invalid_canvas", "Canvas id is invalid.");
+        return await port.delete(canvasId)
+          ? { statusCode: 200, body: { deleted: true, canvasId }, headers: { "cache-control": "no-store" } }
+          : reject(404, "resource_not_found", "Canvas was not found.");
+      }
       if (raw.method === "GET") {
         if ("body" in raw && raw.body !== undefined) return reject(400, "invalid_request", "GET Canvas requests cannot contain a body.");
         return { statusCode: 200, body: { canvases: (await port.list()).map(canvasView) }, headers: { "cache-control": "no-store" } };
@@ -69,6 +79,7 @@ export function createCanvasCollectionHandler(port: CanvasCollectionPort, config
       if (typeof error === "object" && error !== null && "code" in error) {
         if (error.code === "idempotency_conflict") return reject(409, "canvas_already_exists", "Canvas id was already used with different details.");
         if (error.code === "invalid_input") return reject(400, "invalid_canvas", "Canvas details are invalid.");
+        if (error.code === "canvas_busy") return reject(409, "canvas_busy", "This canvas is still generating. Wait for it to finish or stop generation before deleting it.");
       }
       if (error instanceof URIError) return reject(400, "invalid_request", "Canvas path is invalid.");
       throw error;

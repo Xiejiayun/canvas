@@ -64,9 +64,6 @@
 .canvas-skill-shell .assistant-message.user p { border-color: #dce5d6; background: #f0f4ed; color: var(--ui-ink); }
 .canvas-skill-shell .assistant-day { color: var(--ui-muted); font-size: 11px; font-weight: 500; }
 .canvas-skill-shell .assistant-day::before, .canvas-skill-shell .assistant-day::after { background: var(--ui-line); }
-.canvas-skill-shell .assistant-created, .canvas-skill-shell .assistant-created time { color: var(--ui-muted); }
-.canvas-skill-shell .assistant-created strong { color: var(--ui-ink); font-weight: 550; }
-.canvas-skill-shell .assistant-created > span { background: var(--ui-accent-soft); color: var(--ui-accent); }
 .canvas-skill-shell .assistant-review { border-color: var(--ui-line); border-radius: var(--ui-radius); }
 .canvas-skill-shell .assistant-review > summary { background: var(--ui-panel); color: var(--ui-ink); }
 .canvas-skill-shell .assistant-review > summary > span { font-size: 12px; font-weight: 550; }

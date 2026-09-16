@@ -1,0 +1,152 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
+const now = "2026-09-16T08:00:00.000Z";
+const actor = { actorId: "owner-1", email: "owner@example.com", displayName: "Canvas designer", authMethod: "google" };
+const access = { projectId: "project-1", actor, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
+const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
+  createRoot(document.getElementById('root')).render(React.createElement(App,{authUser:${JSON.stringify(actor)},initialWorkspaceAccess:${JSON.stringify(access)}}));`;
+
+describe("canvas deletion through App and the HTTP session client", () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const cacheRoot = resolve(root, "node_modules/.cache/canvas-deletion-tests");
+  let cacheDir: string;
+  let vite: Awaited<ReturnType<typeof createServer>>;
+  let browser: Awaited<ReturnType<typeof chromium.launch>>;
+  let url: string;
+  // This HTTP fixture persists across page reloads. PostgreSQL deletion is covered separately.
+  const canvases = new Map<string, { canvasId: string; projectId: string; title: string; intent: string; prototypeCount: number; createdAt: string; updatedAt: string }>();
+  const deleted: string[] = [];
+  const workspaceReads: Array<string | null> = [];
+  let canvasLists = 0;
+  let failedGeneration = false;
+
+  beforeEach(() => {
+    canvases.clear();
+    deleted.length = 0;
+    workspaceReads.length = 0;
+    canvasLists = 0;
+    failedGeneration = false;
+    for (const [canvasId, title] of [["default-canvas", "未完成的画布"], ["retained-canvas", "保留的画布"]]) {
+      canvases.set(canvasId!, { canvasId: canvasId!, projectId: "project-1", title: title!, intent: "Original canvas prompt", prototypeCount: 0, createdAt: now, updatedAt: now });
+    }
+  });
+
+  beforeAll(async () => {
+    mkdirSync(cacheRoot, { recursive: true });
+    cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+    vite = await createServer({
+      root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+      plugins: [{
+        name: "canvas-deletion-test",
+        resolveId(id) { if (id === "virtual:canvas-deletion-test") return "\0canvas-deletion-test"; },
+        load(id) { if (id === "\0canvas-deletion-test") return fixture; },
+        configureServer(server) {
+          server.middlewares.use(async (request, response, next) => {
+            const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
+            const path = requestUrl.pathname;
+            if (path === "/test") {
+              response.setHeader("content-type", "text/html");
+              response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Canvas deletion integration</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:canvas-deletion-test"></script></body></html>'));
+              return;
+            }
+            if (!path.startsWith("/api/")) return next();
+            response.setHeader("content-type", "application/json");
+            const json = (value: unknown) => response.end(JSON.stringify(value));
+            if (path === "/api/projects/project-1/canvases" && request.method === "GET") { canvasLists += 1; json({ canvases: [...canvases.values()] }); return; }
+            if (path.startsWith("/api/projects/project-1/canvases/") && request.method === "DELETE") {
+              const canvasId = decodeURIComponent(path.split("/").at(-1)!);
+              if (canvases.delete(canvasId)) { deleted.push(canvasId); json({ canvasId, deleted: true }); return; }
+            }
+            if (path === "/api/projects/project-1/workspace") {
+              const requestedBoard = requestUrl.searchParams.get("boardId");
+              workspaceReads.push(requestedBoard);
+              const boardId = requestedBoard ?? "default-canvas";
+              const canvas = canvases.get(boardId);
+              if (canvas !== undefined) {
+                json({ boardId, board: { boardRevision: 0, contextRevisionId: "context-1" }, canvas, prototypes: [], frames: [], generations: failedGeneration && boardId === "default-canvas" ? [{ generationId: "failed-generation", prototypeId: "failed-prototype", intent: canvas.intent, createdAt: now, updatedAt: now, kind: "diagram", status: "failed", anchor: { x: 0, y: 0 }, pagePreviews: [], canResume: true, failure: { message: "Generation failed before creating a preview." } }] : [] });
+                return;
+              }
+              response.statusCode = 404;
+              json({ rejection: { code: "canvas_not_found", message: "Project workspace was not found." } });
+              return;
+            }
+            if (path === "/api/projects/project-1/membership") { json({ membership: access }); return; }
+            if (path === "/api/projects/project-1/presence") {
+              // Avoid a tight long-poll loop while the real workspace is mounted.
+              setTimeout(() => json({ presence: { revision: 1, selfActorId: actor.actorId, members: [{ ...actor, email: undefined, authMethod: undefined, role: "owner", activity: "active", selection: { nodeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 }, updatedAt: now, sessionCount: 1 }] } }), 100);
+              return;
+            }
+            if (path.includes("/presence/sessions")) { json({}); return; }
+            if (path.endsWith("/presence/jobs")) { json({ jobs: [] }); return; }
+            if (path === "/api/projects/project-1/context") {
+              json({ context: { id: "context-1", projectId: "project-1", revisionNumber: 1, projectGoals: [], targetAudiences: [], brandVoice: [], semanticRationale: [], accessibilityPolicy: { minimumContrastRatio: 4.5, requireKeyboardNavigation: true, respectReducedMotion: true, minimumTargetSizePx: 44, requireAltText: true }, forbiddenPatterns: [], createdBy: actor.actorId, createdAt: now } });
+              return;
+            }
+            response.statusCode = 404;
+            json({ rejection: { code: "test_endpoint_unused", message: "This endpoint is outside the browser fixture." } });
+          });
+        },
+      }],
+      server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
+    });
+    await vite.listen();
+    const address = vite.httpServer!.address();
+    if (!address || typeof address === "string") throw new Error("The canvas deletion test server has no port.");
+    url = `http://127.0.0.1:${address.port}/test`;
+    const executablePath = [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(path => path && existsSync(path));
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    await vite?.close();
+    if (cacheDir !== undefined) {
+      if (dirname(cacheDir) !== cacheRoot) throw new Error("The Vite cache escaped its cleanup directory.");
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it.each(["empty", "failed"])("removes the current %s canvas and keeps the home clear after reload", async mode => {
+    failedGeneration = mode === "failed";
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error: Error) => errors.push(error.message));
+    try {
+      await page.goto(`${url}?canvasId=default-canvas&view=canvas`);
+      await page.getByRole("button", { name: "Back to sessions", exact: true }).waitFor({ timeout: 20_000 });
+      expect(await page.locator(".session-meta h1").textContent()).toBe("未完成的画布");
+      await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+      const remove = page.getByRole("button", { name: "删除 未完成的画布", exact: true });
+      await remove.waitFor();
+      await remove.click();
+      await page.getByRole("dialog", { name: "删除这个画布？", exact: true }).getByRole("button", { name: "删除画布", exact: true }).click();
+      await expect.poll(() => remove.count()).toBe(0);
+      expect(deleted).toEqual(["default-canvas"]);
+      expect([...canvases.keys()]).toEqual(["retained-canvas"]);
+      expect(new URL(page.url()).searchParams.has("canvasId")).toBe(false);
+      expect(new URL(page.url()).searchParams.has("view")).toBe(false);
+      expect(await page.getByRole("textbox", { name: "Creation prompt", exact: true }).inputValue()).toBe("");
+
+      workspaceReads.length = 0;
+      const previousLists = canvasLists;
+      await page.reload();
+      await page.getByRole("button", { name: "删除 保留的画布", exact: true }).waitFor();
+      expect(canvasLists).toBeGreaterThan(previousLists);
+      expect(await remove.count()).toBe(0);
+      expect(await page.getByText("Project workspace was not found.", { exact: true }).count()).toBe(0);
+      expect(workspaceReads).not.toContain(null);
+      expect(workspaceReads).not.toContain("default-canvas");
+      expect(await page.getByRole("textbox", { name: "Creation prompt", exact: true }).inputValue()).toBe("");
+
+      await page.goto(`${url}?canvasId=default-canvas&view=canvas`);
+      await page.getByText("Project workspace was not found.", { exact: true }).waitFor();
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 60_000);
+});

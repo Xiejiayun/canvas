@@ -29,6 +29,17 @@ describe("durable Web canvas catalog", () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ rejection: { message: "Database temporarily unavailable" } }, { status: 503 }));
     await expect(createCanvasSessionsClient("project-1", fetcher).list()).rejects.toThrow("Database temporarily unavailable");
   });
+
+  it("deletes the selected canvas with its project scope and verifies the acknowledgement", async () => {
+    const canvasId = "legacy:canvas/a";
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ deleted: true, canvasId }));
+    await expect(createCanvasSessionsClient("project-1", fetcher).delete(canvasId)).resolves.toBeUndefined();
+    expect(fetcher).toHaveBeenCalledWith("/api/projects/project-1/canvases/legacy%3Acanvas%2Fa", expect.objectContaining({ method: "DELETE", credentials: "same-origin", cache: "no-store" }));
+    fetcher.mockResolvedValue(Response.json({ deleted: true, canvasId: "different" }));
+    await expect(createCanvasSessionsClient("project-1", fetcher).delete(canvasId)).rejects.toThrow("Canvas deletion could not be confirmed");
+    fetcher.mockResolvedValue(Response.json({ rejection: { message: "This canvas is still generating." } }, { status: 409 }));
+    await expect(createCanvasSessionsClient("project-1", fetcher).delete(canvasId)).rejects.toThrow("This canvas is still generating.");
+  });
 });
 
 it("scopes requests without dropping existing query parameters or changing legacy paths", () => {

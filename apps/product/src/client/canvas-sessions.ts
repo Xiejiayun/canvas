@@ -39,8 +39,8 @@ function session(value: unknown, projectId: string): CanvasSession {
 
 export function createCanvasSessionsClient(projectId: string, fetcher: typeof fetch = fetch) {
   const path = `/api/projects/${encodeURIComponent(projectId)}/canvases`;
-  const request = async (init?: RequestInit) => {
-    const response = await fetcher(path, { cache: "no-store", credentials: "same-origin", ...init });
+  const request = async (init?: RequestInit, requestPath = path) => {
+    const response = await fetcher(requestPath, { cache: "no-store", credentials: "same-origin", ...init });
     const body = object(await response.json());
     if (!response.ok) {
       const rejection = body["rejection"];
@@ -61,6 +61,10 @@ export function createCanvasSessionsClient(projectId: string, fetcher: typeof fe
       const created = session((await request({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) }))["canvas"], projectId);
       if (created.canvasId !== input.canvasId) throw new Error("Created canvas does not match the requested canvas.");
       return created;
+    },
+    async delete(canvasId: string): Promise<void> {
+      const result = await request({ method: "DELETE" }, `${path}/${encodeURIComponent(canvasId)}`);
+      if (result["deleted"] !== true || result["canvasId"] !== canvasId) throw new Error("Canvas deletion could not be confirmed. Try again.");
     },
   };
 }

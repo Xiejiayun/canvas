@@ -851,6 +851,9 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   registerGetRoute(app, "/api/projects/:projectId/workspace", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/canvases", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/canvases", handlers.workspace, auth);
+  app.delete("/api/projects/:projectId/canvases/:canvasId", auth === undefined ? {} : { onRequest: authenticateCookieOnRequest(auth) }, async (request, reply) => callApiHandler(handlers.workspace, {
+    method: request.method, path: request.raw.url, ...(request.body === undefined ? {} : { body: request.body }),
+  }, request, reply, auth));
   registerGetRoute(app, "/api/projects/:projectId/membership", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/context", handlers.workspace, auth);
