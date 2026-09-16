@@ -23,7 +23,7 @@ describe("Web and Mobile prototype experience", () => {
     editedField.label = "Verified email";
     let sent: unknown;
     const bridge = { models: { generatePrototype: async (input: unknown) => { sent = input; return { document: edited, providerId: "github-copilot" }; } } } as unknown as CanvasDesktopBridge;
-    const result = await createDesktopProductAdapter(bridge).generate({ prompt: "Rename only the email field label", scope: "selection", placeholderId: "progress-only", anchor: { x: 900, y: 0 }, currentPrototype: prototype, pageId, selectedNodeIds: [field.id] });
+    const { prototype: result } = await createDesktopProductAdapter(bridge).generate({ prompt: "Rename only the email field label", scope: "selection", placeholderId: "progress-only", anchor: { x: 900, y: 0 }, currentPrototype: prototype, pageId, selectedNodeIds: [field.id] });
     expect(sent).toEqual({ intent: "Rename only the email field label", prototypeId: document.prototypeId, artifactKind: preset, artifactEdit: { document, scope: "selection", pageId, semanticObjectIds: [field.id] } });
     expect(result.id).toBe(prototype.id);
     expect(prototypeDocumentForContext(result)).toEqual(edited);

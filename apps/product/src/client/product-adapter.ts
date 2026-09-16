@@ -59,8 +59,8 @@ export interface ProductAdapter {
   loadProjectContext(): Promise<ProjectContextRevision>;
   saveProjectContext(request: ProjectContextSaveRequest): Promise<ProjectContextRevision>;
   createWorkspace(request: EntryRequest): Promise<WorkspaceSnapshot>;
-  generate(request: GenerationRequest): Promise<Prototype>;
-  resumeGeneration?(request: ResumeGenerationRequest): Promise<Prototype>;
+  generate(request: GenerationRequest): Promise<PrototypeGenerationResult>;
+  resumeGeneration?(request: ResumeGenerationRequest): Promise<PrototypeGenerationResult>;
   saveDraft(prototype: Prototype): Promise<DraftSaveResult>;
   keep(prototype: Prototype): Promise<Prototype>;
   discard(prototype: Prototype): Promise<void>;
@@ -104,6 +104,13 @@ export type ProjectContextSaveRequest = Pick<
 };
 
 export interface DraftSaveResult {
+  prototype: Prototype;
+  boardId?: string;
+  boardRevision?: number;
+  contextRevisionId?: string;
+}
+
+export interface PrototypeGenerationResult {
   prototype: Prototype;
   boardId?: string;
   boardRevision?: number;
@@ -332,20 +339,20 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
           result.variantModelRoute = { providerId: "deterministic-demo", modelId: request.modelId, displayName: request.modelId };
         }
         variantNumber += 1;
-        return finishFixtureGeneration(request, result);
+        return { prototype: finishFixtureGeneration(request, result) };
       }
       if (request.currentPrototype !== undefined && request.scope !== "canvas" && request.scope !== "generate-here") {
         const revised = revisedPrototype(request.currentPrototype, request.prompt, request.selectedNodeIds);
-        return finishFixtureGeneration(request, revised);
+        return { prototype: finishFixtureGeneration(request, revised) };
       }
       const normalized = request.prompt.toLowerCase();
-      if (normalized.includes("mobile") || normalized.includes("app")) return finishFixtureGeneration(request, createMobilePrototype(request.placeholderId, request.prompt, request.anchor));
-      if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("site")) return finishFixtureGeneration(request, createWebPrototype(request.placeholderId, request.prompt, request.anchor));
+      if (normalized.includes("mobile") || normalized.includes("app")) return { prototype: finishFixtureGeneration(request, createMobilePrototype(request.placeholderId, request.prompt, request.anchor)) };
+      if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("site")) return { prototype: finishFixtureGeneration(request, createWebPrototype(request.placeholderId, request.prompt, request.anchor)) };
       const diagramType = diagramTypeForIntent(request.prompt);
       if (diagramType !== undefined || normalized.includes("diagram") || request.prompt.includes("图")) {
-        return finishFixtureGeneration(request, createDiagramPrototype(request.placeholderId, request.prompt, request.anchor, diagramType ?? "architecture"));
+        return { prototype: finishFixtureGeneration(request, createDiagramPrototype(request.placeholderId, request.prompt, request.anchor, diagramType ?? "architecture")) };
       }
-      return finishFixtureGeneration(request, createBlankPrototype(request.placeholderId, request.prompt, request.anchor));
+      return { prototype: finishFixtureGeneration(request, createBlankPrototype(request.placeholderId, request.prompt, request.anchor)) };
     },
     async saveDraft(prototype) { return { prototype: structuredClone(prototype) }; },
     async loadArtifactHistory() { throw new Error("Artifact history requires the durable Product runtime."); },
@@ -473,13 +480,15 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
         semanticObjectIds: request.scope === "selection" ? request.selectedNodeIds : [],
       }, current.id, requestedKind);
       const generated = await generateLlmPrototype(fetcher, request.prompt, current?.id ?? request.placeholderId, current === undefined ? request.anchor : { x: current.x, y: current.y }, requestedKind, options.connection?.(), endpoint, request.onProgress, request.onInteraction, artifactEdit, request);
-      if (current === undefined) return generated;
+      if (current === undefined) return { prototype: generated };
       return {
-        ...current, ...generated, x: current.x, y: current.y, locked: current.locked,
-        artifactRevisionId: current.artifactRevisionId, version: current.version + 1,
-        ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") ? { deviceFrame: generated.deviceFrame } : {}),
-        ...(current.kind === "diagram" && generated.kind === "diagram" ? { width: current.width, height: current.height } : {}),
-        ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") && generated.pages.some((page) => page.id === current.activePageId) ? { activePageId: current.activePageId } : {}),
+        prototype: {
+          ...current, ...generated, x: current.x, y: current.y, locked: current.locked,
+          artifactRevisionId: current.artifactRevisionId, version: current.version + 1,
+          ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") ? { deviceFrame: generated.deviceFrame } : {}),
+          ...(current.kind === "diagram" && generated.kind === "diagram" ? { width: current.width, height: current.height } : {}),
+          ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") && generated.pages.some((page) => page.id === current.activePageId) ? { activePageId: current.activePageId } : {}),
+        },
       };
     },
     keep: fixture.keep,
@@ -1144,7 +1153,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       const modifiesExisting = generation.scope === "prototype" || generation.scope === "page" || generation.scope === "selection";
       const kind = modifiesExisting && generation.currentPrototype?.kind === "mobile" ? "mobile" : modifiesExisting && generation.currentPrototype?.kind === "web" ? "web" : modifiesExisting && generation.currentPrototype?.kind === "diagram" ? generation.currentPrototype.diagramType : generation.artifactKind ?? generationKind(generation.prompt);
       const scope = generation.scope === "canvas" || generation.scope === "generate-here" ? "project" : generation.scope;
-      return (await create(
+      return create(
         generation.prompt,
         kind,
         scope,
@@ -1159,7 +1168,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
         undefined,
         generation.imageReferences,
         generation.purpose,
-      )).prototype;
+      );
     },
     async resumeGeneration(resume) {
       let progress: PrototypeGenerationProgress | undefined;
@@ -1174,7 +1183,12 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       const generated = draft(drafts[0]);
       if (generated.generationId !== resume.generationId) throw new Error("Product API returned another generation's Draft.");
       const prototype = prototypeFromRevision(generated.revision, generated.placement, generated.generationId);
-      return { ...prototype, ...(progress === undefined ? {} : generationProgressFields(progress)) };
+      return {
+        prototype: { ...prototype, ...(progress === undefined ? {} : generationProgressFields(progress)) },
+        boardId: string(body["boardId"]),
+        boardRevision: safeInteger(body["boardRevision"]),
+        contextRevisionId: string(body["contextRevisionId"]),
+      };
     },
     async saveDraft(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
