@@ -38,7 +38,7 @@ describe("progressive page generation", () => {
     const adapter = createLlmProductAdapter({ fetch: async () => new Response(new ReadableStream<Uint8Array>({ start(value) { controller = value; } }), { headers: { "content-type": "application/x-ndjson" } }) });
     const onProgress = (phase: GenerationProgressUpdate) => { state = workspaceReducer(state, { type: "generationProgressed", placeholderId: "pending", phase }); };
     const resolved = vi.fn();
-    const pending = adapter.generate({ prompt: "Build two pages", scope: "canvas", artifactKind: "mobile", placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [], onProgress }).then((prototype) => {
+    const pending = adapter.generate({ prompt: "Build two pages", scope: "canvas", artifactKind: "mobile", placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [], onProgress }).then(({ prototype }) => {
       state = workspaceReducer(state, { type: "generationResolved", placeholderId: "pending", prototype, prompt: { id: "prompt", role: "user", text: "Build two pages", createdAt: "now" }, response: { id: "reply", role: "assistant", text: "Done", createdAt: "now" } });
       resolved();
     });

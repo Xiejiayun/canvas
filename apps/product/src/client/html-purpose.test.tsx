@@ -24,7 +24,7 @@ it("keeps the optional purpose through local, Desktop and durable generation, pr
     const durable = createHttpProductAdapter({ fetch: async (_url, init) => { seen.push(JSON.parse(String(init?.body))); return response(generation); } });
     const request = { prompt: "Create these pages", artifactKind: "web" as const, scope: "canvas" as const, placeholderId: "design", anchor: { x: 0, y: 0 }, selectedNodeIds: [], ...(purpose === undefined ? {} : { purpose }) };
     for (const adapter of [local, desktop, durable]) {
-      const prototype = await adapter.generate(request);
+      const { prototype } = await adapter.generate(request);
       expect(prototypeDocumentForContext(prototype)).toMatchObject({ purpose: "design", entrypoint: "index.html", files: document.files });
       await adapter.createWorkspace({ intent: request.prompt, preset: "web", placeholderId: "design", anchor: request.anchor, ...(purpose === undefined ? {} : { purpose }) });
     }

@@ -114,7 +114,7 @@ describe("native HTML App client lifecycle", () => {
     const sent: unknown[] = [];
     const adapter = transport === "desktop" ? createDesktopProductAdapter({ models: { generatePrototype: async (request: unknown) => { sent.push(request); return { document, providerId: "test" }; } } } as unknown as CanvasDesktopBridge)
       : createLlmProductAdapter({ fetch: async (_url, init) => { sent.push(JSON.parse(String(init?.body))); return { ok: true, status: 200, json: async () => ({ document }) }; } });
-    const edited = await adapter.generate({ prompt: "Improve the reservation interaction", scope: "prototype", placeholderId: "edit-1", anchor: { x: 0, y: 0 }, currentPrototype: input, selectedNodeIds: [] });
+    const { prototype: edited } = await adapter.generate({ prompt: "Improve the reservation interaction", scope: "prototype", placeholderId: "edit-1", anchor: { x: 0, y: 0 }, currentPrototype: input, selectedNodeIds: [] });
     expect(sent[0]).toMatchObject({ prototypeId: "app-1", artifactKind: "web", artifactEdit: { document: app(), scope: "prototype", semanticObjectIds: [] } });
     expect(prototypeDocumentForContext(edited)).toEqual(document);
   });

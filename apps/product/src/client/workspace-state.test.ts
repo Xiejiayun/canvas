@@ -24,6 +24,48 @@ function durableSnapshot(): WorkspaceSnapshot {
 }
 
 describe("workspace reducer", () => {
+  it("updates the board revision together with a newly generated artifact", () => {
+    const state = workspaceReducer(createInitialWorkspaceState({ ...snapshot(), boardId: "board-1", boardRevision: 1, contextRevisionId: "context-1" }), {
+      type: "generationStarted", placeholderId: "pending", anchor: { x: 800, y: 0 }, label: "Second diagram",
+    });
+    const prototype = { ...createMobilePrototype("second", "Second artifact", { x: 800, y: 0 }), boardElementId: "element-2", artifactRevisionId: "revision-2" };
+    const completed = workspaceReducer(state, {
+      type: "generationResolved", placeholderId: "pending", prototype,
+      boardId: "board-1", boardRevision: 2, contextRevisionId: "context-2",
+      prompt: { id: "prompt", role: "user", text: "Generate another artifact", createdAt: "now" },
+      response: { id: "reply", role: "assistant", text: "Created", createdAt: "now" },
+    });
+    expect(completed).toMatchObject({ boardId: "board-1", boardRevision: 2, contextRevisionId: "context-2", selection: { prototypeId: "second" } });
+    expect(completed.prototypes.find((item) => item.id === "second")).toMatchObject({ boardElementId: "element-2", artifactRevisionId: "revision-2" });
+    expect(completed.busyGenerationIds).toEqual([]);
+  });
+
+  it("keeps the newest board revision when concurrent generations finish out of order", () => {
+    let state = createInitialWorkspaceState({ ...snapshot(), boardId: "board-1", boardRevision: 1, contextRevisionId: "context-1" });
+    for (const placeholderId of ["pending-2", "pending-3"]) state = workspaceReducer(state, { type: "generationStarted", placeholderId, anchor: { x: 800, y: 0 }, label: placeholderId });
+    for (const revision of [3, 2]) state = workspaceReducer(state, {
+      type: "generationResolved", placeholderId: `pending-${revision}`, prototype: createMobilePrototype(`result-${revision}`, "Generated", { x: 800, y: 0 }),
+      boardId: "board-1", boardRevision: revision, contextRevisionId: `context-${revision}`,
+      prompt: { id: `prompt-${revision}`, role: "user", text: "Generate", createdAt: "now" },
+      response: { id: `reply-${revision}`, role: "assistant", text: "Created", createdAt: "now" },
+    });
+    expect(state).toMatchObject({ boardId: "board-1", boardRevision: 3, contextRevisionId: "context-3" });
+    expect(state.prototypes.map((item) => item.id)).toEqual(["mobile-1", "result-2", "result-3"]);
+    expect(state.busyGenerationIds).toEqual([]);
+  });
+
+  it("ignores a generation result from another board even if its placeholder matches", () => {
+    const state = workspaceReducer(createInitialWorkspaceState({ ...snapshot(), boardId: "current-board", boardRevision: 1 }), {
+      type: "generationStarted", placeholderId: "pending", anchor: { x: 800, y: 0 }, label: "Generate",
+    });
+    expect(workspaceReducer(state, {
+      type: "generationResolved", placeholderId: "pending", prototype: createMobilePrototype("foreign", "Other board", { x: 800, y: 0 }),
+      boardId: "other-board", boardRevision: 5, contextRevisionId: "other-context",
+      prompt: { id: "prompt", role: "user", text: "Generate", createdAt: "now" },
+      response: { id: "reply", role: "assistant", text: "Created", createdAt: "now" },
+    })).toBe(state);
+  });
+
   it("rejects a previous board response during the new canvas creation window", () => {
     const creating = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending-B", anchor: { x: 0, y: 0 } });
     const lateA = workspaceReducer(creating, { type: "workspaceReconciled", snapshot: { ...snapshot(), boardId: "A" } });

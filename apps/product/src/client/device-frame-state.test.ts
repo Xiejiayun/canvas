@@ -108,7 +108,7 @@ describe("device frame selection", () => {
     const current = { ...prototype("html"), deviceFrame: "iphone-13" };
     const edited = { ...htmlDocument(), defaultViewport: { width: 800, height: 900 } };
     const adapter = createLlmProductAdapter({ fetch: async () => ({ ok: true, status: 200, json: async () => ({ document: edited, providerId: "test" }) }) });
-    const generated = await adapter.generate({ prompt: "Use a wider viewport", scope: "prototype", currentPrototype: current, placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] });
+    const { prototype: generated } = await adapter.generate({ prompt: "Use a wider viewport", scope: "prototype", currentPrototype: current, placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] });
     expect(generated).toMatchObject({ defaultViewport: { width: 800, height: 900 } });
     expect((generated as UiPrototype).deviceFrame).toBeUndefined();
   });

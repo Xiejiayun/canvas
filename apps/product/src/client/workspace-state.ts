@@ -108,7 +108,7 @@ export type WorkspaceAction =
   | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size }
   | { type: "generationResumed"; placeholderId: string }
   | { type: "generationProgressed"; placeholderId: string; phase: GenerationProgressUpdate }
-  | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
+  | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry; boardId?: string; boardRevision?: number; contextRevisionId?: string }
   | { type: "artifactEditResolved"; placeholderId: string; prototype: Prototype; basePrototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
   | { type: "generationFailed"; placeholderId: string; message: string }
   | { type: "conversationAdded"; entry: ConversationEntry }
@@ -793,14 +793,20 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         : prototype),
     };
     case "generationResolved": {
+      if (action.boardId !== undefined && state.boardId !== undefined && action.boardId !== state.boardId) return state;
       const pending = state.prototypes.find((prototype) => prototype.id === action.placeholderId);
       if (pending === undefined || !state.busyGenerationIds.includes(action.placeholderId)) return state;
+      const staleBoardMetadata = action.boardRevision !== undefined && state.boardRevision !== undefined
+        && action.boardRevision < state.boardRevision;
       const completed = completedGeneration(action.prototype, pending)!;
       const prototypes = placeWithoutOverlaps(state.prototypes.filter((prototype) => prototype.id === action.placeholderId || prototype.id !== completed.id).map((prototype) => prototype.id === action.placeholderId ? completed : prototype));
       const prompt = { ...action.prompt, ...(completed.generationId === undefined ? {} : { id: `${completed.generationId}:prompt` }) };
       const response = { ...action.response, ...(completed.generationId === undefined ? {} : { id: `${completed.generationId}:result` }), ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }) } }) };
       return record({
         ...state,
+        boardId: action.boardId ?? state.boardId,
+        boardRevision: staleBoardMetadata ? state.boardRevision : action.boardRevision ?? state.boardRevision,
+        contextRevisionId: staleBoardMetadata ? state.contextRevisionId : action.contextRevisionId ?? state.contextRevisionId,
         conversations: [...state.conversations.filter((entry) => entry.id !== response.id), ...(state.conversations.some((entry) => entry.id === prompt.id) ? [] : [prompt]), response],
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
         selection: { prototypeId: action.prototype.id, nodeIds: [] },

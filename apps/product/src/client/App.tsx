@@ -822,12 +822,12 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       onProgress: (phase) => { if (navigation === canvasNavigationRequest.current) dispatch({ type: "generationProgressed", placeholderId, phase }); },
       onInteraction: (interaction) => { if (navigation === canvasNavigationRequest.current) receiveGenerationInteraction(placeholderId, interaction); },
     }).then(
-      (prototype) => afterNextPaint(() => { if (navigation === canvasNavigationRequest.current) dispatch({
+      (result) => afterNextPaint(() => { if (navigation === canvasNavigationRequest.current) dispatch({
         ...(localEdit === undefined ? { type: "generationResolved" as const } : { type: "artifactEditResolved" as const, basePrototype: localEdit }),
         placeholderId,
-        prototype,
+        ...result,
         prompt: { id: nextClientId("conversation"), role: "user", text: prompt, createdAt: new Date().toISOString() },
-        response: { id: nextClientId("conversation"), role: "assistant", text: localEdit === undefined ? `Created ${prototype.title} as an editable Draft.` : `Updated ${prototype.title}. You can undo this edit.`, createdAt: new Date().toISOString() },
+        response: { id: nextClientId("conversation"), role: "assistant", text: localEdit === undefined ? `Created ${result.prototype.title} as an editable Draft.` : `Updated ${result.prototype.title}. You can undo this edit.`, createdAt: new Date().toISOString() },
       }); }),
       (error: unknown) => { if (navigation === canvasNavigationRequest.current) dispatch({ type: "generationFailed", placeholderId, message: error instanceof Error ? error.message : "Generation failed." }); },
     );
@@ -846,11 +846,11 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       generationId,
       onProgress: (phase) => { if (navigation === canvasNavigationRequest.current) dispatch({ type: "generationProgressed", placeholderId, phase }); },
       onInteraction: (interaction) => { if (navigation === canvasNavigationRequest.current) receiveGenerationInteraction(placeholderId, interaction); },
-    }).then((prototype) => {
+    }).then((result) => {
       if (navigation !== canvasNavigationRequest.current) return;
-      dispatch({ type: "generationResolved", placeholderId, prototype,
+      dispatch({ type: "generationResolved", placeholderId, ...result,
         prompt: { id: `${generationId}:prompt`, role: "user", text: recovery.intent, createdAt: recovery.createdAt },
-        response: { id: `${generationId}:result`, role: "assistant", text: `Resumed and completed ${prototype.title}.`, createdAt: new Date().toISOString() },
+        response: { id: `${generationId}:result`, role: "assistant", text: `Resumed and completed ${result.prototype.title}.`, createdAt: new Date().toISOString() },
       });
       void adapter.loadWorkspace().then((snapshot) => {
         if (navigation === canvasNavigationRequest.current) dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes });
@@ -883,7 +883,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         for (const { model, placeholderId, anchor } of variants) {
           if (navigation !== canvasNavigationRequest.current) return;
           try {
-            const prototype = await adapter.generate({
+            const result = await adapter.generate({
               prompt: `Create an independent ${model.displayName} variant of ${selected.title}`,
               scope: "prototype",
               placeholderId,
@@ -902,9 +902,9 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
             afterNextPaint(() => { if (navigation === canvasNavigationRequest.current) dispatch({
               type: "generationResolved",
               placeholderId,
-              prototype,
+              ...result,
               prompt: { id: nextClientId("conversation"), role: "user", text: `Generate ${model.displayName} variant`, createdAt: new Date().toISOString() },
-              response: { id: nextClientId("conversation"), role: "assistant", text: `${prototype.title} is ready on independent ${model.displayName} lineage.`, createdAt: new Date().toISOString() },
+              response: { id: nextClientId("conversation"), role: "assistant", text: `${result.prototype.title} is ready on independent ${model.displayName} lineage.`, createdAt: new Date().toISOString() },
             }); });
           } catch (error) {
             if (navigation === canvasNavigationRequest.current) dispatch({ type: "generationFailed", placeholderId, message: error instanceof Error ? error.message : "Variant generation failed." });

@@ -114,12 +114,14 @@ describe("durable generation recovery", () => {
     expect(state.prototypes[0]?.generationPages?.[0]?.document).toEqual(document);
     expect(state.prototypes[0]?.generationRecovery?.canResume).toBe(true);
     const completeProgress = { ...progress, steps: progress.steps.map((step) => ({ ...step, status: "complete" as const })) };
-    const fetcher = vi.fn(async () => new Response(`${JSON.stringify({ type: "progress", progress: completeProgress })}\n${JSON.stringify({ type: "result", statusCode: 201, body: { ...generationMeta, drafts: [{ generationId: saved.generationId, revision: { revisionId: "saved-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "placed", transform: saved.anchor } }] } })}\n`, { headers: { "content-type": "application/x-ndjson" } }));
+    const resumedMeta = { ...generationMeta, boardRevision: 8, contextRevisionId: "context-after-resume" };
+    const fetcher = vi.fn(async () => new Response(`${JSON.stringify({ type: "progress", progress: completeProgress })}\n${JSON.stringify({ type: "result", statusCode: 201, body: { ...resumedMeta, drafts: [{ generationId: saved.generationId, revision: { revisionId: "saved-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "placed", transform: saved.anchor } }] } })}\n`, { headers: { "content-type": "application/x-ndjson" } }));
     const adapter = createHttpProductAdapter({ projectId: "project-demo", boardId: "board-demo", fetch: fetcher });
     state = workspaceReducer(state, { type: "generationResumed", placeholderId: saved.idempotencyKey });
-    const prototype = await adapter.resumeGeneration!({ generationId: saved.generationId, onProgress: (phase) => { state = workspaceReducer(state, { type: "generationProgressed", placeholderId: saved.idempotencyKey, phase }); } });
+    const result = await adapter.resumeGeneration!({ generationId: saved.generationId, onProgress: (phase) => { state = workspaceReducer(state, { type: "generationProgressed", placeholderId: saved.idempotencyKey, phase }); } });
     expect(fetcher).toHaveBeenCalledWith("/api/projects/project-demo/generations/saved-run/resume?boardId=board-demo", expect.objectContaining({ method: "POST", body: "{}" }));
-    const action = { type: "generationResolved" as const, placeholderId: saved.idempotencyKey, prototype, prompt: { id: "prompt", role: "user" as const, text: saved.intent, createdAt }, response: { id: "reply", role: "assistant" as const, text: "Resumed", createdAt } };
+    expect(result).toMatchObject({ ...resumedMeta, prototype: { id: document.prototypeId, artifactRevisionId: "saved-revision" } });
+    const action = { type: "generationResolved" as const, placeholderId: saved.idempotencyKey, ...result, prompt: { id: "prompt", role: "user" as const, text: saved.intent, createdAt }, response: { id: "reply", role: "assistant" as const, text: "Resumed", createdAt } };
     state = workspaceReducer(state, action);
     state = workspaceReducer(state, action);
     expect(state.prototypes).toHaveLength(1);
@@ -127,6 +129,7 @@ describe("durable generation recovery", () => {
     expect(state.prototypes[0]?.generationPages).toBeUndefined();
     expect(state.busyGenerationIds).toEqual([]);
     expect(state.conversations.map((entry) => entry.id)).toEqual(["saved-run:prompt", "saved-run:result"]);
+    expect(state).toMatchObject(resumedMeta);
   });
 });
 
@@ -169,12 +172,25 @@ it.each(["web", "mobile"] as const)("sends the %s output selected for the chat p
     expect(JSON.parse(String(init?.body)).kind).toBe(artifactKind);
     return response({ ...generationMeta, drafts: [{ generationId: "generation-1", revision: { revisionId: "planned-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "planned-element", transform: request.anchor } }] }, 201);
   } });
-  expect((await local.generate(request)).kind).toBe(artifactKind);
-  expect((await http.generate(request)).kind).toBe(artifactKind);
+  expect((await local.generate(request)).prototype.kind).toBe(artifactKind);
+  expect((await http.generate(request)).prototype.kind).toBe(artifactKind);
 });
 const workspaceMeta = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" } };
 
 describe("HTTP product adapter", () => {
+  it.each(["json", "stream"] as const)("retains the committed board metadata when %s generation completes", async (transport) => {
+    const committed = { boardId: "board-demo", boardRevision: 8, contextRevisionId: "context-after-generation" };
+    const body = { ...committed, drafts: [{ generationId: "generation-2", revision: diagramRevision, placement: { elementId: "element-2", transform: { x: 520, y: 40 } } }] };
+    const adapter = createHttpProductAdapter({ projectId: "project-demo", boardId: "board-demo", fetch: async () => transport === "json"
+      ? response(body, 201)
+      : new Response(`${JSON.stringify({ type: "result", statusCode: 201, body })}\n`, { headers: { "content-type": "application/x-ndjson" } }),
+    });
+
+    const result = await adapter.generate({ prompt: "Create another architecture diagram", scope: "canvas", placeholderId: "generation-2", anchor: { x: 520, y: 40 }, selectedNodeIds: [] });
+
+    expect(result).toMatchObject({ ...committed, prototype: { id: "artifact-diagram", artifactRevisionId: "revision-diagram", boardElementId: "element-2", x: 520, y: 40 } });
+  });
+
   it("routes each private workspace's reads and generation to its server-assigned project and selected canvas", async () => {
     const paths: string[] = [];
     const adapters = ["personal:a", "personal:b"].map((projectId) => createHttpProductAdapter({ projectId, boardId: `canvas:${projectId}`, fetch: async (path) => {
@@ -303,7 +319,7 @@ describe("HTTP product adapter", () => {
       return response({ ...generationMeta, drafts: [{ generationId: `generation-${requestNumber}`, revision: payload, placement: { elementId: `element-${requestNumber}`, transform: { x: 0, y: 0 }, width: 390, height: 844 } }] }, 201);
     } });
     const base = (await adapter.createWorkspace({ intent: "Base", preset: "mobile", placeholderId: "base-1", anchor: { x: 0, y: 0 } })).prototypes[0]!;
-    const variant = await adapter.generate({
+    const { prototype: variant } = await adapter.generate({
       prompt: "Independent direction",
       scope: "prototype",
       placeholderId: "variant-2",
@@ -717,7 +733,7 @@ describe("desktop product adapter", () => {
     const nodeId = original.pages.find((page) => page.id === pageId)!.nodes[0]!.id;
     let sent: unknown;
     const bridge = { models: { generatePrototype: async (input: unknown) => { sent = input; return { document, providerId: "github-copilot" }; } } } as unknown as CanvasDesktopBridge;
-    const result = await createDesktopProductAdapter(bridge).generate({ prompt: "Improve the selected content", scope, pageId, placeholderId: "progress-only", anchor: { x: 700, y: 900 }, currentPrototype: original, selectedNodeIds: scope === "selection" ? [nodeId] : [] });
+    const { prototype: result } = await createDesktopProductAdapter(bridge).generate({ prompt: "Improve the selected content", scope, pageId, placeholderId: "progress-only", anchor: { x: 700, y: 900 }, currentPrototype: original, selectedNodeIds: scope === "selection" ? [nodeId] : [] });
     expect(sent).toEqual({ intent: "Improve the selected content", prototypeId: original.id, artifactKind: "web", artifactEdit: { document: prototypeDocumentForContext(original), scope, ...(scope === "prototype" ? {} : { pageId }), semanticObjectIds: scope === "selection" ? [nodeId] : [] } });
     expect(result).toMatchObject({ id: original.id, x: 71, y: 92, locked: true, version: 4, artifactRevisionId: original.artifactRevisionId, activePageId: pageId, sourceFiles: document.sourceFiles });
     expect(result.kind === "web" ? result.pages.map((page) => page.id) : []).toEqual(document.pageOrder);
@@ -744,7 +760,7 @@ describe("desktop product adapter", () => {
     const pending = createDesktopProductAdapter(bridge).generate({ prompt: "Architecture diagram", scope: "canvas", placeholderId: "desktop-result", anchor: { x: 0, y: 0 }, selectedNodeIds: [], onProgress: updates });
     await vi.waitFor(() => expect(updates).toHaveBeenCalledWith(progress));
     finish({ document, providerId: "github-copilot" });
-    expect((await pending).generationSteps).toEqual(progress.steps);
+    expect((await pending).prototype.generationSteps).toEqual(progress.steps);
   });
 });
 
@@ -850,5 +866,5 @@ it("forwards desktop questions and sends their answers through the bridge", asyn
   await vi.waitFor(() => expect(received).toHaveBeenCalledWith(interaction));
   await adapter.respondToGenerationInteraction!(interaction.id, answer);
   expect(responses).toHaveBeenCalledWith(interaction.id, answer);
-  expect((await pending).kind).toBe("diagram");
+  expect((await pending).prototype.kind).toBe("diagram");
 });
