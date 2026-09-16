@@ -4,7 +4,7 @@ import { reviewHtmlAppWithModel, HTML_REVIEW_IMAGE_BUDGET_BYTES, HTML_REFINEMENT
 import { HtmlAppReviewUnavailableError } from "../src/html-app-quality.js";
 import type { HtmlAppInspector } from "../src/html-app-inspector.js";
 import { OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
-import { GenerationFailure, generationFailureDetails } from "../src/generation-failure.js";
+import { GenerationFailure } from "../src/generation-failure.js";
 import { htmlAppDocument, htmlAppResponse } from "./fixtures/html-app.js";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
 
@@ -193,12 +193,15 @@ test("cancellation between viewport inspections stops before more rendering or m
   assert.equal(requests, 0);
 });
 
-test("image capacity failure does not spend model calls regenerating valid App source", async () => {
+test("image capacity failure preserves the draft without spending model calls regenerating valid App source", async () => {
   let generations = 0;
   const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000,
     htmlAppInspector: inspector({ image: "A".repeat(7 * 1024 * 1024) }),
     fetchImpl: async (_url, init) => { const planning = isHtmlDesignRequest(JSON.parse(String(init?.body))); if (!planning) generations++; return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text: JSON.stringify(planning ? htmlDesignBriefFixture() : htmlAppResponse()) }] }] }), { status: 200 }); },
   });
-  await assert.rejects(provider.generate({ kind: "web", prototypeId: "bounded-review", intent: "Make a complete App", now: "2026-09-14" }), error => generationFailureDetails(error).code === "generation_visual_review_unavailable");
+  const result = await provider.generate({ kind: "web", prototypeId: "bounded-review", intent: "Make a complete App", now: "2026-09-14" });
+  assert.equal(result.document.kind, "html");
+  assert.equal(result.progress?.warnings?.[0]?.code, "generation_visual_review_unavailable");
+  assert.equal(result.progress?.steps.find(step => step.id === "review")?.status, "skipped");
   assert.equal(generations, 1);
 });

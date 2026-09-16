@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { OpenAiPrototypeGenerationProvider, buildDocument } from "../src/prototype-generation-provider.js";
-import { generationFailureDetails } from "../src/generation-failure.js";
 import { HTML_APP_PAGE_PLAN_SCHEMA } from "../src/html-app-design.js";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
 import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
@@ -121,7 +120,7 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     assert.equal(sourceCalls, 1); assert.equal(pageCalls, scenario.expected === "design" ? 1 : 0);
   });
 
-  test(`${protocol} cannot satisfy a page-design plan with a missing or unplanned HTML page`, async () => {
+  test(`${protocol} preserves valid HTML and warns when retries cannot match the auxiliary page plan`, async () => {
     for (const files of [source.files.slice(0,1), [...source.files, { path: "unplanned.html", content: source.files[0]!.content }]]) {
       let sourceCalls = 0;
       const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
@@ -132,12 +131,33 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
           sourceCalls++; return response(protocol, { ...source, files });
         },
       });
-      await assert.rejects(provider.generate({ ...input, purpose: "design" }), error => generationFailureDetails(error).code === "generation_artifact_invalid");
+      const result = await provider.generate({ ...input, purpose: "design" });
+      assert.equal(result.document.kind, "html");
+      assert.ok(result.progress?.warnings?.some(warning => warning.code === "generation_task_incomplete" && warning.stepId === "compose"));
       assert.equal(sourceCalls, 2);
     }
   });
 
-  test(`${protocol} still rejects an interactive prototype whose controls were never exercised`, async () => {
+  test(`${protocol} keeps the chosen design purpose and original page requirements when page planning is unavailable`, async () => {
+    let pageCalls = 0, sourceCalls = 0;
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>, schema = format(body, protocol);
+        if (isHtmlDesignRequest(body)) return response(protocol, htmlDesignBriefFixture({ purpose: "design" }));
+        if (schema["name"] === "canvas_html_page_plan") { pageCalls++; return response(protocol, { pages: [] }); }
+        assert.ok(JSON.stringify(body).includes(input.intent));
+        assert.match(JSON.stringify(body), /planning step could not be completed/);
+        sourceCalls++; return response(protocol, source);
+      },
+    });
+    const result = await provider.generate({ ...input, purpose: "design" });
+    assert.equal(result.document.kind === "html" && result.document.purpose, "design");
+    assert.equal(result.pagePlan, undefined);
+    assert.equal(result.progress?.steps.find(step => step.id === "design")?.status, "skipped");
+    assert.equal(pageCalls, 2); assert.equal(sourceCalls, 1);
+  });
+
+  test(`${protocol} does not claim review passed when prototype controls were never exercised`, async () => {
     let pagePlans = 0;
     const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000, htmlAppInspector: htmlInspectorFixture(),
       fetchImpl: async (_url, init) => {
@@ -147,7 +167,10 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
         return response(protocol, schema["name"] === "canvas_html_visual_review" ? { approved: true, feedback: "The composition is complete.", probes: [] } : source);
       },
     });
-    await assert.rejects(provider.generate({ ...input, purpose: "prototype" }), error => generationFailureDetails(error).code === "generation_visual_review_failed");
+    const result = await provider.generate({ ...input, purpose: "prototype" });
+    assert.equal(result.document.kind, "html");
+    assert.equal(result.progress?.steps.find(step => step.id === "review")?.status, "skipped");
+    assert.ok(result.progress?.warnings?.some(warning => warning.code === "generation_visual_review_failed"));
     assert.equal(pagePlans, 0);
   });
 }

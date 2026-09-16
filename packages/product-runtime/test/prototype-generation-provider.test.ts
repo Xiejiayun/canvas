@@ -58,6 +58,38 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     assert.deepEqual((await replay.generate({ ...input, resumeCheckpoint: saved! })).document, candidate);
   });
 
+  test(`${protocol} clears resolved planning and review warnings when resuming an unfinished checkpoint`, async () => {
+    const document = buildDocument(htmlAppResponse(), { ...input, purpose: "prototype" });
+    const progress: PrototypeGenerationCheckpoint["progress"] = { steps: [
+      { id: "design", label: "Choose the design", status: "skipped" },
+      { id: "compose", label: "Build the App", status: "complete" },
+      { id: "review", label: "Review the App", status: "skipped" },
+    ], sources: [], warnings: [
+      { code: "generation_plan_invalid", message: "Planning was unavailable.", stepId: "design" },
+      { code: "generation_visual_review_unavailable", message: "Review was unavailable.", stepId: "review" },
+      { code: "generation_visual_review_failed", message: "Review found issues.", stepId: "review" },
+      { code: "generation_web_search_incomplete", message: "Online information was not verified." },
+    ] };
+    let saved: PrototypeGenerationCheckpoint = { version: 1, providerId: protocol, prototypeId: input.prototypeId, tasks: [], progress, document };
+    let planningCalls = 0, reviews = 0;
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      htmlAppInspector: htmlInspectorFixture(),
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)), format = protocol === "openai-responses" ? body.text.format : body.response_format.json_schema;
+        if (isHtmlDesignRequest(body)) { planningCalls++; return response(protocol, htmlDesignBriefFixture()); }
+        assert.equal(format.name, "canvas_html_visual_review", "Resume must retain the valid saved artifact.");
+        return response(protocol, { approved: true, feedback: "Both viewports and booking are complete.", probes: ++reviews === 1
+          ? [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null, expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } }] : [] });
+      },
+    });
+    const result = await provider.generate({ ...input, resumeCheckpoint: saved, onCheckpoint: async checkpoint => { saved = checkpoint; } });
+    assert.equal(planningCalls, 1); assert.equal(reviews, 2);
+    assert.ok(result.progress?.steps.every(step => step.status === "complete"));
+    assert.deepEqual(result.progress?.warnings?.map(warning => warning.code), ["generation_web_search_incomplete"]);
+    assert.deepEqual(saved.progress.warnings, result.progress?.warnings);
+    assert.deepEqual(saved.completedDocument, document);
+  });
+
   test(`${protocol} separates design output from source instructions and preserves explicit style during a narrow edit`, async () => {
     const original = htmlAppDocument(input.prototypeId, input.now);
     original.files[1]!.content = original.files[1]!.content.replace("#4338ca", "#111111").replace("color: #172033; background: #fff", "color: #111111; background: #ffe600").replace("gap: 1.5rem", "gap: .5rem");
@@ -91,16 +123,32 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     if (result.document.kind !== "html") throw new Error("HTML required");
     assert.deepEqual(result.document.files.slice(1), original.files.slice(1));
     assert.equal(progress[0]?.steps[0]?.id, "design");
-    assert.ok(result.progress?.steps.every(step => step.status === "complete"));
+    assert.deepEqual(result.progress?.steps.map(step => step.status), ["complete", "complete", "skipped"]);
+    assert.equal(result.progress?.warnings?.[0]?.code, "generation_visual_review_unavailable");
   });
 
-  test(`${protocol} rejects invalid design plans before generating source`, async () => {
+  test(`${protocol} continues from the original request when design planning cannot produce a valid brief`, async () => {
     let calls = 0;
+    let saved: PrototypeGenerationCheckpoint | undefined;
     const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
-      fetchImpl: async (_url, init) => { calls++; assert.ok(isHtmlDesignRequest(JSON.parse(String(init?.body)))); return response(protocol, { visualDirection: "Make it polished" }); },
+      fetchImpl: async (_url, init) => {
+        calls++;
+        const body = JSON.parse(String(init?.body));
+        if (isHtmlDesignRequest(body)) return response(protocol, { visualDirection: "Make it polished" });
+        assert.match(JSON.stringify(body), /Build a distinctive community booking App/);
+        assert.match(JSON.stringify(body), /planning step could not be completed/);
+        return response(protocol, htmlAppResponse());
+      },
     });
-    await assert.rejects(provider.generate(input), error => generationFailureDetails(error).code === "generation_plan_invalid" && generationFailureDetails(error).diagnostic?.stage === "planning");
-    assert.equal(calls, 2);
+    const result = await provider.generate({ ...input, onCheckpoint: async checkpoint => { saved = checkpoint; } });
+    assert.equal(result.document.kind, "html");
+    assert.equal(result.document.kind === "html" && result.document.purpose, "prototype");
+    assert.equal(result.designBrief, undefined);
+    assert.equal(result.progress?.steps.find(step => step.id === "design")?.status, "skipped");
+    assert.ok(result.progress?.warnings?.some(warning => warning.code === "generation_plan_invalid" && warning.stepId === "design"));
+    assert.deepEqual(saved?.completedDocument, result.document);
+    assert.deepEqual(saved?.progress.warnings, result.progress?.warnings);
+    assert.equal(calls, 3);
   });
 
   test(`${protocol} honors cancellation after design without starting source generation`, async () => {
@@ -113,6 +161,28 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
       if (progress.steps.find(step => step.id === "design")?.status === "complete") controller.abort(new Error("private cancellation"));
     } }), error => generationFailureDetails(error).code === "generation_cancelled");
     assert.equal(calls, 1);
+  });
+
+  test(`${protocol} still performs rendered review when the planning service is unavailable`, async () => {
+    let planningCalls = 0, reviewCalls = 0;
+    const widths: number[] = [];
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      htmlAppInspector: htmlInspectorFixture(request => widths.push(request.viewport.width)),
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)), format = protocol === "openai-responses" ? body.text.format : body.response_format.json_schema;
+        if (isHtmlDesignRequest(body)) { planningCalls++; return new Response("temporarily unavailable", { status: 503 }); }
+        if (format.name !== "canvas_html_visual_review") return response(protocol, htmlAppResponse());
+        assert.match(JSON.stringify(body), /Original user intent: Build a distinctive community booking App/);
+        return response(protocol, { approved: true, feedback: "Both widths and the primary booking interaction are complete.", probes: ++reviewCalls === 1
+          ? [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null, expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } }] : [] });
+      },
+    });
+    const result = await provider.generate(input);
+    assert.equal(planningCalls, 2); assert.equal(reviewCalls, 2);
+    assert.deepEqual(widths, [1280, 390, 390]);
+    assert.equal(result.designBrief, undefined);
+    assert.deepEqual(result.progress?.steps.map(step => step.status), ["skipped", "complete", "complete"]);
+    assert.deepEqual(result.progress?.warnings?.map(warning => warning.code), ["generation_plan_invalid"]);
   });
 
   test(`${protocol} creates native source for both presets and includes full source references`, async () => {
@@ -353,12 +423,88 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
   assert.ok(result.progress?.steps.every(step => step.status === "complete"));
 });
 
-test("renderer outages fail explicitly without spending further model calls on source repairs", async () => {
+test("renderer outages preserve the valid draft with an explicit review warning and no source regeneration", async () => {
   let calls = 0;
   const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000,
     htmlAppInspector: { inspect: async () => { throw new Error("HTTP 503"); } },
     fetchImpl: async (_url, init) => { if (isHtmlDesignRequest(JSON.parse(String(init?.body)))) return response("openai-responses", htmlDesignBriefFixture()); calls += 1; return response("openai-responses", htmlAppResponse()); },
   });
-  await assert.rejects(provider.generate(input), error => generationFailureDetails(error).code === "generation_visual_review_unavailable");
+  const result = await provider.generate(input);
+  assert.equal(result.document.kind, "html");
+  assert.equal(result.progress?.steps.find(step => step.id === "review")?.status, "skipped");
+  assert.equal(result.progress?.warnings?.[0]?.code, "generation_visual_review_unavailable");
   assert.equal(calls, 1);
 });
+
+for (const protocol of ["openai-responses", "openai-chat-completions"] as const) {
+  for (const phase of ["review", "refinement"] as const) for (const status of [401, 403]) test(`${protocol} preserves ${phase} authentication failure ${status} after creating a valid candidate`, async () => {
+    let artifacts = 0;
+    let saved: PrototypeGenerationCheckpoint | undefined;
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      htmlAppInspector: htmlInspectorFixture(),
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)), format = protocol === "openai-responses" ? body.text.format : body.response_format.json_schema;
+        if (isHtmlDesignRequest(body)) return response(protocol, htmlDesignBriefFixture());
+        if (format.name === "canvas_html_visual_review") return phase === "review" ? new Response("private authentication failure", { status })
+          : response(protocol, { approved: false, feedback: "Improve the heading hierarchy.", probes: [] });
+        if (++artifacts > 1) return new Response("private authentication failure", { status });
+        return response(protocol, htmlAppResponse());
+      },
+    });
+    await assert.rejects(provider.generate({ ...input, onCheckpoint: async checkpoint => { saved = checkpoint; } }), error => {
+      const failure = generationFailureDetails(error);
+      return failure.code === "generation_upstream_rejected" && failure.diagnostic?.httpStatus === status;
+    });
+    assert.ok(saved?.document);
+    assert.equal(saved.completedDocument, undefined);
+    assert.equal(artifacts, phase === "review" ? 1 : 2);
+  });
+
+  for (const reviewResult of ["invalid-json", "upstream-unavailable"] as const) test(`${protocol} retains the generated artifact when review is ${reviewResult}`, async () => {
+    let artifacts = 0;
+    let saved: PrototypeGenerationCheckpoint | undefined;
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      htmlAppInspector: htmlInspectorFixture(),
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)), format = protocol === "openai-responses" ? body.text.format : body.response_format.json_schema;
+        if (isHtmlDesignRequest(body)) return response(protocol, htmlDesignBriefFixture());
+        if (format.name === "canvas_html_visual_review") return reviewResult === "invalid-json" ? response(protocol, { privateError: "credential must not be retained" }) : new Response("private provider failure", { status: 503 });
+        artifacts++; return response(protocol, htmlAppResponse());
+      },
+    });
+    const result = await provider.generate({ ...input, onCheckpoint: async checkpoint => { saved = checkpoint; } });
+    assert.equal(artifacts, 1);
+    assert.deepEqual(result.document, buildDocument(htmlAppResponse(), { ...input, purpose: "prototype" }));
+    assert.equal(result.progress?.steps.find(step => step.id === "review")?.status, "skipped");
+    assert.equal(result.progress?.warnings?.[0]?.code, "generation_visual_review_unavailable");
+    assert.doesNotMatch(JSON.stringify(result.progress?.warnings), /private|credential/);
+    assert.deepEqual(saved?.completedDocument, result.document);
+  });
+
+  test(`${protocol} returns the previous valid draft if optional visual repairs produce invalid artifacts`, async () => {
+    let artifacts = 0;
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      htmlAppInspector: htmlInspectorFixture(),
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)), format = protocol === "openai-responses" ? body.text.format : body.response_format.json_schema;
+        if (isHtmlDesignRequest(body)) return response(protocol, htmlDesignBriefFixture());
+        if (format.name === "canvas_html_visual_review") return response(protocol, { approved: false, feedback: "The heading hierarchy needs improvement.", probes: [] });
+        return response(protocol, ++artifacts === 1 ? htmlAppResponse() : { files: [] });
+      },
+    });
+    const result = await provider.generate(input);
+    assert.equal(artifacts, 4);
+    assert.deepEqual(result.document, buildDocument(htmlAppResponse(), { ...input, purpose: "prototype" }));
+    assert.ok(result.progress?.warnings?.some(warning => warning.code === "generation_visual_review_failed"));
+    assert.equal(result.progress?.steps.find(step => step.id === "review")?.status, "skipped");
+  });
+
+  test(`${protocol} ignores progress observer failures while preserving durable checkpoint failures`, async () => {
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      fetchImpl: async (_url, init) => response(protocol, isHtmlDesignRequest(JSON.parse(String(init?.body))) ? htmlDesignBriefFixture() : htmlAppResponse()),
+    });
+    const result = await provider.generate({ ...input, onProgress() { throw new Error("Disconnected observer"); } });
+    assert.equal(result.document.kind, "html");
+    await assert.rejects(provider.generate({ ...input, onCheckpoint: async () => { throw new Error("Save failed"); } }));
+  });
+}

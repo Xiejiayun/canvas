@@ -1,4 +1,6 @@
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { isGenerationFailureCode } from "@societas/product-runtime/generation-failure";
+import { generationWarningMessage } from "@societas/product-runtime/generation-warning";
 import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
 
 export type { PrototypeGenerationProgress };
@@ -30,7 +32,7 @@ export function parseGenerationProgress(value: unknown): PrototypeGenerationProg
     const label = step["label"];
     const status = step["status"];
     if (typeof id !== "string" || !id || id.length > 200 || ids.has(id) || typeof label !== "string" || !label || label.length > 1_000
-      || (status !== "pending" && status !== "active" && status !== "complete" && status !== "failed")) throw new Error("Generation step is malformed.");
+      || (status !== "pending" && status !== "active" && status !== "complete" && status !== "skipped" && status !== "failed")) throw new Error("Generation step is malformed.");
     ids.add(id);
     return { id, label, status };
   });
@@ -43,6 +45,17 @@ export function parseGenerationProgress(value: unknown): PrototypeGenerationProg
     if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error("Generation source URL is invalid.");
     return { title, url };
   });
+  let warnings: PrototypeGenerationProgress["warnings"];
+  if (input["warnings"] !== undefined) {
+    if (!Array.isArray(input["warnings"]) || input["warnings"].length > 32) throw new Error("Generation warnings are malformed.");
+    warnings = input["warnings"].map((raw) => {
+      const warning = record(raw);
+      const code = warning["code"], message = warning["message"], stepId = warning["stepId"];
+      if (!isGenerationFailureCode(code) || typeof message !== "string" || !message.trim() || message.length > 1_000
+        || (stepId !== undefined && (typeof stepId !== "string" || !stepId.trim() || stepId.length > 200))) throw new Error("Generation warning is malformed.");
+      return { code, message: generationWarningMessage(code), ...(stepId === undefined ? {} : { stepId }) };
+    });
+  }
   let tools: PrototypeGenerationProgress["tools"];
   if (input["tools"] !== undefined) {
     if (!Array.isArray(input["tools"]) || input["tools"].length > 128) throw new Error("Generation tools are malformed.");
@@ -90,7 +103,7 @@ export function parseGenerationProgress(value: unknown): PrototypeGenerationProg
     if (document.kind !== "html" || document.entrypoint !== page.entrypoint) throw new Error("Generation page preview does not match its page.");
     pagePreview = { pageId, document };
   }
-  return { steps, sources, ...(tools === undefined ? {} : { tools }), ...(activity === undefined ? {} : { activity }), ...(pages === undefined ? {} : { pages }), ...(pagePreview === undefined ? {} : { pagePreview }) };
+  return { steps, sources, ...(warnings === undefined ? {} : { warnings }), ...(tools === undefined ? {} : { tools }), ...(activity === undefined ? {} : { activity }), ...(pages === undefined ? {} : { pages }), ...(pagePreview === undefined ? {} : { pagePreview }) };
 }
 
 /** Accept old JSON responses and the opt-in progress stream with one terminal result. */

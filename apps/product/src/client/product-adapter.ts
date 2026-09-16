@@ -160,7 +160,7 @@ function finishFixtureGeneration(request: { onProgress?(phase: GenerationPhase):
 }
 
 function assertCompletedProgress(progress: PrototypeGenerationProgress | undefined): void {
-  if (progress?.steps.some((step) => step.status !== "complete")) throw new Error("Generation returned before its TODO plan was completed.");
+  if (progress?.steps.some((step) => step.status !== "complete" && step.status !== "skipped")) throw new Error("Generation returned before its TODO plan was completed.");
 }
 
 function generatedPrototype(request: EntryRequest): Prototype {

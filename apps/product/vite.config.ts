@@ -79,7 +79,6 @@ function llmPrototypeDevelopmentApi(): Plugin {
           const artifactEdit = body["artifactEdit"] === undefined ? undefined : editModule.parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind);
           const runnerUrl = process.env["BROWSER_RUNNER_URL"], runnerTokenFile = process.env["BROWSER_RUNNER_TOKEN_FILE"];
           const htmlAppInspector = runnerUrl === undefined || runnerTokenFile === undefined ? undefined : new runtimeModule.HttpHtmlAppInspector({ baseUrl: runnerUrl, tokenFile: runnerTokenFile, timeoutMs: Number(process.env["BROWSER_RUNNER_TIMEOUT_MS"] ?? "60000") });
-          if ((artifactKind === "web" || artifactKind === "mobile") && artifactEdit?.document.kind !== "ui" && htmlAppInspector === undefined) throw new runtimeModule.GenerationFailure("generation_visual_review_unavailable");
           const provider = new runtimeModule.OpenAiPrototypeGenerationProvider({
             baseUrl: connection.baseUrl,
             ...(connection.apiKey === undefined ? {} : { apiKey: connection.apiKey }),

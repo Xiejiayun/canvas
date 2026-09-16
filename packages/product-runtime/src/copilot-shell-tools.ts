@@ -68,6 +68,8 @@ export interface CopilotShellTools {
   toolNames: string[];
   backend: "none" | "docker" | "session-pool";
   beforeWorkspaceAccess(): Promise<void>;
+  /** Stop pending commands and synchronize their files without closing the workspace. */
+  settle?(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -151,7 +153,16 @@ export function createCopilotShellTools(options: CopilotShellToolsOptions): Copi
   let closed = false;
   let closing: Promise<void> | undefined;
   let busy = false;
+  let currentOperation = Promise.resolve();
+  let settling: Promise<void> | undefined;
   let allocationAttempted = false;
+
+  function beginOperation(): () => void {
+    busy = true;
+    let finished!: () => void;
+    currentOperation = new Promise<void>((resolveOperation) => { finished = resolveOperation; });
+    return () => { busy = false; finished(); };
+  }
 
   function docker(args: string[]): ChildProcessWithoutNullStreams {
     return spawn("docker", args, { env: environment, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -298,20 +309,36 @@ export function createCopilotShellTools(options: CopilotShellToolsOptions): Copi
   // overrides. Distinct names are required to prevent accidental host execution.
   const tools: Tool[] = definitions.map((definition) => ({ name: definition.name, description: definition.description, parameters: definition.parameters,
     handler: async (value: unknown) => {
-      if (busy) return result({ error: "Another shell control operation is in progress. Retry after it completes." }, true);
-      busy = true;
+      if (busy || settling !== undefined) return result({ error: "Another shell control operation is in progress. Retry after it completes." }, true);
+      const finishOperation = beginOperation();
       try { assertOpen(); return await definition.run(argumentsRecord(value)); }
       catch (error) { return result({ error: error instanceof Error ? error.message : "Isolated shell operation failed." }, true); }
-      finally { busy = false; }
+      finally { finishOperation(); }
     },
   }));
 
   async function beforeWorkspaceAccess(): Promise<void> {
     assertOpen();
-    if (busy || [...shells.values()].some((shell) => !shell.done)) throw new Error("Wait for the running shell to finish before accessing workspace files.");
-    busy = true;
+    if (busy || settling !== undefined || [...shells.values()].some((shell) => !shell.done)) throw new Error("Wait for the running shell to finish before accessing workspace files.");
+    const finishOperation = beginOperation();
     try { for (const shell of shells.values()) await synchronize(shell); }
-    finally { busy = false; }
+    finally { finishOperation(); }
+  }
+
+  async function settle(): Promise<void> {
+    if (settling !== undefined) return settling;
+    settling = (async () => {
+      await currentOperation;
+      assertOpen();
+      const finishOperation = beginOperation();
+      try {
+        for (const shell of shells.values()) await stop(shell);
+        assertOpen();
+        for (const shell of shells.values()) await synchronize(shell);
+        assertOpen();
+      } finally { finishOperation(); }
+    })();
+    try { await settling; } finally { settling = undefined; }
   }
 
   async function close(): Promise<void> {
@@ -328,5 +355,5 @@ export function createCopilotShellTools(options: CopilotShellToolsOptions): Copi
   }
   function abort(): void { void close().catch(() => {}); }
   options.signal.addEventListener("abort", abort, { once: true });
-  return { tools, toolNames: tools.map((tool) => tool.name), backend: "docker", beforeWorkspaceAccess, close };
+  return { tools, toolNames: tools.map((tool) => tool.name), backend: "docker", beforeWorkspaceAccess, settle, close };
 }

@@ -285,6 +285,7 @@ function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: P
       generationProgress: latest.generationProgress,
       generationSteps: latest.generationSteps,
       generationSources: latest.generationSources,
+      generationWarnings: latest.generationWarnings,
       generationTools: latest.generationTools,
       generationActivity: latest.generationActivity,
       generationStartedAt: latest.generationStartedAt,
@@ -455,15 +456,17 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
   delete completed.generationRecovery;
   const steps = prototype.generationSteps ?? pending?.generationSteps;
   const sources = prototype.generationSources ?? pending?.generationSources;
+  const warnings = prototype.generationWarnings ?? pending?.generationWarnings;
   return {
     ...completed,
     ...(pending?.generationPlaceholderId === undefined ? {} : { generationPlaceholderId: pending.generationPlaceholderId }),
     ...(steps === undefined ? {} : {
       generationSteps: structuredClone(steps),
       generationSources: structuredClone(sources ?? []),
+      ...(warnings === undefined ? {} : { generationWarnings: structuredClone(warnings) }),
       ...((prototype.generationTools ?? pending?.generationTools) === undefined ? {} : { generationTools: structuredClone(prototype.generationTools ?? pending?.generationTools) }),
       generationProgress: 100,
-      generationLabel: "Completed",
+      generationLabel: (warnings?.length ?? 0) > 0 || steps.some((step) => step.status === "skipped") ? "Completed with warnings" : "Completed",
     }),
   };
 }
@@ -627,7 +630,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         prototypes,
         frames: structuredClone(action.snapshot.frames ?? []),
         conversations: action.snapshot.conversations.map((entry) => entry.role === "assistant" && completed?.generationSteps !== undefined
-          ? { ...entry, generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }) } } : entry),
+          ? { ...entry, generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }), ...(completed.generationWarnings === undefined ? {} : { warnings: completed.generationWarnings }) } } : entry),
         selection: resolved === undefined ? { nodeIds: [] } : { prototypeId: resolved.id, nodeIds: [] },
         focusedPrototypeId: resolved?.id,
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
@@ -674,6 +677,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         return completedGeneration({
           ...revised,
           generationSources: revised.generationSources ?? current.generationSources,
+          generationWarnings: revised.generationWarnings ?? current.generationWarnings,
           generationTools: revised.generationTools ?? current.generationTools,
           x: current.x,
           y: current.y,
@@ -798,7 +802,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const completed = completedGeneration(action.prototype, pending)!;
       const prototypes = placeWithoutOverlaps(state.prototypes.filter((prototype) => prototype.id === action.placeholderId || prototype.id !== completed.id).map((prototype) => prototype.id === action.placeholderId ? completed : prototype));
       const prompt = { ...action.prompt, ...(completed.generationId === undefined ? {} : { id: `${completed.generationId}:prompt` }) };
-      const response = { ...action.response, ...(completed.generationId === undefined ? {} : { id: `${completed.generationId}:result` }), ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }) } }) };
+      const response = { ...action.response, ...(completed.generationId === undefined ? {} : { id: `${completed.generationId}:result` }), ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }), ...(completed.generationWarnings === undefined ? {} : { warnings: completed.generationWarnings }) } }) };
       return record({
         ...state,
         conversations: [...state.conversations.filter((entry) => entry.id !== response.id), ...(state.conversations.some((entry) => entry.id === prompt.id) ? [] : [prompt]), response],
@@ -818,7 +822,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const completed = completedGeneration({ ...action.prototype, x: current.x, y: current.y, locked: current.locked, frameId: current.frameId, bookmarked: current.bookmarked, ...((current.kind === "mobile" || current.kind === "web") && (action.prototype.kind === "mobile" || action.prototype.kind === "web") && action.prototype.pages.some((page) => page.id === current.activePageId) ? { activePageId: current.activePageId } : {}) }, pending)!;
       return record({
         ...baseState,
-        conversations: [...state.conversations, action.prompt, { ...action.response, ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }) } }) }],
+        conversations: [...state.conversations, action.prompt, { ...action.response, ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }), ...(completed.generationWarnings === undefined ? {} : { warnings: completed.generationWarnings }) } }) }],
         selection: { prototypeId: completed.id, nodeIds: [] },
       }, baseState.prototypes.map((prototype) => prototype.id === completed.id ? completed : prototype), "Edited local draft", [], true);
     }

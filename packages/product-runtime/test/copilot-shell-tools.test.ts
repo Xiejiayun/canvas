@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -72,4 +72,30 @@ test("confined shell controls validate inputs before attempting Docker", async (
     await shell.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("settling Docker commands waits for their control operation, preserves files and keeps the workspace usable", { skip: process.env["CANVAS_SHELL_DOCKER_TEST"] !== "1" }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "canvas-shell-settle-"));
+  const shell = createCopilotShellTools({ directory, signal: new AbortController().signal, environment: { ...process.env, CANVAS_COPILOT_SESSION_POOL_ENDPOINT: undefined } });
+  const invoke = async (name: string, args: unknown) => {
+    const tool = shell.tools.find((entry) => entry.name === name)!;
+    return await tool.handler!(args, { sessionId: "test", toolName: name, toolCallId: name, arguments: args } as ToolInvocation) as ToolResultObject;
+  };
+  try {
+    const running = invoke("canvas_bash", { command: "printf saved-before-stop > partial.txt; sleep 60", initial_wait: 1 });
+    const settlement = shell.settle!();
+    assert.equal((await invoke("canvas_list_bash", {})).resultType, "failure", "Recovery must exclude new shell controls until the snapshot is safe.");
+    assert.equal(JSON.parse((await running).textResultForLlm).status, "running");
+    await settlement;
+    await shell.beforeWorkspaceAccess();
+    assert.equal(await readFile(join(directory, "partial.txt"), "utf8"), "saved-before-stop");
+    const listing = JSON.parse((await invoke("canvas_list_bash", {})).textResultForLlm) as { shells: Array<{ status: string; exitCode: number }> };
+    assert.ok(listing.shells.every((command) => command.status === "completed"));
+    assert.notEqual(listing.shells[0]?.exitCode, 0, "Stopping auxiliary work must not report the command as successful.");
+    const continued = await invoke("canvas_bash", { command: "cat partial.txt; printf saved-after-stop > next.txt", initial_wait: 20 });
+    assert.equal(continued.resultType, "success");
+    assert.equal(JSON.parse(continued.textResultForLlm).status, "completed");
+    assert.equal(await readFile(join(directory, "next.txt"), "utf8"), "saved-after-stop");
+    await shell.settle!();
+  } finally { await shell.close(); await rm(directory, { recursive: true, force: true }); }
 });

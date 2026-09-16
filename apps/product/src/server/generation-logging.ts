@@ -8,6 +8,20 @@ function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function generationStepState(value: unknown) {
+  const progress = record(value);
+  if (!Array.isArray(progress["steps"])) return undefined;
+  const steps = progress["steps"].map(record);
+  const stepIndex = steps.findIndex(step => step["status"] === "active" || step["status"] === "failed");
+  const warnings = Array.isArray(progress["warnings"]) ? progress["warnings"].map(record) : [];
+  return {
+    ...(stepIndex < 0 ? {} : { stepIndex: stepIndex + 1 }), stepCount: steps.length,
+    completedSteps: steps.filter(step => step["status"] === "complete").length,
+    skippedSteps: steps.filter(step => step["status"] === "skipped").length,
+    warningCodes: [...new Set(warnings.map(warning => warning["code"]).filter(isGenerationFailureCode))].slice(0, 32),
+  };
+}
+
 /** Log only lifecycle metadata; never serialize a prompt, progress label, or exception. */
 export function createGenerationLog(request: Pick<FastifyRequest, "id" | "log">) {
   const diagnosticId = randomUUID();
@@ -15,7 +29,7 @@ export function createGenerationLog(request: Pick<FastifyRequest, "id" | "log">)
   const common = { diagnosticId, requestId: request.id };
   let finished = false;
   let previousStep = "";
-  let stepState: { stepIndex?: number; stepCount: number; completedSteps: number } | undefined;
+  let stepState: ReturnType<typeof generationStepState>;
   const elapsedMs = () => Math.round(performance.now() - startedAt);
   request.log.info({ ...common, event: "generation.started", stage: "request", elapsedMs: 0 }, "Generation started");
 
@@ -23,12 +37,7 @@ export function createGenerationLog(request: Pick<FastifyRequest, "id" | "log">)
     diagnosticId,
     progress(progress: PrototypeGenerationProgress) {
       if (finished) return;
-      const stepIndex = progress.steps.findIndex((step) => step.status === "active" || step.status === "failed");
-      stepState = {
-        ...(stepIndex < 0 ? {} : { stepIndex: stepIndex + 1 }),
-        stepCount: progress.steps.length,
-        completedSteps: progress.steps.filter((step) => step.status === "complete").length,
-      };
+      stepState = generationStepState(progress);
       const key = JSON.stringify(stepState);
       if (key === previousStep) return;
       previousStep = key;
@@ -38,6 +47,7 @@ export function createGenerationLog(request: Pick<FastifyRequest, "id" | "log">)
       if (finished) return response;
       finished = true;
       const body = record(response.body);
+      stepState = generationStepState(body["progress"] ?? record(body["generation"])["progress"]) ?? stepState;
       const failureKey = body["rejection"] !== undefined ? "rejection" : "error";
       const failure = record(body[failureKey]);
       const failed = response.statusCode >= 400;

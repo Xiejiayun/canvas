@@ -14,7 +14,7 @@ export type CanvasTool = "select" | "text" | "shape" | "connector" | "asset";
 export type PromptScope = "canvas" | "prototype" | "page" | "selection" | "generate-here";
 export type GenerationPhase = "understanding" | "structuring" | "validating" | "rendering";
 export type GenerationProgressUpdate = GenerationPhase | PrototypeGenerationProgress;
-export type GenerationStepStatus = "pending" | "active" | "complete" | "failed";
+export type GenerationStepStatus = "pending" | "active" | "complete" | "skipped" | "failed";
 
 export interface GenerationStep {
   id: string;
@@ -51,10 +51,11 @@ export function generationProgressFields(progress: PrototypeGenerationProgress) 
   return {
     generationSteps: structuredClone(progress.steps),
     generationSources: structuredClone(progress.sources),
+    ...(progress.warnings === undefined ? {} : { generationWarnings: structuredClone(progress.warnings) }),
     ...(progress.tools === undefined ? {} : { generationTools: structuredClone(progress.tools) }),
     ...(progress.activity === undefined ? {} : { generationActivity: { ...progress.activity } }),
-    generationLabel: active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Analyzing your request" : "Completed"),
-    generationProgress: progress.steps.length === 0 ? 0 : Math.round(progress.steps.filter((step) => step.status === "complete").length / progress.steps.length * 100),
+    generationLabel: active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Analyzing your request" : (progress.warnings?.length ?? 0) > 0 || progress.steps.some((step) => step.status === "skipped") ? "Completed with warnings" : "Completed"),
+    generationProgress: progress.steps.length === 0 ? 0 : Math.round(progress.steps.filter((step) => step.status === "complete" || step.status === "skipped").length / progress.steps.length * 100),
   };
 }
 
@@ -182,6 +183,7 @@ interface PrototypeBase {
   generationProgress?: number;
   generationSteps?: GenerationStep[];
   generationSources?: PrototypeGenerationProgress["sources"];
+  generationWarnings?: PrototypeGenerationProgress["warnings"];
   generationTools?: PrototypeGenerationProgress["tools"];
   generationActivity?: PrototypeGenerationProgress["activity"];
   generationStartedAt?: number;

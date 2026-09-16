@@ -14,6 +14,15 @@ function deferred<T>() {
 }
 
 describe("AccountModelClient", () => {
+  it("preserves skipped search and warnings across streamed and terminal account results", async () => {
+    const progress = { steps: [{ id: "search", label: "Search references", status: "skipped" }, { id: "build", label: "Build the draft", status: "complete" }], sources: [], warnings: [{ code: "generation_web_search_incomplete", message: "Web search did not complete. Online information could not be verified.", stepId: "search" }] };
+    const body = { document: { kind: "ui" }, providerId: "account-model-connection", progress };
+    const updates = vi.fn();
+    const client = new AccountModelClient("https://canvas.example.com", async () => "account-token", async () => new Response([{ type: "progress", progress }, { type: "result", statusCode: 200, body }].map((event) => JSON.stringify(event)).join("\n"), { headers: { "content-type": "application/x-ndjson" } }));
+    await expect(client.generatePrototype(GENERATION, updates)).resolves.toEqual(body);
+    expect(updates).toHaveBeenCalledWith(progress);
+  });
+
   it("streams account-owned TODOs before the artifact and rejects updates after account changes", async () => {
     let actor = "account-a";
     let controller!: ReadableStreamDefaultController<Uint8Array>;
