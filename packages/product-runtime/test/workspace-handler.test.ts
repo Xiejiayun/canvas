@@ -479,6 +479,47 @@ test("Generation resolves pinned Project Memory and exact artifact references be
   assert.deepEqual(captured?.promptContext?.resolvedDesignSystem, { revisionId: "design-7", tokens: { accent: "#4338ca" }, omittedTokenNames: [] });
 });
 
+test("Generation accepts briefs above 4000 characters through the 20000-character limit", async () => {
+  for (const length of [4_001, 6_823, 20_000]) {
+    const setup = await durablePort();
+    const intent = "工作区同步与令牌管理。".repeat(2_000).slice(0, length);
+    const received: string[] = [];
+    const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" }, { now: () => SAVED_AT }, {
+      id: "long-brief-provider",
+      async generate(input) {
+        received.push(input.intent);
+        return { document: generateDemoPrototype({ ...input, intent: "Workspace architecture" }), providerId: "long-brief-provider" };
+      },
+    });
+    assert.equal(intent.length, length);
+    const response = await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: {
+      idempotencyKey: "long-brief", intent, kind: "diagram", scope: "project", anchor: { x: 800, y: 120 }, contextRevisionId: "context-demo",
+    } });
+    assert.equal(response.statusCode, 201);
+    assert.deepEqual(received, [intent]);
+    assert.equal(setup.savedRevisions.length, 1);
+  }
+});
+
+test("Generation explains the total 20000-character limit before reading or generating", async () => {
+  const setup = await durablePort();
+  let snapshotReads = 0;
+  setup.product.getLatestBoardSnapshot = async () => { snapshotReads++; return snapshot; };
+  let providerCalls = 0;
+  const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" }, undefined, {
+    id: "must-not-run", async generate() { providerCalls++; throw new Error("must not generate"); },
+  });
+  for (const intent of ["x".repeat(20_001), ` ${"x".repeat(20_000)}`]) {
+    const response = await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: {
+      idempotencyKey: "oversized-brief", intent, kind: "diagram", scope: "project", anchor: { x: 800, y: 120 },
+    } });
+    assert.equal(response.statusCode, 400);
+    assert.deepEqual(response.body, { rejection: { code: "invalid_generation", message: "Generation intent must be 20,000 characters or fewer." } });
+  }
+  assert.equal(snapshotReads, 0);
+  assert.equal(providerCalls, 0);
+});
+
 test("Generation preserves safe failure categories without saving a draft or revealing provider errors", async () => {
   for (const error of [
     new GenerationFailure("generation_task_incomplete", { provider: "copilot-sdk", model: "gpt-test", stage: "task", stepIndex: 2, taskKind: "workspace", elapsedMs: 1700, timeoutMs: 180000 }),

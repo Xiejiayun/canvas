@@ -381,7 +381,6 @@ function generationInput(body: unknown): GenerationInput | undefined {
   if (
     idempotencyKey === undefined
     || intent === undefined
-    || intent.length > 4_000
     || !GENERATION_KINDS.has(kind as GenerationInput["kind"])
     || !GENERATION_SCOPES.has(scope as GenerationInput["scope"])
     || x === undefined
@@ -1027,6 +1026,10 @@ export function createWorkspaceReadHandler(
     }
 
     if (request.method === "POST" && suffix === "/generations") {
+      const intent = typeof request.body === "object" && request.body !== null && "intent" in request.body ? request.body.intent : undefined;
+      if (typeof intent === "string" && intent.length > 20_000) {
+        return rejection(400, "invalid_generation", "Generation intent must be 20,000 characters or fewer.");
+      }
       const input = generationInput(request.body);
       if (input === undefined) {
         return rejection(400, "invalid_generation", "Generation input must include intent, kind, anchor, and idempotencyKey.");
