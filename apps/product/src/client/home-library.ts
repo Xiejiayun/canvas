@@ -9,13 +9,13 @@ export interface HomeSession {
   prototypeCount: number;
 }
 
-export function canvasCategories(prototypes: Prototype[]): Exclude<HomeCategory, "all">[] {
-  const kinds = new Set(prototypes.map((prototype) => prototype.kind));
-  const categories: Exclude<HomeCategory, "all">[] = [];
-  if (kinds.has("mobile")) categories.push("app");
-  if (kinds.has("web")) categories.push("web");
-  if (kinds.has("diagram")) categories.push("diagram");
-  return categories;
+export function canvasCategoryCounts(prototypes: Prototype[]): Record<Exclude<HomeCategory, "all">, number> {
+  const counts = { app: 0, web: 0, diagram: 0 };
+  for (const prototype of prototypes) {
+    if (prototype.kind === "mobile") counts.app += 1;
+    else if (prototype.kind === "web" || prototype.kind === "diagram") counts[prototype.kind] += 1;
+  }
+  return counts;
 }
 
 export function compactCanvasTitle(title: string): string {

@@ -1,21 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBlankPrototype, createDiagramPrototype, createMobilePrototype, createWebPrototype } from "./model";
-import { canvasCategories, canvasUpdatedLabel, compactCanvasTitle, readCanvasFavorites, writeCanvasFavorites } from "./home-library";
+import { canvasCategoryCounts, canvasUpdatedLabel, compactCanvasTitle, readCanvasFavorites, writeCanvasFavorites } from "./home-library";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("home canvas categories", () => {
-  it("includes every actual artifact kind once in a mixed canvas, excluding blank surfaces", () => {
+  it("counts actual artifact kinds in a mixed canvas, excluding blank surfaces", () => {
     const anchor = { x: 0, y: 0 };
-    expect(canvasCategories([
+    expect(canvasCategoryCounts([
       createDiagramPrototype("diagram", "Mobile App architecture", anchor),
       createBlankPrototype("blank", "Website planning", anchor),
       createWebPrototype("web", "TODO App", anchor),
       createMobilePrototype("mobile", "Mobile screens", anchor),
       createWebPrototype("second-web", "Another page", anchor),
-    ])).toEqual(["app", "web", "diagram"]);
-    expect(canvasCategories([createBlankPrototype("empty", "Mobile App", anchor)])).toEqual([]);
-    expect(canvasCategories([])).toEqual([]);
+    ])).toEqual({ app: 1, web: 2, diagram: 1 });
+    expect(canvasCategoryCounts([createDiagramPrototype("architecture", "Website architecture", anchor)])).toEqual({ app: 0, web: 0, diagram: 1 });
+    expect(canvasCategoryCounts([createBlankPrototype("empty", "Mobile App", anchor)])).toEqual({ app: 0, web: 0, diagram: 0 });
+    expect(canvasCategoryCounts([])).toEqual({ app: 0, web: 0, diagram: 0 });
   });
 });
 

@@ -17,8 +17,8 @@ interface ThumbnailPage extends Size {
   channel?: string;
 }
 
-function previewPages(prototypes: Prototype[], channel: string): ThumbnailPage[] {
-  const prototype = prototypes.find((item) => (item.status === "draft" || item.status === "kept") && (item.kind !== "blank" || item.nodes.length > 0));
+function previewPages(prototypes: Prototype[], channel: string, prototypeKind?: Prototype["kind"]): ThumbnailPage[] {
+  const prototype = prototypes.find((item) => (prototypeKind === undefined || item.kind === prototypeKind) && (item.status === "draft" || item.status === "kept") && (item.kind !== "blank" || item.nodes.length > 0));
   if (prototype === undefined) return [];
   if (prototype.kind === "diagram") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagramToSvg(prototype))}` }];
   if (prototype.kind === "blank") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, html: prototypePreviewHtml(prototype) }];
@@ -27,7 +27,7 @@ function previewPages(prototypes: Prototype[], channel: string): ThumbnailPage[]
   if (document.kind === "html") {
     const paths = document.purpose === "design" ? htmlDesignPages(document).slice(0, limit) : [document.entrypoint];
     return paths.map((path, index) => {
-      const pageChannel = `${channel}:${index}`;
+      const pageChannel = `${channel}:${prototype.kind}:${index}`;
       return { id: path, kind: prototype.kind, ...document.defaultViewport, channel: pageChannel, html: renderHtmlPrototypeHtml({ ...document, entrypoint: path }, { runtimeChannel: pageChannel }) };
     });
   }
@@ -40,10 +40,11 @@ function previewPages(prototypes: Prototype[], channel: string): ThumbnailPage[]
 }
 
 /** A read-only cover, using the same source and renderers as the open Canvas. */
-export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypes, loadSessionPreview, locale = "en" }: {
+export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKind, prototypes, loadSessionPreview, locale = "en" }: {
   sessionId: string;
   title: string;
   prototypeCount: number;
+  prototypeKind?: Prototype["kind"];
   prototypes?: Prototype[];
   locale?: "en" | "zh";
   loadSessionPreview?(sessionId: string): Promise<WorkspaceSnapshot | undefined>;
@@ -79,9 +80,9 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypes, 
   const content = prototypes ?? loaded?.prototypes;
   const preview = useMemo(() => {
     if (!visible || content === undefined) return { pages: [] };
-    try { return { pages: previewPages(content, channel) }; }
+    try { return { pages: previewPages(content, channel, prototypeKind) }; }
     catch { return { pages: [], failed: true }; }
-  }, [visible, content, channel]);
+  }, [visible, content, channel, prototypeKind]);
   const { pages } = preview;
   useEffect(() => {
     const receive = (event: MessageEvent) => {
