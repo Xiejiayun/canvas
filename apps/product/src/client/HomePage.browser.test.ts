@@ -16,6 +16,7 @@ const fixture = `import React,{useReducer,useState}from'react';import{createRoot
   const web=id=>createWebPrototype(id,'A useful product website',anchor,0,4);
   const diagram=id=>createDiagramPrototype(id,'Application architecture',anchor);
   const content={active:[mobile('active-mobile')],web:[web('web-page')],diagram:[diagram('diagram-page')],empty:[],mixed:[mobile('mixed-mobile'),web('mixed-web')],notes:[web('notes-page')],'hidden-app':[mobile('travel-mobile')],'hidden-diagram':[diagram('payment-diagram')]};
+  content['architecture-mixed']=[diagram('architecture-cover'),diagram('architecture-runtime'),diagram('architecture-sandbox'),diagram('architecture-security'),web('stride-web'),web('studio-web'),mobile('fieldnotes-mobile')];
   const snapshot=(sessionId,prototypes)=>({projectId:'workspace-a',boardId:sessionId,projectName:'Personal workspace',intent:'',prototypes,conversations:[]});
   const sessions=[['active','给我创建一个任务 App的设计稿',1],['web','Mobile App 产品网站',1],['diagram','Cloud deployment',1],['empty','还没有生成的想法',0],['mixed','Mixed mobile and website',2],['notes','Team knowledge base',1],['hidden-app','第七个 · 旅行计划',1],['hidden-diagram','第八个 · 支付架构',1],['unavailable','第九个 · 暂时不可用',1]].map(([sessionId,title,prototypeCount])=>({sessionId,title,prototypeCount,updatedAt:'2026-09-15T08:00:00.000Z'}));
   window.previewRequests=[];window.pendingPreviews=[];window.openedSessions=[];window.created=[];window.uploads=[];window.settingsOpened=0;window.deletedSessions=[];window.deleteRequests=[];
@@ -26,6 +27,7 @@ const fixture = `import React,{useReducer,useState}from'react';import{createRoot
     window.setIdentity=(nextActor,nextWorkspace)=>{setActor(nextActor);setWorkspace(nextWorkspace)};
     window.setLibraryScope=setLibraryScope;
     window.setRecentSessions=setRecent;
+    window.showArchitectureMixedCanvas=()=>setRecent([{sessionId:'architecture-mixed',title:'Microsoft 365 Copilot · Runtime 与沙箱容器架构',prototypeCount:7,updatedAt:'2026-09-15T08:00:00.000Z'}]);
     return React.createElement(HomePage,{state:{...state,projectId:workspace},dispatch,sessions:recent,activeSessionId:'active',loadSessionPreview,libraryScope,
       authUser:{actorId:actor,email:actor+'@example.com',displayName:'Canvas designer',authMethod:'development'},
       onCreate:event=>{event.preventDefault();window.created.push({intent:state.intent,images:images.map(image=>image.revisionId),purpose})},
@@ -332,6 +334,80 @@ describe("home canvas library in the browser", () => {
       expect(await page.evaluate("window.previewRequests.filter(id=>id==='unavailable').length")).toBe(2);
       expect(await page.evaluate("window.previewRequests.filter(id=>id!=='unavailable')")).toEqual(healthyRequests);
       expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 60_000);
+
+  it.each([{ width: 1440, height: 900 }, { width: 390, height: 844 }])("shows the matching artifact cover and count for a mixed architecture canvas at $width px", async viewport => {
+    const page = await browser.newPage({ viewport, reducedMotion: "reduce", hasTouch: viewport.width < 600 });
+    const output = resolve(root, "../../output/playwright");
+    mkdirSync(output, { recursive: true });
+    try {
+      await page.goto(url);
+      await page.locator(".home-recent-card").first().waitFor({ timeout: 20_000 });
+      await page.evaluate("window.showArchitectureMixedCanvas()");
+      await page.locator(".home-view-all").click();
+      const card = page.locator(".home-recent-card");
+      const metadata = card.locator(".recent-card-meta");
+      const types = page.getByRole("group", { name: "作品类型", exact: true });
+      await expect.poll(() => card.count()).toBe(1);
+      await page.evaluate(() => document.fonts.ready);
+      const checkLayout = async () => {
+        await metadata.scrollIntoViewIfNeeded();
+        const layout = await page.evaluate(() => {
+          const card = document.querySelector<HTMLElement>(".home-recent-card")!;
+          const bounds = card.getBoundingClientRect();
+          return {
+            overflow: [document.documentElement, document.body, document.querySelector<HTMLElement>(".home-main")!, card].map(element => element.scrollWidth - element.clientWidth),
+            metadata: Array.from(document.querySelectorAll<HTMLElement>(".recent-card-meta > span"), element => {
+              const rect = element.getBoundingClientRect();
+              return { left: rect.left - bounds.left, right: rect.right - bounds.right, bottom: rect.bottom - bounds.bottom, clipped: element.scrollWidth - element.clientWidth };
+            }),
+          };
+        });
+        layout.overflow.forEach((overflow: number) => expect(overflow).toBeLessThanOrEqual(1));
+        for (const item of layout.metadata) {
+          expect(item.left).toBeGreaterThanOrEqual(-1);
+          expect(item.right).toBeLessThanOrEqual(1);
+          expect(item.bottom).toBeLessThanOrEqual(1);
+          expect(item.clipped).toBeLessThanOrEqual(1);
+        }
+      };
+      const capture = (category: string) => page.screenshot({ path: resolve(output, `library-category-${viewport.width}-${category}.png`), fullPage: true });
+      await card.locator(".recent-card-preview-diagram img").waitFor();
+      await expect.poll(() => metadata.textContent()).toMatch(/混合内容\s*·\s*7 个作品/u);
+      await checkLayout();
+      await capture("all");
+
+      for (const choice of [
+        { label: "网站", kind: "web", count: "含 2 个网站", page: "stride-web" },
+        { label: "App 设计", kind: "mobile", count: "含 1 个 App", page: "fieldnotes-mobile" },
+        { label: "图表", kind: "diagram", count: "含 4 个图表" },
+      ]) {
+        await types.getByRole("button", { name: choice.label, exact: true }).click();
+        try {
+          await expect.poll(() => card.locator(`.recent-card-preview-${choice.kind}`).count()).toBe(1);
+          expect((await metadata.textContent())?.replace(/\s+/gu, " ")).toMatch(new RegExp(`${choice.count}\\s*·\\s*共 7 个作品`, "u"));
+          if (choice.page === undefined) {
+            expect(await card.locator("img").count()).toBe(1);
+            expect(await card.locator("iframe").count()).toBe(0);
+          } else {
+            const frame = card.locator("iframe").first();
+            await frame.waitFor();
+            expect(await frame.getAttribute("title")).toContain(choice.page);
+            await expect.poll(() => frame.contentFrame().locator("body").textContent()).not.toBe("");
+            expect(await card.locator("img").count()).toBe(0);
+          }
+          await checkLayout();
+        } finally { await capture(choice.kind); }
+      }
+
+      await types.getByRole("button", { name: "全部", exact: true }).click();
+      await card.locator(".recent-card-preview-diagram img").waitFor();
+      await expect.poll(() => metadata.textContent()).toMatch(/混合内容\s*·\s*7 个作品/u);
+      expect(await card.locator("iframe").count()).toBe(0);
+      expect(await card.locator(".recent-card-copy strong").textContent()).toBe("Microsoft 365 Copilot · Runtime 与沙箱容器架构");
+      await checkLayout();
+      await capture("all-restored");
     } finally { await page.close(); }
   }, 60_000);
 
