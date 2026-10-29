@@ -313,7 +313,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     for (const canvas of canvases.filter((canvas) => canvas.canvasId !== editedCanvas.canvasId)) assert.deepEqual(await workspace(canvas.canvasId), documentsBefore[canvas.canvasId], "Editing one canvas must not change another canvas.");
     await screenshot("06-edited-and-saved.png");
     const editedWorkspace = await workspace(editedCanvas.canvasId);
-    await browser.send("Page.reload", {}, screenshotSession);
+    await browser.reload();
     await waitFor(`document.querySelector('.prototype-frame')?.textContent.includes(${JSON.stringify(editedText)}) === true`);
     assert.deepEqual(await workspace(editedCanvas.canvasId), editedWorkspace);
     await screenshot("07-edit-survived-refresh.png");
@@ -323,7 +323,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     await runtime.stop();
     runtime = createRuntime();
     await runtime.start();
-    await browser.send("Page.reload", {}, screenshotSession);
+    await browser.reload();
     await assertLists(4);
     await screenshot("08-history-after-server-restart.png");
     for (const canvas of canvases) {
@@ -371,7 +371,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     await checkpoint("passed");
   } catch (error) {
     Object.assign(report, { status: "failed", error: describeError(error) });
-    report.browserState = await browser?.evaluate("({url:location.href,errors:window.__acceptanceErrors,text:document.body?.innerText,resources:performance.getEntriesByType('resource').filter(entry=>entry.responseStatus>=400).map(entry=>({name:entry.name,status:entry.responseStatus}))})").catch(() => undefined);
+    report.browserState = await browser?.evaluate("({url:location.href,readyState:document.readyState,timeOrigin:performance.timeOrigin,backButtonCount:document.querySelectorAll('[aria-label=\"Back to sessions\"]').length,errors:window.__acceptanceErrors,text:document.body?.innerText,resources:performance.getEntriesByType('resource').filter(entry=>entry.responseStatus>=400).map(entry=>({name:entry.name,status:entry.responseStatus}))})").catch(() => undefined);
     if (browser && screenshotSession) await screenshot("failed.png").catch(() => undefined);
     throw error;
   } finally {

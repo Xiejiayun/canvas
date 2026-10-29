@@ -15,6 +15,16 @@ function profileDirectory(browser: CdpBrowser): string {
   return argument.slice("--user-data-dir=".length);
 }
 
+test("CDP event waits support cancellation and reload rejects when disconnected", async () => {
+  const browser = new CdpBrowser();
+  const controller = new AbortController();
+  const event = browser.waitForEvent("Page.loadEventFired", { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(event, /CDP event canceled: Page.loadEventFired/u);
+  await assert.rejects(browser.waitForEvent("Page.loadEventFired", { signal: controller.signal }), /CDP event canceled/u);
+  await assert.rejects(browser.reload(), /CDP not connected/u);
+});
+
 test("CDP dynamic ports keep concurrent browser instances isolated", { timeout: 30_000 }, async () => {
   const first = new CdpBrowser(), second = new CdpBrowser();
   try {
@@ -170,4 +180,106 @@ test("CDP navigation confirms beforeunload when replacing an edited fixture", { 
     await browser.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("CDP reload waits for the replacement document even when the old DOM matches", { timeout: 30_000 }, async (t) => {
+  const browser = new CdpBrowser();
+  const requested = Promise.withResolvers<void>();
+  const responseGate = Promise.withResolvers<void>();
+  const acknowledged = Promise.withResolvers<void>();
+  const send = browser.send.bind(browser);
+  t.mock.method(browser, "send", async (method: string, params: Record<string, unknown> = {}, sessionId?: string) => {
+    const result = await send(method, params, sessionId);
+    if (method === "Page.reload") acknowledged.resolve();
+    return result;
+  });
+  t.signal.addEventListener("abort", () => responseGate.resolve(), { once: true });
+  let documents = 0;
+  let reloaded = false;
+  let reload: Promise<void> | undefined;
+  const server = createServer((request, response) => {
+    if (request.url !== "/") { response.writeHead(404).end(); return; }
+    documents += 1;
+    const generation = documents;
+    const respond = () => {
+      response.setHeader("Content-Type", "text/html");
+      response.setHeader("Cache-Control", "no-store");
+      response.end(`<!doctype html><title>Generation ${generation}</title><p>Saved Canvas text</p>`);
+    };
+    if (generation === 1) respond();
+    else {
+      requested.resolve();
+      void responseGate.promise.then(respond);
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  try {
+    await browser.launch();
+    await Promise.all([
+      browser.waitForEvent("Page.loadEventFired", { timeoutMs: 5_000 }),
+      browser.navigate(`http://127.0.0.1:${address.port}`),
+    ]);
+    await browser.evaluate("window.oldDocumentMarker = true");
+    assert.deepEqual(await browser.evaluate(`({
+      oldDocument: window.oldDocumentMarker,
+      savedText: document.querySelector('p')?.textContent,
+      title: document.title
+    })`), { oldDocument: true, savedText: "Saved Canvas text", title: "Generation 1" });
+    reload = browser.reload().then(() => { reloaded = true; });
+    const handshake = Promise.all([requested.promise, acknowledged.promise]);
+    // Surface reload failure even if no request arrives, and observe rejection
+    // immediately so failed assertions can still clean up pending navigation.
+    await Promise.race([handshake, reload.then(() => handshake)]);
+    // Page commands can block during navigation. A browser-level round-trip
+    // drains the reload acknowledgment without waiting on the new document.
+    await browser.send("Browser.getVersion");
+    assert.equal(reloaded, false, "The reload command acknowledgment is not a loaded document");
+
+    responseGate.resolve();
+    await reload;
+    assert.equal(documents, 2);
+    assert.deepEqual(await browser.evaluate(`({
+      oldDocument: 'oldDocumentMarker' in window,
+      savedText: document.querySelector('p')?.textContent,
+      title: document.title,
+      readyState: document.readyState
+    })`), { oldDocument: false, savedText: "Saved Canvas text", title: "Generation 2", readyState: "complete" });
+  } finally {
+    responseGate.resolve();
+    await browser.close();
+    if (reload) await Promise.allSettled([reload]);
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("CDP evaluation retains exception descriptions, stacks, and primitive values", { timeout: 30_000 }, async () => {
+  const browser = new CdpBrowser();
+  try {
+    await browser.launch();
+    await assert.rejects(browser.evaluate("(() => { throw new TypeError('missing Back to sessions button'); })()"), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /page eval failed: Uncaught/u);
+      assert.match(error.message, /TypeError: missing Back to sessions button/u);
+      assert.match(error.message, /at <anonymous>/u);
+      return true;
+    });
+    for (const [expression, detail] of [
+      ["'primitive failure'", "primitive failure"],
+      ["0", "0"],
+      ["false", "false"],
+      ["null", "null"],
+      ["undefined", "undefined"],
+      ["42n", "42n"],
+    ]) {
+      await assert.rejects(browser.evaluate(`(() => { throw ${expression}; })()`), (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, `page eval failed: Uncaught\n${detail}`);
+        return true;
+      });
+    }
+  } finally { await browser.close(); }
 });

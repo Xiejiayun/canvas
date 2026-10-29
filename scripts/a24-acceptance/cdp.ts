@@ -93,6 +93,7 @@ interface PendingEvent {
 export interface EventWaitOptions {
   sessionId?: string | null;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface LaunchOptions {
@@ -273,17 +274,30 @@ export class CdpBrowser {
     const sessionId = options.sessionId === null ? undefined : options.sessionId ?? this.sessionId;
     const timeoutMs = options.timeoutMs ?? 60_000;
     return new Promise((resolve, reject) => {
+      const abort = () => {
+        this.pendingEvents.delete(event);
+        clearTimeout(event.timeout);
+        event.reject(new Error(`CDP event canceled: ${method}`, { cause: options.signal?.reason }));
+      };
       const event: PendingEvent = {
         method,
         sessionId,
-        resolve: (value) => resolve(value as T),
-        reject,
+        resolve: (value) => {
+          options.signal?.removeEventListener("abort", abort);
+          resolve(value as T);
+        },
+        reject: (error) => {
+          options.signal?.removeEventListener("abort", abort);
+          reject(error);
+        },
         timeout: setTimeout(() => {
           this.pendingEvents.delete(event);
-          reject(new Error(`CDP event timeout: ${method}`));
+          event.reject(new Error(`CDP event timeout: ${method}`));
         }, timeoutMs),
       };
+      if (options.signal?.aborted) { abort(); return; }
       this.pendingEvents.add(event);
+      options.signal?.addEventListener("abort", abort, { once: true });
     });
   }
 
@@ -327,15 +341,35 @@ export class CdpBrowser {
     await this.send("Page.navigate", { url }, this.sessionId);
   }
 
+  /** Wait for the replacement document; Page.reload only acknowledges the command. */
+  async reload(): Promise<void> {
+    const controller = new AbortController();
+    try {
+      await Promise.all([
+        this.waitForEvent("Page.loadEventFired", { signal: controller.signal }),
+        Promise.resolve().then(() => this.send("Page.reload", {}, this.sessionId)),
+      ]);
+    } finally { controller.abort(); }
+  }
+
   /** Evaluate an expression in the page and return the JSON value. */
   async evaluate<T = unknown>(expression: string): Promise<T> {
-    const result = await this.send<{ exceptionDetails?: { text: string }; result?: { value?: T } }>(
+    const result = await this.send<{
+      exceptionDetails?: {
+        text: string;
+        exception?: { type: string; description?: string; value?: unknown; unserializableValue?: string };
+      };
+      result?: { value?: T };
+    }>(
       "Runtime.evaluate",
       { expression, returnByValue: true, awaitPromise: true },
       this.sessionId,
     );
     if (result.exceptionDetails) {
-      throw new Error(`page eval failed: ${result.exceptionDetails.text}`);
+      const exception = result.exceptionDetails.exception;
+      const detail = exception?.description ?? exception?.unserializableValue
+        ?? (exception && "value" in exception ? String(exception.value) : exception?.type === "undefined" ? "undefined" : undefined);
+      throw new Error(`page eval failed: ${result.exceptionDetails.text}${detail === undefined ? "" : `\n${detail}`}`);
     }
     return result.result?.value as T;
   }
