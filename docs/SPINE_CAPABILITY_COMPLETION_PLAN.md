@@ -1,8 +1,13 @@
 # Canvas Capability Completion Plan
 
-Status: Active
+Status: Historical implementation plan and batch log
 Owner: Canvas product and engineering
 Started: 2026-07-31
+
+This record preserves the original phases, batch results and outstanding release
+evidence. It is not a current capability or release checklist. Revalidate open
+items against current source and the [README](../README.md) before scheduling
+new work; follow the [evidence lifecycle](EVIDENCE.md) for historical results.
 
 ## 1. Outcome
 

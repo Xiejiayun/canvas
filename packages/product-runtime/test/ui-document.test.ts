@@ -108,6 +108,13 @@ test("UI document is deterministic editable OOXML with native navigation, styles
   assert.match(entries.get("docProps/custom.xml")!.toString("utf8"), /CanvasSourcePageCount/u);
 });
 
+test("UI document preserves Unicode and XML whitespace while removing forbidden metadata characters", () => {
+  const input = revision();
+  input.artifactId = `文档😀\t\n\r<&>${String.fromCharCode(...Array.from({ length: 32 }, (_, code) => code).filter(code => ![9, 10, 13].includes(code)), 0xFFFE, 0xFFFF)}`;
+  const properties = archiveEntries(buildUiDocument(input).bytes).get("docProps/custom.xml")!.toString("utf8");
+  assert.ok(properties.includes("<vt:lpwstr>文档😀\t\n\r&lt;&amp;&gt;</vt:lpwstr>"));
+});
+
 test("UI document fails closed for unsupported documents and unsafe page bounds", () => {
   assert.throws(() => buildUiDocument(revision("diagram")), /Only UI Prototype revisions/u);
   const oversized = revision();

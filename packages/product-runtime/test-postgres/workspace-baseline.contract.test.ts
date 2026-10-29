@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
 
 import {
@@ -24,7 +24,6 @@ import {
   type ProductRuntimeConfig,
 } from "../src/index.js";
 
-const POSTGRES_IMAGE = "postgres:16.14-alpine3.24";
 const OWNER: ProductRequestIdentity = {
   actorId: "google:workspace-owner",
   email: "owner@example.com",
@@ -51,7 +50,7 @@ function runtimeHarness(config: ProductRuntimeConfig) {
 }
 
 test("production workspace initialization persists a usable workspace across concurrent starts and restarts", { timeout: 120_000 }, async (t) => {
-  const container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
+  const container = await startTestPostgres();
   const secretsDirectory = await mkdtemp(join(tmpdir(), "canvas-workspace-baseline-"));
   const keyFile = join(secretsDirectory, "test-key");
   await writeFile(keyFile, Buffer.alloc(32, 19).toString("base64url"), "utf8");
@@ -251,8 +250,9 @@ test("production workspace initialization persists a usable workspace across con
 
 
 test("authenticated reference experiences persist, edit and recover without an account model connection", { timeout: 120_000 }, async () => {
-  const container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
+  const container = await startTestPostgres();
   const secretsDirectory = await mkdtemp(join(tmpdir(), "canvas-reference-persistence-"));
+  if (dirname(resolve(secretsDirectory)) !== resolve(tmpdir())) throw new Error("Invalid test cleanup path");
   const keyFile = join(secretsDirectory, "test-key");
   await writeFile(keyFile, Buffer.alloc(32, 19).toString("base64url"), "utf8");
   const pool = new Pool({ connectionString: container.getConnectionUri(), max: 4 });
@@ -307,7 +307,6 @@ test("authenticated reference experiences persist, edit and recover without an a
     try { await running.runtime.stop(); } finally {
       await pool.end();
       await container.stop();
-      if (dirname(resolve(secretsDirectory)) !== resolve(tmpdir())) throw new Error("Invalid test cleanup path");
       await rm(secretsDirectory, { recursive: true, force: true });
     }
   }

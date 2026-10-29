@@ -9,7 +9,6 @@ import { PersistenceRejected } from "@societas/persistence-ports";
 import {
   createPgSqlClient,
   migratePostgresPersistence,
-  PostgresCandidateStore,
   PostgresCodecError,
   PostgresMigrationError,
   PostgresPersistenceAdapter,
@@ -206,7 +205,9 @@ test("[OS03] allocator row lock blocks another pool until the holder commits", a
       await holder.query("COMMIT");
       assert.equal((await blocked).sequence, 1);
     } finally {
-      try { await holder.query("ROLLBACK"); } catch {}
+      try { await holder.query("ROLLBACK"); } catch {
+        // Release both clients even when rollback fails during test cleanup.
+      }
       holder.release();
       worker.release();
       await secondPool.end();
@@ -336,7 +337,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v36 with required relations", async () => {
+test("[01] fresh migration installs v1 through v38 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -378,6 +379,8 @@ test("[01] fresh migration installs v1 through v36 with required relations", asy
         { version: 34, name: "canvas_sessions_and_board_comments" },
         { version: 35, name: "personal_workspaces" },
         { version: 36, name: "html_app_artifacts" },
+        { version: 37, name: "durable_canvas_generations" },
+        { version: 38, name: "canvas_soft_deletion" },
       ],
     );
     const requiredRelations = [
@@ -434,6 +437,7 @@ test("[01] fresh migration installs v1 through v36 with required relations", asy
       "project_access_request_resolve_idempotency",
       "project_membership_change_idempotency",
       "canvas",
+      "canvas_generation_run",
       "canvas_comment_thread",
       "canvas_comment_message",
       "canvas_comment_write_idempotency",
@@ -460,6 +464,12 @@ test("[01] fresh migration installs v1 through v36 with required relations", asy
       [requiredRelations],
     );
     assert.deepEqual(relations.rows.map((row) => row["relname"]), [...requiredRelations].sort());
+    const canvasDeletionColumn = await database.pool.query(
+      `SELECT data_type, is_nullable
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'canvas' AND column_name = 'deleted_at'`,
+    );
+    assert.deepEqual(canvasDeletionColumn.rows, [{ data_type: "timestamp with time zone", is_nullable: "YES" }]);
     const copilotSequence = await database.pool.query("SELECT relkind FROM pg_class WHERE relname = 'github_copilot_connection_version' AND relnamespace = 'public'::regnamespace");
     assert.deepEqual(copilotSequence.rows, [{ relkind: "S" }]);
     const lineageConstraint = await database.pool.query(
@@ -553,7 +563,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38]);
     }, { migrate: false });
   }
 });

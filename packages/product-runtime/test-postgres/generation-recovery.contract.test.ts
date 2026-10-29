@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { Pool } from "pg";
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { createPgSqlClient } from "@societas/persistence-postgres";
 import { parseProductRuntimeConfig } from "../src/config.js";
 import { buildDocument, type PrototypeGenerationCheckpoint, type PrototypeGenerationInput, type PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
@@ -26,7 +26,7 @@ const progressWithSkippedSearch: PrototypeGenerationProgress = {
 };
 
 test("durable generation survives runtime replacement and the exact Board-commit/completion window, restores every page and fences stale resume", { timeout: 150_000 }, async () => {
-  const database = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const database = await startTestPostgres();
   const config = parseProductRuntimeConfig({ DATABASE_URL: database.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: "legacy@example.com", WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
   const pool = new Pool({ connectionString: database.getConnectionUri() });
   const sql = createPgSqlClient(pool);
@@ -171,7 +171,7 @@ test("durable generation survives runtime replacement and the exact Board-commit
 });
 
 test("durable progress observer errors do not block a PostgreSQL draft commit, while save failure and lease takeover still do", { timeout: 150_000 }, async () => {
-  const database = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const database = await startTestPostgres();
   const config = parseProductRuntimeConfig({ DATABASE_URL: database.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: "legacy@example.com", WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
   const pool = new Pool({ connectionString: database.getConnectionUri() });
   const store = new PostgresGenerationRunStore(createPgSqlClient(pool));

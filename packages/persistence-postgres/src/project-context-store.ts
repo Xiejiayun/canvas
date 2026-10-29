@@ -93,6 +93,12 @@ function semanticRequest(input: SaveProjectContextInput): unknown {
     createdAt: _createdAt,
     ...content
   } = input.revision;
+  // Identity and audit metadata do not change the idempotent request content.
+  void _id;
+  void _revisionNumber;
+  void _parentRevisionId;
+  void _createdBy;
+  void _createdAt;
   return {
     projectId: input.revision.projectId,
     expectedRevisionNumber: input.expectedRevisionNumber,

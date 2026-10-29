@@ -109,11 +109,11 @@ class FencedMemoryRunStore extends InMemoryWorkflowRunStore implements WorkflowR
     expiresAt: "2026-07-31T12:05:00.000Z",
   };
 
-  async claimRun(_input: Parameters<WorkflowRunExecutionStore["claimRun"]>[0]) {
+  async claimRun() {
     return undefined;
   }
 
-  async heartbeatRun(_input: Parameters<WorkflowRunExecutionStore["heartbeatRun"]>[0]) {
+  async heartbeatRun() {
     return structuredClone(this.lease);
   }
 
@@ -124,7 +124,7 @@ class FencedMemoryRunStore extends InMemoryWorkflowRunStore implements WorkflowR
     return this.appendEvent(input);
   }
 
-  async releaseRun(_input: Parameters<WorkflowRunExecutionStore["releaseRun"]>[0]): Promise<void> {}
+  async releaseRun(): Promise<void> {}
 }
 
 test("editable graphs may be incomplete, but execution preflight requires every required port", () => {

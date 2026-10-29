@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 
 import { parseProductRuntimeConfig } from "../src/config.js";
 import { generationImageAssetPath, type PrototypeGenerationImage } from "../src/generation-images.js";
@@ -12,7 +12,7 @@ import type { ProductRequestIdentity } from "../src/google-auth-store.js";
 const imageBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII=";
 
 test("real project image upload resolves authenticated pixels through App generation and standalone export", { timeout: 120_000 }, async () => {
-  const database = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const database = await startTestPostgres();
   const config = parseProductRuntimeConfig({ DATABASE_URL: database.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: "legacy@example.com", WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
   let handlers!: Parameters<PostgresRuntimeHttpFactory["build"]>[0];
   let captured: PrototypeGenerationImage[] | undefined;

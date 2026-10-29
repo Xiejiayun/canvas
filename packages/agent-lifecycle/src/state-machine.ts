@@ -24,7 +24,7 @@
 // Every other edge is rejected as `invalid_transition`.
 
 import type { ISODateTime } from "@societas/board-schema";
-import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
+import type { AgentAttempt } from "@societas/agent-contracts";
 import type {
   AgentTaskStatus,
   AttemptLease,

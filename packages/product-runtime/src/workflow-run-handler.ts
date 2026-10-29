@@ -192,6 +192,9 @@ function stableId(prefix: string, projectId: string, actorId: string, idempotenc
 function sameRun(snapshot: WorkflowRunSnapshot, run: WorkflowRun): boolean {
   const { createdAt: _leftCreatedAt, ...left } = snapshot.run;
   const { createdAt: _rightCreatedAt, ...right } = run;
+  // Retries compare the request content independently of server timestamps.
+  void _leftCreatedAt;
+  void _rightCreatedAt;
   return canonicalWorkflowValue(left) === canonicalWorkflowValue(right);
 }
 

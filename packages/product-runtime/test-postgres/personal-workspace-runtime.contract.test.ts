@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
 
 import { createPgSqlClient, PostgresPersistenceAdapter } from "@societas/persistence-postgres";
@@ -43,7 +43,7 @@ function status(response: Response, expected: number, label: string): Response {
 }
 
 test("private workspaces route every runtime surface to the signed-in Google account", { timeout: 120_000 }, async (t) => {
-  const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const container = await startTestPostgres();
   const pool = new Pool({
     connectionString: container.getConnectionUri(), max: 1,
     connectionTimeoutMillis: 10_000, query_timeout: 10_000,

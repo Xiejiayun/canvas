@@ -7,11 +7,7 @@ import {
 import type { ID } from "@societas/board-schema";
 import { reject } from "./errors.js";
 import type {
-  AppendCandidateRevisionInput,
   CandidateStore,
-  CreateCandidateSetInput,
-  ShareCandidateSetInput,
-  TransitionCandidateSetInput,
 } from "./types.js";
 import {
   parseAppendCandidateRevisionInput,

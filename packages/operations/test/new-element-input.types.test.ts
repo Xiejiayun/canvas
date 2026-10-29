@@ -26,15 +26,15 @@ type FrameInput = Extract<NewElementInput, { type: "frame" }>;
 type UnknownInput = Extract<NewElementInput, { type: "unknown" }>;
 
 // Server-owned fields must be absent from client input.
-type _NoRevision = Expect<Equal<"elementRevision" extends keyof ShapeInput ? true : false, false>>;
-type _NoCreatedBy = Expect<Equal<"createdBy" extends keyof ShapeInput ? true : false, false>>;
-type _NoUpdatedBy = Expect<Equal<"updatedBy" extends keyof ShapeInput ? true : false, false>>;
+export type _NoRevision = Expect<Equal<"elementRevision" extends keyof ShapeInput ? true : false, false>>;
+export type _NoCreatedBy = Expect<Equal<"createdBy" extends keyof ShapeInput ? true : false, false>>;
+export type _NoUpdatedBy = Expect<Equal<"updatedBy" extends keyof ShapeInput ? true : false, false>>;
 
 // Per-variant payload must survive the distributive omit.
-type _ShapeKeepsShape = Expect<Equal<ShapeInput["shape"], ShapeElement["shape"]>>;
-type _ShapeKeepsWidth = Expect<Equal<ShapeInput["width"], number>>;
-type _FrameKeepsClip = Expect<Equal<FrameInput["clipContent"], FrameElement["clipContent"]>>;
-type _UnknownKeepsRaw = Expect<Equal<UnknownInput["raw"], UnknownElement["raw"]>>;
+export type _ShapeKeepsShape = Expect<Equal<ShapeInput["shape"], ShapeElement["shape"]>>;
+export type _ShapeKeepsWidth = Expect<Equal<ShapeInput["width"], number>>;
+export type _FrameKeepsClip = Expect<Equal<FrameInput["clipContent"], FrameElement["clipContent"]>>;
+export type _UnknownKeepsRaw = Expect<Equal<UnknownInput["raw"], UnknownElement["raw"]>>;
 
 // A non-distributive Omit<Union, K> would drop these per-variant fields, so if
 // any assertion above were false this file would fail to compile.

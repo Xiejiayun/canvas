@@ -5,6 +5,7 @@
  * Google identity and model selection are loopback fixtures; exact sample prompts
  * are routed to built-in references at the isolated server boundary without model credentials.
  */
+import { startTestPostgres } from "./test-support/postgres.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -21,7 +22,6 @@ import { createCopilotLiveRenderer } from "./copilot-live-workspace.js";
 
 const root = resolve(process.cwd());
 const requireRuntime = createRequire(resolve(root, "packages/product-runtime/package.json"));
-const { PostgreSqlContainer } = requireRuntime("@testcontainers/postgresql");
 const { Pool } = requireRuntime("pg");
 const output = resolve(process.env.CANVAS_SESSIONS_OUTPUT ?? "output/playwright/canvas-sessions");
 const owner: ProductRequestIdentity = { actorId: "google:canvas-sessions-owner", email: "canvas-sessions@example.invalid", displayName: "Canvas sessions acceptance", authMethod: "google" };
@@ -61,7 +61,7 @@ async function main() {
     generationGate = { entered: false, continued: false, blocked, release };
     return generationGate;
   };
-  const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const container = await startTestPostgres();
   const pool = new Pool({ connectionString: container.getConnectionUri() });
   const renderer = await createCopilotLiveRenderer();
   const report: Record<string, unknown> = { status: "running", authentication: "Loopback Google identity fixture; OAuth not exercised", persistence: "isolated PostgreSQL 16", generation: "normal homepage prompt submission with model-selection fixture; exact sample prompts route to built-in references at the isolated HTTP handler, then use real PostgreSQL and Chromium rendering" };

@@ -1,6 +1,7 @@
 /** Opt-in acceptance: real Copilot + PostgreSQL + product browser create/edit/export.
  * Only Google identity/selected-connection metadata are loopback fixtures; no production writes.
  */
+import { startTestPostgres } from "./test-support/postgres.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -27,7 +28,6 @@ const root = resolve(process.cwd());
 const replaySource = process.env.CANVAS_HTML_TEST_REPLAY_SOURCE;
 const output = resolve(root, replaySource ? "output/html-apps/preflight" : "output/html-apps/product");
 const runtimeRequire = createRequire(resolve(root, "packages/product-runtime/package.json"));
-const { PostgreSqlContainer } = runtimeRequire("@testcontainers/postgresql");
 const { Pool } = runtimeRequire("pg");
 const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
 // Keep the browser and runner on the Chromium version supported by this Playwright install.
@@ -66,7 +66,7 @@ async function main() {
     account = await accountResponse.json() as { login: string };
   }
   const secrets = await mkdtemp(join(tmpdir(), "canvas-html-acceptance-"));
-  const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const container = await startTestPostgres();
   const pool = new Pool({ connectionString: container.getConnectionUri() });
   const artifacts = new PostgresPrototypeArtifactStore(createPgSqlClient(pool));
   const renderer = await createCopilotLiveRenderer();
@@ -100,7 +100,7 @@ async function main() {
       htmlAppInspector: { async inspect(input) {
         const result = await inspector.inspect(input);
         const prefix = `inspection-${String(++inspectionCount).padStart(3, "0")}-${input.viewport.width}`;
-        await writeFile(join(output, `${prefix}.json`), JSON.stringify({ ...result, screenshots: result.screenshots.map(({ base64: _base64, ...metadata }) => metadata) }, null, 2));
+        await writeFile(join(output, `${prefix}.json`), JSON.stringify({ ...result, screenshots: result.screenshots.map(({ base64: _base64, ...metadata }) => { void _base64; return metadata; }) }, null, 2));
         for (const [index, image] of result.screenshots.entries()) await writeFile(join(output, `${prefix}-${index}-${image.label}.png`), Buffer.from(image.base64, "base64"));
         console.log(`INSPECT ${prefix} findings=${result.findings.length} probes=${result.probes.length}`);
         return result;
@@ -191,7 +191,7 @@ async function main() {
       const outer = await (await frameElement.elementHandle())?.contentFrame();
       if (outer?.childFrames().length === 0) {
         // Chromium can omit an opaque srcdoc child from DevTools when React sets srcdoc before DOM attachment.
-        await frameElement.evaluate(element => { const iframe = element as HTMLIFrameElement; iframe.srcdoc = iframe.srcdoc; });
+        await frameElement.evaluate(element => { const iframe = element as HTMLIFrameElement; const source = iframe.srcdoc; iframe.srcdoc = source; });
         await checked("browser observation reloaded unchanged srcdoc after DOM attachment", { selector });
       }
       await page.frameLocator(selector).frameLocator("#canvas-html-app").locator("body").waitFor();

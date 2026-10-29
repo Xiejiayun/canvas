@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
 import { createPgSqlClient } from "@societas/persistence-postgres";
 import type { ProjectContextRevision } from "@societas/project-context";
@@ -19,7 +19,7 @@ function value<T>(response: { statusCode: number; body: unknown }, statusCode = 
 }
 
 test("Web canvases persist independent boards, scope editing and collaboration, and retain the legacy board across restart", { timeout: 120_000 }, async () => {
-  const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const container = await startTestPostgres();
   const config = parseProductRuntimeConfig({ DATABASE_URL: container.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
   let workspace!: ProductRuntimeApiHandler, lifecycle!: ProductRuntimeApiHandler, candidate!: ProductRuntimeApiHandler, workflow!: ProductRuntimeApiHandler, runs!: ProductRuntimeApiHandler, schedules!: ProductRuntimeApiHandler;
   const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) {

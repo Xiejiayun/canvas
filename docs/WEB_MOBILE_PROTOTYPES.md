@@ -83,4 +83,4 @@ The standalone harness renders all reference pages at 320, 390, 1440 and 1920 CS
 
 `pnpm exec tsx scripts/verify_canvas_sessions.ts` separately verifies durable session creation, history and saving through the normal home-screen prompt. It uses isolated Google identity and model-selection fixtures, maps exact sample prompts to reference documents at its test server boundary, and retains the real HTTP, PostgreSQL and Chromium rendering path. It requires Docker and cached Chromium; it does not exercise OAuth or model inference.
 
-Evidence records source hashes and detects source changes during a run. A failed or stale run is diagnostic evidence, never a passing result. Refer to [the acceptance record](WEB_MOBILE_PROTOTYPES_ACCEPTANCE.md) for the verified source and final results.
+Evidence records source hashes and detects source changes during a run. A failed or stale run is diagnostic evidence, never a passing result. Refer to [the historical acceptance record](WEB_MOBILE_PROTOTYPES_ACCEPTANCE.md) for its original source and results; its local attachments are not included in a clean checkout. Run the commands above to verify the current source.

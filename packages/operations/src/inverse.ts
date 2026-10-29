@@ -223,7 +223,7 @@ function inverseForOperation(
     }
     case "deleteElements":
     case "setBoardContext":
-      reject("unsupported_inverse", "operation requires a dedicated restore capability", {
+      return reject("unsupported_inverse", "operation requires a dedicated restore capability", {
         operationId: operation.operationId,
         type: operation.type,
       });
@@ -478,7 +478,7 @@ function assertOperationEligible(
     }
     case "deleteElements":
     case "setBoardContext":
-      reject("unsupported_inverse", "operation requires a dedicated restore capability", {
+      return reject("unsupported_inverse", "operation requires a dedicated restore capability", {
         operationId: operation.operationId,
         type: operation.type,
       });

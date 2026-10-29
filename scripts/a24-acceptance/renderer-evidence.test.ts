@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
   CANVAS_DEDICATED_RUNNER_PROFILE,
-  CANVAS_PERFORMANCE_BUDGET,
   cohortBudgetChecks,
   inspectDiagnosticReplayTraces,
   nearestRankPercentile,

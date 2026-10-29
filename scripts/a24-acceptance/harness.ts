@@ -1,8 +1,9 @@
 /**
  * A26 acceptance/evidence harness — HTTP client + evidence helpers.
  *
- * Task #145. Exercises the CURRENT A26 runtime over real HTTP; never imports
- * or mutates product source. Writes evidence only under artifacts/a24-acceptance/**.
+ * Legacy manual A26 HTTP client; generation/Keep calls mutate the test project.
+ * See docs/EVIDENCE.md for supported scope. Callers write evidence only under
+ * ignored output/a26-acceptance/.
  */
 
 export interface HarnessConfig {
@@ -64,10 +65,12 @@ async function withReconnect<T>(
       return await attempt();
     } catch (err) {
       lastErr = err;
+      const cause = err instanceof Error ? err.cause : undefined;
+      const causeCode = typeof cause === "object" && cause !== null && "code" in cause ? cause.code : "";
       const transient =
         err instanceof Error &&
         /ECONNRESET|fetch failed|ECONNREFUSED|socket hang up/i.test(
-          `${err.message}${(err as any).cause?.code ?? ""}`,
+          `${err.message}${causeCode ?? ""}`,
         );
       if (!transient || i === retries) throw err;
       await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
@@ -131,7 +134,7 @@ export class A26Client {
   async exportSvg(
     artifactId: string,
     revisionId: string,
-  ): Promise<HttpResult<unknown>> {
+  ): Promise<HttpResult<{ content?: string } | null>> {
     return this.getJson(
       `/artifacts/${encodeURIComponent(artifactId)}/revisions/${encodeURIComponent(revisionId)}/export.svg`,
     );
@@ -140,7 +143,7 @@ export class A26Client {
   async exportPng(
     artifactId: string,
     revisionId: string,
-  ): Promise<HttpResult<unknown>> {
+  ): Promise<HttpResult<{ dataUrl?: string } | null>> {
     return this.getJson(
       `/artifacts/${encodeURIComponent(artifactId)}/revisions/${encodeURIComponent(revisionId)}/export.png`,
     );
@@ -149,13 +152,13 @@ export class A26Client {
   async revision(
     artifactId: string,
     revisionId: string,
-  ): Promise<HttpResult<any>> {
+  ): Promise<HttpResult<{ revision?: { document?: PrototypeDocument; status?: string } } | null>> {
     return this.getJson(
       `/artifacts/${encodeURIComponent(artifactId)}/revisions/${encodeURIComponent(revisionId)}`,
     );
   }
 
-  async keep(revisionId: string): Promise<HttpResult<any>> {
+  async keep(revisionId: string): Promise<HttpResult<unknown>> {
     const started = Date.now();
     const res = await withReconnect(() =>
       withTimeout(
@@ -173,7 +176,7 @@ export class A26Client {
     return { ok: res.ok, status: res.status, durationMs: Date.now() - started, body };
   }
 
-  private async getJson(path: string): Promise<HttpResult<any>> {
+  private async getJson<T = unknown>(path: string): Promise<HttpResult<T>> {
     const started = Date.now();
     const res = await withReconnect(() =>
       withTimeout(
@@ -181,7 +184,7 @@ export class A26Client {
         this.config.requestTimeoutMs,
       ),
     );
-    const body = await res.json().catch(() => null);
+    const body = await res.json().catch(() => null) as T;
     return { ok: res.ok, status: res.status, durationMs: Date.now() - started, body };
   }
 }

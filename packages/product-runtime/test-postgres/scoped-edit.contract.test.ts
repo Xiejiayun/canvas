@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
 import { createPgSqlClient, PostgresPersistenceAdapter, PostgresPrototypeArtifactStore, type SqlClient } from "@societas/persistence-postgres";
 import type { DiagramPrototypeDocument } from "@societas/prototype-artifacts";
@@ -11,7 +11,7 @@ const owner: ProductRequestIdentity = { actorId: "google:edit-owner", email: "ed
 const other: ProductRequestIdentity = { actorId: "google:edit-other", email: "edit-other@example.com", displayName: "Other project owner", authMethod: "google" };
 
 test("account edits persist requester identity and preserve private Preview, Apply and history across restart", { timeout: 120_000 }, async () => {
-  const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const container = await startTestPostgres();
   const pool = new Pool({ connectionString: container.getConnectionUri() });
   const sql = createPgSqlClient(pool);
   const boards = new PostgresPersistenceAdapter(sql);

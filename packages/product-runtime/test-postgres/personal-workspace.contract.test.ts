@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
 
 import {
@@ -27,7 +27,7 @@ const person = (actorId: string, email = `${actorId}@example.com`): ProductReque
 });
 
 test("personal homes are atomic, durable, and isolated in PostgreSQL", { timeout: 120_000 }, async (t) => {
-  const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const container = await startTestPostgres();
   const pool = new Pool({ connectionString: container.getConnectionUri(), max: 12 });
   const clientClosures: Promise<void>[] = [];
   pool.on("connect", (client) => {

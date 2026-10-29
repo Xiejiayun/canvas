@@ -69,7 +69,8 @@ function sourceKind(value: unknown, path: string): ResearchSourceKind {
 
 function fileName(value: unknown, path: string): string {
   const result = text(value, path, 120);
-  if (result !== result.trim() || result === "." || result === ".." || /[\\/\u0000-\u001f]/u.test(result)) {
+  if (result !== result.trim() || result === "." || result === ".." || /[\\/]/u.test(result)
+    || Array.from(result).some(character => character.charCodeAt(0) < 0x20)) {
     fail(path, "must be a plain file name without path separators or control characters");
   }
   return result;

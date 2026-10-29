@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,7 +99,7 @@ describe("canvas deletion through App and the HTTP session client", () => {
     const address = vite.httpServer!.address();
     if (!address || typeof address === "string") throw new Error("The canvas deletion test server has no port.");
     url = `http://127.0.0.1:${address.port}/test`;
-    const executablePath = [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(path => path && existsSync(path));
+    const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   }, 60_000);
 

@@ -16,7 +16,7 @@ import { createBrowserModelConnectionClient } from "./model-connection-client";
 import { createGitHubCopilotClient, preserveGitHubCopilotSettingsIntent, readGitHubCopilotCallback, type GitHubCopilotCallback, type GitHubCopilotState } from "./github-copilot-client";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
-import { createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
+import { canReloadFailedInitialGeneration, createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
 import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 import { clearWorkspaceBrowserCache } from "./workspace-browser-cache";
 import type { GenerationPurposeChoice } from "./GenerationPurposeControl";
@@ -218,8 +218,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, false); } catch { /* Storage may be unavailable. */ }
     };
   }, [accountActorId, accountProjectId]);
-  const failedInitialGeneration = state.boardId !== undefined && state.boardRevision === undefined
-    && state.busyGenerationIds.length === 0 && state.prototypes.length > 0 && state.prototypes.every((prototype) => prototype.status === "failed");
+  const failedInitialGeneration = canReloadFailedInitialGeneration(state);
   const pendingCanvasChanges = state.busyGenerationIds.length > 0 || state.boardId !== undefined && state.syncStatus !== "saved" && !failedInitialGeneration;
   const workflows = useMemo(() => workflowApi ?? createWorkflowApi((path, init) => fetch(typeof path === "string" ? withBoardScope(path, usesWebCanvases ? state.boardId : undefined) : path, init)), [workflowApi, usesWebCanvases, state.boardId]);
   const uploadGenerationImage = useCallback((file: File) => workflows.uploadImage(webProjectId, file, nextClientId("generation-image")), [workflows, webProjectId]);

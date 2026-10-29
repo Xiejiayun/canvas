@@ -1,9 +1,13 @@
 # Societas Canvas — Product and Technical Design
 
-> Status: Draft for implementation
+> Status: Historical architecture design; cited domain contracts retained
 > Date: 2026-07-16
 > Owners: Canvas product, design, editor, collaboration, and AI platform teams
-> Source of intent: `PLAN.md`
+> Source of intent: [archived July proposal](docs/archive/2026-07-16-innovation-plan.md)
+> This document mixes architecture contracts with the original delivery plan.
+> It is not a current feature inventory or release acceptance claim. Source
+> citations retain their section numbers; see [README.md](README.md) and
+> [the evidence lifecycle](docs/EVIDENCE.md) for current behavior and status.
 
 ## 1. Decision summary
 

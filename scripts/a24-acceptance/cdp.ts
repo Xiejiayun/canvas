@@ -1,5 +1,5 @@
 /**
- * Minimal raw Chrome DevTools Protocol (CDP) client — zero external deps.
+ * Minimal raw Chrome DevTools Protocol (CDP) client using the project's browser.
  *
  * Task #145. Launches a cached Chromium (from the ms-playwright binary cache)
  * with an isolated user-data-dir and a remote-debugging port, connects over the
@@ -14,8 +14,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const PLAYWRIGHT_CACHE_ROOTS = [
   process.env.PLAYWRIGHT_BROWSERS_PATH,
@@ -35,10 +36,26 @@ function cachedExecutable(root: string, revision: string): string | undefined {
   return candidates.find((candidate) => existsSync(candidate));
 }
 
-/** Pick the newest pinned Playwright Chromium cache on the current platform. */
-export function resolveChromium(): string {
+/** Use this project's Playwright browser before considering shared caches. */
+export function resolveChromium(options: { headless?: boolean } = {}): string {
   const override = process.env.A26_CHROMIUM_PATH;
-  if (override && existsSync(override)) return override;
+  if (override) {
+    if (!existsSync(override)) throw new Error("A26_CHROMIUM_PATH does not point to an existing executable");
+    return override;
+  }
+  const requireRunner = createRequire(new URL("../../apps/browser-runner/package.json", import.meta.url));
+  const { chromium } = requireRunner("playwright") as { chromium: { executablePath(): string } };
+  const pinnedExecutable = chromium.executablePath();
+  if (process.platform === "win32" && (options.headless ?? true)) {
+    // Playwright's headless shell is the matching pinned browser, and avoids
+    // invoking the GUI Chrome launcher for headless Windows acceptance runs.
+    const revision = basename(dirname(dirname(pinnedExecutable))).match(/^chromium-(\d+)$/u)?.[1];
+    if (revision) {
+      const shell = join(dirname(dirname(dirname(pinnedExecutable))), `chromium_headless_shell-${revision}`, "chrome-headless-shell-win64", "chrome-headless-shell.exe");
+      if (existsSync(shell)) return shell;
+    }
+  }
+  if (existsSync(pinnedExecutable)) return pinnedExecutable;
   for (const root of PLAYWRIGHT_CACHE_ROOTS) {
     if (!existsSync(root)) continue;
     const revs = readdirSync(root)
@@ -60,7 +77,7 @@ export function resolveChromium(): string {
 }
 
 interface PendingCommand {
-  resolve: (value: any) => void;
+  resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
 }
@@ -68,7 +85,7 @@ interface PendingCommand {
 interface PendingEvent {
   method: string;
   sessionId?: string;
-  resolve: (value: any) => void;
+  resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
 }
@@ -99,8 +116,8 @@ export class CdpBrowser {
   browserVersion = "unknown";
 
   constructor(private readonly opts: LaunchOptions = {}) {
-    this.executablePath = resolveChromium();
     this.headless = opts.headless ?? true;
+    this.executablePath = resolveChromium({ headless: this.headless });
     this.viewport = opts.viewport ?? { width: 1600, height: 1000 };
   }
 
@@ -123,16 +140,16 @@ export class CdpBrowser {
     const wsUrl = await this.discoverWsUrl(port);
     await this.connect(wsUrl);
 
-    const version = await this.send("Browser.getVersion");
+    const version = await this.send<{ product?: string }>("Browser.getVersion");
     this.browserVersion = version?.product ?? "unknown";
     // Attach to a page target.
-    const { targetInfos } = await this.send("Target.getTargets");
-    let pageTarget = targetInfos.find((t: any) => t.type === "page");
+    const { targetInfos } = await this.send<{ targetInfos: Array<{ targetId: string; type: string }> }>("Target.getTargets");
+    let pageTarget = targetInfos.find((target) => target.type === "page");
     if (!pageTarget) {
-      const created = await this.send("Target.createTarget", { url: "about:blank" });
-      pageTarget = { targetId: created.targetId };
+      const created = await this.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+      pageTarget = { targetId: created.targetId, type: "page" };
     }
-    const attached = await this.send("Target.attachToTarget", {
+    const attached = await this.send<{ sessionId: string }>("Target.attachToTarget", {
       targetId: pageTarget.targetId,
       flatten: true,
     });
@@ -196,7 +213,7 @@ export class CdpBrowser {
     });
   }
 
-  send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
+  send<T = unknown>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
     if (!this.ws) throw new Error("CDP not connected");
     const id = this.nextId++;
     const payload: Record<string, unknown> = { id, method, params };
@@ -208,7 +225,7 @@ export class CdpBrowser {
           reject(new Error(`CDP timeout: ${method}`));
         }
       }, 60_000);
-      this.pending.set(id, { resolve, reject, timeout });
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timeout });
       this.ws!.send(JSON.stringify(payload));
     });
   }
@@ -220,7 +237,7 @@ export class CdpBrowser {
       const event: PendingEvent = {
         method,
         sessionId,
-        resolve,
+        resolve: (value) => resolve(value as T),
         reject,
         timeout: setTimeout(() => {
           this.pendingEvents.delete(event);
@@ -273,7 +290,7 @@ export class CdpBrowser {
 
   /** Evaluate an expression in the page and return the JSON value. */
   async evaluate<T = unknown>(expression: string): Promise<T> {
-    const result = await this.send(
+    const result = await this.send<{ exceptionDetails?: { text: string }; result?: { value?: T } }>(
       "Runtime.evaluate",
       { expression, returnByValue: true, awaitPromise: true },
       this.sessionId,

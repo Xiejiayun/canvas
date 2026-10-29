@@ -15,8 +15,9 @@
  *      (read-only psql via `docker exec canvas-demo-postgres`), independent of
  *      the app process — the rehydrate source a restart would reload from.
  *
- * Non-disruptive: does NOT restart the shared live Demo server or mutate the DB.
- * Write scope stays under scripts/a24-acceptance/** + artifacts/a24-acceptance/**.
+ * Does not restart the server or directly mutate the DB. Generation and Keep
+ * do change the selected test project through the Product API.
+ * Local evidence is written only under ignored output/a26-acceptance/.
  *
  * Usage:  pnpm tsx scripts/a24-acceptance/run-recovery.ts
  */
@@ -31,7 +32,7 @@ import { A26Client, DEFAULT_CONFIG } from "./harness.ts";
 
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ARTIFACT_DIR = join(HERE, "..", "..", "artifacts", "a24-acceptance");
+const ARTIFACT_DIR = join(HERE, "..", "..", "output", "a26-acceptance");
 
 const PG_CONTAINER = process.env.A26_PG_CONTAINER ?? "canvas-demo-postgres";
 const PG_USER = process.env.A26_PG_USER ?? "canvas";

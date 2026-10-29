@@ -16,7 +16,7 @@ test("design resource reads are project-scoped and only project supported bounde
 });
 
 test("unavailable resources stay absent and large resources project without unbounded token payloads", async () => {
-  let payload: unknown;
+  let payload: unknown = undefined;
   const client: SqlClient = { async query() { return { rowCount: payload === undefined ? 0 : 1, rows: payload === undefined ? [] : [{ payload }] }; }, async transaction(fn) { return fn(client); } };
   const store = new PostgresProjectContextStore(client);
   assert.equal(await store.getDesignSystemProjection("project", "missing"), undefined);

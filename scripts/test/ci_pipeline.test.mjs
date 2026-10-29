@@ -1,4 +1,3 @@
-/* global URL, Response, structuredClone */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +19,7 @@ const prepare = workflow("prepare-canvas-release");
 const runText = (job) => (job.steps ?? []).map((step) => step.run ?? "").join("\n");
 const evaluate = (expression, context) => runInNewContext(expression
   .replace(/^\s*\$\{\{\s*|\s*\}\}\s*$/gu, "")
-  .replace(/(steps|needs)\.([\w-]+)/gu, "$1['$2']"), context, { timeout: 100 });
+  .replace(/(steps|needs)\.([\w-]+)/gu, "$1['$2']"), context, { timeout: 1_000 });
 
 function assertReleaseGraph(pipeline) {
   assert.equal(pipeline.concurrency, undefined, "A newer CI run must not cancel an active production update");

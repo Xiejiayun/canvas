@@ -148,4 +148,3 @@ try {
   console.error(`Copilot live workflow verification failed during ${stage}: ${message}`);
   process.exitCode = 1;
 }
-/* global URL, process, console, structuredClone */

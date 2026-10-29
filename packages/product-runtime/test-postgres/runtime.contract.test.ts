@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
 import { deterministicPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
@@ -24,7 +24,6 @@ import {
   type ProductRequestIdentity,
 } from "../src/index.js";
 
-const POSTGRES_IMAGE = "postgres:16.14-alpine3.24";
 
 type LifecycleHandler = (raw: unknown, identity?: ProductRequestIdentity) => Promise<ApiHandlerResponse>;
 interface ApiHandlerResponse {
@@ -173,7 +172,7 @@ async function waitForSucceededWorkflowRun(handler: LifecycleHandler, runId: str
 }
 
 test("real PostgreSQL runtime completes the deterministic local lifecycle", { timeout: 120_000 }, async () => {
-  const container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
+  const container = await startTestPostgres();
   const webhookSecretDirectory = await mkdtemp(join(tmpdir(), "canvas-webhook-runtime-"));
   const webhookSigningKeyFile = join(webhookSecretDirectory, "signing-key");
   await writeFile(webhookSigningKeyFile, Buffer.alloc(32, 11).toString("base64url"), "utf8");

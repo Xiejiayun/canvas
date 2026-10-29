@@ -12,7 +12,6 @@ import {
   type ClaimOutcome,
   type CompleteInput,
   type DurableTaskAttempt,
-  type FailInput,
   type HeartbeatInput,
 } from "@societas/agent-lifecycle";
 
@@ -104,10 +103,13 @@ class ScriptedLifecycle implements AgentLifecyclePort {
     _input: CompleteInput,
     _generated: unknown,
   ): Promise<DurableTaskAttempt> {
+    void _attemptId;
+    void _input;
+    void _generated;
     this.completeCount += 1;
     return terminal("ready", "succeeded");
   }
-  async failAttempt(_attemptId: ID, _input: FailInput): Promise<DurableTaskAttempt> {
+  async failAttempt(): Promise<DurableTaskAttempt> {
     this.failCount += 1;
     return terminal("failed", "failed");
   }
@@ -135,12 +137,12 @@ class ManualClock implements WorkerClock {
   now(): typeof NOW {
     return NOW;
   }
-  everyMs(cb: () => void, _ms: number): TimerHandle {
+  everyMs(cb: () => void): TimerHandle {
     const entry = { cb, canceled: false };
     this.cadences.push(entry);
     return { cancel: () => (entry.canceled = true) };
   }
-  async sleep(_ms: number): Promise<void> {
+  async sleep(): Promise<void> {
     // resolve on next microtask
   }
 }
@@ -287,8 +289,7 @@ test("durable cancellation drains late finalization and the worker runs the next
   const cancelled = terminal("cancelled", "cancelled");
   cancelled.attempt.completingFence = { leaseToken: "tok", leaseVersion: 1 };
   let runs = 0;
-  let worker!: AgentLifecycleWorker;
-  worker = new AgentLifecycleWorker(service(lifecycle, {
+  const worker: AgentLifecycleWorker = new AgentLifecycleWorker(service(lifecycle, {
     async generate() {
       if (++runs === 1) throw new Error("SDK aborted after user cancellation");
       void worker.stop();
@@ -359,7 +360,7 @@ class GatedHeartbeat implements AgentLifecycleHeartbeatPort {
   started = 0;
   finished = 0;
   #releases: Array<() => void> = [];
-  async heartbeatAttempt(_attemptId: ID, _input: HeartbeatInput): Promise<DurableTaskAttempt> {
+  async heartbeatAttempt(): Promise<DurableTaskAttempt> {
     this.started += 1;
     await new Promise<void>((resolve) => this.#releases.push(resolve));
     this.finished += 1;

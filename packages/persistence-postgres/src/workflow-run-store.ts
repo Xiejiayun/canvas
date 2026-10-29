@@ -21,7 +21,6 @@ import {
   type WorkflowRunExecutionLease,
   type WorkflowRunExecutionStore,
   type WorkflowRunSnapshot,
-  type WorkflowRunStore,
 } from "@societas/workflow-graph";
 import type { OutboxEventDraft } from "@societas/persistence-ports";
 

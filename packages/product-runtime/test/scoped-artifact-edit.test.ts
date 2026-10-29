@@ -8,6 +8,7 @@ const now = "2026-09-13T12:00:00.000Z";
 test("HTML source edits preserve a saved purpose when omitted and accept an explicit switch", () => {
   const document = { schemaVersion: 1 as const, kind: "html" as const, purpose: "design" as const, prototypeId: "design", name: "Design", preset: "web" as const, defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html", files: [{ path: "index.html", content: "<!doctype html><html><body><h1>Design</h1></body></html>" }], createdAt: now, updatedAt: now };
   const { purpose: _purpose, ...legacy } = document;
+  void _purpose;
   const candidate = { ...legacy, name: "Revised Design" };
   const edit = { document, scope: "prototype" as const, semanticObjectIds: [] };
   assert.equal((validateScopedArtifactEdit(edit, candidate, now) as typeof document).purpose, "design");

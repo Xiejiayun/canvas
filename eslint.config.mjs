@@ -6,7 +6,14 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["**/dist/**", "**/node_modules/**", "**/release/**", "coverage/**"],
+    ignores: [
+      "**/dist/**", "**/node_modules/**", "**/release/**", "coverage/**", "output/**",
+      // These generated catalogs are checked by their provenance/regeneration tests.
+      "packages/product-runtime/src/html-design-assets-data.ts",
+      "packages/product-runtime/src/html-design-icons-data.ts",
+      "packages/product-runtime/src/html-design-media-data.ts",
+      "packages/product-runtime/src/ui-ux-pro-max-data.ts",
+    ],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
@@ -25,7 +32,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/*.{config,mjs}.{js,ts}", "apps/product/src/server/**/*.ts"],
+    files: ["**/*.{mjs,cjs}", "**/*.config.{js,ts}", "apps/product/src/server/**/*.ts"],
     languageOptions: {
       globals: globals.node,
     },

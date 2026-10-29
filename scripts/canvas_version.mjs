@@ -1,4 +1,3 @@
-/* global console, process, URL */
 import { readFileSync, writeFileSync } from "node:fs";
 
 const MANIFESTS = ["package.json", "apps/product/package.json", "apps/desktop/package.json"];

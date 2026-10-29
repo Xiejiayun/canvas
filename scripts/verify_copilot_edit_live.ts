@@ -2,9 +2,10 @@
  * Google sign-in and selected-account metadata are explicit loopback fixtures.
  * The existing authorized GitHub credential stays in memory; OAuth is not exercised.
  */
+import { startTestPostgres } from "./test-support/postgres.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -21,7 +22,6 @@ import { createCopilotLiveRenderer } from "./copilot-live-workspace.js";
 
 const root = resolve(process.cwd());
 const requireRuntime = createRequire(resolve(root, "packages/product-runtime/package.json"));
-const { PostgreSqlContainer } = requireRuntime("@testcontainers/postgresql");
 const { Pool } = requireRuntime("pg");
 const run = promisify(execFile);
 const model = process.env.CANVAS_COPILOT_TEST_MODEL ?? "gpt-5.4-mini";
@@ -38,7 +38,7 @@ async function main() {
   if (process.env.CANVAS_COPILOT_TEST_LOGIN) assert.equal(account.login, process.env.CANVAS_COPILOT_TEST_LOGIN);
   await mkdir(output, { recursive: true });
   const secrets = await mkdtemp(join(tmpdir(), "canvas-edit-live-"));
-  const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const container = await startTestPostgres();
   const pool = new Pool({ connectionString: container.getConnectionUri() });
   const renderer = await createCopilotLiveRenderer();
   let runtime: ProductRuntime | undefined;

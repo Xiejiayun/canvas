@@ -1,5 +1,4 @@
 import type {
-  BoardDocument,
   BoardTransaction,
   ID,
   ISODateTime,
@@ -127,6 +126,8 @@ function validateOutboxDraft(event: OutboxEventDraft): void {
 
 function draftOf(event: OutboxEvent): OutboxEventDraft {
   const { sequence: _sequence, publishedAt: _publishedAt, ...draft } = event;
+  void _sequence;
+  void _publishedAt;
   return draft;
 }
 
