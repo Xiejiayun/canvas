@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { prepareCanvasDeployment, verifyCanvasDeploymentEndpoints } from "./canvas_deployment.mjs";
 import { drainEnvironment, runAzure, runCanvasGenerationDrain } from "./canvas_generation_drain.mjs";
 import { verifyLocalCiReceipt } from "./local_ci.mjs";
+import { resolveVerificationVm, runVmUiVerification, validateVmUiEvidence, verificationVmEnvironment } from "./local_vm_verification.mjs";
 
 export const LOCAL_RELEASE_SCHEMA = "canvas-local-release@1";
 // Resolved from aquasecurity/trivy v0.76.1 and Docker Hub on 2026-10-29.
@@ -107,19 +108,57 @@ function dependencies(injected) {
   return { env: process.env, azure: runAzure, verifyCi: verifyLocalCiReceipt, prepare: prepareCanvasDeployment,
     verifyEndpoints: verifyCanvasDeploymentEndpoints, drain: runCanvasGenerationDrain,
     fetchImpl: fetch, archive: archiveSource, extract: extractSource, readCommitted: committedSource, sleep, now: Date.now,
+    resolveVm: resolveVerificationVm, runVmVerification: runVmUiVerification, validateVmEvidence: validateVmUiEvidence,
     nonce: randomUUID, report: (message) => process.stdout.write(`${message}\n`), ...injected };
 }
 
-async function azure(deps, directory, args, label, json = true) {
+async function azureResult(deps, directory, args, label) {
   let result;
-  try { result = await deps.azure([...args, "--only-show-errors", "--output", json ? "json" : "none"]); }
+  try { result = await deps.azure(args); }
   catch { throw new Error(`${label} could not complete. Inspect Azure before retrying; no successful result was recorded.`); }
   if (result.code !== 0) {
     writeFileSync(join(directory, "azure-failure.log"), `${result.stdout ?? ""}\n${result.stderr ?? ""}`, { mode: 0o600 });
     throw new Error(`${label} failed; details are in the private release directory's azure-failure.log.`);
   }
+  return result;
+}
+
+async function azure(deps, directory, args, label, json = true) {
+  const result = await azureResult(deps, directory, [...args, "--only-show-errors", "--output", json ? "json" : "none"], label);
   if (!json) return;
   try { return JSON.parse(result.stdout); } catch { throw new Error(`${label} returned invalid JSON.`); }
+}
+
+async function queueAcrBuild(deps, directory, args) {
+  // Azure CLI suppresses the result for --no-wait; its warning is the only
+  // queued run ID. --verbose also overrides a configured only_show_errors.
+  const result = await azureResult(deps, directory, [...args, "--verbose", "--output", "none"], "Queue ACR build and verification");
+  const queued = (result.stderr ?? "").split(/\r?\n/u).filter((line) => line.includes("Queued a run with ID:"));
+  const runId = queued.length === 1 ? /^WARNING: Queued a run with ID: ([a-z0-9]+)$/u.exec(queued[0])?.[1] : undefined;
+  if (!runId) {
+    writeFileSync(join(directory, "azure-failure.log"), `${result.stdout ?? ""}\n${result.stderr ?? ""}`, { mode: 0o600 });
+    throw new Error("Azure did not identify exactly one queued ACR run. Inspect Azure and the private release directory's azure-failure.log before retrying.");
+  }
+  return runId;
+}
+
+function vmDependencies(deps, directory) {
+  return { azure: async (args, label, options) => {
+    if (!options?.sensitive) return azure(deps, directory, args, label, options?.json !== false);
+    // Login tokens and protected RunCommand requests must never flow into the
+    // generic failure log, even if Azure CLI echoes part of a rejected request.
+    try {
+      const result = await deps.azure([...args, "--only-show-errors", "--output", "json"]);
+      if (result.code !== 0) throw new Error("Sensitive Azure operation failed");
+      return JSON.parse(result.stdout);
+    } catch { throw new Error(`${label} failed; sensitive command output was not retained.`); }
+  },
+    now: deps.now, sleep: deps.sleep, report: deps.report, nonce: deps.nonce };
+}
+
+async function requireSameVerificationVm(plan, deps, directory) {
+  const current = await deps.resolveVm({ env: deps.env, subscriptionId: plan.target.subscriptionId }, vmDependencies(deps, directory));
+  if (!equal(current, plan.verificationVm)) throw new Error("Image verification VM changed after planning; create a new plan.");
 }
 
 const acrArgs = (target) => ["--subscription", target.subscriptionId, "--resource-group", target.resourceGroup, "--registry", target.registry];
@@ -155,6 +194,7 @@ export async function planLocalRelease({ root, receiptPath = "output/local-ci/re
   const planPath = join(stateDirectory, "plan.json");
   if (existsSync(planPath)) throw new Error("This release directory already contains a plan; use a new directory.");
   await checkAccount(deps, stateDirectory, target);
+  const verificationVm = await deps.resolveVm({ env: deps.env, subscriptionId: target.subscriptionId }, vmDependencies(deps, stateDirectory));
   const registry = await azure(deps, stateDirectory, ["acr", "show", "--subscription", target.subscriptionId, "--resource-group", target.resourceGroup, "--name", target.registry], "Read target registry");
   const expectedRegistry = `/subscriptions/${target.subscriptionId}/resourceGroups/${target.resourceGroup}/providers/Microsoft.ContainerRegistry/registries/${target.registry}`;
   if (registry.id?.toLowerCase() !== expectedRegistry.toLowerCase()) throw new Error("Registry does not match the explicit subscription, group and name.");
@@ -167,6 +207,7 @@ export async function planLocalRelease({ root, receiptPath = "output/local-ci/re
   if (typeof auth.accessRestricted !== "boolean") throw new Error("Current production login policy could not be verified.");
   await deps.verifyEndpoints(target.productUrl, deps.fetchImpl, { productVersion: version, googleAccessRestricted: auth.accessRestricted });
   const plan = { schema: LOCAL_RELEASE_SCHEMA, id, source: receipt.source, target,
+    ...(verificationVm ? { verificationVm } : {}),
     registry: registry.loginServer, revisionSuffix: `local-${receipt.source.head.slice(0, 12)}-${id.slice(0, 8)}`,
     receiptPath: resolve(root, receiptPath), receiptSha256: fileHash(resolve(root, receiptPath)),
     previousVersion: version, previousAccessRestricted: auth.accessRestricted,
@@ -191,6 +232,8 @@ function loadPlan(root, planPath, deps) {
   const plan = readJson(resolve(root, planPath));
   if (plan.schema !== LOCAL_RELEASE_SCHEMA || plan.status !== "planned") throw new Error("A valid local release plan is required.");
   if (!equal(plan.target, releaseEnvironment(deps.env)) || plan.trivyImage !== TRIVY_IMAGE) throw new Error("Release environment or scanner changed; create a new plan.");
+  const plannedVm = plan.verificationVm ? { resourceGroup: plan.verificationVm.resourceGroup, name: plan.verificationVm.name } : undefined;
+  if (!equal(plannedVm, verificationVmEnvironment(deps.env))) throw new Error("Image verification VM configuration changed; create a new plan.");
   const receipt = deps.verifyCi({ root, receiptPath: plan.receiptPath, requireClean: true, env: deps.env });
   if (!equal(receipt.source, plan.source) || fileHash(plan.receiptPath) !== plan.receiptSha256) throw new Error("Local CI receipt changed after planning.");
   const before = readJson(join(directory, "before.json"));
@@ -206,6 +249,7 @@ export function buildVerificationTask(plan, readSource) {
     [0, "scripts/verify_copilot_runtime.mjs", false], [0, "apps/product/scripts/verify-server-bundle.mjs", true],
     [1, "scripts/verify_diagram_renderer.mjs", true], [1, "scripts/verify_ui_renderer.mjs", true],
   ]) {
+    if (plan.verificationVm && path === "scripts/verify_ui_renderer.mjs") continue;
     const encoded = Buffer.from(readSource(path)).toString("base64");
     // Feed the original source through stdin, as the existing Docker smoke
     // commands do. This preserves ESM resolution from /app and the nonroot
@@ -214,7 +258,7 @@ export function buildVerificationTask(plan, readSource) {
     steps.push({ id: `smoke-${steps.length - 2}`, cmd: `${images[index]} ${index === 0 ? "" : "node "}--input-type=module -e "${wrapper}"`,
       ...(index === 0 ? { entryPoint: "node" } : {}),
       workingDirectory: "/app", disableWorkingDirectoryOverride: true, timeout: 180,
-      ...(offline ? { network: { name: "none" } } : {}) });
+      ...(offline ? { network: "none" } : {}) });
   }
   for (const [index, image] of images.entries()) {
     // `docker` is the documented ACR Tasks Docker command. Export the exact
@@ -248,6 +292,7 @@ export async function buildLocalRelease({ root, planPath }, injected = {}) {
   const { plan, directory, before, planSha256 } = loadPlan(root, planPath, deps);
   if (existsSync(join(directory, "build.json"))) throw new Error("A build was already requested for this plan; inspect its run before creating a new plan.");
   await checkAccount(deps, directory, plan.target);
+  await requireSameVerificationVm(plan, deps, directory);
   requireSameProduction(await getApp(deps, directory, plan.target), before);
   if (await onlineVersion(deps, plan.target) !== plan.previousVersion) throw new Error("Production version changed; create a new release plan.");
   const context = join(directory, "context");
@@ -256,11 +301,12 @@ export async function buildLocalRelease({ root, planPath }, injected = {}) {
   const { task, tag } = buildVerificationTask(plan, (path) => readFileSync(join(context, path)));
   saveJson(join(context, TASK_FILE), task);
   const build = { schema: LOCAL_RELEASE_SCHEMA, status: "queueing", planSha256, taskSha256: fileHash(join(context, TASK_FILE)), tag,
-    source: plan.source.head, verification: "Azure ACR Tasks: image build, four packaged smoke checks, Trivy CRITICAL including unfixed", startedAt: new Date(deps.now()).toISOString() };
+    source: plan.source.head, verification: plan.verificationVm
+      ? "Azure ACR Tasks: image build, three packaged smoke checks, Trivy CRITICAL including unfixed; bound Linux VM: original UI smoke on the exact candidate digest"
+      : "Azure ACR Tasks: image build, four packaged smoke checks, Trivy CRITICAL including unfixed", startedAt: new Date(deps.now()).toISOString() };
   saveJson(join(directory, "build.json"), build);
   try {
-    const queued = await azure(deps, directory, ["acr", "run", ...acrArgs(plan.target), "--file", TASK_FILE, "--platform", "linux/amd64", "--timeout", "3600", "--no-wait", "--no-logs", context], "Queue ACR build and verification");
-    build.runId = value(queued.runId, "ACR run id", /^[a-z0-9]+$/u);
+    build.runId = await queueAcrBuild(deps, directory, ["acr", "run", ...acrArgs(plan.target), "--file", TASK_FILE, "--platform", "linux/amd64", "--timeout", "3600", "--no-wait", "--no-logs", context]);
     build.status = "running";
     saveJson(join(directory, "build.json"), build);
     deps.report(`ACR image verification queued: ${build.runId}. Application CI remains the local receipt.`);
@@ -277,6 +323,13 @@ export async function buildLocalRelease({ root, planPath }, injected = {}) {
     for (const [index, image] of build.images.entries()) {
       const registryImage = await azure(deps, directory, ["acr", "repository", "show", "--subscription", plan.target.subscriptionId, "--name", plan.target.registry, "--image", `${IMAGE_NAMES[index]}:${tag}`], "Verify pushed image digest");
       if (registryImage.digest !== image.split("@")[1]) throw new Error("Published image tag no longer matches the verified ACR output digest.");
+    }
+    if (plan.verificationVm) {
+      const source = deps.readCommitted(root, plan.source.head, "scripts/verify_ui_renderer.mjs");
+      const evidence = await deps.runVmVerification({ plan, directory, images: build.images, source }, vmDependencies(deps, directory));
+      deps.validateVmEvidence({ plan, directory, images: build.images, source, evidence });
+      build.vmEvidenceSha256 = fileHash(join(directory, "vm-ui-verification.json"));
+      await requireSameVerificationVm(plan, deps, directory);
     }
     loadPlan(root, planPath, deps);
     build.status = "verified";
@@ -330,6 +383,12 @@ export async function deployLocalRelease({ root, planPath }, injected = {}) {
   const expectedTask = buildVerificationTask(plan, (path) => deps.readCommitted(root, plan.source.head, path));
   const savedTask = readJson(join(directory, "context", TASK_FILE));
   if (fileHash(join(directory, "context", TASK_FILE)) !== build.taskSha256 || !equal(savedTask, expectedTask.task) || build.tag !== expectedTask.tag) throw new Error("Image verification task changed after the build.");
+  if (plan.verificationVm) {
+    const path = join(directory, "vm-ui-verification.json");
+    if (!existsSync(path) || fileHash(path) !== build.vmEvidenceSha256) throw new Error("Linux VM image verification evidence is missing or changed.");
+    deps.validateVmEvidence({ plan, directory, images: build.images,
+      source: deps.readCommitted(root, plan.source.head, "scripts/verify_ui_renderer.mjs"), evidence: readJson(path) });
+  }
   const journal = { schema: LOCAL_RELEASE_SCHEMA, source: plan.source.head, version: plan.source.productVersion,
     runId: build.runId, images: build.images, status: "validating", startedAt: new Date(deps.now()).toISOString() };
   // An atomic, permanent claim prevents two processes from sharing one plan's
@@ -347,6 +406,7 @@ export async function deployLocalRelease({ root, planPath }, injected = {}) {
   let patchAttempted = false, drainAttempted = false, failure, prepared;
   try {
     await checkAccount(deps, directory, plan.target);
+    await requireSameVerificationVm(plan, deps, directory);
     const run = await showRun(deps, directory, plan, value(build.runId, "ACR run id", /^[a-z0-9]+$/u));
     if (!equal(build.images, verifiedRunImages(run, plan, build.tag))) throw new Error("Built image digest evidence changed.");
     const current = await getApp(deps, directory, plan.target);

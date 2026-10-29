@@ -24,7 +24,7 @@
     "start": "pnpm --filter @societas/product start",
     "test": "pnpm test:version && pnpm test:azure && pnpm test:ci && pnpm test:docs && pnpm test:performance && pnpm --recursive --if-present run test",
     "test:azure": "node --test scripts/test/verify_azure_deployment.test.mjs scripts/test/validate_azure_inputs.test.mjs scripts/test/canvas_generation_drain.test.mjs",
-    "test:ci": "node --test scripts/test/ci_pipeline.test.mjs scripts/test/canvas_deployment.test.mjs scripts/test/local_ci.test.mjs scripts/test/local_postgres.test.mjs scripts/test/local_release.test.mjs",
+    "test:ci": "node --test scripts/test/ci_pipeline.test.mjs scripts/test/canvas_deployment.test.mjs scripts/test/local_ci.test.mjs scripts/test/local_postgres.test.mjs scripts/test/local_release.test.mjs scripts/test/local_vm_verification.test.mjs",
     "test:docs": "node scripts/check_documentation_links.mjs && node --test scripts/test/documentation_links.test.mjs",
     "test:e2e": "tsx scripts/verify_canvas_sessions.ts && tsx scripts/verify_generation_recovery.ts && tsx scripts/verify_generation_pages.ts",
     "test:performance": "tsx --test scripts/a24-acceptance/*.test.ts",

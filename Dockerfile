@@ -23,6 +23,22 @@ RUN pnpm install --frozen-lockfile --offline \
 
 FROM node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43 AS runtime
 
+# Runtime dependencies are deployed above; package managers are build-time tools.
+# Remove their complete distributions, including npm's bundled dependencies.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      "/opt/yarn-v${YARN_VERSION}" \
+  && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+  && test ! -e /usr/local/lib/node_modules/npm \
+  && test ! -e /usr/local/lib/node_modules/corepack \
+  && test ! -e "/opt/yarn-v${YARN_VERSION}" \
+  && for manager in npm npx corepack pnpm pnpx yarn yarnpkg; do \
+      if command -v "$manager" >/dev/null 2>&1; then \
+        echo "Unexpected runtime package manager: $manager" >&2; exit 1; \
+      fi; \
+    done \
+  && node --version
+
 ENV HOST=0.0.0.0
 ENV NODE_ENV=production
 ENV PORT=3000

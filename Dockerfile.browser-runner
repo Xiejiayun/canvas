@@ -23,6 +23,21 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends librsvg2-bin tini \
   && rm -rf /var/lib/apt/lists/*
 
+# Browsers and application dependencies are already installed; package managers
+# are build-time tools. Remove their complete distributions and command aliases.
+RUN rm -rf /usr/lib/node_modules/npm /usr/lib/node_modules/corepack /usr/lib/node_modules/yarn \
+  && rm -f /usr/bin/npm /usr/bin/npx /usr/bin/corepack \
+      /usr/bin/pnpm /usr/bin/pnpx /usr/bin/yarn /usr/bin/yarnpkg \
+  && test ! -e /usr/lib/node_modules/npm \
+  && test ! -e /usr/lib/node_modules/corepack \
+  && test ! -e /usr/lib/node_modules/yarn \
+  && for manager in npm npx corepack pnpm pnpx yarn yarnpkg; do \
+      if command -v "$manager" >/dev/null 2>&1; then \
+        echo "Unexpected runtime package manager: $manager" >&2; exit 1; \
+      fi; \
+    done \
+  && node --version
+
 ENV BROWSER_RUNNER_ALLOW_PRIVATE_NETWORK=false
 ENV BROWSER_RUNNER_MAX_SESSIONS=4
 ENV BROWSER_RUNNER_UI_ENGINE=firefox

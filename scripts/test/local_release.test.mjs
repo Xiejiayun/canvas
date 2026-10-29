@@ -73,9 +73,11 @@ function fixture(t) {
       if (args[0] === "acr" && args[1] === "run") {
         state.task = JSON.parse(readFileSync(join(directory, "context/canvas-local-release-task.yaml"), "utf8"));
         state.tag = state.task.steps.at(-1).push[0].split(":").at(-1);
-        return result({ runId: state.runId });
+        // The real CLI's --no-wait path discards JSON output. The queued ID
+        // is only available as a warning on stderr, even with --output none.
+        return state.queueResponse ?? { code: 0, stdout: "", stderr: `WARNING: Packing source code into tar to upload...\r\nWARNING: Queued a run with ID: ${state.runId}\r\nINFO: Command ran successfully.\r\n` };
       }
-      if (args[0] === "acr" && args[1] === "task" && args[2] === "show-run") return result({ runId: state.runId, status: state.runStatus,
+      if (args[0] === "acr" && args[1] === "task" && args[2] === "show-run") return result({ runId: state.shownRunId ?? state.runId, status: state.runStatus,
         outputImages: IMAGES.map((repository, index) => ({ registry: "registry.azurecr.io", repository, tag: state.tag, digest: state.badDigest ? "sha256:wrong" : DIGESTS[index] })) });
       if (args[0] === "acr" && args[1] === "repository") return result({ digest: DIGESTS[option("--image").startsWith("canvas-product:") ? 0 : 1] });
       if (args[0] === "containerapp" && args[1] === "secret") {
@@ -118,6 +120,117 @@ function fixture(t) {
   };
 }
 
+function enableVmVerification(repo) {
+  Object.assign(repo.deps.env, { AZURE_IMAGE_VERIFICATION_VM: "canvas-verifier", AZURE_IMAGE_VERIFICATION_RESOURCE_GROUP: "verification-rg" });
+  repo.state.vm = { subscriptionId: ENV.AZURE_SUBSCRIPTION_ID, resourceGroup: "verification-rg", name: "canvas-verifier",
+    resourceId: `/subscriptions/${ENV.AZURE_SUBSCRIPTION_ID}/resourceGroups/verification-rg/providers/Microsoft.Compute/virtualMachines/canvas-verifier`,
+    vmId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", location: "japaneast" };
+  repo.deps.resolveVm = async () => structuredClone(repo.state.vm);
+  repo.deps.runVmVerification = async ({ plan, directory, images, source }) => {
+    repo.state.events.push("ui-verify");
+    assert.equal(repo.read("build.json").status, "running");
+    assert.equal(repo.state.task.steps.some((step) => step.id === "scan-1"), true);
+    if (repo.state.failVm) throw new Error("VM UI sandbox verification failed");
+    const evidence = { planId: plan.id, head: plan.source.head, image: images[1], source: source.toString("base64") };
+    writeFileSync(join(directory, "vm-ui-verification.json"), JSON.stringify(evidence));
+    return evidence;
+  };
+  // The VM helper's tests cover its Azure receipt, nonce and sandbox boundaries;
+  // this fixture checks the release state machine and exact source handoff.
+  repo.deps.validateVmEvidence = ({ plan, images, source, evidence }) => {
+    assert.deepEqual(evidence, { planId: plan.id, head: plan.source.head, image: images[1], source: source.toString("base64") });
+    if (repo.state.invalidVmEvidence) throw new Error("VM UI evidence is not valid");
+    repo.state.events.push("ui-evidence");
+  };
+}
+
+test("VM verification preserves scanners and blocks verified status until the exact image passes UI smoke", async (t) => {
+  const repo = fixture(t); enableVmVerification(repo);
+  const azure = repo.deps.azure, verify = repo.deps.runVmVerification;
+  repo.deps.azure = (args) => args[0] === "delete-fixture"
+    ? { code: 0, stdout: "", stderr: "" } : azure(args);
+  repo.deps.runVmVerification = async (options, deps) => {
+    assert.equal(await deps.azure(["delete-fixture"], "Delete owned verification", { json: false }), undefined);
+    return verify(options, deps);
+  };
+  const plan = await repo.plan();
+  assert.deepEqual(plan.verificationVm, repo.state.vm);
+  const result = await repo.build();
+  assert.equal(result.status, "verified");
+  assert.match(result.vmEvidenceSha256, /^[a-f0-9]{64}$/u);
+  assert.equal(repo.state.task.steps.length, 10);
+  assert.deepEqual(repo.state.task.steps.filter((step) => step.id.startsWith("smoke-")).map((step) => step.network), [undefined, "none", "none"]);
+  assert.equal(repo.state.task.steps.filter((step) => step.id.startsWith("scan-")).length, 2);
+  await repo.deploy();
+  assert.ok(repo.state.events.indexOf("ui-verify") < repo.state.events.indexOf("patch"));
+  assert.equal(repo.state.events.filter((event) => event === "ui-evidence").length, 2);
+});
+
+test("a failed VM smoke leaves pushed candidate images ineligible for deployment", async (t) => {
+  const repo = fixture(t); enableVmVerification(repo); await repo.plan(); repo.state.failVm = true;
+  await assert.rejects(repo.build(), /VM UI sandbox verification failed/u);
+  assert.equal(repo.read("build.json").status, "failed");
+  assert.equal(repo.read("build.json").images.length, 2);
+  await assert.rejects(repo.deploy(), /verified image build/u);
+  assert.equal(repo.state.events.includes("patch"), false);
+});
+
+test("VM evidence is required and revalidated before deployment can claim or mutate production", async (t) => {
+  const repo = fixture(t); enableVmVerification(repo); await repo.plan(); await repo.build();
+  repo.state.invalidVmEvidence = true;
+  await assert.rejects(repo.deploy(), /VM UI evidence is not valid/u);
+  assert.equal(existsSync(join(repo.directory, "deployment.lock")), false);
+  repo.state.invalidVmEvidence = false;
+  writeFileSync(join(repo.directory, "vm-ui-verification.json"), "{}");
+  await assert.rejects(repo.deploy(), /evidence is missing or changed/u);
+  assert.equal(repo.state.events.includes("patch"), false);
+});
+
+test("a different verification VM or changed VM environment invalidates a prepared release", async (t) => {
+  const repo = fixture(t); enableVmVerification(repo); await repo.plan();
+  repo.state.vm.vmId = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+  await assert.rejects(repo.build(), /verification VM changed/u);
+  assert.equal(repo.state.calls.some((args) => args[0] === "acr" && args[1] === "run"), false);
+  delete repo.deps.env.AZURE_IMAGE_VERIFICATION_VM;
+  delete repo.deps.env.AZURE_IMAGE_VERIFICATION_RESOURCE_GROUP;
+  await assert.rejects(repo.build(), /VM configuration changed/u);
+});
+
+test("sensitive VM registry operations cannot leak echoed credentials into release failure logs", async (t) => {
+  const repo = fixture(t); enableVmVerification(repo); await repo.plan();
+  const originalAzure = repo.deps.azure;
+  repo.deps.azure = (args) => args[0] === "sensitive-fixture"
+    ? { code: 1, stdout: "private-token-fixture", stderr: "Azure echoed private-token-fixture" }
+    : originalAzure(args);
+  repo.deps.runVmVerification = (_options, deps) => deps.azure(["sensitive-fixture"], "Submit protected verification", { sensitive: true });
+  await assert.rejects(repo.build(), /^Error: Submit protected verification failed; sensitive command output was not retained\.$/u);
+  assert.equal(existsSync(join(repo.directory, "azure-failure.log")), false);
+  assert.equal(readFileSync(join(repo.directory, "build.json"), "utf8").includes("private-token-fixture"), false);
+  await assert.rejects(repo.deploy(), /verified image build/u);
+});
+
+test("replacement of the VM during image verification prevents a verified build", async (t) => {
+  const repo = fixture(t); enableVmVerification(repo); await repo.plan();
+  const verify = repo.deps.runVmVerification;
+  repo.deps.runVmVerification = async (...args) => {
+    const evidence = await verify(...args);
+    repo.state.vm.vmId = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+    return evidence;
+  };
+  await assert.rejects(repo.build(), /verification VM changed/u);
+  assert.equal(repo.read("build.json").status, "failed");
+  await assert.rejects(repo.deploy(), /verified image build/u);
+  assert.equal(repo.state.events.includes("patch"), false);
+});
+
+test("replacement of the VM after verification blocks all production mutations", async (t) => {
+  const repo = fixture(t); enableVmVerification(repo); await repo.plan(); await repo.build();
+  repo.state.vm.vmId = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+  await assert.rejects(repo.deploy(), /verification VM changed/u);
+  assert.equal(repo.read("deployment.json").status, "failed");
+  assert.equal(repo.state.events.some((event) => ["drain", "secret", "patch", "rollback", "resume"].includes(event)), false);
+});
+
 test("release arguments require an explicit plan and an explicit login access policy", () => {
   assert.deepEqual(parseReleaseArguments(["build", "--plan", "output/release/plan.json"]), { command: "build", planPath: "output/release/plan.json" });
   for (const args of [["build"], ["deploy", "--skip-ci"], ["plan", "--directory"], ["plan", "--receipt", "a", "--receipt", "b"]]) assert.throws(() => parseReleaseArguments(args));
@@ -139,7 +252,7 @@ test("ACR task preserves all packaged smoke checks, offline modes and critical s
   assert.equal(task.steps.length, 11);
   assert.ok(task.steps.slice(0, 2).every((step) => step.env.includes("DOCKER_BUILDKIT=1") && step.build.includes("--platform linux/amd64")));
   const smoke = task.steps.slice(2, 6);
-  assert.equal(smoke.filter((step) => step.network?.name === "none").length, 3);
+  assert.deepEqual(smoke.map((step) => step.network), [undefined, "none", "none", "none"]);
   assert.ok(smoke.every((step) => step.workingDirectory === "/app" && step.disableWorkingDirectoryOverride));
   assert.ok(smoke.slice(0, 2).every((step) => step.entryPoint === "node"));
   assert.ok(smoke.slice(2).every((step) => step.entryPoint === undefined && step.cmd.includes(" node --input-type=module")));
@@ -211,8 +324,55 @@ test("build archives committed files, records the ACR run and requires both push
   assert.ok(build.images.every((image) => image.includes("@sha256:")));
   const queued = repo.state.calls.find((args) => args[0] === "acr" && args[1] === "run");
   assert.ok(queued.includes("--no-wait") && queued.includes("--no-logs"));
+  assert.ok(queued.includes("--verbose") && !queued.includes("--only-show-errors"));
+  assert.equal(queued[queued.indexOf("--output") + 1], "none");
+  const polled = repo.state.calls.find((args) => args[2] === "show-run");
+  assert.equal(polled[polled.indexOf("--run-id") + 1], "ca123");
+  assert.ok(polled.includes("--only-show-errors"));
   assert.deepEqual(repo.read("acr-run.json").outputImages.map((item) => item.digest), DIGESTS);
   await assert.rejects(repo.build(), /already requested/u);
+});
+
+test("queue output must identify one complete, unambiguous ACR run before polling", async (t) => {
+  for (const [name, response] of [
+    ["empty output", { code: 0, stdout: "", stderr: "" }],
+    ["JSON is not the no-wait contract", { code: 0, stdout: '{"runId":"ca123"}', stderr: "" }],
+    ["wrong log level", { code: 0, stdout: "", stderr: "INFO: Queued a run with ID: ca123\n" }],
+    ["invalid run ID", { code: 0, stdout: "", stderr: "WARNING: Queued a run with ID: ca123/other\n" }],
+    ["two run IDs", { code: 0, stdout: "", stderr: "WARNING: Queued a run with ID: ca123\nWARNING: Queued a run with ID: ca456\n" }],
+    ["duplicate confirmation", { code: 0, stdout: "", stderr: "WARNING: Queued a run with ID: ca123\nWARNING: Queued a run with ID: ca123\n" }],
+    ["malformed and valid confirmations", { code: 0, stdout: "", stderr: "WARNING: Queued a run with ID: ?\nWARNING: Queued a run with ID: ca123\n" }],
+  ]) await t.test(name, async (t) => {
+    const repo = fixture(t); await repo.plan(); repo.state.queueResponse = response;
+    await assert.rejects(repo.build(), /exactly one queued ACR run/u);
+    assert.equal(repo.read("build.json").status, "failed");
+    assert.equal(repo.read("build.json").runId, undefined);
+    assert.equal(repo.state.calls.some((args) => args[2] === "show-run"), false);
+    assert.equal(readFileSync(join(repo.directory, "azure-failure.log"), "utf8"), `${response.stdout}\n${response.stderr}`);
+    await assert.rejects(repo.build(), /already requested/u);
+    await assert.rejects(repo.deploy(), /verified image build/u);
+    assert.equal(repo.state.calls.filter((args) => args[0] === "acr" && args[1] === "run").length, 1);
+  });
+});
+
+test("a failed queue command cannot authorize its logged run ID", async (t) => {
+  const repo = fixture(t); await repo.plan();
+  repo.state.queueResponse = { code: 1, stdout: "", stderr: "WARNING: Queued a run with ID: ca123\nERROR: request failed\n" };
+  await assert.rejects(repo.build(), /Queue ACR build and verification failed/u);
+  assert.equal(repo.read("build.json").status, "failed");
+  assert.equal(repo.read("build.json").runId, undefined);
+  assert.equal(repo.state.calls.some((args) => args[2] === "show-run"), false);
+  await assert.rejects(repo.build(), /already requested/u);
+  await assert.rejects(repo.deploy(), /verified image build/u);
+});
+
+test("the polled ACR run must match the authoritative queue confirmation", async (t) => {
+  const repo = fixture(t); await repo.plan(); repo.state.shownRunId = "ca456";
+  await assert.rejects(repo.build(), /different verification run/u);
+  assert.equal(repo.read("build.json").status, "failed");
+  assert.equal(repo.read("build.json").runId, "ca123");
+  assert.equal(existsSync(join(repo.directory, "acr-run.json")), false);
+  await assert.rejects(repo.deploy(), /verified image build/u);
 });
 
 test("a failed ACR smoke or vulnerability run cannot authorize deployment", async (t) => {
