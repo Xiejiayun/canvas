@@ -1,6 +1,6 @@
 # 多资源、多版本的 Canvas 工作台
 
-日期：2026-10-30。状态：确认的产品方向与实施约束；尚未完成产品实现。
+日期：2026-10-30。状态：核心资源工作台及 Poster / Scene 集成已提交至 `98d3789`，尚未合入或发布。本文同时保留后续扩展方向，并非所有设计条目均已实现。
 
 在 [统一画布与编辑器宿主](REACT_FLOW_ARTIFACT_HOST.zh-CN.md) 的基础上，明确用户最新目标：
 以项目为单位集中管理所有相关资源；文档类型可扩展；同一资源的不同版本可同时出现在一个无限画布上。
@@ -111,11 +111,11 @@ PostgreSQL 保存资源、不可变版本、Board 实例、事务与引用；对
 加载性能采用共享 revision 缓存、缩略图层级、可见区加载、延迟加载编辑器与 GPU 生命周期管理。
 性能预算要用实际多个版本与大资源场景测试；不把任意节点数或帧率写成已经保证的产品能力。
 
-## 7. 现有代码中的实施约束
+## 7. 调研基线与实施约束
 
-Board 元素已经分别保存 artifactId 与 artifactRevisionId；但当前产品与服务端多处仍假设一个资源只有一个实例。
+调研基线的 Board 元素已分别保存 artifactId 与 artifactRevisionId；但当时产品与服务端多处仍假设一个资源只有一个实例。
 尤其是保存路径按 artifactId 枚举所有 placement 后一并 repin，恢复路径也假定它们具有相同基版。
-因此必须把这些改造作为开放多版本并排的前置条件：
+以下约束作为多版本并排的实施与回归标准；当前实现及验证边界见集成记录：
 
 1. 产品模型和 Flow 投影分离资源缓存与 placement 身份，保留旧 Board / 评论 / Frame 关系。
 2. Save、Restore、Keep / Discard、候选接受和布局修改使用显式 placement 目标及其 expected pin。
@@ -124,7 +124,7 @@ Board 元素已经分别保存 artifactId 与 artifactRevisionId；但当前产�
 5. 分享、导出、选区、AI 上下文、撤销/重做按所选 revision 取内容，不能从 artifact head 偷换。
 6. 列表与历史按 artifact 读取，画布按 placement 读取，跨两者的解析集中实现。
 
-当前 `markRevisionKept` 可以改变资源 head，历史写入又使用 `base.revisionNumber + 1`。
+调研时 `markRevisionKept` 可以改变资源 head，历史写入又使用 `base.revisionNumber + 1`。
 扩展版本接口时须将“保留候选”“恢复内容”“改变实例 pin”分别定义；不能把当前 head 自动视为最大版本号。
 新 revision 的序号应在资源锁内单调分配，避免从旧基版派生时编号冲突。
 撤销已提交的实例更新只恢复其 pin，不删除新 revision，也不回退其他实例或全局 head。

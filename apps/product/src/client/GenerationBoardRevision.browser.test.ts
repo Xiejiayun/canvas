@@ -126,7 +126,7 @@ it("submits an edit against the new board revision immediately after generating 
     await page.getByRole("button", { name: "Send prompt", exact: true }).click();
     await page.getByText("Created Architecture 2 as an editable Draft.", { exact: true }).waitFor();
     expect(generationRequests).toHaveLength(1);
-    expect(await page.locator('.react-flow__node[data-id="diagram-2"]').count()).toBe(1);
+    expect(await page.locator('.react-flow__node[data-id="element-2"]').count()).toBe(1);
     await assistant.screenshot({ path: resolve(output, "desktop.png") });
 
     expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();
