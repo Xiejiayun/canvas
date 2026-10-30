@@ -740,7 +740,9 @@ const routeCases = [
   },
 ] as const;
 
-describe("product server", () => {
+// This integration budget includes Fastify boot and the first HTTP injector load.
+// Route-specific deadlines are still asserted independently below.
+describe("product server", { timeout: 10_000 }, () => {
   it("tests an anonymous ephemeral model connection without a hardcoded provider", async () => {
     const calls: string[] = [];
     const server = await createProductServer({

@@ -1,9 +1,9 @@
 # React Flow 原生内容集成记录
 
-更新：2026-10-30。当前实现已提交至 `98d3789`，尚未合入或发布。
+更新：2026-10-30。核心实现提交为 `98d3789`，后续修正及交付状态见 [PR #50](https://github.com/Xiejiayun/canvas/pull/50)。
 
-当前完整 CI 因 GenerationBoardRevision 的旧 placement 选择器失败；该选择器已修正并定向通过，
-完整 CI 待新提交复跑。以下阶段记录保留各轮验证时的状态，不代表最终整库门禁或发布已通过。
+以下阶段记录保留各轮验证时的状态。最终整库检查、合入与生产发布分别以 PR 记录和绑定确切提交的回执为准；
+定向测试或阶段通过不代表最终整库门禁或发布已通过。
 
 目标为 [统一画布设计](REACT_FLOW_ARTIFACT_HOST.zh-CN.md) 与
 [Poster / Scene 整合方案](SCENE_POSTER_INTEGRATION.zh-CN.md) 的完整工程实现。
@@ -25,7 +25,7 @@
 
 ## 交付阶段
 
-| 阶段 | 交付内容 | 当前状态 |
+| 阶段 | 交付内容 | 阶段验证记录 |
 | --- | --- | --- |
 | 1 | 原生核心、统一契约、注册表、兼容性与能力门禁 | 已提交 `02d8c4e`；完整门禁在 E2E 启动处失败；集成树已修复脚本 ESM 作用域，尚未合入 |
 | 2 | 统一 ArtifactNode、placement 身份、App / Diagram 迁移 | 已实现；资源库 Place / Fork / Pin / Remove 与历史面板已通过浏览器验证 |
