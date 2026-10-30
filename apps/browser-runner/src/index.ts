@@ -4,6 +4,7 @@ import { createBrowserRunnerServer } from "./server.js";
 import { PlaywrightBrowserSessionManager } from "./session-manager.js";
 import { PlaywrightUiRenderer } from "./ui-renderer.js";
 import { FirefoxUiRenderer } from "./firefox-ui-renderer.js";
+import { createNativeRenderer, nativeEngine } from "./native-renderer.js";
 
 function positiveInteger(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -33,7 +34,13 @@ async function start(): Promise<void> {
     maximumConcurrentRenders: positiveInteger("BROWSER_RUNNER_MAX_RENDERS", 2),
     ...(process.env["BROWSER_EXECUTABLE_PATH"] === undefined ? {} : { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] }),
   });
-  const app = createBrowserRunnerServer({ token, manager, renderer, logger: true });
+  const maximumNativeRequests = positiveInteger("BROWSER_RUNNER_MAX_NATIVE_RENDERS", 2);
+  const nativeRenderEngine = nativeEngine(process.env["BROWSER_RUNNER_NATIVE_ENGINE"]);
+  const nativeExecutable = process.env[nativeRenderEngine === "firefox" ? "BROWSER_RUNNER_FIREFOX_EXECUTABLE_PATH" : "BROWSER_EXECUTABLE_PATH"];
+  const nativeRenderer = createNativeRenderer(nativeRenderEngine, { maximumConcurrentRenders: maximumNativeRequests,
+    ...(nativeExecutable === undefined ? {} : { executablePath: nativeExecutable }),
+  });
+  const app = createBrowserRunnerServer({ token, manager, renderer, nativeRenderer, maximumNativeRequests, logger: true });
   const host = process.env["HOST"]?.trim() || "0.0.0.0";
   const port = positiveInteger("PORT", 3200);
   if (port > 65_535) throw new Error("PORT must be at most 65535.");

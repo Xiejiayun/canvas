@@ -9,6 +9,9 @@
     ".": "./src/index.ts",
     "./html-app-inspection": "./src/html-app-inspection.ts"
   },
+  "dependencies": {
+    "@societas/editable-artifact-contracts": "workspace:*"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"test/**/*.test.ts\""

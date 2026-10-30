@@ -1,5 +1,6 @@
 import type { ID, ISODateTime } from "@societas/board-schema";
 import type { BrowserActionType } from "@societas/browser-protocol";
+import type { NativeExportSelection } from "@societas/editable-artifact-contracts/native-exports";
 
 export const WORKFLOW_BLOCK_KINDS = [
   "input",
@@ -13,6 +14,7 @@ export const WORKFLOW_BLOCK_KINDS = [
   "image",
   "prototype",
   "diagram",
+  "native-edit",
   "review",
   "export",
 ] as const;
@@ -160,17 +162,32 @@ export interface DiagramWorkflowBlock extends WorkflowBlockBase {
   config: { intent: string };
 }
 
+export interface NativeEditWorkflowBlock extends WorkflowBlockBase {
+  kind: "native-edit";
+  config: {
+    intent: string;
+    /** A fixed saved placement/revision, never a floating latest-version link. */
+    boardId: ID | "";
+    placementId: ID | "";
+    artifactId: ID | "";
+    revisionId: ID | "";
+    scope: "document" | "page" | "selection";
+    pageId: ID | "";
+    objectIds: ID[];
+  };
+}
+
 export interface ReviewWorkflowBlock extends WorkflowBlockBase {
   kind: "review";
   config: { rubric: string };
 }
 
-export const WORKFLOW_EXPORT_FORMATS = ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx"] as const;
+export const WORKFLOW_EXPORT_FORMATS = ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx", "jpeg", "poster", "glb", "scene"] as const;
 export type WorkflowExportFormat = typeof WORKFLOW_EXPORT_FORMATS[number];
 
 export interface ExportWorkflowBlock extends WorkflowBlockBase {
   kind: "export";
-  config: { format: WorkflowExportFormat };
+  config: { format: WorkflowExportFormat; nativeOptions?: NativeExportSelection["options"] };
 }
 
 export type WorkflowBlock =
@@ -185,6 +202,7 @@ export type WorkflowBlock =
   | ImageWorkflowBlock
   | PrototypeWorkflowBlock
   | DiagramWorkflowBlock
+  | NativeEditWorkflowBlock
   | ReviewWorkflowBlock
   | ExportWorkflowBlock;
 
@@ -342,6 +360,13 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
         allowMultiple: false,
       },
       { portId: "sources", accepts: ["source-set"], required: false, allowMultiple: true },
+    ],
+    outputs: [{ portId: "artifact", provides: "artifact-revision" }],
+  },
+  "native-edit": {
+    inputs: [
+      { portId: "context", accepts: ["text", "research-result", "source-set"], required: false, allowMultiple: true },
+      { portId: "artifact", accepts: ["artifact-revision"], required: false, allowMultiple: false },
     ],
     outputs: [{ portId: "artifact", provides: "artifact-revision" }],
   },

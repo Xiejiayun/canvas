@@ -1,3 +1,8 @@
+import { CANVAS_ARTIFACT_CAPABILITIES, libraryQuery, resourceContextQuery, type CanvasArtifactMutation, type CanvasArtifactMutationResult, type CanvasBoardHistoryMutation, type CanvasLibraryPageOptions, type CanvasResourceContext, type CanvasResourceLibraryItem, type CanvasResourceRef } from "./resource-workbench.js";
+export * from "./resource-workbench.js";
+import type { CanvasNativeExportRequest, CanvasNativeExportJob, CanvasNativeExportDownload } from "./native-exports.js";
+export * from "./native-exports.js";
+
 export type CanvasJsonValue =
   | null
   | boolean
@@ -156,7 +161,7 @@ export interface CanvasCandidateSet {
 export interface CanvasArtifactRecord {
   artifactId: string;
   projectId: string;
-  kind: "ui" | "diagram" | "blank";
+  kind: "ui" | "html" | "diagram" | "blank" | "poster" | "scene";
   currentRevisionId: string;
   createdBy: string;
   createdAt: string;
@@ -269,6 +274,7 @@ export class CanvasWaitTimeoutError extends CanvasSdkError {
 }
 
 interface RequestInput extends CanvasRequestOptions {
+  artifactProtocol?: boolean;
   acceptedStatusCodes?: readonly number[];
   body?: CanvasJsonObject;
   maximumBytes: number;
@@ -431,6 +437,7 @@ export class CanvasClient {
         headers: {
           accept: "application/json, application/octet-stream;q=0.9, */*;q=0.8",
           authorization: `Bearer ${this.#token}`,
+          ...(input.artifactProtocol === true ? { "x-canvas-artifact-capabilities": JSON.stringify(CANVAS_ARTIFACT_CAPABILITIES) } : {}),
           ...(input.body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
@@ -471,16 +478,78 @@ export class CanvasClient {
     }
   }
 
-  async #json<T extends CanvasJsonObject>(method: "GET" | "POST", path: string, body: CanvasJsonObject | undefined, options: CanvasRequestOptions, acceptedStatusCodes?: readonly number[]): Promise<T> {
+  async #json<T extends CanvasJsonObject>(method: "GET" | "POST", path: string, body: CanvasJsonObject | undefined, options: CanvasRequestOptions, acceptedStatusCodes?: readonly number[], artifactProtocol = false): Promise<T> {
     const result = await this.#request(method, path, {
       ...(body === undefined ? {} : { body }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(acceptedStatusCodes === undefined ? {} : { acceptedStatusCodes }),
       maximumBytes: this.#maxJsonBytes,
+      artifactProtocol,
     });
     const mediaType = result.response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
     if (mediaType !== "application/json") throw new CanvasProtocolError("Canvas API JSON route returned an unsupported media type.");
     return jsonFromBytes(result.bytes) as T;
+  }
+
+  listResources(projectId: string, page: CanvasLibraryPageOptions = {}, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; items: CanvasResourceLibraryItem[]; nextCursor?: string } & CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-library${libraryQuery(page)}`, undefined, options, undefined, true);
+  }
+
+  listResourceRevisions(projectId: string, artifactId: string, page: CanvasLibraryPageOptions = {}, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-library/${segment(artifactId, "artifactId")}/revisions${libraryQuery(page)}`, undefined, options, undefined, true);
+  }
+
+  getResourceRevision(projectId: string, artifactId: string, revisionId: string, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-library/${segment(artifactId, "artifactId")}/revisions/${segment(revisionId, "revisionId")}`, undefined, options, undefined, true);
+  }
+
+  mutateArtifact(projectId: string, boardId: string, mutation: CanvasArtifactMutation, options: CanvasRequestOptions = {}): Promise<CanvasArtifactMutationResult & CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-mutations?boardId=${segment(boardId, "boardId")}`, mutation as unknown as CanvasJsonObject, options, undefined, true);
+  }
+
+  uploadArtifactResource(projectId: string, input: { schemaVersion: 1; uploadId: string; resource: CanvasResourceRef; dataBase64: string }, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-resource-uploads`, input as unknown as CanvasJsonObject, options, undefined, true);
+  }
+
+  async readArtifactResource(projectId: string, hash: string, source: CanvasResourceContext, options: CanvasRequestOptions = {}): Promise<{ bytes: Uint8Array; mediaType: string }> {
+    if (!/^sha256:[a-f0-9]{64}$/u.test(hash)) throw new TypeError("A SHA-256 resource identity is required.");
+    const result = await this.#request("GET", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-resources/${encodeURIComponent(hash)}?${resourceContextQuery(source)}`, { ...options, maximumBytes: Math.min(this.#maxDownloadBytes, 8 * 1024 * 1024), artifactProtocol: true });
+    return { bytes: result.bytes, mediaType: result.response.headers.get("content-type")?.split(";", 1)[0]?.trim() ?? "application/octet-stream" };
+  }
+
+  createNativeExport(projectId: string, artifactId: string, revisionId: string, request: CanvasNativeExportRequest, options: CanvasRequestOptions = {}): Promise<CanvasNativeExportJob & CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/artifacts/${segment(artifactId, "artifactId")}/revisions/${segment(revisionId, "revisionId")}/exports`, request as unknown as CanvasJsonObject, options, undefined, true);
+  }
+
+  getNativeExport(projectId: string, exportId: string, options: CanvasRequestOptions = {}): Promise<CanvasNativeExportJob & CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-exports/${segment(exportId, "exportId")}`, undefined, options, undefined, true);
+  }
+
+  cancelNativeExport(projectId: string, exportId: string, options: CanvasRequestOptions = {}): Promise<CanvasNativeExportJob & CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-exports/${segment(exportId, "exportId")}/cancel`, { schemaVersion: 1 }, options, undefined, true);
+  }
+
+  retryNativeExport(projectId: string, exportId: string, options: CanvasRequestOptions = {}): Promise<CanvasNativeExportJob & CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-exports/${segment(exportId, "exportId")}/retry`, { schemaVersion: 1 }, options, undefined, true);
+  }
+
+  async downloadNativeExport(projectId: string, exportId: string, options: CanvasRequestOptions = {}): Promise<CanvasNativeExportDownload> {
+    // Reconstruct the authenticated same-origin path instead of following a returned URL.
+    const result = await this.#request("GET", `/api/v1/projects/${segment(projectId, "projectId")}/artifact-exports/${segment(exportId, "exportId")}/download`, { ...options, maximumBytes: Math.min(this.#maxDownloadBytes, 16 * 1024 * 1024), artifactProtocol: true });
+    const filename = filenameFromDisposition(result.response.headers.get("content-disposition"));
+    const contentHash = result.response.headers.get("x-canvas-content-hash") ?? undefined;
+    return { bytes: result.bytes, mediaType: result.response.headers.get("content-type")?.split(";", 1)[0]?.trim() ?? "application/octet-stream",
+      ...(filename === undefined ? {} : { filename }), ...(contentHash === undefined ? {} : { contentHash }) };
+  }
+
+  listBoardHistory(projectId: string, boardId: string, beforeSequence?: number, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    const cursor = beforeSequence === undefined ? "" : `&beforeSequence=${boundedInteger(beforeSequence, 1, "beforeSequence", 1, Number.MAX_SAFE_INTEGER)}`;
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/board-history?boardId=${segment(boardId, "boardId")}${cursor}`, undefined, options, undefined, true);
+  }
+
+  mutateBoardHistory(projectId: string, boardId: string, action: "undo" | "redo", mutation: CanvasBoardHistoryMutation, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    if (action !== "undo" && action !== "redo") throw new TypeError("History action must be undo or redo.");
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/board-history/${action}?boardId=${segment(boardId, "boardId")}`, mutation as unknown as CanvasJsonObject, options, undefined, true);
   }
 
   listWebhooks(projectId: string, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {

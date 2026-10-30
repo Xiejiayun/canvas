@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "start": "node dist/server/index.js",
     "test": "vitest run",
+    "test:native-lifecycle": "vitest run src/client/NativeArtifactLifecycle.browser.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -32,7 +33,13 @@
     "pg": "^8.13.1",
     "react": "19.2.7",
     "react-dom": "19.2.7",
-    "undici": "7.29.0"
+    "undici": "7.29.0",
+    "@societas/editable-artifact-contracts": "workspace:*",
+    "@societas/blob-store-contracts": "workspace:*",
+    "@societas/poster-core": "workspace:*",
+    "@societas/poster-editor": "workspace:*",
+    "@societas/scene-core": "workspace:*",
+    "@societas/scene-editor": "workspace:*"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.2",

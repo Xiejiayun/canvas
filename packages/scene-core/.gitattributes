@@ -1,0 +1,19 @@
+# Preserve the extracted source and fixture bytes across core.autocrlf settings.
+# -text disables newline conversion; it does not disable text diffs.
+/src/archive.ts -text
+/src/document.ts -text
+/src/glb.ts -text
+/src/index.ts -text
+/src/location.ts -text
+/src/math.ts -text
+/src/operations.ts -text
+/src/schema.ts -text
+/src/template.ts -text
+/src/types.ts -text
+/resources/examples/** -text
+/test/archive.test.ts -text
+/test/engine-budget.test.ts -text
+/test/engine.test.ts -text
+/test/glb-fixtures.ts -text
+/test/glb.test.ts -text
+/test/fixtures/** -text

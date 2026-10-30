@@ -6,9 +6,11 @@ import type { GenerationInteraction, GenerationInteractionResponse } from "@soci
 import type { PendingGenerationInteraction } from "./GenerationInteractionCard";
 import { loadTaskInteractions, replaceTaskInteractions } from "./generation-interactions-client";
 import { nextClientId } from "./client-id";
+import { createBoardHistoryApi, type BoardHistoryEntry } from "./board-history";
+import { createDesktopResourceLibraryApi, createResourceLibraryApi, type ResourceAction } from "./resource-library";
 import type { AuthUser } from "./auth-client";
-import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type LifecycleApi } from "./lifecycle-api";
-import { createRendererSpikeSnapshot, generationPlaceholderForKind, isHtmlPrototype, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationProgressUpdate, type Prototype, type WorkspaceSnapshot } from "./model";
+import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type CreateTaskInput, type DurableTaskAttempt, type LifecycleApi } from "./lifecycle-api";
+import { createRendererSpikeSnapshot, normalizeWorkspaceSnapshot, generationPlaceholderForKind, isHistoricalPrototype, isHtmlPrototype, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationProgressUpdate, type Prototype, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
 import { isCanvasDesktop, type DesktopAccountState, type DesktopSessionSummary } from "./desktop-runtime";
@@ -16,13 +18,20 @@ import { createBrowserModelConnectionClient } from "./model-connection-client";
 import { createGitHubCopilotClient, preserveGitHubCopilotSettingsIntent, readGitHubCopilotCallback, type GitHubCopilotCallback, type GitHubCopilotState } from "./github-copilot-client";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
-import { canReloadFailedInitialGeneration, createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, workspaceReducer, type WorkspaceState } from "./workspace-state";
+import { canReloadFailedInitialGeneration, createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, prototypeMutationTarget, workspaceReducer, type WorkspaceState } from "./workspace-state";
 import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 import { clearWorkspaceBrowserCache } from "./workspace-browser-cache";
 import type { GenerationPurposeChoice } from "./GenerationPurposeControl";
 import { generationImageReferences, type GenerationImageAttachment, type GenerationImageReference } from "./generation-image-attachments";
 import { createCanvasSessionsClient, withBoardScope, type CanvasSession } from "./canvas-sessions";
 import { HomePage as IntentEntry } from "./HomePage";
+import { createNativeArtifactHttpPort } from "./native-artifact-api";
+import { createBrowserNativeDraftStore, createDesktopNativeDraftStore } from "./native-artifact-drafts";
+import { createDesktopNativeArtifactPort, type NativeArtifactWorkspace } from "./native-artifact-workspace";
+import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { SceneToPosterAttempt } from "./scene-to-poster";
+import { nativeEditTaskInput, type NativeEditRequest } from "./native-edit-request";
+import { createCandidateApplyAttempt } from "./candidate-apply-attempt";
 export { HomePage as IntentEntry } from "./HomePage";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
@@ -96,6 +105,9 @@ export function scopedPromptTargetError(state: WorkspaceState): string | undefin
   const selected = currentPrototype(state);
   if (selected === undefined) return "Select an artifact before asking Canvas to edit it.";
   if (selected.status !== "draft" && selected.status !== "kept") return "Wait for the selected artifact to finish generating before editing it.";
+  if (isHistoricalPrototype(selected)) return "Fork this historical revision from Project resources before editing it.";
+  if (selected.kind === "poster" || selected.kind === "scene") return "Open this document's native editor to choose its page or objects for AI editing.";
+  if (selected.kind === "unsupported") return "This document requires a compatible editor before it can be changed.";
   if (state.promptScope === "prototype") return undefined;
   if (isHtmlPrototype(selected)) return "Choose the whole App scope to edit HTML source.";
   const page = selected.kind === "mobile" || selected.kind === "web"
@@ -204,6 +216,13 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const rendererSnapshot = useMemo(() => rendererSpikeSnapshot(), []);
   const initial = initialSnapshot ?? rendererSnapshot;
   const [state, dispatch] = useReducer(workspaceReducer, initial, createInitialWorkspaceState);
+  const boardHistory = useMemo(() => ({ sessionId: state.sessionId, api: usesWebCanvases && state.projectId !== undefined && state.boardId !== undefined ? createBoardHistoryApi(state.projectId, state.boardId) : undefined }), [usesWebCanvases, state.projectId, state.boardId, state.sessionId]).api;
+  const [resourceMutationSession, setResourceMutationSession] = useState<string>();
+  const resourceMutationLock = useRef<string | undefined>(undefined);
+  const nativeCreateAttempts = useRef(new Map<string, { mutation: ArtifactPlacementMutation; receipt?: ArtifactPlacementMutationResult }>());
+  const sceneToPosterAttempts = useRef(new Map<string, SceneToPosterAttempt>());
+  const nativeEditAttempts = useRef(new Map<string, { boardId: string; input: CreateTaskInput; created?: DurableTaskAttempt }>());
+  const resourceMutationPending = resourceMutationSession === state.sessionId;
   const recoveryWorkspace = useRef(state);
   const resumingGenerations = useRef(new Set<string>());
   useEffect(() => { recoveryWorkspace.current = state; }, [state]);
@@ -248,6 +267,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const taskMonitors = useRef(new Map<string, AbortController>());
   const candidateApplyRequest = useRef(0);
   const candidateApplyInFlight = useRef<number | undefined>(undefined);
+  const candidateApplyAttempts = useRef(new Map<string, ReturnType<typeof createCandidateApplyAttempt>>());
   useEffect(() => () => { candidateApplyRequest.current += 1; candidateApplyInFlight.current = undefined; }, [adapter]);
   const receiveGenerationInteraction = (placeholderId: string, interaction: GenerationInteraction) => {
     setWorkspaceView("canvas");
@@ -282,6 +302,9 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const [workspaceAccessMessage, setWorkspaceAccessMessage] = useState<string>();
   const [desktopSessions, setDesktopSessions] = useState<DesktopSessionSummary[]>([]);
   const [activeDesktopSessionId, setActiveDesktopSessionId] = useState<string>();
+  const resourceLibrary = useMemo(() => ({ sessionId: state.sessionId, api: isCanvasDesktop()
+    ? state.projectId === undefined || activeDesktopSessionId === undefined || window.canvasDesktop?.artifacts === undefined ? undefined : createDesktopResourceLibraryApi(state.projectId, activeDesktopSessionId, window.canvasDesktop.artifacts)
+    : usesWebCanvases && state.projectId !== undefined && state.boardId !== undefined ? createResourceLibraryApi(state.projectId, state.boardId) : undefined }), [activeDesktopSessionId, usesWebCanvases, state.projectId, state.boardId, state.sessionId]).api;
   const [modelSettingsOpen, setModelSettingsOpen] = useState(copilotCallback !== undefined);
   const [modelConfigured, setModelConfigured] = useState<boolean>();
   const modelSettingsRequest = useRef(0);
@@ -522,9 +545,9 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         const serialized = JSON.stringify(record.snapshot);
         lastPersistedDesktopSnapshot.current = serialized;
         scheduledDesktopSnapshot.current = undefined;
-        latestDesktopSave.current = { sessionId: record.sessionId, projectId: record.projectId, serialized, snapshot: record.snapshot };
+        latestDesktopSave.current = { sessionId: record.sessionId, projectId: record.projectId, serialized, snapshot: normalizeWorkspaceSnapshot(record.snapshot) };
         setActiveDesktopSessionId(record.sessionId);
-        dispatch({ type: "sessionLoaded", snapshot: record.snapshot });
+        dispatch({ type: "sessionLoaded", snapshot: normalizeWorkspaceSnapshot(record.snapshot) });
       });
       return () => { active = false; };
     }
@@ -582,15 +605,16 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const prototype = state.prototypes.find((item) => item.id === prototypeId);
     const editSequence = state.editSequenceByPrototype[prototypeId];
     if (prototype?.artifactRevisionId === undefined || editSequence === undefined) return;
+    const target = prototypeMutationTarget({ sessionId: state.sessionId, projectId: state.projectId, boardId: state.boardId, editSequenceByPrototype: state.editSequenceByPrototype }, prototype);
     const timer = window.setTimeout(() => {
-      dispatch({ type: "saveDraftStarted", prototypeId, editSequence });
+      dispatch({ type: "saveDraftStarted", prototypeId, editSequence, target });
       void adapter.saveDraft(structuredClone(prototype)).then(
-        (saved) => dispatch({ type: "saveDraftResolved", prototypeId, editSequence, ...saved }),
-        () => dispatch({ type: "saveDraftFailed", prototypeId, editSequence }),
+        (saved) => dispatch({ type: "saveDraftResolved", prototypeId, editSequence, target, ...saved }),
+        () => dispatch({ type: "saveDraftFailed", prototypeId, editSequence, target }),
       );
     }, DRAFT_AUTOSAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [adapter, effectiveWorkspaceAccess, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
+  }, [adapter, effectiveWorkspaceAccess, state.sessionId, state.projectId, state.boardId, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
 
   const startWorkspace = (intent: string, preset: EntryPreset) => {
     if (openingSession || entryImagesBusy) return;
@@ -874,7 +898,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         const variants = models.slice(0, 2).map((model) => {
           const placeholderId = nextClientId("variant");
           const anchor = nextAutomaticPrototypeAnchor(planned, preferredAnchor, size);
-          planned.push({ ...selected, id: placeholderId, x: anchor.x, y: anchor.y });
+          planned.push({ ...selected, id: placeholderId, artifactId: placeholderId, boardElementId: undefined, x: anchor.x, y: anchor.y });
           preferredAnchor = { x: anchor.x + size.width + 96, y: anchor.y };
           dispatch({ type: "generationStarted", placeholderId, anchor, label: `${selected.title} · ${model.displayName}`, size });
           return { model, placeholderId, anchor };
@@ -919,10 +943,66 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const selected = currentPrototype(state);
     if (selected === undefined || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) return;
     dispatch({ type: "setSyncStatus", status: "saving" });
+    const target = prototypeMutationTarget(state, selected);
     void adapter.keep(selected).then(
-      (kept) => dispatch({ type: "keepSelected", artifactRevisionId: kept.artifactRevisionId, version: kept.version }),
-      () => dispatch({ type: "setSyncStatus", status: "error" }),
+      (kept) => dispatch(kept.id === target.prototypeId && kept.artifactId === target.artifactId
+        ? { type: "keepSelected", target, artifactRevisionId: kept.artifactRevisionId, version: kept.version }
+        : { type: "prototypeMutationFailed", target }),
+      () => dispatch({ type: "prototypeMutationFailed", target }),
     );
+  };
+
+  const mutateBoardHistory = async (entry: BoardHistoryEntry): Promise<void> => {
+    if (boardHistory === undefined || effectiveWorkspaceAccess?.capabilities.edit !== true) throw new Error("This canvas is read only.");
+    if (candidateApplyInFlight.current !== undefined) throw new Error("Wait for the Candidate to finish applying before changing canvas history.");
+    if (resourceMutationLock.current === state.sessionId || canvasOrganizationPending) throw new Error("Wait for the current placement change to finish.");
+    if (state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0 || state.hasLocalOnlyChanges || state.saveErrorPrototypeIds.length > 0) throw new Error("Save or discard local changes before changing canvas history.");
+    const sessionId = state.sessionId;
+    const navigation = canvasNavigationRequest.current;
+    resourceMutationLock.current = sessionId;
+    setResourceMutationSession(sessionId);
+    try {
+      const mutationId = await boardHistory.mutate(entry);
+      const snapshot = await adapter.loadWorkspace();
+      if (navigation !== canvasNavigationRequest.current || recoveryWorkspace.current.sessionId !== sessionId) return;
+      dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes, expectedSessionId: sessionId, clearHistory: true });
+      boardHistory.completeMutation(mutationId);
+    } finally {
+      if (resourceMutationLock.current === sessionId) resourceMutationLock.current = undefined;
+      setResourceMutationSession((current) => current === sessionId ? undefined : current);
+    }
+  };
+
+  const mutateResource = async (action: ResourceAction): Promise<void> => {
+    if (resourceLibrary === undefined || effectiveWorkspaceAccess?.capabilities.edit !== true) throw new Error("This canvas is read only.");
+    if (resourceMutationLock.current === state.sessionId || canvasOrganizationPending) throw new Error("Wait for the current placement change to finish.");
+    if (state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0 || state.hasLocalOnlyChanges || state.saveErrorPrototypeIds.length > 0) throw new Error("Save or discard local changes before changing a placement.");
+    if ("target" in action) {
+      const current = state.prototypes.find((prototype) => prototype.id === action.target.id);
+      if (current === undefined || current.artifactId !== action.target.artifactId || current.artifactRevisionId !== action.target.artifactRevisionId || current.elementRevision !== action.target.elementRevision) throw new Error("This placement has changed. Select it again before retrying.");
+    }
+    const sessionId = state.sessionId;
+    const navigation = canvasNavigationRequest.current;
+    resourceMutationLock.current = sessionId;
+    setResourceMutationSession(sessionId);
+    try {
+      // Append below all placements, including children positioned inside frames.
+      // The new resource may be wider than any currently mounted card.
+      const anchor = { x: 120, y: 80 + Math.max(40, ...state.frames.map((frame) => frame.y + frame.height), ...state.prototypes.map((prototype) => prototype.y + (state.frames.find((frame) => frame.id === prototype.frameId)?.y ?? 0) + prototypeSize(prototype).height + 42)) };
+      const receipt = await resourceLibrary.mutate(action, anchor);
+      const snapshot = isCanvasDesktop() && activeDesktopSessionId !== undefined ? (await window.canvasDesktop!.sessions.read(activeDesktopSessionId))?.snapshot : await adapter.loadWorkspace();
+      if (snapshot === undefined || snapshot.boardId !== (state.boardId ?? activeDesktopSessionId) || (snapshot.boardRevision ?? -1) < receipt.boardRevision) throw new Error("The placement was saved, but this canvas has not refreshed yet. Retry the same action to reload it.");
+      if (navigation !== canvasNavigationRequest.current || recoveryWorkspace.current.sessionId !== sessionId) return;
+      dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes, expectedSessionId: sessionId });
+      if (receipt.placementId !== undefined && (action.operation === "place" || action.operation === "fork")) {
+        dispatch({ type: "selectPrototype", prototypeId: receipt.placementId });
+        if (action.anchor === undefined) dispatch({ type: "focusPrototype", prototypeId: receipt.placementId });
+      }
+      resourceLibrary.completeMutation(receipt.mutationId);
+    } finally {
+      if (resourceMutationLock.current === sessionId) resourceMutationLock.current = undefined;
+      setResourceMutationSession((current) => current === sessionId ? undefined : current);
+    }
   };
 
   const organizeCanvas = (request: CanvasOrganizationRequest): void => {
@@ -965,6 +1045,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     expectedCurrentRevisionId: string,
   ): Promise<ArtifactRestoreResult> => {
     const navigation = canvasNavigationRequest.current;
+    const selected = currentPrototype(state);
+    if (selected === undefined || selected.artifactId !== artifactId) throw new Error("Select the placement to restore.");
     if (
       state.projectId === undefined
       || state.saveInFlight !== undefined
@@ -989,6 +1071,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         sourceRevisionId,
         expectedCurrentRevisionId,
         current,
+        selected.id,
       );
       if (navigation === canvasNavigationRequest.current) dispatch({ type: "workspaceReconciled", snapshot: restored.workspace, basePrototypes: state.prototypes });
       return restored;
@@ -1002,9 +1085,10 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const selected = currentPrototype(state);
     if (selected === undefined || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) return;
     dispatch({ type: "setSyncStatus", status: "saving" });
+    const target = prototypeMutationTarget(state, selected);
     void adapter.discard(selected).then(
-      () => dispatch({ type: "revertSelected" }),
-      () => dispatch({ type: "setSyncStatus", status: "error" }),
+      () => dispatch({ type: "revertSelected", target }),
+      () => dispatch({ type: "prototypeMutationFailed", target }),
     );
   };
 
@@ -1021,6 +1105,10 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
 
   const applyCandidate = (candidate: CandidateSet) => {
     if (candidateApplyInFlight.current !== undefined) return;
+    if (resourceMutationLock.current === state.sessionId || canvasOrganizationPending) {
+      dispatchOperator({ type: "candidateActionRejected", candidateSetId: candidate.id, code: "placement_change_pending", message: "Wait for the current placement or history change to finish before applying a Candidate." });
+      return;
+    }
     const boardId = state.boardId;
     if (boardId === undefined) return;
     const task = operator.selected?.task.task;
@@ -1035,24 +1123,28 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const requestId = ++candidateApplyRequest.current;
     candidateApplyInFlight.current = requestId;
     dispatchOperator({ type: "candidateActionBusy", candidateSetId: candidate.id, action: "apply" });
-    void lifecycleApi.applyCandidate(boardId, candidate.id, {
-      idempotencyKey: nextClientId("candidate-apply"),
-      expectedBaseBoardSequence: candidate.baseBoardSequence,
-    }).then(async (result) => {
+    const attemptKey = JSON.stringify([state.sessionId, candidate.id, candidate.baseBoardSequence]);
+    let attempt = candidateApplyAttempts.current.get(attemptKey);
+    if (attempt === undefined) {
+      attempt = createCandidateApplyAttempt(lifecycleApi, boardId, candidate.id, { idempotencyKey: nextClientId("candidate-apply"), expectedBaseBoardSequence: candidate.baseBoardSequence });
+      candidateApplyAttempts.current.set(attemptKey, attempt);
+    }
+    void attempt.run().then(async (result) => {
       if (requestId !== candidateApplyRequest.current) return;
       if (result.status === "conflict") {
         dispatchOperator({ type: "candidateConflict", candidateSetId: candidate.id, report: result.report });
         return;
       }
-      dispatchOperator({ type: "candidateApplied", candidateSetId: candidate.id, transactionId: result.transactionId, appliedRevisionIds: result.appliedRevisionIds });
       const snapshot = await adapter.loadWorkspace();
-      if (requestId !== candidateApplyRequest.current || snapshot.projectId !== state.projectId || snapshot.boardId !== boardId) return;
+      if (requestId !== candidateApplyRequest.current) return;
+      if (snapshot.projectId !== state.projectId || snapshot.boardId !== boardId) throw new Error("The Candidate was accepted, but Canvas returned a different workspace. Retry Apply to refresh the same transaction.");
       const response = { id: nextClientId("conversation"), role: "assistant" as const, text: "Applied the reviewed Candidate to the Canvas.", createdAt: new Date().toISOString() };
       if (basePrototypes !== undefined) dispatch({ type: "artifactRevisionsReconciled", snapshot, basePrototypes, response });
       else {
         dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes });
         dispatch({ type: "conversationAdded", entry: response });
       }
+      dispatchOperator({ type: "candidateApplied", candidateSetId: candidate.id, transactionId: result.transactionId, appliedRevisionIds: result.appliedRevisionIds });
     }).catch((error) => {
       if (requestId === candidateApplyRequest.current) dispatchOperator({ type: "candidateActionRejected", candidateSetId: candidate.id, code: error instanceof LifecycleApiError ? error.code : "candidate_apply_failed", message: error instanceof Error ? error.message : "Candidate apply failed." });
     }).finally(() => {
@@ -1188,10 +1280,10 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       const serialized = JSON.stringify(record.snapshot);
       lastPersistedDesktopSnapshot.current = serialized;
       scheduledDesktopSnapshot.current = undefined;
-      latestDesktopSave.current = { sessionId: record.sessionId, projectId: record.projectId, serialized, snapshot: record.snapshot };
+      latestDesktopSave.current = { sessionId: record.sessionId, projectId: record.projectId, serialized, snapshot: normalizeWorkspaceSnapshot(record.snapshot) };
       setActiveDesktopSessionId(record.sessionId);
       setWorkspaceView("canvas");
-      dispatch({ type: "sessionLoaded", snapshot: record.snapshot });
+      dispatch({ type: "sessionLoaded", snapshot: normalizeWorkspaceSnapshot(record.snapshot) });
       dispatch({ type: "openSession" });
     });
   };
@@ -1280,8 +1372,93 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return () => dispose.forEach((cleanup) => cleanup());
   }, [newSession, openDesktopAccount, openModelSettings]);
 
+  const nativePort = useMemo(() => {
+    if (isCanvasDesktop()) return window.canvasDesktop?.artifacts === undefined || activeDesktopSessionId === undefined ? undefined : createDesktopNativeArtifactPort(window.canvasDesktop.artifacts, activeDesktopSessionId);
+    return usesWebCanvases && state.projectId !== undefined && state.boardId !== undefined ? createNativeArtifactHttpPort(state.projectId, state.boardId) : undefined;
+  }, [activeDesktopSessionId, state.boardId, state.projectId, usesWebCanvases]);
+  const nativeStore = useMemo(() => isCanvasDesktop() && window.canvasDesktop?.artifacts !== undefined ? createDesktopNativeDraftStore(window.canvasDesktop.artifacts) : createBrowserNativeDraftStore(), []);
+  const refreshNative = async (receipt: ArtifactPlacementMutationResult) => {
+    const captured = state;
+    const snapshot = isCanvasDesktop() && activeDesktopSessionId !== undefined ? (await window.canvasDesktop!.sessions.read(activeDesktopSessionId))?.snapshot : await adapter.loadWorkspace();
+    if (snapshot === undefined || (snapshot.boardRevision ?? -1) < receipt.boardRevision) throw new Error("版本已提交，画布尚未刷新；请重试保存以读取同一事务结果。");
+    if (snapshot.projectId !== captured.projectId || snapshot.boardId !== captured.boardId) throw new Error("保存后的响应属于另一画布，已保留本次回执。请重试刷新。");
+    if (recoveryWorkspace.current.sessionId !== captured.sessionId) throw new Error("保存完成后画布已切换，请重新打开原画布查看版本。");
+    dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: captured.prototypes, expectedSessionId: captured.sessionId });
+  };
+  const nativeArtifacts: NativeArtifactWorkspace | undefined = nativePort === undefined || state.projectId === undefined || (state.boardId ?? activeDesktopSessionId) === undefined ? undefined : {
+    scope: { actorId: effectiveAuthUser?.actorId ?? "desktop:local", projectId: state.projectId, boardId: state.boardId ?? activeDesktopSessionId!, ...(activeDesktopSessionId === undefined ? {} : { desktopSessionId: activeDesktopSessionId }) },
+    store: nativeStore,
+    port: nativePort,
+    saved: refreshNative,
+    ...(usesWebCanvases ? { async edit(request: NativeEditRequest) {
+      if (effectiveWorkspaceAccess?.capabilities.edit !== true || state.boardId === undefined || resourceMutationLock.current === state.sessionId || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) throw new Error("请等待画布同步完成，再请求 AI 编辑。");
+      const sessionId = state.sessionId, navigation = canvasNavigationRequest.current, key = JSON.stringify([sessionId, request]);
+      resourceMutationLock.current = sessionId; setResourceMutationSession(sessionId);
+      try {
+        let attempt = nativeEditAttempts.current.get(key);
+        if (attempt === undefined) {
+          const snapshot = await adapter.loadWorkspace();
+          if (snapshot.projectId !== state.projectId || snapshot.boardId !== state.boardId || recoveryWorkspace.current.sessionId !== sessionId) throw new Error("画布已切换，请重新打开目标文档。");
+          const target = snapshot.prototypes.find(prototype => prototype.id === request.placementId);
+          attempt = { boardId: snapshot.boardId, input: nativeEditTaskInput(request, target, snapshot.boardRevision, snapshot.contextRevisionId, nextClientId("native-edit")) };
+          nativeEditAttempts.current.set(key, attempt);
+          dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes, expectedSessionId: sessionId });
+        }
+        dispatchOperator({ type: "context", boardId: attempt.boardId });
+        dispatchOperator({ type: "busy", action: "create" });
+        const created = attempt.created ??= await lifecycleApi.createTask(attempt.boardId, attempt.input);
+        if (navigation !== canvasNavigationRequest.current || recoveryWorkspace.current.sessionId !== sessionId) throw new Error("任务已提交，但画布已切换。请返回原画布查看。");
+        dispatch({ type: "conversationAdded", entry: { id: nextClientId("conversation"), role: "user", text: request.goal, createdAt: new Date().toISOString() } });
+        dispatchOperator({ type: "taskLoaded", taskAttempt: created });
+        void monitorTask(attempt.boardId, created.task.task.id).catch(error => { if (navigation === canvasNavigationRequest.current) rejectLifecycle(error); });
+      } catch (error) { rejectLifecycle(error); throw error; }
+      finally { if (resourceMutationLock.current === sessionId) resourceMutationLock.current = undefined; setResourceMutationSession(current => current === sessionId ? undefined : current); }
+    } } : {}),
+    async fromScene(source) {
+      if (resourceLibrary === undefined || effectiveWorkspaceAccess?.capabilities.edit !== true || resourceMutationLock.current === state.sessionId || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) throw new Error("请等待当前保存完成，再从已保存场景创建海报。");
+      const sessionId = state.sessionId, key = JSON.stringify([effectiveAuthUser?.actorId ?? "desktop:local", state.projectId, state.boardId, activeDesktopSessionId, sessionId, source.artifactId, source.revisionId]);
+      resourceMutationLock.current = sessionId; setResourceMutationSession(sessionId);
+      try {
+        let attempt = sceneToPosterAttempts.current.get(key);
+        if (attempt === undefined) {
+          const revision = await resourceLibrary.readRevision(source);
+          const { createSceneToPosterAttempt } = await import("./scene-to-poster");
+          const anchor = { x: 120, y: 80 + Math.max(40, ...state.prototypes.map(prototype => prototype.y + (state.frames.find(frame => frame.id === prototype.frameId)?.y ?? 0) + prototypeSize(prototype).height + 42), ...state.frames.map(frame => frame.y + frame.height)) };
+          attempt = createSceneToPosterAttempt({ source: revision, port: nativePort, placement: { placementId: nextClientId("placement"), ...anchor, width: 640, height: 480 } });
+          sceneToPosterAttempts.current.set(key, attempt);
+        }
+        const receipt = await attempt.run();
+        await refreshNative(receipt);
+        if (receipt.placement === null) throw new Error("场景海报已保存，但未返回画布实例。请重试刷新。");
+        sceneToPosterAttempts.current.delete(key);
+        dispatch({ type: "selectPrototype", prototypeId: receipt.placement.id });
+        dispatch({ type: "focusPrototype", prototypeId: receipt.placement.id });
+        return receipt.placement.id;
+      } finally { if (resourceMutationLock.current === sessionId) resourceMutationLock.current = undefined; setResourceMutationSession(current => current === sessionId ? undefined : current); }
+    },
+    async create(kind) {
+      if (effectiveWorkspaceAccess?.capabilities.edit !== true || resourceMutationLock.current === state.sessionId || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) throw new Error("请等待当前保存完成，再创建原生文档。");
+      const sessionId = state.sessionId, key = `${sessionId}:${kind}`;
+      resourceMutationLock.current = sessionId; setResourceMutationSession(sessionId);
+      try {
+        let attempt = nativeCreateAttempts.current.get(key);
+        if (attempt === undefined) {
+          const timestamp = new Date().toISOString(), artifactId = nextClientId(kind), base = { schemaVersion: 1 as const, prototypeId: artifactId, name: kind === "poster" ? "Untitled Poster" : "Untitled Scene", createdAt: timestamp, updatedAt: timestamp };
+          const document: NativeArtifactDocument = kind === "poster" ? { ...base, kind, content: { format: "canvas-poster/1", scene: (await import("@societas/poster-core")).initialPosterScene(), resources: {} } } : { ...base, kind, content: (await import("@societas/scene-core")).createEmptyDocument() };
+          const anchor = { x: 120, y: 80 + Math.max(40, ...state.prototypes.map(prototype => prototype.y + (state.frames.find(frame => frame.id === prototype.frameId)?.y ?? 0) + prototypeSize(prototype).height + 42), ...state.frames.map(frame => frame.y + frame.height)) };
+          attempt = { mutation: { operation: "create", mutationId: nextClientId("native-create"), clientTimestamp: timestamp, document, resources: [], placement: { placementId: nextClientId("placement"), ...anchor, width: 720, height: 480 } } };
+          nativeCreateAttempts.current.set(key, attempt);
+        }
+        const receipt = attempt.receipt ??= await nativePort.mutate(attempt.mutation);
+        await refreshNative(receipt);
+        nativeCreateAttempts.current.delete(key);
+        if (receipt.placement !== null) { dispatch({ type: "selectPrototype", prototypeId: receipt.placement.id }); dispatch({ type: "focusPrototype", prototypeId: receipt.placement.id }); }
+      } finally { if (resourceMutationLock.current === sessionId) resourceMutationLock.current = undefined; setResourceMutationSession(current => current === sessionId ? undefined : current); }
+    },
+  };
+
   const content = state.stage === "entry"
     ? <IntentEntry libraryScope={isCanvasDesktop() ? "desktop" : webProjectId} loadSessionPreview={isCanvasDesktop() || usesWebCanvases ? loadSessionPreview : undefined} purpose={entryPurpose} onPurposeChange={setEntryPurpose} images={entryImages} onImagesChange={setEntryImages} onImagesBusyChange={setEntryImagesBusy} imagesBusy={entryImagesBusy} imageUpload={usesWebCanvases ? uploadGenerationImage : undefined} state={state} dispatch={dispatch} authUser={effectiveAuthUser} onSignOut={effectiveSignOut} sessions={isCanvasDesktop() ? desktopSessions : usesWebCanvases ? webSessions.map((session) => ({ sessionId: session.canvasId, title: session.title, updatedAt: session.updatedAt, prototypeCount: session.prototypeCount })) : undefined} activeSessionId={isCanvasDesktop() ? activeDesktopSessionId : state.boardId} sessionsLoading={usesWebCanvases && sessionsLoading} sessionsMessage={navigationMessage ?? sessionsMessage} onReloadSessions={usesWebCanvases ? () => { setSessionsLoading(true); setSessionsMessage(undefined); setNavigationMessage(undefined); void reloadCanvasSessions(); } : undefined} openingSession={openingSession} modelConfigured={effectiveModelConfigured} onConnectGoogle={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} onCreate={createWorkspace} onNewSession={newSession} onOpenSettings={openModelSettings} onOpenSession={openSession} onDeleteSession={isCanvasDesktop() || usesWebCanvases && workspaceAccess?.projectId === webProjectId && workspaceAccess.capabilities.edit ? deleteSession : undefined} />
-    : <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell generationImageUpload={usesWebCanvases ? uploadGenerationImage : undefined} generationInteractions={generationInteractions} onGenerationInteractionResponse={respondToGenerationInteraction} onResumeGeneration={adapter.resumeGeneration === undefined ? undefined : resumeGeneration} state={state} operator={operator} view={workspaceView} authUser={effectiveAuthUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={effectiveSignOut} onOpenDesktopAccount={isCanvasDesktop() ? openDesktopAccount : undefined} onOpenDesktopSettings={isCanvasDesktop() ? openModelSettings : undefined} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => { if (typeof window !== "undefined") { const url = new URL(window.location.href); url.searchParams.delete("view"); window.history.replaceState(window.history.state, "", url); } if (usesWebCanvases) setSessionsLoading(true); setWorkspaceView("canvas"); dispatch({ type: "returnHome" }); }} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
+    : <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell key={state.sessionId} nativeArtifacts={nativeArtifacts} boardHistory={boardHistory} onBoardHistoryAction={boardHistory === undefined ? undefined : mutateBoardHistory} resourceLibrary={resourceLibrary} resourceMutationPending={resourceMutationPending} onResourceAction={resourceLibrary === undefined ? undefined : mutateResource} generationImageUpload={usesWebCanvases ? uploadGenerationImage : undefined} generationInteractions={generationInteractions} onGenerationInteractionResponse={respondToGenerationInteraction} onResumeGeneration={adapter.resumeGeneration === undefined ? undefined : resumeGeneration} state={state} operator={operator} view={workspaceView} authUser={effectiveAuthUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={effectiveSignOut} onOpenDesktopAccount={isCanvasDesktop() ? openDesktopAccount : undefined} onOpenDesktopSettings={isCanvasDesktop() ? openModelSettings : undefined} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={() => { if (typeof window !== "undefined") { const url = new URL(window.location.href); url.searchParams.delete("view"); window.history.replaceState(window.history.state, "", url); } if (usesWebCanvases) setSessionsLoading(true); setWorkspaceView("canvas"); dispatch({ type: "returnHome" }); }} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
   return <>{content}{!modelSettingsOpen ? null : <Suspense fallback={null}><ModelConnectionDialog key={effectiveAuthUser?.actorId ?? "anonymous"} open models={modelApi} accountAvailable={effectiveAuthUser !== undefined} accountOnly={!isCanvasDesktop() && authUser !== undefined} copilot={copilotApi} desktop={isCanvasDesktop()} accountId={effectiveAuthUser?.actorId} accountEmail={effectiveAuthUser?.email} onConnectAccount={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} copilotState={copilotState} copilotCallback={copilotCallback} onCopilotChanged={onCopilotChanged} onSaved={(settings) => { modelSettingsRequest.current += 1; setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== ""); }} onClose={() => { setModelSettingsOpen(false); if (!isCanvasDesktop()) { try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, false); } catch { /* Storage can be disabled. */ } } }} /></Suspense>}{!isCanvasDesktop() || !desktopAccountOpen ? null : <Suspense fallback={null}><DesktopAccountDialog open onState={setDesktopAccountState} onClose={() => setDesktopAccountOpen(false)} /></Suspense>}</>;
 }

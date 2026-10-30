@@ -5,10 +5,10 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Page } from "../apps/browser-runner/node_modules/playwright/index.js";
 
-const ROOT = path.resolve(__dirname, "..");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT = path.join(ROOT, "output/web-mobile-prototypes/editor");
 const ORIGIN = process.argv[2] ?? "http://127.0.0.1:5187";
 assert.ok(["127.0.0.1", "localhost"].includes(new URL(ORIGIN).hostname), "This acceptance harness only operates a local sample app");

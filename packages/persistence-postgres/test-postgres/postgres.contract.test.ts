@@ -36,8 +36,11 @@ import { registerCandidateApplyContracts } from "./candidate-apply.contracts.js"
 import { registerCandidatePreviewContracts } from "./candidate-preview.contracts.js";
 import { registerBoardCommandIdempotencyContracts } from "./board-command-idempotency.contracts.js";
 import { registerUndoLineageContracts } from "./undo-lineage.contracts.js";
+import { registerBoardHistoryContracts } from "./board-history.contracts.js";
 import { registerAgentLifecycleContracts } from "./agent-lifecycle.contracts.js";
 import { registerPrototypeArtifactContracts } from "./prototype-artifact.contracts.js";
+import { registerPlacementMutationContracts } from "./placement-mutations.contracts.js";
+import { registerNativeArtifactMutationContracts } from "./native-artifact-mutations.contracts.js";
 import { registerA26PersistenceContracts } from "./a26-persistence.contracts.js";
 import { registerWorkflowGraphContracts } from "./workflow-graph.contracts.js";
 import { registerWorkflowRunContracts } from "./workflow-run.contracts.js";
@@ -73,8 +76,11 @@ registerCandidateApplyContracts(harness);
 registerCandidatePreviewContracts(harness);
 registerBoardCommandIdempotencyContracts(harness);
 registerUndoLineageContracts(harness);
+registerBoardHistoryContracts(harness);
 registerAgentLifecycleContracts(harness);
 registerPrototypeArtifactContracts(harness);
+registerPlacementMutationContracts(harness);
+registerNativeArtifactMutationContracts(harness);
 registerA26PersistenceContracts(harness);
 registerWorkflowGraphContracts(harness);
 registerWorkflowRunContracts(harness);
@@ -337,7 +343,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v38 with required relations", async () => {
+test("[01] fresh migration installs v1 through v43 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -381,6 +387,11 @@ test("[01] fresh migration installs v1 through v38 with required relations", asy
         { version: 36, name: "html_app_artifacts" },
         { version: 37, name: "durable_canvas_generations" },
         { version: 38, name: "canvas_soft_deletion" },
+        { version: 39, name: "prototype_artifact_fork_origin" },
+        { version: 40, name: "repeated_board_history_compensation" },
+        { version: 41, name: "native_artifact_resources_and_private_drafts" },
+        { version: 42, name: "native_artifact_document_kinds" },
+        { version: 43, name: "durable_native_artifact_exports" },
       ],
     );
     const requiredRelations = [
@@ -400,6 +411,13 @@ test("[01] fresh migration installs v1 through v38 with required relations", asy
       "projection_checkpoint",
       "prototype_artifact",
       "prototype_artifact_revision",
+      "prototype_artifact_fork",
+      "artifact_resource_upload",
+      "artifact_revision_resource",
+      "artifact_edit_draft",
+      "artifact_draft_resource",
+      "artifact_draft_checkpoint",
+      "artifact_export_job",
       "undo_lineage",
       "undo_transaction_role",
       "workflow_graph",
@@ -524,7 +542,7 @@ test("[03] v1 to v3 upgrade preserves v1 checksum and applied_at", async () => {
   }, { migrate: false });
 });
 
-test("[04] concurrent migrations serialize through the advisory lock", async () => {
+test("[04] concurrent migrations to v43 serialize through the advisory lock", async () => {
   for (let iteration = 0; iteration < CONCURRENT_ITERATIONS; iteration += 1) {
     await harness.withDatabase(async (database) => {
       const holder = await database.pool.connect();
@@ -563,7 +581,7 @@ test("[04] concurrent migrations serialize through the advisory lock", async () 
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]);
     }, { migrate: false });
   }
 });

@@ -205,6 +205,7 @@ export class BoardService {
         actorId: context.actor.actorId,
         acceptedBoardSequence: current.boardSequence + 1,
         acceptedAt: context.acceptedAt,
+        allowElementRestore: context.source === "undo" || context.source === "redo",
       }).board;
     } catch (error: unknown) {
       if (!(error instanceof CommandRejected)) throw error;

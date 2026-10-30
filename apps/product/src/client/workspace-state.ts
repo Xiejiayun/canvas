@@ -7,7 +7,9 @@ import {
   generationStatusForPhase,
   generationProgressFields,
   mergeGenerationPages,
+  normalizeWorkspaceSnapshot,
   isHtmlPrototype,
+  isLegacyPrototype,
   prototypeSize,
   type CanvasTool,
   type CanvasFrame,
@@ -26,7 +28,9 @@ import {
   type UiPage,
   type Viewport,
   type WorkspaceSnapshot,
+  type WorkspaceSnapshotInput,
 } from "./model";
+import { nextClientId } from "./client-id";
 
 export interface SelectionState {
   prototypeId?: string;
@@ -43,9 +47,36 @@ interface PrototypeHistorySnapshot {
 interface DraftSaveInFlight {
   prototypeId: string;
   editSequence: number;
+  target: PrototypeMutationTarget;
+}
+
+export interface PrototypeMutationTarget {
+  sessionId: string;
+  projectId?: string;
+  boardId?: string;
+  prototypeId: string;
+  artifactId: string;
+  baseRevisionId?: string;
+  editSequence: number;
+}
+
+export function prototypeMutationTarget(state: Pick<WorkspaceState, "sessionId" | "projectId" | "boardId" | "editSequenceByPrototype">, prototype: Prototype): PrototypeMutationTarget {
+  return { sessionId: state.sessionId, projectId: state.projectId, boardId: state.boardId, prototypeId: prototype.id, artifactId: prototype.artifactId, baseRevisionId: prototype.artifactRevisionId, editSequence: state.editSequenceByPrototype[prototype.id] ?? 0 };
+}
+
+function sameMutationTarget(left: PrototypeMutationTarget | undefined, right: PrototypeMutationTarget): boolean {
+  return left !== undefined && left.sessionId === right.sessionId && left.projectId === right.projectId && left.boardId === right.boardId
+    && left.prototypeId === right.prototypeId && left.artifactId === right.artifactId && left.baseRevisionId === right.baseRevisionId && left.editSequence === right.editSequence;
+}
+
+function matchesMutationTarget(state: WorkspaceState, target: PrototypeMutationTarget): boolean {
+  const prototype = state.prototypes.find((candidate) => candidate.id === target.prototypeId);
+  return state.sessionId === target.sessionId && state.projectId === target.projectId && state.boardId === target.boardId
+    && prototype?.artifactId === target.artifactId && prototype?.artifactRevisionId === target.baseRevisionId;
 }
 
 export interface WorkspaceState {
+  sessionId: string;
   stage: "entry" | "workspace";
   intent: string;
   preset?: EntryPreset;
@@ -85,14 +116,14 @@ export type WorkspaceAction =
   | { type: "setCustomOutput"; output: CustomOutput }
   | { type: "setCustomSize"; width?: number; height?: number }
   | { type: "setCustomDiagramType"; diagramType: WorkspaceState["customDiagramType"] }
-  | { type: "sessionLoaded"; snapshot: WorkspaceSnapshot }
+  | { type: "sessionLoaded"; snapshot: WorkspaceSnapshotInput }
   | { type: "newSession" }
   | { type: "openSession" }
   | { type: "returnHome" }
   | { type: "enterWorkspace"; placeholderId: string; anchor: Point; kind?: PrototypeKind | DiagramType }
   | { type: "canvasCreated"; placeholderId: string; projectId: string; boardId: string }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
-  | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot; basePrototypes?: Prototype[] }
+  | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot; basePrototypes?: Prototype[]; expectedSessionId?: string; clearHistory?: boolean }
   | { type: "artifactRevisionsReconciled"; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[]; response: ConversationEntry }
   | { type: "workspaceFailed"; placeholderId: string; message: string }
   | { type: "setTool"; tool: CanvasTool }
@@ -112,11 +143,12 @@ export type WorkspaceAction =
   | { type: "artifactEditResolved"; placeholderId: string; prototype: Prototype; basePrototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
   | { type: "generationFailed"; placeholderId: string; message: string }
   | { type: "conversationAdded"; entry: ConversationEntry }
-  | { type: "keepSelected"; artifactRevisionId?: string; version?: number }
-  | { type: "revertSelected" }
-  | { type: "saveDraftStarted"; prototypeId: string; editSequence: number }
-  | { type: "saveDraftResolved"; prototypeId: string; editSequence: number; prototype: Prototype; boardId?: string; boardRevision?: number; contextRevisionId?: string }
-  | { type: "saveDraftFailed"; prototypeId: string; editSequence: number }
+  | { type: "keepSelected"; target: PrototypeMutationTarget; artifactRevisionId?: string; version?: number }
+  | { type: "revertSelected"; target: PrototypeMutationTarget }
+  | { type: "prototypeMutationFailed"; target: PrototypeMutationTarget }
+  | { type: "saveDraftStarted"; prototypeId: string; editSequence: number; target: PrototypeMutationTarget }
+  | { type: "saveDraftResolved"; prototypeId: string; editSequence: number; target: PrototypeMutationTarget; prototype: Prototype; boardId?: string; boardRevision?: number; contextRevisionId?: string }
+  | { type: "saveDraftFailed"; prototypeId: string; editSequence: number; target: PrototypeMutationTarget }
   | { type: "updateSelectedNode"; fields: UiNodeEdit }
   | { type: "updateNode"; prototypeId: string; pageId?: string; nodeId: string; fields: UiNodeEdit }
   | { type: "updateUiExperience"; prototypeId: string; experience: NonNullable<Extract<Prototype, { kind: "web" }>["experience"]> }
@@ -217,14 +249,16 @@ function placeWithoutOverlaps(prototypes: Prototype[]): Prototype[] {
 }
 
 function placeWorkspacePrototypes(prototypes: Prototype[]): Prototype[] {
-  const root = new Map(placeWithoutOverlaps(prototypes.filter((prototype) => prototype.frameId === undefined)).map((prototype) => [prototype.id, prototype]));
-  return prototypes.map((prototype) => prototype.frameId === undefined ? root.get(prototype.id)! : structuredClone(prototype));
+  const root = new Map(placeWithoutOverlaps(prototypes.filter((prototype) => prototype.frameId === undefined && prototype.boardElementId === undefined)).map((prototype) => [prototype.id, prototype]));
+  return prototypes.map((prototype) => root.get(prototype.id) ?? structuredClone(prototype));
 }
 
-export function createInitialWorkspaceState(snapshot?: WorkspaceSnapshot): WorkspaceState {
+export function createInitialWorkspaceState(input?: WorkspaceSnapshotInput): WorkspaceState {
+  const snapshot = input === undefined ? undefined : normalizeWorkspaceSnapshot(input);
   const prototypes = placeWorkspacePrototypes(snapshot?.prototypes ?? []);
   const selected = prototypes[0];
   return withComputedSyncStatus({
+    sessionId: nextClientId("workspace-session"),
     stage: snapshot === undefined ? "entry" : "workspace",
     intent: snapshot?.intent ?? "",
     preset: undefined,
@@ -297,6 +331,8 @@ function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: P
     return {
       ...prototype,
       artifactRevisionId: latest.artifactRevisionId,
+      artifactHeadRevisionId: latest.artifactHeadRevisionId,
+      elementRevision: latest.elementRevision,
       artifactCreatedAt: latest.artifactCreatedAt,
       artifactUpdatedAt: latest.artifactUpdatedAt,
       version: latest.version,
@@ -380,6 +416,7 @@ function record(
     ...state,
     prototypes,
     pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((prototypeId) => presentIds.has(prototypeId)),
+    saveInFlight: state.saveInFlight !== undefined && presentIds.has(state.saveInFlight.prototypeId) ? state.saveInFlight : undefined,
     hasLocalOnlyChanges: state.hasLocalOnlyChanges || localOnlyChange,
     past: [...state.past.slice(-39), { prototypes: historyPrototypes(state.prototypes), prototypeIds, label }],
     future: [],
@@ -391,7 +428,7 @@ function record(
 function updatePrototype(state: WorkspaceState, prototypeId: string, mutate: (prototype: Prototype) => void, label: string): WorkspaceState {
   const prototypeIndex = state.prototypes.findIndex((item) => item.id === prototypeId);
   const original = state.prototypes[prototypeIndex];
-  if (original === undefined) return state;
+  if (original === undefined || !isLegacyPrototype(original)) return state;
   const prototype = structuredClone(original);
   mutate(prototype);
   if (JSON.stringify(prototype) === JSON.stringify(original)) return state;
@@ -550,6 +587,7 @@ function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, 
 }
 
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
+  if ("snapshot" in action) action = { ...action, snapshot: normalizeWorkspaceSnapshot(action.snapshot) };
   switch (action.type) {
     case "setIntent": return { ...state, intent: action.value };
     case "setPreset": return { ...state, preset: action.preset };
@@ -563,10 +601,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "newSession": return createInitialWorkspaceState();
     case "sessionLoaded": {
       if (state.stage !== "entry") return state;
-      const prototypes = placeWorkspacePrototypes(action.snapshot.prototypes);
+      const prototypes = placeWorkspacePrototypes(normalizeWorkspaceSnapshot(action.snapshot).prototypes);
       const selected = prototypes.reduce<Prototype | undefined>((best, prototype) => best === undefined || countSelectableObjects([prototype]) > countSelectableObjects([best]) ? prototype : best, undefined);
       return withComputedSyncStatus({
         ...state,
+        sessionId: nextClientId("workspace-session"),
         past: [],
         future: [],
         history: [],
@@ -602,6 +641,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return {
         ...state,
         stage: "workspace",
+        sessionId: nextClientId("workspace-session"),
         projectId: undefined,
         boardId: undefined,
         boardRevision: undefined,
@@ -660,12 +700,14 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       });
     }
     case "workspaceReconciled": {
+      if (action.expectedSessionId !== undefined && action.expectedSessionId !== state.sessionId) return state;
       if (
         state.projectId !== action.snapshot.projectId
         || state.boardId !== action.snapshot.boardId
         || (state.boardRevision !== undefined && (action.snapshot.boardRevision ?? -1) < state.boardRevision)
       ) return state;
-      return reconcileWorkspace(state, action.snapshot, action.basePrototypes);
+      const reconciled = reconcileWorkspace(state, action.snapshot, action.basePrototypes);
+      return action.clearHistory === true && reconciled.pendingSavePrototypeIds.length === 0 && reconciled.saveInFlight === undefined && !reconciled.hasLocalOnlyChanges ? { ...reconciled, past: [], future: [] } : reconciled;
     }
     case "artifactRevisionsReconciled": {
       if (
@@ -777,7 +819,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       } else if (prototype.kind === "diagram") {
         const node = prototype.nodes.find((item) => item.id === action.nodeId);
         if (node !== undefined) { node.x = action.x; node.y = action.y; }
-      } else {
+      } else if (prototype.kind === "blank") {
         const node = prototype.nodes.find((item) => item.id === action.nodeId);
         if (node !== undefined) { node.x = action.x; node.y = action.y; }
       }
@@ -819,8 +861,9 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       if (pending === undefined || !state.busyGenerationIds.includes(action.placeholderId)) return state;
       const staleBoardMetadata = action.boardRevision !== undefined && state.boardRevision !== undefined
         && action.boardRevision < state.boardRevision;
-      const completed = completedGeneration(action.prototype, pending)!;
-      const prototypes = placeWithoutOverlaps(state.prototypes.filter((prototype) => prototype.id === action.placeholderId || prototype.id !== completed.id).map((prototype) => prototype.id === action.placeholderId ? completed : prototype));
+      const normalized = normalizeWorkspaceSnapshot({ projectId: state.projectId ?? "local", projectName: state.projectName, intent: state.intent, prototypes: [action.prototype], conversations: [] }).prototypes[0];
+      const completed = completedGeneration(normalized, pending)!;
+      const prototypes = placeWorkspacePrototypes(state.prototypes.filter((prototype) => prototype.id === action.placeholderId || prototype.id !== completed.id).map((prototype) => prototype.id === action.placeholderId ? completed : prototype));
       const prompt = { ...action.prompt, ...(completed.generationId === undefined ? {} : { id: `${completed.generationId}:prompt` }) };
       const response = { ...action.response, ...(completed.generationId === undefined ? {} : { id: `${completed.generationId}:result` }), ...(completed.generationSteps === undefined ? {} : { generationProgress: { steps: completed.generationSteps, sources: completed.generationSources ?? [], ...(completed.generationTools === undefined ? {} : { tools: completed.generationTools }), ...(completed.generationWarnings === undefined ? {} : { warnings: completed.generationWarnings }) } }) };
       return record({
@@ -830,7 +873,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         contextRevisionId: staleBoardMetadata ? state.contextRevisionId : action.contextRevisionId ?? state.contextRevisionId,
         conversations: [...state.conversations.filter((entry) => entry.id !== response.id), ...(state.conversations.some((entry) => entry.id === prompt.id) ? [] : [prompt]), response],
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
-        selection: { prototypeId: action.prototype.id, nodeIds: [] },
+        selection: { prototypeId: completed.id, nodeIds: [] },
       }, prototypes, "Generated structured draft");
     }
     case "artifactEditResolved": {
@@ -863,8 +906,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     });
     case "conversationAdded": return { ...state, conversations: [...state.conversations, action.entry] };
     case "keepSelected": {
-      const prototypeId = state.selection.prototypeId;
-      if (prototypeId === undefined) return state;
+      if (!matchesMutationTarget(state, action.target) || (state.editSequenceByPrototype[action.target.prototypeId] ?? 0) !== action.target.editSequence) return state;
+      const prototypeId = action.target.prototypeId;
       const prototypes = clonePrototypes(state.prototypes);
       const prototype = prototypes.find((item) => item.id === prototypeId);
       if (prototype === undefined) return state;
@@ -880,31 +923,39 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       });
     }
     case "revertSelected": {
-      const prototype = selectedPrototype(state);
+      if (!matchesMutationTarget(state, action.target) || (state.editSequenceByPrototype[action.target.prototypeId] ?? 0) !== action.target.editSequence) return state;
+      const prototype = state.prototypes.find((candidate) => candidate.id === action.target.prototypeId);
       if (prototype === undefined || prototype.status !== "draft") return state;
       const prototypes = state.prototypes.filter((item) => item.id !== prototype.id);
       return withComputedSyncStatus({
         ...state,
         prototypes,
-        selection: { nodeIds: [] },
+        selection: state.selection.prototypeId === prototype.id ? { nodeIds: [] } : state.selection,
         pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => id !== prototype.id),
         saveErrorPrototypeIds: state.saveErrorPrototypeIds.filter((id) => id !== prototype.id),
         history: [{ id: `${Date.now()}:${state.history.length}`, label: "Reverted draft", createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
       });
     }
+    case "prototypeMutationFailed": return matchesMutationTarget(state, action.target) ? { ...state, syncStatus: "error" } : state;
     case "saveDraftStarted": {
       if (
+        !matchesMutationTarget(state, action.target) || action.target.prototypeId !== action.prototypeId
+        ||
         state.saveInFlight !== undefined
         || !state.pendingSavePrototypeIds.includes(action.prototypeId)
         || state.editSequenceByPrototype[action.prototypeId] !== action.editSequence
       ) return state;
       return withComputedSyncStatus({
         ...state,
-        saveInFlight: { prototypeId: action.prototypeId, editSequence: action.editSequence },
+        saveInFlight: { prototypeId: action.prototypeId, editSequence: action.editSequence, target: action.target },
       });
     }
     case "saveDraftResolved": {
       if (
+        !matchesMutationTarget(state, action.target)
+        || action.prototype.id !== action.prototypeId || action.prototype.artifactId !== action.target.artifactId
+        || !sameMutationTarget(state.saveInFlight?.target, action.target)
+        ||
         state.saveInFlight?.prototypeId !== action.prototypeId
         || state.saveInFlight.editSequence !== action.editSequence
       ) return state;
@@ -912,10 +963,15 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const current = prototypes.find((prototype) => prototype.id === action.prototypeId);
       if (current !== undefined) {
         current.artifactRevisionId = action.prototype.artifactRevisionId;
+        current.elementRevision = action.prototype.elementRevision === undefined ? current.elementRevision : Math.max(current.elementRevision ?? 0, action.prototype.elementRevision);
+        current.artifactHeadRevisionId = action.prototype.artifactHeadRevisionId;
         current.artifactCreatedAt = action.prototype.artifactCreatedAt;
         current.artifactUpdatedAt = action.prototype.artifactUpdatedAt;
         current.version = action.prototype.version;
         current.status = action.prototype.status;
+      }
+      if (action.prototype.artifactHeadRevisionId !== undefined) for (const prototype of prototypes) {
+        if (prototype.artifactId === action.target.artifactId) prototype.artifactHeadRevisionId = action.prototype.artifactHeadRevisionId;
       }
       const hasNewerEdit = state.editSequenceByPrototype[action.prototypeId] !== action.editSequence;
       const staleBoardMetadata = (action.boardId === undefined || action.boardId === state.boardId)
@@ -936,6 +992,9 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     }
     case "saveDraftFailed": {
       if (
+        !matchesMutationTarget(state, action.target)
+        || !sameMutationTarget(state.saveInFlight?.target, action.target)
+        ||
         state.saveInFlight?.prototypeId !== action.prototypeId
         || state.saveInFlight.editSequence !== action.editSequence
       ) return state;
@@ -1001,7 +1060,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           const page = draft.pages.find((item) => item.id === pageId);
           if (page !== undefined) page.nodes.push(attachToRoot(page, action.node));
         } else if (draft.kind === "blank") draft.nodes.push(action.node);
-        else {
+        else if (draft.kind === "diagram") {
           const style = canvasLightDiagramNodeStyle("box");
           draft.nodes.push({
             id: action.node.id,
@@ -1025,14 +1084,19 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "duplicateSelection": {
       if (state.selection.nodeIds.length === 0) {
         const prototype = selectedPrototype(state);
-        if (prototype === undefined) return state;
+        if (prototype === undefined || !isLegacyPrototype(prototype)) return state;
         const duplicate = structuredClone(prototype);
         duplicate.id = `${prototype.id}:${action.idSuffix}`;
+        duplicate.artifactId = `${prototype.artifactId}:${action.idSuffix}`;
         duplicate.title = `${prototype.title} copy`;
         duplicate.x += prototypeSize(prototype).width + 96;
         duplicate.status = "draft";
-        duplicate.variantOf = prototype.id;
+        duplicate.variantOf = prototype.artifactId;
+        delete duplicate.boardElementId;
+        delete duplicate.elementRevision;
         delete duplicate.artifactRevisionId;
+        delete duplicate.artifactHeadRevisionId;
+        delete duplicate.placementIdentityUnresolved;
         delete duplicate.artifactCreatedAt;
         delete duplicate.artifactUpdatedAt;
         delete duplicate.generationId;
@@ -1080,7 +1144,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         } else if (prototype.kind === "diagram") {
           prototype.nodes = prototype.nodes.filter((node) => !selectedIds.has(node.id));
           prototype.edges = prototype.edges.filter((edge) => !selectedIds.has(edge.id) && !selectedIds.has(edge.sourceId) && !selectedIds.has(edge.targetId));
-        } else prototype.nodes = prototype.nodes.filter((node) => !selectedIds.has(node.id));
+        } else if (prototype.kind === "blank") prototype.nodes = prototype.nodes.filter((node) => !selectedIds.has(node.id));
       }, "Deleted selection");
       return { ...updated, selection: { ...updated.selection, nodeIds: [] } };
     }

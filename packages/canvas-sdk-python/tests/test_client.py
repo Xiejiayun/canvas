@@ -29,6 +29,65 @@ def response(body: object, status: int = 200, headers: dict[str, str] | None = N
 
 
 class CanvasClientTests(unittest.TestCase):
+    def test_native_export_jobs_preserve_revision_and_authenticated_download(self) -> None:
+        calls: list[TransportRequest] = []
+        digest = f"sha256:{'a' * 64}"
+
+        def transport(request: TransportRequest) -> TransportResponse:
+            calls.append(request)
+            if request.url.endswith("/download"):
+                return TransportResponse(200, {"x-canvas-api-version": "1", "content-type": "model/gltf-binary", "content-disposition": 'attachment; filename="scene.glb"', "x-canvas-content-hash": digest}, b"glb")
+            return response({"schemaVersion": 1, "exportId": "job-1", "status": "queued"})
+
+        client = CanvasClient(base_url="https://canvas.example", token=TOKEN, transport=transport)
+        request = {"schemaVersion": 1, "idempotencyKey": "stable-key", "format": "glb", "options": {}}
+        client.create_native_export("project one", "artifact", "r1", request)
+        client.create_native_export("project one", "artifact", "r1", request)
+        client.get_native_export("project one", "job-1")
+        client.cancel_native_export("project one", "job-1")
+        client.retry_native_export("project one", "job-1")
+        result = client.download_native_export("project one", "job-1")
+        self.assertEqual((result.bytes, result.media_type, result.filename, result.content_hash), (b"glb", "model/gltf-binary", "scene.glb", digest))
+        self.assertTrue(calls[0].url.endswith("/projects/project%20one/artifacts/artifact/revisions/r1/exports"))
+        self.assertEqual(calls[0].body, calls[1].body)
+        self.assertEqual(json.loads(calls[3].body), {"schemaVersion": 1})
+        self.assertTrue(calls[4].url.endswith("/artifact-exports/job-1/retry"))
+        self.assertEqual(calls[5].maximum_bytes, 16 * 1024 * 1024)
+        for call in calls:
+            self.assertEqual(call.headers["Authorization"], f"Bearer {TOKEN}")
+
+    def test_native_resource_protocol_preserves_pins_proofs_and_legacy_capabilities(self) -> None:
+        calls: list[TransportRequest] = []
+
+        def transport(request: TransportRequest) -> TransportResponse:
+            calls.append(request)
+            if "/artifact-resources/" in request.url:
+                return TransportResponse(200, {"x-canvas-api-version": "1", "content-type": "image/png"}, b"image")
+            return response({"schemaVersion": 1, "items": []})
+
+        client = CanvasClient(base_url="https://canvas.example", token=TOKEN, transport=transport)
+        client.list_resources("project one", limit=2, cursor="opaque&cursor")
+        client.list_resource_revisions("project one", "a")
+        client.get_resource_revision("project one", "a", "r1")
+        mutation = {"operation": "pin", "mutationId": "stable", "clientTimestamp": "2026-10-30T00:00:00.000Z", "target": {"placementId": "p", "artifactId": "a", "revisionId": "r1", "elementRevision": 7}, "revisionId": "r2"}
+        client.mutate_artifact("project one", "board one", mutation)
+        client.upload_artifact_resource("project one", {"schemaVersion": 1, "uploadId": "u"})
+        self.assertEqual(client.read_artifact_resource("project one", f"sha256:{'a' * 64}", {"kind": "revision", "artifactId": "a", "revisionId": "r1"}), b"image")
+        client.list_board_history("project one", "board one", before_sequence=5)
+        client.mutate_board_history("project one", "board one", "undo", {"mutationId": "undo", "originalTransactionId": "t1", "expectedTransactionId": "t1"})
+        client.list_graphs("project one")
+        self.assertTrue(calls[0].url.endswith("artifact-library?limit=2&cursor=opaque%26cursor"))
+        self.assertTrue(calls[3].url.endswith("artifact-mutations?boardId=board%20one"))
+        self.assertEqual(json.loads(calls[3].body), mutation)
+        self.assertTrue(calls[5].url.endswith("?artifactId=a&revisionId=r1"))
+        for request in calls[:-1]:
+            self.assertEqual(json.loads(request.headers["X-Canvas-Artifact-Capabilities"])["documentVersions"]["poster"], [1])
+        self.assertNotIn("X-Canvas-Artifact-Capabilities", calls[-1].headers)
+        with self.assertRaises(TypeError):
+            client.list_resources("project", limit=101)
+        with self.assertRaises(TypeError):
+            client.read_artifact_resource("project", f"sha256:{'a' * 64}", {"kind": "revision", "artifactId": "a"})
+
     def test_validates_configuration_and_sends_closed_bearer_request(self) -> None:
         with self.assertRaisesRegex(TypeError, "HTTP or HTTPS"):
             CanvasClient(base_url="file:///tmp/canvas", token=TOKEN)

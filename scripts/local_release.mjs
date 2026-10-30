@@ -10,7 +10,7 @@ import { drainEnvironment, runAzure, runCanvasGenerationDrain } from "./canvas_g
 import { verifyLocalCiReceipt } from "./local_ci.mjs";
 import { resolveVerificationVm, runVmUiVerification, validateVmUiEvidence, verificationVmEnvironment } from "./local_vm_verification.mjs";
 
-export const LOCAL_RELEASE_SCHEMA = "canvas-local-release@1";
+export const LOCAL_RELEASE_SCHEMA = "canvas-local-release@2";
 // Resolved from aquasecurity/trivy v0.76.1 and Docker Hub on 2026-10-29.
 export const TRIVY_IMAGE = "aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c";
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
@@ -38,6 +38,7 @@ export function releaseEnvironment(env) {
     registry: value(env.AZURE_CONTAINER_REGISTRY, "AZURE_CONTAINER_REGISTRY", /^[a-z0-9]{5,50}$/u),
     copilotClientId: value(env.COPILOT_CLIENT_ID, "COPILOT_CLIENT_ID", /^[A-Za-z0-9_.-]{1,128}$/u),
     googleAccessRestricted: value(env.GOOGLE_ACCESS_RESTRICTED, "GOOGLE_ACCESS_RESTRICTED", /^(true|false)$/u) === "true",
+    recoveryPolicy: value(env.CANVAS_RELEASE_RECOVERY_POLICY ?? "manual-data-recovery", "CANVAS_RELEASE_RECOVERY_POLICY", /^(manual-data-recovery|template-rollback)$/u),
     productUrl: origin.origin,
   };
 }
@@ -390,6 +391,7 @@ export async function deployLocalRelease({ root, planPath }, injected = {}) {
       source: deps.readCommitted(root, plan.source.head, "scripts/verify_ui_renderer.mjs"), evidence: readJson(path) });
   }
   const journal = { schema: LOCAL_RELEASE_SCHEMA, source: plan.source.head, version: plan.source.productVersion,
+    recoveryPolicy: plan.target.recoveryPolicy,
     runId: build.runId, images: build.images, status: "validating", startedAt: new Date(deps.now()).toISOString() };
   // An atomic, permanent claim prevents two processes from sharing one plan's
   // generation lease. Keep it after failure/crash; recovery requires inspecting
@@ -451,7 +453,14 @@ export async function deployLocalRelease({ root, planPath }, injected = {}) {
   } catch (error) {
     failure = error;
     journal.status = "failed"; journal.error = error.message;
-    if (patchAttempted) {
+    if (patchAttempted && plan.target.recoveryPolicy === "manual-data-recovery") {
+      // A new process may migrate or write data before readiness is confirmed.
+      // Never assume that the previous binary can read that data, even when the
+      // management PATCH timed out. Preserve both the live state and evidence.
+      journal.status = "manual-recovery-required";
+      journal.recoveryReason = "Candidate processes may have changed data. Inspect rollout and database state before any template rollback or data restore.";
+      journal.generationLeaseCleanup = "not-attempted-manual-recovery";
+    } else if (patchAttempted) {
       try {
         // Never roll back across active generations or an unconfirmed rollout.
         // A newer operator's revision must never inherit this release's rollback.
@@ -469,7 +478,7 @@ export async function deployLocalRelease({ root, planPath }, injected = {}) {
       } catch (rollbackError) { journal.status = "rollback-unconfirmed"; journal.rollbackError = rollbackError.message; }
     }
   } finally {
-    if (drainAttempted && existsSync(drainPath)) {
+    if (drainAttempted && existsSync(drainPath) && journal.status !== "manual-recovery-required") {
       try { await deps.drain(["resume", drainPath], drainDeps); }
       catch (error) { journal.resumeError = error.message; failure ??= error; if (journal.status === "deployed") journal.status = "deployed-resume-unconfirmed"; }
     }

@@ -8,6 +8,7 @@ import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
 import { PostgresPrototypeArtifactStore } from "./prototype-artifact-store.js";
 import type { SqlClient } from "./sql-client.js";
+import { materializeNativeCandidate, type NativeCandidateMaterializationOptions } from "./native-candidate-materializer.js";
 
 export class CandidateArtifactMaterializerError extends Error {
   constructor(message: string, readonly detail?: Record<string, unknown>) {
@@ -47,7 +48,7 @@ export class PostgresCandidateArtifactMaterializer
   readonly #artifactStore: PostgresPrototypeArtifactStore;
   readonly #blobStore: PostgresA26BlobStore;
 
-  constructor(client: SqlClient) {
+  constructor(private readonly client: SqlClient, private readonly native?: NativeCandidateMaterializationOptions) {
     this.#artifactStore = new PostgresPrototypeArtifactStore(client);
     this.#blobStore = new PostgresA26BlobStore(client);
   }
@@ -57,6 +58,11 @@ export class PostgresCandidateArtifactMaterializer
   ): Promise<string[]> {
     const createdRevisionIds: string[] = [];
     for (const candidateRevision of input.revisions) {
+      if (candidateRevision.proposedArtifactRevisions.some(proposal => proposal.recipeKind === "native_document")) {
+        if (this.native === undefined) fail("native candidate admission is not configured");
+        createdRevisionIds.push(await materializeNativeCandidate(this.client, this.native, input, candidateRevision));
+        continue;
+      }
       for (const proposal of candidateRevision.proposedArtifactRevisions) {
         if (proposal.recipeKind !== "prototype_document") {
           fail("candidate artifact recipe is unsupported", {

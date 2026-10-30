@@ -1,4 +1,5 @@
 import type {
+  ArtifactResourceRef,
   BlobCapability,
   BlobClass,
   BlobDescriptor,
@@ -81,6 +82,42 @@ function hash(input: unknown, path: string): string {
   return input;
 }
 
+/** Checks a serializable reference only; callers still verify bytes and access. */
+export function validateArtifactResourceRef(input: unknown): asserts input is ArtifactResourceRef {
+  const value = object(input, "$");
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    fail("invalid_type", "$", "must be a plain JSON object");
+  }
+  const keys = ["kind", "hash", "mediaType", "sizeBytes"];
+  // Non-enumerable fields, symbols and accessors do not survive a JSON round trip.
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== "string" || !keys.includes(key)) {
+      fail("unexpected_field", "$", "must contain only resource reference fields");
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor === undefined || !descriptor.enumerable || !("value" in descriptor)) {
+      fail("invalid_type", `$.${key}`, "must be an enumerable data field");
+    }
+  }
+  for (const key of keys) {
+    if (!Object.hasOwn(value, key)) fail("missing_field", `$.${key}`, "is required");
+  }
+  if (value["kind"] !== "canvas-resource") fail("invalid_value", "$.kind", "must be canvas-resource");
+  hash(value["hash"], "$.hash");
+  const mediaType = value["mediaType"];
+  // Store a normalized essence. HTTP parameters (charset, boundary, etc.) belong
+  // to the transport, not content-addressed resource identity.
+  if (typeof mediaType !== "string" || mediaType.length > 255
+    || !/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(mediaType)) {
+    fail("invalid_value", "$.mediaType", "must be a lowercase media type without parameters");
+  }
+  const sizeBytes = value["sizeBytes"];
+  if (typeof sizeBytes !== "number" || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || Object.is(sizeBytes, -0)) {
+    fail("invalid_value", "$.sizeBytes", "must be a non-negative safe integer");
+  }
+}
+
 function blobClass(input: unknown, path: string): BlobClass {
   if (input !== "source" && input !== "derived" && input !== "evidence") {
     fail("invalid_value", path, "is not a supported blob class");
@@ -130,6 +167,9 @@ function validateBlobScopeAt(input: unknown, path: string, expectedClass: BlobCl
       && ownerKind !== "code_project_revision"
       && ownerKind !== "research_source_revision"
       && ownerKind !== "image_revision"
+      && ownerKind !== "artifact_upload"
+      && ownerKind !== "artifact_revision"
+      && ownerKind !== "artifact_draft"
     ) {
       fail("invalid_value", `${path}.ownerKind`, "is unsupported");
     }
@@ -140,7 +180,7 @@ function validateBlobScopeAt(input: unknown, path: string, expectedClass: BlobCl
     requiredString(value, "revisionId", path);
     const attemptId = optionalString(value, "attemptId", path);
     const outputKind = requiredString(value, "outputKind", path);
-    if (!(["bundle", "source_index", "selection_handle", "diagnostic", "capture", "zip", "prototype_document", "agent_node_output"] as const).includes(outputKind as never)) {
+    if (!(["bundle", "source_index", "selection_handle", "diagnostic", "capture", "zip", "prototype_document", "native_document", "agent_node_output"] as const).includes(outputKind as never)) {
       fail("invalid_value", `${path}.outputKind`, "is unsupported");
     }
     if (outputKind === "agent_node_output" && attemptId === undefined) {

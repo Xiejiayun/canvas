@@ -7,6 +7,7 @@ import {
   type WorkflowGraphDocument,
 } from "@societas/workflow-graph/client";
 import { BROWSER_ACTION_TYPES, type BrowserActionType } from "@societas/browser-protocol";
+import { NATIVE_EXPORT_MAX_OUTPUT_BYTES } from "@societas/editable-artifact-contracts";
 
 const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   input: "Input",
@@ -20,6 +21,7 @@ const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   image: "Image",
   prototype: "Prototype",
   diagram: "Diagram",
+  "native-edit": "Poster / Scene edit",
   review: "Review",
   export: "Export",
 };
@@ -108,11 +110,11 @@ export interface WorkflowImageView {
 export interface WorkflowDeliverableView {
   artifactId: string;
   revisionId: string;
-  format: "html" | "zip" | "png" | "pdf" | "pptx" | "docx" | "xlsx";
-  previewUrl: string;
+  format: "html" | "zip" | "png" | "pdf" | "pptx" | "docx" | "xlsx" | "jpeg" | "svg" | "poster" | "glb" | "scene";
+  previewUrl?: string;
   downloadUrl: string;
   filename: string;
-  mediaType: "text/html; charset=utf-8" | "application/zip" | "image/png" | "application/pdf" | "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  mediaType: string;
   sizeBytes: number;
   contentHash: string;
   sourceContentHash: string;
@@ -122,6 +124,10 @@ export interface WorkflowDeliverableView {
   worksheetCount?: number;
   widthPx?: number;
   heightPx?: number;
+  nativeExportId?: string;
+  resourceManifestHash?: string;
+  optionsHash?: string;
+  fontSetHash?: string;
 }
 
 export function workflowBlockLabel(kind: WorkflowBlockKind): string {
@@ -205,6 +211,9 @@ export function createWorkflowBlock(
   };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Build a polished web experience." } };
   if (kind === "diagram") return { ...base, kind, config: { intent: "Create a clear system diagram." } };
+  if (kind === "native-edit") return { ...base, kind, config: {
+    intent: "", boardId: "", placementId: "", artifactId: "", revisionId: "", scope: "document", pageId: "", objectIds: [],
+  } };
   if (kind === "review") return { ...base, kind, config: { rubric: "Check structure, clarity, and completeness." } };
   return { ...base, kind, config: { format: "html" } };
 }
@@ -443,8 +452,33 @@ function protectedDeliverableUrl(value: unknown, extension: "html" | "zip" | "pn
     && value.endsWith(`.${extension}`);
 }
 
-export function readWorkflowDeliverable(value: unknown): WorkflowDeliverableView | undefined {
+function readNativeWorkflowDeliverable(item: Record<string, unknown>, projectId?: string): WorkflowDeliverableView | undefined {
+  const allowed = new Set(["schemaVersion", "artifactId", "revisionId", "format", "exportId", "url", "downloadUrl", "filename", "mediaType", "sizeBytes", "contentHash", "sourceContentHash", "resourceManifestHash", "optionsHash", "rendererVersion", "fontSetHash", "pageCount", "widthPx", "heightPx"]);
+  const formats: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", svg: "image/svg+xml", pdf: "application/pdf", poster: "application/json", glb: "model/gltf-binary", scene: "application/zip" };
+  const format = item["format"], downloadUrl = item["downloadUrl"];
+  const extension = format === "scene" ? ".scene.zip" : format === "jpeg" ? ".jpg" : `.${String(format)}`;
+  if (Object.keys(item).some(key => !allowed.has(key)) || item["schemaVersion"] !== 1 || typeof format !== "string" || !Object.hasOwn(formats, format) || item["mediaType"] !== formats[format]
+    || !["artifactId", "revisionId", "exportId", "rendererVersion"].every(key => typeof item[key] === "string" && String(item[key]).length > 0 && String(item[key]).length <= 240)
+    || !["contentHash", "sourceContentHash", "resourceManifestHash", "optionsHash"].every(key => /^sha256:[a-f0-9]{64}$/u.test(String(item[key])))
+    || item["fontSetHash"] !== undefined && !/^sha256:[a-f0-9]{64}$/u.test(String(item["fontSetHash"]))
+    || typeof item["filename"] !== "string" || !/^[A-Za-z0-9._-]{1,160}$/u.test(item["filename"]) || !item["filename"].endsWith(extension)
+    || !Number.isSafeInteger(item["sizeBytes"]) || Number(item["sizeBytes"]) < 1 || Number(item["sizeBytes"]) > NATIVE_EXPORT_MAX_OUTPUT_BYTES
+    || typeof downloadUrl !== "string" || item["url"] !== downloadUrl
+    || ["pageCount", "widthPx", "heightPx"].some(key => item[key] !== undefined && (!Number.isSafeInteger(item[key]) || Number(item[key]) < 1))) return undefined;
+  const match = /^\/api\/(?:v1\/)?projects\/([^/?#]+)\/artifact-exports\/([^/?#]+)\/download$/u.exec(downloadUrl);
+  if (!match || match[2] !== encodeURIComponent(String(item["exportId"])) || projectId !== undefined && match[1] !== encodeURIComponent(projectId)) return undefined;
+  return { artifactId: item["artifactId"] as string, revisionId: item["revisionId"] as string, nativeExportId: item["exportId"] as string,
+    format: format as WorkflowDeliverableView["format"], downloadUrl, filename: item["filename"], mediaType: item["mediaType"] as string,
+    sizeBytes: item["sizeBytes"] as number, contentHash: item["contentHash"] as string, sourceContentHash: item["sourceContentHash"] as string,
+    resourceManifestHash: item["resourceManifestHash"] as string, optionsHash: item["optionsHash"] as string, builderVersion: item["rendererVersion"] as string,
+    ...(item["fontSetHash"] === undefined ? {} : { fontSetHash: item["fontSetHash"] as string }),
+    ...(item["pageCount"] === undefined ? {} : { pageCount: item["pageCount"] as number }),
+    ...(item["widthPx"] === undefined ? {} : { widthPx: item["widthPx"] as number }),
+    ...(item["heightPx"] === undefined ? {} : { heightPx: item["heightPx"] as number }) };
+}
+export function readWorkflowDeliverable(value: unknown, projectId?: string): WorkflowDeliverableView | undefined {
   const item = record(value);
+  if (item?.["exportId"] !== undefined) return readNativeWorkflowDeliverable(item, projectId);
   const format = item?.["format"];
   const mediaType = item?.["mediaType"];
   const sizeBytes = item?.["sizeBytes"];
@@ -961,6 +995,9 @@ export function workflowRunIssue(graph: WorkflowGraphDocument): string | undefin
   }
   const incoming = new Set(graph.edges.map((edge) => `${edge.targetBlockId}\u0000${edge.targetPortId}`));
   for (const block of graph.blocks) {
+    if (block.kind === "native-edit" && (block.config.placementId.length === 0 || block.config.intent.trim().length === 0)) {
+      return `${block.label}: choose a saved Poster or Scene version and describe the edit before running.`;
+    }
     for (const port of WORKFLOW_BLOCK_PORTS[block.kind].inputs) {
       if (port.required && !incoming.has(`${block.blockId}\u0000${port.portId}`)) {
         return `$.blocks.${block.blockId}.inputs.${port.portId} must be connected before execution`;
@@ -1005,6 +1042,7 @@ export function workflowConfigSummary(block: WorkflowBlock): string {
     return `${operation} · ${block.config.size} · ${block.config.quality} · ${block.config.format.toUpperCase()}`;
   }
   if (block.kind === "prototype" || block.kind === "diagram") return block.config.intent || "No generation intent";
+  if (block.kind === "native-edit") return block.config.revisionId.length === 0 ? "Choose a saved Poster or Scene version" : `${block.config.scope} · ${block.config.revisionId.slice(-12)} · ${block.config.intent || "Describe the edit"}`;
   if (block.kind === "review") return block.config.rubric || "No review rubric";
   return block.config.format.toUpperCase();
 }

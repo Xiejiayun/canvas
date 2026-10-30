@@ -610,6 +610,7 @@ describe("Agent lifecycle API and reducer", () => {
       expectedBaseBoardSequence: 3,
     })).resolves.toEqual({ status: "applied", transactionId: "transaction-1", appliedRevisionIds: ["revision-1"] });
     expect(calls[0]?.input).toBe("/api/boards/board-1/candidate-sets/set-1/apply");
+    expect(JSON.parse(new Headers(calls[0]?.init?.headers).get("x-canvas-artifact-capabilities")!)).toMatchObject({ protocolVersion: 1, documentVersions: { poster: [1], scene: [1] } });
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ idempotencyKey: "apply-1", expectedBaseBoardSequence: 3 });
     expect(String(calls[0]?.init?.body)).not.toContain("requestHash");
     expect(String(calls[0]?.init?.body)).not.toContain("actorId");

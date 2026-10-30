@@ -45,7 +45,7 @@ describe("workflow editor semantics", () => {
     validateWorkflowGraphDocument(starter);
     expect(workflowRunIssue(starter)).toBeUndefined();
 
-    const kinds = ["input", "source", "list", "table", "prompt", "research", "deep-research", "browser", "image", "prototype", "diagram", "review", "export"] as const;
+    const kinds = ["input", "source", "list", "table", "prompt", "research", "deep-research", "browser", "image", "prototype", "diagram", "native-edit", "review", "export"] as const;
     const expanded = {
       ...starter,
       blocks: kinds.map((kind, index) => createWorkflowBlock(kind, `${kind}-1`, index)),
@@ -60,6 +60,17 @@ describe("workflow editor semantics", () => {
     expect(image?.kind === "image" && workflowConfigSummary(image)).toBe("Generate · 1024x1024 · medium · PNG");
     const exportBlock = expanded.blocks.find((block) => block.kind === "export");
     expect(exportBlock?.kind === "export" && exportBlock.config.format).toBe("html");
+  });
+
+  it("keeps unconfigured native edit drafts saveable and blocks execution until a fixed target is chosen", () => {
+    const native = createWorkflowBlock("native-edit", "native", 1);
+    if (native.kind !== "native-edit") throw new Error("Expected native edit");
+    const value = { ...graph(), blocks: [native], edges: [] };
+    expect(() => validateWorkflowGraphDocument(value)).not.toThrow();
+    expect(workflowRunIssue(value)).toContain("choose a saved");
+    native.config = { ...native.config, boardId: "canvas-2", placementId: "placement", artifactId: "poster", revisionId: "revision-2", intent: "Update title" };
+    expect(workflowRunIssue(value)).toBeUndefined();
+    expect(workflowConfigSummary(native)).toContain("revision-2");
   });
 
   it("connects compatible typed ports and rejects incompatible context", () => {
@@ -313,6 +324,23 @@ describe("workflow editor semantics", () => {
     expect(readWorkflowDeliverable(xlsx)).toMatchObject({ format: "xlsx", sourcePageCount: 3, worksheetCount: 3 });
     expect(readWorkflowDeliverable({ ...xlsx, worksheetCount: undefined })).toBeUndefined();
     expect(readWorkflowDeliverable({ ...xlsx, pageCount: 3 })).toBeUndefined();
+  });
+
+  it("reads native server exports with fixed provenance and project-scoped download URLs", () => {
+    const value = { schemaVersion: 1, artifactId: "scene", revisionId: "saved-r1", format: "glb", exportId: "job-1",
+      url: "/api/projects/project/artifact-exports/job-1/download", downloadUrl: "/api/projects/project/artifact-exports/job-1/download",
+      filename: "scene.glb", mediaType: "model/gltf-binary", sizeBytes: 1200, contentHash: `sha256:${"a".repeat(64)}`, sourceContentHash: `sha256:${"b".repeat(64)}`,
+      resourceManifestHash: `sha256:${"c".repeat(64)}`, optionsHash: `sha256:${"d".repeat(64)}`, rendererVersion: "native-renderer@1" };
+    expect(readWorkflowDeliverable(value, "project")).toMatchObject({ nativeExportId: "job-1", revisionId: "saved-r1", format: "glb", builderVersion: "native-renderer@1" });
+    expect(readWorkflowDeliverable(value, "project")?.previewUrl).toBeUndefined();
+    expect(readWorkflowDeliverable(value, "other-project")).toBeUndefined();
+    expect(readWorkflowDeliverable({ ...value, exportId: "another-job" })).toBeUndefined();
+    expect(readWorkflowDeliverable({ ...value, url: "https://attacker.example/file", downloadUrl: "https://attacker.example/file" })).toBeUndefined();
+    expect(readWorkflowDeliverable({ ...value, previewUrl: "/untrusted.html" })).toBeUndefined();
+    expect(readWorkflowDeliverable({ ...value, format: "scene", filename: "model.scene.zip", mediaType: "application/zip" })).toMatchObject({ format: "scene" });
+    expect(readWorkflowDeliverable({ ...value, format: "poster", filename: "design.poster", mediaType: "application/json" })).toMatchObject({ format: "poster" });
+    expect(readWorkflowDeliverable({ ...value, format: "jpeg", filename: "design.jpg", mediaType: "image/jpeg" })).toMatchObject({ format: "jpeg" });
+    expect(readWorkflowDeliverable({ ...value, format: "pdf", filename: "design.pdf", mediaType: "application/pdf", pageCount: 20 })).toMatchObject({ pageCount: 20 });
   });
 
   it("decodes closed Image result envelopes without accepting inline binary payloads", () => {

@@ -1,3 +1,5 @@
+import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
+
 export type TaskStatus =
   | "created"
   | "planning"
@@ -1144,7 +1146,7 @@ export function createLifecycleApi(fetcher: FetchLike = fetch): LifecycleApi {
     async applyCandidate(boardId, candidateSetId, input) {
       const response = await fetcher(`/api/boards/${pathSegment(boardId)}/candidate-sets/${pathSegment(candidateSetId)}/apply`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...NATIVE_ARTIFACT_HEADERS },
         body: JSON.stringify({
           idempotencyKey: string(input.idempotencyKey, "idempotencyKey"),
           expectedBaseBoardSequence: safeInteger(input.expectedBaseBoardSequence, "expectedBaseBoardSequence"),

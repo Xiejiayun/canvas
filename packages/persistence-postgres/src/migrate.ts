@@ -2190,6 +2190,109 @@ const MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE canvas ADD COLUMN deleted_at TIMESTAMPTZ`,
     ],
   },
+  {
+    version: 39,
+    name: "prototype_artifact_fork_origin",
+    statements: [
+      `CREATE TABLE prototype_artifact_fork (
+         artifact_id TEXT PRIMARY KEY REFERENCES prototype_artifact (artifact_id),
+         project_id TEXT NOT NULL,
+         source_artifact_id TEXT NOT NULL,
+         source_revision_id TEXT NOT NULL,
+         CHECK (artifact_id <> source_artifact_id),
+         FOREIGN KEY (project_id, source_artifact_id, source_revision_id)
+           REFERENCES prototype_artifact_revision (project_id, artifact_id, revision_id)
+       )`,
+    ],
+  },
+  {
+    version: 40,
+    name: "repeated_board_history_compensation",
+    statements: [
+      // Keep every accepted compensation identity for replay. The transaction
+      // primary key and original self-check still prevent role reuse.
+      `ALTER TABLE undo_transaction_role DROP CONSTRAINT undo_transaction_role_original_role_key`,
+      `CREATE INDEX undo_transaction_role_lineage_idx ON undo_transaction_role (original_transaction_id, role)`,
+    ],
+  },
+  {
+    version: 41,
+    name: "native_artifact_resources_and_private_drafts",
+    statements: [
+      `CREATE TABLE artifact_resource_upload (
+         tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, upload_id TEXT NOT NULL,
+         scope_id TEXT NOT NULL, content_hash TEXT NOT NULL, media_type TEXT NOT NULL,
+         size_bytes BIGINT NOT NULL CHECK (size_bytes BETWEEN 1 AND 8388608),
+         created_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL CHECK (expires_at > created_at),
+         PRIMARY KEY (tenant_id, project_id, actor_id, upload_id), UNIQUE (project_id, scope_id)
+       )`,
+      `CREATE INDEX artifact_resource_upload_expiry_idx ON artifact_resource_upload (expires_at)`,
+      `CREATE TABLE artifact_revision_resource (
+         tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, artifact_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+         content_hash TEXT NOT NULL, media_type TEXT NOT NULL, size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
+         blob_class TEXT NOT NULL DEFAULT 'source' CHECK (blob_class = 'source'),
+         PRIMARY KEY (tenant_id, project_id, revision_id, content_hash),
+         FOREIGN KEY (project_id, artifact_id, revision_id) REFERENCES prototype_artifact_revision (project_id, artifact_id, revision_id),
+         FOREIGN KEY (project_id, content_hash, blob_class) REFERENCES content_blob (project_id, content_hash, blob_class)
+       )`,
+      `CREATE TABLE artifact_edit_draft (
+         tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, draft_id TEXT NOT NULL,
+         artifact_id TEXT NOT NULL, base_revision_id TEXT, draft_version BIGINT NOT NULL CHECK (draft_version > 0),
+         editor_edit_sequence BIGINT CHECK (editor_edit_sequence >= 0),
+         scope_id TEXT NOT NULL, document JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL,
+         expires_at TIMESTAMPTZ NOT NULL CHECK (expires_at > updated_at), discarded_at TIMESTAMPTZ,
+         PRIMARY KEY (tenant_id, project_id, actor_id, draft_id), UNIQUE (project_id, scope_id),
+         FOREIGN KEY (project_id, artifact_id, base_revision_id) REFERENCES prototype_artifact_revision (project_id, artifact_id, revision_id)
+       )`,
+      `CREATE INDEX artifact_edit_draft_expiry_idx ON artifact_edit_draft (expires_at)`,
+      `CREATE TABLE artifact_draft_resource (
+         tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, draft_id TEXT NOT NULL,
+         scope_id TEXT NOT NULL, content_hash TEXT NOT NULL, media_type TEXT NOT NULL,
+         size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
+         PRIMARY KEY (tenant_id, project_id, actor_id, draft_id, content_hash),
+         FOREIGN KEY (tenant_id, project_id, actor_id, draft_id) REFERENCES artifact_edit_draft (tenant_id, project_id, actor_id, draft_id)
+       )`,
+      `CREATE TABLE artifact_draft_checkpoint (
+         tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, draft_id TEXT NOT NULL,
+         mutation_id TEXT NOT NULL, request_hash TEXT NOT NULL, result JSONB NOT NULL,
+         PRIMARY KEY (tenant_id, project_id, actor_id, draft_id, mutation_id),
+         FOREIGN KEY (tenant_id, project_id, actor_id, draft_id) REFERENCES artifact_edit_draft (tenant_id, project_id, actor_id, draft_id)
+       )`,
+    ],
+  },
+  {
+    version: 42,
+    name: "native_artifact_document_kinds",
+    statements: [
+      `ALTER TABLE prototype_artifact DROP CONSTRAINT prototype_artifact_kind_check`,
+      `ALTER TABLE prototype_artifact ADD CONSTRAINT prototype_artifact_kind_check CHECK (kind IN ('ui', 'html', 'diagram', 'blank', 'poster', 'scene'))`,
+    ],
+  },
+  {
+    version: 43,
+    name: "durable_native_artifact_exports",
+    statements: [
+      `CREATE TABLE artifact_export_job (
+         tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, export_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL, auth_context JSONB NOT NULL, idempotency_key TEXT NOT NULL,
+         artifact_id TEXT NOT NULL, revision_id TEXT NOT NULL REFERENCES prototype_artifact_revision(revision_id),
+         kind TEXT NOT NULL CHECK (kind IN ('poster', 'scene')),
+         request JSONB NOT NULL, request_hash TEXT NOT NULL,
+         source_content_hash TEXT NOT NULL, resource_manifest_hash TEXT NOT NULL, options_hash TEXT NOT NULL,
+         status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
+         result JSONB, failure JSONB, lease_token TEXT, lease_expires_at TIMESTAMPTZ,
+         attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+         created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+         PRIMARY KEY (tenant_id, project_id, export_id),
+         UNIQUE (tenant_id, project_id, actor_id, idempotency_key),
+         CHECK ((status = 'running') = (lease_token IS NOT NULL AND lease_expires_at IS NOT NULL)),
+         CHECK ((status = 'succeeded') = (result IS NOT NULL)),
+         CHECK ((status = 'failed') = (failure IS NOT NULL))
+       )`,
+      `CREATE INDEX artifact_export_job_pending_idx ON artifact_export_job (tenant_id, project_id, created_at)
+         WHERE status IN ('queued', 'running')`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

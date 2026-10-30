@@ -101,6 +101,22 @@ test("illegal state transitions reject without overwriting truth", async () => {
   assert.equal((await store.getLineage("original-1"))?.undoTransactionId, "undo-1");
 });
 
+test("repeated undo/redo cycles retain historical idempotency and latest state", async () => {
+  const store = new InMemoryUndoLineageStore();
+  await store.registerOriginal({ originalTransactionId: "original" });
+  const undo1 = { originalTransactionId: "original", undoTransactionId: "undo-1" };
+  const redo1 = { originalTransactionId: "original", redoTransactionId: "redo-1" };
+  await store.recordUndo(undo1);
+  await store.recordRedo(redo1);
+  const undo2 = await store.recordUndo({ originalTransactionId: "original", undoTransactionId: "undo-2" });
+  assert.deepEqual(undo2, { originalTransactionId: "original", state: "undone", undoTransactionId: "undo-2" });
+  assert.deepEqual(await store.recordRedo(redo1), undo2);
+  const redo2 = await store.recordRedo({ originalTransactionId: "original", redoTransactionId: "redo-2" });
+  assert.deepEqual(await store.recordUndo(undo1), redo2);
+  assert.deepEqual(await store.recordRedo(redo1), redo2);
+  assert.equal(redo2.redoTransactionId, "redo-2");
+});
+
 test("unknown mutation targets reject while unknown isUndone remains false", async () => {
   const store = new InMemoryUndoLineageStore();
   assert.equal(

@@ -6,7 +6,9 @@ import type { AuthUser } from "./auth-client";
 import { nextClientId } from "./client-id";
 import { InfiniteCanvas } from "./InfiniteCanvas";
 import { HtmlAppFrame } from "./HtmlAppFrame";
-import { isHtmlPrototype, type Prototype, type WorkspaceSnapshot } from "./model";
+import { isNativePrototype, isHtmlPrototype, type NativePrototype, type Prototype, type WorkspaceSnapshot } from "./model";
+import { NativeArtifactPreview } from "./NativeArtifactPreview";
+import { createNativeArtifactHttpPort } from "./native-artifact-api";
 import { prototypePreviewHtml } from "./preview-html";
 import { prototypeDocumentForContext, prototypeFromRevisionResponse, workspaceSnapshotFromBody } from "./product-adapter";
 import { createInitialWorkspaceState } from "./workspace-state";
@@ -208,7 +210,7 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
 }) {
   const artifactTarget = selected?.artifactRevisionId === undefined ? undefined : {
     kind: "artifact_revision" as const,
-    artifactId: selected.id,
+    artifactId: selected.artifactId,
     revisionId: selected.artifactRevisionId,
   };
   const boardTarget = boardId === undefined || boardRevision === undefined ? undefined : {
@@ -318,6 +320,7 @@ export function SharedLinkPage({ linkId, user, onSignOut }: { linkId: string; us
   const [result, setResult] = useState<SharedLinkResult>();
   const [error, setError] = useState<string>();
   const [reload, setReload] = useState(0);
+  const [nativePreview, setNativePreview] = useState<NativePrototype>();
 
   useEffect(() => {
     let active = true;
@@ -328,10 +331,12 @@ export function SharedLinkPage({ linkId, user, onSignOut }: { linkId: string; us
   }, [linkId, reload]);
 
   const preview = useMemo(() => result === undefined ? undefined : sharedPreview(result), [result]);
+  const nativePort = useMemo(() => result === undefined ? undefined : createNativeArtifactHttpPort(result.shareLink.projectId, "shared-readonly"), [result]);
   const canvasState = useMemo(() => preview?.kind === "board_snapshot" ? createInitialWorkspaceState(preview.snapshot) : undefined, [preview]);
   const artifactPreview = useMemo(() => {
     if (preview?.kind !== "artifact_revision") return undefined;
     try {
+      if (isNativePrototype(preview.prototype)) return {};
       if (isHtmlPrototype(preview.prototype)) {
         const document = prototypeDocumentForContext(preview.prototype);
         if (document.kind === "html") return { document };
@@ -348,11 +353,12 @@ export function SharedLinkPage({ linkId, user, onSignOut }: { linkId: string; us
           : preview === undefined ? <section className="shared-view-state error"><LockKeyhole size={24} /><h1>Pinned target unavailable</h1><p>The immutable target could not be rendered.</p></section>
             : <section className={`shared-preview ${preview.kind}`}>
               <aside className="shared-preview-meta"><div><span className="share-status active"><i />Active</span><strong>{targetDescription(result.shareLink.target)}</strong></div><dl><div><dt>Audience</dt><dd>Project members</dd></div><div><dt>Capability</dt><dd>View only</dd></div><div><dt>Expires</dt><dd>{SHARE_DATE_TIME_FORMATTER.format(new Date(result.shareLink.expiresAt))}</dd></div></dl><p><ShieldCheck size={13} />Pinned content cannot be edited from this view.</p></aside>
-              {preview.kind === "artifact_revision" ? artifactPreview?.error !== undefined ? <p className="preview-error" role="alert">{artifactPreview.error}</p>
+              {preview.kind === "artifact_revision" ? isNativePrototype(preview.prototype) && nativePort !== undefined ? <NativeArtifactPreview prototype={preview.prototype} port={nativePort} /> : artifactPreview?.error !== undefined ? <p className="preview-error" role="alert">{artifactPreview.error}</p>
                 : artifactPreview?.document !== undefined ? <HtmlAppFrame document={artifactPreview.document} title={`${preview.prototype.title} shared preview`} />
                   : <iframe title={`${preview.prototype.title} shared preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={artifactPreview?.html} />
-                : canvasState === undefined ? null : <div className="shared-canvas"><InfiniteCanvas state={canvasState} dispatch={() => undefined} readOnly onToggleFrame={() => undefined} onBookmarkFrame={() => undefined} onMoveFrame={() => undefined} /></div>}
+                : canvasState === undefined ? null : <div className="shared-canvas"><InfiniteCanvas state={canvasState} dispatch={() => undefined} readOnly onOpenNative={prototype => { if (isNativePrototype(prototype)) setNativePreview(prototype); }} onToggleFrame={() => undefined} onBookmarkFrame={() => undefined} onMoveFrame={() => undefined} /></div>}
             </section>}
+    {nativePreview === undefined || nativePort === undefined ? null : <section className="native-artifact-host" role="dialog" aria-modal="true" aria-label="Saved native version preview"><header className="native-artifact-host__toolbar"><strong>{nativePreview.title} · v{nativePreview.version}</strong><button type="button" onClick={() => setNativePreview(undefined)}>Close preview</button></header><NativeArtifactPreview prototype={nativePreview} port={nativePort} /></section>}
     <footer className="shared-view-footer"><span><ShieldCheck size={12} />Authenticated Project-member access</span><span><Clock3 size={12} />Revision pinned</span><a href="/"><ArrowUpRight size={12} />Open Canvas</a></footer>
   </main>;
 }

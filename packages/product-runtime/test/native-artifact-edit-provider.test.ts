@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createEmptyDocument } from "@societas/scene-core";
+import { OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
+import { nativeArtifactEditPrompt, parseNativeArtifactEditResult, type NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
+import { inspectedHtmlGenerationProvider } from "../src/html-generation-boundary.js";
+const input: NativeArtifactEditInput = { document: { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Scene", createdAt: "2026-10-30T00:00:00.000Z", updatedAt: "2026-10-30T00:00:00.000Z", content: createEmptyDocument() }, editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "Set background to white", now: "2026-10-30T01:00:00.000Z", modelId: "chosen-model" };
+const response = { summary: "Changed the background", operationsJson: JSON.stringify([{ type: "setEnvironment", patch: { background: "#ffffff" } }]) };
+for (const protocol of ["openai-responses", "openai-chat-completions"] as const) test(`${protocol} native edits use the selected authenticated model and validate domain operations`, async () => {
+  let called = 0;
+  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "https://model.example/v1", model: "fallback", timeoutMs: 2000, protocol, apiKey: "fixture-key", fetchImpl: (async (url, init) => {
+    called++;
+    assert.equal(String(url), `https://model.example/v1/${protocol === "openai-responses" ? "responses" : "chat/completions"}`);
+    assert.equal((init!.headers as Record<string, string>)["authorization"], "Bearer fixture-key");
+    const body = JSON.parse(String(init!.body)); assert.equal(body.model, "chosen-model"); assert.match(JSON.stringify(body), /Pinned document/);
+    return new Response(JSON.stringify(protocol === "openai-responses" ? { output: [{ content: [{ type: "output_text", text: JSON.stringify(response) }] }] } : { choices: [{ message: { content: JSON.stringify(response) } }] }), { status: 200 });
+  }) as typeof fetch });
+  const edited = await inspectedHtmlGenerationProvider(provider, undefined).editNative!(input);
+  assert.equal(called, 1); assert.equal(edited.document.kind, "scene"); assert.equal(edited.document.content.scene.environment.background, "#ffffff"); assert.equal(edited.providerId, protocol);
+});
+test("native response rejects document replacements and unsupported domain operations", () => {
+  assert.throws(() => parseNativeArtifactEditResult({ ...response, document: input.document }, input, "fixture"), /envelope/);
+  assert.throws(() => parseNativeArtifactEditResult({ ...response, operationsJson: '[{"type":"executeCode","source":"bad"}]' }, input, "fixture"));
+  assert.throws(() => nativeArtifactEditPrompt({ ...input, intent: "x".repeat(32_001) }), /32000/);
+});

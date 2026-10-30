@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@societas/board-schema": "workspace:*",
+    "@societas/editable-artifact-contracts": "workspace:*",
     "@societas/browser-protocol": "workspace:*"
   }
 }

@@ -7,9 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { inflateSync } from "node:zlib";
+import { pathToFileURL } from "node:url";
 import { PDFDocument } from "pdf-lib";
 
 assert.equal(process.env.BROWSER_RUNNER_UI_ENGINE, "firefox", "The packaged production UI engine must select Firefox.");
+assert.equal(process.env.BROWSER_RUNNER_NATIVE_ENGINE, "firefox", "The packaged production native engine must select Firefox explicitly.");
 const directory = await mkdtemp(join(tmpdir(), "canvas-ui-smoke-"));
 const token = randomUUID();
 const tokenFile = join(directory, "token");
@@ -160,6 +162,8 @@ try {
   for (let attempt = 0; attempt < 250 && (await firefoxProcesses()).length > 0; attempt++) await delay(20);
   assert.deepEqual(await firefoxProcesses(), [], "Cancelled render processes must be cleaned up.");
   assert.deepEqual(await render(html, "png"), png, "The render slot must remain usable after cancellation.");
+  const { verifyPackagedNativeRenderer } = await import(pathToFileURL(join(process.cwd(), 'dist/native-smoke.js')).href);
+  const nativeArtifacts = await verifyPackagedNativeRenderer({ baseUrl: 'http://127.0.0.1:3200', token, tripwireUrl, servicePid: server.pid, engine: 'firefox' });
   assert.equal(outbound, 0, "HTTP and WebSocket page requests must never reach the tripwire.");
   for (let attempt = 0; attempt < 250 && (await zombieProcesses()).length > 0; attempt++) await delay(20);
   const zombiesAfterExports = await zombieProcesses();
@@ -168,7 +172,7 @@ try {
   console.log(JSON.stringify({ status: "passed", renderer: "canvas-firefox-bidi-renderer@1", png: { width: 649, height: 753, bytes: png.length },
     pdf: { pages: 2, bytes: pdf.length, variedPageSizes: true, fractionalPointSizes: true }, deterministic: true, dataFontsAndImages: true, externalHttpFileAndSocketBlocked: true,
     cancellationCleanup: true, zombieBaseline: zombieBaseline.length, zombiesAfterExports: zombiesAfterExports.length,
-    maximumObservedConcurrentRenders: peakRenders, runtimeSandboxVerified: true,
+    maximumObservedConcurrentRenders: peakRenders, runtimeSandboxVerified: true, nativeArtifacts,
     nativeApp: { width: 390, height: 1500, pngBytes: nativePng.length, pdfBytes: nativePdf.length, javascriptExecuted: true, belowViewportPixelsVerified: true, opaqueFrameVerified: true } }));
 } finally {
   server.kill("SIGTERM"); await closed;

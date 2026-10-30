@@ -3,6 +3,7 @@ export type ProjectPresenceActivity = "active" | "idle";
 
 export interface ProjectPresencePoint { x: number; y: number }
 export interface ProjectPresenceViewport extends ProjectPresencePoint { zoom: number }
+/** prototypeId is the Canvas placement ID; nodeIds are scoped to that placement. */
 export interface ProjectPresenceSelection { prototypeId?: string; nodeIds: string[] }
 
 export interface ProjectMemberPresence {

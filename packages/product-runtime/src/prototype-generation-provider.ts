@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, nativeArtifactEditPrompt, parseNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
 import { createGenerationFetch } from "./generation-fetch.js";
 
 import {
@@ -114,6 +115,7 @@ export function completedCheckpointResult(checkpoint: PrototypeGenerationCheckpo
 export interface PrototypeGenerationProvider {
   readonly id: string;
   generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult>;
+  editNative?(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult>;
 }
 
 export const deterministicPrototypeGenerationProvider: PrototypeGenerationProvider = {
@@ -480,6 +482,24 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
     this.#fetch = options.fetchImpl ?? fetch;
     this.#readApiKey = options.readApiKey ?? ((path) => readFile(path, "utf8"));
     this.#htmlAppInspector = options.htmlAppInspector;
+  }
+
+  async editNative(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult> {
+    input.signal?.throwIfAborted();
+    const prompt = nativeArtifactEditPrompt(input), transport = createGenerationFetch(this.#fetch);
+    try {
+      const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
+      const responses = this.#protocol === "openai-responses", format = { name: "canvas_native_edit", strict: true, schema: NATIVE_EDIT_SCHEMA };
+      const response = await transport.fetch(`${this.#baseUrl}/${responses ? "responses" : "chat/completions"}`, {
+        method: "POST", headers: { "content-type": "application/json", ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }) },
+        body: JSON.stringify(responses ? { model: input.modelId ?? this.#model, instructions: NATIVE_EDIT_INSTRUCTIONS, input: prompt, text: { format: { type: "json_schema", ...format } }, store: false }
+          : { model: input.modelId ?? this.#model, messages: [{ role: "system", content: NATIVE_EDIT_INSTRUCTIONS }, { role: "user", content: prompt }], response_format: { type: "json_schema", json_schema: format } }),
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+      if (!response.ok) throw new GenerationFailure("generation_upstream_rejected", { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "request", httpStatus: response.status });
+      const payload = await response.json() as AerialResponse | ChatCompletionsResponse;
+      return parseNativeArtifactEditResult(JSON.parse(responses ? outputText(payload as AerialResponse) : chatOutputText(payload as ChatCompletionsResponse)), input, this.id);
+    } finally { await transport.close(); }
   }
 
   async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {

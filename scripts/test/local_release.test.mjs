@@ -11,6 +11,7 @@ const ENV = {
   AZURE_SUBSCRIPTION_ID: "11111111-2222-3333-4444-555555555555", AZURE_RESOURCE_GROUP: "canvas-rg",
   AZURE_CONTAINER_APP: "canvas", AZURE_CONTAINER_REGISTRY: "registry", COPILOT_CLIENT_ID: "public-client",
   CANVAS_ACCOUNT_ORIGIN: "https://canvas.example.com", GOOGLE_ACCESS_RESTRICTED: "false",
+  CANVAS_RELEASE_RECOVERY_POLICY: "template-rollback",
 };
 const ID = "01234567-89ab-cdef-0123-456789abcdef";
 const RESOURCE_ID = `/subscriptions/${ENV.AZURE_SUBSCRIPTION_ID}/resourceGroups/canvas-rg/providers/Microsoft.App/containerApps/canvas`;
@@ -235,6 +236,8 @@ test("release arguments require an explicit plan and an explicit login access po
   assert.deepEqual(parseReleaseArguments(["build", "--plan", "output/release/plan.json"]), { command: "build", planPath: "output/release/plan.json" });
   for (const args of [["build"], ["deploy", "--skip-ci"], ["plan", "--directory"], ["plan", "--receipt", "a", "--receipt", "b"]]) assert.throws(() => parseReleaseArguments(args));
   assert.equal(releaseEnvironment(ENV).googleAccessRestricted, false);
+  assert.equal(releaseEnvironment({ ...ENV, CANVAS_RELEASE_RECOVERY_POLICY: undefined }).recoveryPolicy, "manual-data-recovery");
+  assert.throws(() => releaseEnvironment({ ...ENV, CANVAS_RELEASE_RECOVERY_POLICY: "ignore" }), /CANVAS_RELEASE_RECOVERY_POLICY/u);
   assert.throws(() => releaseEnvironment({ ...ENV, GOOGLE_ACCESS_RESTRICTED: undefined }), /GOOGLE_ACCESS_RESTRICTED/u);
   assert.throws(() => releaseEnvironment({ ...ENV, CANVAS_ACCOUNT_ORIGIN: "https://user:pass@canvas.example.com" }), /HTTPS origin/u);
   assert.throws(() => assertNewerVersion("1.1.4", "1.1.7"), /newer than production/u);
@@ -409,6 +412,62 @@ test("production drift while draining prevents patch and releases the existing l
   await assert.rejects(repo.deploy(), /Production changed/u);
   assert.deepEqual(repo.state.events, ["drain", "resume"]);
   assert.equal(repo.read("deployment.json").status, "failed");
+});
+
+test("manual data recovery preserves a possibly migrated candidate after endpoint failure", async (t) => {
+  const repo = fixture(t);
+  delete repo.deps.env.CANVAS_RELEASE_RECOVERY_POLICY;
+  const plan = await repo.plan(); await repo.build(); repo.state.failEndpoint = true;
+  assert.equal(plan.target.recoveryPolicy, "manual-data-recovery");
+  await assert.rejects(repo.deploy(), /manual-recovery-required/u);
+  assert.deepEqual(repo.state.events, ["drain", "assert", "secret", "assert", "patch"]);
+  assert.equal(repo.state.version, "1.1.8");
+  const journal = repo.read("deployment.json");
+  assert.equal(journal.recoveryPolicy, "manual-data-recovery");
+  assert.equal(journal.generationLeaseCleanup, "not-attempted-manual-recovery");
+  assert.match(journal.recoveryReason, /may have changed data/u);
+  assert.equal(existsSync(join(repo.directory, "rollback.json")), true);
+  assert.equal(existsSync(join(repo.directory, "deployment.lock")), true);
+});
+
+test("an uncertain management PATCH also requires manual recovery without resuming generation", async (t) => {
+  const repo = fixture(t);
+  delete repo.deps.env.CANVAS_RELEASE_RECOVERY_POLICY;
+  await repo.plan(); await repo.build();
+  const azure = repo.deps.azure;
+  repo.deps.azure = async (args) => {
+    const result = await azure(args);
+    if (args[0] === "rest" && args[args.indexOf("--method") + 1] === "patch") throw new Error("Management response was lost");
+    return result;
+  };
+  await assert.rejects(repo.deploy(), /manual-recovery-required/u);
+  assert.equal(repo.state.version, "1.1.8");
+  assert.equal(repo.state.events.includes("rollback"), false);
+  assert.equal(repo.state.events.includes("resume"), false);
+});
+
+test("manual recovery mode still resumes on success or a failure before changing the template", async (t) => {
+  const repo = fixture(t);
+  delete repo.deps.env.CANVAS_RELEASE_RECOVERY_POLICY;
+  await repo.plan(); await repo.build();
+  assert.equal((await repo.deploy()).status, "deployed");
+  assert.equal(repo.state.events.at(-1), "resume");
+  const beforePatch = fixture(t);
+  delete beforePatch.deps.env.CANVAS_RELEASE_RECOVERY_POLICY;
+  await beforePatch.plan(); await beforePatch.build(); beforePatch.state.mutateOnSecret = true;
+  await assert.rejects(beforePatch.deploy(), /Production changed/u);
+  assert.deepEqual(beforePatch.state.events, ["drain", "assert", "secret", "resume"]);
+  assert.equal(beforePatch.read("deployment.json").status, "failed");
+});
+
+test("a recovery policy change invalidates a prepared release before any cloud mutation", async (t) => {
+  const repo = fixture(t);
+  delete repo.deps.env.CANVAS_RELEASE_RECOVERY_POLICY;
+  await repo.plan(); await repo.build();
+  repo.deps.env.CANVAS_RELEASE_RECOVERY_POLICY = "template-rollback";
+  await assert.rejects(repo.deploy(), /Release environment or scanner changed/u);
+  assert.equal(existsSync(join(repo.directory, "deployment.lock")), false);
+  assert.equal(repo.state.events.includes("patch"), false);
 });
 
 test("endpoint failure drains again and verifies the previous version after rollback", async (t) => {

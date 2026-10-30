@@ -1,3 +1,7 @@
 packages:
   - apps/*
   - packages/*
+
+# Compiled exports must also reach consumers that use injected workspace copies.
+syncInjectedDepsAfterScripts:
+  - build

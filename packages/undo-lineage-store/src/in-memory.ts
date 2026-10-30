@@ -50,7 +50,8 @@ export class InMemoryUndoLineageStore implements UndoLineageStore {
     const input = parseRecordUndoInput(rawInput);
     const existing = this.#requireLineage(input.originalTransactionId);
 
-    if (existing.undoTransactionId === input.undoTransactionId) {
+    const role = this.#transactionRoles.get(input.undoTransactionId);
+    if (role?.kind === "undo" && role.originalTransactionId === input.originalTransactionId) {
       return clone(existing);
     }
     this.#assertTransactionAvailable(
@@ -58,8 +59,8 @@ export class InMemoryUndoLineageStore implements UndoLineageStore {
       input.originalTransactionId,
       "undo",
     );
-    if (existing.state !== "active") {
-      reject("lineage_conflict", "undo requires an active original transaction", {
+    if (existing.state !== "active" && existing.state !== "redone") {
+      reject("lineage_conflict", "undo requires an active or redone transaction", {
         originalTransactionId: input.originalTransactionId,
         currentState: existing.state,
       });
@@ -82,7 +83,8 @@ export class InMemoryUndoLineageStore implements UndoLineageStore {
     const input = parseRecordRedoInput(rawInput);
     const existing = this.#requireLineage(input.originalTransactionId);
 
-    if (existing.redoTransactionId === input.redoTransactionId) {
+    const role = this.#transactionRoles.get(input.redoTransactionId);
+    if (role?.kind === "redo" && role.originalTransactionId === input.originalTransactionId) {
       return clone(existing);
     }
     this.#assertTransactionAvailable(

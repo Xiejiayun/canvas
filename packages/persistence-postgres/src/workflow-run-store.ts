@@ -285,13 +285,13 @@ function validateReleaseInput(raw: ReleaseWorkflowRunInput): ReleaseWorkflowRunI
   return structuredClone(raw);
 }
 
-async function assertActiveLease(
+export async function assertActiveWorkflowRunLease(
   tx: SqlExecutor,
   input: ReleaseWorkflowRunInput,
 ): Promise<WorkflowRunExecutionLease> {
   const result = await tx.query(
     `SELECT lease_token, lease_version, owner, heartbeat_at, expires_at,
-            released_at, expires_at > CURRENT_TIMESTAMP AS active
+            released_at, expires_at > clock_timestamp() AS active
      FROM workflow_run_execution_lease
      WHERE project_id = $1 AND run_id = $2
      FOR UPDATE`,
@@ -662,7 +662,7 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
     const input = validateHeartbeatInput(rawInput);
     const window = validateLeaseWindow(input.now, input.leaseUntil);
     return this.client.transaction(async (tx) => {
-      const current = await assertActiveLease(tx, input);
+      const current = await assertActiveWorkflowRunLease(tx, input);
       if (Date.parse(window.now) < Date.parse(current.heartbeatAt)) {
         throw new WorkflowRunStoreError("invalid_record", "workflow heartbeat time moved backwards");
       }
@@ -709,7 +709,7 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
         "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
         [hashWorkflowValue([input.projectId, input.runId])],
       );
-      if (fence !== undefined) await assertActiveLease(tx, fence);
+      if (fence !== undefined) await assertActiveWorkflowRunLease(tx, fence);
       const stored = await loadStoredRun(tx, input.projectId, input.runId, true);
       if (stored === undefined) throw new WorkflowRunStoreError("missing_record", "workflow run does not exist");
       const replay = stored.events.find((event) => event.eventId === input.event.eventId);
@@ -781,7 +781,7 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
         "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
         [hashWorkflowValue([input.projectId, input.runId])],
       );
-      await assertActiveLease(tx, input);
+      await assertActiveWorkflowRunLease(tx, input);
       const released = await tx.query(
         `UPDATE workflow_run_execution_lease
          SET released_at = GREATEST(CURRENT_TIMESTAMP, heartbeat_at)

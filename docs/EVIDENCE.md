@@ -93,7 +93,12 @@ workspace dump. A passing comparison establishes that the recorded state was
 read back unchanged; by itself it cannot prove that a process restart occurred.
 
 The active renderer benchmark still uses `pnpm performance:canvas`, writes to
-`output/performance/canvas/`, and remains part of project validation. It is independent of these old
+`output/performance/canvas/`, and also runs the 100-card resource measurement in
+`output/performance/resource-canvas/`. The latter uses deterministic cached PNG
+fixtures with the actual production Canvas component; it excludes cold rendering,
+backend persistence and physical mobile devices. Both remain part of project
+validation and report host measurements without claiming a dedicated-runner
+performance budget pass. They are independent of these old
 manual harnesses.
 
 ## Local link check

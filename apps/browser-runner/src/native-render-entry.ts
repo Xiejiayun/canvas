@@ -1,0 +1,45 @@
+import type { NativeRenderRequest } from '@societas/browser-protocol';
+import { canonicalNativeExportJson } from '@societas/editable-artifact-contracts/native-exports';
+import type { NativeArtifactDocument } from '@societas/editable-artifact-contracts';
+import type { ArtifactResourceRef } from '@societas/blob-store-contracts';
+import { BUILTIN_FONTS } from '@societas/poster-core';
+import textRuntime from '@societas/poster-core/assets/text-runtime/manifest.json' with { type: 'json' };
+import { exportPosterContent, PosterExportReviewRequiredError, type PosterExportOptions } from '@societas/poster-editor';
+import { exportSceneContent } from '@societas/scene-editor';
+
+export type NativeBrowserResult = { ok: true; base64: string; mediaType: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number }
+  | { ok: false; code: string; message: string; details?: unknown };
+const base64 = (bytes: Uint8Array) => { let value = ''; for (let at = 0; at < bytes.length; at += 32768) value += String.fromCharCode(...bytes.subarray(at, at + 32768)); return btoa(value); };
+async function digest(value: unknown): Promise<string> {
+  return 'sha256:' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalNativeExportJson(value))))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+async function render(input: NativeRenderRequest): Promise<NativeBrowserResult> {
+  try {
+    const saved = input.document as unknown as NativeArtifactDocument;
+    const resources = new Map(input.resources.map(item => [item.reference.hash, { reference: item.reference, bytes: Uint8Array.from(atob(item.base64), value => value.charCodeAt(0)) }]));
+    const read = async (reference: ArtifactResourceRef) => {
+      const resource = resources.get(reference.hash);
+      if (!resource || canonicalNativeExportJson(resource.reference) !== canonicalNativeExportJson(reference)) throw new Error('Renderer resource is outside the fixed manifest.');
+      return resource.bytes.slice();
+    };
+    if (input.kind === 'poster' && saved.kind === 'poster' && input.format !== 'poster') {
+      const options: PosterExportOptions = input.format === 'pdf' ? { format: 'pdf', pageIds: input.options.pageIds, quality: input.options.quality }
+        : input.format === 'svg' ? { format: 'svg', pageId: input.options.pageId }
+          : { format: input.format, pageId: input.options.pageId, multiplier: input.options.scale as 1 | 2, ...(input.format === 'jpeg' ? { quality: input.options.quality } : {}) };
+      const result = await exportPosterContent(saved.content, read, options);
+      if (result.bytes.length > input.maxOutputBytes) throw new Error('Native export exceeded maxOutputBytes.');
+      const { bytes, ...metadata } = result;
+      return { ok: true, base64: base64(bytes), ...metadata, fontSetHash: await digest({ builtinFonts: BUILTIN_FONTS, textRuntime: textRuntime.identity, fontSources: saved.content.scene.schemaVersion === 4 ? saved.content.scene.fontSources : {} }) };
+    }
+    if (input.kind === 'scene' && saved.kind === 'scene' && input.format !== 'scene') {
+      const result = await exportSceneContent(saved.content, read, input.format === 'png' ? { format: 'png', ...input.options } : { format: 'glb' });
+      if (result.bytes.length > input.maxOutputBytes) throw new Error('Native export exceeded maxOutputBytes.');
+      const { bytes, ...metadata } = result; return { ok: true, base64: base64(bytes), ...metadata };
+    }
+    throw new Error('Native browser export kind or format is unsupported.');
+  } catch (error) {
+    return { ok: false, code: error instanceof PosterExportReviewRequiredError ? error.code : 'native_render_failed',
+      message: error instanceof Error ? error.message : String(error), ...(error instanceof PosterExportReviewRequiredError ? { details: error.details } : {}) };
+  }
+}
+(window as unknown as { canvasNativeRender: typeof render }).canvasNativeRender = render;

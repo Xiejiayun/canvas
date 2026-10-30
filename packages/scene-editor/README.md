@@ -1,0 +1,131 @@
+# Canvas native Scene editor
+
+`SceneEditor` and `ScenePreview` are ordinary React components extracted from the
+pinned upstream Scene v1 editor. Canvas owns the React root, authorization,
+resource persistence, revision CAS, Placement identity and draft storage.
+
+## Host integration
+
+`SceneEditor` requires direct `SceneDocument` content, string `revisionId`,
+`placementId`, and four host ports:
+
+- `resolveResource(reference)` reads a resource in the authorized project/revision.
+  It receives the complete Canvas reference; SHA-256 and GLB metadata are checked
+  before a private byte copy enters the renderer.
+- `stageResource({asset, bytes, sha256})` uploads original GLB bytes and returns
+  `{kind: 'canvas-resource', hash: 'sha256:…', mediaType, sizeBytes}`. It does not
+  publish a version. The editor checks the returned identity before calling CAS.
+- `onSave(content, {placementId, baseRevisionId, editSequence})` atomically
+  commits the revision and updates its Placement pin. Return the real string
+  `{revisionId}`. Editing is disabled while this native Scene save is in flight.
+- `onDraftChange(content, {draft, dirty, resourceState, placementId,
+  baseRevisionId, editSequence})` persists the recoverable envelope. Always store
+  `draft`, even when `content` is null. `local-only` means original pending GLB
+  bytes are retained but no formal resource reference exists. Journaling never
+  uploads resources; preview content is optional and is never a formal revision.
+
+Optional props: `initialDraft`, `title`, `readOnly`, `active`, `download`,
+`onDirtyChange`, `onSelectionChange`, `onComment`, `markers`, `onMarkerSelect`,
+and `onError`. Comment markers carry exact `revisionId` and stable `nodeId`;
+markers from other revisions are not projected onto the current scene.
+
+The ref exposes `save()`, `flushDraft()`, synchronous `captureDraft()`,
+`canClose()`, `export('png'|'glb'|'scene')` and `focusNode(nodeId)`. Before closing
+or switching, respect `canClose()` and await `flushDraft()`. Uncommitted field,
+IME and transform gestures must finish first. During initialization, capture
+returns the original envelope. An unreadable or mismatched draft is retained;
+capture throws instead of writing a clean replacement. Read-only sessions can
+display an explicit draft but never journal or save it. Immutable history views
+should omit `initialDraft`.
+
+Each session belongs to one Placement. Key remounts by Placement and host session
+generation. `editSequence` is local to this editor session; the host must enforce
+its own generation and monotonic checkpoint ordering so an old cleanup callback
+cannot overwrite a newly opened session. Always retain the original envelope if
+capture or persistence fails. A new external revision preserves dirty input and
+requires explicit conflict handling. Rebase is allowed only after replaying the
+complete local operation journal proves it recreates the current local document.
+
+`ScenePreview` takes `content`, `revisionId`, `placementId`, `resolveResource`
+and optional `onError`. It renders the real model without write ports or board
+keyboard ownership. A resource resolver remains necessary for committed models.
+
+## Preserved behavior and limits
+
+The native editor retains primitive geometry, transforms, object hierarchy,
+group/reparent/duplicate/delete, materials, lights, saved views, desktop example,
+static GLB import, missing-model recovery, PNG, GLB and portable `.scene.zip`
+export/import. Portable packages keep object identities and original model bytes;
+imported resources are staged by the destination host before formal save.
+
+Undo/redo retains up to 100 operations while open. The native Scene draft format
+stores the current document and pending original GLB bytes, not the entire undo
+history. Reopening offers one undo back to the formal base. Already committed
+assets are resolved by the host; unlike pending imports, their offline availability
+depends on the host's resource cache. No offline guarantee is made for those bytes.
+
+The core budgets remain: 500 nodes, 200,000 triangles, 12 MiB committed model
+bytes, 8 MiB per GLB, 8 MiB uncompressed draft ZIP, 16 MiB download, 64 MiB decoded
+textures, 2048px texture dimensions, four lights and one shadow light. Imports
+must also fit the complete draft ZIP (document and ZIP overhead included), so an
+otherwise valid model near 8 MiB or a large native package may be rejected before
+mutation. The original file and current scene remain available. No silent asset
+drop, proxy model, system-font replacement or fake upload reference is used.
+
+The pinned static v1 format does not add animation, skinning, CAD, physics or
+newer uncommitted upstream features. GLB export includes geometry/materials;
+native ZIP preserves the complete editing document, lights and views.
+
+CSS is scoped under `.canvas-scene-editor` and uses container queries and
+`@scope`. Provide a bounded nonzero height (editor minimum 320px, preview 160px).
+Keyboard listeners stay under the root; board capture handlers must respect
+`data-keyboard-owner="scene"`, `nodrag`, `nopan` and `nowheel`. Three resources
+are released on replacement/disposal; asynchronous export holds geometry/texture
+leases until it settles. A closed or changed scene cannot produce a stale download.
+
+## Verification
+
+Run the workspace `artifacts:prepare` first, then the package `typecheck`, `test`,
+`verify:source`, and `test:browser` scripts. `build` emits the JavaScript, CSS and
+declarations consumed by Canvas; the package entry imports its CSS automatically.
+The browser suite uses pinned Playwright 1.61.1 and actual WebGL2; its in-memory
+resource/CAS host is explicitly a test harness. It writes screenshots, actual
+exports and a report under `output/scene-editor-browser`. Production persistence,
+authorization and server/desktop integration are the Canvas host's responsibility.
+
+See [SOURCE.md](./SOURCE.md) for provenance and distribution boundaries.
+
+`renderSceneSnapshot(content, resolveResource, { width, height, viewId, signal })`
+renders a disposable read-only viewport from fixed saved content without opening
+an editor or draft. The default is 640×480 with the saved `default` view;
+explicit integer dimensions may reach 2048×2048. Output uses pixel ratio 1,
+the saved environment, the specified saved camera and no editor helpers. Unknown
+views or invalid dimensions reject before rendering. Canvas uses this same API
+for thumbnails and for Scene-derived Poster PNGs; source/revision authorization,
+provenance and resource retention belong to the Canvas host.
+
+`exportSceneContent(content, resolveResource, { format, width, height, viewId,
+signal })` exposes the same disposable renderer for PNG or GLB. It captures the
+saved document and options before awaiting resource reads, verifies original
+GLB bytes, and returns bytes/media type (plus PNG dimensions) without a download
+side effect. PNG uses the saved camera and environment; GLB exports the native
+geometry/materials. The viewport and its GPU context are released in `finally`,
+including after cancellation or resource failure.
+
+The Product gate `pnpm --filter @societas/product test:native-lifecycle` exercises
+twenty real compiled Scene editor open/draw/close cycles, checks that every GPU
+context is lost on disposal, and verifies a 540px compact save/reopen/read-only
+flow. It writes hosted-runner frame intervals and screenshots to
+`output/native-lifecycle`; these timings are observations, not a dedicated-machine
+performance budget. That fixture uses real IndexedDB drafts and an explicitly
+in-memory mutation port; Desktop's separate Electron smoke verifies persistence.
+
+An additional Firefox smoke can be requested by setting
+`CANVAS_NATIVE_FIREFOX_SMOKE=1` for the same Product test. It runs the Chromium
+lifecycle gate first, then loads each compiled editor in Firefox, edits and saves
+through the host, and reopens the saved value. Its separate
+`output/native-firefox/firefox-report.json` records actual WebGL2 availability,
+renderer and draw calls; a missing or unlaunchable browser fails this explicit
+check instead of being reported as compatible. On the current Windows runner,
+Playwright Firefox exists but cannot launch because Windows reports an incorrect
+side-by-side configuration. Firefox rendering and editing remain unverified there.

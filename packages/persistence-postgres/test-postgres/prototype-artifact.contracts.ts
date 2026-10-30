@@ -45,6 +45,7 @@ function records(kind: "mobile" | "architecture", suffix = "1") {
 
 function boardWithPrototype(revisionId: string): BoardDocument {
   const document = boardDocument(0, "board-draft");
+  document.projectId = "project-demo";
   document.elements["prototype-element"] = {
     id: "prototype-element",
     type: "ui",

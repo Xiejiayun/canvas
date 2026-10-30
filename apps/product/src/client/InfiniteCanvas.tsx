@@ -1,3 +1,4 @@
+import { NativeArtifactCard } from "./NativeArtifactPreview";
 import { diagramEdgeAnchors as diagramAnchors } from "@societas/prototype-artifacts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, useReactFlow, useStore, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
@@ -7,7 +8,7 @@ import { resolveUiPresentation, type UiExperience } from "@societas/prototype-ar
 
 import type { CanvasCommentAnchor, CanvasCommentThread } from "./canvas-comments";
 import { prototypeFocusBounds } from "./canvas-viewport";
-import { prototypeSize, type CanvasFrame, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
+import { isLegacyPrototype, isHistoricalPrototype, prototypeSize, type CanvasFrame, type DiagramNode, type DiagramPrototype, type Point, type Prototype, type UiNode, type UiPage, type UiPrototype } from "./model";
 import { presenceColor, type AgentJobPresence, type ProjectMemberPresence } from "./project-presence";
 import { canvasNodesInitialized, canonicalNodeChanges, consumeCanvasNavigationTarget, consumeCompletedPrototypeFit, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, preserveNodeMeasurements, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype, type NodePreviewProjection } from "./react-flow-adapter";
 import type { WorkspaceAction, WorkspaceState } from "./workspace-state";
@@ -17,8 +18,11 @@ import { DeviceFrame, DeviceFramePicker } from "./DeviceFrame";
 import { GenerationPages } from "./GenerationPages";
 import { GenerationActivity } from "./GenerationActivity";
 
+import { parseResourceDrag, RESOURCE_DRAG_TYPE, type ResourceSource } from "./resource-library";
+
 export interface CanvasNavigationTarget { nodeId: string; requestId: number }
 interface CanvasProps {
+  onOpenNative?(prototype: Prototype): void;
   state: WorkspaceState;
   dispatch: Dispatch<WorkspaceAction>;
   readOnly?: boolean;
@@ -26,6 +30,8 @@ interface CanvasProps {
   onToggleFrame(frame: CanvasFrame): void;
   onBookmarkFrame(frame: CanvasFrame): void;
   onMoveFrame(frame: CanvasFrame, x: number, y: number): void;
+  onDropResource?(source: ResourceSource, anchor: Point): void;
+  onMovePrototype?(prototype: Prototype, x: number, y: number): void;
   comments?: CanvasCommentThread[];
   activeCommentId?: string;
   commentPlacementActive?: boolean;
@@ -46,6 +52,7 @@ interface PresenceSelectionVisual {
   nodeCount: number;
 }
 interface PrototypeNodeData extends Record<string, unknown> {
+  onOpenNative?: (prototype: Prototype) => void;
   prototype: Prototype;
   focused: boolean;
   selectedNodeIds: string[];
@@ -306,7 +313,7 @@ function PrototypeNodeComponent({ data, selected }: NodeProps<PrototypeFlowNode>
   return <article className={`prototype-frame ${prototype.kind} ${prototype.status}${selected ? " selected" : ""}${focused ? " focused" : ""}`} data-prototype={prototype.id} onDoubleClick={(event) => { event.stopPropagation(); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }}>
     {presenceSelections.length === 0 ? null : <div className="remote-selection-stack" aria-label={`${presenceSelections.length} collaborators selecting this surface`}>{presenceSelections.slice(0, 3).map((presence) => <span key={presence.actorId} style={{ "--presence-color": presence.color } as CSSProperties} title={`${presence.displayName} selected ${presence.nodeCount === 0 ? "this surface" : `${presence.nodeCount} object${presence.nodeCount === 1 ? "" : "s"}`}`}>{presence.displayName.slice(0, 1).toUpperCase()}</span>)}</div>}
     <header className="prototype-chrome" title="Drag boundary"><div><strong>{prototype.title}</strong>{showGenerationState ? null : <span>{prototype.kind} · v{prototype.version}{prototype.variantModelRoute === undefined ? "" : ` · ${prototype.variantModelRoute.displayName}`}</span>}</div>{!showGenerationState && (prototype.kind === "mobile" || prototype.kind === "web") && prototype.html?.purpose === "design" ? <HtmlDesignPagePicker html={prototype.html} selected={prototype.activePageId} onChange={(pageId) => { dispatch({ type: "setActivePage", prototypeId: prototype.id, pageId }); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }} /> : null}{!showGenerationState && (prototype.kind === "mobile" || prototype.kind === "web") ? <DeviceFramePicker compact value={prototype.deviceFrame} disabled={readOnly || prototype.locked} onChange={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: prototype.id, deviceFrame })} /> : null}<div className="prototype-status"><span>{prototype.status === "generating" ? "Creating" : prototype.status}</span>{prototype.variantBranchId === undefined ? null : <span>Variant</span>}{prototype.locked ? <span>Locked</span> : null}</div></header>
-    {showGenerationState ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.html !== undefined ? <HtmlAppCanvas prototype={prototype} focused={focused || readOnly} onInteract={() => { dispatch({ type: "selectPrototype", prototypeId: prototype.id }); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }} /> : prototype.kind === "mobile" ? <KonstaProvider theme="ios"><div className={`prototype-pages${focused ? " interactive" : ""}${prototype.deviceFrame ? " device-framed-pages" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></KonstaProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}${prototype.deviceFrame ? " device-framed-pages" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
+    {prototype.kind === "poster" || prototype.kind === "scene" || prototype.kind === "unsupported" ? <NativeArtifactCard prototype={prototype} onOpen={data.onOpenNative === undefined ? undefined : () => data.onOpenNative?.(prototype)} /> : showGenerationState ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.html !== undefined ? <HtmlAppCanvas prototype={prototype} focused={focused || readOnly} onInteract={() => { dispatch({ type: "selectPrototype", prototypeId: prototype.id }); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }} /> : prototype.kind === "mobile" ? <KonstaProvider theme="ios"><div className={`prototype-pages${focused ? " interactive" : ""}${prototype.deviceFrame ? " device-framed-pages" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></KonstaProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}${prototype.deviceFrame ? " device-framed-pages" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
   </article>;
 }
 
@@ -319,6 +326,7 @@ const PrototypeNode = memo(PrototypeNodeComponent, (previous, next) => {
     && before.selectedNodeIds === after.selectedNodeIds
     && before.nodePreview === after.nodePreview
     && before.readOnly === after.readOnly
+    && before.onOpenNative === after.onOpenNative
     && before.dispatch === after.dispatch
     && before.startNodeDrag === after.startNodeDrag
     && before.presenceSelections.length === after.presenceSelections.length
@@ -371,7 +379,7 @@ export function shouldShowPresenceTray(status: NonNullable<CanvasProps["presence
 const nodeTypes = { prototype: PrototypeNode, frame: FrameNode, comment: CommentNode, presence: PresenceCursorNode };
 const EMPTY_NODE_PREVIEW: Record<string, Point> = {};
 
-export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame, comments = [], activeCommentId, commentPlacementActive = false, canComment = false, onPlaceComment, onSelectComment, presence = [], selfActorId, presenceStatus = "disabled", agentJobs = [], onPresenceCursor, onPresenceViewport }: CanvasProps) {
+export function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, readOnly = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame, onMovePrototype, comments = [], activeCommentId, commentPlacementActive = false, canComment = false, onPlaceComment, onSelectComment, presence = [], selfActorId, presenceStatus = "disabled", agentJobs = [], onPresenceCursor, onPresenceViewport }: CanvasProps) {
   const [nodePreview, setNodePreview] = useState<NodePreviewProjection>();
   const [editorActive, setEditorActive] = useState(false);
   const zoom = useRef(state.viewport.zoom);
@@ -471,11 +479,11 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
           height: size.height + 42,
           zIndex: 1,
           ...(parentId === undefined ? {} : { parentId, extent: "parent" as const }),
-          data: { prototype, focused, selectedNodeIds: state.selection.nodeIds, nodePreview: EMPTY_NODE_PREVIEW, readOnly, dispatch, startNodeDrag, presenceSelections },
+          data: { prototype, onOpenNative, focused, selectedNodeIds: state.selection.prototypeId === prototype.id ? state.selection.nodeIds : [], nodePreview: EMPTY_NODE_PREVIEW, readOnly: readOnly || isHistoricalPrototype(prototype), dispatch, startNodeDrag, presenceSelections },
         };
       });
     return [...frameNodes, ...prototypeNodes];
-  }, [collaboratorSelections, dispatch, onBookmarkFrame, onToggleFrame, readOnly, startNodeDrag, state.focusedPrototypeId, state.frames, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
+  }, [collaboratorSelections, dispatch, onOpenNative, onBookmarkFrame, onToggleFrame, readOnly, startNodeDrag, state.focusedPrototypeId, state.frames, state.prototypes, state.selection.nodeIds, state.selection.prototypeId]);
   const commentNodes = useMemo<CommentFlowNode[]>(() => {
     const frameIds = new Set(state.frames.map((frame) => frame.id));
     const prototypeByElementId = new Map(state.prototypes.flatMap((prototype) => prototype.boardElementId === undefined ? [] : [[prototype.boardElementId, prototype] as const]));
@@ -559,7 +567,7 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
   useEffect(() => {
     if (flow.current === undefined || state.selection.prototypeId === undefined) return;
     const selected = mappedNodes.find((node) => node.id === state.selection.prototypeId);
-    if (selected === undefined || !isPrototypeFlowNode(selected)) return;
+    if (selected === undefined || !isPrototypeFlowNode(selected) || !isLegacyPrototype(selected.data.prototype)) return;
     if (!consumeCompletedPrototypeFit(lastResolvedPrototypeId, selected.data.prototype, state.busyGenerationIds.length > 0)) return;
     fitPrototype(selected, { padding: 0.12, maxZoom: 1 });
   }, [fitPrototype, mappedNodes, state.busyGenerationIds, state.selection.prototypeId]);
@@ -570,7 +578,15 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
     if (target !== undefined) void flow.current.fitView({ nodes: [target], padding: target.type === "frame" ? 0.12 : 0.2, maxZoom: target.type === "frame" ? 0.85 : 1 });
   }, [mappedNodes, navigationTarget]);
 
-  return <section className={`infinite-canvas${commentPlacementActive ? " placing-comment" : ""}`} aria-label="Infinite prototype canvas" onFocusCapture={(event) => { if (event.target instanceof HTMLElement && event.target.isContentEditable) setEditorActive(true); }} onBlurCapture={(event) => { if (event.target instanceof HTMLElement && event.target.isContentEditable) setEditorActive(false); }} onPointerMove={(event) => {
+  return <section className={`infinite-canvas${commentPlacementActive ? " placing-comment" : ""}`} aria-label="Infinite prototype canvas" onDragOver={(event) => {
+    if (!readOnly && onDropResource !== undefined && event.dataTransfer.types.includes(RESOURCE_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; }
+  }} onDrop={(event) => {
+    if (readOnly || onDropResource === undefined || flow.current === undefined) return;
+    const source = parseResourceDrag(event.dataTransfer.getData(RESOURCE_DRAG_TYPE));
+    if (source === undefined) return;
+    event.preventDefault();
+    onDropResource(source, flow.current.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+  }} onFocusCapture={(event) => { if (event.target instanceof HTMLElement && event.target.isContentEditable) setEditorActive(true); }} onBlurCapture={(event) => { if (event.target instanceof HTMLElement && event.target.isContentEditable) setEditorActive(false); }} onPointerMove={(event) => {
     if (presenceStatus === "disabled" || onPresenceCursor === undefined || flow.current === undefined) return;
     const current = performance.now();
     if (current - lastPresenceCursorAt.current < 80) return;
@@ -616,7 +632,8 @@ export function InfiniteCanvas({ state, dispatch, readOnly = false, navigationTa
         const frame = state.frames.find((candidate) => candidate.id === node.id);
         if (frame !== undefined) onMoveFrame(frame, node.position.x, node.position.y);
       } else if (node.type === "prototype") {
-        dispatch({ type: "movePrototype", prototypeId: node.id, x: node.position.x, y: node.position.y });
+        if (onMovePrototype !== undefined) onMovePrototype(node.data.prototype, node.position.x, node.position.y);
+        else dispatch({ type: "movePrototype", prototypeId: node.id, x: node.position.x, y: node.position.y });
       }
     }}
     onMove={(_, viewport) => {

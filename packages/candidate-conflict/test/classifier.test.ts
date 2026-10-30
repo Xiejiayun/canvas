@@ -60,6 +60,12 @@ function expectRejected(
   });
 }
 
+test("candidate proposals cannot restore history-owned element identities", () => {
+  expectRejected(() => classifyConflicts({ ...input(), proposedOperations: [{
+    operation: { operationId: "forged", schemaVersion: 1, type: "restoreElements", elements: [] }, preconditions: [],
+  }] }, board()), "unsupported_value", "$.proposedOperations[0].operation.type");
+});
+
 test("matching state returns an empty conflict report", () => {
   assert.deepEqual(classifyConflicts(input(), board({ "element-1": 3 })), {
     conflicts: [],

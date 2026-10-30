@@ -185,7 +185,7 @@ export async function recordUndo(
     await loadLineage(tx, input.originalTransactionId, true),
     input.originalTransactionId,
   );
-  if (existing.undoTransactionId === input.undoTransactionId) {
+  if (await isRecordedRole(tx, input.undoTransactionId, input.originalTransactionId, "undo")) {
     return existing;
   }
   await assertTransactionAvailable(
@@ -194,15 +194,15 @@ export async function recordUndo(
     input.originalTransactionId,
     "undo",
   );
-  if (existing.state !== "active") {
-    reject("lineage_conflict", "undo requires an active original transaction", {
+  if (existing.state !== "active" && existing.state !== "redone") {
+    reject("lineage_conflict", "undo requires an active or redone transaction", {
       originalTransactionId: input.originalTransactionId,
       currentState: existing.state,
     });
   }
   await tx.query(
     `UPDATE undo_lineage
-     SET state = 'undone', undo_transaction_id = $2
+     SET state = 'undone', undo_transaction_id = $2, redo_transaction_id = NULL
      WHERE original_transaction_id = $1`,
     [input.originalTransactionId, input.undoTransactionId],
   );
@@ -223,7 +223,7 @@ export async function recordRedo(
     await loadLineage(tx, input.originalTransactionId, true),
     input.originalTransactionId,
   );
-  if (existing.redoTransactionId === input.redoTransactionId) {
+  if (await isRecordedRole(tx, input.redoTransactionId, input.originalTransactionId, "redo")) {
     return existing;
   }
   await assertTransactionAvailable(
@@ -264,4 +264,13 @@ export async function getLineage(
   originalTransactionId: ID,
 ): Promise<UndoLineageRecord | undefined> {
   return loadLineage(tx, parseTransactionId(originalTransactionId), false);
+}
+
+/** Old deliveries remain idempotent after a later undo/redo cycle. */
+async function isRecordedRole(tx: SqlExecutor, transactionId: ID, originalTransactionId: ID, role: "undo" | "redo"): Promise<boolean> {
+  const result = await tx.query(
+    "SELECT original_transaction_id, role FROM undo_transaction_role WHERE transaction_id = $1",
+    [transactionId],
+  );
+  return result.rows[0]?.["original_transaction_id"] === originalTransactionId && result.rows[0]?.["role"] === role;
 }

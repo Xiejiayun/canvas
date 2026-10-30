@@ -14,6 +14,7 @@ const FIELD_ALLOWLIST: Record<string, readonly string[]> = {
   ui: [...COMMON_FIELDS, "width", "height"],
   video: [...COMMON_FIELDS, "width", "height"],
   model3d: [...COMMON_FIELDS, "width", "height"],
+  poster: [...COMMON_FIELDS, "width", "height"],
   // unknown: intentionally absent — no updatable fields.
 };
 

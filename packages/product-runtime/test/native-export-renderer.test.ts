@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { deflateSync } from "node:zlib";
+import { createEmptyDocument, importNative } from "@societas/scene-core";
+import { initialPosterScene, importNativePoster } from "@societas/poster-core";
+import { nativeExportHash, type NativeExportSource } from "@societas/persistence-postgres";
+import type { NativeExportJob } from "@societas/editable-artifact-contracts";
+import { CompositeNativeExportRenderer, HttpNativeExportRenderer } from "../src/native-export-renderer.js";
+
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+const hash = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+const now = "2026-10-30T00:00:00.000Z";
+function solidPng(width: number, height: number): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]), output = Buffer.alloc(body.length + 8); output.writeUInt32BE(data.length); body.copy(output, 4);
+    let crc = 0xffffffff;
+    for (const byte of body) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1; }
+    output.writeUInt32BE((crc ^ 0xffffffff) >>> 0, output.length - 4); return output;
+  };
+  const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 6;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.alloc((width * 4 + 1) * height))), chunk("IEND", Buffer.alloc(0))]);
+}
+const base = { schemaVersion: 1 as const, exportId: "export-1", projectId: "project-1", artifactId: "artifact-1", revisionId: "revision-1", status: "running" as const, createdAt: now, updatedAt: now };
+test("native renderer client verifies provenance, actual file dimensions, byte digest, and bounded errors", async () => {
+  const scene = initialPosterScene(), pageId = scene.pageOrder[0]!;
+  scene.pages[pageId]!.size = { width: 64, height: 96 }; const renderedPng = solidPng(64, 96);
+  const source: NativeExportSource = { document: { schemaVersion: 1, kind: "poster", prototypeId: "artifact-1", name: "Poster", createdAt: now, updatedAt: now, content: { format: "canvas-poster/1", scene, resources: {} } }, resources: [] };
+  const selection = { kind: "poster" as const, format: "png" as const, options: { pageId, scale: 1 } };
+  const job: NativeExportJob = { ...base, ...selection, sourceContentHash: nativeExportHash(source.document), resourceManifestHash: nativeExportHash([]), optionsHash: nativeExportHash(selection) };
+  const response = { schemaVersion: 1, renderId: job.exportId, kind: job.kind, format: job.format, sourceContentHash: job.sourceContentHash, resourceManifestHash: job.resourceManifestHash,
+    optionsHash: job.optionsHash, rendererVersion: "test-renderer/1", fontSetHash: hash(new Uint8Array()), mediaType: "image/png", bytes: renderedPng.length, sha256: hash(renderedPng), base64: renderedPng.toString("base64"), pageCount: 1, widthPx: 64, heightPx: 96 };
+  const render = (body: unknown, status = 200, headers?: Record<string, string>, selectedJob = job) => new HttpNativeExportRenderer({ baseUrl: "http://runner.invalid", tokenFile: "unused", timeoutMs: 1000, readToken: async () => "a".repeat(32),
+    fetchImpl: (async (url, init) => { assert.equal(url, "http://runner.invalid/v1/native-renders"); assert.equal(init!.redirect, "error"); assert.equal(JSON.parse(String(init!.body)).document.kind, "poster"); return new Response(JSON.stringify(body), { status, ...(headers ? { headers } : {}) }); }) as typeof fetch,
+  }).render({ job: selectedJob, source, signal: new AbortController().signal });
+  assert.deepEqual((await render(response)).bytes, renderedPng);
+  for (const patch of [{ sourceContentHash: hash(Buffer.from("other")) }, { renderId: "wrong" }, { optionsHash: hash(Buffer.from("other")) }, { resourceManifestHash: hash(Buffer.from("other")) }, { sha256: hash(Buffer.from("other")) }, { widthPx: 2 }, { pageCount: 2 }]) await assert.rejects(render({ ...response, ...patch }));
+  await assert.rejects(render({ error: { code: "needs_batches", message: "Split the pages." } }, 422), error => error instanceof Error && "code" in error && error.code === "needs_batches");
+  await assert.rejects(render(response, 200, { "content-length": "999999999" }), /byte budget/);
+  await assert.rejects(render({ ...response, widthPx: 1, heightPx: 1, base64: png.toString("base64"), bytes: png.length, sha256: hash(png) }), /pinned Poster page and scale/);
+  const larger = solidPng(128, 192), largerResponse = { ...response, widthPx: 128, heightPx: 192, base64: larger.toString("base64"), bytes: larger.length, sha256: hash(larger) };
+  await assert.rejects(render(largerResponse), /pinned Poster page and scale/);
+  const doubled = { ...selection, options: { pageId, scale: 2 } }, doubledJob: NativeExportJob = { ...job, ...doubled, optionsHash: nativeExportHash(doubled) };
+  assert.deepEqual((await render({ ...largerResponse, optionsHash: doubledJob.optionsHash }, 200, undefined, doubledJob)).bytes, larger);
+  let requests = 0;
+  const server = createServer((_request, reply) => { requests++; reply.writeHead(307, { location: "/sink" }); reply.end(); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== "string");
+    const client = new HttpNativeExportRenderer({ baseUrl: `http://127.0.0.1:${address.port}`, tokenFile: "unused", readToken: async () => "a".repeat(32), timeoutMs: 2000 });
+    await assert.rejects(client.render({ job, source, signal: new AbortController().signal }), /fetch failed/);
+    assert.equal(requests, 1, "private documents and runner credentials must not follow redirects");
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
+test("native source archives reopen with exact Poster bytes and Scene document", async () => {
+  const renderer = new CompositeNativeExportRenderer(), signal = new AbortController().signal;
+  const scene = initialPosterScene(); scene.assets["photo"] = { byteLength: png.length, mediaType: "image/png", width: 1, height: 1 };
+  const ref = { kind: "canvas-resource" as const, hash: hash(png), sizeBytes: png.length, mediaType: "image/png" };
+  const poster: NativeExportSource = { document: { schemaVersion: 1, kind: "poster", prototypeId: "artifact-1", name: "Poster", createdAt: now, updatedAt: now, content: { format: "canvas-poster/1", scene, resources: { photo: ref } } }, resources: [{ resource: ref, bytes: png }] };
+  const posterSelection = { kind: "poster" as const, format: "poster" as const, options: {} };
+  const posterJob: NativeExportJob = { ...base, ...posterSelection, sourceContentHash: nativeExportHash(poster.document), resourceManifestHash: nativeExportHash([ref]), optionsHash: nativeExportHash(posterSelection) };
+  const exported = await renderer.render({ job: posterJob, source: poster, signal });
+  assert.equal(exported.result.contentHash, hash(exported.bytes)); assert.equal(exported.result.mediaType, "application/json");
+  const reopened = await importNativePoster(exported.bytes); assert.deepEqual(reopened.scene, scene); assert.deepEqual(reopened.assets["photo"], new Uint8Array(png));
+  const content = createEmptyDocument(), sceneSource: NativeExportSource = { document: { schemaVersion: 1, kind: "scene", prototypeId: "artifact-1", name: "Scene", createdAt: now, updatedAt: now, content }, resources: [] };
+  const selection = { kind: "scene" as const, format: "scene" as const, options: {} };
+  const sceneJob: NativeExportJob = { ...base, ...selection, sourceContentHash: nativeExportHash(sceneSource.document), resourceManifestHash: nativeExportHash([]), optionsHash: nativeExportHash(selection) };
+  assert.deepEqual((await importNative((await renderer.render({ job: sceneJob, source: sceneSource, signal })).bytes)).document, content);
+});

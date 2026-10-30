@@ -1,0 +1,1703 @@
+{
+  "format": "societas-poster-upstream/1",
+  "commit": "8627c60533f3f093eb3e5f4409a0fa9f902db9ac",
+  "source": "Poster repository; extract from Git objects, never the dirty working tree",
+  "excludedCoreWorkingTreeChanges": [
+    "packages/doctype-poster/src/merge-v4.ts",
+    "packages/doctype-poster/src/merge-v4-types.ts"
+  ],
+  "excludedTests": [
+    "tests/core/agent-context.test.ts",
+    "tests/core/diagnostics.test.ts",
+    "tests/core/editor-features.test.ts",
+    "tests/core/fonts.test.ts",
+    "tests/core/library.test.ts",
+    "tests/core/m4-persistence.test.ts",
+    "tests/core/m5-summary-evidence.test.ts",
+    "tests/core/m6-agent-handoff-summary.test.ts",
+    "tests/core/m6-agent.test.ts",
+    "tests/core/m6-private-diagnostics.test.ts",
+    "tests/core/m6-summary-evidence.test.ts",
+    "tests/core/merge-v4.test.ts",
+    "tests/core/model-v4.test.ts",
+    "tests/core/page-sizes-v3.test.ts",
+    "tests/core/path-mask.test.ts",
+    "tests/core/poster.test.ts",
+    "tests/core/template-fonts-v4.test.ts",
+    "tests/core/text-effects.test.ts",
+    "tests/core/version-migration.test.ts",
+    "tests/core/view-code-graph.test.ts"
+  ],
+  "files": [
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/BodoniModa-Bold.ttf",
+      "targetPath": "assets/fonts/BodoniModa-Bold.ttf",
+      "sourceSha256": "039733b213ada30705532bd3d4e974c19059ea34e3418fd78342aac571daa1d1",
+      "sha256": "039733b213ada30705532bd3d4e974c19059ea34e3418fd78342aac571daa1d1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/BodoniModa-OFL.txt",
+      "targetPath": "assets/fonts/BodoniModa-OFL.txt",
+      "sourceSha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046",
+      "sha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/BodoniModa-Regular.ttf",
+      "targetPath": "assets/fonts/BodoniModa-Regular.ttf",
+      "sourceSha256": "0a02b2f64428a8e690dcf27b34aa01b2b675fb0a5ea6edd2ee89e378174b49d9",
+      "sha256": "0a02b2f64428a8e690dcf27b34aa01b2b675fb0a5ea6edd2ee89e378174b49d9",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/DMSans-Bold.ttf",
+      "targetPath": "assets/fonts/DMSans-Bold.ttf",
+      "sourceSha256": "dc8e71c07e0eb450758b9b0aebc5fbf1f528ce983b1231359e564763eaa904da",
+      "sha256": "dc8e71c07e0eb450758b9b0aebc5fbf1f528ce983b1231359e564763eaa904da",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/DMSans-OFL.txt",
+      "targetPath": "assets/fonts/DMSans-OFL.txt",
+      "sourceSha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+      "sha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/DMSans-Regular.ttf",
+      "targetPath": "assets/fonts/DMSans-Regular.ttf",
+      "sourceSha256": "0b3b3e2bc9d636a29a1f64f01d65c6d30b1c3b4ed2c05be3f732bc340b65136e",
+      "sha256": "0b3b3e2bc9d636a29a1f64f01d65c6d30b1c3b4ed2c05be3f732bc340b65136e",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/NotoSansSC-Bold.subset.otf",
+      "targetPath": "assets/fonts/NotoSansSC-Bold.subset.otf",
+      "sourceSha256": "70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a",
+      "sha256": "70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/NotoSansSC-OFL.txt",
+      "targetPath": "assets/fonts/NotoSansSC-OFL.txt",
+      "sourceSha256": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded",
+      "sha256": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/NotoSansSC-Regular.subset.otf",
+      "targetPath": "assets/fonts/NotoSansSC-Regular.subset.otf",
+      "sourceSha256": "bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8",
+      "sha256": "bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/NotoSerifSC-OFL.txt",
+      "targetPath": "assets/fonts/NotoSerifSC-OFL.txt",
+      "sourceSha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6",
+      "sha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/NotoSerifSC-Variable.subset.woff2",
+      "targetPath": "assets/fonts/NotoSerifSC-Variable.subset.woff2",
+      "sourceSha256": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae",
+      "sha256": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/README.md",
+      "targetPath": "assets/fonts/README.md",
+      "sourceSha256": "bd333ef0f9eca95c4b2a2181c0a58523000d56ee0c214ed1e70155a08efcef3b",
+      "sha256": "bd333ef0f9eca95c4b2a2181c0a58523000d56ee0c214ed1e70155a08efcef3b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/sources/BodoniModa-OFL.txt",
+      "targetPath": "assets/fonts/sources/BodoniModa-OFL.txt",
+      "sourceSha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046",
+      "sha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/sources/BodoniModa.ttf",
+      "targetPath": "assets/fonts/sources/BodoniModa.ttf",
+      "sourceSha256": "550f5e34ee0a828d7941b1fe9bc58b34e5260d3f33a61532e6d0a0114e79a5cf",
+      "sha256": "550f5e34ee0a828d7941b1fe9bc58b34e5260d3f33a61532e6d0a0114e79a5cf",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/sources/DMSans-OFL.txt",
+      "targetPath": "assets/fonts/sources/DMSans-OFL.txt",
+      "sourceSha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+      "sha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/fonts/sources/DMSans.ttf",
+      "targetPath": "assets/fonts/sources/DMSans.ttf",
+      "sourceSha256": "8cd08d97e89c24d0aa92edd2f0f4c8ee6195eee9b7c9f154865a58b02f0c1c0d",
+      "sha256": "8cd08d97e89c24d0aa92edd2f0f4c8ee6195eee9b7c9f154865a58b02f0c1c0d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/anna-atkins-ferns.jpg",
+      "targetPath": "assets/photos/anna-atkins-ferns.jpg",
+      "sourceSha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1",
+      "sha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/atelier-still-life.jpg",
+      "targetPath": "assets/photos/atelier-still-life.jpg",
+      "sourceSha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839",
+      "sha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/coffee-still-life.jpg",
+      "targetPath": "assets/photos/coffee-still-life.jpg",
+      "sourceSha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763",
+      "sha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/manifest.json",
+      "targetPath": "assets/photos/manifest.json",
+      "sourceSha256": "1967dd774402f1716e30f321e5f4b96c54300b3e1419120c29f1fecefd66b152",
+      "sha256": "1967dd774402f1716e30f321e5f4b96c54300b3e1419120c29f1fecefd66b152",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/october-provenance.json",
+      "targetPath": "assets/photos/october-provenance.json",
+      "sourceSha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d",
+      "sha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/october-still-life.jpg",
+      "targetPath": "assets/photos/october-still-life.jpg",
+      "sourceSha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381",
+      "sha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/premium-prompts.json",
+      "targetPath": "assets/photos/premium-prompts.json",
+      "sourceSha256": "fb473a6b57c44c93ec5da04ec6e7650d39d01ea61f32af131798a93d4800ae7f",
+      "sha256": "fb473a6b57c44c93ec5da04ec6e7650d39d01ea61f32af131798a93d4800ae7f",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/premium-provenance.json",
+      "targetPath": "assets/photos/premium-provenance.json",
+      "sourceSha256": "34614c361e83f3150453a18a28ff2726111005cd58356f69dd7c5c8ca6728e97",
+      "sha256": "34614c361e83f3150453a18a28ff2726111005cd58356f69dd7c5c8ca6728e97",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/PREMIUM.md",
+      "targetPath": "assets/photos/PREMIUM.md",
+      "sourceSha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e",
+      "sha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/view-poster/assets/photos/README.md",
+      "targetPath": "assets/photos/README.md",
+      "sourceSha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6",
+      "sha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/codec-licenses/BROTLI-LICENSE",
+      "targetPath": "assets/text-runtime/codec-licenses/BROTLI-LICENSE",
+      "sourceSha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+      "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/codec-licenses/WOFF2-LICENSE",
+      "targetPath": "assets/text-runtime/codec-licenses/WOFF2-LICENSE",
+      "sourceSha256": "d42a3e363d99da22b860ab760faa37dfa9781d74c9f3ed634d05109081616513",
+      "sha256": "d42a3e363d99da22b860ab760faa37dfa9781d74c9f3ed634d05109081616513",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/codec.wasm",
+      "targetPath": "assets/text-runtime/codec.wasm",
+      "sourceSha256": "e919fe1e06321a2d6ec20757b42ca6de1d672fcae142bc7ea01f00cf88618d9c",
+      "sha256": "e919fe1e06321a2d6ec20757b42ca6de1d672fcae142bc7ea01f00cf88618d9c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/harfbuzz-build.json",
+      "targetPath": "assets/text-runtime/harfbuzz-build.json",
+      "sourceSha256": "8f084baa9ff7d45ef5a430dbe462013835dfb37be963f1abf5f2ec5055863756",
+      "sha256": "8f084baa9ff7d45ef5a430dbe462013835dfb37be963f1abf5f2ec5055863756",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/HarfBuzz-COPYING.txt",
+      "targetPath": "assets/text-runtime/HarfBuzz-COPYING.txt",
+      "sourceSha256": "bd836c0ddca8ea0bab54a03cd32b6ff7256cbb3840fca2edc1249a4ed92c5b02",
+      "sha256": "bd836c0ddca8ea0bab54a03cd32b6ff7256cbb3840fca2edc1249a4ed92c5b02",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/harfbuzz.wasm",
+      "targetPath": "assets/text-runtime/harfbuzz.wasm",
+      "sourceSha256": "839486c4ae4447a8df45222d0e60784989a282469559ef10c20dea1beb199043",
+      "sha256": "839486c4ae4447a8df45222d0e60784989a282469559ef10c20dea1beb199043",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/harfbuzzjs-LICENSE.txt",
+      "targetPath": "assets/text-runtime/harfbuzzjs-LICENSE.txt",
+      "sourceSha256": "82237bab4824085f8987a0c12b7bac6a6af8d4d934c9e19fbb5a9ff263a4fa88",
+      "sha256": "82237bab4824085f8987a0c12b7bac6a6af8d4d934c9e19fbb5a9ff263a4fa88",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/Apache-2.0.txt",
+      "targetPath": "assets/text-runtime/js-licenses/Apache-2.0.txt",
+      "sourceSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/base64-js-0.0.8.txt",
+      "targetPath": "assets/text-runtime/js-licenses/base64-js-0.0.8.txt",
+      "sourceSha256": "136239d1783a151cdbf6fd7935dd945082b9d0ee2cbb8497cc0ae49e8a743a47",
+      "sha256": "136239d1783a151cdbf6fd7935dd945082b9d0ee2cbb8497cc0ae49e8a743a47",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/base64-js-1.5.1.txt",
+      "targetPath": "assets/text-runtime/js-licenses/base64-js-1.5.1.txt",
+      "sourceSha256": "5b37224c080cdcc97c871ada971c224e9926370fe74f11b539aa1cf9f3b1aca1",
+      "sha256": "5b37224c080cdcc97c871ada971c224e9926370fe74f11b539aa1cf9f3b1aca1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/bidi-js-1.0.3.txt",
+      "targetPath": "assets/text-runtime/js-licenses/bidi-js-1.0.3.txt",
+      "sourceSha256": "49d4d143fed599deb502a0fe6e02f49832f87e9a3a4cd0502e469596d50faa6d",
+      "sha256": "49d4d143fed599deb502a0fe6e02f49832f87e9a3a4cd0502e469596d50faa6d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/brotli-1.3.3-decoder-notice.txt",
+      "targetPath": "assets/text-runtime/js-licenses/brotli-1.3.3-decoder-notice.txt",
+      "sourceSha256": "64a30a4769143c40f92048731bc51f0882ad7f7d11562bb0fda50f4596043c20",
+      "sha256": "64a30a4769143c40f92048731bc51f0882ad7f7d11562bb0fda50f4596043c20",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/brotli-1.3.3-package.json",
+      "targetPath": "assets/text-runtime/js-licenses/brotli-1.3.3-package.json",
+      "sourceSha256": "387b47d00ea96cab9b4c521629fbcdc7621053ac061812526f3c69700924cef5",
+      "sha256": "387b47d00ea96cab9b4c521629fbcdc7621053ac061812526f3c69700924cef5",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/linebreak-1.1.0.txt",
+      "targetPath": "assets/text-runtime/js-licenses/linebreak-1.1.0.txt",
+      "sourceSha256": "cf22b8198f0886a8d4626121579114f23141070e1fceab02ab3c1c361e163440",
+      "sha256": "cf22b8198f0886a8d4626121579114f23141070e1fceab02ab3c1c361e163440",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/noble-hashes-2.4.0.txt",
+      "targetPath": "assets/text-runtime/js-licenses/noble-hashes-2.4.0.txt",
+      "sourceSha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec",
+      "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/tiny-inflate-1.0.3.txt",
+      "targetPath": "assets/text-runtime/js-licenses/tiny-inflate-1.0.3.txt",
+      "sourceSha256": "c0df7f551401f8f80197ff31bf69b8cd23727d127423403282514d242a3ab132",
+      "sha256": "c0df7f551401f8f80197ff31bf69b8cd23727d127423403282514d242a3ab132",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/Unicode-13.0.0-ReadMe.txt",
+      "targetPath": "assets/text-runtime/js-licenses/Unicode-13.0.0-ReadMe.txt",
+      "sourceSha256": "953c06b1383b4d33453cd235dc1127d9109f7eca3996dfd847f261819b4d6c3d",
+      "sha256": "953c06b1383b4d33453cd235dc1127d9109f7eca3996dfd847f261819b4d6c3d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/Unicode-14.0.0-ReadMe.txt",
+      "targetPath": "assets/text-runtime/js-licenses/Unicode-14.0.0-ReadMe.txt",
+      "sourceSha256": "7316825946e47cdfb77f6c9037c611d74d58b2e55761ea0d6dfa162fa07a926a",
+      "sha256": "7316825946e47cdfb77f6c9037c611d74d58b2e55761ea0d6dfa162fa07a926a",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/Unicode-17.0.0-ReadMe.txt",
+      "targetPath": "assets/text-runtime/js-licenses/Unicode-17.0.0-ReadMe.txt",
+      "sourceSha256": "9fe1a90bd32659d7953616283dc2bffaa165518aae9ace026040c42c559ba606",
+      "sha256": "9fe1a90bd32659d7953616283dc2bffaa165518aae9ace026040c42c559ba606",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/Unicode-DFS-2016.txt",
+      "targetPath": "assets/text-runtime/js-licenses/Unicode-DFS-2016.txt",
+      "sourceSha256": "80b381b2f157c31e7f3222bdb932bda9fbd7b335e888beec56820fb2993363de",
+      "sha256": "80b381b2f157c31e7f3222bdb932bda9fbd7b335e888beec56820fb2993363de",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/Unicode-License-v3.txt",
+      "targetPath": "assets/text-runtime/js-licenses/Unicode-License-v3.txt",
+      "sourceSha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/unicode-segmentation_MIT.txt",
+      "targetPath": "assets/text-runtime/js-licenses/unicode-segmentation_MIT.txt",
+      "sourceSha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0",
+      "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/unicode-segmenter-0.17.3.txt",
+      "targetPath": "assets/text-runtime/js-licenses/unicode-segmenter-0.17.3.txt",
+      "sourceSha256": "c6870e61278ca4af52f28b3ed644780d460bcd4ed927ebeb2a9555cb353b7aaa",
+      "sha256": "c6870e61278ca4af52f28b3ed644780d460bcd4ed927ebeb2a9555cb353b7aaa",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/unicode-trie-2.0.0.txt",
+      "targetPath": "assets/text-runtime/js-licenses/unicode-trie-2.0.0.txt",
+      "sourceSha256": "43439dbd4f43837aadab215cdbe5a422cc6323a50c4ea84d8d6bbc3671666a1d",
+      "sha256": "43439dbd4f43837aadab215cdbe5a422cc6323a50c4ea84d8d6bbc3671666a1d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/js-licenses/web-font-codecs-core-0.3.2.txt",
+      "targetPath": "assets/text-runtime/js-licenses/web-font-codecs-core-0.3.2.txt",
+      "sourceSha256": "b51262d55bb714894570a7e7545fbd86f7142a3c8743647cf155a7dae6f72114",
+      "sha256": "b51262d55bb714894570a7e7545fbd86f7142a3c8743647cf155a7dae6f72114",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/manifest.json",
+      "targetPath": "assets/text-runtime/manifest.json",
+      "sourceSha256": "d564713ff781e51455c09288731921a2bf07c71c93114101e1444cfadf10eeb5",
+      "sha256": "d564713ff781e51455c09288731921a2bf07c71c93114101e1444cfadf10eeb5",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/notices.json",
+      "targetPath": "assets/text-runtime/notices.json",
+      "sourceSha256": "55af143619f8998b7820d79ba69f771b925ab5997f7abae8489ef5e2247f1374",
+      "sha256": "55af143619f8998b7820d79ba69f771b925ab5997f7abae8489ef5e2247f1374",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/README.md",
+      "targetPath": "assets/text-runtime/README.md",
+      "sourceSha256": "22a4a0a434eec6e2972c98e070cf2fa34d50e051e1b53b13e5d39ed19b3f34bf",
+      "sha256": "22a4a0a434eec6e2972c98e070cf2fa34d50e051e1b53b13e5d39ed19b3f34bf",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/toolchain-licenses/compiler-rt.txt",
+      "targetPath": "assets/text-runtime/toolchain-licenses/compiler-rt.txt",
+      "sourceSha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d",
+      "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/toolchain-licenses/emscripten.txt",
+      "targetPath": "assets/text-runtime/toolchain-licenses/emscripten.txt",
+      "sourceSha256": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86",
+      "sha256": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/toolchain-licenses/harfbuzz-musl.txt",
+      "targetPath": "assets/text-runtime/toolchain-licenses/harfbuzz-musl.txt",
+      "sourceSha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+      "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/toolchain-licenses/libcxx.txt",
+      "targetPath": "assets/text-runtime/toolchain-licenses/libcxx.txt",
+      "sourceSha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+      "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/toolchain-licenses/libcxxabi.txt",
+      "targetPath": "assets/text-runtime/toolchain-licenses/libcxxabi.txt",
+      "sourceSha256": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c",
+      "sha256": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/toolchain-licenses/llvm-libc.txt",
+      "targetPath": "assets/text-runtime/toolchain-licenses/llvm-libc.txt",
+      "sourceSha256": "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47",
+      "sha256": "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/toolchain-licenses/musl.txt",
+      "targetPath": "assets/text-runtime/toolchain-licenses/musl.txt",
+      "sourceSha256": "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b",
+      "sha256": "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/viiiffffffi.wasm",
+      "targetPath": "assets/text-runtime/viiiffffffi.wasm",
+      "sourceSha256": "f31e99256848d04407cbe370abcca1a0fa674788d827575c6e6b39ba50acdc5c",
+      "sha256": "f31e99256848d04407cbe370abcca1a0fa674788d827575c6e6b39ba50acdc5c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/viiiffffi.wasm",
+      "targetPath": "assets/text-runtime/viiiffffi.wasm",
+      "sourceSha256": "cfaf1ce5afa655c08211e40063aaef9057419477395ce9eec21deb6406221a56",
+      "sha256": "cfaf1ce5afa655c08211e40063aaef9057419477395ce9eec21deb6406221a56",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/viiiffi.wasm",
+      "targetPath": "assets/text-runtime/viiiffi.wasm",
+      "sourceSha256": "f8db20e602de57a7e2db9bbec79818dc84641fcade04320ff20e4efe35313f3c",
+      "sha256": "f8db20e602de57a7e2db9bbec79818dc84641fcade04320ff20e4efe35313f3c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/viiii.wasm",
+      "targetPath": "assets/text-runtime/viiii.wasm",
+      "sourceSha256": "ba91fb0d020dad1faf352b10ebfde147a0311d56cbd4da234246a82aae5fa597",
+      "sha256": "ba91fb0d020dad1faf352b10ebfde147a0311d56cbd4da234246a82aae5fa597",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/woff2-codec-LICENSE.txt",
+      "targetPath": "assets/text-runtime/woff2-codec-LICENSE.txt",
+      "sourceSha256": "b51262d55bb714894570a7e7545fbd86f7142a3c8743647cf155a7dae6f72114",
+      "sha256": "b51262d55bb714894570a7e7545fbd86f7142a3c8743647cf155a7dae6f72114",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/assets/text-runtime/woff2-codec-NOTICES.md",
+      "targetPath": "assets/text-runtime/woff2-codec-NOTICES.md",
+      "sourceSha256": "36ced74186f6d811f0a6e934a7596b88a2218b2d4bd3936c3c5b996b655abee3",
+      "sha256": "36ced74186f6d811f0a6e934a7596b88a2218b2d4bd3936c3c5b996b655abee3",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "LICENSE",
+      "targetPath": "LICENSE",
+      "sourceSha256": "5f2b561f3f4bb997a034d4ddb6a7b10af08b2a00f04e5867ef6f73b724f2831c",
+      "sha256": "5f2b561f3f4bb997a034d4ddb6a7b10af08b2a00f04e5867ef6f73b724f2831c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/agent-check.ts",
+      "targetPath": "src/upstream/agent-check.ts",
+      "sourceSha256": "54f894e81cbdba32f4671ec630b9443a2183c83c21059b01b31b5beefa5e4126",
+      "sha256": "54f894e81cbdba32f4671ec630b9443a2183c83c21059b01b31b5beefa5e4126",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/builtin-font-assets.ts",
+      "targetPath": "src/upstream/builtin-font-assets.ts",
+      "sourceSha256": "40e9b03ac3e5b66f5b4e0b4840a9823517bbbc62132e714d4c35c7f05077d427",
+      "sha256": "40e9b03ac3e5b66f5b4e0b4840a9823517bbbc62132e714d4c35c7f05077d427",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/contract-v1.ts",
+      "targetPath": "src/upstream/contract-v1.ts",
+      "sourceSha256": "ee76c370d758fb4c514dcec4040b762ce152118deee78877bdc914a68b0ee4e0",
+      "sha256": "ee76c370d758fb4c514dcec4040b762ce152118deee78877bdc914a68b0ee4e0",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/contract-v2.ts",
+      "targetPath": "src/upstream/contract-v2.ts",
+      "sourceSha256": "d00816d22494a5190116891499ea0719b0f3578088cd06e7e80e597974215eb8",
+      "sha256": "d00816d22494a5190116891499ea0719b0f3578088cd06e7e80e597974215eb8",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/contract-v3.ts",
+      "targetPath": "src/upstream/contract-v3.ts",
+      "sourceSha256": "10def210ed689b9561df5d45c9aec8b9f7acd29ec9246c2cd609caff7edb6369",
+      "sha256": "10def210ed689b9561df5d45c9aec8b9f7acd29ec9246c2cd609caff7edb6369",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/contract-v4.ts",
+      "targetPath": "src/upstream/contract-v4.ts",
+      "sourceSha256": "5c7ea68b45620dc3605afa7b70047f416cc2f4fc3b7d33d64faa04286f4f0fb5",
+      "sha256": "5c7ea68b45620dc3605afa7b70047f416cc2f4fc3b7d33d64faa04286f4f0fb5",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/contract.ts",
+      "targetPath": "src/upstream/contract.ts",
+      "sourceSha256": "fcd453212e146cea78279fb806cfa57cf3b0021cce0ae194e3df92fd645e41a6",
+      "sha256": "fcd453212e146cea78279fb806cfa57cf3b0021cce0ae194e3df92fd645e41a6",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/curated-templates.ts",
+      "targetPath": "src/upstream/curated-templates.ts",
+      "sourceSha256": "354de339957a4c07e59971ef5f1c27a8aafb8b11b08ad68fb666bf1aafc5485d",
+      "sha256": "354de339957a4c07e59971ef5f1c27a8aafb8b11b08ad68fb666bf1aafc5485d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/image-header.ts",
+      "targetPath": "src/upstream/image-header.ts",
+      "sourceSha256": "517801f1b0cc5762c1deb9d16f14030273a005ecd701274d9e1b4800c76e21b3",
+      "sha256": "517801f1b0cc5762c1deb9d16f14030273a005ecd701274d9e1b4800c76e21b3",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/merge-v4-common.ts",
+      "targetPath": "src/upstream/merge-v4-common.ts",
+      "sourceSha256": "27fc44407c2c9085e5daea1c33be89f63aff91740f848f648df7494edbff83cf",
+      "sha256": "27fc44407c2c9085e5daea1c33be89f63aff91740f848f648df7494edbff83cf",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/merge-v4-locks.ts",
+      "targetPath": "src/upstream/merge-v4-locks.ts",
+      "sourceSha256": "4b7298ddc24646485ea80000067cbeb93fe35593b0f55581e001e729a18c3b12",
+      "sha256": "4b7298ddc24646485ea80000067cbeb93fe35593b0f55581e001e729a18c3b12",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/merge-v4-resources.ts",
+      "targetPath": "src/upstream/merge-v4-resources.ts",
+      "sourceSha256": "5129ce37d1906ca7569d801fb287bbb92cdad34002d3fdedec423bbc5f0a0696",
+      "sha256": "5129ce37d1906ca7569d801fb287bbb92cdad34002d3fdedec423bbc5f0a0696",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/merge-v4-structure.ts",
+      "targetPath": "src/upstream/merge-v4-structure.ts",
+      "sourceSha256": "e00cc9cc1a911f5d4a13f8689e5fd19ece1f9eb197736a8728263962f0365efa",
+      "sha256": "e00cc9cc1a911f5d4a13f8689e5fd19ece1f9eb197736a8728263962f0365efa",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/merge-v4-types.ts",
+      "targetPath": "src/upstream/merge-v4-types.ts",
+      "sourceSha256": "c3fee8a51620ed16a95eaa5a009366f03ecf9be2a8eccc7696dc568e2a9917af",
+      "sha256": "c3fee8a51620ed16a95eaa5a009366f03ecf9be2a8eccc7696dc568e2a9917af",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/merge-v4.ts",
+      "targetPath": "src/upstream/merge-v4.ts",
+      "sourceSha256": "4eb074682883f95f27c34669b7a8915a8d4bfbe8d7efc79cabc40c64b298a0ac",
+      "sha256": "4eb074682883f95f27c34669b7a8915a8d4bfbe8d7efc79cabc40c64b298a0ac",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/migrations.ts",
+      "targetPath": "src/upstream/migrations.ts",
+      "sourceSha256": "d33eb5b154d7d6769b4f0b42fe287f7faef722ff40a77957abc01813025fcc6e",
+      "sha256": "d33eb5b154d7d6769b4f0b42fe287f7faef722ff40a77957abc01813025fcc6e",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/model-v1.ts",
+      "targetPath": "src/upstream/model-v1.ts",
+      "sourceSha256": "d5f07c54a401bdd4f2b0bdc82fe0aecd15d19fd01d360d361705b1f49ae40a04",
+      "sha256": "1b71d79e1971c99161c4ed9cb102d77c2e5574b18b2461894751ca8a8455c940",
+      "transformation": "identity",
+      "preAdaptationSha256": "d5f07c54a401bdd4f2b0bdc82fe0aecd15d19fd01d360d361705b1f49ae40a04",
+      "adaptations": [
+        "explicit-omitted-snapshot-blob"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/model-v2.ts",
+      "targetPath": "src/upstream/model-v2.ts",
+      "sourceSha256": "567fb46b38324cd81b5108fe80305de0710b926163ac2f76a5835a6532548c01",
+      "sha256": "d661f8db390340e31eec682ec78da9d95c7f3e3456241fb29e151f335708140e",
+      "transformation": "identity",
+      "preAdaptationSha256": "567fb46b38324cd81b5108fe80305de0710b926163ac2f76a5835a6532548c01",
+      "adaptations": [
+        "explicit-omitted-snapshot-blob"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/model-v3.ts",
+      "targetPath": "src/upstream/model-v3.ts",
+      "sourceSha256": "0564b950fa1eb99e1885102bff942993014d85cfd7e5acfa8ffac0d6bc902b3b",
+      "sha256": "55d475fa267885eefcd379ce3bd3f9c452880029272408c0b39df0cf448795b5",
+      "transformation": "identity",
+      "preAdaptationSha256": "0564b950fa1eb99e1885102bff942993014d85cfd7e5acfa8ffac0d6bc902b3b",
+      "adaptations": [
+        "explicit-omitted-snapshot-blob"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/model-v4.ts",
+      "targetPath": "src/upstream/model-v4.ts",
+      "sourceSha256": "6c7c669f31851301b37b9596b5ac01e4d77569ad586c5c2f115f7f7a6f2b8cff",
+      "sha256": "6c7c669f31851301b37b9596b5ac01e4d77569ad586c5c2f115f7f7a6f2b8cff",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/model.ts",
+      "targetPath": "src/upstream/model.ts",
+      "sourceSha256": "4c0f1da76b48378a1a90268f892e7c4bd767ee9e972f41592268e1c6f8e33c8c",
+      "sha256": "fc024f3aa1d55b0af3422a4fa475ab7aa3d290f79b2e6efc73e7f02a49991129",
+      "transformation": "identity",
+      "preAdaptationSha256": "4c0f1da76b48378a1a90268f892e7c4bd767ee9e972f41592268e1c6f8e33c8c",
+      "adaptations": [
+        "explicit-omitted-v4-snapshot-blobs"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/native.ts",
+      "targetPath": "src/upstream/native.ts",
+      "sourceSha256": "c575650e8a93049eaf50c6b5adbb7c6e67e298d93c2fd824608043005499cb61",
+      "sha256": "c575650e8a93049eaf50c6b5adbb7c6e67e298d93c2fd824608043005499cb61",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/operations-v3.ts",
+      "targetPath": "src/upstream/operations-v3.ts",
+      "sourceSha256": "ed9d310cad049b5bf0dddf1a03924b4453eeb4435b103e799faa965fe74ac4e5",
+      "sha256": "ed9d310cad049b5bf0dddf1a03924b4453eeb4435b103e799faa965fe74ac4e5",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/operations-v4.ts",
+      "targetPath": "src/upstream/operations-v4.ts",
+      "sourceSha256": "d6b616d08aadf64b61386da7b9a06ed6a57a695f33ea8cf23fa660ab1e49cbed",
+      "sha256": "d6b616d08aadf64b61386da7b9a06ed6a57a695f33ea8cf23fa660ab1e49cbed",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/operations.ts",
+      "targetPath": "src/upstream/operations.ts",
+      "sourceSha256": "e353e50edefb92b2b8aad06585d67137cdd9f1eefffef87ac82658e3dc9454c0",
+      "sha256": "e353e50edefb92b2b8aad06585d67137cdd9f1eefffef87ac82658e3dc9454c0",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/paint.ts",
+      "targetPath": "src/upstream/paint.ts",
+      "sourceSha256": "511d31f398f618da96e400d078de1d53706e31e9a881f3b08cb16055cb5a2af8",
+      "sha256": "511d31f398f618da96e400d078de1d53706e31e9a881f3b08cb16055cb5a2af8",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/path-geometry.ts",
+      "targetPath": "src/upstream/path-geometry.ts",
+      "sourceSha256": "15f46d90dfefab9938f2b34928e51c2ceb19fc380dcded295355afa71e1da00b",
+      "sha256": "15f46d90dfefab9938f2b34928e51c2ceb19fc380dcded295355afa71e1da00b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/photography-templates.ts",
+      "targetPath": "src/upstream/photography-templates.ts",
+      "sourceSha256": "cecd7b6fd1c6a243fc02d69d008455939b26955a5e94f3b439477d66dcb52706",
+      "sha256": "cecd7b6fd1c6a243fc02d69d008455939b26955a5e94f3b439477d66dcb52706",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/premium-coffee-set.ts",
+      "targetPath": "src/upstream/premium-coffee-set.ts",
+      "sourceSha256": "7b2beeff4a2494962814b6e886ee6d1c395af2f44f7341ee151befead7f2c041",
+      "sha256": "7b2beeff4a2494962814b6e886ee6d1c395af2f44f7341ee151befead7f2c041",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/premium-editorial-set.ts",
+      "targetPath": "src/upstream/premium-editorial-set.ts",
+      "sourceSha256": "7b5bdddabea8a84cc3ac70fb2e79bda395c71a7998a979ccc03d7e86e3a3fda8",
+      "sha256": "7b5bdddabea8a84cc3ac70fb2e79bda395c71a7998a979ccc03d7e86e3a3fda8",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/premium-exhibition-set.ts",
+      "targetPath": "src/upstream/premium-exhibition-set.ts",
+      "sourceSha256": "083de0f0de0bf96d7a181ef7b6033f049749ffd4864c3e1a3dd52c7978821e09",
+      "sha256": "083de0f0de0bf96d7a181ef7b6033f049749ffd4864c3e1a3dd52c7978821e09",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/premium-set-layout.ts",
+      "targetPath": "src/upstream/premium-set-layout.ts",
+      "sourceSha256": "fa75c64f2fa564a12e6aad0938ec90abc0c8efdf78bf0732da16619b3c08d959",
+      "sha256": "fa75c64f2fa564a12e6aad0938ec90abc0c8efdf78bf0732da16619b3c08d959",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/premium-template-sets.ts",
+      "targetPath": "src/upstream/premium-template-sets.ts",
+      "sourceSha256": "39dc42184d9b08a95ba3f546608b7cb635fe5e723dad6f98aa371938537ecd80",
+      "sha256": "39dc42184d9b08a95ba3f546608b7cb635fe5e723dad6f98aa371938537ecd80",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/premium-templates.ts",
+      "targetPath": "src/upstream/premium-templates.ts",
+      "sourceSha256": "d26f5748df5e2d901ba4042ee33e3f851d7ab7a718592e7196701356b6ab143b",
+      "sha256": "d26f5748df5e2d901ba4042ee33e3f851d7ab7a718592e7196701356b6ab143b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/resources.ts",
+      "targetPath": "src/upstream/resources.ts",
+      "sourceSha256": "04b1b62c1e9eac648fa1c085865adad45c359895ff89fcdb08797286f8821ec7",
+      "sha256": "04b1b62c1e9eac648fa1c085865adad45c359895ff89fcdb08797286f8821ec7",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/rich-text.ts",
+      "targetPath": "src/upstream/rich-text.ts",
+      "sourceSha256": "2f0b1641b0fb0273180dc5012e9b18d75ec4e9aaa1268d9a195b473d94826442",
+      "sha256": "2f0b1641b0fb0273180dc5012e9b18d75ec4e9aaa1268d9a195b473d94826442",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/snapshot-budget.ts",
+      "targetPath": "src/upstream/snapshot-budget.ts",
+      "sourceSha256": "7582485cc1327a316a5f0d2e00653d4a2f1034c6d45f621bebcc08654f641f03",
+      "sha256": "7582485cc1327a316a5f0d2e00653d4a2f1034c6d45f621bebcc08654f641f03",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/template-application.ts",
+      "targetPath": "src/upstream/template-application.ts",
+      "sourceSha256": "de9fb3383007105b58287de304bb9953dca3e70309b340c26a72adbf01d6cc63",
+      "sha256": "de9fb3383007105b58287de304bb9953dca3e70309b340c26a72adbf01d6cc63",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/template-assets.ts",
+      "targetPath": "src/upstream/template-assets.ts",
+      "sourceSha256": "9f6f7706402cc194900962229e5b5aafdf3182f54564bba904bdf98852d2669e",
+      "sha256": "9f6f7706402cc194900962229e5b5aafdf3182f54564bba904bdf98852d2669e",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/template-sets.ts",
+      "targetPath": "src/upstream/template-sets.ts",
+      "sourceSha256": "34f128bfe1887ecf9bc63ad06bba563d2a123c737c2301764aa65a086c5db2df",
+      "sha256": "34f128bfe1887ecf9bc63ad06bba563d2a123c737c2301764aa65a086c5db2df",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/template.ts",
+      "targetPath": "src/upstream/template.ts",
+      "sourceSha256": "87a6df94a12750a2589b3f722663eb1c4258cc1013456a757bc80aa0aa0ea320",
+      "sha256": "87a6df94a12750a2589b3f722663eb1c4258cc1013456a757bc80aa0aa0ea320",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-compositions.ts",
+      "targetPath": "src/upstream/text-compositions.ts",
+      "sourceSha256": "f0ef371243be9b39bdf479acaf86e0ec10063de29046d5dcfef9d2358418131e",
+      "sha256": "f0ef371243be9b39bdf479acaf86e0ec10063de29046d5dcfef9d2358418131e",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/deterministic-trig.ts",
+      "targetPath": "src/upstream/text-layout/deterministic-trig.ts",
+      "sourceSha256": "a8899517b44874c5e1f20638e3edff845af83549c2506664b9a98d88aa24511b",
+      "sha256": "9442f3f6976b3c44ac91b2b3ef997f7d831ff99e08573de40e6bd6df2c0b466b",
+      "transformation": "identity",
+      "preAdaptationSha256": "a8899517b44874c5e1f20638e3edff845af83549c2506664b9a98d88aa24511b",
+      "adaptations": [
+        "equal-ieee-double-literal"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/font-inspection.ts",
+      "targetPath": "src/upstream/text-layout/font-inspection.ts",
+      "sourceSha256": "41f8d8131adcd163495d2a3a84795275031c50e7d384ef6b72f65508c1752b65",
+      "sha256": "1d0dfbdee8820a1c6b411081025d44dd74ebdeed0cba068448503a28efe29f7d",
+      "transformation": "identity",
+      "preAdaptationSha256": "41f8d8131adcd163495d2a3a84795275031c50e7d384ef6b72f65508c1752b65",
+      "adaptations": [
+        "equivalent-font-name-control-check"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/fonts.ts",
+      "targetPath": "src/upstream/text-layout/fonts.ts",
+      "sourceSha256": "b1ff7e0236025810840fbcae00d2b2eb97b265c7a2c0c048b74d892ec7900103",
+      "sha256": "b1ff7e0236025810840fbcae00d2b2eb97b265c7a2c0c048b74d892ec7900103",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/geometry.ts",
+      "targetPath": "src/upstream/text-layout/geometry.ts",
+      "sourceSha256": "968c9215a6a9a11535792b27cca10a487e56472732f2afcee4a62ee76d33f86b",
+      "sha256": "968c9215a6a9a11535792b27cca10a487e56472732f2afcee4a62ee76d33f86b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/identity.ts",
+      "targetPath": "src/upstream/text-layout/identity.ts",
+      "sourceSha256": "d2c36fb8a40215d7da1cc9917486ed9c55f327affc7b0ec774b6f64d20b03cfe",
+      "sha256": "d2c36fb8a40215d7da1cc9917486ed9c55f327affc7b0ec774b6f64d20b03cfe",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/index.ts",
+      "targetPath": "src/upstream/text-layout/index.ts",
+      "sourceSha256": "7dbfa6e72827a5c0c0f458e7a3a726eee469fbdbc14ab345ad31cca63b02ea81",
+      "sha256": "7dbfa6e72827a5c0c0f458e7a3a726eee469fbdbc14ab345ad31cca63b02ea81",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/layout.ts",
+      "targetPath": "src/upstream/text-layout/layout.ts",
+      "sourceSha256": "198761cdb872abccc182d64a9e4ad53a61e41ce9a5f1970b4f67f3bf37c4b7d7",
+      "sha256": "c662401d82c893403f2183f31581870260a756d89c3ef81b2596e4e19b0c0801",
+      "transformation": "identity",
+      "preAdaptationSha256": "198761cdb872abccc182d64a9e4ad53a61e41ce9a5f1970b4f67f3bf37c4b7d7",
+      "adaptations": [
+        "ambient-types-from-project-configuration",
+        "equivalent-hard-break-escapes",
+        "remove-unused-run-style-read",
+        "constant-previous-boundary"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/native-hb.ts",
+      "targetPath": "src/upstream/text-layout/native-hb.ts",
+      "sourceSha256": "0df94c6a78d1e3c1d29030ea4fb262563450191e3f275b97c843817fd902949f",
+      "sha256": "b682ae94c17ed4dedb3534ef1b7d0a9819f463af28d5cd0bd684c89d6191ea61",
+      "transformation": "identity",
+      "preAdaptationSha256": "0df94c6a78d1e3c1d29030ea4fb262563450191e3f275b97c843817fd902949f",
+      "adaptations": [
+        "native-exports-bind-after-instantiation",
+        "native-exports-before-constructors"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/scalar-bidi.ts",
+      "targetPath": "src/upstream/text-layout/scalar-bidi.ts",
+      "sourceSha256": "904c779e46afba5bf72d0ddb2d9dc6ea4a590b60369e801bedb8536497ba34fe",
+      "sha256": "be36ab2c9e82c5a84dca014d0bdc16f94439e6f017afce42ce84d88fb8570a4a",
+      "transformation": "identity",
+      "preAdaptationSha256": "904c779e46afba5bf72d0ddb2d9dc6ea4a590b60369e801bedb8536497ba34fe",
+      "adaptations": [
+        "ambient-types-from-project-configuration"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/types.ts",
+      "targetPath": "src/upstream/text-layout/types.ts",
+      "sourceSha256": "6c47f0d6c973d5e7671048c8b313b1b609c237b7f1a40c649a28f3a332b3bb9e",
+      "sha256": "6c47f0d6c973d5e7671048c8b313b1b609c237b7f1a40c649a28f3a332b3bb9e",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/unicode.ts",
+      "targetPath": "src/upstream/text-layout/unicode.ts",
+      "sourceSha256": "25b563fdac34a4342cdb264fc4d98ab26688a73cb2109a857bb6321ed4ac6bbf",
+      "sha256": "25b563fdac34a4342cdb264fc4d98ab26688a73cb2109a857bb6321ed4ac6bbf",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/text-layout/vendor-types.d.ts",
+      "targetPath": "src/upstream/text-layout/vendor-types.d.ts",
+      "sourceSha256": "c1457e7fce389ae6b055b1818210edb3d27993af54753c9fc63a70bd4107f0ec",
+      "sha256": "c1457e7fce389ae6b055b1818210edb3d27993af54753c9fc63a70bd4107f0ec",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/validation-v1.ts",
+      "targetPath": "src/upstream/validation-v1.ts",
+      "sourceSha256": "4c3f31c0bbd60a5a4e521e1e2fdb97ee4f089aa4fe6cc181171a74233537e2b3",
+      "sha256": "4c3f31c0bbd60a5a4e521e1e2fdb97ee4f089aa4fe6cc181171a74233537e2b3",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/validation-v2-internals.ts",
+      "targetPath": "src/upstream/validation-v2-internals.ts",
+      "sourceSha256": "6ee38a8662da218960b9b04d30915ff56657d7415848127674b81342595306d2",
+      "sha256": "6ee38a8662da218960b9b04d30915ff56657d7415848127674b81342595306d2",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/validation-v2.ts",
+      "targetPath": "src/upstream/validation-v2.ts",
+      "sourceSha256": "a65c80a5626755de9b2c5335f2f86e3e893f02ecc71aafe2f545f6e1f24d5383",
+      "sha256": "a65c80a5626755de9b2c5335f2f86e3e893f02ecc71aafe2f545f6e1f24d5383",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/validation-v3.ts",
+      "targetPath": "src/upstream/validation-v3.ts",
+      "sourceSha256": "7e04c59735d1923f94f08769387e4da4e5cf43dd618aa9064301c7448f553080",
+      "sha256": "7e04c59735d1923f94f08769387e4da4e5cf43dd618aa9064301c7448f553080",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/validation-v4.ts",
+      "targetPath": "src/upstream/validation-v4.ts",
+      "sourceSha256": "66507692253371b1b9b2dbda9fdad07ecca16ec06f4f63eee3d620aa35a7ace7",
+      "sha256": "50215abb8c1216ef9c328be0ae8cd90bdd645ead23a76574b868de4e3fb39f18",
+      "transformation": "identity",
+      "preAdaptationSha256": "66507692253371b1b9b2dbda9fdad07ecca16ec06f4f63eee3d620aa35a7ace7",
+      "adaptations": [
+        "explicit-omitted-image-blend"
+      ]
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/validation.ts",
+      "targetPath": "src/upstream/validation.ts",
+      "sourceSha256": "4d6c79d3f6537bf37a5773548495cd13646ebbeb3d8af8bf0dae50072582f08d",
+      "sha256": "4d6c79d3f6537bf37a5773548495cd13646ebbeb3d8af8bf0dae50072582f08d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/vector-icons.ts",
+      "targetPath": "src/upstream/vector-icons.ts",
+      "sourceSha256": "92d86da25cdaf798a8ae6d04496e16afc80ad1f87adcff000cffbf95fd27fd9f",
+      "sha256": "92d86da25cdaf798a8ae6d04496e16afc80ad1f87adcff000cffbf95fd27fd9f",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/visible-elements.ts",
+      "targetPath": "src/upstream/visible-elements.ts",
+      "sourceSha256": "48848f2af890ffa528094dac4160fbc2cff697f05592695082d8a163dc9f2cf5",
+      "sha256": "48848f2af890ffa528094dac4160fbc2cff697f05592695082d8a163dc9f2cf5",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "packages/doctype-poster/src/working-copy-identity.ts",
+      "targetPath": "src/upstream/working-copy-identity.ts",
+      "sourceSha256": "a61022c3f88f4d021c5f8e41d1d7c24c86552f314c2a0945ce0987699d3eb41f",
+      "sha256": "a61022c3f88f4d021c5f8e41d1d7c24c86552f314c2a0945ce0987699d3eb41f",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/m4-fonts/cff2-manifest.json",
+      "targetPath": "test/fixtures/m4-fonts/cff2-manifest.json",
+      "sourceSha256": "764c7843591c646f0f8695736091fe6cb6e4c7508eb0a7d4aedd9048bd93b2af",
+      "sha256": "764c7843591c646f0f8695736091fe6cb6e4c7508eb0a7d4aedd9048bd93b2af",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/m4-fonts/generate-cff2.py",
+      "targetPath": "test/fixtures/m4-fonts/generate-cff2.py",
+      "sourceSha256": "09174aeb805b51022faedbf3cfbc2782714c2af4a6d79cd8c1b78bf45f629664",
+      "sha256": "09174aeb805b51022faedbf3cfbc2782714c2af4a6d79cd8c1b78bf45f629664",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/m4-fonts/OFL.txt",
+      "targetPath": "test/fixtures/m4-fonts/OFL.txt",
+      "sourceSha256": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded",
+      "sha256": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/m4-fonts/PosterCFF2Fixture-Regular.otf",
+      "targetPath": "test/fixtures/m4-fonts/PosterCFF2Fixture-Regular.otf",
+      "sourceSha256": "fa8a72782e886d7467ee13583869560667d6d2cebbee0092bd5045c575bf5735",
+      "sha256": "fa8a72782e886d7467ee13583869560667d6d2cebbee0092bd5045c575bf5735",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/m4-fonts/README.md",
+      "targetPath": "test/fixtures/m4-fonts/README.md",
+      "sourceSha256": "cb5ceb0a18ca914adb61d0822342facc0e3f52ceb80662c1f4cca31c695a4549",
+      "sha256": "cb5ceb0a18ca914adb61d0822342facc0e3f52ceb80662c1f4cca31c695a4549",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/m5/pdf-capacity-scene.ts",
+      "targetPath": "test/fixtures/m5/pdf-capacity-scene.ts",
+      "sourceSha256": "7aa146c4557d23a6a53a7e5cec083047e32c6152972d1ddfa30e196f97f6b7c3",
+      "sha256": "7aa146c4557d23a6a53a7e5cec083047e32c6152972d1ddfa30e196f97f6b7c3",
+      "transformation": "fixture-import-paths-only"
+    },
+    {
+      "sourcePath": "tests/fixtures/m5/pdf-capacity.ts",
+      "targetPath": "test/fixtures/m5/pdf-capacity.ts",
+      "sourceSha256": "82b9146346468098d3675af9e5eb334c1e0a4cbcb9c9c57a90ac2679ec6b5943",
+      "sha256": "82b9146346468098d3675af9e5eb334c1e0a4cbcb9c9c57a90ac2679ec6b5943",
+      "transformation": "fixture-import-paths-only"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/assets/anna-atkins-ferns.jpg",
+      "targetPath": "test/fixtures/v1/assets/anna-atkins-ferns.jpg",
+      "sourceSha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1",
+      "sha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/assets/atelier-still-life.jpg",
+      "targetPath": "test/fixtures/v1/assets/atelier-still-life.jpg",
+      "sourceSha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839",
+      "sha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/assets/coffee-still-life.jpg",
+      "targetPath": "test/fixtures/v1/assets/coffee-still-life.jpg",
+      "sourceSha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763",
+      "sha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/assets/october-provenance.json",
+      "targetPath": "test/fixtures/v1/assets/october-provenance.json",
+      "sourceSha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d",
+      "sha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/assets/october-still-life.jpg",
+      "targetPath": "test/fixtures/v1/assets/october-still-life.jpg",
+      "sourceSha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381",
+      "sha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/assets/PREMIUM.md",
+      "targetPath": "test/fixtures/v1/assets/PREMIUM.md",
+      "sourceSha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e",
+      "sha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/assets/README.md",
+      "targetPath": "test/fixtures/v1/assets/README.md",
+      "sourceSha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6",
+      "sha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/clipboard-v1.txt",
+      "targetPath": "test/fixtures/v1/clipboard-v1.txt",
+      "sourceSha256": "5adfd978bd0158f6f5650a48c32465881d2dbec457f95f20a72f83c677d51a5c",
+      "sha256": "5adfd978bd0158f6f5650a48c32465881d2dbec457f95f20a72f83c677d51a5c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/component-v1.poster",
+      "targetPath": "test/fixtures/v1/component-v1.poster",
+      "sourceSha256": "5b1ab957f9bae1dcebbfebe80538611fe89e8811e07b0a917f6e18b79850aff9",
+      "sha256": "5b1ab957f9bae1dcebbfebe80538611fe89e8811e07b0a917f6e18b79850aff9",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/contracts/fonts.json",
+      "targetPath": "test/fixtures/v1/contracts/fonts.json",
+      "sourceSha256": "0de62391f6c5f6da5c3f1720d383d7bea298de4c1e1bf3d8057bcbc2b569d568",
+      "sha256": "0de62391f6c5f6da5c3f1720d383d7bea298de4c1e1bf3d8057bcbc2b569d568",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/contracts/limits.json",
+      "targetPath": "test/fixtures/v1/contracts/limits.json",
+      "sourceSha256": "d2954366a241a62d3e968f43195f4410a46820175a28d1dba812d16f289c0a4b",
+      "sha256": "d2954366a241a62d3e968f43195f4410a46820175a28d1dba812d16f289c0a4b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/contracts/location.json",
+      "targetPath": "test/fixtures/v1/contracts/location.json",
+      "sourceSha256": "aee2ea32b6539d1fa97ed925cc0682a9fc87822415ed3e9273848e2cf2784f0c",
+      "sha256": "aee2ea32b6539d1fa97ed925cc0682a9fc87822415ed3e9273848e2cf2784f0c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/contracts/operations.json",
+      "targetPath": "test/fixtures/v1/contracts/operations.json",
+      "sourceSha256": "878f6d7081d21b524214d085c6bf2a7497597fdd5d9a75ff9c373ffa23e02866",
+      "sha256": "878f6d7081d21b524214d085c6bf2a7497597fdd5d9a75ff9c373ffa23e02866",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/contracts/snapshot.json",
+      "targetPath": "test/fixtures/v1/contracts/snapshot.json",
+      "sourceSha256": "cc0c88aac4297d55e07d51cc09484fa9d4f5798bbed7528756c0f8b3ebdaea96",
+      "sha256": "cc0c88aac4297d55e07d51cc09484fa9d4f5798bbed7528756c0f8b3ebdaea96",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/draft-v1-complete.zip",
+      "targetPath": "test/fixtures/v1/draft-v1-complete.zip",
+      "sourceSha256": "87e3a41b96dc4e319c5dfa869a484fd314abd00f725e3ba55322531cdaf7e1f4",
+      "sha256": "87e3a41b96dc4e319c5dfa869a484fd314abd00f725e3ba55322531cdaf7e1f4",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/draft-v1-saved-only-missing.zip",
+      "targetPath": "test/fixtures/v1/draft-v1-saved-only-missing.zip",
+      "sourceSha256": "777cdfaf4f2f70dc4420e3f6d83889cc1ef252935eb2ed3a0ac73c24c332a8fb",
+      "sha256": "777cdfaf4f2f70dc4420e3f6d83889cc1ef252935eb2ed3a0ac73c24c332a8fb",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/formal-v1.svalue",
+      "targetPath": "test/fixtures/v1/formal-v1.svalue",
+      "sourceSha256": "7d9c3cc87452932ad55b38968f45a31ca86422f6eb6608651fa1e56ef1729ab0",
+      "sha256": "7d9c3cc87452932ad55b38968f45a31ca86422f6eb6608651fa1e56ef1729ab0",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/history-v1.svalue",
+      "targetPath": "test/fixtures/v1/history-v1.svalue",
+      "sourceSha256": "49a74b8f8faf4e0793f53fe5ca9c87b6af6a025acd6865a0c7823a8ff80fdd1c",
+      "sha256": "49a74b8f8faf4e0793f53fe5ca9c87b6af6a025acd6865a0c7823a8ff80fdd1c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/initial-v1.svalue",
+      "targetPath": "test/fixtures/v1/initial-v1.svalue",
+      "sourceSha256": "4451c4629eee8cfef90a6569c5b27243c1febfb00dd374f5dd89d8d2952a8eca",
+      "sha256": "4451c4629eee8cfef90a6569c5b27243c1febfb00dd374f5dd89d8d2952a8eca",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/manifest.json",
+      "targetPath": "test/fixtures/v1/manifest.json",
+      "sourceSha256": "ecf801a1b18fbcf5e9e86096db13b226476007ccfee1d282088a69ba32b96c44",
+      "sha256": "ecf801a1b18fbcf5e9e86096db13b226476007ccfee1d282088a69ba32b96c44",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/native-v1.poster",
+      "targetPath": "test/fixtures/v1/native-v1.poster",
+      "sourceSha256": "a399260c75482643b9d30703d4de68a25a5a3b38678ba624150b47d266e86909",
+      "sha256": "a399260c75482643b9d30703d4de68a25a5a3b38678ba624150b47d266e86909",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v1/README.md",
+      "targetPath": "test/fixtures/v1/README.md",
+      "sourceSha256": "3ff4ce23a47611a3fa302ab3af6cc2dc79a1c2c8e4982bec734a11e9bc9cc324",
+      "sha256": "3ff4ce23a47611a3fa302ab3af6cc2dc79a1c2c8e4982bec734a11e9bc9cc324",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/anna-atkins-ferns.jpg",
+      "targetPath": "test/fixtures/v2/assets/anna-atkins-ferns.jpg",
+      "sourceSha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1",
+      "sha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/atelier-still-life.jpg",
+      "targetPath": "test/fixtures/v2/assets/atelier-still-life.jpg",
+      "sourceSha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839",
+      "sha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/coffee-still-life.jpg",
+      "targetPath": "test/fixtures/v2/assets/coffee-still-life.jpg",
+      "sourceSha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763",
+      "sha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/manifest.json",
+      "targetPath": "test/fixtures/v2/assets/manifest.json",
+      "sourceSha256": "1967dd774402f1716e30f321e5f4b96c54300b3e1419120c29f1fecefd66b152",
+      "sha256": "1967dd774402f1716e30f321e5f4b96c54300b3e1419120c29f1fecefd66b152",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/october-provenance.json",
+      "targetPath": "test/fixtures/v2/assets/october-provenance.json",
+      "sourceSha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d",
+      "sha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/october-still-life.jpg",
+      "targetPath": "test/fixtures/v2/assets/october-still-life.jpg",
+      "sourceSha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381",
+      "sha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/premium-prompts.json",
+      "targetPath": "test/fixtures/v2/assets/premium-prompts.json",
+      "sourceSha256": "fb473a6b57c44c93ec5da04ec6e7650d39d01ea61f32af131798a93d4800ae7f",
+      "sha256": "fb473a6b57c44c93ec5da04ec6e7650d39d01ea61f32af131798a93d4800ae7f",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/premium-provenance.json",
+      "targetPath": "test/fixtures/v2/assets/premium-provenance.json",
+      "sourceSha256": "34614c361e83f3150453a18a28ff2726111005cd58356f69dd7c5c8ca6728e97",
+      "sha256": "34614c361e83f3150453a18a28ff2726111005cd58356f69dd7c5c8ca6728e97",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/PREMIUM.md",
+      "targetPath": "test/fixtures/v2/assets/PREMIUM.md",
+      "sourceSha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e",
+      "sha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/assets/README.md",
+      "targetPath": "test/fixtures/v2/assets/README.md",
+      "sourceSha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6",
+      "sha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/contracts/fonts.json",
+      "targetPath": "test/fixtures/v2/contracts/fonts.json",
+      "sourceSha256": "0de62391f6c5f6da5c3f1720d383d7bea298de4c1e1bf3d8057bcbc2b569d568",
+      "sha256": "0de62391f6c5f6da5c3f1720d383d7bea298de4c1e1bf3d8057bcbc2b569d568",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/contracts/limits.json",
+      "targetPath": "test/fixtures/v2/contracts/limits.json",
+      "sourceSha256": "e2cd466d84c9084895c0e0c12354f1bb4767ebf48972b1bdb1d6d389b2d12446",
+      "sha256": "e2cd466d84c9084895c0e0c12354f1bb4767ebf48972b1bdb1d6d389b2d12446",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/contracts/location.json",
+      "targetPath": "test/fixtures/v2/contracts/location.json",
+      "sourceSha256": "aee2ea32b6539d1fa97ed925cc0682a9fc87822415ed3e9273848e2cf2784f0c",
+      "sha256": "aee2ea32b6539d1fa97ed925cc0682a9fc87822415ed3e9273848e2cf2784f0c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/contracts/operations.json",
+      "targetPath": "test/fixtures/v2/contracts/operations.json",
+      "sourceSha256": "2fc849880d11eb3a4249653213f31e1d0100f23271e6e9ea79ea1b0cbc946d93",
+      "sha256": "2fc849880d11eb3a4249653213f31e1d0100f23271e6e9ea79ea1b0cbc946d93",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/contracts/snapshot.json",
+      "targetPath": "test/fixtures/v2/contracts/snapshot.json",
+      "sourceSha256": "05c898b56b0dd3e0f55954e6bd15135126e7ca54ab969c5c9c8a1df39a88eb2f",
+      "sha256": "05c898b56b0dd3e0f55954e6bd15135126e7ca54ab969c5c9c8a1df39a88eb2f",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/formal-v2.svalue",
+      "targetPath": "test/fixtures/v2/formal-v2.svalue",
+      "sourceSha256": "99d0b80dad0d1fabd7bb6ae90ee96b8d74819fda9a9c3095f6bad7da93465798",
+      "sha256": "99d0b80dad0d1fabd7bb6ae90ee96b8d74819fda9a9c3095f6bad7da93465798",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/initial-v2.svalue",
+      "targetPath": "test/fixtures/v2/initial-v2.svalue",
+      "sourceSha256": "2f0749feea371512280e0d3a5a96b88301ecf3ea09dca69aac0a773c4f86cfac",
+      "sha256": "2f0749feea371512280e0d3a5a96b88301ecf3ea09dca69aac0a773c4f86cfac",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/licenses/fonts/BodoniModa-OFL.txt",
+      "targetPath": "test/fixtures/v2/licenses/fonts/BodoniModa-OFL.txt",
+      "sourceSha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046",
+      "sha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/licenses/fonts/DMSans-OFL.txt",
+      "targetPath": "test/fixtures/v2/licenses/fonts/DMSans-OFL.txt",
+      "sourceSha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+      "sha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/licenses/fonts/NotoSansSC-OFL.txt",
+      "targetPath": "test/fixtures/v2/licenses/fonts/NotoSansSC-OFL.txt",
+      "sourceSha256": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded",
+      "sha256": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/licenses/fonts/NotoSerifSC-OFL.txt",
+      "targetPath": "test/fixtures/v2/licenses/fonts/NotoSerifSC-OFL.txt",
+      "sourceSha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6",
+      "sha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/licenses/fonts/README.md",
+      "targetPath": "test/fixtures/v2/licenses/fonts/README.md",
+      "sourceSha256": "bd333ef0f9eca95c4b2a2181c0a58523000d56ee0c214ed1e70155a08efcef3b",
+      "sha256": "bd333ef0f9eca95c4b2a2181c0a58523000d56ee0c214ed1e70155a08efcef3b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/manifest.json",
+      "targetPath": "test/fixtures/v2/manifest.json",
+      "sourceSha256": "222eb1b9488964994e19da02525c47982c94e8bc0c885d9c9c40ba3d7c662f8d",
+      "sha256": "222eb1b9488964994e19da02525c47982c94e8bc0c885d9c9c40ba3d7c662f8d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/native-v2.poster",
+      "targetPath": "test/fixtures/v2/native-v2.poster",
+      "sourceSha256": "9ba3670f1b796f7b2869d017d459194af9562d03de340ddd96b8f2713d231bd9",
+      "sha256": "9ba3670f1b796f7b2869d017d459194af9562d03de340ddd96b8f2713d231bd9",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v2/README.md",
+      "targetPath": "test/fixtures/v2/README.md",
+      "sourceSha256": "57e06c700ea2d544e8b652329bafe80f3f19e829491242ebdc5742bf36bb8abc",
+      "sha256": "57e06c700ea2d544e8b652329bafe80f3f19e829491242ebdc5742bf36bb8abc",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/anna-atkins-ferns.jpg",
+      "targetPath": "test/fixtures/v3/assets/anna-atkins-ferns.jpg",
+      "sourceSha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1",
+      "sha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/atelier-still-life.jpg",
+      "targetPath": "test/fixtures/v3/assets/atelier-still-life.jpg",
+      "sourceSha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839",
+      "sha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/coffee-still-life.jpg",
+      "targetPath": "test/fixtures/v3/assets/coffee-still-life.jpg",
+      "sourceSha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763",
+      "sha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/manifest.json",
+      "targetPath": "test/fixtures/v3/assets/manifest.json",
+      "sourceSha256": "1967dd774402f1716e30f321e5f4b96c54300b3e1419120c29f1fecefd66b152",
+      "sha256": "1967dd774402f1716e30f321e5f4b96c54300b3e1419120c29f1fecefd66b152",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/october-provenance.json",
+      "targetPath": "test/fixtures/v3/assets/october-provenance.json",
+      "sourceSha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d",
+      "sha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/october-still-life.jpg",
+      "targetPath": "test/fixtures/v3/assets/october-still-life.jpg",
+      "sourceSha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381",
+      "sha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/premium-prompts.json",
+      "targetPath": "test/fixtures/v3/assets/premium-prompts.json",
+      "sourceSha256": "fb473a6b57c44c93ec5da04ec6e7650d39d01ea61f32af131798a93d4800ae7f",
+      "sha256": "fb473a6b57c44c93ec5da04ec6e7650d39d01ea61f32af131798a93d4800ae7f",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/premium-provenance.json",
+      "targetPath": "test/fixtures/v3/assets/premium-provenance.json",
+      "sourceSha256": "34614c361e83f3150453a18a28ff2726111005cd58356f69dd7c5c8ca6728e97",
+      "sha256": "34614c361e83f3150453a18a28ff2726111005cd58356f69dd7c5c8ca6728e97",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/PREMIUM.md",
+      "targetPath": "test/fixtures/v3/assets/PREMIUM.md",
+      "sourceSha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e",
+      "sha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/assets/README.md",
+      "targetPath": "test/fixtures/v3/assets/README.md",
+      "sourceSha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6",
+      "sha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/contracts/fonts.json",
+      "targetPath": "test/fixtures/v3/contracts/fonts.json",
+      "sourceSha256": "0de62391f6c5f6da5c3f1720d383d7bea298de4c1e1bf3d8057bcbc2b569d568",
+      "sha256": "0de62391f6c5f6da5c3f1720d383d7bea298de4c1e1bf3d8057bcbc2b569d568",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/contracts/limits.json",
+      "targetPath": "test/fixtures/v3/contracts/limits.json",
+      "sourceSha256": "e2cd466d84c9084895c0e0c12354f1bb4767ebf48972b1bdb1d6d389b2d12446",
+      "sha256": "e2cd466d84c9084895c0e0c12354f1bb4767ebf48972b1bdb1d6d389b2d12446",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/contracts/location.json",
+      "targetPath": "test/fixtures/v3/contracts/location.json",
+      "sourceSha256": "aee2ea32b6539d1fa97ed925cc0682a9fc87822415ed3e9273848e2cf2784f0c",
+      "sha256": "aee2ea32b6539d1fa97ed925cc0682a9fc87822415ed3e9273848e2cf2784f0c",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/contracts/operations.json",
+      "targetPath": "test/fixtures/v3/contracts/operations.json",
+      "sourceSha256": "9ad00cbcd1ff159459c51236d379674ef9ad53668bec3b42acd4e4ed9de18bc4",
+      "sha256": "9ad00cbcd1ff159459c51236d379674ef9ad53668bec3b42acd4e4ed9de18bc4",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/contracts/snapshot.json",
+      "targetPath": "test/fixtures/v3/contracts/snapshot.json",
+      "sourceSha256": "44ee5794e74495d4c6ace76a5194936b465094d049a59c2104d83b4d90e1d890",
+      "sha256": "44ee5794e74495d4c6ace76a5194936b465094d049a59c2104d83b4d90e1d890",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/formal-v3.svalue",
+      "targetPath": "test/fixtures/v3/formal-v3.svalue",
+      "sourceSha256": "96779e72f9f5a60ec2becbbc4faa8e513a0133203419cf5ddf6c4a580c252e6b",
+      "sha256": "96779e72f9f5a60ec2becbbc4faa8e513a0133203419cf5ddf6c4a580c252e6b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/initial-v3.svalue",
+      "targetPath": "test/fixtures/v3/initial-v3.svalue",
+      "sourceSha256": "d56f3102a70b3318743ce87480dc9c0ab737a3a4e8c8a448e9abcb300fe5e459",
+      "sha256": "d56f3102a70b3318743ce87480dc9c0ab737a3a4e8c8a448e9abcb300fe5e459",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/licenses/fonts/BodoniModa-OFL.txt",
+      "targetPath": "test/fixtures/v3/licenses/fonts/BodoniModa-OFL.txt",
+      "sourceSha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046",
+      "sha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/licenses/fonts/DMSans-OFL.txt",
+      "targetPath": "test/fixtures/v3/licenses/fonts/DMSans-OFL.txt",
+      "sourceSha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+      "sha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/licenses/fonts/NotoSansSC-OFL.txt",
+      "targetPath": "test/fixtures/v3/licenses/fonts/NotoSansSC-OFL.txt",
+      "sourceSha256": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded",
+      "sha256": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/licenses/fonts/NotoSerifSC-OFL.txt",
+      "targetPath": "test/fixtures/v3/licenses/fonts/NotoSerifSC-OFL.txt",
+      "sourceSha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6",
+      "sha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/licenses/fonts/README.md",
+      "targetPath": "test/fixtures/v3/licenses/fonts/README.md",
+      "sourceSha256": "bd333ef0f9eca95c4b2a2181c0a58523000d56ee0c214ed1e70155a08efcef3b",
+      "sha256": "bd333ef0f9eca95c4b2a2181c0a58523000d56ee0c214ed1e70155a08efcef3b",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/manifest.json",
+      "targetPath": "test/fixtures/v3/manifest.json",
+      "sourceSha256": "e80d51fa568ab987c7e985745af510a098a9f87ffc444b5e517f6e4f1a3f7ce5",
+      "sha256": "e80d51fa568ab987c7e985745af510a098a9f87ffc444b5e517f6e4f1a3f7ce5",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/native-v3.poster",
+      "targetPath": "test/fixtures/v3/native-v3.poster",
+      "sourceSha256": "5ef0d1668a5f72d0531bc96f4209f683b797946828c855490bc17e665643d583",
+      "sha256": "5ef0d1668a5f72d0531bc96f4209f683b797946828c855490bc17e665643d583",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/fixtures/v3/README.md",
+      "targetPath": "test/fixtures/v3/README.md",
+      "sourceSha256": "699f80faf590f52d399ef90bb5a2b0ae06d7baa75c47c0eaf119f969390c16c4",
+      "sha256": "699f80faf590f52d399ef90bb5a2b0ae06d7baa75c47c0eaf119f969390c16c4",
+      "transformation": "identity"
+    },
+    {
+      "sourcePath": "tests/core/curated-templates.test.ts",
+      "targetPath": "test/upstream/curated-templates.test.ts",
+      "sourceSha256": "dd91a0153b3d9a06c5875685739b451f67183e6fb24503aeacaf13fc52e07881",
+      "sha256": "b81de208fb6af84c7db2859a1d30c239e0be844ea1fe9be1f2da7d2ff40ae2f6",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/m4-text-engine-review.test.ts",
+      "targetPath": "test/upstream/m4-text-engine-review.test.ts",
+      "sourceSha256": "f91b2719e05ed70e00e74618e0187046ac8f53e97d210e7627e233e082c98640",
+      "sha256": "8dd009af233c691a2cb293725a703cbec646edd4fa08e97b2b0ff65426833e6a",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/merge-v4-capacity.test.ts",
+      "targetPath": "test/upstream/merge-v4-capacity.test.ts",
+      "sourceSha256": "fd34092731999b88024b5dc6000e48dbedb3508918666ed4a34f66821a64350f",
+      "sha256": "fdc5be11303733e5681a7b8f1a4cca46881ba98a2da574671e06c38a41bb32da",
+      "transformation": "test-import-and-resource-paths-only",
+      "preAdaptationSha256": "ca4ee72e22aa0f539ecbd00be634f6bc6cb807bf44929b04aa3192a69058ef3a",
+      "adaptations": [
+        "explicit-omitted-test-path-fields"
+      ]
+    },
+    {
+      "sourcePath": "tests/core/merge-v4-resources.test.ts",
+      "targetPath": "test/upstream/merge-v4-resources.test.ts",
+      "sourceSha256": "1af2074d4bcf7ad10ff411c0916531486775794a292b5bcca01243d45f4b308b",
+      "sha256": "a9252ee93b476284dbee5d9b087e27b93288540e53bced96c1e994452bd1d864",
+      "transformation": "test-import-and-resource-paths-only",
+      "preAdaptationSha256": "2feb72cda26f01cd16ab8471e0b2fa45a36e42042e50db4b0c0f9e995455ccf2",
+      "adaptations": [
+        "explicit-omitted-test-shape-fields"
+      ]
+    },
+    {
+      "sourcePath": "tests/core/merge-v4-structure.test.ts",
+      "targetPath": "test/upstream/merge-v4-structure.test.ts",
+      "sourceSha256": "0239db8be65decab7842780f9d3d02bf8270a1cce6373c3448df159cbf245efd",
+      "sha256": "7a0ad101554f077905d6cf776d8db9b2dcd29b10b618e082910c13c692a88cfc",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/merge-v4-test-support.ts",
+      "targetPath": "test/upstream/merge-v4-test-support.ts",
+      "sourceSha256": "e2a885b879c91a23c645725acdf15077d472ed5c48b8211bbb7902bfba961fef",
+      "sha256": "a1bd4315a4a6913552d7e1874a6ebbab3e8d3662923b3d895e4ba78edacde82d",
+      "transformation": "test-import-paths-only",
+      "preAdaptationSha256": "5c9e32e508d50da4101966911e03a0a87c86729233e6790bdae51fd0b8b4caf0",
+      "adaptations": [
+        "explicit-omitted-test-shape-fields"
+      ]
+    },
+    {
+      "sourcePath": "tests/core/native-base64.test.ts",
+      "targetPath": "test/upstream/native-base64.test.ts",
+      "sourceSha256": "d8ac4bd9d6f330a30e2f895620d234f289f3a4188b74acbe390f3868b274d9b8",
+      "sha256": "d8ac4bd9d6f330a30e2f895620d234f289f3a4188b74acbe390f3868b274d9b8",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/native-v1-migration.test.ts",
+      "targetPath": "test/upstream/native-v1-migration.test.ts",
+      "sourceSha256": "8740b5c921309a9038febd4d39cb043014ba485d04f69973c727e419d1eb6a3c",
+      "sha256": "2d61a8dc50fc83790916427d5c6561bd93107b211791fbe60d1e2cb022a91e64",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/operations-v2.test.ts",
+      "targetPath": "test/upstream/operations-v2.test.ts",
+      "sourceSha256": "64ed0d587e7e68a74df4d9e43d542dabde40f231e281bbf978d494993ecc888a",
+      "sha256": "35ec11c94d006134dc5ad015023737c8903907c1bfe7865a135f2e573394c03f",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/operations-v4.test.ts",
+      "targetPath": "test/upstream/operations-v4.test.ts",
+      "sourceSha256": "f58a4ef70041d158e09229a9bc360c4565fb9619035ce450373c33e69a283917",
+      "sha256": "9a291aecc509d19084aa9e3aaeb4975705f33cae693a06731fb3ce219d089899",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/path-geometry-v4.test.ts",
+      "targetPath": "test/upstream/path-geometry-v4.test.ts",
+      "sourceSha256": "cfcc2ac35691a0d182867c55d03dc89b51d2c922ccbc472d255300eef75430f9",
+      "sha256": "c8b85ae8249525bf647d2bb989fe8f5b9d75559bc0e0a98c02b7b63fb7e217e7",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/photography-templates.test.ts",
+      "targetPath": "test/upstream/photography-templates.test.ts",
+      "sourceSha256": "db79946a6ebbea9b123dfc5e16a08784e4ac4ec3af744b5076727cbc08f80506",
+      "sha256": "4858dd50e08b43d44c08093c063792ee523c61da3719799738729c3cb59f8bfb",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/premium-template-sets.test.ts",
+      "targetPath": "test/upstream/premium-template-sets.test.ts",
+      "sourceSha256": "925ad7c8df5d52c9660093f09f78e5b17668961f0996ef3dc86f2bee53c8c15e",
+      "sha256": "5d411b7df1b5d82ff9d7ad37f522af3e14c3e2200ee006f13fa562d7c97d5106",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/premium-templates.test.ts",
+      "targetPath": "test/upstream/premium-templates.test.ts",
+      "sourceSha256": "29c0031a49d20688b86b929c1ff2d442c4dfca8abba009e031d7d7e3fb78b904",
+      "sha256": "3aa30b90e8674bec49e4b943eadc980864bf7a10fef0f5bbc4f21ffe93177c11",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/resources-v4.test.ts",
+      "targetPath": "test/upstream/resources-v4.test.ts",
+      "sourceSha256": "85995bd820a365a4212eee9f6ab6e6e2c45c6962c7da120a46d57b01a1c20439",
+      "sha256": "840fd75aa8d0d388f699e2d60bb13caf050a7d4d7ea1fcc6b9c2f2de11f29116",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/rich-text-v4.test.ts",
+      "targetPath": "test/upstream/rich-text-v4.test.ts",
+      "sourceSha256": "24e6fcdd684897b7cffa48f923191d60a6441fa7963a633911e032d609a5accf",
+      "sha256": "e5fbb2b58fe3fb1e27e6b709f5b72de5be554727d22ff0557bf04e13cc840749",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/template-sets.test.ts",
+      "targetPath": "test/upstream/template-sets.test.ts",
+      "sourceSha256": "117db635c49d5a3ffa25b37477bf4fcc0c976a061839a8b3d9c476d33cb3d4d2",
+      "sha256": "dc0d94f51eec9584b3e45e00c898e706d326c6a256f9a5959dc152c6c27c63a5",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/text-compositions.test.ts",
+      "targetPath": "test/upstream/text-compositions.test.ts",
+      "sourceSha256": "69dcb7f718d2801c15323002a4c8863acc86bf05bfd5b131b3ef693aa2057a8a",
+      "sha256": "c5d05fd23b493565eb2b5fd27f7523eed959532836fd738ff467fff4ed723f7c",
+      "transformation": "test-import-and-resource-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/v4-test-support.ts",
+      "targetPath": "test/upstream/v4-test-support.ts",
+      "sourceSha256": "9c58c32f7c093a72ef00e0dd186678b4aa4fc96651a8c91d4539d4f37cf26354",
+      "sha256": "4ceca241cad2a361b0e7f285cd16aaf3c0564e2108d926ce62501ac87ba25e68",
+      "transformation": "test-import-paths-only"
+    },
+    {
+      "sourcePath": "tests/core/vector-icons.test.ts",
+      "targetPath": "test/upstream/vector-icons.test.ts",
+      "sourceSha256": "5125bfd66d61c2323dc1b46e51dfb7cb5ace647758f018e2fe77ccd3fd0abd00",
+      "sha256": "95a276a21442001e22dd35a664b6b6245f2b2b9f11cb027fb7c4a7fb992a7c6c",
+      "transformation": "test-import-and-resource-paths-only",
+      "preAdaptationSha256": "4e563425ae87f7199dd98fb401b5fcd829de871045502758dcea7794a1ea1b2b",
+      "adaptations": [
+        "explicit-omitted-icon-name"
+      ]
+    }
+  ]
+}

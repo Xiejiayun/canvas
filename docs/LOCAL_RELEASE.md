@@ -38,6 +38,7 @@ $env:AZURE_CONTAINER_REGISTRY = '<existing ACR name>'
 $env:COPILOT_CLIENT_ID = '<configured OAuth application client ID>'
 $env:CANVAS_ACCOUNT_ORIGIN = 'https://canvas.jeremyxie.com'
 $env:GOOGLE_ACCESS_RESTRICTED = 'false'
+$env:CANVAS_RELEASE_RECOVERY_POLICY = 'manual-data-recovery'
 node scripts/local_release.mjs plan --receipt output/local-ci/receipt.json
 ```
 
@@ -45,6 +46,14 @@ Set `GOOGLE_ACCESS_RESTRICTED` explicitly to the intended policy. `true` require
 an existing allowlist; `false` removes allowlist settings from the new Product
 template. Preserve the current policy unless a policy change is intended.
 Never place OAuth secrets or database passwords in these inputs.
+
+`CANVAS_RELEASE_RECOVERY_POLICY` defaults to `manual-data-recovery` and is bound
+to the plan, build, and deployment evidence. Use this policy for the 1.1.8 native
+artifact release: older binaries cannot interpret the new artifact kinds,
+`restoreElements`, or repeated undo / redo history. Changing the policy after
+planning invalidates the plan. `template-rollback` is available only when the
+operator has established that the previous binary can safely use all schema and
+data the new version may write; a database backup alone does not establish this.
 
 `plan` performs read-only Azure and public endpoint checks. It saves the source
 archive, exact original app snapshot, version, login policy, target, receipt
@@ -65,6 +74,12 @@ existing packaged smoke checks (Copilot runtime, server bundle, diagram renderer
 UI renderer), scans both with pinned Trivy, and publishes only after all steps
 succeed. CRITICAL vulnerabilities, including unfixed findings, fail the gate.
 Product CI remains local; container execution occurs in Azure.
+
+The UI renderer smoke also runs the compiled Poster / Scene renderer with real
+font and GLB resources, verifies six visual export formats and PDF page order,
+and checks request integrity, cancellation, process cleanup and sandbox network
+isolation. Its native renderer check requires a Linux non-root runtime; a
+Windows development smoke does not satisfy this image gate.
 
 Firefox sandbox verification requires the host kernel to expose
 `/proc/<pid>/status`'s `Seccomp_filters` field (Linux 5.9 or newer). ACR workers
@@ -119,12 +134,33 @@ exact lease before changing secret references or the template. It verifies the
 ready revision, complete candidate template/images, displayed version, health,
 readiness, authentication configuration, and protected Copilot routes.
 
-A failed rollout may restore the recorded previous template only while the
-current app still belongs to this release. Rollback drains again, rechecks
-ownership, and verifies the previous version and login policy. A newer revision
-or unexpected configuration change stops automatic rollback. Generation resumes
-only after Azure confirms a stable state. See the [generation protocol](GENERATION_DEPLOYMENT.md)
-for lease expiry and limitations.
+With `manual-data-recovery`, any failure after attempting the template PATCH
+records `manual-recovery-required`, retains the current cloud state and local
+evidence, and does not roll back the template or automatically resume generation.
+Even a failed or timed-out PATCH may have started a process that migrated or wrote
+data before readiness. Inspect the actual revision, transition, images, database
+ledger and writes before choosing a forward fix or a reviewed data recovery.
+The saved old template remains a recovery artifact, not proof it is safe to run.
+
+The generation lease lasts fifteen minutes and does not stop ordinary saves,
+uploads, exports, or background workers. Keeping it after a failure is not a
+durable maintenance mode or an all-writer pause. Before restoring data, stop all
+Product processes and other clients that can write the Canvas schema, preserve
+a separate copy of the failed database state, verify the backup and owner / ACL
+restore procedure, and account for writes since the backup. Do not automatically
+restore an old snapshot over newer user data. Do not drop a shared database or
+use `DROP SCHEMA ... CASCADE` as a shortcut.
+The [native artifact release and recovery notes](NATIVE_ARTIFACT_RELEASE.md)
+record the actual owner permissions, source comparison limits, and rehearsed
+namespace-preserving recovery for migrations 39–43.
+
+With the explicitly selected `template-rollback` policy, a failed rollout may
+restore the recorded previous template only while the current app still belongs
+to this release. Rollback drains again, rechecks ownership, and verifies the
+previous version and login policy. A newer revision or unexpected configuration
+change stops automatic rollback. Successful deployments and failures before the
+template PATCH retain the existing lease cleanup checks. See the
+[generation protocol](GENERATION_DEPLOYMENT.md) for lease expiry and limitations.
 
 The permanent deployment claim prevents automatic retries after interruption.
 Inspect `deployment.json`, Azure provisioning state, revision, images, and lease

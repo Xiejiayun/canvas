@@ -68,7 +68,7 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
   const sourceChanged = edit !== undefined && edit.base !== canonical && dirty;
   const viewport = prototype.defaultViewport ?? { width: 1440, height: 900 };
   const exportBase = projectId === undefined || prototype.artifactRevisionId === undefined || prototype.artifactRevisionId.startsWith("development:") ? undefined
-    : `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(prototype.id)}/revisions/${encodeURIComponent(prototype.artifactRevisionId)}`;
+    : `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(prototype.artifactId)}/revisions/${encodeURIComponent(prototype.artifactRevisionId)}`;
   const save = () => {
     if (readOnly || sourceChanged) return;
     const invalid = editor.current?.querySelector<HTMLInputElement>("input:invalid");

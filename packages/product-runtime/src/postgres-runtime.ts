@@ -45,7 +45,22 @@ import {
   PostgresProjectShareLinkStore,
   PostgresProjectWebhookStore,
   PostgresPrototypeArtifactStore,
+  PostgresEditableArtifactStore,
   PostgresPrototypeDraftSaveFacade,
+  PostgresPlacementMutationFacade,
+  PostgresArtifactMutationFacade,
+  PostgresArtifactLibraryReader,
+  PostgresArtifactResourceStore,
+  PostgresArtifactDraftStore,
+  PostgresNativeExportStore,
+  NativeExportStoreError,
+  type NativeExportActor,
+  type ArtifactResourceStoreOptions,
+  type CandidateApplyNativeOptions,
+  ArtifactLibraryReadError,
+  ArtifactResourceStoreError,
+  WorkflowRunStoreError,
+  PlacementMutationError,
   PostgresResearchSourceStore,
   PostgresResearchFolderStore,
   PostgresWorkflowGraphStore,
@@ -65,7 +80,7 @@ import {
   type ArtifactReferenceSource,
   type PromptContextProjection,
 } from "@societas/project-context";
-import { WorkflowRunEngine, WorkflowRunWorker } from "@societas/workflow-graph";
+import { WorkflowRunEngine, WorkflowRunWorker, type WorkflowBlockExecutionInput } from "@societas/workflow-graph";
 
 import type { ProductRuntimeConfig } from "./config.js";
 import { PersonalWorkspaceDirectory, type PersonalWorkspaceScope } from "./personal-workspace.js";
@@ -80,13 +95,29 @@ import {
   deterministicPrototypeSemanticEditProvider,
   type PrototypeSemanticEditProvider,
 } from "./prototype-semantic-edit-provider.js";
-import { buildWorkspaceProjection, createWorkspaceReadHandler } from "./workspace-handler.js";
+import { buildWorkspaceProjection, createWorkspaceReadHandler, type WorkspaceProductPort } from "./workspace-handler.js";
+import { ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility, assertLegacyPlacementCompatibility } from "./artifact-compatibility.js";
+import { createPlacementMutationHandler, isPlacementMutationRequest } from "./placement-mutation-handler.js";
+import { createArtifactMutationHandler, isArtifactMutationRequest } from "./artifact-mutation-handler.js";
+import { artifactLibraryRejection, createArtifactLibraryHandler, isArtifactLibraryRequest } from "./artifact-library-handler.js";
+import { authorizeArtifactLibraryRead } from "./artifact-library-authorization.js";
+import { admitNativeArtifactResources, ArtifactValidationError, collectArtifactResourceRefs, parseNativeArtifactEditScope, validateScopedNativeArtifactEdit, type NativeArtifactCandidatePayload } from "@societas/editable-artifact-contracts";
+import { validatePosterFontSources } from "@societas/poster-core/node";
+import { createArtifactResourceHandler, isArtifactResourceRequest } from "./artifact-resource-handler.js";
+import { PostgresBoardHistoryFacade } from "@societas/persistence-postgres";
+import { createBoardHistoryHandler, isBoardHistoryRequest } from "./board-history-handler.js";
+import { authorizePlacementMutation, authorizeProjectWrite } from "./placement-mutation-authorization.js";
 import { canvasBoardScope, canvasView, createCanvasCollectionHandler, isCanvasCollectionRequest, withoutCanvasBoardQuery } from "./canvas-handler.js";
 import { HttpUiDeliverableRenderer } from "./ui-deliverable-renderer.js";
+import { CompositeNativeExportRenderer, HttpNativeExportRenderer, type NativeExportRenderer } from "./native-export-renderer.js";
+import { NativeExportConcurrency, NativeExportWorker } from "./native-export-worker.js";
+import { createNativeExportHandler, isNativeExportRequest } from "./native-export-handler.js";
 import { HttpHtmlAppInspector } from "./html-app-inspector.js";
 import { inspectedHtmlGenerationProvider } from "./html-generation-boundary.js";
 import { createWorkflowGraphHandler } from "./workflow-graph-handler.js";
 import { ProductWorkflowBlockExecutor } from "./workflow-block-executor.js";
+import { executeNativeWorkflowEdit, authorizeNativeWorkflowApply } from "./workflow-native-edit.js";
+import { executeNativeWorkflowExport } from "./workflow-native-export.js";
 import {
   AerialWorkflowResearchProvider,
   deterministicWorkflowResearchProvider,
@@ -200,6 +231,10 @@ export interface PostgresRuntimePool extends RuntimePool {
 }
 
 export interface PostgresRuntimeCompositionOptions {
+  /** Trusted renderer injection for an embedding host or acceptance fixture. */
+  nativeExportRenderer?: NativeExportRenderer;
+  /** Trusted native media admission, including the host's Poster font validator when configured. */
+  nativeArtifactAdmission?: ArtifactResourceStoreOptions["admitDocument"];
   researchUrlImporter?: ResearchUrlImporter;
   youtubeTranscriptImporter?: YouTubeTranscriptImporter;
   webhookDeliveryClient?: Pick<SafeProjectWebhookDeliveryClient, "deliver">;
@@ -431,6 +466,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     private readonly generationInteractions?: GenerationInteractionBroker,
     private readonly getCurrentTaskAttempt?: (taskId: string) => Promise<DurableTaskAttempt | undefined>,
     private readonly generationImages?: GenerationImageReader,
+    private readonly nativeEdit?: { store: PostgresEditableArtifactStore; provider(task: AgentTask, attempt: AgentAttempt): Promise<PrototypeGenerationProvider> },
   ) {
     this.#persistence = persistence;
     this.#artifactStore = artifactStore;
@@ -603,7 +639,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     });
     const selected = selectedElements.length > 0;
     const requestedScope = task.structuredIntent["scope"];
-    const semanticScope = requestedScope === "page" || requestedScope === "selection" || (requestedScope === "prototype" && task.requestedByActorId !== undefined)
+    const semanticScope = requestedScope === "page" || requestedScope === "selection" || requestedScope === "document" || (requestedScope === "prototype" && task.requestedByActorId !== undefined)
       ? requestedScope
       : undefined;
     if (task.requestedByActorId !== undefined && semanticScope === undefined) throw new Error("Account editing tasks require a prototype, page, or selection scope.");
@@ -647,7 +683,39 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     let artifactPreconditions: CandidateRevision["preconditions"] = [];
     let previewRefs: string[] = [];
     let semanticSummary: string | undefined;
-    if (semanticScope !== undefined) {
+    if (semanticScope !== undefined && selectedElements.length === 1 && (selectedElements[0]!.type === "poster" || selectedElements[0]!.type === "model3d")) {
+      const element = selectedElements[0]!;
+      if (element.type !== "poster" && element.type !== "model3d") throw new Error("Native target is unavailable.");
+      const baseArtifactRevisionId = task.selectionProjection.selectedArtifactRevisionId;
+      if (this.nativeEdit === undefined || baseArtifactRevisionId !== element.artifactRevisionId) throw new Error("Native editing requires an exact pinned revision.");
+      const artifact = await this.nativeEdit.store.getArtifact(element.artifactId), base = await this.nativeEdit.store.getRevision(baseArtifactRevisionId);
+      if (artifact === undefined || artifact.deletedAt !== undefined || artifact.projectId !== task.projectId || artifact.currentRevisionId !== baseArtifactRevisionId
+        || base === undefined || base.projectId !== task.projectId || base.artifactId !== element.artifactId || (base.document.kind !== "poster" && base.document.kind !== "scene")) throw new Error("Native editing requires the current artifact head; fork historical revisions before editing.");
+      const editScope = parseNativeArtifactEditScope({ scope: semanticScope === "prototype" ? "document" : semanticScope,
+        pageId: task.selectionProjection.selectedPageId ?? "", objectIds: task.selectionProjection.selectedSemanticObjectIds ?? [] });
+      const editProvider = await this.nativeEdit.provider(task, attempt);
+      if (editProvider.editNative === undefined) throw new Error("The selected model does not support native editing.");
+      const generatedAt = (attempt.startedAt ?? task.createdAt) as ISODateTime;
+      const edit = await editProvider.editNative({ document: base.document, editScope,
+        intent: [typeof task.structuredIntent["goal"] === "string" ? task.structuredIntent["goal"] : task.capability, promptContext.text].filter(Boolean).join("\n\n"),
+        now: generatedAt, modelId: attempt.modelOrAgentId, ...(interaction === undefined ? {} : { signal: interaction.signal, onInteraction: interaction.onInteraction }) });
+      if (edit.providerId !== attempt.providerId) throw new Error("The native editing provider changed while the task was queued.");
+      validateScopedNativeArtifactEdit(base.document, edit.document, editScope);
+      interaction?.signal.throwIfAborted();
+      const proposedRevisionId = `native-revision:${task.id}:${attempt.attemptNumber}:1`;
+      const payload: NativeArtifactCandidatePayload = { schemaVersion: 1,
+        target: { placementId: element.id, artifactId: element.artifactId, revisionId: baseArtifactRevisionId, elementRevision: element.elementRevision }, editScope, document: edit.document,
+        resources: collectArtifactResourceRefs(edit.document).map(ref => ({ hash: ref.hash, source: { kind: "revision", artifactId: element.artifactId, revisionId: baseArtifactRevisionId } })) };
+      const bytes = new TextEncoder().encode(JSON.stringify(payload)), contentHash = blobHash(bytes);
+      await this.#blobStore.put({ access: { actorId: task.actorId, projectId: task.projectId, capabilities: ["write"] }, expectedHash: contentHash, class: "derived",
+        scope: { class: "derived", revisionId: proposedRevisionId, attemptId: attempt.id, outputKind: "native_document" }, mediaType: "application/json",
+        retention: { kind: "preview_cache", expiresAt: new Date(Date.parse(generatedAt) + 7 * 86400000).toISOString() }, bytes });
+      proposedOperations = [{ operationId, schemaVersion: 1, type: "replaceArtifactRevision", elementId: element.id, artifactId: element.artifactId, artifactRevisionId: proposedRevisionId }];
+      proposedArtifactRevisions = [{ proposedRevisionId, artifactId: element.artifactId, baseArtifactRevisionId, recipeKind: "native_document", contentHash }];
+      artifactPreconditions = [{ entityType: "artifact", entityId: element.artifactId, expectedRevisionId: baseArtifactRevisionId, expectedContentHash: base.contentHash }];
+      semanticSummary = edit.summary;
+    } else if (semanticScope !== undefined) {
+      if (semanticScope === "document") throw new Error("Document scope is reserved for native Poster and Scene documents.");
       if (selectedElements.length !== 1) {
         throw new Error("semantic Prototype tasks require exactly one selected Board element");
       }
@@ -1081,6 +1149,7 @@ export function createPostgresCandidateHandler(
   sql: SqlClient,
   config: ProductRuntimeConfig,
   identity: ProductRuntimeIdentitySource = DEFAULT_IDENTITY_SOURCE,
+  native?: CandidateApplyNativeOptions,
 ) {
   const previewFacade = new PostgresCandidatePreviewFacade(sql);
   const applyFacade = new PostgresCandidateApplyFacade(sql, {
@@ -1096,7 +1165,7 @@ export function createPostgresCandidateHandler(
       };
       throw error;
     },
-  });
+  }, native);
   return async (raw: unknown) => {
     if (requestMethod(raw) === "GET") {
       return handleCandidatePreviewRequest(raw, {
@@ -1261,6 +1330,12 @@ export function createPostgresRuntimeComposition(
         generationInteractions,
         (taskId) => facade.getCurrentTaskAttempt(taskId),
         generationImages,
+        { store: new PostgresEditableArtifactStore(resource.sql), async provider(task, attempt) {
+          if (task.requestedByActorId === undefined) return generationProvider;
+          const route = await accountModels.resolveRoute(task.requestedByActorId);
+          if (route === undefined || route.providerId !== attempt.providerId || route.modelOrAgentId !== attempt.modelOrAgentId) throw new Error("The selected account model changed while this native edit was queued.");
+          return accountModels.providerFor(task.requestedByActorId);
+        } },
       );
       const service = new AgentLifecycleService(facade, provider, {
         now,
@@ -1280,6 +1355,9 @@ export function createPostgresRuntimeComposition(
         generationRuns: new PostgresGenerationRunStore(resource.sql),
         readGenerationImage: generationImages.readGenerationImage,
         getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
+        readArtifactPlacement: (projectId, artifactId, revisionId) => new PostgresArtifactLibraryReader(resource.sql, {
+          tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
+        }).readPlacement(artifactId, revisionId),
         getProjectContextRevision: (projectId, revisionId) => projectContextStore.getRevision(projectId, revisionId),
         getDesignSystemProjection: (projectId, revisionId) => projectContextStore.getDesignSystemProjection(projectId, revisionId),
         getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
@@ -1300,7 +1378,29 @@ export function createPostgresRuntimeComposition(
           tokenFile: config.browserRunnerTokenFile,
           timeoutMs: config.browserRunnerTimeoutMs,
         });
+      const nativeRenderer = options.nativeExportRenderer ?? new CompositeNativeExportRenderer(
+        config.browserRunnerUrl === undefined || config.browserRunnerTokenFile === undefined ? undefined : new HttpNativeExportRenderer({
+          baseUrl: config.browserRunnerUrl, tokenFile: config.browserRunnerTokenFile, timeoutMs: config.browserRunnerTimeoutMs,
+        }));
+      const nativeExportConcurrency = new NativeExportConcurrency(2);
       const createProjectRuntime = (config: ProductRuntimeConfig) => {
+      const nativeExportActor = (identity: ProductRequestIdentity, workflowRunId?: string): NativeExportActor => ({ tenantId: config.tenantId, projectId: config.projectId, actorId: identity.actorId,
+        authorization: { authMethod: identity.authMethod, ...(identity.apiTokenId === undefined ? {} : { apiTokenId: identity.apiTokenId }),
+          ...(identity.apiTokenProjectId === undefined ? {} : { apiTokenProjectId: identity.apiTokenProjectId }), ...(identity.apiTokenScope === undefined ? {} : { apiTokenScope: identity.apiTokenScope }),
+          ...(workflowRunId === undefined ? {} : { workflowRunId }) } });
+      const nativeExports = new PostgresNativeExportStore(resource.sql, {
+        async authorize(tx, actor, mode) {
+          if (mode === "write" && actor.authorization.workflowRunId !== undefined) {
+            const run = (await tx.query("SELECT status,cancel_requested_at,created_by FROM workflow_run WHERE project_id=$1 AND run_id=$2 FOR SHARE", [actor.projectId, actor.authorization.workflowRunId])).rows[0];
+            if (run?.["status"] !== "running" || run["cancel_requested_at"] !== null || run["created_by"] !== actor.actorId) throw new NativeExportStoreError(409, "artifact_export_workflow_inactive", "The originating Workflow is no longer running.");
+          }
+          const identity: ProductRequestIdentity = { actorId: actor.actorId, email: "", displayName: "", ...actor.authorization };
+          if (mode === "write") await authorizeProjectWrite(tx, actor, identity, config.agentActorId);
+          else await authorizeArtifactLibraryRead(tx, actor, identity, config.agentActorId);
+        },
+        admitDocument: options.nativeArtifactAdmission ?? ((document, read) => admitNativeArtifactResources(document, read, { validateFontSources: validatePosterFontSources })),
+      });
+      const nativeExportWorker = new NativeExportWorker(nativeExports, nativeRenderer, config, nativeExportConcurrency);
       const workflowRunStore = new PostgresWorkflowRunStore(resource.sql, {
         tenantId: config.tenantId,
         boardId: config.boardId,
@@ -1326,10 +1426,10 @@ export function createPostgresRuntimeComposition(
         {
           readTarget: async (link) => {
             if (link.target.kind === "artifact_revision") {
-              const [artifact, revision] = await Promise.all([
-                artifactStore.getArtifact(link.target.artifactId),
-                artifactStore.getRevision(link.target.revisionId),
-              ]);
+              const projected = await workspacePort.readArtifactPlacement?.(config.projectId, link.target.artifactId, link.target.revisionId);
+              if (projected === undefined) return undefined;
+              const artifact = await new PostgresEditableArtifactStore(resource.sql).getArtifact(link.target.artifactId);
+              const revision = projected.revision;
               if (
                 artifact === undefined
                 || revision === undefined
@@ -1394,11 +1494,12 @@ export function createPostgresRuntimeComposition(
         const record = await canvasStore.get(config.tenantId, config.projectId, boardId, { includeDeleted: true });
         if (record?.deletedAt !== undefined) return undefined;
         if (record === undefined && boardId !== config.boardId) return undefined;
-        const prototypes = Object.values(snapshot.document.elements).filter((element) => element.type === "ui" || element.type === "diagram");
+        const prototypes = Object.values(snapshot.document.elements).filter((element) => element.type === "ui" || element.type === "diagram" || element.type === "poster" || element.type === "model3d");
         const first = prototypes[0];
-        const firstRevision = first === undefined ? undefined : await artifactStore.getRevision(first.artifactRevisionId);
+        const firstRevision = first === undefined ? undefined : (await workspacePort.readArtifactPlacement?.(config.projectId, first.artifactId, first.artifactRevisionId))?.revision;
+        const firstDocument = firstRevision?.document as { name?: string } | undefined;
         return {
-          ...(record ?? { tenantId: config.tenantId, projectId: config.projectId, canvasId: boardId, title: firstRevision?.document.name ?? "Previous canvas", intent: "", createdBy: firstRevision?.createdBy ?? config.agentActorId, createdAt: snapshot.document.createdAt }),
+          ...(record ?? { tenantId: config.tenantId, projectId: config.projectId, canvasId: boardId, title: firstDocument?.name ?? "Previous canvas", intent: "", createdBy: firstRevision?.createdBy ?? config.agentActorId, createdAt: snapshot.document.createdAt }),
           updatedAt: record !== undefined && record.createdAt > snapshot.createdAt ? record.createdAt : snapshot.createdAt,
           prototypeCount: prototypes.length,
         };
@@ -1585,9 +1686,12 @@ export function createPostgresRuntimeComposition(
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
           const access = await projectAccess.resolve(identity);
-          return access === undefined
-            ? projectAccessDeniedResponse({ status: "not_found" })
-            : projectShareLinkHandler(raw, identity, access);
+          if (access === undefined) return projectAccessDeniedResponse({ status: "not_found" });
+          try { return await projectShareLinkHandler(raw, identity, access); }
+          catch (error) {
+            if (error instanceof ArtifactLibraryReadError) return artifactLibraryRejection(error.statusCode, error.code, error.message);
+            throw error;
+          }
         }
         if (isCanvasCommentRequest(raw)) {
           const identity = requestIdentity(config, suppliedIdentity);
@@ -1615,8 +1719,152 @@ export function createPostgresRuntimeComposition(
           return projectAccessResponse(authorized.access);
         }
         if (isCanvasCollectionRequest(raw)) return canvasCollection(authorized.identity.actorId)(raw);
+        if (isNativeExportRequest(raw)) return createNativeExportHandler(nativeExports, nativeExportActor(authorized.identity))(raw);
+        // Revision reads are project resources and use the composed codec for native and legacy kinds.
+        const revisionRequest = raw as { method?: string; path?: string };
+        const revisionPath = revisionRequest.method === "GET" && typeof revisionRequest.path === "string"
+          ? /^\/api\/projects\/[^/]+\/artifacts\/([^/]+)\/revisions\/([^/?]+)(?:\?boardId=[^&]+)?$/u.exec(revisionRequest.path) : null;
+        if (revisionPath) {
+          try {
+            const artifactId = decodeURIComponent(revisionPath[1]!), revisionId = decodeURIComponent(revisionPath[2]!);
+            return await resource.sql.transaction(async tx => {
+              await authorizeArtifactLibraryRead(tx, config, authorized.identity, config.agentActorId);
+              const found = await tx.query("SELECT revision_id FROM prototype_artifact_revision WHERE project_id=$1 AND artifact_id=$2 AND revision_id=$3", [config.projectId, artifactId, revisionId]);
+              if (!found.rowCount) return artifactLibraryRejection(404, "artifact_revision_not_found", "Artifact revision was not found.");
+              const store = new PostgresEditableArtifactStore(bindSqlClientToTransaction(tx));
+              const artifact = await store.getArtifact(artifactId), revision = await store.getRevision(revisionId);
+              if (!artifact || artifact.deletedAt || artifact.projectId !== config.projectId || !revision || revision.projectId !== config.projectId || revision.artifactId !== artifactId) return artifactLibraryRejection(404, "artifact_revision_not_found", "Artifact revision was not found.");
+              return { statusCode: 200, body: { schemaVersion: 1, artifact, revision }, headers: { "cache-control": "no-store" } };
+            });
+          } catch (error) {
+            if (error instanceof URIError) return artifactLibraryRejection(400, "invalid_artifact_revision", "Artifact revision URL is invalid.");
+            if (error instanceof ArtifactValidationError) return artifactLibraryRejection(409, "artifact_revision_unsupported", "Use the resource library to inspect this unsupported revision.");
+            if (error instanceof ArtifactLibraryReadError) return artifactLibraryRejection(error.statusCode, error.code, error.message);
+            throw error;
+          }
+        }
+        if (isArtifactLibraryRequest(raw)) {
+          try {
+            return await resource.sql.transaction(async tx => {
+              await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+              const canWrite = await authorizeArtifactLibraryRead(tx, config, authorized.identity, config.agentActorId);
+              return createArtifactLibraryHandler(new PostgresArtifactLibraryReader(tx, {
+                tenantId: config.tenantId, projectId: config.projectId, legacyBoardId: config.boardId, canWrite,
+              }), config.projectId)(raw);
+            });
+          } catch (error) {
+            if (error instanceof ArtifactLibraryReadError) return artifactLibraryRejection(error.statusCode, error.code, error.message);
+            throw error;
+          }
+        }
+        const resourceOptions: ArtifactResourceStoreOptions = {
+          async authorize(tx, actor, mode) {
+            if (actor.actorId !== authorized.identity.actorId) throw new PlacementMutationError(403, "project_write_forbidden", "Resource actor does not match the authenticated identity.");
+            if (mode === "write") await authorizeProjectWrite(tx, actor, authorized.identity, config.agentActorId);
+            else await authorizeArtifactLibraryRead(tx, actor, authorized.identity, config.agentActorId);
+          },
+          admitDocument: options.nativeArtifactAdmission ?? ((document, read) => admitNativeArtifactResources(document, read, { validateFontSources: validatePosterFontSources })),
+        };
+        if (isArtifactResourceRequest(raw)) {
+          return createArtifactResourceHandler(new PostgresArtifactResourceStore(resource.sql, resourceOptions), new PostgresArtifactDraftStore(resource.sql, resourceOptions), {
+            tenantId: config.tenantId, projectId: config.projectId, actorId: authorized.identity.actorId,
+          })(raw);
+        }
         const scope = await resolveBoard(raw);
         if (scope === undefined) return boardNotFound();
+        const mutationContext = {
+          tenantId: config.tenantId, projectId: config.projectId, boardId: scope.boardId,
+          actorId: authorized.identity.actorId, actorType: authorized.identity.authMethod === "service" ? "agent" as const : "human" as const,
+        };
+        if (isArtifactMutationRequest(raw)) {
+          return createArtifactMutationHandler(new PostgresArtifactMutationFacade(resource.sql, {
+            authorize: (tx, current) => authorizePlacementMutation(tx, current, authorized.identity, config.agentActorId),
+            resources: resourceOptions, now,
+          }), mutationContext)(raw);
+        }
+        if (isBoardHistoryRequest(raw)) {
+          return createBoardHistoryHandler(new PostgresBoardHistoryFacade(resource.sql, {
+            authorize: (tx, current) => authorizePlacementMutation(tx, current, authorized.identity, config.agentActorId), now,
+          }), mutationContext)(raw);
+        }
+        if (isPlacementMutationRequest(raw)) {
+          return createPlacementMutationHandler(new PostgresPlacementMutationFacade(resource.sql, {
+            authorize: (tx, current) => authorizePlacementMutation(tx, current, authorized.identity, config.agentActorId), now,
+          }), mutationContext)(raw);
+        }
+        const legacyRequest = raw as { method?: string; path?: string; artifactCapabilities?: unknown };
+        if (legacyRequest.method === "POST" && /\/(?:drafts\/[^/]+\/(?:save|keep|discard)|artifacts\/[^/]+\/revisions\/[^/]+\/restore|canvas-organization)(?:\?|$)/u.test(legacyRequest.path ?? "")) {
+          // Keep and Discard span artifact and Board writes. Bind the complete old request to one transaction.
+          class LegacyResponseRollback extends Error {
+            constructor(readonly response: Awaited<ReturnType<ProductRuntimeApiHandler>>) { super("Legacy placement request rejected."); }
+          }
+          try {
+            const response = await resource.sql.transaction(async tx => {
+              await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`canvas-lifecycle:${JSON.stringify([config.tenantId, config.projectId, scope.boardId])}`]);
+              const bound = bindSqlClientToTransaction(tx);
+              const canvas = await new PostgresCanvasStore(bound).get(config.tenantId, config.projectId, scope.boardId, { includeDeleted: true });
+              if (canvas?.deletedAt !== undefined) return boardNotFound();
+              await tx.query("SELECT current_sequence FROM board_head WHERE board_id = $1 FOR UPDATE", [scope.boardId]);
+              await authorizePlacementMutation(tx, mutationContext, authorized.identity, config.agentActorId);
+              const boundAdapter = new PostgresPersistenceAdapter(bound);
+              const boundStore = new PostgresPrototypeArtifactStore(bound);
+              const snapshot = await boundAdapter.getLatestBoardSnapshot(scope.boardId);
+              if (snapshot === undefined || snapshot.document.projectId !== config.projectId) return boardNotFound();
+              const artifactIds = Object.values(snapshot.document.elements).flatMap(element => element.type === "ui" || element.type === "diagram" || element.type === "poster" || element.type === "model3d" ? [element.artifactId] : []).sort();
+              await tx.query("SELECT artifact_id FROM prototype_artifact WHERE artifact_id = ANY($1::text[]) ORDER BY artifact_id FOR UPDATE", [artifactIds]);
+              const readArtifactPlacement: NonNullable<WorkspaceProductPort["readArtifactPlacement"]> = (projectId, artifactId, revisionId) => new PostgresArtifactLibraryReader(bound, {
+                tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
+              }).readPlacement(artifactId, revisionId);
+              const organization = /\/canvas-organization(?:\?|$)/u.test(legacyRequest.path ?? "");
+              const compatibilityReader = organization ? { getRevision: async (revisionId: string) => {
+                const element = Object.values(snapshot.document.elements).find(item => "artifactRevisionId" in item && item.artifactRevisionId === revisionId);
+                return element !== undefined && "artifactId" in element ? (await readArtifactPlacement(config.projectId, element.artifactId, revisionId))?.revision : undefined;
+              } } : boundStore;
+              await assertWorkspaceArtifactCompatibility(compatibilityReader, snapshot.document, config.projectId, legacyRequest.artifactCapabilities);
+              if (!organization) {
+                await assertLegacyPlacementCompatibility(boundStore, snapshot.document);
+              }
+              if (/\/discard(?:\?|$)/u.test(legacyRequest.path ?? "")) {
+                // Artifact locks also serialize new placement creation on other Boards.
+                // Legacy Discard soft-deletes content, so sharing requires placement-only removal.
+                const shared = await tx.query(`SELECT 1 FROM board_head AS head
+                  JOIN LATERAL (SELECT document FROM board_snapshot WHERE board_id = head.board_id ORDER BY board_sequence DESC, snapshot_id ASC LIMIT 1) AS snapshot ON true,
+                  LATERAL jsonb_each(snapshot.document->'elements') AS element
+                  WHERE head.board_id <> $1 AND snapshot.document->>'projectId' = $2
+                    AND element.value->>'artifactId' = ANY($3::text[]) AND element.value->>'type' IN ('ui', 'diagram') LIMIT 1`,
+                [scope.boardId, config.projectId, artifactIds]);
+                if (shared.rowCount > 0) throw new ArtifactCompatibilityError(409, "placement_protocol_required", "This Canvas references shared artifacts; remove the placement instead of discarding content.");
+              }
+              const boundPort: WorkspaceProductPort = {
+                ...(workspacePort as WorkspaceProductPort),
+                readArtifactPlacement,
+                getLatestBoardSnapshot: boardId => boundAdapter.getLatestBoardSnapshot(boardId),
+                getArtifact: artifactId => boundStore.getArtifact(artifactId),
+                getRevision: revisionId => boundStore.getRevision(revisionId),
+                listArtifactRevisions: artifactId => boundStore.listArtifactRevisions(artifactId),
+                commitDraftSave: input => new PostgresPrototypeDraftSaveFacade(bound).saveDraft(input),
+                markRevisionKept: (artifactId, revisionId) => boundStore.markRevisionKept(artifactId, revisionId),
+                discardDraft: (artifactId, revisionId, deletedAt) => boundStore.discardDraft(artifactId, revisionId, deletedAt),
+                applyCommand: (command, context) => new BoardService(boundAdapter).applyCommand(command, context),
+              };
+              const response = requiredRuntimeResponse(await createWorkspaceReadHandler(boundPort, {
+                projectId: config.projectId, boardId: scope.boardId, tenantId: config.tenantId, actorId: authorized.identity.actorId,
+                ...(scope.boardId === config.boardId ? {} : { idempotencyScope: scope.boardId }), enabledModelIds: config.enabledModelIds,
+              }, undefined, generationProvider, uiRenderer)(raw));
+              if (response.statusCode >= 400) throw new LegacyResponseRollback(response);
+              return response;
+            });
+            if (response.statusCode === 200 && typeof response.body === "object" && response.body !== null && "board" in response.body) {
+              const canvas = await canvasSummary(scope.boardId);
+              if (canvas !== undefined) return { ...response, body: { ...response.body, canvas: canvasView(canvas) } };
+            }
+            return response;
+          } catch (error) {
+            if (error instanceof LegacyResponseRollback) return error.response;
+            if (error instanceof ArtifactCompatibilityError || error instanceof PlacementMutationError || error instanceof ArtifactLibraryReadError) return { statusCode: error.statusCode, body: { rejection: { code: error.code, message: error.message } } };
+            throw error;
+          }
+        }
         const result = requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId, scope.boardId)(raw, signal, onProgress, onInteraction));
         if (result.statusCode === 200 && typeof result.body === "object" && result.body !== null && "board" in result.body) {
           const canvas = await canvasSummary(scope.boardId);
@@ -1669,7 +1917,7 @@ export function createPostgresRuntimeComposition(
             const actorId = run.run.createdBy;
             const serviceRun = actorId === config.agentActorId
               || (config.devAuthEnabled && config.nodeEnv !== "production");
-            const membership = serviceRun ? undefined : await projectMembershipStore.getMembership(config.tenantId, config.projectId, actorId);
+            const membership = actorId === config.agentActorId ? undefined : await projectMembershipStore.getMembership(config.tenantId, config.projectId, actorId);
             if (!serviceRun && membership?.role !== "owner" && membership?.role !== "editor") {
               throw new Error("Workflow requester no longer has edit access to this project.");
             }
@@ -1687,6 +1935,22 @@ export function createPostgresRuntimeComposition(
               },
               {
                 workspaceHandler: requester === undefined ? internalWorkspaceHandler : (raw) => workspaceHandler(raw, requester),
+                nativeReview: reference => nativeExports.review(reference.artifactId, reference.revisionId, nativeExportActor(requester ?? serviceIdentity)),
+                nativeExport: (input, reference, document) => executeNativeWorkflowExport(input, reference, document, {
+                  create: async (artifactId, revisionId, request) => (await nativeExports.create(artifactId, revisionId, request, nativeExportActor(requester ?? serviceIdentity, input.runId), tx => authorizeNativeWorkflowApply(tx, input, config.projectId, actorId))).job,
+                  get: exportId => nativeExports.get(exportId, nativeExportActor(requester ?? serviceIdentity)),
+                  assertExecution: () => resource.sql.transaction(tx => authorizeNativeWorkflowApply(tx, input, config.projectId, actorId)),
+                  cancelIfWorkflowCancelled: async exportId => {
+                    const run = (await resource.sql.query("SELECT cancel_requested_at,status FROM workflow_run WHERE project_id=$1 AND run_id=$2", [config.projectId, input.runId])).rows[0];
+                    if (run?.["cancel_requested_at"] || run?.["status"] === "cancelled") await nativeExports.control(exportId, "cancel", nativeExportActor(requester ?? serviceIdentity));
+                  },
+                }),
+                nativeEdit: input => executeNativeWorkflowEdit(input, {
+                  tenantId: config.tenantId, projectId: config.projectId, actorId,
+                  boards: adapter, artifacts: new PostgresEditableArtifactStore(resource.sql),
+                  lifecycle: raw => lifecycleApiHandler(raw, requester),
+                  candidate: raw => executeCandidateRequest(raw, requester, input.signal, input),
+                }),
                 researchProvider,
                 listProvider,
                 tableProvider,
@@ -1855,25 +2119,65 @@ export function createPostgresRuntimeComposition(
           requestedByActorId,
         )(raw));
       };
-      const candidate = createPostgresCandidateHandler(resource.sql, config);
-      const candidateHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+      const executeCandidateRequest = async (raw: unknown, suppliedIdentity?: ProductRequestIdentity, signal?: AbortSignal, workflow?: WorkflowBlockExecutionInput): Promise<ProductRuntimeApiResponse> => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
         const scope = await resolveBoard(raw);
         if (scope === undefined) return boardNotFound();
+        const requestEnvelope = raw as Record<string, unknown>, artifactCapabilities = requestEnvelope["artifactCapabilities"];
+        if (Object.hasOwn(requestEnvelope, "artifactCapabilities")) {
+          const { artifactCapabilities: _capabilities, ...transport } = requestEnvelope;
+          void _capabilities;
+          raw = transport;
+        }
         raw = withoutCanvasBoardQuery(raw);
+        let requestedCandidateSetId: string | undefined;
+        const candidate = createPostgresCandidateHandler(resource.sql, config, undefined, {
+          tenantId: config.tenantId, projectId: config.projectId, artifactCapabilities,
+          async beforeApply(tx) {
+            signal?.throwIfAborted();
+            if (workflow !== undefined) await authorizeNativeWorkflowApply(tx, workflow, config.projectId, authorized.identity.actorId);
+          },
+          async authorize(tx, boardId) {
+            if (boardId !== scope.boardId) throw new PlacementMutationError(404, "canvas_not_found", "Canvas was not found.");
+            const canvas = (await tx.query("SELECT tenant_id, project_id, deleted_at FROM canvas WHERE canvas_id=$1 FOR SHARE", [boardId])).rows[0];
+            if (canvas !== undefined && (canvas["tenant_id"] !== config.tenantId || canvas["project_id"] !== config.projectId || canvas["deleted_at"] !== null)) throw new PlacementMutationError(404, "canvas_not_found", "Canvas was not found.");
+            await authorizeProjectWrite(tx, { tenantId: config.tenantId, projectId: config.projectId, actorId: authorized.identity.actorId }, authorized.identity, config.agentActorId);
+            const authority = (await tx.query(`SELECT cs.visibility, task.payload->>'requestedByActorId' AS requester FROM candidate_set cs
+              JOIN agent_task task ON task.task_id=cs.task_id
+              WHERE cs.candidate_set_id=$1 AND task.tenant_id=$2 AND task.project_id=$3 AND task.board_id=$4 AND task.actor_id=$5 FOR SHARE OF cs, task`,
+            [requestedCandidateSetId, config.tenantId, config.projectId, boardId, config.agentActorId])).rows[0];
+            if (authority === undefined || (authority["requester"] !== null && authority["requester"] !== authorized.identity.actorId && authority["visibility"] !== "shared")) throw new PlacementMutationError(404, "candidate_set_not_found", "Candidate set was not found.");
+          },
+          resources: {
+            async authorize(tx, actor, mode) {
+              if (actor.actorId !== config.agentActorId || actor.tenantId !== config.tenantId || actor.projectId !== config.projectId) throw new PlacementMutationError(403, "project_write_forbidden", "Candidate resource authority is invalid.");
+              if (mode === "write") await authorizeProjectWrite(tx, { ...actor, actorId: authorized.identity.actorId }, authorized.identity, config.agentActorId);
+              else await authorizeArtifactLibraryRead(tx, actor, authorized.identity, config.agentActorId);
+            },
+            admitDocument: options.nativeArtifactAdmission ?? ((document, read) => admitNativeArtifactResources(document, read, { validateFontSources: validatePosterFontSources })),
+          },
+        });
         const path = typeof raw === "object" && raw !== null && "path" in raw && typeof raw.path === "string" ? raw.path : "";
         const match = /\/candidate-sets\/([^/]+)\/(?:preview|apply)(?:\?|$)/u.exec(path);
         if (match !== null) {
           let candidateSetId: string;
           try { candidateSetId = decodeURIComponent(match[1]!); } catch { return requiredRuntimeResponse(await candidate(raw)); }
+          requestedCandidateSetId = candidateSetId;
           const found = await resource.sql.query("SELECT task_id, visibility FROM candidate_set WHERE candidate_set_id = $1", [candidateSetId]);
           const row = found.rows[0];
           const task = row === undefined || typeof row["task_id"] !== "string" ? undefined : (await facade.getCurrentTaskAttempt(row["task_id"]))?.task.task;
           if (task === undefined || task.projectId !== config.projectId || task.boardId !== scope.boardId || (task.requestedByActorId !== undefined && task.requestedByActorId !== authorized.identity.actorId && row?.["visibility"] !== "shared")) return { statusCode: 404, body: { rejection: { code: "candidate_set_not_found", message: "Candidate set was not found." } } };
         }
-        return requiredRuntimeResponse(await candidate(raw));
+        try { return requiredRuntimeResponse(await candidate(raw)); }
+        catch (error) {
+          if (error instanceof ArtifactCompatibilityError || error instanceof ArtifactResourceStoreError || error instanceof PlacementMutationError) return artifactLibraryRejection(error.statusCode, error.code, error.message);
+          if (error instanceof ArtifactValidationError) return artifactLibraryRejection(409, "invalid_native_candidate", error.message);
+          if (error instanceof WorkflowRunStoreError) return artifactLibraryRejection(409, error.code, error.message);
+          throw error;
+        }
       };
+      const candidateHandler: ProductRuntimeApiHandler = (raw, identity, signal) => executeCandidateRequest(raw, identity, signal);
       const presenceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
@@ -1889,6 +2193,7 @@ export function createPostgresRuntimeComposition(
         candidateHandler,
         presenceHandler,
         worker: new CompositeRuntimeWorker([
+          nativeExportWorker,
           workflowScheduleWorker,
           workflowWorker,
           ...(webhookWorker === undefined ? [] : [webhookWorker]),

@@ -1,0 +1,25 @@
+{
+  "commit": "a01b663a4083b8d2de67855de0c3e7cfb3182dc7",
+  "generator": "test/generate-upstream-fixtures.mjs",
+  "instanceId": "338311e3-78e4-4daa-bf36-ee95a4103810",
+  "assetId": "d4680233-fe78-499d-9539-6b9a29ac4e80",
+  "selectedNodeId": "0135623a-fede-4413-887c-28fa279e44d0",
+  "sourceGlb": "hierarchy-box.glb",
+  "files": [
+    {
+      "file": "upstream.scene.zip",
+      "sha256": "67874d641f46b1c4fbf70dbdf6590b5723c54ad5cef6bf5c41026546b9649275",
+      "byteLength": 2716
+    },
+    {
+      "file": "upstream.scene.cbor",
+      "sha256": "57b90fcfee919843a8dad7a7be18adddd518e03d3e784c494bb1e1af13c5c14f",
+      "byteLength": 4641
+    },
+    {
+      "file": "upstream.draft.zip",
+      "sha256": "df331aa0e9e6473ccf37aac95647cc170b0fd99aa925a08c10ff79563f658ed3",
+      "byteLength": 5743
+    }
+  ]
+}

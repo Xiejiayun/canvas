@@ -28,6 +28,8 @@ export interface ReduceContext {
   actorId: ID;
   acceptedBoardSequence: number;
   acceptedAt: string;
+  /** Only accepted undo history may restore server-owned element metadata. */
+  allowElementRestore?: boolean;
 }
 
 // Deterministic structural clone (no structuredClone dependency for portability).
@@ -79,7 +81,7 @@ function touch(el: BoardElement, ctx: ReduceContext): void {
   el.updatedBy = ctx.actorId;
 }
 
-// The 8-op allowlist. Operation payloads arrive as untrusted JSON, so the
+// Operation payloads arrive as untrusted JSON, so the
 // reducer must not rely on the TS union: an unknown `type` or non-1
 // `schemaVersion` would otherwise fall through the switch and silently produce a
 // no-effect-but-accepted transaction that still advances boardRevision.
@@ -87,6 +89,7 @@ const KNOWN_OP_TYPES = new Set<string>([
   "createElement",
   "updateElementFields",
   "deleteElements",
+  "restoreElements",
   "transformElements",
   "reparentElements",
   "reorderChildren",
@@ -127,6 +130,9 @@ function applyOperation(
         reject("invalid_dependency", "element id already exists", {
           elementId: input.id,
         });
+      }
+      if (Object.hasOwn(board.deletedElementRevisions ?? {}, input.id)) {
+        reject("invalid_dependency", "deleted element IDs may only be restored from accepted history", { elementId: input.id });
       }
       const parentId = op.parentId ?? input.parentId;
       // Closed discriminated runtime validation of untrusted create input BEFORE
@@ -201,9 +207,52 @@ function applyOperation(
         const el = board.elements[id];
         if (el === undefined) continue;
         removeFromOrder(board, parentKeyOf(el), id);
+        const deletedRevision = el.elementRevision + 1;
+        if (!Number.isSafeInteger(deletedRevision)) reject("invalid_field_value", "element revision exhausted", { elementId: id });
+        (board.deletedElementRevisions ??= {})[id] = deletedRevision;
         delete board.orderByParent[id];
         delete board.elements[id];
       }
+      break;
+    }
+
+    case "restoreElements": {
+      if (ctx.allowElementRestore !== true) {
+        reject("unsupported_operation", "element restoration requires trusted undo history");
+      }
+      if (!Array.isArray(op.elements) || op.elements.length === 0) {
+        reject("invalid_field_value", "restoration must contain elements");
+      }
+      for (const entry of op.elements) {
+        if (typeof entry !== "object" || entry === null || typeof entry.element !== "object" || entry.element === null) {
+          reject("invalid_field_value", "invalid restoration entry");
+        }
+        const { element, expectedDeletedRevision, index } = entry;
+        if (!Number.isSafeInteger(expectedDeletedRevision) || expectedDeletedRevision < 2
+          || !Number.isSafeInteger(expectedDeletedRevision + 1)
+          || element.elementRevision !== expectedDeletedRevision - 1
+          || !Number.isSafeInteger(index) || index < 0
+          || typeof element.createdBy !== "string" || element.createdBy.length === 0
+          || typeof element.updatedBy !== "string" || element.updatedBy.length === 0) {
+          reject("invalid_field_value", "restoration metadata is invalid", { elementId: element.id });
+        }
+        if (board.elements[element.id] !== undefined
+          || board.deletedElementRevisions?.[element.id] !== expectedDeletedRevision) {
+          reject("undo_conflict", "deleted element changed after the original transaction", { elementId: element.id });
+        }
+        const input = { ...element } as Record<string, unknown>;
+        delete input["elementRevision"];
+        delete input["createdBy"];
+        delete input["updatedBy"];
+        validateNewElement(input);
+        const restored = JSON.parse(JSON.stringify(element)) as BoardElement;
+        restored.elementRevision = expectedDeletedRevision + 1;
+        restored.updatedBy = ctx.actorId;
+        board.elements[restored.id] = restored;
+        delete board.deletedElementRevisions![restored.id];
+        insertIntoOrder(board, parentKeyOf(restored), restored.id, index);
+      }
+      if (Object.keys(board.deletedElementRevisions ?? {}).length === 0) delete board.deletedElementRevisions;
       break;
     }
 

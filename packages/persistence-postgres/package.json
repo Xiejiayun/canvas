@@ -29,8 +29,11 @@
     "@societas/blob-store-contracts": "workspace:*",
     "@societas/change-set-contracts": "workspace:*",
     "@societas/code-project-contracts": "workspace:*",
+    "@societas/editable-artifact-contracts": "workspace:*",
+    "@societas/operations": "workspace:*",
     "@societas/persistence-ports": "workspace:*",
     "@societas/project-context": "workspace:*",
+    "@societas/poster-core": "workspace:*",
     "@societas/prototype-artifacts": "workspace:*",
     "@societas/research-sources": "workspace:*",
     "@societas/solution-branch-contracts": "workspace:*",
@@ -40,6 +43,7 @@
     "pg": "^8.13.1"
   },
   "devDependencies": {
+    "@societas/scene-core": "workspace:*",
     "@testcontainers/postgresql": "12.0.4",
     "@types/pg": "^8.11.10"
   }

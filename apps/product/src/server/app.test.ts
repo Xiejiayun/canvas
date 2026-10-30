@@ -12,6 +12,7 @@ import { GenerationInteractionBroker } from "./generation-interactions";
 import { GenerationDeploymentGate, startGenerationDeploymentControl } from "./generation-deployment";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 import { GenerationFailure, generationFailureDetails } from "@societas/product-runtime/generation-failure";
+import { ARTIFACT_CAPABILITIES_HEADER, ARTIFACT_CAPABILITIES_MAX_BYTES } from "@societas/product-runtime/artifact-compatibility";
 
 const servers: Awaited<ReturnType<typeof createProductServer>>[] = [];
 
@@ -88,6 +89,11 @@ function authService(input: {
 }
 
 const routeCases = [
+  { name: "native export create", handler: "workspace", method: "POST", url: "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/exports", body: { schemaVersion: 1, idempotencyKey: "export-1", format: "glb", options: {} } },
+  { name: "native export status", handler: "workspace", method: "GET", url: "/api/projects/project-1/artifact-exports/export-1" },
+  { name: "native export download", handler: "workspace", method: "GET", url: "/api/projects/project-1/artifact-exports/export-1/download" },
+  { name: "native export cancel", handler: "workspace", method: "POST", url: "/api/projects/project-1/artifact-exports/export-1/cancel", body: { schemaVersion: 1 } },
+  { name: "native export retry", handler: "workspace", method: "POST", url: "/api/projects/project-1/artifact-exports/export-1/retry", body: { schemaVersion: 1 } },
   {
     name: "Canvas history list",
     handler: "workspace",
@@ -429,6 +435,40 @@ const routeCases = [
     body: { action: "set_bookmark" },
   },
   {
+    name: "placement mutation",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/placement-mutations?boardId=board-1",
+    body: { operation: "remove" },
+  },
+  {
+    name: "native artifact mutation",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/artifact-mutations?boardId=board-1",
+    body: { operation: "create" },
+  },
+  {
+    name: "board history",
+    handler: "workspace",
+    method: "GET",
+    url: "/api/projects/project-1/board-history?boardId=board-1",
+  },
+  {
+    name: "board history undo",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/board-history/undo?boardId=board-1",
+    body: { mutationId: "m1", originalTransactionId: "tx1", expectedTransactionId: "tx1" },
+  },
+  {
+    name: "board history redo",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/board-history/redo?boardId=board-1",
+    body: { mutationId: "m2", originalTransactionId: "tx1", expectedTransactionId: "tx2" },
+  },
+  {
     name: "research source collection",
     handler: "workspace",
     method: "POST",
@@ -700,7 +740,9 @@ const routeCases = [
   },
 ] as const;
 
-describe("product server", () => {
+// This integration budget includes Fastify boot and the first HTTP injector load.
+// Route-specific deadlines are still asserted independently below.
+describe("product server", { timeout: 10_000 }, () => {
   it("tests an anonymous ephemeral model connection without a hardcoded provider", async () => {
     const calls: string[] = [];
     const server = await createProductServer({
@@ -1110,6 +1152,60 @@ describe("product server", () => {
     })).rejects.toThrow(/rateLimit\.now/u);
   });
 
+  for (const versioned of [false, true]) {
+    const transport = versioned ? "Bearer versioned API" : "cookie API";
+    const url = versioned ? "/api/v1/projects/project-1/webhooks" : "/api/projects/project-1/drafts/draft-1/save";
+    const identity = { actorId: "owner-1", email: "owner@example.test", displayName: "Owner", authMethod: versioned ? "api_token" as const : "google" as const };
+    const credentials = versioned ? { authorization: "Bearer canvas_pat_valid" } : { cookie: "canvas_session=valid" };
+    const capabilities = { protocolVersion: 1, documentVersions: { ui: [1], html: [1], diagram: [1], blank: [1], poster: [1], scene: [1] } };
+
+    it(`forwards validated artifact capabilities separately from the body through ${transport}`, async () => {
+      const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
+      const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService(versioned ? { apiIdentity: identity } : { cookieIdentity: identity }) });
+      servers.push(server);
+      const body = { document: "fixture", artifactCapabilities: { protocolVersion: 999 } };
+      const response = await server.inject({ method: "POST", url, headers: { ...credentials, [ARTIFACT_CAPABILITIES_HEADER]: JSON.stringify(capabilities) }, payload: body });
+      expect(response.statusCode).toBe(200);
+      expect(workspace).toHaveBeenCalledTimes(1);
+      expect(workspace.mock.calls[0]?.[0]).toEqual({ method: "POST", path: url.replace("/api/v1/", "/api/"), body, artifactCapabilities: capabilities });
+      expect(workspace.mock.calls[0]?.[1]).toEqual(identity);
+      if (versioned) expect(response.headers["x-canvas-api-version"]).toBe("1");
+    });
+
+    it(`cannot turn a body capability field into transport metadata through ${transport}`, async () => {
+      const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
+      const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService(versioned ? { apiIdentity: identity } : { cookieIdentity: identity }) });
+      servers.push(server);
+      const body = { artifactCapabilities: capabilities };
+      const response = await server.inject({ method: "POST", url, headers: credentials, payload: body });
+      expect(response.statusCode).toBe(200);
+      expect(workspace.mock.calls[0]?.[0]).toEqual({ method: "POST", path: url.replace("/api/v1/", "/api/"), body });
+    });
+
+    it(`rejects invalid, duplicate and oversized capability headers before the ${transport} handler`, async () => {
+      const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
+      const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService(versioned ? { apiIdentity: identity } : { cookieIdentity: identity }) });
+      servers.push(server);
+      const json = JSON.stringify(capabilities);
+      for (const header of ["{", "null", "{}", JSON.stringify({ protocolVersion: 2, documentVersions: {} }), json.padEnd(ARTIFACT_CAPABILITIES_MAX_BYTES + 1, " "), [json, json]]) {
+        const response = await server.inject({ method: "POST", url, headers: { ...credentials, [ARTIFACT_CAPABILITIES_HEADER]: header }, payload: {} });
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({ rejection: { code: "invalid_artifact_capabilities" } });
+        expect(response.headers["cache-control"]).toBe("no-store");
+      }
+      expect(workspace).not.toHaveBeenCalled();
+    });
+
+    it(`authenticates before parsing capability metadata on ${transport}`, async () => {
+      const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
+      const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService() });
+      servers.push(server);
+      const response = await server.inject({ method: "POST", url, headers: { ...credentials, [ARTIFACT_CAPABILITIES_HEADER]: "{" }, payload: {} });
+      expect(response.statusCode).toBe(401);
+      expect(workspace).not.toHaveBeenCalled();
+    });
+  }
+
   for (const routeCase of routeCases) {
     it(`forwards the exact ${routeCase.name} envelope once`, async () => {
       const selectedHandler = vi.fn(async () => ({
@@ -1161,6 +1257,11 @@ describe("product server", () => {
 
   it.each([
     ["graph list", "GET", "/api/v1/projects/project-1/graphs", "workflowGraph", "/api/projects/project-1/workflows", undefined],
+    ["native export create", "POST", "/api/v1/projects/project-1/artifacts/artifact-1/revisions/revision-1/exports", "workspace", "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/exports", { schemaVersion: 1, idempotencyKey: "export-1", format: "glb", options: {} }],
+    ["native export status", "GET", "/api/v1/projects/project-1/artifact-exports/export-1", "workspace", "/api/projects/project-1/artifact-exports/export-1", undefined],
+    ["native export download", "GET", "/api/v1/projects/project-1/artifact-exports/export-1/download", "workspace", "/api/projects/project-1/artifact-exports/export-1/download", undefined],
+    ["native export cancel", "POST", "/api/v1/projects/project-1/artifact-exports/export-1/cancel", "workspace", "/api/projects/project-1/artifact-exports/export-1/cancel", { schemaVersion: 1 }],
+    ["native export retry", "POST", "/api/v1/projects/project-1/artifact-exports/export-1/retry", "workspace", "/api/projects/project-1/artifact-exports/export-1/retry", { schemaVersion: 1 }],
     ["run create", "POST", "/api/v1/projects/project-1/graphs/graph-1/runs", "workflowRun", "/api/projects/project-1/workflows/graph-1/runs", { idempotencyKey: "run-1" }],
     ["run status", "GET", "/api/v1/projects/project-1/runs/run-1", "workflowRun", "/api/projects/project-1/workflow-runs/run-1", undefined],
     ["schedule create", "POST", "/api/v1/projects/project-1/graphs/graph-1/schedules", "workflowSchedule", "/api/projects/project-1/workflows/graph-1/schedules", { name: "Daily", cadence: { kind: "daily", timeOfDay: "09:00", timeZone: "UTC" }, idempotencyKey: "schedule-1" }],
@@ -1175,6 +1276,15 @@ describe("product server", () => {
     ["webhook deliveries", "GET", "/api/v1/projects/project-1/webhooks/webhook-1/deliveries", "workspace", "/api/projects/project-1/webhooks/webhook-1/deliveries", undefined],
     ["all webhook deliveries", "GET", "/api/v1/projects/project-1/webhook-deliveries", "workspace", "/api/projects/project-1/webhook-deliveries", undefined],
     ["artifact export", "GET", "/api/v1/projects/project-1/artifacts/artifact-1/revisions/revision-1/exports/pdf", "workspace", "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/export.pdf", undefined],
+    ["artifact library", "GET", "/api/v1/projects/project-1/artifact-library?limit=20&cursor=next", "workspace", "/api/projects/project-1/artifact-library?limit=20&cursor=next", undefined],
+    ["artifact library revisions", "GET", "/api/v1/projects/project-1/artifact-library/artifact-1/revisions", "workspace", "/api/projects/project-1/artifact-library/artifact-1/revisions", undefined],
+    ["artifact library revision", "GET", "/api/v1/projects/project-1/artifact-library/artifact-1/revisions/revision-1", "workspace", "/api/projects/project-1/artifact-library/artifact-1/revisions/revision-1", undefined],
+    ["artifact mutation", "POST", "/api/v1/projects/project-1/artifact-mutations?boardId=board-1", "workspace", "/api/projects/project-1/artifact-mutations?boardId=board-1", { operation: "remove", mutationId: "remove-1" }],
+    ["artifact upload", "POST", "/api/v1/projects/project-1/artifact-resource-uploads", "workspace", "/api/projects/project-1/artifact-resource-uploads", { schemaVersion: 1, uploadId: "upload-1" }],
+    ["artifact bytes", "GET", "/api/v1/projects/project-1/artifact-resources/sha256%3Aabcdef?artifactId=artifact-1&revisionId=revision-1", "workspace", "/api/projects/project-1/artifact-resources/sha256%3Aabcdef?artifactId=artifact-1&revisionId=revision-1", undefined],
+    ["board history", "GET", "/api/v1/projects/project-1/board-history?boardId=board-1", "workspace", "/api/projects/project-1/board-history?boardId=board-1", undefined],
+    ["board undo", "POST", "/api/v1/projects/project-1/board-history/undo?boardId=board-1", "workspace", "/api/projects/project-1/board-history/undo?boardId=board-1", { mutationId: "undo-1" }],
+    ["board redo", "POST", "/api/v1/projects/project-1/board-history/redo?boardId=board-1", "workspace", "/api/projects/project-1/board-history/redo?boardId=board-1", { mutationId: "redo-1" }],
   ] as const)("authenticates and maps versioned API %s", async (_name, method, url, handlerName, internalPath, body) => {
     const selectedHandler = vi.fn(async () => ({
       statusCode: method === "POST" ? 202 : 200,
@@ -1365,6 +1475,30 @@ describe("product server", () => {
     expect(response.rawPayload).toEqual(bytes);
     expect(response.headers["content-type"]).toBe("image/png");
     expect(response.headers["content-security-policy"]).toBe("default-src 'none'; img-src data:; sandbox");
+  });
+
+  it("keeps native resource bytes and bounded writes identical across cookie and token routes", async () => {
+    const bytes = Buffer.from([137, 80, 78, 71, 0, 255]);
+    const identity = { actorId: "owner-1", email: "owner@example.test", displayName: "Owner", authMethod: "api_token" as const,
+      apiTokenId: "token-1", apiTokenProjectId: "project-1", apiTokenScope: "write" as const };
+    const workspace = vi.fn(async (raw: unknown) => (raw as { method: string }).method === "GET"
+      ? { statusCode: 200, body: bytes, headers: { "content-type": "image/png", "x-content-type-options": "nosniff" } }
+      : { statusCode: 200, body: { accepted: true } });
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }),
+      auth: authService({ cookieIdentity: { ...identity, authMethod: "google" }, apiIdentity: identity }), serveStatic: false });
+    servers.push(server);
+    for (const prefix of ["/api", "/api/v1"]) {
+      const headers = prefix === "/api" ? { cookie: "canvas_session=valid" } : { authorization: "Bearer canvas_pat_valid" };
+      const read = await server.inject({ method: "GET", url: `${prefix}/projects/project-1/artifact-resources/sha256%3Aabcdef?artifactId=a&revisionId=r`, headers });
+      expect(read.statusCode).toBe(200); expect(read.rawPayload).toEqual(bytes);
+      expect(read.headers["content-type"]).toBe("image/png"); expect(read.headers["x-content-type-options"]).toBe("nosniff");
+      for (const collection of ["artifact-mutations?boardId=board-1", "artifact-resource-uploads"]) {
+        const url = `${prefix}/projects/project-1/${collection}`;
+        expect((await server.inject({ method: "POST", url, headers, payload: { data: "x".repeat(1_200_000) } })).statusCode).toBe(200);
+        expect((await server.inject({ method: "POST", url, headers, payload: { data: "x".repeat(16 * 1024 * 1024) } })).statusCode).toBe(413);
+      }
+    }
+    expect(workspace).toHaveBeenCalledTimes(6);
   });
 
   it("preserves the encoded raw URL without rebuilding it", async () => {

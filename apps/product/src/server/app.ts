@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
 import { isDiagramType, parseHtmlAppPurpose } from "@societas/prototype-artifacts";
 import { parseArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
+import { ARTIFACT_CAPABILITIES_HEADER, ArtifactCompatibilityError, parseArtifactCapabilitiesHeader } from "@societas/product-runtime/artifact-compatibility";
 import { parsePrototypeGenerationImages } from "@societas/product-runtime/generation-images";
 import { GENERATION_REQUEST_BODY_LIMIT } from "../generation-request-limits.js";
 import {
@@ -453,6 +454,8 @@ async function callApiHandler(
       .code(401)
       .send({ error: "authentication_required" });
   }
+  try { raw = withArtifactCapabilities(raw, request); }
+  catch (error) { return artifactCapabilitiesFailure(error, reply); }
   const acceptsProgress = request.headers.accept?.split(",").some((value) => value.trim().split(";", 1)[0] === "application/x-ndjson") === true;
   const generationRoute = isGenerationRoute(request.method, requestPath(request));
   if (generationRoute) reply.header("vary", "Accept");
@@ -546,10 +549,24 @@ async function callVersionedApiHandler(
       .code(401)
       .send({ error: { code: "invalid_api_token", message: "A valid Project API token is required." } });
   }
+  try { raw = withArtifactCapabilities(raw, request); }
+  catch (error) { return artifactCapabilitiesFailure(error, reply); }
   const response = await handler(raw, identity);
   for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
   reply.header("x-canvas-api-version", "1").header("cache-control", "no-store");
   return reply.code(response.statusCode).send(response.body);
+}
+
+function withArtifactCapabilities(raw: unknown, request: FastifyRequest): unknown {
+  const occurrences = request.raw.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === ARTIFACT_CAPABILITIES_HEADER).length;
+  if (occurrences > 1) throw new ArtifactCompatibilityError(400, "invalid_artifact_capabilities", "Only one artifact capabilities header is allowed.");
+  const capabilities = parseArtifactCapabilitiesHeader(request.headers[ARTIFACT_CAPABILITIES_HEADER]);
+  return capabilities === undefined ? raw : { ...(raw as Record<string, unknown>), artifactCapabilities: capabilities };
+}
+
+function artifactCapabilitiesFailure(error: unknown, reply: FastifyReply): unknown {
+  if (!(error instanceof ArtifactCompatibilityError)) throw error;
+  return reply.header("cache-control", "no-store").code(error.statusCode).send({ rejection: { code: error.code, message: error.message } });
 }
 
 function authenticateCookieOnRequest(auth: ProductAuthService) {
@@ -595,6 +612,7 @@ function versionedInternalPath(rawPath: string): string | undefined {
     [/^\/api\/v1\/projects\/([^/]+)\/runs(\/.*)?$/u, "/api/projects/$1/workflow-runs$2"],
     [/^\/api\/v1\/projects\/([^/]+)\/schedules(\/.*)?$/u, "/api/projects/$1/workflow-schedules$2"],
     [/^\/api\/v1\/projects\/([^/]+)\/artifacts(\/.*)?$/u, "/api/projects/$1/artifacts$2"],
+    [/^\/api\/v1\/projects\/([^/]+)\/(artifact-library|artifact-mutations|artifact-resource-uploads|artifact-resources|artifact-exports|board-history)(\/.*)?$/u, "/api/projects/$1/$2$3"],
     [/^\/api\/v1\/boards\/([^/]+)\/tasks(\/.*)?$/u, "/api/boards/$1/agent-tasks$2"],
     [/^\/api\/v1\/boards\/([^/]+)\/candidate-sets(\/.*)?$/u, "/api/boards/$1/candidate-sets$2"],
   ];
@@ -668,6 +686,20 @@ function registerVersionedApiRoutes(app: FastifyInstance, handlers: ProductApiHa
   route("GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions", handlers.workspace);
   route("GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId", handlers.workspace);
   route("GET", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/exports/:format", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/exports", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/artifact-exports/:exportId", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/artifact-exports/:exportId/download", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/artifact-exports/:exportId/cancel", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/artifact-exports/:exportId/retry", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/artifact-library", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/artifact-library/:artifactId/revisions", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/artifact-library/:artifactId/revisions/:revisionId", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/artifact-mutations", handlers.workspace, APP_SOURCE_BODY_LIMIT);
+  route("POST", "/api/v1/projects/:projectId/artifact-resource-uploads", handlers.workspace, APP_SOURCE_BODY_LIMIT);
+  route("GET", "/api/v1/projects/:projectId/artifact-resources/:hash", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/board-history", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/board-history/undo", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/board-history/redo", handlers.workspace);
 }
 
 function registerPostRoute(
@@ -938,6 +970,24 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   registerPostRoute(app, "/api/projects/:projectId/generations", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/generations/:generationId/resume", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/canvas-organization", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/placement-mutations", handlers.workspace, auth, APP_SOURCE_BODY_LIMIT);
+  registerPostRoute(app, "/api/projects/:projectId/artifact-mutations", handlers.workspace, auth, APP_SOURCE_BODY_LIMIT);
+  registerGetRoute(app, "/api/projects/:projectId/artifact-library", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/artifact-library/:artifactId/revisions", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/artifact-library/:artifactId/revisions/:revisionId", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/artifact-resource-uploads", handlers.workspace, auth, APP_SOURCE_BODY_LIMIT);
+  registerGetRoute(app, "/api/projects/:projectId/artifact-resources/:hash", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/artifacts/:artifactId/revisions/:revisionId/exports", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/artifact-exports/:exportId", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/artifact-exports/:exportId/download", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/artifact-exports/:exportId/cancel", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/artifact-exports/:exportId/retry", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/artifact-drafts/:draftId", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/artifact-drafts/:draftId/checkpoint", handlers.workspace, auth, APP_SOURCE_BODY_LIMIT);
+  registerPostRoute(app, "/api/projects/:projectId/artifact-drafts/:draftId/discard", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/board-history/undo", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/board-history/redo", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/board-history", handlers.workspace, auth);
   registerGetRoute(
     app,
     "/api/projects/:projectId/generations/:generationId",

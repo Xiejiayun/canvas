@@ -52,3 +52,6 @@ export * from "./workflow-run-handler.js";
 export * from "./workflow-schedule-handler.js";
 export * from "./workflow-schedule-recurrence.js";
 export * from "./workflow-schedule-worker.js";
+export * from "./native-export-renderer.js";
+export * from "./native-export-worker.js";
+export * from "./native-export-handler.js";

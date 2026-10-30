@@ -5,7 +5,7 @@ import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProduct
 import { generationPlaceholderForKind, type GenerationProgressUpdate } from "./model";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { PrototypeGenerationProgress } from "./generation-progress";
-import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
+import { createInitialWorkspaceState, prototypeMutationTarget, workspaceReducer } from "./workspace-state";
 
 const revision = {
   revisionId: "revision-1",
@@ -133,7 +133,7 @@ describe("durable generation recovery", () => {
     state = workspaceReducer(state, { type: "workspaceReconciled", snapshot: completed, basePrototypes: state.prototypes });
     state = workspaceReducer(state, { type: "workspaceReconciled", snapshot: completed, basePrototypes: state.prototypes });
     expect(state.prototypes).toHaveLength(1);
-    expect(state.prototypes[0]).toMatchObject({ id: document.prototypeId, status: "draft" });
+    expect(state.prototypes[0]).toMatchObject({ id: "placed", artifactId: document.prototypeId, status: "draft" });
     expect(state.conversations.map((entry) => entry.id)).toEqual(["saved-run:prompt", "saved-run:result"]);
   });
 
@@ -157,7 +157,7 @@ describe("durable generation recovery", () => {
     state = workspaceReducer(state, { type: "generationResumed", placeholderId: saved.idempotencyKey });
     const result = await adapter.resumeGeneration!({ generationId: saved.generationId, onProgress: (phase) => { state = workspaceReducer(state, { type: "generationProgressed", placeholderId: saved.idempotencyKey, phase }); } });
     expect(fetcher).toHaveBeenCalledWith("/api/projects/project-demo/generations/saved-run/resume?boardId=board-demo", expect.objectContaining({ method: "POST", body: "{}" }));
-    expect(result).toMatchObject({ ...resumedMeta, prototype: { id: document.prototypeId, artifactRevisionId: "saved-revision" } });
+    expect(result).toMatchObject({ ...resumedMeta, prototype: { id: "placed", artifactId: document.prototypeId, artifactRevisionId: "saved-revision" } });
     const action = { type: "generationResolved" as const, placeholderId: saved.idempotencyKey, ...result, prompt: { id: "prompt", role: "user" as const, text: saved.intent, createdAt }, response: { id: "reply", role: "assistant" as const, text: "Resumed", createdAt } };
     state = workspaceReducer(state, action);
     state = workspaceReducer(state, action);
@@ -187,7 +187,7 @@ it("loads the selected canvas with durable metadata and rejects another board", 
   const fetcher = vi.fn(async () => response(body));
   const adapter = createHttpProductAdapter({ projectId: "project-1", boardId: "canvas-1", fetch: fetcher });
   expect(await adapter.loadWorkspace()).toMatchObject({ boardId: "canvas-1", projectName: "Saved title", intent: "Saved prompt" });
-  expect(fetcher).toHaveBeenCalledWith("/api/projects/project-1/workspace?boardId=canvas-1", undefined);
+  expect(fetcher).toHaveBeenCalledWith("/api/projects/project-1/workspace?boardId=canvas-1", { headers: { "x-canvas-artifact-capabilities": JSON.stringify({ protocolVersion: 1, documentVersions: { ui: [1], html: [1], diagram: [1], blank: [1], poster: [1], scene: [1] } }) } });
   body.canvas.intent = "";
   expect((await adapter.loadWorkspace()).intent).toBe("");
   body.boardId = "another-board";
@@ -225,7 +225,7 @@ describe("HTTP product adapter", () => {
 
     const result = await adapter.generate({ prompt: "Create another architecture diagram", scope: "canvas", placeholderId: "generation-2", anchor: { x: 520, y: 40 }, selectedNodeIds: [] });
 
-    expect(result).toMatchObject({ ...committed, prototype: { id: "artifact-diagram", artifactRevisionId: "revision-diagram", boardElementId: "element-2", x: 520, y: 40 } });
+    expect(result).toMatchObject({ ...committed, prototype: { id: "element-2", artifactId: "artifact-diagram", artifactRevisionId: "revision-diagram", boardElementId: "element-2", x: 520, y: 40 } });
   });
 
   it("routes each private workspace's reads and generation to its server-assigned project and selected canvas", async () => {
@@ -263,8 +263,9 @@ describe("HTTP product adapter", () => {
     const save = async () => {
       const prototype = state.prototypes[0]!;
       const editSequence = state.editSequenceByPrototype[prototypeId]!;
-      state = workspaceReducer(state, { type: "saveDraftStarted", prototypeId, editSequence });
-      state = workspaceReducer(state, { type: "saveDraftResolved", prototypeId, editSequence, ...await adapter.saveDraft(prototype) });
+      const target = prototypeMutationTarget(state, prototype);
+      state = workspaceReducer(state, { type: "saveDraftStarted", target, prototypeId, editSequence });
+      state = workspaceReducer(state, { type: "saveDraftResolved", target, prototypeId, editSequence, ...await adapter.saveDraft(prototype) });
       expect(state.syncStatus).toBe("saved");
       expect(state.prototypes[0]).toMatchObject({ artifactRevisionId: head.revisionId, artifactUpdatedAt: head.document.updatedAt, status: "draft", version: head.revisionNumber });
     };
@@ -331,7 +332,7 @@ describe("HTTP product adapter", () => {
 
     expect(sent).toEqual({ idempotencyKey: "create-1", intent: "Mobile wellness", kind: "mobile", scope: "project", anchor: { x: 12, y: 34 }, artifactReferences: [] });
     expect(snapshot).toMatchObject({ boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" });
-    expect(snapshot.prototypes[0]).toMatchObject({ id: "artifact-1", boardElementId: "element-1", artifactRevisionId: "revision-1", generationId: "generation-1", kind: "mobile", status: "draft", x: 12, y: 34 });
+    expect(snapshot.prototypes[0]).toMatchObject({ id: "element-1", artifactId: "artifact-1", boardElementId: "element-1", artifactRevisionId: "revision-1", generationId: "generation-1", kind: "mobile", status: "draft", x: 12, y: 34 });
     expect(snapshot.prototypes[0]?.kind === "mobile" ? snapshot.prototypes[0].pages[0]?.nodes[0]?.kind : undefined).toBe("container");
   });
 
@@ -375,7 +376,8 @@ describe("HTTP product adapter", () => {
       variantBaseRevisionId: "revision-1",
     });
     expect(variant).toMatchObject({
-      id: "artifact-variant",
+      id: "element-2",
+      artifactId: "artifact-variant",
       artifactRevisionId: "revision-variant",
       variantBranchId: "prototype-variant-2",
       variantBaseRevisionId: "revision-1",
@@ -486,7 +488,7 @@ describe("HTTP product adapter", () => {
     await expect(adapter.loadArtifactHistory("artifact-1")).rejects.toThrow("outside the requested scope");
   });
 
-  it("restores one historical revision and reconciles every authoritative Canvas placement", async () => {
+  it("restores a unique legacy placement and rejects a mismatched pin", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const createdAt = "2026-07-17T08:00:00.000Z";
     const firstDocument = structuredClone({ schemaVersion: 1, ...revision.document, createdAt, updatedAt: createdAt });
@@ -504,7 +506,6 @@ describe("HTTP product adapter", () => {
       board: { boardRevision: 8, contextRevisionId: "context-demo" },
       prototypes: [
         { elementId: "element-1", transform: { x: 5, y: 6 }, width: 390, height: 844, revision: restoredRevision },
-        { elementId: "element-2", transform: { x: 505, y: 6 }, width: 390, height: 844, revision: restoredRevision },
       ],
       frames: [],
     };
@@ -519,7 +520,7 @@ describe("HTTP product adapter", () => {
       contextRevisionId: "context-demo",
       projectName: "Existing project",
       intent: "Keep local context",
-      prototypes: [],
+      prototypes: workspaceSnapshotFromBody({ ...restoredBody, prototypes: [{ ...restoredBody.prototypes[0], revision: currentRevision }] }, "project-demo").prototypes,
       frames: [],
       conversations: [],
     };
@@ -534,9 +535,9 @@ describe("HTTP product adapter", () => {
       workspace: { boardRevision: 8, projectName: "Existing project", intent: "Keep local context" },
     });
     expect(result.history.revisions[2]?.restoredFromRevisionId).toBe("revision-1");
-    expect(result.workspace.prototypes.map((prototype) => prototype.artifactRevisionId)).toEqual(["revision-3", "revision-3"]);
+    expect(result.workspace.prototypes.map((prototype) => prototype.artifactRevisionId)).toEqual(["revision-3"]);
 
-    restoredBody.prototypes[1]!.revision = currentRevision as unknown as typeof restoredRevision;
+    restoredBody.prototypes[0]!.revision = currentRevision as unknown as typeof restoredRevision;
     await expect(adapter.restoreArtifactRevision("artifact-1", "revision-1", "revision-2", current)).rejects.toThrow("repin every restored Canvas placement");
   });
 

@@ -171,25 +171,26 @@ export class UserModelConnectionService {
   }
 
   providerFor(actorId: string): PrototypeGenerationProvider {
+    const resolve = async (): Promise<PrototypeGenerationProvider> => {
+      const copilot = await this.#copilot?.resolveProvider(actorId);
+      if (copilot !== undefined) return copilot;
+      const connection = await this.#store.get(this.#tenantId, actorId);
+      if (connection === undefined) throw new Error("Model connection is required.");
+      if (!this.#allowLoopbackHttp) await assertPublicModelEndpoint(connection.baseUrl, this.#resolveHost);
+      const apiKey = this.#decrypt(actorId, connection);
+      return new OpenAiPrototypeGenerationProvider({
+        ...(this.#htmlAppInspector === undefined ? {} : { htmlAppInspector: this.#htmlAppInspector }),
+        baseUrl: connection.baseUrl, model: connection.model, timeoutMs: connection.timeoutMs, protocol: connection.protocol,
+        ...(apiKey === undefined ? {} : { apiKey }), providerId: "account-model-connection", fetchImpl: this.#fetch,
+      });
+    };
     return inspectedHtmlGenerationProvider({
       id: "account-model-connection",
-      generate: async (input) => {
-        const copilot = await this.#copilot?.resolveProvider(actorId);
-        if (copilot !== undefined) return copilot.generate(input);
-        const connection = await this.#store.get(this.#tenantId, actorId);
-        if (connection === undefined) throw new Error("Model connection is required.");
-        if (!this.#allowLoopbackHttp) await assertPublicModelEndpoint(connection.baseUrl, this.#resolveHost);
-        const apiKey = this.#decrypt(actorId, connection);
-        return new OpenAiPrototypeGenerationProvider({
-          ...(this.#htmlAppInspector === undefined ? {} : { htmlAppInspector: this.#htmlAppInspector }),
-          baseUrl: connection.baseUrl,
-          model: connection.model,
-          timeoutMs: connection.timeoutMs,
-          protocol: connection.protocol,
-          ...(apiKey === undefined ? {} : { apiKey }),
-          providerId: "account-model-connection",
-          fetchImpl: this.#fetch,
-        }).generate(input);
+      generate: async input => (await resolve()).generate(input),
+      editNative: async input => {
+        const provider = await resolve();
+        if (provider.editNative === undefined) throw new Error("The selected account model does not support native editing.");
+        return provider.editNative(input);
       },
     }, this.#htmlAppInspector);
   }

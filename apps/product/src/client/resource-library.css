@@ -1,0 +1,46 @@
+.resource-library { display: flex; flex-direction: column; }
+.resource-library-search { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #e8edf5; }
+.resource-library-search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 13px; }
+.resource-library button, .resource-library a { color: inherit; font: inherit; font-size: 12px; }
+.resource-library-search button { display: grid; place-items: center; border: 0; background: transparent; cursor: pointer; }
+.resource-library-list { display: grid; gap: 6px; padding: 12px; max-height: 28vh; overflow: auto; border-bottom: 1px solid #e8edf5; }
+.resource-library-list > button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px; border: 1px solid transparent; border-radius: 9px; background: #f7f9fc; cursor: pointer; }
+.resource-library-list > button.selected { background: #eef4ff; border-color: #b7d1fc; }
+.resource-library-list > button > div { display: grid; flex: 1; min-width: 0; gap: 4px; }
+.resource-library-list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resource-library-list small, .resource-library-detail small, .resource-selected-placement small { color: #64748b; font-size: 11px; }
+.resource-kind { padding: 6px; border: 1px solid #dfe5ef; border-radius: 6px; font-size: 10px; text-transform: uppercase; }
+.resource-library-list p { display: flex; gap: 8px; margin: 8px; color: #64748b; font-size: 12px; }
+.resource-library-detail { padding: 16px; min-height: 0; overflow: auto; }
+.resource-library-detail > header { display: grid; gap: 4px; margin-bottom: 12px; }
+.resource-version-list { display: grid; gap: 4px; max-height: 24vh; overflow: auto; }
+.resource-version-list button { display: flex; align-items: center; gap: 10px; padding: 8px; background: white; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer; }
+.resource-version-list button[aria-pressed=true] { border-color: #93b7ed; background: #f0f6ff; }
+.resource-version-list time { margin-left: auto; color: #64748b; font-size: 11px; }
+.resource-library-hint, .resource-selected-placement p { font-size: 11px; color: #64748b; line-height: 1.5; }
+.resource-library-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.resource-library-actions button, .resource-library-actions a, .resource-pin-action, .resource-selected-placement button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 8px 10px; border: 1px solid #cfd9e7; border-radius: 7px; background: white; cursor: pointer; text-decoration: none; }
+.resource-library-actions > button:first-child { background: #2563eb; border-color: #2563eb; color: white; }
+.resource-pin-action { width: 100%; margin-top: 8px; }
+.resource-selected-placement { display: grid; gap: 7px; margin-top: auto; padding: 14px 16px; border-top: 1px solid #e8edf5; }
+.resource-selected-placement code { color: #64748b; font-size: 10px; overflow-wrap: anywhere; }
+.resource-selected-placement p { margin: 0; }
+.resource-selected-placement button { justify-self: start; }
+.resource-library button:disabled { opacity: .5; cursor: default; }
+.resource-library :is(button,input,a):focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.resource-library footer > span { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 720px) { .resource-library .resource-library-list { max-height: 23vh; } }
+
+.board-history-drawer { display: flex; flex-direction: column; }
+.board-history-description { margin: 0; padding: 14px 18px; font-size: 12px; color: #64748b; line-height: 1.5; }
+.board-history-list { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; }
+.board-history-list article { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid #e8edf5; }
+.board-history-list article > div { display: grid; flex: 1; min-width: 0; gap: 5px; }
+.board-history-list strong { font-size: 12px; }
+.board-history-list small, .board-history-list article p { color: #64748b; font-size: 11px; }
+.board-history-list article p { margin: 0; width: 100%; }
+.board-history-drawer button, .historical-placement-notice button { display: inline-flex; align-items: center; gap: 5px; padding: 7px 10px; border: 1px solid #d5deeb; border-radius: 6px; background: white; font: inherit; font-size: 12px; cursor: pointer; }
+.board-history-drawer button:disabled { opacity: .5; cursor: default; }
+.board-history-drawer footer { margin-top: auto; }
+.historical-placement-notice { position: absolute; z-index: 20; left: 50%; top: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid #d5deeb; border-radius: 9px; background: white; box-shadow: 0 5px 16px #10244412; font-size: 12px; }
+@media (max-width: 720px) { .historical-placement-notice { max-width: calc(100% - 24px); width: max-content; } }

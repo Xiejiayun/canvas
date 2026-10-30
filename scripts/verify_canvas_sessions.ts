@@ -34,7 +34,7 @@ const referenceExamples = [
 ] as const;
 const referenceTask = (intent: string) => `Review ${intent}`;
 interface CanvasSummary { canvasId: string; title: string; prototypeCount: number; updatedAt: string }
-interface WorkspaceRead { boardId: string; prototypes: Array<{ revision: { artifactId: string; revisionId: string; document: UiPrototypeDocument } }> }
+interface WorkspaceRead { boardId: string; prototypes: Array<{ elementId: string; revision: { artifactId: string; revisionId: string; document: UiPrototypeDocument } }> }
 interface GenerationGate { entered: boolean; continued: boolean; blocked: Promise<void>; release(): void }
 function describeError(error: unknown): string {
   if (error instanceof AggregateError) return `${error.stack}\n${error.errors.map(describeError).join("\n")}`;
@@ -126,7 +126,7 @@ async function main() {
     const saved = await workspace(canvas.canvasId);
     assert.equal(saved.boardId, canvas.canvasId);
     assert.equal(saved.prototypes.length, 1, "Every canvas must contain only its own generated surface.");
-    assert.deepEqual(await browser!.evaluate("[...document.querySelectorAll('.prototype-frame')].map(node=>node.dataset.prototype)"), [saved.prototypes[0]!.revision.artifactId]);
+    assert.deepEqual(await browser!.evaluate("[...document.querySelectorAll('.prototype-frame')].map(node=>node.dataset.prototype)"), [saved.prototypes[0]!.elementId]);
     return saved;
   }
   try {
@@ -251,7 +251,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
         assert.equal(gate.continued, true);
         const generated = await workspace(canvasId);
         assert.equal(generated.prototypes.length, 1);
-        assert.equal(await browser.evaluate("document.querySelector('.prototype-frame').dataset.prototype"), generated.prototypes[0]!.revision.artifactId, "The pending creation must finish visibly without a page refresh.");
+        assert.equal(await browser.evaluate("document.querySelector('.prototype-frame').dataset.prototype"), generated.prototypes[0]!.elementId, "The pending creation must finish visibly without a page refresh at its saved placement.");
         assert.deepEqual(await workspace(config.boardId), legacyBefore);
         if (index === 0) {
           report.pendingNavigation = { canvasId, placeholderId, artifactsBeforeRelease: 0, samePlaceholderAfterReopen: true, visibleResultWithoutRefresh: true };

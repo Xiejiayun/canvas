@@ -1,0 +1,52 @@
+{
+  "name": "@societas/poster-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "imports": {
+    "#poster-domain": {
+      "types": "./dist/domain/index.d.ts",
+      "default": "./dist/domain/index.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./text-layout": {
+      "types": "./dist/text-layout/index.d.ts",
+      "default": "./dist/text-layout/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./assets/*": "./assets/*"
+  },
+  "scripts": {
+    "typecheck": "node scripts/build.mjs && tsc --noEmit -p tsconfig.tests.json",
+    "test": "node scripts/build.mjs && vitest run",
+    "build": "node scripts/build.mjs",
+    "verify:source": "node scripts/verify-source.mjs"
+  },
+  "dependencies": {
+    "@societas/blob-store-contracts": "workspace:*",
+    "@noble/hashes": "2.4.0",
+    "@unidocs/protocol": "0.4.0",
+    "@unidocs/svalue-codec": "0.4.0",
+    "bidi-js": "1.0.3",
+    "linebreak": "1.1.0",
+    "unicode-segmenter": "0.17.3",
+    "woff2-codec": "0.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.1",
+    "tsup": "8.5.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

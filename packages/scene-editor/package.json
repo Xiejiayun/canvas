@@ -1,0 +1,33 @@
+{
+  "name": "@societas/scene-editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/entry.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/entry.js" } },
+  "sideEffects": ["**/*.css", "./dist/entry.js"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "test:browser": "node scripts/browser-smoke.mjs",
+    "verify:source": "node scripts/verify-source.mjs"
+  },
+  "dependencies": {
+    "@societas/scene-core": "workspace:*",
+    "lucide-react": "^1.24.0",
+    "three": "0.180.0"
+  },
+  "peerDependencies": { "react": "^19.2.7", "react-dom": "^19.2.7" },
+  "devDependencies": {
+    "@types/node": "26.1.1",
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "@types/three": "0.180.0",
+    "playwright": "1.61.1",
+    "tsup": "8.5.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

@@ -28,7 +28,7 @@ test("negotiates initialize and advertises only the tools capability", async () 
 test("lists tools, calls tools, and acknowledges notifications without a body", async () => {
   const listed = await handleMcpPayload({ jsonrpc: "2.0", id: "list", method: "tools/list", params: {} }, context);
   const listBody = listed.body as { result: { tools: unknown[] } };
-  assert.equal(listBody.result.tools.length, 18);
+  assert.equal(listBody.result.tools.length, 24);
 
   const called = await handleMcpPayload({ jsonrpc: "2.0", id: "call", method: "tools/call", params: { name: "list_graphs", arguments: {} } }, context);
   const callBody = called.body as { result: { content: Array<{ text: string }> } };

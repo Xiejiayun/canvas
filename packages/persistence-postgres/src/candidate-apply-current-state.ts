@@ -54,6 +54,7 @@ export class PostgresCandidateApplyCurrentState
     tx: SqlExecutor,
     adapter: PostgresPersistenceAdapter,
     immutableStateResolver: CandidateApplyImmutableStateResolver,
+    private readonly validateCurrent?: (document: BoardDocument, revisions: CandidateRevision[]) => Promise<void>,
   ) {
     this.#tx = tx;
     this.#adapter = adapter;
@@ -87,6 +88,7 @@ export class PostgresCandidateApplyCurrentState
     }
 
     const document = clone(snapshot.document);
+    await this.validateCurrent?.(document, input.revisions);
     const preconditions = immutablePreconditions(input.revisions);
     const artifactStates = await loadCandidateArtifactStates(
       this.#tx,

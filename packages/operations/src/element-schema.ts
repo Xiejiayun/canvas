@@ -96,6 +96,12 @@ const TYPE_SPEC: Record<string, Record<string, FieldSpec>> = {
     width: { required: true, check: nonNeg },
     height: { required: true, check: nonNeg },
   },
+  poster: {
+    artifactId: { required: true, check: str },
+    artifactRevisionId: { required: true, check: str },
+    width: { required: true, check: nonNeg },
+    height: { required: true, check: nonNeg },
+  },
 };
 
 // Known discriminants. An input `type` outside this set is NOT silently accepted:

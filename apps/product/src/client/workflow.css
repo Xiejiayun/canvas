@@ -498,6 +498,10 @@
 .workflow-schedule-list > article > header small, .workflow-schedule-list > article > p, .workflow-schedule-list > article > p strong { font-size: 10px; }
 .workflow-schedule-list > article > header em { font-size: 9px; }
 .workflow-schedule-list > article > footer button { min-height: 34px; padding-inline: 10px; font-size: 10px; }
+.workflow-native-version { overflow-wrap: anywhere; font-size: 11px; }
+.workflow-native-selection { max-height: 260px; overflow-y: auto; border: 1px solid #d8e0eb; border-radius: 8px; }
+.workflow-native-selection label { display: flex; align-items: center; gap: 8px; }
+.workflow-native-selection input[type="checkbox"] { width: auto; }
 .workflow-schedule-history li, .workflow-schedule-history li strong { font-size: 10px; }
 .workflow-schedule-history li small { font-size: 9px; }
 .workflow-schedule-empty, .schedule-error { font-size: 11px; }

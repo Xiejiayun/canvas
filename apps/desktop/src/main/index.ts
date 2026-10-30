@@ -1,9 +1,14 @@
-import { app, BrowserWindow, ipcMain, Menu, safeStorage, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell } from "electron";
+import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { LocalSessionStore } from "./local-session-store.js";
+import { artifactIpcInput, assertArtifactIpcSender } from "./artifact-ipc.js";
+import type { LocalArtifactResources } from "./local-artifact-resources.js";
+import type { LocalNativeArtifacts } from "./local-native-artifacts.js";
+import { createNodePosterFontValidator } from "@societas/poster-core/node";
 import { DesktopAccountStore } from "./desktop-account-store.js";
 import { DesktopGoogleOAuthService } from "./desktop-google-oauth.js";
 import { DesktopModelService } from "./desktop-model-service.js";
@@ -66,6 +71,12 @@ function serializeAccountMutation<T>(operation: () => Promise<T> | T): Promise<T
 
 function rendererEntry(): string {
   return app.isPackaged ? packagedRenderer : developmentRenderer;
+}
+
+function artifactStorage(event: Electron.IpcMainInvokeEvent): LocalArtifactResources {
+  assertArtifactIpcSender({ knownSender: applicationWindows.has(event.sender.id), mainFrame: event.senderFrame === event.sender.mainFrame, url: event.senderFrame?.url ?? "" }, pathToFileURL(rendererEntry()).href);
+  if (!localSessions) throw new Error("Local artifact storage is not ready.");
+  return localSessions.artifacts;
 }
 
 function focusWindow(window: BrowserWindow): void {
@@ -163,9 +174,14 @@ function createWindow(): BrowserWindow {
     if (isExternalUrl(url)) void shell.openExternal(url);
   });
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
-  window.webContents.on("did-start-loading", () => { state.rendererReady = false; });
+  // Subframes and same-document navigation can start loading after the app is ready.
+  // Resetting readiness for those would bypass the draft-flush close handshake.
+  window.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) state.rendererReady = false;
+  });
   let closeApproved = false;
   let closeFallback: NodeJS.Timeout | undefined;
+  let closeRequestId: string | undefined;
   const completeClose = () => {
     if (closeApproved) return;
     closeApproved = true;
@@ -178,21 +194,33 @@ function createWindow(): BrowserWindow {
       else if (!window.isDestroyed()) window.close();
     });
   };
-  const closeReady = (event: Electron.IpcMainEvent) => {
-    if (event.sender !== window.webContents) return;
+  const closeReady = (event: Electron.IpcMainEvent, requestId: unknown) => {
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || requestId !== closeRequestId || closeRequestId === undefined) return;
     completeClose();
   };
+  const cancelClose = (message: string) => {
+    if (closeFallback !== undefined) clearTimeout(closeFallback);
+    closeFallback = undefined; closeRequestId = undefined; quitRequested = false;
+    if (!window.isDestroyed()) void dialog.showMessageBox(window, { type: "error", title: "Canvas could not save before closing", message: "The window remains open so your edits can be recovered.", detail: message, buttons: ["Keep editing"] });
+  };
+  const closeFailed = (event: Electron.IpcMainEvent, requestId: unknown, message: unknown) => {
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || requestId !== closeRequestId || closeRequestId === undefined) return;
+    cancelClose(typeof message === "string" ? message.slice(0, 2000) : "A local draft could not be saved.");
+  };
   ipcMain.on("app:close-ready", closeReady);
+  ipcMain.on("app:close-failed", closeFailed);
   window.on("close", (event) => {
     if (closeApproved || window.webContents.isDestroyed() || !state.rendererReady) return;
     event.preventDefault();
     if (closeFallback !== undefined) return;
-    window.webContents.send("app:before-close");
-    closeFallback = setTimeout(completeClose, 4_000);
+    closeRequestId = randomUUID();
+    window.webContents.send("app:before-close", closeRequestId);
+    closeFallback = setTimeout(() => cancelClose("Saving has not completed. Retry after the editor finishes, or export the draft before closing."), 30_000);
   });
   window.on("closed", () => {
     applicationWindows.delete(webContentsId);
     ipcMain.removeListener("app:close-ready", closeReady);
+    ipcMain.removeListener("app:close-failed", closeFailed);
     if (closeFallback !== undefined) clearTimeout(closeFallback);
   });
   window.once("ready-to-show", () => window.show());
@@ -226,6 +254,15 @@ if (!ownsInstance) {
     if (typeof sessionId !== "string") throw new Error("Session id must be a string.");
     localSessions?.archive(sessionId);
   });
+  ipcMain.handle("artifacts:stage-resource", (event, input: unknown) => artifactStorage(event).stageResource(artifactIpcInput<Parameters<LocalArtifactResources["stageResource"]>[0]>(input)));
+  ipcMain.handle("artifacts:read-resource", (event, input: unknown) => artifactStorage(event).readResource(artifactIpcInput<Parameters<LocalArtifactResources["readResource"]>[0]>(input)));
+  ipcMain.handle("artifacts:open-draft", (event, input: unknown) => artifactStorage(event).openDraft(artifactIpcInput<Parameters<LocalArtifactResources["openDraft"]>[0]>(input)));
+  ipcMain.handle("artifacts:write-draft", (event, input: unknown) => artifactStorage(event).writeDraft(artifactIpcInput<Parameters<LocalArtifactResources["writeDraft"]>[0]>(input)));
+  ipcMain.handle("artifacts:clear-draft", (event, input: unknown) => artifactStorage(event).clearDraft(artifactIpcInput<Parameters<LocalArtifactResources["clearDraft"]>[0]>(input)));
+  ipcMain.handle("artifacts:mutate", (event, input: unknown) => { artifactStorage(event); return localSessions!.nativeArtifacts.mutate(artifactIpcInput<Parameters<LocalNativeArtifacts["mutate"]>[0]>(input)); });
+  ipcMain.handle("artifacts:list", (event, input: unknown) => { artifactStorage(event); return localSessions!.nativeArtifacts.list(artifactIpcInput<Parameters<LocalNativeArtifacts["list"]>[0]>(input)); });
+  ipcMain.handle("artifacts:list-revisions", (event, input: unknown) => { artifactStorage(event); return localSessions!.nativeArtifacts.listRevisions(artifactIpcInput<Parameters<LocalNativeArtifacts["listRevisions"]>[0]>(input)); });
+  ipcMain.handle("artifacts:get-revision", (event, input: unknown) => { artifactStorage(event); return localSessions!.nativeArtifacts.getRevision(artifactIpcInput<Parameters<LocalNativeArtifacts["getRevision"]>[0]>(input)); });
   ipcMain.handle("models:get-settings", () => modelService().getSettings());
   ipcMain.handle("models:save-settings", (_event, input: unknown) => modelService().saveSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:test-connection", (_event, input: unknown) => modelService().testConnection(input));
@@ -310,7 +347,9 @@ if (!ownsInstance) {
       app.dock.setIcon(applicationIcon);
     }
     const userData = app.getPath("userData");
-    localSessions = new LocalSessionStore(join(userData, "canvas.sqlite3"));
+    localSessions = new LocalSessionStore(join(userData, "canvas.sqlite3"), undefined, {
+      validateFontSources: createNodePosterFontValidator({ runtimeDirectory: join(moduleDirectory, "poster-text-runtime") }),
+    });
     const cipher: CredentialCipher = {
       isAvailable: () => safeStorage.isEncryptionAvailable(),
       encrypt: (value) => safeStorage.encryptString(value),

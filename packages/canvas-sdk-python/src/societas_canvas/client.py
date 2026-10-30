@@ -9,7 +9,7 @@ from email.message import Message
 from http.client import HTTPResponse
 from typing import Any, Literal
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .types import (
@@ -17,6 +17,7 @@ from .types import (
     ArtifactExportFormat,
     BinaryArtifactExport,
     InlineArtifactExport,
+    NativeExportDownload,
     JsonObject,
     JsonValue,
     TransportRequest,
@@ -29,6 +30,7 @@ HttpMethod = Literal["GET", "POST"]
 _TOKEN_PATTERN = re.compile(r"^canvas_pat_[A-Za-z0-9_-]{43}$")
 _TERMINAL_RUN_STATUSES = frozenset(("succeeded", "failed", "cancelled"))
 _EXPORT_FORMATS = frozenset(("svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx"))
+_ARTIFACT_CAPABILITIES = json.dumps({"protocolVersion": 1, "documentVersions": {kind: [1] for kind in ("ui", "html", "diagram", "blank", "poster", "scene")}}, separators=(",", ":"))
 _FILENAME_PATTERN = re.compile(r'(?:^|;)\s*filename=(?:"([^"]+)"|([^;]+))', re.IGNORECASE)
 
 
@@ -224,6 +226,7 @@ class CanvasClient:
         body: JsonObject | None,
         maximum_bytes: int,
         accepted_status_codes: frozenset[int] = frozenset(),
+        artifact_protocol: bool = False,
     ) -> TransportResponse:
         encoded_body: bytes | None = None
         if body is not None:
@@ -237,6 +240,7 @@ class CanvasClient:
             headers={
                 "Accept": "application/json, application/octet-stream;q=0.9, */*;q=0.8",
                 "Authorization": f"Bearer {self._token}",
+                **({"X-Canvas-Artifact-Capabilities": _ARTIFACT_CAPABILITIES} if artifact_protocol else {}),
                 **({"Content-Type": "application/json"} if body is not None else {}),
             },
             body=encoded_body,
@@ -287,12 +291,81 @@ class CanvasClient:
         path: str,
         body: JsonObject | None = None,
         accepted_status_codes: frozenset[int] = frozenset(),
+        artifact_protocol: bool = False,
     ) -> JsonObject:
-        response = self._request(method, path, body, self._max_json_bytes, accepted_status_codes)
+        response = self._request(method, path, body, self._max_json_bytes, accepted_status_codes, artifact_protocol)
         media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if media_type != "application/json":
             raise CanvasProtocolError("Canvas API JSON route returned an unsupported media type.")
         return _json_object(response.body)
+
+    @staticmethod
+    def _library_query(limit: int | None, cursor: str | None) -> str:
+        query: dict[str, str] = {}
+        if limit is not None:
+            query["limit"] = str(_bounded_integer(limit, 30, "limit", 1, 100))
+        if cursor is not None:
+            if not isinstance(cursor, str) or not cursor or len(cursor) > 4096:
+                raise TypeError("Invalid library cursor.")
+            query["cursor"] = cursor
+        return f"?{urlencode(query)}" if query else ""
+
+    def list_resources(self, project_id: str, *, limit: int | None = None, cursor: str | None = None) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-library{self._library_query(limit, cursor)}", artifact_protocol=True)
+
+    def list_resource_revisions(self, project_id: str, artifact_id: str, *, limit: int | None = None, cursor: str | None = None) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-library/{_segment(artifact_id, 'artifact_id')}/revisions{self._library_query(limit, cursor)}", artifact_protocol=True)
+
+    def get_resource_revision(self, project_id: str, artifact_id: str, revision_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-library/{_segment(artifact_id, 'artifact_id')}/revisions/{_segment(revision_id, 'revision_id')}", artifact_protocol=True)
+
+    def mutate_artifact(self, project_id: str, board_id: str, mutation: JsonObject) -> JsonObject:
+        """Commit an explicit placement mutation. Preserve mutationId when retrying."""
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-mutations?boardId={_segment(board_id, 'board_id')}", mutation, artifact_protocol=True)
+
+    def upload_artifact_resource(self, project_id: str, upload: JsonObject) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-resource-uploads", upload, artifact_protocol=True)
+
+    def read_artifact_resource(self, project_id: str, resource_hash: str, source: JsonObject) -> bytes:
+        if not isinstance(resource_hash, str) or re.fullmatch(r"sha256:[a-f0-9]{64}", resource_hash) is None:
+            raise TypeError("A SHA-256 resource identity is required.")
+        keys = {"upload": ("uploadId",), "revision": ("artifactId", "revisionId"), "draft": ("draftId",)}.get(source.get("kind"))
+        if keys is None or set(source) != {"kind", *keys}:
+            raise TypeError("Unknown resource context.")
+        query: dict[str, str] = {}
+        for key in keys:
+            value = source[key]
+            if not isinstance(value, str) or not value.strip() or len(value) > 240:
+                raise TypeError("Invalid resource context identity.")
+            query[key] = value
+        return self._request("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-resources/{quote(resource_hash, safe='')}?{urlencode(query)}", None, min(self._max_download_bytes, 8 * 1024 * 1024), artifact_protocol=True).body
+
+    def create_native_export(self, project_id: str, artifact_id: str, revision_id: str, request: JsonObject) -> JsonObject:
+        """Export this saved revision. Reuse idempotencyKey across response-loss retries."""
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifacts/{_segment(artifact_id, 'artifact_id')}/revisions/{_segment(revision_id, 'revision_id')}/exports", request, artifact_protocol=True)
+
+    def get_native_export(self, project_id: str, export_id: str) -> JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-exports/{_segment(export_id, 'export_id')}", artifact_protocol=True)
+
+    def cancel_native_export(self, project_id: str, export_id: str) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-exports/{_segment(export_id, 'export_id')}/cancel", {"schemaVersion": 1}, artifact_protocol=True)
+
+    def retry_native_export(self, project_id: str, export_id: str) -> JsonObject:
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-exports/{_segment(export_id, 'export_id')}/retry", {"schemaVersion": 1}, artifact_protocol=True)
+
+    def download_native_export(self, project_id: str, export_id: str) -> NativeExportDownload:
+        # Reconstruct a same-origin path. Never follow a server-supplied download URL with a PAT.
+        result = self._request("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-exports/{_segment(export_id, 'export_id')}/download", None, min(self._max_download_bytes, 16 * 1024 * 1024), artifact_protocol=True)
+        return NativeExportDownload(result.body, result.headers.get("content-type", "application/octet-stream").split(";", 1)[0].strip(), _filename(result.headers.get("content-disposition")), result.headers.get("x-canvas-content-hash"))
+
+    def list_board_history(self, project_id: str, board_id: str, *, before_sequence: int | None = None) -> JsonObject:
+        cursor = "" if before_sequence is None else f"&beforeSequence={_bounded_integer(before_sequence, 1, 'before_sequence', 1, 2**53 - 1)}"
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/board-history?boardId={_segment(board_id, 'board_id')}{cursor}", artifact_protocol=True)
+
+    def mutate_board_history(self, project_id: str, board_id: str, action: Literal["undo", "redo"], mutation: JsonObject) -> JsonObject:
+        if action not in ("undo", "redo"):
+            raise TypeError("History action must be undo or redo.")
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/board-history/{action}?boardId={_segment(board_id, 'board_id')}", mutation, artifact_protocol=True)
 
     def list_webhooks(self, project_id: str) -> JsonObject:
         return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/webhooks")

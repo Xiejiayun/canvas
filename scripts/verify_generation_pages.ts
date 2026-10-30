@@ -84,6 +84,9 @@ async function run(scenario: "success" | "failure" | "web") {
   let vite: ViteDevServer | undefined;
   let browser: Browser | undefined;
   let page: Page | undefined;
+  const clientErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  const failedRequests: Array<{ url: string; error: string | null }> = [];
   const started = deferred<PrototypeGenerationInput>();
   const outcome = deferred<PrototypeGenerationResult>();
   let requestOpen = false;
@@ -110,11 +113,14 @@ async function run(scenario: "success" | "failure" | "web") {
     const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
     browser = await chromium.launch({ headless: true });
     page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
-    const clientErrors: string[] = [];
-    page.on("pageerror", error => clientErrors.push(error.message));
+    page.on("pageerror", error => clientErrors.push(error.stack ?? error.message));
+    page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
     page.on("request", request => { if (request.url().endsWith("/generations")) streamOpen = true; });
     page.on("requestfinished", request => { if (request.url().endsWith("/generations")) streamOpen = false; });
-    page.on("requestfailed", request => { if (request.url().endsWith("/generations")) streamOpen = false; });
+    page.on("requestfailed", request => {
+      if (request.url().endsWith("/generations")) streamOpen = false;
+      failedRequests.push({ url: request.url(), error: request.failure()?.errorText ?? null });
+    });
     if (!replay) await page.clock.install();
     await page.goto(`http://127.0.0.1:${address.port}/generation-pages`);
     // The initial workspace snapshot hydrates the composer; fill only after it has loaded.
@@ -305,6 +311,12 @@ async function run(scenario: "success" | "failure" | "web") {
     checked(scenario, "no uncaught product browser errors");
   } catch (error) {
     if (page) await capture(page, `${scenario}-failed-check`).catch(() => undefined);
+    const diagnostics = { scenario, error: error instanceof Error ? error.stack ?? error.message : String(error), clientErrors, consoleErrors, failedRequests,
+      requestOpen, streamOpen, url: page?.url(),
+      pageState: page ? await page.evaluate(() => ({ readyState: document.readyState, rootHtml: document.getElementById("root")?.innerHTML.slice(0, 12_000), bodyText: document.body.innerText.slice(0, 4_000) })).catch(reason => ({ diagnosticError: String(reason) })) : undefined };
+    const path = resolve(output, `${scenario}-failure-diagnostics.json`);
+    await writeFile(path, JSON.stringify(diagnostics, null, 2)); artifacts.push(path);
+    console.error(`FAILURE DIAGNOSTICS [${scenario}]: ${JSON.stringify(diagnostics, null, 2)}`);
     throw error;
   } finally { await browser?.close(); await vite?.close(); await app?.close(); }
 }

@@ -3,12 +3,13 @@ import type { ArtifactReferencePin } from "@societas/project-context";
 import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "./generation-progress";
 import { deviceFrameSize } from "./device-frame-geometry";
+import type { ArtifactDocumentRead, PosterArtifactDocument, SceneArtifactDocument } from "@societas/editable-artifact-contracts";
 
 export type { DiagramType } from "@societas/prototype-artifacts";
 
 export type EntryPreset = "mobile" | "web" | "custom";
 export type CustomOutput = "software-diagram" | "blank-canvas" | "custom-size";
-export type PrototypeKind = "mobile" | "web" | "diagram" | "blank";
+export type PrototypeKind = "mobile" | "web" | "diagram" | "blank" | "poster" | "scene" | "unsupported";
 export type PrototypeStatus = "generating" | "draft" | "kept" | "failed" | "interrupted";
 export type CanvasTool = "select" | "text" | "shape" | "connector" | "asset";
 export type PromptScope = "canvas" | "prototype" | "page" | "selection" | "generate-here";
@@ -154,9 +155,16 @@ export interface DiagramEdge {
 
 interface PrototypeBase {
   sourceFiles?: import("@societas/prototype-artifacts").GeneratedSourceFile[];
+  /** Canvas placement identity. Persisted placements use their Board element ID. */
   id: string;
+  /** Resource identity; serialized documents keep this as their legacy prototypeId. */
+  artifactId: string;
   boardElementId?: string;
+  elementRevision?: number;
+  /** Old local copies with conflicting Board identities remain local until recovered. */
+  placementIdentityUnresolved?: boolean;
   artifactRevisionId?: string;
+  artifactHeadRevisionId?: string;
   artifactCreatedAt?: string;
   artifactUpdatedAt?: string;
   generationId?: string;
@@ -224,7 +232,19 @@ export interface BlankPrototype extends PrototypeBase, Size {
   nodes: UiNode[];
 }
 
-export type Prototype = UiPrototype | DiagramPrototype | BlankPrototype;
+export interface PosterPrototype extends PrototypeBase, Size { kind: "poster"; document: PosterArtifactDocument }
+export interface ScenePrototype extends PrototypeBase, Size { kind: "scene"; document: SceneArtifactDocument }
+export interface UnsupportedPrototype extends PrototypeBase, Size { kind: "unsupported"; document: Extract<ArtifactDocumentRead, { status: "unsupported" }> }
+export type NativePrototype = PosterPrototype | ScenePrototype;
+export type LegacyPrototype = UiPrototype | DiagramPrototype | BlankPrototype;
+export type Prototype = LegacyPrototype | NativePrototype | UnsupportedPrototype;
+
+export function isNativePrototype(prototype: Prototype | undefined): prototype is NativePrototype { return prototype?.kind === "poster" || prototype?.kind === "scene"; }
+export function isLegacyPrototype(prototype: Prototype): prototype is LegacyPrototype { return prototype.kind === "mobile" || prototype.kind === "web" || prototype.kind === "diagram" || prototype.kind === "blank"; }
+
+export function isHistoricalPrototype(prototype: Prototype | undefined): boolean {
+  return prototype?.artifactRevisionId !== undefined && prototype.artifactHeadRevisionId !== undefined && prototype.artifactRevisionId !== prototype.artifactHeadRevisionId;
+}
 
 export function isHtmlPrototype(prototype: Prototype | undefined): prototype is UiPrototype & { html: NonNullable<UiPrototype["html"]> } {
   return (prototype?.kind === "web" || prototype?.kind === "mobile") && prototype.html !== undefined;
@@ -276,6 +296,37 @@ export interface WorkspaceSnapshot {
   prototypes: Prototype[];
   frames?: CanvasFrame[];
   conversations: ConversationEntry[];
+}
+
+type SnapshotPrototypeInput = Prototype extends infer P ? P extends Prototype ? Omit<P, "artifactId"> & { artifactId?: string } : never : never;
+export type WorkspaceSnapshotInput = Omit<WorkspaceSnapshot, "prototypes"> & { prototypes: SnapshotPrototypeInput[] };
+
+/** Upgrade stored client snapshots without changing resource or document object IDs. */
+export function normalizeWorkspaceSnapshot(snapshot: WorkspaceSnapshotInput): WorkspaceSnapshot {
+  const elementCounts = new Map<string, number>();
+  for (const prototype of snapshot.prototypes) {
+    if (prototype.boardElementId !== undefined) elementCounts.set(prototype.boardElementId, (elementCounts.get(prototype.boardElementId) ?? 0) + 1);
+  }
+  const used = new Set((snapshot.frames ?? []).map((frame) => frame.id));
+  const prototypes = snapshot.prototypes.map((prototype, index): Prototype => {
+    const artifactId = prototype.artifactId ?? prototype.id;
+    const conflictingElement = prototype.boardElementId !== undefined && elementCounts.get(prototype.boardElementId)! > 1;
+    let id = conflictingElement ? prototype.id : prototype.boardElementId ?? prototype.id;
+    if (used.has(id)) {
+      const base = `local-placement:${encodeURIComponent(artifactId)}:${index}`;
+      id = base;
+      for (let suffix = 1; used.has(id); suffix += 1) id = `${base}:${suffix}`;
+    }
+    used.add(id);
+    const normalized = { ...prototype, id, artifactId } as Prototype;
+    if (conflictingElement) {
+      delete normalized.boardElementId;
+      delete normalized.elementRevision;
+      normalized.placementIdentityUnresolved = true;
+    }
+    return normalized;
+  });
+  return { ...snapshot, prototypes };
 }
 
 export interface EntryRequest {
@@ -382,6 +433,7 @@ export function createMobilePrototype(id: string, intent: string, anchor: Point,
   }
   return {
     id,
+    artifactId: id,
     title: variant === 0 ? `Mobile · ${intent.slice(0, 28)}` : `Mobile variant ${variant}`,
     kind: "mobile",
     status: "draft",
@@ -406,6 +458,7 @@ export function createWebPrototype(id: string, intent: string, anchor: Point, va
   }
   return {
     id,
+    artifactId: id,
     title: variant === 0 ? `Web · ${intent.slice(0, 30)}` : `Web variant ${variant}`,
     kind: "web",
     status: "draft",
@@ -485,6 +538,7 @@ export function createDiagramPrototype(
   );
   return {
     id,
+    artifactId: id,
     title: `${diagramType[0]?.toUpperCase()}${diagramType.slice(1)} · ${intent.slice(0, 26)}`,
     kind: "diagram",
     diagramType,
@@ -503,6 +557,7 @@ export function createDiagramPrototype(
 export function createBlankPrototype(id: string, intent: string, anchor: Point, size: Size = { width: 900, height: 620 }): BlankPrototype {
   return {
     id,
+    artifactId: id,
     title: intent.trim() === "" ? "Blank canvas" : intent.slice(0, 36),
     kind: "blank",
     status: "draft",
@@ -519,6 +574,7 @@ export function generationPlaceholderForKind(kind: PrototypeKind | DiagramType):
   if (kind === "mobile") return { label: "Mobile prototype", size: { width: 390, height: 844 } };
   if (kind === "web") return { label: "Web prototype", size: { width: 1200, height: 760 } };
   if (kind === "blank") return { label: "Canvas", size: { width: 960, height: 640 } };
+  if (kind === "poster" || kind === "scene" || kind === "unsupported") return { label: kind === "poster" ? "Poster" : kind === "scene" ? "Scene" : "Unsupported document", size: { width: 720, height: 480 } };
   return { label: kind === "diagram" ? "Diagram" : `${DIAGRAM_TYPE_LABELS[kind]} diagram`, size: { width: 1120, height: 640 } };
 }
 
@@ -539,7 +595,7 @@ export function prototypeSize(prototype: Prototype): Size {
       height: Math.max(...prototype.generationPages.map((page) => generationPageSize(prototype, page).height)) + 40 + 32 + (prototype.status === "generating" ? 128 : 56),
     };
   }
-  if (prototype.kind === "diagram" || prototype.kind === "blank") return { width: prototype.width, height: prototype.height };
+  if (prototype.kind !== "mobile" && prototype.kind !== "web") return { width: prototype.width, height: prototype.height };
   if (prototype.html !== undefined && prototype.defaultViewport !== undefined) return deviceFrameSize(prototype.defaultViewport, prototype.deviceFrame);
   if (getDeviceFrame(prototype.deviceFrame) !== undefined) {
     const frames = prototype.pages.map((page) => deviceFrameSize(page, prototype.deviceFrame));
@@ -555,7 +611,7 @@ export function prototypeSize(prototype: Prototype): Size {
 
 export function generationPageSize(prototype: Prototype, page: GenerationPage): Size {
   if (page.document !== undefined) return page.document.defaultViewport;
-  if (prototype.kind === "blank" || prototype.kind === "diagram") return { width: prototype.width, height: prototype.height };
+  if (prototype.kind !== "mobile" && prototype.kind !== "web") return { width: prototype.width, height: prototype.height };
   return prototype.defaultViewport ?? { width: prototype.kind === "mobile" ? 390 : 1200, height: prototype.kind === "mobile" ? 844 : 760 };
 }
 
@@ -565,7 +621,7 @@ export function countSelectableObjects(prototypes: Prototype[]): number {
       return total + prototype.pages.reduce((pageTotal, page) => pageTotal + page.nodes.length, 0);
     }
     if (prototype.kind === "diagram") return total + prototype.nodes.length + prototype.edges.length;
-    return total + prototype.nodes.length;
+    return total + (prototype.kind === "blank" ? prototype.nodes.length : 1);
   }, 0);
 }
 
