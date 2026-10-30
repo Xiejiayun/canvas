@@ -55,7 +55,9 @@ export function createPgSqlClient(pool: Pool): SqlClient {
       } catch (error) {
         try {
           await client.query("ROLLBACK");
-        } catch {}
+        } catch {
+          // A failed rollback must not replace the original transaction error.
+        }
         throw error;
       } finally {
         client.release();

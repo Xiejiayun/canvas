@@ -100,7 +100,8 @@ export function registerCanvasCommentContracts(harness: PostgresContractHarness)
       assert.equal((await store.reply(reply)).thread.messages.length, 2);
       assert.equal((await store.reply(reply)).replayed, true);
       await assert.rejects(store.reply({ ...reply, boardId: "board-b" }), expectStoreError("missing_record"));
-      const { boardId: _scope, ...legacyReply } = reply;
+      const legacyReply = { ...reply };
+      Reflect.deleteProperty(legacyReply, "boardId");
       await assert.rejects(store.reply(legacyReply), expectStoreError("missing_record"));
       const resolution = { tenantId: "tenant-1", projectId: "project-1", boardId: "board-a", threadId: "thread-a", eventId: "resolve-a", actor: OWNER, expectedStatus: "open" as const, status: "resolved" as const, idempotencyKey: "shared-status", changedAt: LATER };
       assert.equal((await store.changeStatus(resolution)).thread.status, "resolved");

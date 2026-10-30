@@ -57,6 +57,13 @@ test("ResearchSource closes a supported UTF-8 File revision", () => {
     () => validateResearchSourcePair(fileSource, { ...fileRevision, fileName: "../evidence.md" }),
     ResearchSourceContractError,
   );
+  for (const character of ["/", "\\", ...Array.from({ length: 32 }, (_, code) => String.fromCharCode(code))]) {
+    assert.throws(
+      () => validateResearchSourcePair(fileSource, { ...fileRevision, fileName: `evidence${character}.md` }),
+      ResearchSourceContractError,
+    );
+  }
+  assert.doesNotThrow(() => validateResearchSourcePair(fileSource, { ...fileRevision, fileName: "证据😀.md" }));
   assert.throws(
     () => validateResearchSourcePair(fileSource, { ...fileRevision, mediaType: "application/pdf" }),
     ResearchSourceContractError,

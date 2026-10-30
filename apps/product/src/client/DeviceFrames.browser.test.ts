@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,7 +43,7 @@ it("replaces and saves iPhone frames, keeps source intact, and previews interact
       }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
   await vite.listen();
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
-  const executablePath = [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(path => path && existsSync(path));
+  const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
   const output = resolve(root, "../../output/playwright/device-frames"); mkdirSync(output, { recursive: true });
   try {

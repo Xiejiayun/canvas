@@ -1,5 +1,10 @@
 # Web / Mobile 原型实施验收
 
+> 历史验收记录：下文列出的本地 output 附件未提交到仓库，干净检出中不可用。
+> 路径仅保留作为原验收的溯源信息，不是可下载附件，也不证明当前版本已通过。
+> 当前复现入口见 [验证说明](WEB_MOBILE_PROTOTYPES.md#reproduce-verification)，
+> 新证据的保存方式见 [证据管理](EVIDENCE.md)。
+
 验收日期：2026-09-13。已完成用户批准的 Web / Mobile 浏览器原型方案，覆盖生成合约、编辑、预览、交互、导出和设计检查。结论限于本文列出的实现与验证范围；完整 WCAG 符合性、A26 Ready、真实模型生成质量和原生 App 不在已验证结论中。
 
 以下初次验收记录对应原型实现提交 `5e791ed` 的源码；创建 PR 时与 main 的集成验证另记于文末。初次编辑器证据已从 `editor/` 原样归档到 `editor-before-main/`，读取归档 JSON 中的截图路径时使用这一目录映射。
@@ -18,7 +23,7 @@
 
 开始时使用 `git pull --ff-only origin main` 同步基线并建立独立 worktree；原工作目录内的其他任务不属于本次修改。开发期间其他任务继续推进了远端 main，因此此处的基线表示本任务实际采用的版本，不表示交付时的最新远端提交。未进行额外 rebase。
 
-验收时实现尚未提交，因此当时的 Git HEAD 不能单独标识已验证源码。两套浏览器证据均记录逐文件 SHA-256、运行前后的源码摘要、实际视口和截图。最终核对见 [completion-audit.json](../output/web-mobile-prototypes/completion-audit.json)。证据目录被 Git 忽略，保留在本地 worktree；分享分支时需另外交付这些证据。
+验收时实现尚未提交，因此当时的 Git HEAD 不能单独标识已验证源码。两套浏览器证据均记录逐文件 SHA-256、运行前后的源码摘要、实际视口和截图。最终核对见 completion-audit.json (historical local path: `output/web-mobile-prototypes/completion-audit.json`)。证据目录被 Git 忽略，保留在本地 worktree；分享分支时需另外交付这些证据。
 
 ## 需求到验证的对应关系
 
@@ -44,12 +49,12 @@ PNG/PDF 沿用现有导出预算：最多 12 页，authored width 240–4,032、
 
 | 验证 | 结果 | 证据 |
 | --- | --- | --- |
-| `pnpm verify` | exit 0；lint、typecheck、test、build 全部通过；Node 1,072 + Vitest 477 = **1,549 项测试** | [审计摘要](../output/web-mobile-prototypes/verify-audit.json)、[完整日志](../output/web-mobile-prototypes/pnpm-verify.log) |
-| 独立预览 / 导出矩阵 | **182/182 通过**；246 张截图；Chrome `149.0.7827.55` | [evidence.json](../output/web-mobile-prototypes/evidence.json) |
-| 实际编辑器矩阵 | **12/12 通过**；27 张独立截图；首页四种入口在 1440/390 宽度、编辑、真实 iframe、Escape 焦点恢复、HTML 下载重开 | [归档 editor/evidence.json](../output/web-mobile-prototypes/editor-before-main/evidence.json) |
-| PostgreSQL store | 182 个不同用例均有通过证据，来自完整初跑与失败用例修复后的定向重跑；详见下文 | [PostgreSQL 审计](../output/web-mobile-prototypes/postgres-validation-audit.json) |
-| PostgreSQL runtime | 全套 **8/8 通过**；最终 6/10 页参考样例另外完成 **1/1** 认证创建、修改、重启回读复测 | [runtime 日志](../output/web-mobile-prototypes/pnpm-runtime-postgres.log)、[最终参考样例日志](../output/web-mobile-prototypes/postgres-reference-final.log) |
-| Structured Outputs | 27 个封闭对象、166 个属性、7 层对象/数组嵌套；全部字段 required，可选值 nullable；文档限制静态检查通过 | [schema-compatibility.json](../output/web-mobile-prototypes/schema-compatibility.json) |
+| `pnpm verify` | exit 0；lint、typecheck、test、build 全部通过；Node 1,072 + Vitest 477 = **1,549 项测试** | 审计摘要 (historical local path: `output/web-mobile-prototypes/verify-audit.json`)、完整日志 (historical local path: `output/web-mobile-prototypes/pnpm-verify.log`) |
+| 独立预览 / 导出矩阵 | **182/182 通过**；246 张截图；Chrome `149.0.7827.55` | evidence.json (historical local path: `output/web-mobile-prototypes/evidence.json`) |
+| 实际编辑器矩阵 | **12/12 通过**；27 张独立截图；首页四种入口在 1440/390 宽度、编辑、真实 iframe、Escape 焦点恢复、HTML 下载重开 | 归档 editor/evidence.json (historical local path: `output/web-mobile-prototypes/editor-before-main/evidence.json`) |
+| PostgreSQL store | 182 个不同用例均有通过证据，来自完整初跑与失败用例修复后的定向重跑；详见下文 | PostgreSQL 审计 (historical local path: `output/web-mobile-prototypes/postgres-validation-audit.json`) |
+| PostgreSQL runtime | 全套 **8/8 通过**；最终 6/10 页参考样例另外完成 **1/1** 认证创建、修改、重启回读复测 | runtime 日志 (historical local path: `output/web-mobile-prototypes/pnpm-runtime-postgres.log`)、最终参考样例日志 (historical local path: `output/web-mobile-prototypes/postgres-reference-final.log`) |
+| Structured Outputs | 27 个封闭对象、166 个属性、7 层对象/数组嵌套；全部字段 required，可选值 nullable；文档限制静态检查通过 | schema-compatibility.json (historical local path: `output/web-mobile-prototypes/schema-compatibility.json`) |
 
 最终 `pnpm verify` 于 `2026-09-13T12:08:05.503Z` 完成，其日志 SHA-256 为 `28e0eb07dccce62f87e48e9fd864e97c5316ce7aa5c2641a926df512b74fd2d4`。该完整运行包含最终生产代码。之后仅整理验收文档和浏览器测试截图命名；未改变生产行为。
 
@@ -89,7 +94,7 @@ PNG/PDF 沿用现有导出预算：最多 12 页，authored width 240–4,032、
 | Preview 弹窗位置与键盘退出 | 对齐视口，使用原生 dialog；iframe Escape 关闭并恢复原按钮焦点 |
 | 本地示例被标为 SAVED | 显示 LOCAL，并提供下载以保留独立 HTML |
 
-代表性截图：[Web 工作队列](../output/web-mobile-prototypes/screenshots/work-items-web-react-export-entry-1440x900.png)、[Mobile 预约 Preview](../output/web-mobile-prototypes/editor-before-main/Service-booking-Mobile-390-preview.png)、[Web 支持交接结果](../output/web-mobile-prototypes/screenshots/work-items-web-react-export-handoff-submitted-1440x900.png)。这是 agent 视觉复核和已执行规则的无阻断结论，不代表用户评审、辅助技术人工评测或真实用户研究已完成。
+代表性截图：Web 工作队列 (historical local path: `output/web-mobile-prototypes/screenshots/work-items-web-react-export-entry-1440x900.png`)、Mobile 预约 Preview (historical local path: `output/web-mobile-prototypes/editor-before-main/Service-booking-Mobile-390-preview.png`)、Web 支持交接结果 (historical local path: `output/web-mobile-prototypes/screenshots/work-items-web-react-export-handoff-submitted-1440x900.png`)。这是 agent 视觉复核和已执行规则的无阻断结论，不代表用户评审、辅助技术人工评测或真实用户研究已完成。
 
 ## 可直接使用的产物
 
@@ -97,12 +102,12 @@ PNG/PDF 沿用现有导出预算：最多 12 页，authored width 240–4,032、
 
 | 情景 | HTML | React ZIP | 图片 / PDF |
 | --- | --- | --- | --- |
-| 预约 Web | [打开](../output/web-mobile-prototypes/artifacts/booking-web-export.html) | [下载](../output/web-mobile-prototypes/artifacts/booking-web-react.zip) | [PNG](../output/web-mobile-prototypes/artifacts/booking-web.png) / [PDF](../output/web-mobile-prototypes/artifacts/booking-web.pdf) |
-| 预约 Mobile | [打开](../output/web-mobile-prototypes/artifacts/booking-mobile-export.html) | [下载](../output/web-mobile-prototypes/artifacts/booking-mobile-react.zip) | [PNG](../output/web-mobile-prototypes/artifacts/booking-mobile.png) / [PDF](../output/web-mobile-prototypes/artifacts/booking-mobile.pdf) |
-| 工作事项 Web | [打开](../output/web-mobile-prototypes/artifacts/work-items-web-export.html) | [下载](../output/web-mobile-prototypes/artifacts/work-items-web-react.zip) | [PNG](../output/web-mobile-prototypes/artifacts/work-items-web.png) / [PDF](../output/web-mobile-prototypes/artifacts/work-items-web.pdf) |
-| 工作事项 Mobile | [打开](../output/web-mobile-prototypes/artifacts/work-items-mobile-export.html) | [下载](../output/web-mobile-prototypes/artifacts/work-items-mobile-react.zip) | [PNG](../output/web-mobile-prototypes/artifacts/work-items-mobile.png) / [PDF](../output/web-mobile-prototypes/artifacts/work-items-mobile.pdf) |
+| 预约 Web | 打开 (historical local path: `output/web-mobile-prototypes/artifacts/booking-web-export.html`) | 下载 (historical local path: `output/web-mobile-prototypes/artifacts/booking-web-react.zip`) | PNG (historical local path: `output/web-mobile-prototypes/artifacts/booking-web.png`) / PDF (historical local path: `output/web-mobile-prototypes/artifacts/booking-web.pdf`) |
+| 预约 Mobile | 打开 (historical local path: `output/web-mobile-prototypes/artifacts/booking-mobile-export.html`) | 下载 (historical local path: `output/web-mobile-prototypes/artifacts/booking-mobile-react.zip`) | PNG (historical local path: `output/web-mobile-prototypes/artifacts/booking-mobile.png`) / PDF (historical local path: `output/web-mobile-prototypes/artifacts/booking-mobile.pdf`) |
+| 工作事项 Web | 打开 (historical local path: `output/web-mobile-prototypes/artifacts/work-items-web-export.html`) | 下载 (historical local path: `output/web-mobile-prototypes/artifacts/work-items-web-react.zip`) | PNG (historical local path: `output/web-mobile-prototypes/artifacts/work-items-web.png`) / PDF (historical local path: `output/web-mobile-prototypes/artifacts/work-items-web.pdf`) |
+| 工作事项 Mobile | 打开 (historical local path: `output/web-mobile-prototypes/artifacts/work-items-mobile-export.html`) | 下载 (historical local path: `output/web-mobile-prototypes/artifacts/work-items-mobile-react.zip`) | PNG (historical local path: `output/web-mobile-prototypes/artifacts/work-items-mobile.png`) / PDF (historical local path: `output/web-mobile-prototypes/artifacts/work-items-mobile.pdf`) |
 
-[实际编辑后下载的预约 HTML](../output/web-mobile-prototypes/editor-before-main/edited-service-booking.html) 包含测试编辑后的标题与标签。正式生成仍使用用户配置的模型；显式 `referenceScenario: "booking" | "work-items"` 可通过已有认证与持久化路径创建参考原型，不调用模型。
+实际编辑后下载的预约 HTML (historical local path: `output/web-mobile-prototypes/editor-before-main/edited-service-booking.html`) 包含测试编辑后的标题与标签。正式生成仍使用用户配置的模型；显式 `referenceScenario: "booking" | "work-items"` 可通过已有认证与持久化路径创建参考原型，不调用模型。
 
 ## 规范与结论边界
 
@@ -110,7 +115,7 @@ PNG/PDF 沿用现有导出预算：最多 12 页，authored width 240–4,032、
 
 - Mobile 交付目标是 **mobile-web 浏览器原型**；没有 iOS/Android 安装包、原生设备或软键盘实机验证。缩短浏览器视口只是模拟占位影响。
 - 没有执行真实 OpenAI/Copilot 推理。已验证调用合约、模拟响应、解析、质量门槛、修复和语义编辑；不能以参考样例代表任意用户需求的模型生成质量。
-- strict response 的约 13,200–20,307 tokens 是 JSON 字符数除以四的估算，非 tokenizer 或实际费用。Canvas 没有新增输出 token 上限，服务/模型自身上限仍适用。见 [体积测量](../output/web-mobile-prototypes/generation-response-bounds.json)。
+- strict response 的约 13,200–20,307 tokens 是 JSON 字符数除以四的估算，非 tokenizer 或实际费用。Canvas 没有新增输出 token 上限，服务/模型自身上限仍适用。见 体积测量 (historical local path: `output/web-mobile-prototypes/generation-response-bounds.json`)。
 - 200% 文本由 root font 放大模拟；320 CSS px 是 1280 px 在 400% zoom 下的等效重排宽度，未操作浏览器原生缩放菜单。计算对比度覆盖示例的实色样式。
 - 加载/空/错误情景页通过审查工具显式选择；真实表单控件执行本地 pending/error/success。暂停 450 ms 本地计时器仅用于拍摄提交中状态，之后恢复并验证失败与重试。
 - 已检查的标签、焦点、键盘、重排和对比度不等于完整 WCAG 2.2 AA 认证；屏幕阅读器、真实用户研究、人工产品验收和 A26 Ready 另行评估。
@@ -122,6 +127,6 @@ PNG/PDF 沿用现有导出预算：最多 12 页，authored width 240–4,032、
 
 用户随后要求创建目标为 `main` 的 PR。原型实现提交为 `5e791ed`，并合入 main `1a745ea` 的 Copilot planning/search 更新。客户端请求适配、服务端创建流程和 Copilot 测试的三处冲突已解决，同时保留参考原型、体验语义、计划/搜索、进度回传与取消行为。
 
-集成后的完整 `pnpm verify` exit 0：lint、typecheck、1,584 项测试（Node 1,083 + Vitest 501）与全部构建通过。日志为 [pr-pnpm-verify.log](../output/web-mobile-prototypes/pr-pnpm-verify.log)，SHA-256 为 `bb120bd5e2604dd22758c7f5d416c06a59adf2cd4ee3bae473760c42691d665b`。另有 83 项 runtime 定向回归及 [真实 PostgreSQL 参考创建/编辑/重启复验](../output/web-mobile-prototypes/merge-main-reference-postgres.log) 1/1 通过。
+集成后的完整 `pnpm verify` exit 0：lint、typecheck、1,584 项测试（Node 1,083 + Vitest 501）与全部构建通过。日志为 pr-pnpm-verify.log (historical local path: `output/web-mobile-prototypes/pr-pnpm-verify.log`)，SHA-256 为 `bb120bd5e2604dd22758c7f5d416c06a59adf2cd4ee3bae473760c42691d665b`。另有 83 项 runtime 定向回归及 真实 PostgreSQL 参考创建/编辑/重启复验 (historical local path: `output/web-mobile-prototypes/merge-main-reference-postgres.log`) 1/1 通过。
 
-独立预览/导出矩阵记录的 16 个源码文件与集成后源码全部一致，因此保留 182/182 的结果。实际编辑器矩阵针对集成后的客户端重新执行，12/12 通过，27 张独立截图，源码摘要为 `3cc599570df22f352ca01be2ac8e19b39e4bf4f66487764cc2ea7b10d9061967`；结果记录在 [当前 editor/evidence.json](../output/web-mobile-prototypes/editor/evidence.json)。初次验收的 37 个编辑器证据文件完整保留在 `editor-before-main/`，没有覆盖历史证据。
+独立预览/导出矩阵记录的 16 个源码文件与集成后源码全部一致，因此保留 182/182 的结果。实际编辑器矩阵针对集成后的客户端重新执行，12/12 通过，27 张独立截图，源码摘要为 `3cc599570df22f352ca01be2ac8e19b39e4bf4f66487764cc2ea7b10d9061967`；结果记录在 当前 editor/evidence.json (historical local path: `output/web-mobile-prototypes/editor/evidence.json`)。初次验收的 37 个编辑器证据文件完整保留在 `editor-before-main/`，没有覆盖历史证据。

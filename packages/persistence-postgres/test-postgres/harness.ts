@@ -1,10 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 
-import {
-  PostgreSqlContainer,
-  type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
+import { startTestPostgres, type TestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool, type PoolConfig } from "pg";
 
 import {
@@ -18,7 +15,6 @@ import {
 import { parseCreateCandidateSetInput } from "@societas/candidate-store";
 import { ensureQueuedLifecycleTask } from "./fixtures.js";
 
-const POSTGRES_IMAGE = "postgres:16.14-alpine3.24";
 const ADMIN_DATABASE = "canvas_contract_admin";
 const ADMIN_USERNAME = "canvas_contract_user";
 const ADMIN_PASSWORD = "canvas_contract_password";
@@ -59,6 +55,7 @@ function sanitizedCause(error: unknown): Error {
   const sensitiveValues = [
     process.env["DOCKER_HOST"],
     process.env["TESTCONTAINERS_HOST_OVERRIDE"],
+    process.env["CANVAS_TEST_POSTGRES_ADMIN_URL"],
     ADMIN_PASSWORD,
   ].filter((value): value is string => typeof value === "string" && value.length > 0);
   for (const sensitive of sensitiveValues) {
@@ -134,17 +131,17 @@ export function sqlState(error: unknown): string | undefined {
 }
 
 export class PostgresContractHarness {
-  #container: StartedPostgreSqlContainer | undefined;
+  #container: TestPostgres | undefined;
   #adminPool: Pool | undefined;
   #adminClientClosures: Promise<void>[] = [];
 
   async start(): Promise<void> {
     try {
-      this.#container = await new PostgreSqlContainer(POSTGRES_IMAGE)
-        .withDatabase(ADMIN_DATABASE)
-        .withUsername(ADMIN_USERNAME)
-        .withPassword(ADMIN_PASSWORD)
-        .start();
+      this.#container = await startTestPostgres({
+        database: ADMIN_DATABASE,
+        username: ADMIN_USERNAME,
+        password: ADMIN_PASSWORD,
+      });
       this.#adminPool = new Pool({
         connectionString: this.#container.getConnectionUri(),
         max: 8,
@@ -156,8 +153,8 @@ export class PostgresContractHarness {
     } catch (error) {
       await this.stop();
       throw new Error(
-        "PostgreSQL contract tests require a reachable Docker-compatible runtime; " +
-          "start Docker Desktop or configure the runtime without exposing secret values",
+        "PostgreSQL contract tests require Docker or an explicit CANVAS_TEST_POSTGRES_ADMIN_URL " +
+          "for a loopback postgres maintenance database; configure the test runtime without exposing secret values",
         { cause: sanitizedCause(error) },
       );
     }
@@ -217,7 +214,7 @@ export class PostgresContractHarness {
     return new Pool(config);
   }
 
-  #requireContainer(): StartedPostgreSqlContainer {
+  #requireContainer(): TestPostgres {
     if (this.#container === undefined) {
       throw new Error("PostgreSQL contract harness has not been started");
     }

@@ -40,7 +40,7 @@ async function main() {
       const prefix = `review-${String(++sequence).padStart(3, "0")}-${input.viewport.width}`;
       await writeFile(join(output, `${prefix}-source.html`), input.html);
       const result = await inspector.inspect(input); report.renderer = result.rendererVersion;
-      await writeFile(join(output, `${prefix}.json`), JSON.stringify({ ...result, screenshots: result.screenshots.map(({ base64: _base64, ...rest }) => rest) }, null, 2));
+      await writeFile(join(output, `${prefix}.json`), JSON.stringify({ ...result, screenshots: result.screenshots.map(({ base64: _base64, ...rest }) => { void _base64; return rest; }) }, null, 2));
       for (const screenshot of result.screenshots) await writeFile(join(output, `${prefix}-${screenshot.label}.png`), Buffer.from(screenshot.base64, "base64"));
       console.log(`INSPECT ${prefix} errors=${result.findings.filter(item => item.severity === "error").length} warnings=${result.findings.filter(item => item.severity === "warning").length}`);
       return result;

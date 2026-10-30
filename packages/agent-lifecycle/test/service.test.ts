@@ -76,7 +76,7 @@ class RecordingLifecycle implements AgentLifecyclePort {
 
   constructor(private readonly outcome: ClaimOutcome) {}
 
-  async claimOrReclaim(_input: ClaimInput): Promise<ClaimOutcome> {
+  async claimOrReclaim(): Promise<ClaimOutcome> {
     this.order.push("claim");
     return this.outcome;
   }

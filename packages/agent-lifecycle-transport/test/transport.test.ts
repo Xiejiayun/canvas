@@ -101,6 +101,8 @@ function event(
 function draft(eventType: string): OutboxEventDraft {
   const value = event(1, { eventId: `${eventType}:${TASK_ID}`, eventType });
   const { sequence: _sequence, publishedAt: _publishedAt, ...result } = value;
+  void _sequence;
+  void _publishedAt;
   return result;
 }
 

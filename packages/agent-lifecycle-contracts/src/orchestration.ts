@@ -407,10 +407,10 @@ export function validateAgentRunObservationTransition(
     if (next.findings[index]?.findingId !== finding.findingId) fail(`$.findings[${index}]`, "must preserve prior finding order");
     const current = nextFindings.get(finding.findingId);
     if (current === undefined) fail(`$.findings[${index}]`, "must preserve prior findings");
-    const { status: _previousStatus, ...previousIdentity } = finding;
-    const { status: _nextStatus, ...nextIdentity } = current;
+    const { status: previousStatus, ...previousIdentity } = finding;
+    const { status: nextStatus, ...nextIdentity } = current;
     if (canonical(previousIdentity) !== canonical(nextIdentity)) fail(`$.findings[${index}]`, "immutable finding evidence changed");
-    if (finding.status !== current.status && !(finding.status === "open" && (current.status === "resolved" || current.status === "waived"))) {
+    if (previousStatus !== nextStatus && !(previousStatus === "open" && (nextStatus === "resolved" || nextStatus === "waived"))) {
       fail(`$.findings[${index}].status`, `cannot transition from ${finding.status} to ${current.status}`);
     }
   });

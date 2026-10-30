@@ -564,6 +564,10 @@ async function persistGeneratedCandidates(
       parentRevisionId: _parentRevisionId,
       ...revisionDraft
     } = revision;
+    // The store assigns lineage when it appends the draft.
+    void _candidateSetId;
+    void _revisionNumber;
+    void _parentRevisionId;
     const stored = await candidateOps.appendCandidateRevision(tx, {
       candidateSetId: generated.candidateSet.id,
       actorId: taskAttempt.task.task.actorId,

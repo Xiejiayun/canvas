@@ -1,5 +1,9 @@
 # A24 Intent-First Infinite Canvas Product Contract
 
+> Historical A24 product contract. Later decisions use the precedence stated
+> in [the A26 contract](A26_PRODUCT_CONTRACT.md). See the [README](../README.md)
+> for currently supported behavior; this record is not current acceptance.
+
 Status: frozen for implementation on Friday, July 17, 2026.
 
 This document supersedes the A23 operator-dashboard interaction model for the

@@ -316,6 +316,23 @@ function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: P
   return restored;
 }
 
+export function canReloadFailedInitialGeneration(state: WorkspaceState): boolean {
+  // Recovery polling can populate the empty Board's revision before navigation.
+  // Only transient failures can be discarded; durable previews and edits stay protected.
+  return state.boardId !== undefined
+    && state.busyGenerationIds.length === 0
+    && !state.hasLocalOnlyChanges
+    && state.pendingSavePrototypeIds.length === 0
+    && state.saveInFlight === undefined
+    && state.saveErrorPrototypeIds.length === 0
+    && state.frames.length === 0
+    && state.prototypes.length > 0
+    && state.prototypes.every((prototype) => prototype.status === "failed"
+      && prototype.artifactRevisionId === undefined
+      && prototype.boardElementId === undefined
+      && prototype.generationRecovery === undefined);
+}
+
 function computedSyncStatus(state: WorkspaceState): WorkspaceState["syncStatus"] {
   if (state.saveErrorPrototypeIds.length > 0) return "error";
   if (state.saveInFlight !== undefined || state.busyGenerationIds.length > 0) return "saving";

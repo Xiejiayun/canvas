@@ -40,7 +40,7 @@ class MemoryTokens implements ProjectApiTokenPort {
   readonly values = new Map<string, ProjectApiToken>();
   lastCreate?: CreateProjectApiTokenInput;
 
-  async listTokens(_tenantId: string, _projectId: string) {
+  async listTokens() {
     return [...this.values.values()].map((value) => structuredClone(value));
   }
 

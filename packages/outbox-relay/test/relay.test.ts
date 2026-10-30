@@ -77,7 +77,7 @@ test("retries a failed publish with injected backoff then marks once", async () 
 test("bounded failure keeps the event pending and preserves later order", async () => {
   const port = await seededPort(2);
   const invoked: string[] = [];
-  const relay = new OutboxRelay({
+  const relay: OutboxRelay = new OutboxRelay({
     port,
     maxAttempts: 2,
     clock: () => "2026-07-16T00:00:01.000Z",
@@ -98,8 +98,7 @@ test("bounded failure keeps the event pending and preserves later order", async 
 test("graceful stop waits for the current event and stops at the boundary", async () => {
   const port = await seededPort(2);
   const invoked: string[] = [];
-  let relay: OutboxRelay;
-  relay = new OutboxRelay({
+  const relay = new OutboxRelay({
     port,
     clock: () => "2026-07-16T00:00:01.000Z",
     publish: async (input) => {

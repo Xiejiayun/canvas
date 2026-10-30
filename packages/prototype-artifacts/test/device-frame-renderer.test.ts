@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import test from "node:test";
 import { chromium } from "playwright";
 import { generateDemoPrototype } from "../src/generator.js";
@@ -9,7 +8,7 @@ import { renderUiPrototypeHtml } from "../src/ui-renderer.js";
 const NOW = "2026-09-15T08:00:00.000Z";
 
 function executablePath(): string | undefined {
-  return [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((path): path is string => !!path && existsSync(path));
+  return process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
 }
 
 test("device previews reject an initial screen that is absent from the artifact", () => {

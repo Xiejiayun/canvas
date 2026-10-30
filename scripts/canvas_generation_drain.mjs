@@ -1,4 +1,3 @@
-/* global AbortSignal, Buffer, URL, URLSearchParams, console, fetch, process, setTimeout */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

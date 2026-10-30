@@ -1,8 +1,9 @@
 /**
  * A26 acceptance checkpoint 1 — real HTTP generation + topology-diff + export.
  *
- * Task #145. Runs against the live A26 runtime (default http://127.0.0.1:3300,
- * project-demo). Writes an evidence bundle under artifacts/a24-acceptance/.
+ * Legacy node-UI checkpoint. See docs/EVIDENCE.md for scope.
+ * Runs against the A26 runtime (default http://127.0.0.1:3300,
+ * project-demo). Writes an evidence bundle under output/a26-acceptance/.
  *
  * Usage:  pnpm tsx scripts/a24-acceptance/run-checkpoint.ts
  */
@@ -16,12 +17,11 @@ import {
   DEFAULT_CONFIG,
   fingerprint,
   type GenerationRequest,
-  type PrototypeKind,
   type TopologyFingerprint,
 } from "./harness.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ARTIFACT_DIR = join(HERE, "..", "..", "artifacts", "a24-acceptance");
+const ARTIFACT_DIR = join(HERE, "..", "..", "output", "a26-acceptance");
 
 interface Check {
   name: string;
@@ -135,13 +135,13 @@ async function main(): Promise<void> {
           ev.export = {
             svg: {
               name: `export.svg:${label}`,
-              ok: svg.ok && typeof (svg.body as any)?.content === "string",
-              detail: `status=${svg.status} len=${((svg.body as any)?.content ?? "").length}`,
+              ok: svg.ok && typeof svg.body?.content === "string",
+              detail: `status=${svg.status} len=${(svg.body?.content ?? "").length}`,
             },
             png: {
               name: `export.png:${label}`,
-              ok: png.ok && typeof (png.body as any)?.dataUrl === "string",
-              detail: `status=${png.status} len=${((png.body as any)?.dataUrl ?? "").length}`,
+              ok: png.ok && typeof png.body?.dataUrl === "string",
+              detail: `status=${png.status} len=${(png.body?.dataUrl ?? "").length}`,
             },
           };
         } else {

@@ -1,5 +1,10 @@
 # Canvas Desktop 0.1.0 for Windows
 
+> Historical 0.1.0 acceptance record for the date and source below. Its artifact
+> hashes, test results and signing status do not describe the current release.
+> Current packaging instructions are in [Desktop for Windows](DESKTOP_WINDOWS.md);
+> version and release orchestration are in the [README](../README.md#versions-and-deployment).
+
 Built from desktop source commit `ea05005` and accepted on Windows x64 on
 2026-08-14 with Electron 43.4.0.
 

@@ -197,11 +197,13 @@ function policy(value: unknown): WorkflowSchedulePolicy {
 
 function scheduleView(value: WorkflowSchedule) {
   const { tenantId: _tenantId, ...schedule } = value;
+  void _tenantId;
   return structuredClone(schedule);
 }
 
 function triggerView(value: WorkflowScheduleTrigger) {
   const { tenantId: _tenantId, ...trigger } = value;
+  void _tenantId;
   return structuredClone(trigger);
 }
 

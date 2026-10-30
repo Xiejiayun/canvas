@@ -40,6 +40,17 @@ test("both responsive reference experiences preserve their complete editable art
   }
 });
 
+test("experience briefs preserve XML whitespace and Unicode but reject other C0 controls", () => {
+  const document = reference();
+  document.experience!.brief.originalPrompt = "文字😀\t\n\r";
+  assert.doesNotThrow(() => validatePrototypeArtifactDocument(document));
+  for (let code = 0; code < 32; code += 1) {
+    if ([9, 10, 13].includes(code)) continue;
+    document.experience!.brief.originalPrompt = `before${String.fromCharCode(code)}after`;
+    assert.throws(() => validatePrototypeArtifactDocument(document), /control characters/);
+  }
+});
+
 test("booking retains a single form spanning time and contact pages with recovery routes", () => {
   const document = reference();
   const scheduled = Object.values(document.pages["reference:schedule"]!.nodes).filter((node) => node.type === "input");

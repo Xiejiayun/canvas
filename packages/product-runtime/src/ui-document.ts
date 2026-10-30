@@ -37,7 +37,14 @@ function xml(value: string): Buffer {
 }
 
 function cleanXmlText(value: string): string {
-  return value.replaceAll(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/gu, "");
+  let result = "";
+  for (const character of value) {
+    const code = character.codePointAt(0)!;
+    if (code === 0x09 || code === 0x0A || code === 0x0D || (code >= 0x20 && code !== 0xFFFE && code !== 0xFFFF)) {
+      result += character;
+    }
+  }
+  return result;
 }
 
 function escapeXml(value: string): string {

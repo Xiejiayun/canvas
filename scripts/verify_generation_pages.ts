@@ -108,7 +108,7 @@ async function run(scenario: "success" | "failure" | "web") {
     vite = await createServer({ configFile: resolve(root, "apps/product/vite.config.ts"), root: resolve(root, "apps/product"), resolve: { dedupe: ["react", "react-dom"] }, server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] }, fs: { allow: [root] }, proxy: { "/api": { target: backend, changeOrigin: true } } }, plugins: [{ name: "generation-pages-acceptance", configureServer(server) { server.middlewares.use("/generation-pages", async (_request, response) => { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/generation-pages", `<html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/@fs/${entry.replaceAll("\\", "/")}"></script></body></html>`)); }); } }] });
     await vite.listen();
     const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
-    browser = await chromium.launch({ executablePath: chromium.executablePath(), headless: true });
+    browser = await chromium.launch({ headless: true });
     page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
     const clientErrors: string[] = [];
     page.on("pageerror", error => clientErrors.push(error.message));

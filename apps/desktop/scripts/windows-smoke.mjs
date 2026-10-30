@@ -1,4 +1,4 @@
-/* global AbortSignal, Headers, ReadableStream, Response, TextEncoder, WebSocket, document, fetch, window */
+/* global document, window */
 import assert from "node:assert/strict";
 import console from "node:console";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

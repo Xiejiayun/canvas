@@ -59,7 +59,8 @@ test("delta is closed and source blobs use canonical source scope", () => {
   const value = { ...delta(), sourceBlobs: [{ hash, scope: { class: "source", ownerKind: "candidate_revision", ownerRevisionId: "revision-1" }, mediaType: "text/plain", sizeBytes: 1 }] };
   assert.doesNotThrow(() => validateChangeSetDelta(value));
   assert.throws(() => validateChangeSetDelta({ ...value, unknown: true }), /not allowed/);
-  const { readSet: _readSet, ...missing } = value;
+  const missing = { ...value };
+  Reflect.deleteProperty(missing, "readSet");
   assert.throws(() => validateChangeSetDelta(missing), /readSet/);
 });
 

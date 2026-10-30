@@ -1,5 +1,10 @@
 # A25 Product Acceptance
 
+> Historical A25 acceptance criteria, retained for traceability. This is not a
+> current release gate or a record that the current checkout passed. Later
+> decisions are recorded in [the A26 contract](A26_PRODUCT_CONTRACT.md), with
+> supported behavior described in the [README](../README.md).
+
 Status: implementation gate, Saturday, July 18, 2026.
 
 ## 1. Two-state information architecture

@@ -88,4 +88,3 @@ if (failure !== undefined || result === undefined) {
 } else {
   console.log(JSON.stringify(result));
 }
-/* global setTimeout, clearTimeout, URL, process, console */

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { validateBlobScope, type BlobCapability } from "@societas/blob-store-contracts";
 import { validateCodeProjectRevision } from "@societas/code-project-contracts";
-import { validateSolutionBranchHead } from "@societas/solution-branch-contracts";
 import { ChangeSetValidationError, type ChangeSetValidationCode } from "./errors.js";
 import type {
   AppendCandidateRevisionInput,

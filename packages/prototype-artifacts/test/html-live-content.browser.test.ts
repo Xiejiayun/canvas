@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import test from "node:test";
 import { chromium } from "playwright";
 import { getHtmlContentTargets, renderHtmlPrototypeHtml, updateHtmlContent, type HtmlPrototypeDocument } from "../src/index.js";
@@ -19,7 +18,7 @@ test("live content editing retains the third App tab, input and scripts while pa
   const rendered = renderHtmlPrototypeHtml(document, { runtimeChannel: channel, liveContentEditor: true });
   assert.ok(!renderHtmlPrototypeHtml(document).includes("canvas-html-content-state"), "Normal exports carry no editing instrumentation");
   assert.throws(() => renderHtmlPrototypeHtml(document, { liveContentEditor: true }), /runtime channel/u);
-  const executablePath = [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((path): path is string => !!path && existsSync(path));
+  const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   try {
     const page = await browser.newPage(), errors: string[] = [];

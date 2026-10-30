@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import test from "node:test";
 import { chromium, firefox } from "playwright";
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../src/index.js";
 
-function browserExecutable(engine: typeof chromium | typeof firefox): string | undefined {
-  return [process.env["BROWSER_EXECUTABLE_PATH"], engine.executablePath(), ...(engine === chromium ? ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"] : [])].find((path): path is string => !!path && existsSync(path));
+function browserExecutable(): string | undefined {
+  return process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
 }
 
 const document: HtmlPrototypeDocument = {
@@ -21,14 +20,15 @@ const document: HtmlPrototypeDocument = {
   ],
 };
 
-test("dynamic image, srcset, DOM markup and CSS sinks resolve declared assets synchronously without host requests", { timeout: 60_000 }, async () => {
+test("dynamic image, srcset, DOM markup and CSS sinks resolve declared assets synchronously without host requests", { timeout: 60_000 }, async (t) => {
   const html = renderHtmlPrototypeHtml(document);
   const requests: string[] = [];
   const server = createServer((request, response) => { requests.push(request.url ?? ""); response.writeHead(200, { "Content-Type": "text/html" }); response.end(html); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
   const address = server.address(); assert.ok(address && typeof address === "object");
   const engine = process.env["HTML_ASSET_BROWSER_ENGINE"] === "firefox" ? firefox : chromium;
-  const executablePath = browserExecutable(engine);
+  const executablePath = browserExecutable();
   const browser = await engine.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   try {
     const page = await browser.newPage();
@@ -81,7 +81,7 @@ test("dynamic image, srcset, DOM markup and CSS sinks resolve declared assets sy
     assert.match(failures[2]!, /Binary asset must be embedded/);
     await page.waitForFunction("document.getElementById('canvas-html-app').dataset.canvasHtmlError?.includes('Binary asset')");
     assert.deepEqual(requests.filter(path => path !== "/favicon.ico"), ["/"], "Missing/external dynamic assets must never reach the Canvas host.");
-  } finally { await browser.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+  } finally { await browser.close(); }
 });
 
 test("static image-set backgrounds retain local images across stylesheets, style elements and inline styles", { timeout: 60_000 }, async () => {
@@ -99,7 +99,7 @@ test("static image-set backgrounds retain local images across stylesheets, style
   assert.equal(renderHtmlPrototypeHtml(JSON.parse(JSON.stringify(app)) as HtmlPrototypeDocument), html, "Persistence and standalone export prepare the same canonical source");
   assert.throws(() => renderHtmlPrototypeHtml({ ...app, files: app.files.filter(file => file.path !== "assets/mark #%.svg") }), /missing local file/u);
   const engine = process.env["HTML_ASSET_BROWSER_ENGINE"] === "firefox" ? firefox : chromium;
-  const executablePath = browserExecutable(engine);
+  const executablePath = browserExecutable();
   const browser = await engine.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   try {
     const page = await browser.newPage({ deviceScaleFactor: 1 });
@@ -141,7 +141,7 @@ test("dynamically attached classic and module scripts preserve imports, import.m
   assert.deepEqual(app, original, "Prepared dynamic JavaScript never overwrites saved or exported source");
   assert.equal(renderHtmlPrototypeHtml(JSON.parse(JSON.stringify(app)) as HtmlPrototypeDocument), html);
   const engine = process.env["HTML_ASSET_BROWSER_ENGINE"] === "firefox" ? firefox : chromium;
-  const executablePath = browserExecutable(engine);
+  const executablePath = browserExecutable();
   const browser = await engine.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   try {
     const page = await browser.newPage();

@@ -48,7 +48,7 @@ and [personal workspace capabilities](docs/GOOGLE_AUTH.md) for the supported sco
 - **Python 3.11 or newer**, available as `python`, for the Python SDK and full
   workspace build/test commands.
 - **PostgreSQL** for the full Product server. Repository database tests use
-  PostgreSQL 16 through Docker/Testcontainers.
+  PostgreSQL 16 through Docker/Testcontainers or an isolated native local server.
 - **Playwright browsers** for browser tests and Browser Runner rendering.
   The basic Vite interface does not require a database or browser installation.
 
@@ -220,30 +220,37 @@ flowchart LR
 | Other [`packages`](packages) | Agent lifecycle, candidate preview/apply, undo/redo, context, presence, and outbox services. |
 | [`packages/canvas-sdk`](packages/canvas-sdk), [`packages/canvas-sdk-python`](packages/canvas-sdk-python) | Typed client SDKs. |
 | [`scripts`](scripts) | Verification, acceptance evidence, performance, versioning, and deployment tools. |
-| [`infra/azure`](infra/azure), [`.github/workflows`](.github/workflows) | Infrastructure templates, CI, release preparation, and deployment workflows. |
+| [`infra/azure`](infra/azure), [`scripts`](scripts) | Infrastructure templates, local CI, release preparation, and deployment tools. |
 | [`docs`](docs) | Feature contracts, operating guides, design decisions, and acceptance evidence. |
 
 ## Development and verification
 
 Run commands from the repository root. Install the Playwright browsers above
-before running browser tests. PostgreSQL integration tests additionally require
-a running Docker daemon and access to the PostgreSQL container image.
+before running browser tests. PostgreSQL integration tests require Docker or the
+isolated native PostgreSQL setup in [local CI](docs/LOCAL_CI.md). The GitHub
+application CI and existing-app release workflows are disabled; local CI is the
+required validation path.
 
 | Command | Checks or output |
 | --- | --- |
 | `pnpm version:check` | Root, Product, and desktop version consistency. |
-| `pnpm lint` | Workspace ESLint checks. |
+| `pnpm lint` | ESLint across apps, packages, and repository scripts. |
 | `pnpm typecheck` | Workspace TypeScript checks. |
-| `pnpm test` | Version, Azure/CI script, performance-unit, and workspace tests. |
+| `pnpm test` | Version, Azure/CI script, documentation, performance-unit, and workspace tests. |
 | `pnpm build` | Workspace production builds. |
 | `pnpm verify` | Version check, lint, typecheck, tests, and build in sequence. |
 | `pnpm test:postgres` | PostgreSQL persistence and runtime integration contracts. |
 | `pnpm performance:canvas` | Renderer performance acceptance and evidence. |
+| `pnpm test:e2e` | Browser session persistence, interrupted generation recovery, and page generation. |
+| `pnpm ci:local` | All required local stages, with source-bound receipt and logs. |
+| `pnpm ci:verify` | Verify a clean, unchanged commit and its successful local CI evidence. |
 
 `pnpm verify` does not include `pnpm test:postgres` or the standalone renderer
-performance run. CI runs those categories separately, alongside Product and
-Browser Runner image builds and smoke checks; the aggregate `verify` check
-requires all six validation/image jobs to pass.
+performance run. Use `pnpm ci:local` for the complete gate, including browser
+E2E. Container image builds, smoke checks, and vulnerability scans are separate
+release checks. A successful local source check alone does not prove that the
+Linux production images work. See [local CI](docs/LOCAL_CI.md) for reproducible
+setup and evidence retention.
 
 For a focused change, use the relevant package script, for example
 `pnpm --filter @societas/product typecheck`. Feature guides document their browser
@@ -259,39 +266,30 @@ version beside the Canvas name and in the `canvas-version` meta tag.
 
 ### Release flow
 
-1. Pull requests run [CI](.github/workflows/ci.yml).
-2. Changes reaching `main` trigger [Prepare Canvas release](.github/workflows/prepare-canvas-release.yml).
-   If the version is unchanged from the main commit before the push, preparation
-   increments patch. An explicitly increased version is retained; lower or
-   inconsistent versions fail. Preparation commits the release metadata and
-   synchronized versions, then dispatches CI for that exact commit.
-3. Successful main CI publishes verified Product and Browser Runner image digests
-   and a release artifact bound to the repository, commit, run, and attempt.
-   A separate preparation-workflow job waits for that exact CI run to succeed,
-   then explicitly starts Deploy Canvas if the prepared commit is still current.
-   Waiting does not hold the version-preparation lock.
-4. [Deploy Canvas](.github/workflows/deploy-canvas.yml) validates the artifact,
-   skips superseded main commits, drains interactive generation, and updates the
-   existing Azure app with those images. It verifies readiness, public routes,
-   and product version, with rollback on failure.
+1. Select a release version higher than both repository and production versions.
+   Investigate an unknown production source before replacing it.
+2. Commit the intended changes and run `pnpm ci:local`. Attach the actual results
+   to the pull request targeting `main`; GitHub Actions is not used.
+3. Validate the exact source selected for publication. A merge that changes the
+   commit invalidates the previous receipt and requires a new complete local run.
+4. Build and verify Product and Browser Runner images from that source, recording
+   immutable digests and their validation evidence. Drain active generations,
+   update the existing Azure app, and verify its readiness, public routes, and
+   product version. Preserve the previous deployment for rollback.
 
-Ordinary releases need no manual version change. Use these commands when a PR
-should select an explicit release version:
+Select the version explicitly before the final local CI run:
 
 | Release | Command | Example |
 | --- | --- | --- |
-| Patch | Automatic, or `pnpm version:patch` | `1.0.9` → `1.0.10` |
+| Patch | `pnpm version:patch` | `1.0.9` → `1.0.10` |
 | Stage | `pnpm version:minor` | `1.0.9` → `1.1.0` |
 | Milestone | `pnpm version:major` | `1.4.2` → `2.0.0` |
 
-Commit all three version manifests together. A manually bumped release still
-receives a preparation commit. Preparation retries, CI reruns, deployment
-retries, and rollbacks reuse the existing release version.
-
-For a retry, rerun the failed **Prepare Canvas release** run, including its
-CI-wait/deployment job, or select the successful main CI run ID in **Deploy
-Canvas**. A new manual CI run on main requires
-`expected_source_sha` to match the prepared main commit. Desktop release tags
+Commit all three version manifests together. Reuse an unchanged source's version
+for validation and deployment retries; a rollback restores the old version.
+The legacy GitHub workflow definitions remain as historical reference and their
+contract tests remain regression coverage. Do not enable or dispatch them.
+Desktop release tags
 must match the product version: `desktop-v<version>` for Windows and
 `desktop-mac-v<version>` for macOS.
 
@@ -299,14 +297,15 @@ must match the product version: `desktop-v<version>` for Windows and
 
 1. Confirm the intended version and run the release checks. Version consistency
    alone does not prove that a new release incremented its version.
-2. Confirm both **CI** and **Deploy Canvas** results; a successful CI run does not
-   by itself establish a successful deployment.
+2. Confirm the local CI receipt, image validation, and deployment results;
+   successful CI does not by itself establish successful deployment.
 3. Verify the website's displayed version, deployed commit/images, and health.
 4. Include the version, source commit, deployed revision, and verification result
    in the deployment handoff.
 
 The existing-app release workflow is separate from the manual Azure foundation
-bootstrap. Use [generation deployment](docs/GENERATION_DEPLOYMENT.md) for drain,
+bootstrap. Use [local publication](docs/LOCAL_RELEASE.md) for the plan, ACR image
+checks, and deployment commands; use [generation deployment](docs/GENERATION_DEPLOYMENT.md) for drain,
 rollback, and the one-time legacy bootstrap procedure; use the
 [Azure infrastructure guide](infra/azure/README.md) for a new environment.
 
@@ -320,12 +319,13 @@ rollback, and the one-time legacy bootstrap procedure; use the
 | Google login, personal workspaces, account capabilities | [Google authentication](docs/GOOGLE_AUTH.md) |
 | GitHub connection, models, credential handling | [GitHub Copilot](docs/GITHUB_COPILOT.md) |
 | Interrupted Web generation and checkpoints | [Generation recovery](docs/GENERATION_RECOVERY.md) |
-| Windows, macOS, and Windows release procedure | [Windows](docs/DESKTOP_WINDOWS.md) · [macOS](docs/DESKTOP_MAC.md) · [Windows releases](docs/DESKTOP_WINDOWS_RELEASE.md) |
+| Windows and macOS setup and packaging | [Windows](docs/DESKTOP_WINDOWS.md) · [macOS](docs/DESKTOP_MAC.md) |
 | Workflow schedules and signed outbound delivery | [Scheduled runs](docs/SCHEDULED_RUNS.md) · [Webhooks](docs/WEBHOOKS.md) |
 | Programmatic access | [TypeScript SDK](packages/canvas-sdk/README.md) · [Python SDK](packages/canvas-sdk-python/README.md) · [MCP server](apps/mcp/README.md) |
 | New Azure infrastructure and repository resource contract | [Azure setup](infra/azure/README.md) · [Resources](docs/AZURE_RESOURCES.md) |
 | Release drain and retained generation logs | [Generation deployment](docs/GENERATION_DEPLOYMENT.md) · [Azure diagnostics](infra/azure/DIAGNOSTICS.md) |
 | Cloudflare DNS, Azure HTTPS, and Google callbacks | [Illustrated Chinese guide](docs/CUSTOM_DOMAIN_CLOUDFLARE_AZURE.zh-CN.md) |
+| Historical plans, acceptance records, evidence retention and restart comparison | [Documentation and evidence lifecycle](docs/EVIDENCE.md) |
 
 ## License
 

@@ -8,7 +8,6 @@ import type {
   PrototypeArtifactRevisionRecord,
   UiNode,
   UiPage,
-  UiPrototypeDocument,
   UiExperience,
 } from "./contracts.js";
 import { isDiagramNodeType, isDiagramType } from "./diagram-types.js";
@@ -90,7 +89,8 @@ function stringArray(value: Record<string, unknown>, key: string, path: string):
 }
 
 function boundedString(field: unknown, path: string, maximum = 1024, allowEmpty = false): string {
-  if (typeof field !== "string" || (!allowEmpty && field.length === 0) || field.length > maximum || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(field)) {
+  if (typeof field !== "string" || (!allowEmpty && field.length === 0) || field.length > maximum
+    || Array.from(field).some(character => character.charCodeAt(0) < 0x20 && character !== "\t" && character !== "\n" && character !== "\r")) {
     fail(path, `must be ${allowEmpty ? "a" : "a non-empty"} string of at most ${maximum} characters without control characters`);
   }
   return field;

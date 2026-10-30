@@ -1,4 +1,3 @@
-/* global Buffer, process */
 import { lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 

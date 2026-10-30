@@ -1,4 +1,3 @@
-/* global AbortSignal, URL, console, fetch, process, structuredClone */
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 

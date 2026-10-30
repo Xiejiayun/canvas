@@ -2,6 +2,7 @@
  * No external model, OAuth flow or production service is used.
  * Run: pnpm exec tsx scripts/verify_generation_recovery.ts
  */
+import { startTestPostgres } from "./test-support/postgres.js";
 import assert from "node:assert/strict";
 import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -70,10 +71,9 @@ async function serve() {
 }
 
 async function acceptance() {
-  const { PostgreSqlContainer } = createRequire(resolve(root, "packages/product-runtime/package.json"))("@testcontainers/postgresql") as typeof import("../packages/product-runtime/node_modules/@testcontainers/postgresql/build/index.js");
   const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
   await mkdir(output, { recursive: true });
-  const database = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const database = await startTestPostgres();
   let child: ChildProcess | undefined, vite: ViteDevServer | undefined, browser: Browser | undefined, page: Page | undefined;
   let originalHome: string | undefined, resumedHome: string | undefined;
   const checks: string[] = [], errors: string[] = [];

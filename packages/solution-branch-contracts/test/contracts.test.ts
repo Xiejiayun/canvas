@@ -59,7 +59,8 @@ test("discarded branch state is closed and timestamped", () => {
 
 test("branch head is the closed active multi-artifact truth", () => {
   assert.doesNotThrow(() => validateSolutionBranchHead(head()));
-  const { requirementSetRevisionId: _requirementSetRevisionId, ...missingRequirementSet } = head();
+  const missingRequirementSet = { ...head() };
+  Reflect.deleteProperty(missingRequirementSet, "requirementSetRevisionId");
   invalid(() => validateSolutionBranchHead(missingRequirementSet), "missing_field");
   invalid(() => validateSolutionBranchHead(head({ dataRevisionId: "data-1" })), "unexpected_field");
   invalid(() => validateSolutionBranchHead(head({ currentRevisionId: "code-1" })), "unexpected_field");

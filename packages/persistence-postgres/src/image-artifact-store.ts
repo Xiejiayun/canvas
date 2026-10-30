@@ -69,7 +69,9 @@ function timestamp(value: unknown, path: string): string {
   try {
     const parsed = value instanceof Date ? value.toISOString() : typeof value === "string" ? new Date(value).toISOString() : undefined;
     if (parsed !== undefined) return parsed;
-  } catch {}
+  } catch {
+    // Invalid Date values are reported with the same domain error as invalid strings.
+  }
   throw new ImageArtifactStoreError("invalid_record", `${path} is invalid`);
 }
 

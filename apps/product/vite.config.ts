@@ -125,5 +125,7 @@ export default defineConfig(({ mode }) => ({
   test: {
     environment: "node",
     include: ["src/**/*.test.{ts,tsx}"],
+    // Browser suites each start Vite and Chromium; bound workers to avoid competing cold builds.
+    maxWorkers: 2,
   },
 }));

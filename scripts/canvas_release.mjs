@@ -1,4 +1,3 @@
-/* global AbortSignal, fetch, URL */
 import console from "node:console";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";

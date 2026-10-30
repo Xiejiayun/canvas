@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import test from "node:test";
 import { chromium } from "playwright";
 import { generateDemoHtmlPrototype, getHtmlContentTargets, renderHtmlContentEditorHtml, renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../src/index.js";
 
 function executablePath(): string | undefined {
-  return [process.env["BROWSER_EXECUTABLE_PATH"], chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((path): path is string => !!path && existsSync(path));
+  return process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
 }
 
 test("literal replacement tokens and currency source survive bootstrap injection and navigation", { timeout: 60_000 }, async () => {

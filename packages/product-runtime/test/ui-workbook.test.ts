@@ -122,6 +122,13 @@ test("UI workbook is deterministic formula-bearing OOXML with editable tables an
   assert.ok([...entries.keys()].every((path) => !path.startsWith("xl/drawings/") && !path.startsWith("xl/media/")), "the workbook remains native cells, formulas, and tables");
 });
 
+test("UI workbook preserves Unicode and XML whitespace while removing forbidden metadata characters", () => {
+  const input = revision();
+  input.artifactId = `表格😀\t\n\r<&>${String.fromCharCode(...Array.from({ length: 32 }, (_, code) => code).filter(code => ![9, 10, 13].includes(code)), 0xFFFE, 0xFFFF)}`;
+  const properties = archiveEntries(buildUiWorkbook(input).bytes).get("docProps/custom.xml")!.toString("utf8");
+  assert.ok(properties.includes("<vt:lpwstr>表格😀\t\n\r&lt;&amp;&gt;</vt:lpwstr>"));
+});
+
 test("UI workbook fails closed for unsupported documents and unsafe page bounds", () => {
   assert.throws(() => buildUiWorkbook(revision("diagram")), /Only UI Prototype revisions/u);
   const oversized = revision();

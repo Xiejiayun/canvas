@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createBlankPrototype, createMobilePrototype, type WorkspaceSnapshot } from "./model";
-import { AUTOMATIC_LAYOUT_MAX_ROW_WIDTH, createInitialWorkspaceState, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
+import { AUTOMATIC_LAYOUT_MAX_ROW_WIDTH, canReloadFailedInitialGeneration, createInitialWorkspaceState, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
 
 function snapshot(): WorkspaceSnapshot {
   return {
@@ -306,6 +306,39 @@ describe("workspace reducer", () => {
 
     expect(failed.busyGenerationIds).toEqual([]);
     expect(failed.syncStatus).toBe("local");
+  });
+
+  it("can reopen a failed initial generation after recovery polling loads the empty Board revision", () => {
+    const empty: WorkspaceSnapshot = { projectId: "project-1", boardId: "board-1", boardRevision: 0, contextRevisionId: "context-1", projectName: "Failed canvas", intent: "Build a marketplace", prototypes: [], frames: [], conversations: [] };
+    const started = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 } });
+    const bound = workspaceReducer(started, { type: "canvasCreated", placeholderId: "pending", projectId: empty.projectId, boardId: empty.boardId! });
+    const failed = workspaceReducer(bound, { type: "workspaceFailed", placeholderId: "pending", message: "Generation failed before saving" });
+    expect(canReloadFailedInitialGeneration(failed)).toBe(true);
+    const polled = workspaceReducer(failed, { type: "workspaceReconciled", snapshot: empty, basePrototypes: failed.prototypes });
+    expect(polled.boardRevision).toBe(0);
+    expect(polled.prototypes[0]?.status).toBe("failed");
+    const home = workspaceReducer(polled, { type: "returnHome" });
+    expect(canReloadFailedInitialGeneration(home)).toBe(true);
+    const reloaded = workspaceReducer(workspaceReducer(home, { type: "newSession" }), { type: "sessionLoaded", snapshot: empty });
+    const reopened = workspaceReducer(reloaded, { type: "openSession" });
+    expect(reopened).toMatchObject({ stage: "workspace", boardId: empty.boardId, boardRevision: 0, prototypes: [], syncStatus: "saved" });
+  });
+
+  it("does not discard durable generation recovery or unsaved edits when reopening", () => {
+    const started = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 } });
+    const bound = workspaceReducer(started, { type: "canvasCreated", placeholderId: "pending", projectId: "project-1", boardId: "board-1" });
+    const failed = workspaceReducer(bound, { type: "workspaceFailed", placeholderId: "pending", message: "Generation failed" });
+    for (const metadata of [
+      { artifactRevisionId: "saved-revision" },
+      { boardElementId: "saved-element" },
+      { generationRecovery: { intent: "Build pages", status: "failed" as const, canResume: true, createdAt: "2026-09-15T00:00:00.000Z" } },
+    ]) expect(canReloadFailedInitialGeneration({ ...failed, prototypes: failed.prototypes.map(prototype => ({ ...prototype, ...metadata })) })).toBe(false);
+    expect(canReloadFailedInitialGeneration({ ...failed, prototypes: [...failed.prototypes, ...durableSnapshot().prototypes] })).toBe(false);
+    expect(canReloadFailedInitialGeneration({ ...failed, hasLocalOnlyChanges: true })).toBe(false);
+    expect(canReloadFailedInitialGeneration({ ...failed, busyGenerationIds: ["pending"] })).toBe(false);
+    expect(canReloadFailedInitialGeneration({ ...failed, pendingSavePrototypeIds: ["pending"] })).toBe(false);
+    expect(canReloadFailedInitialGeneration({ ...failed, saveInFlight: { prototypeId: "pending", editSequence: 1 } })).toBe(false);
+    expect(canReloadFailedInitialGeneration({ ...failed, saveErrorPrototypeIds: ["pending"] })).toBe(false);
   });
 
   it("selects and edits a node with undo and redo", () => {

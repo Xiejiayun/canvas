@@ -1,5 +1,5 @@
 /**
- * Minimal raw Chrome DevTools Protocol (CDP) client — zero external deps.
+ * Minimal raw Chrome DevTools Protocol (CDP) client using the project's browser.
  *
  * Task #145. Launches a cached Chromium (from the ms-playwright binary cache)
  * with an isolated user-data-dir and a remote-debugging port, connects over the
@@ -14,8 +14,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const PLAYWRIGHT_CACHE_ROOTS = [
   process.env.PLAYWRIGHT_BROWSERS_PATH,
@@ -35,10 +36,26 @@ function cachedExecutable(root: string, revision: string): string | undefined {
   return candidates.find((candidate) => existsSync(candidate));
 }
 
-/** Pick the newest pinned Playwright Chromium cache on the current platform. */
-export function resolveChromium(): string {
+/** Use this project's Playwright browser before considering shared caches. */
+export function resolveChromium(options: { headless?: boolean } = {}): string {
   const override = process.env.A26_CHROMIUM_PATH;
-  if (override && existsSync(override)) return override;
+  if (override) {
+    if (!existsSync(override)) throw new Error("A26_CHROMIUM_PATH does not point to an existing executable");
+    return override;
+  }
+  const requireRunner = createRequire(new URL("../../apps/browser-runner/package.json", import.meta.url));
+  const { chromium } = requireRunner("playwright") as { chromium: { executablePath(): string } };
+  const pinnedExecutable = chromium.executablePath();
+  if (process.platform === "win32" && (options.headless ?? true)) {
+    // Playwright's headless shell is the matching pinned browser, and avoids
+    // invoking the GUI Chrome launcher for headless Windows acceptance runs.
+    const revision = basename(dirname(dirname(pinnedExecutable))).match(/^chromium-(\d+)$/u)?.[1];
+    if (revision) {
+      const shell = join(dirname(dirname(dirname(pinnedExecutable))), `chromium_headless_shell-${revision}`, "chrome-headless-shell-win64", "chrome-headless-shell.exe");
+      if (existsSync(shell)) return shell;
+    }
+  }
+  if (existsSync(pinnedExecutable)) return pinnedExecutable;
   for (const root of PLAYWRIGHT_CACHE_ROOTS) {
     if (!existsSync(root)) continue;
     const revs = readdirSync(root)
@@ -60,7 +77,7 @@ export function resolveChromium(): string {
 }
 
 interface PendingCommand {
-  resolve: (value: any) => void;
+  resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
 }
@@ -68,7 +85,7 @@ interface PendingCommand {
 interface PendingEvent {
   method: string;
   sessionId?: string;
-  resolve: (value: any) => void;
+  resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
 }
@@ -76,10 +93,12 @@ interface PendingEvent {
 export interface EventWaitOptions {
   sessionId?: string | null;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface LaunchOptions {
   port?: number;
+  startupTimeoutMs?: number;
   headless?: boolean;
   viewport?: { width: number; height: number };
 }
@@ -88,6 +107,8 @@ export class CdpBrowser {
   private proc?: ChildProcess;
   private ws?: WebSocket;
   private userDataDir?: string;
+  private stderr = "";
+  private closing?: Promise<void>;
   private nextId = 1;
   private pending = new Map<number, PendingCommand>();
   private pendingEvents = new Set<PendingEvent>();
@@ -99,13 +120,18 @@ export class CdpBrowser {
   browserVersion = "unknown";
 
   constructor(private readonly opts: LaunchOptions = {}) {
-    this.executablePath = resolveChromium();
     this.headless = opts.headless ?? true;
+    this.executablePath = resolveChromium({ headless: this.headless });
     this.viewport = opts.viewport ?? { width: 1600, height: 1000 };
   }
 
   async launch(): Promise<void> {
-    const port = this.opts.port ?? 9333 + Math.floor(Math.random() * 500);
+    const port = this.opts.port ?? 0;
+    const startupTimeoutMs = this.opts.startupTimeoutMs ?? 10_000;
+    if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error("CDP port must be an integer from 0 to 65535");
+    if (!Number.isFinite(startupTimeoutMs) || startupTimeoutMs <= 0 || startupTimeoutMs > 60_000) throw new Error("CDP startup timeout must be between 0 and 60000 milliseconds");
+    if (this.proc !== undefined || this.closing !== undefined || this.userDataDir !== undefined) throw new Error("CDP browser is already launched or awaiting cleanup");
+    this.stderr = "";
     this.userDataDir = await mkdtemp(join(tmpdir(), "a26-cdp-"));
     const args = [
       `--remote-debugging-port=${port}`,
@@ -118,49 +144,71 @@ export class CdpBrowser {
     ];
     if (this.headless) args.push("--headless=new");
     this.launchArgs = [...args];
-    this.proc = spawn(this.executablePath, args, { stdio: ["ignore", "ignore", "pipe"] });
-
-    const wsUrl = await this.discoverWsUrl(port);
-    await this.connect(wsUrl);
-
-    const version = await this.send("Browser.getVersion");
-    this.browserVersion = version?.product ?? "unknown";
-    // Attach to a page target.
-    const { targetInfos } = await this.send("Target.getTargets");
-    let pageTarget = targetInfos.find((t: any) => t.type === "page");
-    if (!pageTarget) {
-      const created = await this.send("Target.createTarget", { url: "about:blank" });
-      pageTarget = { targetId: created.targetId };
-    }
-    const attached = await this.send("Target.attachToTarget", {
-      targetId: pageTarget.targetId,
-      flatten: true,
-    });
-    this.sessionId = attached.sessionId;
-    await this.send("Page.enable", {}, this.sessionId);
-    await this.send("Runtime.enable", {}, this.sessionId);
-    await this.send("Emulation.setDeviceMetricsOverride", {
-      width: this.viewport.width,
-      height: this.viewport.height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    }, this.sessionId);
-  }
-
-  private async discoverWsUrl(port: number, retries = 40): Promise<string> {
-    for (let i = 0; i < retries; i += 1) {
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/json/version`);
-        if (res.ok) {
-          const body = await res.json();
-          if (body.webSocketDebuggerUrl) return body.webSocketDebuggerUrl as string;
+    let resolveEndpoint!: (address: string) => void;
+    let rejectEndpoint!: (error: Error) => void;
+    let rejectFailure!: (error: Error) => void;
+    const endpoint = new Promise<string>((resolve, reject) => { resolveEndpoint = resolve; rejectEndpoint = reject; });
+    const failure = new Promise<never>((_, reject) => { rejectFailure = reject; });
+    const fail = (message: string, cause?: unknown) => {
+      const error = new Error(`${message}${this.stderr.trim() ? `\n${this.stderr.trim()}` : ""}`, { cause });
+      rejectEndpoint(error);
+      rejectFailure(error);
+      this.rejectOutstanding(error);
+    };
+    const timer = setTimeout(() => fail(`Chromium startup timed out after ${startupTimeoutMs}ms (requested port ${port})`), startupTimeoutMs);
+    try {
+      this.proc = spawn(this.executablePath, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+      this.proc.once("error", (error) => fail(`Chromium failed to start: ${error.message}`, error));
+      this.proc.once("exit", (code, signal) => fail(`Chromium exited (code ${code}, signal ${signal})`));
+      this.proc.stderr!.setEncoding("utf8");
+      this.proc.stderr!.on("data", (chunk: string) => {
+        // Consume stderr even after startup so a full pipe cannot stall Chromium.
+        this.stderr = (this.stderr + chunk).slice(-16_384);
+        const address = this.stderr.match(/DevTools listening on (ws:\/\/[^\s]+)\r?\n/u)?.[1];
+        if (address === undefined) return;
+        try {
+          const url = new URL(address);
+          const endpointPort = url.port === "" ? 80 : Number(url.port);
+          if (url.protocol !== "ws:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+            || !/^\/devtools\/browser\/[A-Za-z0-9-]+$/u.test(url.pathname)
+            || url.username || url.password || url.search || url.hash
+            || (port !== 0 && endpointPort !== port)) {
+            throw new Error("Chromium reported an unexpected CDP endpoint");
+          }
+          resolveEndpoint(url.href);
+        } catch (error) { fail("Invalid Chromium CDP endpoint", error); }
+      });
+      await Promise.race([failure, (async () => {
+        // The child's own endpoint works for both dynamic and explicit ports. Never
+        // probe a guessed port: it may belong to another browser or a system service.
+        await this.connect(await endpoint);
+        const version = await this.send<{ product?: string }>("Browser.getVersion");
+        this.browserVersion = version?.product ?? "unknown";
+        const { targetInfos } = await this.send<{ targetInfos: Array<{ targetId: string; type: string }> }>("Target.getTargets");
+        let pageTarget = targetInfos.find((target) => target.type === "page");
+        if (!pageTarget) {
+          const created = await this.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+          pageTarget = { targetId: created.targetId, type: "page" };
         }
-      } catch {
-        /* not up yet */
-      }
-      await new Promise((r) => setTimeout(r, 250));
-    }
-    throw new Error(`Chromium did not expose CDP on port ${port}`);
+        const attached = await this.send<{ sessionId: string }>("Target.attachToTarget", {
+          targetId: pageTarget.targetId,
+          flatten: true,
+        });
+        this.sessionId = attached.sessionId;
+        await this.send("Page.enable", {}, this.sessionId);
+        await this.send("Runtime.enable", {}, this.sessionId);
+        await this.send("Emulation.setDeviceMetricsOverride", {
+          width: this.viewport.width,
+          height: this.viewport.height,
+          deviceScaleFactor: 1,
+          mobile: false,
+        }, this.sessionId);
+      })()]);
+    } catch (error) {
+      try { await this.close(); }
+      catch (cleanupError) { throw new AggregateError([error, cleanupError], "Chromium startup and cleanup failed"); }
+      throw error;
+    } finally { clearTimeout(timer); }
   }
 
   private connect(wsUrl: string): Promise<void> {
@@ -169,7 +217,11 @@ export class CdpBrowser {
       this.ws = ws;
       ws.addEventListener("open", () => resolve());
       ws.addEventListener("error", () => reject(new Error("CDP websocket error")));
-      ws.addEventListener("close", () => this.rejectOutstanding(new Error("CDP browser closed")));
+      ws.addEventListener("close", () => {
+        const error = new Error("CDP browser closed");
+        reject(error);
+        this.rejectOutstanding(error);
+      });
       ws.addEventListener("message", (ev) => {
         const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "");
         if (msg.id && this.pending.has(msg.id)) {
@@ -196,8 +248,8 @@ export class CdpBrowser {
     });
   }
 
-  send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
-    if (!this.ws) throw new Error("CDP not connected");
+  send<T = unknown>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
+    if (this.closing !== undefined || this.ws?.readyState !== WebSocket.OPEN) throw new Error("CDP not connected");
     const id = this.nextId++;
     const payload: Record<string, unknown> = { id, method, params };
     if (sessionId) payload.sessionId = sessionId;
@@ -208,8 +260,13 @@ export class CdpBrowser {
           reject(new Error(`CDP timeout: ${method}`));
         }
       }, 60_000);
-      this.pending.set(id, { resolve, reject, timeout });
-      this.ws!.send(JSON.stringify(payload));
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timeout });
+      try { this.ws!.send(JSON.stringify(payload)); }
+      catch (error) {
+        clearTimeout(timeout);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -217,17 +274,30 @@ export class CdpBrowser {
     const sessionId = options.sessionId === null ? undefined : options.sessionId ?? this.sessionId;
     const timeoutMs = options.timeoutMs ?? 60_000;
     return new Promise((resolve, reject) => {
+      const abort = () => {
+        this.pendingEvents.delete(event);
+        clearTimeout(event.timeout);
+        event.reject(new Error(`CDP event canceled: ${method}`, { cause: options.signal?.reason }));
+      };
       const event: PendingEvent = {
         method,
         sessionId,
-        resolve,
-        reject,
+        resolve: (value) => {
+          options.signal?.removeEventListener("abort", abort);
+          resolve(value as T);
+        },
+        reject: (error) => {
+          options.signal?.removeEventListener("abort", abort);
+          reject(error);
+        },
         timeout: setTimeout(() => {
           this.pendingEvents.delete(event);
-          reject(new Error(`CDP event timeout: ${method}`));
+          event.reject(new Error(`CDP event timeout: ${method}`));
         }, timeoutMs),
       };
+      if (options.signal?.aborted) { abort(); return; }
       this.pendingEvents.add(event);
+      options.signal?.addEventListener("abort", abort, { once: true });
     });
   }
 
@@ -271,15 +341,35 @@ export class CdpBrowser {
     await this.send("Page.navigate", { url }, this.sessionId);
   }
 
+  /** Wait for the replacement document; Page.reload only acknowledges the command. */
+  async reload(): Promise<void> {
+    const controller = new AbortController();
+    try {
+      await Promise.all([
+        this.waitForEvent("Page.loadEventFired", { signal: controller.signal }),
+        Promise.resolve().then(() => this.send("Page.reload", {}, this.sessionId)),
+      ]);
+    } finally { controller.abort(); }
+  }
+
   /** Evaluate an expression in the page and return the JSON value. */
   async evaluate<T = unknown>(expression: string): Promise<T> {
-    const result = await this.send(
+    const result = await this.send<{
+      exceptionDetails?: {
+        text: string;
+        exception?: { type: string; description?: string; value?: unknown; unserializableValue?: string };
+      };
+      result?: { value?: T };
+    }>(
       "Runtime.evaluate",
       { expression, returnByValue: true, awaitPromise: true },
       this.sessionId,
     );
     if (result.exceptionDetails) {
-      throw new Error(`page eval failed: ${result.exceptionDetails.text}`);
+      const exception = result.exceptionDetails.exception;
+      const detail = exception?.description ?? exception?.unserializableValue
+        ?? (exception && "value" in exception ? String(exception.value) : exception?.type === "undefined" ? "undefined" : undefined);
+      throw new Error(`page eval failed: ${result.exceptionDetails.text}${detail === undefined ? "" : `\n${detail}`}`);
     }
     return result.result?.value as T;
   }
@@ -319,30 +409,57 @@ export class CdpBrowser {
   }
 
   async close(): Promise<void> {
-    try {
-      this.ws?.close();
-    } catch {
-      /* ignore */
-    }
-    this.rejectOutstanding(new Error("CDP browser closed"));
-    if (this.proc && !this.proc.killed) {
-      const exited = new Promise<void>((resolve) => {
-        this.proc!.once("exit", () => resolve());
-        setTimeout(resolve, 3000);
+    if (this.closing !== undefined) return await this.closing;
+    this.closing = this.closeProcess();
+    try { await this.closing; }
+    finally { this.closing = undefined; }
+  }
+
+  private async closeProcess(): Promise<void> {
+    const proc = this.proc;
+    const running = () => proc?.pid !== undefined && proc.exitCode === null && proc.signalCode === null;
+    const waitForExit = () => {
+      if (!proc || !running()) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          proc.off("exit", done);
+          proc.off("error", done);
+          resolve();
+        };
+        const timer = setTimeout(done, 3000);
+        proc.once("exit", done);
+        proc.once("error", done);
       });
-      this.proc.kill("SIGKILL");
-      await exited;
-    }
-    if (this.userDataDir) {
-      // Windows may hold file locks briefly after the process dies; retry.
-      for (let i = 0; i < 5; i += 1) {
-        try {
-          await rm(this.userDataDir, { recursive: true, force: true });
-          break;
-        } catch {
-          await new Promise((r) => setTimeout(r, 400));
-        }
+    };
+    try {
+      if (running() && this.ws?.readyState === WebSocket.OPEN) {
+        // Let Chromium shut down its renderer/GPU children and release profile
+        // locks before falling back to killing just the parent process.
+        const exited = waitForExit();
+        try { this.ws.send(JSON.stringify({ id: this.nextId++, method: "Browser.close" })); }
+        catch { /* A concurrent socket close still reaches the bounded process-kill fallback. */ }
+        await exited;
       }
+      if (running() && proc && !proc.killed) {
+        const exited = waitForExit();
+        proc.kill("SIGKILL");
+        await exited;
+      }
+      if (running()) throw new Error("Chromium did not exit after shutdown and forced termination");
+    } finally {
+      try { this.ws?.close(); } catch { /* The process may already have closed its socket. */ }
+      this.ws = undefined;
+      this.sessionId = undefined;
+      this.rejectOutstanding(new Error("CDP browser closed"));
+      proc?.stderr?.destroy();
+      if (!running()) this.proc = undefined;
+    }
+    const userDataDir = this.userDataDir;
+    if (userDataDir) {
+      // Windows may hold file locks briefly after the process dies; retry.
+      await rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      this.userDataDir = undefined;
     }
   }
 }

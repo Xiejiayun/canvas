@@ -5,6 +5,7 @@
  * Google identity and model selection are loopback fixtures; exact sample prompts
  * are routed to built-in references at the isolated server boundary without model credentials.
  */
+import { startTestPostgres } from "./test-support/postgres.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -21,7 +22,6 @@ import { createCopilotLiveRenderer } from "./copilot-live-workspace.js";
 
 const root = resolve(process.cwd());
 const requireRuntime = createRequire(resolve(root, "packages/product-runtime/package.json"));
-const { PostgreSqlContainer } = requireRuntime("@testcontainers/postgresql");
 const { Pool } = requireRuntime("pg");
 const output = resolve(process.env.CANVAS_SESSIONS_OUTPUT ?? "output/playwright/canvas-sessions");
 const owner: ProductRequestIdentity = { actorId: "google:canvas-sessions-owner", email: "canvas-sessions@example.invalid", displayName: "Canvas sessions acceptance", authMethod: "google" };
@@ -61,7 +61,7 @@ async function main() {
     generationGate = { entered: false, continued: false, blocked, release };
     return generationGate;
   };
-  const container = await new PostgreSqlContainer("postgres:16.14-alpine3.24").start();
+  const container = await startTestPostgres();
   const pool = new Pool({ connectionString: container.getConnectionUri() });
   const renderer = await createCopilotLiveRenderer();
   const report: Record<string, unknown> = { status: "running", authentication: "Loopback Google identity fixture; OAuth not exercised", persistence: "isolated PostgreSQL 16", generation: "normal homepage prompt submission with model-selection fixture; exact sample prompts route to built-in references at the isolated HTTP handler, then use real PostgreSQL and Chromium rendering" };
@@ -313,7 +313,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     for (const canvas of canvases.filter((canvas) => canvas.canvasId !== editedCanvas.canvasId)) assert.deepEqual(await workspace(canvas.canvasId), documentsBefore[canvas.canvasId], "Editing one canvas must not change another canvas.");
     await screenshot("06-edited-and-saved.png");
     const editedWorkspace = await workspace(editedCanvas.canvasId);
-    await browser.send("Page.reload", {}, screenshotSession);
+    await browser.reload();
     await waitFor(`document.querySelector('.prototype-frame')?.textContent.includes(${JSON.stringify(editedText)}) === true`);
     assert.deepEqual(await workspace(editedCanvas.canvasId), editedWorkspace);
     await screenshot("07-edit-survived-refresh.png");
@@ -323,7 +323,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     await runtime.stop();
     runtime = createRuntime();
     await runtime.start();
-    await browser.send("Page.reload", {}, screenshotSession);
+    await browser.reload();
     await assertLists(4);
     await screenshot("08-history-after-server-restart.png");
     for (const canvas of canvases) {
@@ -371,7 +371,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     await checkpoint("passed");
   } catch (error) {
     Object.assign(report, { status: "failed", error: describeError(error) });
-    report.browserState = await browser?.evaluate("({url:location.href,errors:window.__acceptanceErrors,text:document.body?.innerText,resources:performance.getEntriesByType('resource').filter(entry=>entry.responseStatus>=400).map(entry=>({name:entry.name,status:entry.responseStatus}))})").catch(() => undefined);
+    report.browserState = await browser?.evaluate("({url:location.href,readyState:document.readyState,timeOrigin:performance.timeOrigin,backButtonCount:document.querySelectorAll('[aria-label=\"Back to sessions\"]').length,errors:window.__acceptanceErrors,text:document.body?.innerText,resources:performance.getEntriesByType('resource').filter(entry=>entry.responseStatus>=400).map(entry=>({name:entry.name,status:entry.responseStatus}))})").catch(() => undefined);
     if (browser && screenshotSession) await screenshot("failed.png").catch(() => undefined);
     throw error;
   } finally {

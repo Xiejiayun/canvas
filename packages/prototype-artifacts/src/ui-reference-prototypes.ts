@@ -79,7 +79,7 @@ function makePage(input: CreateUiReferencePrototypeOptions, key: string, name: s
     const nodeId = `${id}:${element.key}`;
     const content = element.content;
     let height: number;
-    let childIds: string[] = [];
+    const childIds: string[] = [];
     if (content.type === "container") {
       const padding = content.padding ?? 0;
       const gap = content.gap ?? 0;

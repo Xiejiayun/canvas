@@ -5,7 +5,7 @@ one replica. Promoting a release stops the previous Product and Browser Runner
 containers. An interactive generation belongs to those processes and cannot
 survive their termination.
 
-The release workflow now waits before changing either container or its secret
+The release procedure waits before changing either container or its secret
 references. Product stops admitting new interactive generation requests while
 existing requests, question replies, and draft persistence finish. New generation
 requests receive HTTP 503 with `generation_deployment_in_progress` and
@@ -17,7 +17,7 @@ jobs or protect against an unrelated container crash or manual Azure deployment.
 
 Product exposes its generation count and a deployment lease only on
 `127.0.0.1:3001` in production. This is a separate server, not a public Product
-route. The workflow reaches it through Azure's authenticated Container App exec
+route. The release tooling reaches it through Azure's authenticated Container App exec
 API, scoped to the exact ready revision, its only replica, and the Product
 container. No application credentials, provider prompts, or model output are
 read by this protocol.
@@ -30,7 +30,7 @@ read by this protocol.
    and zero active requests. Missing or malformed evidence fails the release.
 4. Apply the release and verify it within the fifteen-minute lease. Rollback also
    drains the currently serving revision before replacing it.
-5. On workflow exit, release a surviving instance's lease only after Azure
+5. On release exit, release a surviving instance's lease only after Azure
    confirms a successful, stable app with no pending revision transition. A
    timed-out management command does not cancel its cloud operation, so uncertain
    cleanup fails visibly and keeps admission paused. If the runner disappears,
@@ -45,16 +45,28 @@ The CLI requires one matching operation marker from the remote process. Azure
 CLI exit code zero alone is insufficient. On Linux the exec wrapper supplies a
 PTY for stdin, as required by Azure CLI, while preserving parseable output.
 
+## Local release validation
+
+The GitHub application CI and existing-app release workflows are disabled.
+[Local CI](LOCAL_CI.md) is the source validation gate;
+its receipt must match the clean publication commit. Container image builds,
+smoke checks, vulnerability scans, and Azure deployment have separate evidence.
+Only digest-pinned images built from the validated source may be deployed.
+
+Before rollout, compare the live version, revision, and images with the intended
+source. Resolve an unknown newer production version before selecting a release;
+increasing the version number alone does not preserve missing production code.
+Retain the original app template, image digests, and version for rollback.
+
 ## First rollout to a legacy instance
 
 An older image does not have the local control server. Automatic deployment fails
-closed in that case. For the first installation only, a maintainer must pause
-generation traffic and let existing requests finish. Obtain a successful **CI**
-run for the current `main`, then manually run **Deploy Canvas** on `main` with
-that run's ID in `ci_run_id` and `bootstrap_generation_drain` enabled. Deploy
-consumes the verified images from that CI run's release artifact. The bootstrap
-input applies only to this explicit manual release. This is a maintenance
-rollout; the legacy process cannot enforce the admission pause.
+closed in that case. The local release path does not offer a bypass. A first
+installation requires a separately reviewed maintenance procedure: a maintainer
+must pause generation traffic and establish that existing requests have finished.
+The legacy process cannot enforce this pause. Historical GitHub workflow
+definitions contain an explicit bootstrap input; they remain disabled and are
+not the current release path.
 
 `ECONNREFUSED` at `127.0.0.1:3001` means the local drain listener is unavailable;
 it does not mean Azure exec failed. Check the serving revision to establish
@@ -64,8 +76,8 @@ The exception applies only when the local control port refuses the connection an
 the Product health endpoint succeeds. With the control server available, the
 flag cannot bypass active-generation, protocol, replica, or lease checks. On a
 legacy instance, the maintainer must establish that generation has stopped;
-the health check cannot prove this. After installation, leave this input
-disabled; normal pushes use the enforced protocol.
+the health check cannot prove this. After installation, use the enforced
+protocol for every release.
 
 ## Incident evidence: 2026-09-15
 

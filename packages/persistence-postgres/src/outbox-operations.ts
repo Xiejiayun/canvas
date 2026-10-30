@@ -46,6 +46,8 @@ function deepEqual(left: unknown, right: unknown): boolean {
 
 export function outboxDraftOf(event: OutboxEvent): OutboxEventDraft {
   const { sequence: _sequence, publishedAt: _publishedAt, ...draft } = event;
+  void _sequence;
+  void _publishedAt;
   return draft;
 }
 

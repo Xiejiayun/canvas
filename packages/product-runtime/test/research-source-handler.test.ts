@@ -47,7 +47,7 @@ function port(): ResearchSourcePort & { writes: IngestResearchNoteInput[]; fileW
       return structuredClone(durable);
     },
     async list() { return durable === undefined ? [] : [structuredClone(durable)]; },
-    async search(_projectId, _query) { return durable === undefined ? [] : [{ ...structuredClone(durable), rank: 0.5 }] satisfies ResearchSourceSearchResult[]; },
+    async search() { return durable === undefined ? [] : [{ ...structuredClone(durable), rank: 0.5 }] satisfies ResearchSourceSearchResult[]; },
     async readContent(_projectId, sourceId) {
       return durable?.source.id === sourceId && durableBytes !== undefined
         ? { ...structuredClone(durable), bytes: new Uint8Array(durableBytes) }

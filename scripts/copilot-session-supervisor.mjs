@@ -141,4 +141,3 @@ server.headersTimeout = 10000;
 server.maxHeadersCount = 32;
 server.listen(Number(process.env.PORT ?? "8080"), "0.0.0.0");
 for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => { for (const command of commands.values()) kill(command); server.close(() => process.exit(0)); setTimeout(() => process.exit(1), 3000).unref(); });
-/* global Buffer, process, setTimeout, clearTimeout, URL */
