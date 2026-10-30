@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./prototype-generation-provider": "./src/prototype-generation-provider.ts",
     "./artifact-edit-input": "./src/artifact-edit-input.ts",
+    "./artifact-compatibility": "./src/artifact-compatibility.ts",
     "./generation-interaction": "./src/generation-interaction.ts",
     "./generation-images": "./src/generation-images.ts",
     "./generation-failure": "./src/generation-failure.ts",
@@ -36,6 +37,7 @@
     "@societas/board-schema": "workspace:*",
     "@societas/candidate-apply-transport": "workspace:*",
     "@societas/candidate-preview-transport": "workspace:*",
+    "@societas/editable-artifact-contracts": "workspace:*",
     "@societas/outbox-relay-pump": "workspace:*",
     "@societas/persistence-ports": "workspace:*",
     "@societas/persistence-postgres": "workspace:*",
@@ -48,6 +50,8 @@
     "undici": "7.29.0"
   },
   "devDependencies": {
+    "@societas/poster-core": "workspace:*",
+    "@societas/scene-core": "workspace:*",
     "@testcontainers/postgresql": "12.0.4",
     "@types/pg": "^8.11.10"
   }

@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 
 import { BoardService } from "@societas/board-service";
-import type { BoardCommand, BoardDocument } from "@societas/board-schema";
+import type { BoardCommand, BoardDocument, BoardElement } from "@societas/board-schema";
+import { ARTIFACT_CLIENT_CAPABILITIES } from "@societas/editable-artifact-contracts";
+import { initialPosterScene } from "@societas/poster-core";
+import { createEmptyDocument } from "@societas/scene-core";
 import { InMemoryPersistenceAdapter, type BoardSnapshotRecord } from "@societas/persistence-ports";
 import {
   generateDemoPrototype,
@@ -147,6 +150,7 @@ async function durablePort(options: {
   document?: PrototypeArtifactDocument;
   olderDocument?: PrototypeArtifactDocument;
   placementCount?: 0 | 1 | 2;
+  additionalArtifact?: { placementType: string; document: unknown };
 } = {}) {
   const persistence = new InMemoryPersistenceAdapter();
   const initialSnapshot = structuredClone(snapshot);
@@ -160,6 +164,15 @@ async function durablePort(options: {
       transform: { x: 620, y: 80, scaleX: 1, scaleY: 1, rotation: 0 },
     };
     initialSnapshot.document.orderByParent.root = ["prototype-1", "prototype-2", "shape-1"];
+  }
+  if (options.additionalArtifact !== undefined) {
+    // Seed a newer persisted wire envelope without broadening legacy validators.
+    initialSnapshot.document.elements["future-placement"] = {
+      ...structuredClone(initialSnapshot.document.elements["prototype-1"]!),
+      id: "future-placement", type: options.additionalArtifact.placementType,
+      artifactId: "artifact-future", artifactRevisionId: "revision-future",
+    } as BoardElement;
+    initialSnapshot.document.orderByParent.root!.push("future-placement");
   }
   await persistence.saveBoardSnapshot(initialSnapshot);
   const boardService = new BoardService(persistence);
@@ -199,6 +212,10 @@ async function durablePort(options: {
     ...(olderRevision === undefined ? [] : [[olderRevision.revisionId, olderRevision] as const]),
     [revision.revisionId, revision] as const,
   ]);
+  if (options.additionalArtifact !== undefined) revisions.set("revision-future", {
+    ...revision, revisionId: "revision-future", artifactId: "artifact-future",
+    document: structuredClone(options.additionalArtifact.document) as PrototypeArtifactDocument,
+  });
   const savedRevisions: PrototypeArtifactRevisionRecord[] = [];
   const commands: BoardCommand[] = [];
   const product: WorkspaceProductPort = {
@@ -274,6 +291,81 @@ async function durablePort(options: {
     getArtifact: () => structuredClone(artifact),
   };
 }
+
+test("workspace mutations reject complete mixed and unknown Boards before side effects", async () => {
+  const nativeEnvelope = { schemaVersion: 1, prototypeId: "artifact-future", name: "Future artifact", createdAt: SAVED_AT, updatedAt: SAVED_AT };
+  const blockers = [
+    { placementType: "poster", document: { ...nativeEnvelope, kind: "poster", content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } } },
+    { placementType: "model3d", document: { ...nativeEnvelope, kind: "scene", content: createEmptyDocument() } },
+    { placementType: "ui", document: { ...nativeEnvelope, kind: "audio", content: { tracks: ["preserve"] } } },
+    { placementType: "ui", document: { ...uiDocument(), prototypeId: "artifact-future", schemaVersion: 2 } },
+    { placementType: "unknown", document: { ...nativeEnvelope, kind: "audio" } },
+  ];
+  const mutations = [
+    { path: "/drafts/artifact-revision-2/save", body: { placement: { x: 140, y: 120, locked: false } } },
+    { path: "/drafts/artifact-revision-2/keep", body: {} },
+    { path: "/drafts/artifact-revision-2/discard", body: undefined },
+    { path: "/canvas-organization", body: { action: "set_bookmark", elementId: "prototype-1", bookmarked: true, expectedBoardRevision: 4, idempotencyKey: "bookmark-mixed", clientTimestamp: SAVED_AT } },
+    { path: "/generations", body: { intent: "Build a task list", kind: "web", scope: "project", anchor: { x: 0, y: 0 }, idempotencyKey: "mixed-generation" } },
+    { path: "/artifacts/artifact-1/revisions/artifact-revision-1/restore", body: { expectedCurrentRevisionId: "artifact-revision-2" } },
+  ];
+  for (const additionalArtifact of blockers) {
+    const state = await durablePort({ olderDocument: uiDocument(), additionalArtifact });
+    let keeps = 0, discards = 0, providerCalls = 0;
+    const keep = state.product.markRevisionKept, discard = state.product.discardDraft;
+    state.product.markRevisionKept = (...args) => { keeps += 1; return keep(...args); };
+    state.product.discardDraft = (...args) => { discards += 1; return discard(...args); };
+    const handler = createWorkspaceReadHandler(state.product, { projectId: "project-demo", boardId: "board-demo" }, undefined, {
+      id: "fixture", async generate() { providerCalls += 1; throw new Error("Compatibility must reject before provider execution."); },
+    });
+    const before = await state.persistence.getLatestBoardSnapshot("board-demo");
+    for (const mutation of mutations) {
+      const response = await handler({ method: "POST", path: `/api/projects/project-demo${mutation.path}`, ...(mutation.body === undefined ? {} : { body: mutation.body }) });
+      assert.equal(response.statusCode, 409, `${additionalArtifact.placementType} ${mutation.path}: ${JSON.stringify(response.body)}`);
+      assert.match(JSON.stringify(response.body), /artifact_client_upgrade_required/);
+    }
+    assert.deepEqual(await state.persistence.getLatestBoardSnapshot("board-demo"), before);
+    assert.equal(state.getArtifact().currentRevisionId, "artifact-revision-2");
+    assert.deepEqual(state.savedRevisions, []);
+    assert.deepEqual(state.commands, []);
+    assert.equal(keeps + discards + providerCalls, 0);
+  }
+});
+
+test("workspace preflight validates envelope capabilities and the exact restore source", async () => {
+  const state = await durablePort({ olderDocument: { ...uiDocument(), schemaVersion: 2 } as unknown as PrototypeArtifactDocument });
+  const handler = createWorkspaceReadHandler(state.product, { projectId: "project-demo", boardId: "board-demo" });
+  const path = "/api/projects/project-demo/drafts/artifact-revision-2/keep";
+  for (const artifactCapabilities of [null, {}, { protocolVersion: 2, documentVersions: {} }]) {
+    const response = await handler({ method: "POST", path, body: {}, artifactCapabilities });
+    assert.equal(response.statusCode, 400);
+    assert.match(JSON.stringify(response.body), /invalid_artifact_capabilities/);
+  }
+  for (const artifactCapabilities of [{ protocolVersion: 1, documentVersions: {} }, { protocolVersion: 1, documentVersions: { ui: [2] } }]) {
+    assert.equal((await handler({ method: "POST", path, body: {}, artifactCapabilities })).statusCode, 409);
+  }
+  const restore = await handler({ method: "POST", path: "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-1/restore", body: { expectedCurrentRevisionId: "artifact-revision-2" }, artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES });
+  assert.equal(restore.statusCode, 409);
+  assert.match(JSON.stringify(restore.body), /artifact_client_upgrade_required/);
+  assert.deepEqual(state.savedRevisions, []);
+  assert.equal((await handler({ method: "POST", path, body: {}, artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES })).statusCode, 200);
+});
+
+test("capability declarations in the body cannot grant mixed-Canvas writes or enable native saves", async () => {
+  const envelope = { schemaVersion: 1, prototypeId: "artifact-future", name: "Poster", createdAt: SAVED_AT, updatedAt: SAVED_AT };
+  const document = { ...envelope, kind: "poster", content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } };
+  const state = await durablePort({ additionalArtifact: { placementType: "poster", document } });
+  const handler = createWorkspaceReadHandler(state.product, { projectId: "project-demo", boardId: "board-demo" });
+  // Discard has no capability field in its body; only the transport envelope counts.
+  const discard = await handler({ method: "POST", path: "/api/projects/project-demo/drafts/artifact-revision-2/discard", body: { artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES } });
+  assert.equal(discard.statusCode, 409);
+  assert.match(JSON.stringify(discard.body), /artifact_client_upgrade_required/);
+  const save = await handler({ method: "POST", path: "/api/projects/project-demo/drafts/artifact-revision-2/save", body: { document: { ...document, prototypeId: "artifact-1" } }, artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES });
+  assert.equal(save.statusCode, 400);
+  assert.match(JSON.stringify(save.body), /invalid_save_document/);
+  assert.deepEqual(state.savedRevisions, []);
+  assert.deepEqual(state.commands, []);
+});
 
 test("workspace handler rejects malformed and unavailable routes", async () => {
   const adapter = port(snapshot);

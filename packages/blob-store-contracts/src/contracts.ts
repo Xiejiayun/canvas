@@ -1,6 +1,16 @@
 import type { ID, ISODateTime } from "@societas/board-schema";
 
 export type BlobHash = string;
+
+/** Durable document metadata, never a capability or a downloadable URL.
+ * The host must authorize the project and revision manifest before resolving it.
+ */
+export interface ArtifactResourceRef {
+  kind: "canvas-resource";
+  hash: BlobHash;
+  mediaType: string;
+  sizeBytes: number;
+}
 export type BlobClass = "source" | "derived" | "evidence";
 export type BlobCapability = "read" | "write" | "retain" | "gc";
 

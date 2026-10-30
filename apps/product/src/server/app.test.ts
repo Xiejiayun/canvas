@@ -12,6 +12,7 @@ import { GenerationInteractionBroker } from "./generation-interactions";
 import { GenerationDeploymentGate, startGenerationDeploymentControl } from "./generation-deployment";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 import { GenerationFailure, generationFailureDetails } from "@societas/product-runtime/generation-failure";
+import { ARTIFACT_CAPABILITIES_HEADER, ARTIFACT_CAPABILITIES_MAX_BYTES } from "@societas/product-runtime/artifact-compatibility";
 
 const servers: Awaited<ReturnType<typeof createProductServer>>[] = [];
 
@@ -1109,6 +1110,60 @@ describe("product server", () => {
       httpBoundary: httpBoundary({ rateLimit: { now: 1 as never } }),
     })).rejects.toThrow(/rateLimit\.now/u);
   });
+
+  for (const versioned of [false, true]) {
+    const transport = versioned ? "Bearer versioned API" : "cookie API";
+    const url = versioned ? "/api/v1/projects/project-1/webhooks" : "/api/projects/project-1/drafts/draft-1/save";
+    const identity = { actorId: "owner-1", email: "owner@example.test", displayName: "Owner", authMethod: versioned ? "api_token" as const : "google" as const };
+    const credentials = versioned ? { authorization: "Bearer canvas_pat_valid" } : { cookie: "canvas_session=valid" };
+    const capabilities = { protocolVersion: 1, documentVersions: { ui: [1], html: [1], diagram: [1], blank: [1], poster: [1], scene: [1] } };
+
+    it(`forwards validated artifact capabilities separately from the body through ${transport}`, async () => {
+      const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
+      const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService(versioned ? { apiIdentity: identity } : { cookieIdentity: identity }) });
+      servers.push(server);
+      const body = { document: "fixture", artifactCapabilities: { protocolVersion: 999 } };
+      const response = await server.inject({ method: "POST", url, headers: { ...credentials, [ARTIFACT_CAPABILITIES_HEADER]: JSON.stringify(capabilities) }, payload: body });
+      expect(response.statusCode).toBe(200);
+      expect(workspace).toHaveBeenCalledTimes(1);
+      expect(workspace.mock.calls[0]?.[0]).toEqual({ method: "POST", path: url.replace("/api/v1/", "/api/"), body, artifactCapabilities: capabilities });
+      expect(workspace.mock.calls[0]?.[1]).toEqual(identity);
+      if (versioned) expect(response.headers["x-canvas-api-version"]).toBe("1");
+    });
+
+    it(`cannot turn a body capability field into transport metadata through ${transport}`, async () => {
+      const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
+      const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService(versioned ? { apiIdentity: identity } : { cookieIdentity: identity }) });
+      servers.push(server);
+      const body = { artifactCapabilities: capabilities };
+      const response = await server.inject({ method: "POST", url, headers: credentials, payload: body });
+      expect(response.statusCode).toBe(200);
+      expect(workspace.mock.calls[0]?.[0]).toEqual({ method: "POST", path: url.replace("/api/v1/", "/api/"), body });
+    });
+
+    it(`rejects invalid, duplicate and oversized capability headers before the ${transport} handler`, async () => {
+      const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
+      const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService(versioned ? { apiIdentity: identity } : { cookieIdentity: identity }) });
+      servers.push(server);
+      const json = JSON.stringify(capabilities);
+      for (const header of ["{", "null", "{}", JSON.stringify({ protocolVersion: 2, documentVersions: {} }), json.padEnd(ARTIFACT_CAPABILITIES_MAX_BYTES + 1, " "), [json, json]]) {
+        const response = await server.inject({ method: "POST", url, headers: { ...credentials, [ARTIFACT_CAPABILITIES_HEADER]: header }, payload: {} });
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({ rejection: { code: "invalid_artifact_capabilities" } });
+        expect(response.headers["cache-control"]).toBe("no-store");
+      }
+      expect(workspace).not.toHaveBeenCalled();
+    });
+
+    it(`authenticates before parsing capability metadata on ${transport}`, async () => {
+      const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
+      const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService() });
+      servers.push(server);
+      const response = await server.inject({ method: "POST", url, headers: { ...credentials, [ARTIFACT_CAPABILITIES_HEADER]: "{" }, payload: {} });
+      expect(response.statusCode).toBe(401);
+      expect(workspace).not.toHaveBeenCalled();
+    });
+  }
 
   for (const routeCase of routeCases) {
     it(`forwards the exact ${routeCase.name} envelope once`, async () => {

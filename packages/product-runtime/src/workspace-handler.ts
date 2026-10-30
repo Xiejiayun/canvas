@@ -38,6 +38,7 @@ import { buildUiDocument } from "./ui-document.js";
 import { buildUiPresentation } from "./ui-presentation.js";
 import { buildUiWorkbook } from "./ui-workbook.js";
 import { GenerationFailure, generationFailureDetails } from "./generation-failure.js";
+import { ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility } from "./artifact-compatibility.js";
 import {
   deterministicPrototypeGenerationProvider,
   type GenerationInteractionHandler, type PrototypeGenerationProgress,
@@ -97,6 +98,7 @@ interface RequestEnvelope {
   method: string;
   path: string;
   body?: unknown;
+  artifactCapabilities?: unknown;
 }
 
 interface GenerationInput {
@@ -184,6 +186,7 @@ function requestEnvelope(raw: unknown): RequestEnvelope | undefined {
     method: record["method"],
     path: record["path"],
     ...(Object.hasOwn(record, "body") ? { body: record["body"] } : {}),
+    ...(Object.hasOwn(record, "artifactCapabilities") ? { artifactCapabilities: record["artifactCapabilities"] } : {}),
   };
 }
 
@@ -209,6 +212,25 @@ function productPort(port: WorkspaceReadPort): WorkspaceProductPort | undefined 
     && typeof candidate.applyCommand === "function"
     ? candidate as WorkspaceProductPort
     : undefined;
+}
+
+async function artifactWriteCompatibility(
+  products: WorkspaceProductPort,
+  config: WorkspaceReadConfig,
+  capabilities: unknown,
+  incomingDocuments: readonly unknown[] = [],
+  snapshot?: BoardSnapshotRecord,
+): Promise<HandlerResponse | undefined> {
+  const current = snapshot ?? await products.getLatestBoardSnapshot(config.boardId);
+  if (current === undefined || current.document.projectId !== config.projectId) {
+    return rejection(404, "workspace_not_found", "Project workspace was not found.");
+  }
+  try { await assertWorkspaceArtifactCompatibility(products, current.document, config.projectId, capabilities, incomingDocuments); }
+  catch (error) {
+    if (!(error instanceof ArtifactCompatibilityError)) throw error;
+    return rejection(error.statusCode, error.code, error.message);
+  }
+  return undefined;
 }
 
 function prototypePlacement(element: BoardElement): Record<string, unknown> | undefined {
@@ -980,6 +1002,8 @@ export function createWorkspaceReadHandler(
       if (snapshot === undefined || snapshot.document.projectId !== projectId) {
         return rejection(404, "workspace_not_found", "Project workspace was not found.");
       }
+      const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [], snapshot);
+      if (incompatible !== undefined) return incompatible;
       const operationScope = config.idempotencyScope === undefined ? projectId : `${projectId}\0${config.idempotencyScope}`;
       const planned = canvasOrganizationOperations(operationScope, input);
       const invalidState = canvasOrganizationStateRejection(snapshot.document, input, planned.frameId);
@@ -1041,6 +1065,8 @@ export function createWorkspaceReadHandler(
       if (snapshot === undefined || snapshot.document.projectId !== projectId) {
         return rejection(404, "workspace_not_found", "Project workspace was not found.");
       }
+      const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [], snapshot);
+      if (incompatible !== undefined) return incompatible;
       const ids = generatedIds(config.idempotencyScope === undefined ? projectId : `${projectId}\0${config.idempotencyScope}`, input.idempotencyKey);
       return executeDurableGeneration(products.generationRuns, {
         ...generationScope, generationId: ids.generationId, prototypeId: ids.prototypeId,
@@ -1361,6 +1387,8 @@ export function createWorkspaceReadHandler(
         }
         revisionToWrite = currentRevision;
       }
+      const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [revision.document, revisionToWrite.document, ...(requested.document === undefined ? [] : [requested.document])]);
+      if (incompatible !== undefined) return incompatible;
       const written = await writeEditedDraft(products, config, identity, projectId, artifact, revisionToWrite, requested.document, requested.placement, requested.uiExperienceVersion);
       if (written.status === "rejected") return written.response;
       const snapshot = await port.getLatestBoardSnapshot(config.boardId);
@@ -1417,6 +1445,8 @@ export function createWorkspaceReadHandler(
         }
         revisionToWrite = currentRevision;
       }
+      const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [revision.document, revisionToWrite.document, ...(requested.document === undefined ? [] : [requested.document])]);
+      if (incompatible !== undefined) return incompatible;
       const written = await writeEditedDraft(products, config, identity, projectId, artifact, revisionToWrite, requested.document, requested.placement, requested.uiExperienceVersion);
       if (written.status === "rejected") return written.response;
       const kept = await products.markRevisionKept(written.revision.artifactId, written.revision.revisionId);
@@ -1440,6 +1470,8 @@ export function createWorkspaceReadHandler(
 
       const snapshot = await products.getLatestBoardSnapshot(config.boardId);
       if (snapshot === undefined) return rejection(404, "workspace_not_found", "Project workspace was not found.");
+      const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [revision.document], snapshot);
+      if (incompatible !== undefined) return incompatible;
       const elementIds = Object.values(snapshot.document.elements)
         .filter((element) => (element.type === "ui" || element.type === "diagram") && element.artifactId === artifact.artifactId)
         .map((element) => element.id);
@@ -1545,6 +1577,8 @@ export function createWorkspaceReadHandler(
       if (snapshot === undefined || snapshot.document.projectId !== projectId) {
         return rejection(404, "workspace_not_found", "Project workspace was not found.");
       }
+      const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [sourceRevision.document, expectedRevision.document], snapshot);
+      if (incompatible !== undefined) return incompatible;
       const placedElements = Object.values(snapshot.document.elements)
         .filter((element): element is Extract<BoardElement, { type: "ui" | "diagram" }> =>
           (element.type === "ui" || element.type === "diagram") && element.artifactId === artifact.artifactId);

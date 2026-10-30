@@ -1,0 +1,95 @@
+{
+  "source": "scene",
+  "commit": "a01b663a4083b8d2de67855de0c3e7cfb3182dc7",
+  "runtimeWorkingTreeChanges": false,
+  "files": [
+    {
+      "path": "packages/doctype-scene/src/types.ts",
+      "sha256": "63821069ff3732db031745bbe9a98cb5add93871f1e674c08fd2e8407d828118"
+    },
+    {
+      "path": "packages/doctype-scene/src/schema.ts",
+      "sha256": "94e3df6a997e77a786dd754b30a92d60058d3ff5c67d21f0ee604bec467cfd82"
+    },
+    {
+      "path": "packages/doctype-scene/src/document.ts",
+      "sha256": "ee6cc2f94ab96b04649ad05bab52012da7d40ea21206306a161b0bbd33e74c5a"
+    },
+    {
+      "path": "packages/doctype-scene/src/operations.ts",
+      "sha256": "65a32416f7126b33afa4dd0aee7aa81ad87cec42b6e137b329183e49b305ea3a"
+    },
+    {
+      "path": "packages/doctype-scene/src/math.ts",
+      "sha256": "b544e15908092b90c32abdceb243f030d57cd89fe5d4d7b1f76b4b6e689a986a"
+    },
+    {
+      "path": "packages/doctype-scene/src/location.ts",
+      "sha256": "33187de8f2a4f60200902425cdcb00aee9e84cbbe87d7c94a92553b7a6d9ca69"
+    },
+    {
+      "path": "packages/doctype-scene/src/glb.ts",
+      "sha256": "59b2204d91e790b5c7de6cde26e713da9b10eb22916b2bdcf714a426055bcccd"
+    },
+    {
+      "path": "packages/doctype-scene/src/template.ts",
+      "sha256": "42a22dc6a9d9f5263922e38b5fdf3608dfa3ec0b85165232c178da1100ff9fac"
+    },
+    {
+      "path": "packages/doctype-scene/src/index.ts",
+      "sha256": "6e7aa1bca9b452ba2fecd9c90f82c6df6f41d6b5fe73dac6177c69f894cc2217"
+    },
+    {
+      "path": "packages/view-scene/src/archive.ts",
+      "sha256": "0959e203cd99d157f3ca0c27db591098cca67151b4435fa45c7020fb9875c4c9"
+    },
+    {
+      "path": "packages/doctype-scene/resources/examples/desk.scene.json",
+      "sha256": "101a3dc8310faf01630568064d46854010d93935720b3cdc829afb3c343504ef"
+    },
+    {
+      "path": "packages/doctype-scene/resources/examples/README.md",
+      "sha256": "07a42f4e29cb9a8f5f13e96d0b70278537f2607fc5421d517996573fe559c016"
+    },
+    {
+      "path": "tests/engine.test.ts",
+      "sha256": "afc988287508dc28d74036428bf4d24c8fedecaab246bdb91b9bfc99e21d5b0c"
+    },
+    {
+      "path": "tests/engine-budget.test.ts",
+      "sha256": "301278120f1566ab6c4fa2dbaeb79490e6e81df6d26b870677ed5adc4d25636c"
+    },
+    {
+      "path": "tests/glb.test.ts",
+      "sha256": "682a7ba04c540d6454b9d4bb541f0186fc744145d78081c66b8c8cd7bdd4d25f"
+    },
+    {
+      "path": "tests/glb-fixtures.ts",
+      "sha256": "bfde5d9577ea479070c9a01f2ff96e80bb84ffc70b44cd3975717cd18d90f7ae"
+    },
+    {
+      "path": "tests/view-scene/archive.test.ts",
+      "sha256": "c023aa4fd63ddaa22f9e35be1f16deb0d175fb201d902069313284bfcb74503d"
+    },
+    {
+      "path": "tests/fixtures/triangle.glb",
+      "sha256": "70f7ee5aa52adcd5d9c6405a7108f50b5422e1a3ffac84f57c79f1ebe4c85d23"
+    },
+    {
+      "path": "tests/fixtures/hierarchy-box.glb",
+      "sha256": "d2a2de3b6a5f06f63f7c0171b7597e3a05a197c6f344148a32b0fdeb5cac428c"
+    },
+    {
+      "path": "tests/fixtures/two-scenes.glb",
+      "sha256": "f8ebc020bd03691a957fdbbbc5dc9721460c0dc17440173d1a9396fb6f007811"
+    },
+    {
+      "path": "tests/fixtures/manifest.json",
+      "sha256": "3689ba577f044728a2805ed7ce9ebf5fb3c07eb4e2e10687968ba9fb84e1a6ca"
+    },
+    {
+      "path": "tests/fixtures/README.md",
+      "sha256": "0b08a5f13363640fcc4b0ef932ff892a2d5bdc89a791ed76ebb682fa7069bcc8"
+    }
+  ]
+}

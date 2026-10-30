@@ -521,12 +521,17 @@ export function validatePrototypeArtifactDocument(input: unknown): asserts input
 }
 
 export function validatePrototypeArtifactRecord(input: unknown): asserts input is PrototypeArtifactRecord {
+  validateArtifactRecordEnvelope(input, ["ui", "html", "diagram", "blank"]);
+}
+
+/** Shared immutable-record envelope; domain validators own the supported kind set. */
+export function validateArtifactRecordEnvelope(input: unknown, supportedKinds: readonly string[]): void {
   const value = object(input, "artifact");
   closed(value, ["artifactId", "projectId", "kind", "currentRevisionId", "createdBy", "createdAt", "deletedAt"], "artifact");
   string(value, "artifactId", "artifact");
   string(value, "projectId", "artifact");
   const kind = string(value, "kind", "artifact");
-  if (kind !== "ui" && kind !== "html" && kind !== "diagram" && kind !== "blank") fail("artifact.kind", "is unsupported");
+  if (!supportedKinds.includes(kind)) fail("artifact.kind", "is unsupported");
   string(value, "currentRevisionId", "artifact");
   string(value, "createdBy", "artifact");
   string(value, "createdAt", "artifact");
@@ -534,6 +539,14 @@ export function validatePrototypeArtifactRecord(input: unknown): asserts input i
 }
 
 export function validatePrototypeArtifactRevisionRecord(input: unknown): asserts input is PrototypeArtifactRevisionRecord {
+  validateArtifactRevisionEnvelope(input, validatePrototypeArtifactDocument);
+}
+
+/** Shares lineage checks without widening the legacy document write validator. */
+export function validateArtifactRevisionEnvelope<T extends { prototypeId: string }>(
+  input: unknown,
+  validateDocument: (document: unknown) => asserts document is T,
+): void {
   const value = object(input, "revision");
   closed(value, ["revisionId", "artifactId", "projectId", "revisionNumber", "parentRevisionId", "restoredFromRevisionId", "variant", "status", "document", "contentHash", "createdBy", "createdAt"], "revision");
   const revisionId = string(value, "revisionId", "revision");
@@ -563,10 +576,10 @@ export function validatePrototypeArtifactRevisionRecord(input: unknown): asserts
     }
     if (status !== "kept") fail("revision.status", "restored revisions must be kept");
   }
-  validatePrototypeArtifactDocument(value["document"]);
+  validateDocument(value["document"]);
   string(value, "contentHash", "revision");
   string(value, "createdBy", "revision");
   string(value, "createdAt", "revision");
-  const document = value["document"] as PrototypeArtifactDocument;
+  const document = value["document"] as T;
   if (document.prototypeId !== value["artifactId"]) fail("revision.document.prototypeId", "must match artifactId");
 }

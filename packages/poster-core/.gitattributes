@@ -1,0 +1,7 @@
+# Imported paths have byte-level provenance hashes, including text and notices.
+# Disable newline conversion without disabling text diffs or normalizing bytes.
+/LICENSE -text
+/assets/** -text
+/src/upstream/** -text
+/test/fixtures/** -text
+/test/upstream/** -text

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
 import { isDiagramType, parseHtmlAppPurpose } from "@societas/prototype-artifacts";
 import { parseArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
+import { ARTIFACT_CAPABILITIES_HEADER, ArtifactCompatibilityError, parseArtifactCapabilitiesHeader } from "@societas/product-runtime/artifact-compatibility";
 import { parsePrototypeGenerationImages } from "@societas/product-runtime/generation-images";
 import { GENERATION_REQUEST_BODY_LIMIT } from "../generation-request-limits.js";
 import {
@@ -453,6 +454,8 @@ async function callApiHandler(
       .code(401)
       .send({ error: "authentication_required" });
   }
+  try { raw = withArtifactCapabilities(raw, request); }
+  catch (error) { return artifactCapabilitiesFailure(error, reply); }
   const acceptsProgress = request.headers.accept?.split(",").some((value) => value.trim().split(";", 1)[0] === "application/x-ndjson") === true;
   const generationRoute = isGenerationRoute(request.method, requestPath(request));
   if (generationRoute) reply.header("vary", "Accept");
@@ -546,10 +549,24 @@ async function callVersionedApiHandler(
       .code(401)
       .send({ error: { code: "invalid_api_token", message: "A valid Project API token is required." } });
   }
+  try { raw = withArtifactCapabilities(raw, request); }
+  catch (error) { return artifactCapabilitiesFailure(error, reply); }
   const response = await handler(raw, identity);
   for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
   reply.header("x-canvas-api-version", "1").header("cache-control", "no-store");
   return reply.code(response.statusCode).send(response.body);
+}
+
+function withArtifactCapabilities(raw: unknown, request: FastifyRequest): unknown {
+  const occurrences = request.raw.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === ARTIFACT_CAPABILITIES_HEADER).length;
+  if (occurrences > 1) throw new ArtifactCompatibilityError(400, "invalid_artifact_capabilities", "Only one artifact capabilities header is allowed.");
+  const capabilities = parseArtifactCapabilitiesHeader(request.headers[ARTIFACT_CAPABILITIES_HEADER]);
+  return capabilities === undefined ? raw : { ...(raw as Record<string, unknown>), artifactCapabilities: capabilities };
+}
+
+function artifactCapabilitiesFailure(error: unknown, reply: FastifyReply): unknown {
+  if (!(error instanceof ArtifactCompatibilityError)) throw error;
+  return reply.header("cache-control", "no-store").code(error.statusCode).send({ rejection: { code: error.code, message: error.message } });
 }
 
 function authenticateCookieOnRequest(auth: ProductAuthService) {

@@ -1,0 +1,129 @@
+{
+  "format": "scene-e2e-fixtures",
+  "version": 1,
+  "fixtures": [
+    {
+      "file": "triangle.glb",
+      "byteLength": 1040,
+      "sha256": "70f7ee5aa52adcd5d9c6405a7108f50b5422e1a3ffac84f57c79f1ebe4c85d23",
+      "material": {
+        "name": "Fixture blue",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.08,
+            0.35,
+            0.72,
+            1
+          ],
+          "roughnessFactor": 0.6,
+          "metallicFactor": 0.15
+        }
+      },
+      "sceneIndex": 0,
+      "sourceNodes": 1,
+      "documentNodesAfterImport": 2,
+      "triangles": 1,
+      "worldBounds": {
+        "min": [
+          -0.25,
+          0.1,
+          0
+        ],
+        "max": [
+          0.25,
+          0.5,
+          0
+        ]
+      }
+    },
+    {
+      "file": "hierarchy-box.glb",
+      "byteLength": 1784,
+      "sha256": "d2a2de3b6a5f06f63f7c0171b7597e3a05a197c6f344148a32b0fdeb5cac428c",
+      "material": {
+        "name": "Fixture blue",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.08,
+            0.35,
+            0.72,
+            1
+          ],
+          "roughnessFactor": 0.6,
+          "metallicFactor": 0.15
+        }
+      },
+      "sceneIndex": 0,
+      "sourceNodes": 2,
+      "documentNodesAfterImport": 3,
+      "triangles": 12,
+      "worldBounds": {
+        "min": [
+          0.15,
+          0.05,
+          -0.4
+        ],
+        "max": [
+          0.45,
+          0.25,
+          0
+        ]
+      }
+    },
+    {
+      "file": "two-scenes.glb",
+      "byteLength": 1900,
+      "sha256": "f8ebc020bd03691a957fdbbbc5dc9721460c0dc17440173d1a9396fb6f007811",
+      "material": {
+        "name": "Fixture blue",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.08,
+            0.35,
+            0.72,
+            1
+          ],
+          "roughnessFactor": 0.6,
+          "metallicFactor": 0.15
+        }
+      },
+      "requiresSceneSelection": true,
+      "scenes": [
+        {
+          "index": 0,
+          "sourceNodes": 2,
+          "triangles": 12,
+          "worldBounds": {
+            "min": [
+              0.15,
+              0.05,
+              -0.4
+            ],
+            "max": [
+              0.45,
+              0.25,
+              0
+            ]
+          }
+        },
+        {
+          "index": 1,
+          "sourceNodes": 1,
+          "triangles": 12,
+          "worldBounds": {
+            "min": [
+              -0.7,
+              0.1,
+              -0.125
+            ],
+            "max": [
+              -0.5,
+              0.3,
+              0.325
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

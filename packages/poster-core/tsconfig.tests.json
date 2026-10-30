@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.upstream.json",
+  "compilerOptions": {
+    "paths": { "@unidocs/doctype-poster": ["./src/index.ts"] }
+  },
+  "include": ["test/**/*.ts", "src/upstream/text-layout/vendor-types.d.ts", "vitest.config.ts"]
+}

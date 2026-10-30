@@ -1,0 +1,22 @@
+{
+  "name": "@societas/scene-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Renderer-independent static Scene documents, atomic operations, GLB validation and portable archives.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@societas/blob-store-contracts": "workspace:*",
+    "cborg": "6.1.3",
+    "fflate": "0.8.2",
+    "gl-matrix": "3.4.4"
+  }
+}

@@ -100,6 +100,7 @@ PROVIDER_MODE=fake
 From the repository root:
 
 ```sh
+pnpm artifacts:prepare
 pnpm --filter @societas/product build
 node --env-file=.env apps/product/dist/server/index.js
 ```
@@ -237,7 +238,7 @@ required validation path.
 | `pnpm lint` | ESLint across apps, packages, and repository scripts. |
 | `pnpm typecheck` | Workspace TypeScript checks. |
 | `pnpm test` | Version, Azure/CI script, documentation, performance-unit, and workspace tests. |
-| `pnpm build` | Workspace production builds. |
+| `pnpm build` | Prepare compiled artifact packages, then build workspace consumers. |
 | `pnpm verify` | Version check, lint, typecheck, tests, and build in sequence. |
 | `pnpm test:postgres` | PostgreSQL persistence and runtime integration contracts. |
 | `pnpm performance:canvas` | Renderer performance acceptance and evidence. |
@@ -252,8 +253,12 @@ release checks. A successful local source check alone does not prove that the
 Linux production images work. See [local CI](docs/LOCAL_CI.md) for reproducible
 setup and evidence retention.
 
-For a focused change, use the relevant package script, for example
-`pnpm --filter @societas/product typecheck`. Feature guides document their browser
+For a focused change, run `pnpm artifacts:prepare` before a consumer package's
+script, for example `pnpm --filter @societas/product typecheck`. Installation only
+links dependencies; it does not compile Poster. Root build, test, typecheck, E2E,
+performance and development commands prepare the compiled boundary explicitly.
+pnpm synchronizes generated files into injected workspace copies after `build`.
+Feature guides document their browser
 acceptance scripts and write evidence under ignored `output/` directories.
 Tests using controlled providers prove their stated behavior; live OAuth and
 model inference require separately configured accounts.

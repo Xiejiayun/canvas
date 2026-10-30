@@ -14,7 +14,10 @@ RUN pnpm install --frozen-lockfile
 COPY tsconfig.base.json eslint.config.mjs ./
 COPY apps/mcp apps/mcp
 COPY packages/canvas-sdk packages/canvas-sdk
-RUN pnpm --filter @societas/canvas-sdk build \
+# Refresh workspace source, then copy the SDK's generated dist into injected deps.
+RUN pnpm install --frozen-lockfile --offline \
+  && pnpm --filter @societas/canvas-sdk build \
+  && pnpm install --frozen-lockfile --offline --ignore-scripts \
   && pnpm --filter @societas/mcp build \
   && pnpm --filter @societas/mcp deploy --prod /opt/mcp
 
