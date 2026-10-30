@@ -1,0 +1,172 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { expect, it, onTestFinished } from "vitest";
+
+const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
+
+it("waits for the complete initial viewport fit before the first object selection and still fits later generations", async () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const code = `
+    import React, { useLayoutEffect, useReducer } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
+    import { InfiniteCanvas } from '/src/client/InfiniteCanvas.tsx';
+    import { createMobilePrototype } from '/src/client/model.ts';
+    import { createInitialWorkspaceState, workspaceReducer } from '/src/client/workspace-state.ts';
+    import '@xyflow/react/dist/style.css';
+    import '/src/client/workspace.css';
+
+    const prototype = createMobilePrototype('initial', 'Initial canvas', { x: 0, y: 0 });
+    const initial = createInitialWorkspaceState({ projectName: 'Viewport readiness', intent: '', prototypes: [prototype], conversations: [] });
+    const noop = () => {};
+    // Match WorkspaceShell's explicit collection props across child updates.
+    const comments = [], presence = [], agentJobs = [];
+    window.fitRequests = [];
+    window.releaseFits = [];
+    window.pointerTargets = [];
+    window.addEventListener('pointerdown', event => window.pointerTargets.push(event.target.closest('[data-render-object]')?.getAttribute('data-render-object')), true);
+
+    function ViewportGate() {
+      const store = useStoreApi();
+      useLayoutEffect(() => {
+        window.flowStore = store;
+        let instrumented;
+        let original;
+        const install = () => {
+          const panZoom = store.getState().panZoom;
+          if (!panZoom || instrumented === panZoom) return;
+          instrumented = panZoom;
+          original = panZoom.setViewport;
+          panZoom.setViewport = async (viewport, options) => {
+            const index = window.fitRequests.length;
+            window.fitRequests.push({ ...viewport });
+            // Execute the real layout change, but explicitly control when each
+            // part of the initial fit reports completion to the application.
+            const result = original(viewport, options);
+            if (index < 2) await new Promise(resolve => { window.releaseFits[index] = resolve; });
+            return await result;
+          };
+        };
+        install();
+        const unsubscribe = store.subscribe(install);
+        return () => { unsubscribe(); if (instrumented) instrumented.setViewport = original; };
+      }, [store]);
+      return null;
+    }
+    function Test() {
+      const [state, dispatch] = useReducer(workspaceReducer, initial);
+      window.currentState = state;
+      window.startGeneration = () => dispatch({ type: 'generationStarted', placeholderId: 'generated', anchor: { x: 2200, y: 0 }, label: 'Generating mobile' });
+      window.completeGeneration = () => dispatch({ type: 'generationResolved', placeholderId: 'generated',
+        prototype: createMobilePrototype('generated', 'Generated canvas', { x: 2200, y: 0 }),
+        prompt: { id: 'prompt', role: 'user', text: 'Create a mobile page', createdAt: '2026-10-30T00:00:00Z' },
+        response: { id: 'response', role: 'assistant', text: 'Created a mobile page', createdAt: '2026-10-30T00:00:00Z' } });
+      return React.createElement(ReactFlowProvider, null, React.createElement(ViewportGate),
+        React.createElement(InfiniteCanvas, { state, dispatch, comments, presence, agentJobs, onToggleFrame: noop, onBookmarkFrame: noop, onMoveFrame: noop }));
+    }
+    createRoot(document.getElementById('root')).render(React.createElement(Test));
+  `;
+  const cacheRoot = resolve(root, "node_modules/.cache/canvas-initialization-tests");
+  mkdirSync(cacheRoot, { recursive: true });
+  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  onTestFinished(() => {
+    if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped its cleanup directory.");
+    rmSync(cacheDir, { recursive: true, force: true });
+  });
+  const vite = await createServer({
+    root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+    plugins: [{
+      name: "canvas-initialization-test",
+      resolveId(id) { if (id === "virtual:canvas-initialization-test") return "\0canvas-initialization-test"; },
+      load(id) { if (id === "\0canvas-initialization-test") return code; },
+      configureServer(server) {
+        server.middlewares.use(async (request, response, next) => {
+          if (request.url !== "/test") return next();
+          response.setHeader("content-type", "text/html");
+          response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Canvas initialization</title><link rel="icon" href="data:,"><style>html,body,#root{margin:0;width:100%;height:100%}.infinite-canvas{position:absolute;inset:0}</style></head><body><div id="root"></div><script type="module" src="/@id/virtual:canvas-initialization-test"></script></body></html>'));
+        });
+      },
+    }],
+    server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
+  });
+  await vite.listen();
+  const address = vite.httpServer!.address();
+  if (!address || typeof address === "string") throw new Error("Test server has no port.");
+  const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 1100 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error: Error) => errors.push(error.message));
+    page.on("console", (message: { type(): string; text(): string }) => { if (message.type() === "error") errors.push(message.text()); });
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction("window.releaseFits?.[0] && [...window.flowStore.getState().nodeLookup.values()].every(node => node.internals.handleBounds && node.measured?.width > 0 && node.measured?.height > 0)").catch(async (error: unknown) => {
+      const state = await page.evaluate(`(() => {
+        const flow = window.flowStore?.getState();
+        const canvas = document.querySelector('.infinite-canvas');
+        return {
+          readyState: document.readyState,
+          fitRequests: window.fitRequests,
+          releaseFits: window.releaseFits?.map(release => typeof release),
+          initialized: document.querySelector('[data-canvas-initialized]')?.getAttribute('data-canvas-initialized'),
+          selectedPrototypeId: window.currentState?.selection.prototypeId,
+          flow: flow && {
+            panZoom: !!flow.panZoom, width: flow.width, height: flow.height, transform: flow.transform,
+            nodes: [...flow.nodeLookup.values()].map(node => ({
+              id: node.id, width: node.width, height: node.height, measured: node.measured,
+              handleBounds: node.internals.handleBounds, positionAbsolute: node.internals.positionAbsolute,
+            })),
+          },
+          canvasBounds: canvas?.getBoundingClientRect().toJSON(),
+          domNodes: [...document.querySelectorAll('.react-flow__node')].map(node => ({
+            id: node.getAttribute('data-id'), bounds: node.getBoundingClientRect().toJSON(),
+            display: getComputedStyle(node).display, visibility: getComputedStyle(node).visibility,
+          })),
+          rootHtml: document.getElementById('root')?.innerHTML.slice(0, 2000),
+        };
+      })()`);
+      throw new Error(`Initial viewport gate was not reached: ${JSON.stringify({ errors, state })}`, { cause: error });
+    });
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    const initialized = page.locator("[data-canvas-initialized]");
+    expect(await initialized.getAttribute("data-canvas-initialized")).toBe("false");
+    expect(await page.evaluate("window.fitRequests.length")).toBe(1);
+    expect(await page.evaluate("window.fitRequests[0].zoom")).toBeGreaterThan(0.9);
+
+    await page.evaluate("window.releaseFits[0]()");
+    await page.waitForFunction("window.releaseFits[1] !== undefined");
+    expect(await initialized.getAttribute("data-canvas-initialized")).toBe("false");
+    expect(await page.evaluate("window.fitRequests[1].zoom")).toBe(0.9);
+    await page.evaluate("window.releaseFits[1]()");
+    await page.waitForFunction("document.querySelector('[data-canvas-initialized]')?.getAttribute('data-canvas-initialized') === 'true'");
+
+    // Use native mouse coordinates without locator actionability retries. The
+    // first input after initialization must reach the object we just measured.
+    const objectId = "initial:page:1:node:2";
+    const point = await page.locator(`[data-render-object="${objectId}"]`).evaluate((element: HTMLElement) => {
+      const rect = element.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      return { x, y, hit: document.elementFromPoint(x, y)?.closest("[data-render-object]") === element };
+    });
+    expect(point.hit).toBe(true);
+    await page.mouse.click(point.x, point.y);
+    await page.waitForFunction("window.currentState.selection.nodeIds.includes('initial:page:1:node:2')");
+    expect(await page.locator(`[data-render-object="${objectId}"]`).getAttribute("class")).toContain(" selected");
+    expect(await page.evaluate("window.pointerTargets")).toEqual([objectId]);
+    expect(await page.evaluate("window.fitRequests.length")).toBe(2);
+
+    await page.evaluate("window.startGeneration()");
+    await page.waitForFunction("window.currentState.busyGenerationIds.includes('generated') && window.fitRequests.length > 2");
+    const beforeCompletion = await page.evaluate("window.fitRequests.length");
+    await page.evaluate("window.completeGeneration()");
+    await page.waitForFunction(`window.currentState.busyGenerationIds.length === 0 && window.fitRequests.length > ${beforeCompletion} && window.flowStore.getState().transform[2] === 1`);
+    expect(await page.evaluate("window.currentState.selection.prototypeId")).toBe("generated");
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+    await vite.close();
+  }
+}, 60_000);

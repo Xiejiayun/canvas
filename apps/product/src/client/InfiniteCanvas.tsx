@@ -90,12 +90,12 @@ function isPrototypeFlowNode(node: CanvasFlowNode): node is PrototypeFlowNode {
   return node.type === "prototype";
 }
 
-function CanvasInitializationState({ virtualizationEnabled }: { virtualizationEnabled: boolean }) {
+function CanvasInitializationState({ initialViewportReady, virtualizationEnabled }: { initialViewportReady: boolean; virtualizationEnabled: boolean }) {
   // React Flow's cached nodesInitialized flag can be true before handle bounds exist.
   const nodesInitialized = useStore((state) => canvasNodesInitialized(state.nodeLookup.values()));
   const { viewportInitialized } = useReactFlow();
   const paneSized = useStore((state) => state.width > 0 && state.height > 0);
-  return <span hidden data-canvas-initialized={nodesInitialized && viewportInitialized && paneSized} data-canvas-virtualization-enabled={virtualizationEnabled} />;
+  return <span hidden data-canvas-initialized={initialViewportReady && nodesInitialized && viewportInitialized && paneSized} data-canvas-virtualization-enabled={virtualizationEnabled} />;
 }
 
 async function fitReadableBounds(instance: ReactFlowInstance<CanvasFlowNode>, bounds: ReturnType<typeof prototypeFocusBounds>, padding: number, maxZoom: number): Promise<void> {
@@ -382,6 +382,7 @@ const EMPTY_NODE_PREVIEW: Record<string, Point> = {};
 export function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, readOnly = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame, onMovePrototype, comments = [], activeCommentId, commentPlacementActive = false, canComment = false, onPlaceComment, onSelectComment, presence = [], selfActorId, presenceStatus = "disabled", agentJobs = [], onPresenceCursor, onPresenceViewport }: CanvasProps) {
   const [nodePreview, setNodePreview] = useState<NodePreviewProjection>();
   const [editorActive, setEditorActive] = useState(false);
+  const [initialViewportReady, setInitialViewportReady] = useState(false);
   const zoom = useRef(state.viewport.zoom);
   const flow = useRef<ReactFlowInstance<CanvasFlowNode> | undefined>(undefined);
   const activeNodeDragCleanup = useRef<(() => void) | undefined>(undefined);
@@ -529,16 +530,16 @@ export function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, 
   }, [setNodes]);
 
   useEffect(() => setNodes((current) => preserveNodeMeasurements(current, mappedNodes)), [mappedNodes, setNodes]);
-  const fitPrototype = useCallback((prototypeNode: PrototypeFlowNode, options: { padding: number; maxZoom: number }) => {
+  const fitPrototype = useCallback(async (prototypeNode: PrototypeFlowNode, options: { padding: number; maxZoom: number }): Promise<void> => {
     const instance = flow.current;
     if (instance === undefined) return;
     const prototype = prototypeNode.data.prototype;
     if (prototype.kind !== "mobile" && prototype.kind !== "web") {
-      void instance.fitView({ nodes: [prototypeNode], ...options });
+      await instance.fitView({ nodes: [prototypeNode], ...options });
       return;
     }
     const absolutePosition = instance.getInternalNode(prototypeNode.id)?.internals.positionAbsolute ?? prototypeNode.position;
-    void fitReadableBounds(instance, prototypeFocusBounds(prototype, absolutePosition), options.padding, options.maxZoom);
+    await fitReadableBounds(instance, prototypeFocusBounds(prototype, absolutePosition), options.padding, options.maxZoom);
   }, []);
   useEffect(() => {
     if (state.focusedPrototypeId === undefined) {
@@ -548,7 +549,7 @@ export function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, 
     const focused = mappedNodes.find((node) => node.id === state.focusedPrototypeId);
     if (!shouldFitFocusedPrototype(lastFittedPrototypeId.current, state.focusedPrototypeId, focused !== undefined) || focused === undefined || flow.current === undefined) return;
     lastFittedPrototypeId.current = focused.id;
-    if (isPrototypeFlowNode(focused)) fitPrototype(focused, { padding: 0.18, maxZoom: 0.9 });
+    if (isPrototypeFlowNode(focused)) void fitPrototype(focused, { padding: 0.18, maxZoom: 0.9 });
   }, [fitPrototype, mappedNodes, state.focusedPrototypeId]);
   useEffect(() => {
     const generationId = state.busyGenerationIds.at(-1);
@@ -569,7 +570,7 @@ export function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, 
     const selected = mappedNodes.find((node) => node.id === state.selection.prototypeId);
     if (selected === undefined || !isPrototypeFlowNode(selected) || !isLegacyPrototype(selected.data.prototype)) return;
     if (!consumeCompletedPrototypeFit(lastResolvedPrototypeId, selected.data.prototype, state.busyGenerationIds.length > 0)) return;
-    fitPrototype(selected, { padding: 0.12, maxZoom: 1 });
+    void fitPrototype(selected, { padding: 0.12, maxZoom: 1 });
   }, [fitPrototype, mappedNodes, state.busyGenerationIds, state.selection.prototypeId]);
 
   useEffect(() => {
@@ -604,13 +605,20 @@ export function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, 
       }
       dispatch({ type: "selectPrototype" });
     }}
-    onInit={(instance) => {
+    onInit={async (instance) => {
       flow.current = instance;
       const selected = nodes.find((node) => node.id === state.selection.prototypeId);
       if (selected !== undefined && isPrototypeFlowNode(selected)) {
         lastFittedPrototypeId.current = selected.id;
-        fitPrototype(selected, { padding: 0.18, maxZoom: 0.9 });
+        // The initial fit also consumes an already completed prototype. Otherwise
+        // its viewport update can trigger a competing completed-generation fit.
+        if (isLegacyPrototype(selected.data.prototype)) {
+          consumeCompletedPrototypeFit(lastResolvedPrototypeId, selected.data.prototype, state.busyGenerationIds.length > 0);
+        }
+        await fitPrototype(selected, { padding: 0.18, maxZoom: 0.9 });
       }
+      // React Flow's viewportInitialized precedes onInit and our full fit chain.
+      setInitialViewportReady(true);
     }}
     onNodeClick={(event, node) => {
       if (node.type === "comment") { onSelectComment?.(node.data.thread.threadId); return; }
@@ -645,7 +653,7 @@ export function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, 
         onPresenceViewport?.(viewport);
       }
     }} onMoveEnd={(_, viewport) => { if (presenceStatus !== "disabled") onPresenceViewport?.(viewport); dispatch({ type: "setViewport", viewport }); }}
-  ><CanvasInitializationState virtualizationEnabled={!editorActive} /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
+  ><CanvasInitializationState initialViewportReady={initialViewportReady} virtualizationEnabled={!editorActive} /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
     <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(241 245 249 / 72%)" />
     <Controls showInteractive={false} position="bottom-right" />
   </ReactFlow>{shouldShowPresenceTray(presenceStatus, collaborators.length, agentJobs.length) ? <aside className="canvas-presence-tray" aria-label="Live collaboration">

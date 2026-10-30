@@ -4,6 +4,8 @@ export interface RendererReadiness {
   initialized: boolean;
   virtualizationEnabled: boolean;
   viewportTransform: string;
+  viewportComputedTransform: string;
+  viewportTransformApplied: boolean;
   paneWidth: number;
   paneHeight: number;
   visibleObjects: number;
@@ -27,10 +29,22 @@ export async function waitForRendererReadiness(browser: Pick<CdpBrowser, "evalua
       const canvas = document.querySelector('.infinite-canvas');
       const pane = canvas?.querySelector('.react-flow');
       const viewport = canvas?.querySelector('.react-flow__viewport');
+      const inlineTransform = viewport?.style.transform ?? '';
+      const computedTransform = viewport ? getComputedStyle(viewport).transform : '';
+      let viewportTransformApplied = false;
+      if (inlineTransform && computedTransform) {
+        const target = new DOMMatrixReadOnly(inlineTransform === 'none' ? undefined : inlineTransform).toFloat64Array();
+        const actual = new DOMMatrixReadOnly(computedTransform === 'none' ? undefined : computedTransform).toFloat64Array();
+        // Computed CSS matrices round components; allow only small absolute/relative serialization error.
+        viewportTransformApplied = target.every((value, index) => Number.isFinite(value) && Number.isFinite(actual[index])
+          && Math.abs(value - actual[index]) <= 1e-5 + 1e-6 * Math.max(Math.abs(value), Math.abs(actual[index])));
+      }
       return {
         initialized: canvas?.querySelector('[data-canvas-initialized]')?.getAttribute('data-canvas-initialized') === 'true',
         virtualizationEnabled: canvas?.querySelector('[data-canvas-virtualization-enabled]')?.getAttribute('data-canvas-virtualization-enabled') === 'true',
         viewportTransform: viewport?.getAttribute('style') ?? '',
+        viewportComputedTransform: computedTransform,
+        viewportTransformApplied,
         paneWidth: pane?.clientWidth ?? 0,
         paneHeight: pane?.clientHeight ?? 0,
         visibleObjects: canvas?.querySelectorAll('[data-render-object]').length ?? 0,
@@ -47,8 +61,8 @@ export async function waitForRendererReadiness(browser: Pick<CdpBrowser, "evalua
     };
     const frame = () => {
       const state = read();
-      const layout = state.viewportTransform + '|' + state.paneWidth + '|' + state.paneHeight;
-      if (state.initialized && state.paneWidth > 0 && state.paneHeight > 0 && state.viewportTransform && layout === previous) stableFrames += 1;
+      const layout = state.viewportTransform + '|' + state.viewportComputedTransform + '|' + state.paneWidth + '|' + state.paneHeight;
+      if (state.initialized && state.paneWidth > 0 && state.paneHeight > 0 && state.viewportTransformApplied && layout === previous) stableFrames += 1;
       else stableFrames = 0;
       previous = state.initialized ? layout : undefined;
       if (stableFrames >= 2) { finish(state, false); return; }
