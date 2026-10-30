@@ -28,10 +28,13 @@ await build({
 // Its private import resolves exclusively to the domain's generated declarations.
 typecheck("tsconfig.json");
 await build({
-  entry: { index: fileURLToPath(new URL("../src/index.ts", import.meta.url)) },
+  entry: {
+    index: fileURLToPath(new URL("../src/index.ts", import.meta.url)),
+    node: fileURLToPath(new URL("../src/node.ts", import.meta.url)),
+  },
   outDir: fileURLToPath(new URL("../dist/", import.meta.url)),
   tsconfig: fileURLToPath(new URL("../tsconfig.json", import.meta.url)),
   format: ["esm"], target: "es2023", platform: "neutral", dts: true,
-  external: ["#poster-domain", "@societas/blob-store-contracts"],
+  external: ["#poster-domain", "@societas/blob-store-contracts", "@societas/poster-core/text-layout"],
   sourcemap: true, clean: false,
 });

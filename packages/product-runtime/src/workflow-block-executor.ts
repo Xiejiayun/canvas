@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { validateEditableArtifactDocument, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
 
 import type { Artifact, ArtifactRevision, ImageRecipe, ImageRecipeStep, Provenance } from "@societas/artifacts";
 import type {
@@ -54,6 +55,9 @@ export interface ProductWorkflowBlockExecutorConfig {
 
 export interface ProductWorkflowBlockExecutorDeps {
   workspaceHandler(raw: unknown): Promise<HandlerResponse>;
+  nativeEdit?(input: WorkflowBlockExecutionInput): Promise<WorkflowPortOutput[]>;
+  nativeReview?(reference: { artifactId: string; revisionId: string }): Promise<void>;
+  nativeExport?(input: WorkflowBlockExecutionInput, reference: { artifactId: string; revisionId: string }, document: NativeArtifactDocument): Promise<WorkflowPortOutput[]>;
   researchProvider: WorkflowResearchProvider;
   listProvider: WorkflowListProvider;
   tableProvider: WorkflowTableProvider;
@@ -1015,6 +1019,10 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
 
   async #executeSingleBlock(input: WorkflowBlockExecutionInput): Promise<WorkflowPortOutput[]> {
     const { block } = input;
+    if (block.kind === "native-edit") {
+      if (this.#deps.nativeEdit === undefined) throw new WorkflowBlockExecutionError("native_edit_unavailable", "Native editing is unavailable in this runtime.", false);
+      return this.#deps.nativeEdit(input);
+    }
     if (this.#config.allowServiceModels === false && (
       (block.kind === "list" && block.config.items.length === 0)
       || (block.kind === "table" && (block.config.rows.length === 0 || block.config.webSearch))
@@ -1329,6 +1337,14 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       if (response.statusCode !== 200) {
         providerFailure("artifact_review_failed", "Artifact revision could not be read for review.", false);
       }
+      const document = record(record(record(response.body)?.["revision"])?.["document"]);
+      if (document?.["kind"] === "poster" || document?.["kind"] === "scene") {
+        validateEditableArtifactDocument(document);
+        if (!this.#deps.nativeReview) providerFailure("artifact_review_unavailable", "Native structural review is not configured.", false);
+        await this.#deps.nativeReview(artifact);
+        return output("review", "review-result", { passed: true, reviewer: "native-structural-review-v1",
+          checks: ["immutable_revision_readable", "source_digest_valid", "resource_manifest_exact", "resource_bytes_admitted"], visualReview: "not_performed", ...artifact });
+      }
       return output("review", "review-result", {
         passed: true,
         reviewer: "structural-review-v1",
@@ -1341,6 +1357,13 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
     const review = record(inputValues(input, "review")[0]?.value);
     if (review?.["passed"] === false) {
       providerFailure("review_rejected_export", "Artifact review did not pass.", false);
+    }
+    const pinned = await this.#deps.workspaceHandler({ method: "GET", path: `/api/projects/${encodeURIComponent(this.#config.projectId)}/artifacts/${encodeURIComponent(artifact.artifactId)}/revisions/${encodeURIComponent(artifact.revisionId)}` });
+    const pinnedDocument = record(record(record(pinned.body)?.["revision"])?.["document"]);
+    if (pinned.statusCode === 200 && (pinnedDocument?.["kind"] === "poster" || pinnedDocument?.["kind"] === "scene")) {
+      validateEditableArtifactDocument(pinnedDocument);
+      if (!this.#deps.nativeExport) providerFailure("artifact_export_unavailable", "Native export jobs are not configured.", false);
+      return this.#deps.nativeExport(input, artifact, pinnedDocument as unknown as NativeArtifactDocument);
     }
     const suffix = block.config.format === "json" ? "" : `/export.${block.config.format}`;
     const url = `/api/projects/${encodeURIComponent(this.#config.projectId)}/artifacts/${encodeURIComponent(artifact.artifactId)}/revisions/${encodeURIComponent(artifact.revisionId)}${suffix}`;

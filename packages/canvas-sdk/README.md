@@ -26,3 +26,40 @@ scheduled or immediate Runs, schedule pause/resume and trigger history, Agent
 Tasks, candidate preview and atomic apply, Artifact revision history, and binary
 or inline exports. See
 [`examples/run-workflow.ts`](./examples/run-workflow.ts) for a complete Run.
+
+Resource workbench methods (`listResources`, `listResourceRevisions`,
+`getResourceRevision`, `mutateArtifact`, `uploadArtifactResource`,
+`readArtifactResource`, `listBoardHistory`, `mutateBoardHistory`) use the native
+artifact protocol and declare its document capabilities. Legacy methods retain
+their original capability behavior. `CanvasArtifactMutation` distinguishes a
+placement from its resource and immutable revision; save requires both placement
+and head CAS, plus an exact resource manifest. Retry the same mutation body with
+the same `mutationId`; a changed request needs a new id. Historical edits must
+fork. A resource hash alone is insufficient to download bytes: supply a revision,
+private upload, or private draft context. Library reads preserve unsupported
+future documents without making them writable.
+
+Fixed-revision native exports use `createNativeExport(projectId, artifactId,
+revisionId, request)`, then `getNativeExport` until the durable job succeeds or
+fails. Keep the same `idempotencyKey` and request after a lost response. Use
+`cancelNativeExport` or `retryNativeExport` for the original job, and
+`downloadNativeExport` after success. Downloads reconstruct the authenticated
+project/job path and are limited to 16 MiB. Job receipts include the source,
+manifest and normalized-option hashes plus renderer/output identity.
+
+```ts
+const job = await canvas.createNativeExport("project-1", "scene-1", "revision-3", {
+  schemaVersion: 1, idempotencyKey: crypto.randomUUID(), format: "glb", options: {},
+});
+const current = await canvas.getNativeExport("project-1", job.exportId);
+if (current.status === "succeeded") {
+  const file = await canvas.downloadNativeExport("project-1", current.exportId);
+  // Save file.bytes using file.filename and file.mediaType.
+}
+```
+
+Poster supports PNG/JPEG (saved `pageId`, scale 1 or 2), SVG, PDF (ordered
+`pageIds`, screen settings), and `.poster`. Scene supports PNG (saved `viewId`,
+64–2048 pixel dimensions), GLB, and `.scene.zip`. The legacy export methods retain
+their existing format set. Creating jobs requires write scope; reading and
+downloading requires current project membership.

@@ -2,9 +2,27 @@ import { contextBridge, ipcRenderer } from "electron";
 import { generatePrototypeWithProgress } from "./generation-ipc.js";
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import type { LocalArtifactStorageApi } from "../shared/artifact-storage.js";
+import { createCloseCoordinator } from "./close-coordinator.js";
+
+const closeCoordinator = createCloseCoordinator((channel, requestId, message) => ipcRenderer.send(channel, requestId, message));
+ipcRenderer.on("app:before-close", (_event, requestId: unknown) => { void closeCoordinator.flush(requestId); });
+
+const artifacts = Object.freeze<LocalArtifactStorageApi>({
+  mutate: input => ipcRenderer.invoke("artifacts:mutate", input),
+  list: input => ipcRenderer.invoke("artifacts:list", input),
+  listRevisions: input => ipcRenderer.invoke("artifacts:list-revisions", input),
+  getRevision: input => ipcRenderer.invoke("artifacts:get-revision", input),
+  stageResource: input => ipcRenderer.invoke("artifacts:stage-resource", input),
+  readResource: input => ipcRenderer.invoke("artifacts:read-resource", input),
+  openDraft: input => ipcRenderer.invoke("artifacts:open-draft", input),
+  writeDraft: input => ipcRenderer.invoke("artifacts:write-draft", input),
+  clearDraft: input => ipcRenderer.invoke("artifacts:clear-draft", input),
+});
 
 contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
   platform: process.platform,
+  artifacts,
   getVersion: (): Promise<string> => ipcRenderer.invoke("app:get-version") as Promise<string>,
   sessions: Object.freeze({
     list: (): Promise<unknown> => ipcRenderer.invoke("sessions:list") as Promise<unknown>,
@@ -14,13 +32,7 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
   }),
   lifecycle: Object.freeze({
     ready: (): void => ipcRenderer.send("app:renderer-ready"),
-    onBeforeClose: (handler: () => Promise<void>): (() => void) => {
-      const listener = () => {
-        void Promise.resolve().then(handler).catch(() => undefined).finally(() => ipcRenderer.send("app:close-ready"));
-      };
-      ipcRenderer.on("app:before-close", listener);
-      return () => ipcRenderer.removeListener("app:before-close", listener);
-    },
+    onBeforeClose: (handler: () => Promise<void>): (() => void) => closeCoordinator.register(handler),
     onNewSession: (handler: () => void): (() => void) => {
       ipcRenderer.on("app:new-session", handler);
       return () => ipcRenderer.removeListener("app:new-session", handler);

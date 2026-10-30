@@ -1,0 +1,127 @@
+/* global window */
+import assert from "node:assert/strict";
+import console from "node:console";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), output = join(root, "output/desktop-native-artifacts");
+const require = createRequire(join(root, "apps/desktop/package.json")), runner = createRequire(join(root, "apps/browser-runner/package.json"));
+const { _electron: electron } = runner("playwright"), { build } = createRequire(require.resolve("tsup"))("esbuild");
+await mkdir(output, { recursive: true });
+const userData = join(output, `user-data-${Date.now()}`); await mkdir(userData);
+const fixturePath = join(output, "fixtures.mjs");
+await build({ entryPoints: [join(root, "apps/desktop/scripts/native-artifact-smoke-fixtures.ts")], outfile: fixturePath, bundle: true, format: "esm", platform: "node", target: "node24", logLevel: "silent" });
+const fixtures = await (await import(pathToFileURL(fixturePath).href)).prepareFixtures(root);
+const report = { checks: [], pageErrors: [], consoleErrors: [], networkRequests: [], userData };
+const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+let application, page;
+function check(message) { report.checks.push(message); console.log(`PASS ${message}`); }
+async function launch() {
+  application = await electron.launch({ executablePath: require("electron"), args: [join(root, "apps/desktop/dist/main/index.js"), `--user-data-dir=${userData}`, "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader"], env, timeout: 60000 });
+  page = await application.firstWindow({ timeout: 60000 });
+  page.on("pageerror", error => report.pageErrors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") report.consoleErrors.push(message.text()); });
+  page.on("request", request => { if (/^https?:/u.test(request.url())) report.networkRequests.push(request.url()); });
+  await page.context().setOffline(true);
+  await page.waitForFunction(() => window.canvasDesktop?.artifacts?.mutate !== undefined, { timeout: 60000 });
+}
+async function openScene() {
+  await page.getByText("Native artifact smoke", { exact: true }).first().click();
+  await page.getByRole("button", { name: "Open Scene", exact: true }).click();
+  await page.getByRole("dialog", { name: "场景编辑器", exact: true }).waitFor();
+  await page.locator(".canvas-scene-editor .viewport canvas").waitFor({ timeout: 60000 });
+}
+async function closeWindow() {
+  const closed = application.waitForEvent("close", { timeout: 60000 });
+  await application.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close(); });
+  await closed; application = undefined;
+}
+try {
+  await launch();
+  const created = await page.evaluate(async ({ blankScene, fontPoster, uploads }) => {
+    const api = window.canvasDesktop;
+    await api.sessions.save({ sessionId: "native-smoke", snapshot: { projectId: "native-smoke-project", projectName: "Native artifact smoke", intent: "Offline native artifact smoke", prototypes: [], frames: [], conversations: [] } });
+    const base = { clientTimestamp: new Date().toISOString(), operation: "create", placement: { placementId: "scene-placement", x: 80, y: 80, width: 720, height: 480 } };
+    const scene = await api.artifacts.mutate({ sessionId: "native-smoke", mutation: { ...base, mutationId: "create-scene", document: blankScene, resources: [] } });
+    for (const upload of uploads) await api.artifacts.stageResource({ sessionId: "native-smoke", ...upload, bytes: new Uint8Array(upload.bytes) });
+    const poster = await api.artifacts.mutate({ sessionId: "native-smoke", mutation: { ...base, mutationId: "create-font-poster", document: fontPoster,
+      placement: { ...base.placement, placementId: "poster-placement", x: 900 }, resources: uploads.map(upload => ({ hash: upload.resource.hash, source: { kind: "upload", uploadId: upload.uploadId } })) } });
+    const wrongFont = structuredClone(fontPoster); wrongFont.content.scene.fonts["uploaded-face"].family = "Forged font family";
+    let rejected = false;
+    try { await api.artifacts.mutate({ sessionId: "native-smoke", mutation: { operation: "save", mutationId: "reject-font", clientTimestamp: base.clientTimestamp,
+      target: { placementId: "poster-placement", artifactId: "font-poster", revisionId: poster.revision.revisionId, elementRevision: poster.placement.elementRevision }, expectedHeadRevisionId: poster.revision.revisionId,
+      document: wrongFont, resources: uploads.map(upload => ({ hash: upload.resource.hash, source: { kind: "revision", artifactId: "font-poster", revisionId: poster.revision.revisionId } })) } }); } catch { rejected = true; }
+    return { scene, poster, rejected, library: await api.artifacts.list({ sessionId: "native-smoke", limit: 20 }) };
+  }, fixtures);
+  assert.equal(created.rejected, true); assert.equal(created.library.items.length, 2);
+  check("real preload/main IPC and copied WASM admit an uploaded font; forged metadata rejected");
+  await page.reload(); await openScene();
+  await page.getByLabel("导入模型文件", { exact: true }).setInputFiles(join(root, "packages/scene-core/test/fixtures/hierarchy-box.glb"));
+  await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "true");
+  await page.screenshot({ path: join(output, "offline-dirty-scene.png") });
+  // Keep the native flusher and workspace flusher real; a third observer proves the bridge waits for all.
+  await page.evaluate(() => { window.canvasDesktop.lifecycle.onBeforeClose(() => new Promise(resolve => { window.releaseSmokeClose = resolve; })); });
+  await application.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close(); });
+  await page.waitForFunction(() => typeof window.releaseSmokeClose === "function"); await delay(200);
+  assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+  const closed = application.waitForEvent("close", { timeout: 60000 }); await page.evaluate(() => window.releaseSmokeClose()); await closed; application = undefined;
+  check("offline GLB import remains dirty; real window close waits for all draft flushers");
+  await launch(); await openScene();
+  await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "true");
+  assert.equal(await page.getByRole("button", { name: "载入桌面样例", exact: true }).count(), 0);
+  await page.getByRole("button", { name: "保存版本", exact: true }).click();
+  await page.waitForFunction(async () => {
+    const record = await window.canvasDesktop.sessions.read("native-smoke");
+    const scene = record.snapshot.prototypes.find(value => value.id === "scene-placement");
+    return scene?.version === 2 && Object.keys(scene.document.content.scene.assets).length === 1;
+  });
+  await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "false");
+  await page.screenshot({ path: join(output, "reopened-scene-saved-offline.png") });
+  check("full process restart restores native GLB draft; editor commits formal revision offline");
+  await closeWindow(); await launch();
+  const persisted = await page.evaluate(async () => {
+    const api = window.canvasDesktop, record = await api.sessions.read("native-smoke"), scene = record.snapshot.prototypes.find(value => value.id === "scene-placement");
+    const asset = Object.values(scene.document.content.scene.assets)[0];
+    const bytes = await api.artifacts.readResource({ sessionId: "native-smoke", resource: asset.blob, source: { kind: "revision", artifactId: scene.artifactId, revisionId: scene.artifactRevisionId } });
+    return { version: scene.version, length: bytes.length, magic: [...bytes.slice(0, 4)], revisions: await api.artifacts.listRevisions({ sessionId: "native-smoke", artifactId: scene.artifactId, limit: 20 }) };
+  });
+  assert.equal(persisted.version, 2); assert.deepEqual(persisted.magic, [103, 108, 84, 70]); assert.equal(persisted.revisions.items.length, 2);
+  check("second process restart reads committed GLB bytes and immutable revision history");
+  await openScene();
+  await page.getByRole("button", { name: "从已保存版本创建海报", exact: true }).click();
+  await page.getByRole("dialog", { name: "海报编辑器", exact: true }).waitFor({ timeout: 60000 });
+  await page.locator(".canvas-poster-editor").waitFor({ timeout: 60000 });
+  await page.getByText("场景来源 · 固定版本", { exact: true }).click();
+  const derived = await page.evaluate(async () => {
+    const record = await window.canvasDesktop.sessions.read("native-smoke");
+    const poster = record.snapshot.prototypes.find(value => value.kind === "poster" && value.artifactId !== "font-poster");
+    const origin = Object.values(poster.document.resourceOrigins)[0], resource = Object.values(poster.document.content.resources)[0];
+    const bytes = await window.canvasDesktop.artifacts.readResource({ sessionId: "native-smoke", resource, source: { kind: "revision", artifactId: poster.artifactId, revisionId: poster.artifactRevisionId } });
+    const header = new DataView(new Uint8Array(bytes).buffer);
+    return { artifactId: poster.artifactId, revisionId: poster.artifactRevisionId, resource, origin, png: { bytes: bytes.length, width: header.getUint32(16), height: header.getUint32(20) } };
+  });
+  assert.equal(derived.origin.source.artifactId, "offline-scene"); assert.equal(derived.origin.source.revisionId, persisted.revisions.items[0].revisionId);
+  assert.equal(derived.origin.imageHash, derived.resource.hash); assert.equal(derived.png.width, 1600); assert.equal(derived.png.height, 1200);
+  await page.screenshot({ path: join(output, "scene-derived-poster-offline.png") });
+  check("native UI renders the saved GLB Scene to a real 1600x1200 PNG, commits Poster and displays immutable source provenance offline");
+  await closeWindow(); await launch();
+  const retained = await page.evaluate(async derived => {
+    const api = window.canvasDesktop, record = await api.sessions.read("native-smoke"), scene = record.snapshot.prototypes.find(value => value.id === "scene-placement");
+    await api.artifacts.mutate({ sessionId: "native-smoke", mutation: { operation: "remove", mutationId: "remove-render-source", clientTimestamp: new Date().toISOString(), target: { placementId: scene.id, artifactId: scene.artifactId, revisionId: scene.artifactRevisionId, elementRevision: scene.elementRevision } } });
+    const revision = await api.artifacts.getRevision({ sessionId: "native-smoke", artifactId: derived.artifactId, revisionId: derived.revisionId });
+    const bytes = await api.artifacts.readResource({ sessionId: "native-smoke", resource: derived.resource, source: { kind: "revision", artifactId: derived.artifactId, revisionId: derived.revisionId } });
+    return { origin: Object.values(revision.revision.document.resourceOrigins)[0], bytes: bytes.length };
+  }, derived);
+  assert.deepEqual(retained.origin, derived.origin); assert.equal(retained.bytes, derived.png.bytes);
+  check("derived Poster PNG and exact Scene source metadata survive a full restart and removal of the source placement");
+  assert.deepEqual(report.pageErrors, []); assert.deepEqual(report.consoleErrors, []); assert.deepEqual(report.networkRequests, []);
+  await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify(report, null, 2));
+} catch (error) {
+  if (page && !page.isClosed()) await page.screenshot({ path: join(output, "failure.png") });
+  await writeFile(join(output, "failure.json"), JSON.stringify({ ...report, error: String(error) }, null, 2)); throw error;
+} finally { if (application) await application.close(); }

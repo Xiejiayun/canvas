@@ -69,6 +69,7 @@ export interface DesktopAccountState {
 }
 
 export interface CanvasDesktopBridge {
+  readonly artifacts?: import("../../../desktop/src/shared/artifact-storage").LocalArtifactStorageApi;
   readonly copilot: GitHubCopilotApi;
   readonly platform: "win32" | "darwin" | "linux";
   getVersion(): Promise<string>;

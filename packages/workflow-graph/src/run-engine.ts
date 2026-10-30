@@ -37,6 +37,8 @@ export interface WorkflowBlockExecutionInput {
   attemptNumber: number;
   inputs: WorkflowPortInput[];
   signal: AbortSignal;
+  /** Trusted worker authority for atomic domain side effects; never supplied by graph JSON. */
+  executionFence?: WorkflowRunExecutionFence;
 }
 
 export interface WorkflowBlockExecutor {
@@ -336,6 +338,7 @@ export class WorkflowRunEngine {
               attemptNumber,
               inputs: blockInputs(snapshot, graph, block),
               signal: controller.signal,
+              ...(fence === undefined ? {} : { executionFence: { leaseToken: fence.leaseToken, leaseVersion: fence.leaseVersion } }),
             }).then((outputs): SettledBlock => {
               try {
                 validateWorkflowPortOutputs(block, outputs);

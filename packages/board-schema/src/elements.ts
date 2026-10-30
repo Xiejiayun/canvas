@@ -98,6 +98,14 @@ export interface Model3DElement extends ElementBase {
   height: number;
 }
 
+export interface PosterElement extends ElementBase {
+  type: "poster";
+  artifactId: ID;
+  artifactRevisionId: ID;
+  width: number;
+  height: number;
+}
+
 // Forward-compatible opaque envelope. A client that does not know `type` keeps
 // the full original payload verbatim and renders a read-only placeholder.
 export interface UnknownElement extends ElementBase {
@@ -116,6 +124,7 @@ export type BoardElement =
   | UIElement
   | VideoElement
   | Model3DElement
+  | PosterElement
   | UnknownElement;
 
 // Types permitted to own children in orderByParent (§7.1.1).
@@ -135,6 +144,9 @@ export interface BoardDocument {
   contextRevisionId: ID;
   designSystemRevisionId?: ID;
   elements: Record<ID, BoardElement>;
+  // Deleted IDs stay reserved. Restoration advances this revision instead of
+  // reusing revision 1, so a stale placement write cannot pass after undo.
+  deletedElementRevisions?: Record<ID, number>;
   orderByParent: Record<RootKey | ID, ID[]>;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;

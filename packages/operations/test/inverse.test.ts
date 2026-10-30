@@ -329,15 +329,9 @@ test("create inverse rejects a later child added to the created container", () =
   expectRejected(() => assertInverseEligible(before, transaction, current), "undo_conflict");
 });
 
-test("delete, board-context, unknown type, and unsupported schema reject structurally", () => {
+test("board-context, unknown type, and unsupported schema reject structurally", () => {
   const before = baseBoard();
   const unsupported: BoardOperation[] = [
-    {
-      operationId: "delete",
-      schemaVersion: 1,
-      type: "deleteElements",
-      elementIds: ["shape-a"],
-    },
     {
       operationId: "context",
       schemaVersion: 1,

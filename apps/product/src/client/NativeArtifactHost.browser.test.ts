@@ -1,0 +1,208 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { createServer } from "vite";
+import { expect, it, onTestFinished } from "vitest";
+import { createDeskDocument } from "@societas/scene-core";
+import { initialPosterScene } from "@societas/poster-core";
+import { collectArtifactResourceRefs, parseArtifactPlacementMutation, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import { triangleFixture } from "../../../../packages/scene-core/test/glb-fixtures";
+
+const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
+const createdAt = "2026-10-30T00:00:00.000Z";
+
+it("mounts one native editor, preserves scoped opaque recovery, and commits only its placement through HTTP", async () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const document: NativeArtifactDocument = { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Native scene", createdAt, updatedAt: createdAt, content: createDeskDocument() };
+  const poster: NativeArtifactDocument = { schemaVersion: 1, kind: "poster", prototypeId: "poster", name: "Native poster", createdAt, updatedAt: createdAt, content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } };
+  const documents = new Map<string, NativeArtifactDocument>([["scene:r1", document], ["poster:r1", poster]]);
+  const heads = new Map([["scene", "r1"], ["poster", "r1"]]);
+  let boardRevision = 1;
+  const placements = [{ id: "A", artifactId: "scene", artifactRevisionId: "r1", elementRevision: 1, transform: { x: 0, y: 0 }, width: 420, height: 300 }, { id: "B", artifactId: "scene", artifactRevisionId: "r1", elementRevision: 1, transform: { x: 500, y: 0 }, width: 420, height: 300 }, { id: "P", artifactId: "poster", artifactRevisionId: "r1", elementRevision: 1, transform: { x: 0, y: 410 }, width: 420, height: 300 }];
+  const writes: unknown[] = [];
+  const uploaded = new Map<string, { bytes: Buffer; resource: ArtifactResourceRef }>();
+  const resourceReads: string[] = [];
+  const revision = (artifactId: string, revisionId: string) => ({ artifactId, projectId: "project", revisionId, revisionNumber: Number(revisionId.slice(1)), status: "kept", contentHash: "a".repeat(64), createdBy: "owner", createdAt, document: documents.get(`${artifactId}:${revisionId}`) });
+  const workspace = () => ({ boardId: "board", board: { boardRevision, contextRevisionId: "context" }, frames: [], prototypes: placements.map(item => ({ elementId: item.id, elementRevision: item.elementRevision, artifactHeadRevisionId: heads.get(item.artifactId), transform: item.transform, width: item.width, height: item.height, revision: revision(item.artifactId, item.artifactRevisionId) })) });
+  const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{createHttpProductAdapter,workspaceSnapshotFromBody}from'/src/client/product-adapter.ts';import{createNativeArtifactHttpPort}from'/src/client/native-artifact-api.ts';import{createBrowserNativeDraftStore}from'/src/client/native-artifact-drafts.ts';import'/src/client/styles.css';import'/src/client/home.css';
+    const adapter=createHttpProductAdapter({projectId:'project',boardId:'board'}),port=createNativeArtifactHttpPort('project','board'),store=createBrowserNativeDraftStore();window.nativeStore=store;
+    const initial=createInitialWorkspaceState(workspaceSnapshotFromBody(${JSON.stringify(workspace())},'project'));initial.selection={nodeIds:[]};initial.viewport={x:90,y:100,zoom:.9};const noop=()=>{};
+    function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas'),[mount,setMount]=useState(0);window.currentState=state;window.dispatch=dispatch;window.remount=()=>setMount(value=>value+1);
+    const nativeArtifacts={scope:{actorId:'owner',projectId:'project',boardId:'board'},port,store,create:noop,edit:async request=>{if(window.failNativeEdit){window.failNativeEdit=false;throw new Error("Task transport failed");}window.nativeEditRequest=request;},saved:async receipt=>{const snapshot=await adapter.loadWorkspace();dispatch({type:'workspaceReconciled',snapshot,basePrototypes:state.prototypes,expectedSessionId:state.sessionId});}};
+    return React.createElement(WorkspaceShell,{key:state.sessionId+':'+mount,state,operator:initialOperatorState,nativeArtifacts,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{read:true,edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
+  const cacheRoot = resolve(root, "node_modules/.cache/native-host-tests"); mkdirSync(cacheRoot, { recursive: true }); const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
+  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "native-host-test", resolveId(id) { if (id === "virtual:native-host-test") return "\0native-host-test"; }, load(id) { if (id === "\0native-host-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
+    const url = new URL(request.url ?? "/", "http://test");
+    if (url.pathname === "/test") { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Native host</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:native-host-test"></script></body></html>')); return; }
+    if (!url.pathname.startsWith("/api/")) return next();
+    response.setHeader("content-type", "application/json"); const reply = (value: unknown) => response.end(JSON.stringify(value));
+    if (url.pathname.endsWith("/workspace")) { reply(workspace()); return; }
+    if (url.pathname.endsWith("/artifact-resource-uploads")) {
+      const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const body = JSON.parse(Buffer.concat(chunks).toString()), bytes = Buffer.from(body.dataBase64, "base64");
+      expect(body.resource.hash).toBe(`sha256:${createHash("sha256").update(bytes).digest("hex")}`); expect(body.resource.sizeBytes).toBe(bytes.length);
+      uploaded.set(body.uploadId, { bytes, resource: body.resource }); reply({ schemaVersion: 1, uploadId: body.uploadId, resource: body.resource }); return;
+    }
+    if (url.pathname.includes("/artifact-resources/")) {
+      const hash = decodeURIComponent(url.pathname.split("/").at(-1)!), saved = documents.get(`${url.searchParams.get("artifactId")}:${url.searchParams.get("revisionId")}`);
+      const upload = [...uploaded.values()].find(item => item.resource.hash === hash);
+      if (upload === undefined || saved === undefined || !collectArtifactResourceRefs(saved).some(ref => ref.hash === hash)) { response.statusCode = 404; reply({ error: { code: "missing_resource", message: "Resource is outside the revision" } }); return; }
+      resourceReads.push(`${url.searchParams.get("artifactId")}:${url.searchParams.get("revisionId")}`);
+      response.setHeader("content-type", upload.resource.mediaType); response.end(upload.bytes); return;
+    }
+    if (!url.pathname.endsWith("/artifact-mutations")) { reply({}); return; }
+    try {
+      expect(url.searchParams.get("boardId")).toBe("board");
+      expect(JSON.parse(String(request.headers["x-canvas-artifact-capabilities"])).documentVersions).toMatchObject({ poster: [1], scene: [1] });
+      const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const mutation = parseArtifactPlacementMutation(JSON.parse(Buffer.concat(chunks).toString())); writes.push(mutation);
+      if (mutation.operation !== "save") throw new Error("Save expected");
+      for (const resource of collectArtifactResourceRefs(mutation.document)) {
+        const proof = mutation.resources.find(binding => binding.hash === resource.hash);
+        expect(proof?.source.kind === "upload" || proof?.source.kind === "revision").toBe(true);
+        if (proof?.source.kind === "upload") expect(uploaded.get(proof.source.uploadId)?.resource).toEqual(resource);
+        if (proof?.source.kind === "revision") {
+          const source = documents.get(`${proof.source.artifactId}:${proof.source.revisionId}`);
+          expect(source === undefined ? [] : collectArtifactResourceRefs(source)).toContainEqual(resource);
+        }
+      }
+      const placed = placements.find(item => item.id === mutation.target.placementId)!;
+      expect([placed.artifactId, placed.artifactRevisionId, placed.elementRevision]).toEqual([mutation.target.artifactId, mutation.target.revisionId, mutation.target.elementRevision]);
+      expect(heads.get(placed.artifactId)).toBe(mutation.expectedHeadRevisionId);
+      expect(mutation.document.kind === "poster" || mutation.document.kind === "scene").toBe(true);
+      const revisionId = `r${Number(placed.artifactRevisionId.slice(1)) + 1}`;
+      if (mutation.keepPreviousPlacement) placements.push({ id: mutation.keepPreviousPlacement.placementId, artifactId: placed.artifactId, artifactRevisionId: placed.artifactRevisionId, elementRevision: 1, transform: { x: mutation.keepPreviousPlacement.x, y: mutation.keepPreviousPlacement.y }, width: mutation.keepPreviousPlacement.width, height: mutation.keepPreviousPlacement.height });
+      placed.artifactRevisionId = revisionId; placed.elementRevision++; boardRevision++; heads.set(placed.artifactId, revisionId); documents.set(`${placed.artifactId}:${revisionId}`, mutation.document as NativeArtifactDocument);
+      reply({ schemaVersion: 1, operation: "save", mutationId: mutation.mutationId, replayed: false, changed: true, transactionId: `tx-${boardRevision}`, boardRevision, placement: { ...placed, type: mutation.document.kind === "scene" ? "model3d" : "poster" }, revision: revision(placed.artifactId, revisionId) });
+    } catch (error) { response.statusCode = 400; reply({ error: { code: "fixture_rejected", message: error instanceof Error ? error.message : String(error) } }); }
+  }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+  await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
+  const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
+  const browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader"], ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } }); const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+    await page.locator('[data-prototype="A"] .native-artifact-card__snapshot').waitFor({ timeout: 60000 });
+    await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').waitFor();
+    const r1Preview = await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').getAttribute("src");
+    expect(await page.locator('[data-prototype="A"] .native-artifact-card__snapshot').getAttribute("src")).toBe(r1Preview);
+    await page.locator('[data-prototype="A"]').getByRole("button", { name: "Open Scene" }).click();
+    await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
+    expect(await page.locator('[data-testid="scene-editor"]').count()).toBe(1);
+    await page.getByLabel("导入模型文件", { exact: true }).setInputFiles({ name: "triangle.glb", mimeType: "model/gltf-binary", buffer: Buffer.from(triangleFixture().bytes) });
+    await page.getByRole("button", { name: "选择 Triangle", exact: true }).waitFor();
+    const nodeId = Object.entries(document.content.scene.nodes).find(([, node]) => node.kind === "primitive")![0];
+    const originalName = document.content.scene.nodes[nodeId]!.name;
+    await page.getByRole("button", { name: `选择 ${originalName}`, exact: true }).click();
+    const name = page.getByLabel("对象名称", { exact: true });
+    await name.fill("Native host saved name"); await page.getByRole("button", { name: "聚焦选中 F" }).click();
+    await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
+    await page.locator('[data-export-revision="r1"]').waitFor();
+    expect(await page.getByText("当前有未保存编辑；此次仅导出上述已保存版本。", { exact: false }).count()).toBe(1);
+    await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
+    await page.getByRole("button", { name: "保存并保留旧版", exact: true }).click();
+    await expect.poll(() => placements[0]?.artifactRevisionId).toBe("r2");
+    await page.waitForFunction("window.currentState.prototypes[0].artifactRevisionId==='r2'");
+    await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
+    await page.locator('[data-export-revision="r2"]').waitFor();
+    await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
+    expect(placements[1]?.artifactRevisionId).toBe("r1"); expect(placements.at(-1)?.artifactRevisionId).toBe("r1");
+    await name.fill("Recovered local edit"); await page.getByRole("button", { name: "聚焦选中 F" }).click();
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.locator('[data-prototype="A"] .native-artifact-card__snapshot[data-revision-id="r2"]').waitFor();
+    expect(await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').getAttribute("src")).toBe(r1Preview);
+    await page.locator('[data-prototype="A"]').getByRole("button", { name: "Open Scene" }).click();
+    await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
+    await page.getByRole("button", { name: "选择 Recovered local edit", exact: true }).click();
+    expect(await name.inputValue()).toBe("Recovered local edit");
+    await page.locator(".canvas-scene-editor").focus(); await page.keyboard.press("Control+z"); expect(await name.inputValue()).toBe("Native host saved name");
+    expect(await page.evaluate("window.currentState.past.length")).toBe(0);
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    expect(await page.evaluate("window.currentState.viewport")).toEqual({ x: 90, y: 100, zoom: .9 });
+    await page.locator('[data-prototype="B"]').getByRole("button", { name: "Open Scene" }).click(); await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
+    expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(0);
+    expect(await page.getByRole("button", { name: "保存并生成候选", exact: true }).isDisabled()).toBe(true);
+    await page.getByRole("button", { name: `选择 ${originalName}`, exact: true }).click(); expect(await name.isDisabled()).toBe(true);
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.locator('[data-prototype="P"]').getByRole("button", { name: "Open Poster" }).click(); await page.getByTestId("poster-editor").waitFor({ timeout: 60000 });
+    await page.getByLabel("页面名称", { exact: true }).fill("Host poster page"); await page.locator(".canvas-poster-editor").focus();
+    await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).click(); await expect.poll(() => placements[2]?.artifactRevisionId).toBe("r2");
+    const output = resolve(root, "../../output/native-host"); mkdirSync(output, { recursive: true }); await page.screenshot({ path: resolve(output, "poster-host.png") });
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.evaluate(async () => {
+      const store = (window as unknown as { nativeStore: import("./native-artifact-drafts").NativeDraftStore }).nativeStore;
+      await (await store.open({ actorId: "owner", projectId: "project", boardId: "board", placementId: "A", artifactId: "scene" })).clear(1);
+    });
+    await page.locator('[data-prototype="A"]').getByRole("button", { name: "Open Scene" }).click();
+    await page.getByTestId("scene-editor").waitFor();
+    await expect.poll(() => resourceReads).toContain("scene:r2");
+    await page.getByRole("button", { name: "选择 Triangle", exact: true }).waitFor();
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.locator('[data-prototype="P"] .native-artifact-card__snapshot[data-revision-id="r2"]').waitFor();
+    const previews = await page.locator(".native-artifact-card__snapshot").evaluateAll(async (images: HTMLImageElement[]) => Promise.all(images.map(async image => ({ revision: image.dataset.revisionId, bytes: [...new Uint8Array(await (await fetch(image.src)).arrayBuffer()).slice(0, 8)] }))));
+    expect(previews).toHaveLength(4); expect(previews.every((preview: { bytes: number[] }) => preview.bytes.join(",") === "137,80,78,71,13,10,26,10")).toBe(true);
+    await page.screenshot({ path: resolve(output, "canvas-native-versions.png") });
+    const readsBeforeCachedReopen = resourceReads.length;
+    await page.route("**/artifact-resources/**", (route: { abort(): Promise<void> }) => route.abort());
+    await page.evaluate("window.remount()");
+    for (const id of ["A", "B", "P"]) await page.locator(`[data-prototype="${id}"] .native-artifact-card__snapshot`).waitFor();
+    expect(await page.evaluate("window.currentState.prototypes.length")).toBe(4);
+    const cachedR1 = await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').getAttribute("src");
+    // React Flow culls the offscreen old placement after remount. Reveal it explicitly.
+    await page.evaluate((id: string) => (window as unknown as { dispatch(action: unknown): void }).dispatch({ type: "focusPrototype", prototypeId: id }), placements.at(-1)!.id);
+    const oldImage = page.locator(`[data-prototype="${placements.at(-1)!.id}"] .native-artifact-card__snapshot`);
+    await oldImage.waitFor(); expect(await oldImage.getAttribute("src")).toBe(cachedR1);
+    expect(resourceReads).toHaveLength(readsBeforeCachedReopen);
+    const fencing = await page.evaluate(async () => {
+      const store = (window as unknown as { nativeStore: import("./native-artifact-drafts").NativeDraftStore }).nativeStore;
+      const scope = { actorId: "test-actor", projectId: "project", boardId: "board", placementId: "fence", artifactId: "scene" };
+      const first = await store.open(scope), second = await store.open(scope);
+      const record = { kind: "scene" as const, baseRevisionId: "r1", editSequence: 1, updatedAt: "now", draft: { format: "canvas-scene-editor-draft/1" as const, placementId: "fence", baseRevisionId: "r1", editSequence: 1, bytesBase64: "UEsDBA==" } };
+      await second.write(2, record); let staleRejected = false; try { await first.clear(9); } catch { staleRejected = true; }
+      await second.clear(1);
+      return { staleRejected, retained: (await store.open(scope)).draft?.draft.bytesBase64, isolated: (await store.open({ ...scope, actorId: "another" })).draft === undefined };
+    });
+    expect(fencing).toEqual({ staleRejected: true, retained: "UEsDBA==", isolated: true }); expect(errors).toEqual([]); expect(writes).toHaveLength(2); expect(uploaded.size).toBe(1);
+    await page.unroute("**/artifact-resources/**");
+    await page.evaluate("window.dispatch({type:'focusPrototype',prototypeId:'P'})");
+    await page.locator('[data-prototype="P"]').getByRole("button", { name: "Open Poster" }).click();
+    await page.getByTestId("poster-editor").waitFor();
+    await page.getByLabel("页面名称", { exact: true }).fill("Page saved before AI");
+    await page.getByLabel("AI 编辑范围", { exact: true }).selectOption("page");
+    await page.getByLabel("AI 编辑要求", { exact: true }).fill("Change the page background");
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.waitForFunction("window.nativeEditRequest?.artifactId==='poster'");
+    expect(await page.evaluate("window.nativeEditRequest")).toMatchObject({ artifactId: "poster", placementId: "P", revisionId: "r3", scope: "page", pageId: "page-1", objectIds: [], goal: "Change the page background" });
+    await page.locator(".native-artifact-host").waitFor({ state: "detached" });
+    expect(await page.evaluate("window.nativeStore.open({actorId:'owner',projectId:'project',boardId:'board',placementId:'P',artifactId:'poster'}).then(lease=>lease.draft===undefined)")).toBe(true);
+    expect(documents.get("poster:r3")?.kind).toBe("poster");
+    await page.evaluate("window.dispatch({type:'focusPrototype',prototypeId:'A'})");
+    await page.locator('[data-prototype="A"]').getByRole("button", { name: "Open Scene" }).click();
+    await page.getByTestId("scene-editor").waitFor();
+    await page.getByRole("button", { name: "选择 Native host saved name", exact: true }).click();
+    expect(await page.getByLabel("AI 编辑范围", { exact: true }).inputValue()).toBe("selection");
+    await name.fill("Scene saved before AI");
+    await page.getByLabel("AI 编辑要求", { exact: true }).fill("Move this selected object");
+    await page.evaluate("window.failNativeEdit=true");
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "Task transport failed" }).waitFor();
+    expect(await page.evaluate(() => new Promise(resolve => {
+      const request = indexedDB.open("canvas-native-editor-recovery", 1);
+      request.onsuccess = () => {
+        const database = request.result, read = database.transaction("drafts", "readonly").objectStore("drafts").get(JSON.stringify(["owner", "project", "board", "A", "scene"]));
+        read.onsuccess = () => { resolve(read.result?.draft?.baseRevisionId); database.close(); };
+      };
+    }))).toBe("r3");
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.waitForFunction("window.nativeEditRequest?.artifactId==='scene'");
+    expect(await page.evaluate("window.nativeEditRequest")).toEqual({ artifactId: "scene", placementId: "A", revisionId: "r3", scope: "selection", objectIds: [nodeId], goal: "Move this selected object" });
+    expect(placements[1]?.artifactRevisionId).toBe("r1");
+    await page.locator(".native-artifact-host").waitFor({ state: "detached" });
+    expect(await page.evaluate("window.nativeStore.open({actorId:'owner',projectId:'project',boardId:'board',placementId:'A',artifactId:'scene'}).then(lease=>lease.draft===undefined)")).toBe(true);
+    expect(writes).toHaveLength(4); expect(errors).toEqual([]);
+  } finally { await browser.close(); await vite.close(); }
+}, 180000);

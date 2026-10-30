@@ -24,6 +24,7 @@ import {
   createWebPrototype,
   diagramNodeShape,
   generationProgressFields,
+  normalizeWorkspaceSnapshot,
   generationPlaceholderForKind,
   type EntryRequest,
   type CanvasFrame,
@@ -45,6 +46,10 @@ import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/produc
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import { parseGenerationProgress, readGenerationResponse, type GenerationResponse, type PrototypeGenerationProgress } from "./generation-progress";
 import { withBoardScope } from "./canvas-sessions";
+import { nextClientId } from "./client-id";
+import { readArtifactDocument, type NativeArtifactDocument, type ArtifactDocumentRead } from "@societas/editable-artifact-contracts";
+import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
+import { isLegacyPrototype } from "./model";
 
 export interface ProductAdapter {
   respondToGenerationInteraction?(id: string, response: GenerationInteractionResponse): Promise<void>;
@@ -55,6 +60,7 @@ export interface ProductAdapter {
     sourceRevisionId: string,
     expectedCurrentRevisionId: string,
     current: WorkspaceSnapshot,
+    placementId?: string,
   ): Promise<ArtifactRestoreResult>;
   loadProjectContext(): Promise<ProjectContextRevision>;
   saveProjectContext(request: ProjectContextSaveRequest): Promise<ProjectContextRevision>;
@@ -180,6 +186,7 @@ function generatedPrototype(request: EntryRequest): Prototype {
 }
 
 function revisedPrototype(prototype: Prototype, prompt: string, selectedNodeIds: string[]): Prototype {
+  if (!isLegacyPrototype(prototype)) throw new Error("This document requires its native editor.");
   const next = structuredClone(prototype);
   next.version += 1;
   next.status = "draft";
@@ -225,11 +232,17 @@ function variantPrototype(source: Prototype, placeholderId: string, anchor: { x:
   if (source.kind === "web") return createWebPrototype(placeholderId, source.title, anchor, variantNumber);
   const next = structuredClone(source);
   next.id = placeholderId;
+  next.artifactId = placeholderId;
+  delete next.boardElementId;
+  delete next.elementRevision;
+  delete next.artifactRevisionId;
+  delete next.artifactHeadRevisionId;
+  delete next.placementIdentityUnresolved;
   next.title = `${source.title} · variant ${variantNumber}`;
   next.x = anchor.x;
   next.y = anchor.y;
   next.status = "draft";
-  next.variantOf = source.id;
+  next.variantOf = source.artifactId;
   next.version = 1;
   return next;
 }
@@ -331,7 +344,7 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
       await wait(delayMs);
       if (request.currentPrototype !== undefined && request.createVariant === true) {
         const result = variantPrototype(request.currentPrototype, request.placeholderId, request.anchor, variantNumber);
-        result.variantOf = request.currentPrototype.artifactRevisionId ?? request.currentPrototype.id;
+        result.variantOf = request.currentPrototype.artifactRevisionId ?? request.currentPrototype.artifactId;
         const baseRevisionId = request.variantBaseRevisionId ?? request.currentPrototype.artifactRevisionId;
         if (baseRevisionId !== undefined) result.variantBaseRevisionId = baseRevisionId;
         result.variantBranchId = `fixture-variant:${request.placeholderId}`;
@@ -473,17 +486,18 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
           ?? (normalizedPrompt.includes("web") || normalizedPrompt.includes("dashboard") || normalizedPrompt.includes("site") ? "web" : undefined);
       if (modifyingArtifact && requestedKind === "blank") throw new Error("Blank artifacts do not support semantic edits.");
       if (requestedKind === undefined || requestedKind === "blank") return fixture.generate(request);
+      if (requestedKind === "poster" || requestedKind === "scene" || requestedKind === "unsupported") throw new Error("This document requires its native editing workflow.");
       const current = modifyingArtifact ? request.currentPrototype : undefined;
       const artifactEdit = current === undefined ? undefined : parseArtifactEditInput({
         document: prototypeDocumentForContext(current), scope: request.scope,
         ...((current.kind === "mobile" || current.kind === "web") && request.scope !== "prototype" ? { pageId: request.pageId ?? current.activePageId } : {}),
         semanticObjectIds: request.scope === "selection" ? request.selectedNodeIds : [],
-      }, current.id, requestedKind);
-      const generated = await generateLlmPrototype(fetcher, request.prompt, current?.id ?? request.placeholderId, current === undefined ? request.anchor : { x: current.x, y: current.y }, requestedKind, options.connection?.(), endpoint, request.onProgress, request.onInteraction, artifactEdit, request);
+      }, current.artifactId, requestedKind);
+      const generated = await generateLlmPrototype(fetcher, request.prompt, current?.artifactId ?? request.placeholderId, current === undefined ? request.anchor : { x: current.x, y: current.y }, requestedKind, options.connection?.(), endpoint, request.onProgress, request.onInteraction, artifactEdit, request);
       if (current === undefined) return { prototype: generated };
       return {
         prototype: {
-          ...current, ...generated, x: current.x, y: current.y, locked: current.locked,
+          ...current, ...generated, id: current.id, artifactId: current.artifactId, x: current.x, y: current.y, locked: current.locked,
           artifactRevisionId: current.artifactRevisionId, version: current.version + 1,
           ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") ? { deviceFrame: generated.deviceFrame } : {}),
           ...(current.kind === "diagram" && generated.kind === "diagram" ? { width: current.width, height: current.height } : {}),
@@ -559,6 +573,8 @@ export class ProductApiError extends Error {
 }
 
 type ArtifactDocument = { sourceFiles?: import("@societas/prototype-artifacts").GeneratedSourceFile[] } & (
+  | NativeArtifactDocument
+  | { kind: "unsupported"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string; envelope: Extract<ArtifactDocumentRead, { status: "unsupported" }> }
   | HtmlPrototypeDocument
   | { kind: "ui"; prototypeId: string; name: string; preset: "mobile" | "web"; experience?: UiExperience; deviceFrame?: string; defaultViewport: { width: number; height: number }; pageOrder: string[]; pages: Record<string, { id: string; name: string; width: number; height: number; state?: ArtifactUiPage["state"]; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }>; createdAt?: string; updatedAt?: string }
   | { kind: "diagram"; prototypeId: string; name: string; diagramType: DiagramType; nodeOrder: string[]; nodes: Record<string, Record<string, unknown>>; edgeOrder: string[]; edges: Record<string, Record<string, unknown>>; createdAt?: string; updatedAt?: string }
@@ -577,7 +593,7 @@ interface RevisionPayload {
     modelRoute: { providerId: string; modelId: string; displayName: string };
   };
 }
-interface PlacementPayload { elementId?: string; parentId?: string; transform?: { x?: number; y?: number }; width?: number; height?: number; locked?: boolean; bookmarked?: boolean; revision?: RevisionPayload }
+interface PlacementPayload { elementId?: string; elementRevision?: number; artifactHeadRevisionId?: string; parentId?: string; transform?: { x?: number; y?: number }; width?: number; height?: number; locked?: boolean; bookmarked?: boolean; revision?: RevisionPayload }
 interface DraftPayload { generationId: string; revision: RevisionPayload; placement?: PlacementPayload }
 
 function object(value: unknown): Record<string, unknown> {
@@ -603,8 +619,12 @@ function safeInteger(value: unknown): number {
 
 function revision(value: unknown): RevisionPayload {
   const record = object(value);
-  const document = object(record["document"]) as unknown as ArtifactDocument;
-  if (document.kind !== "ui" && document.kind !== "html" && document.kind !== "diagram" && document.kind !== "blank") throw new Error("Product API returned an unsupported artifact kind.");
+  const rawDocument = object(record["document"]);
+  let document = rawDocument as unknown as ArtifactDocument;
+  if (rawDocument["kind"] === "poster" || rawDocument["kind"] === "scene" || !["ui", "html", "diagram", "blank"].includes(String(rawDocument["kind"])) || rawDocument["schemaVersion"] !== undefined && rawDocument["schemaVersion"] !== 1) {
+    const read = readArtifactDocument(rawDocument);
+    document = read.status === "supported" ? read.document as ArtifactDocument : { kind: "unsupported", prototypeId: read.artifactId, name: read.name, envelope: read };
+  }
   const status = record["status"];
   if (status !== "draft" && status !== "kept") throw new Error("Product API returned an unsupported revision status.");
   const variantValue = record["variant"];
@@ -730,6 +750,8 @@ function placement(value: unknown): PlacementPayload {
   const transform = typeof record["transform"] === "object" && record["transform"] !== null ? object(record["transform"]) : undefined;
   return {
     ...(typeof record["elementId"] === "string" ? { elementId: record["elementId"] } : {}),
+    ...(record["elementRevision"] === undefined ? {} : { elementRevision: safeInteger(record["elementRevision"]) }),
+    ...(record["artifactHeadRevisionId"] === undefined ? {} : { artifactHeadRevisionId: string(record["artifactHeadRevisionId"]) }),
     ...(typeof record["parentId"] === "string" ? { parentId: record["parentId"] } : {}),
     ...(transform === undefined ? {} : { transform: { x: number(transform["x"]), y: number(transform["y"]) } }),
     width: number(record["width"]),
@@ -814,7 +836,10 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
   const x = placed.transform?.x ?? 0;
   const y = placed.transform?.y ?? 0;
   const base = {
-    id: document.prototypeId,
+    id: placed.elementId ?? document.prototypeId,
+    artifactId: document.prototypeId,
+    ...(placed.elementRevision === undefined ? {} : { elementRevision: placed.elementRevision }),
+    ...(placed.artifactHeadRevisionId === undefined ? {} : { artifactHeadRevisionId: placed.artifactHeadRevisionId }),
     ...(document.sourceFiles === undefined ? {} : { sourceFiles: structuredClone(document.sourceFiles) }),
     ...(placed.elementId === undefined ? {} : { boardElementId: placed.elementId }),
     artifactRevisionId: input.revisionId,
@@ -836,6 +861,9 @@ function prototypeFromRevision(input: RevisionPayload, placed: PlacementPayload 
     ...(placed.parentId === undefined ? {} : { frameId: placed.parentId }),
     ...(placed.bookmarked === true ? { bookmarked: true } : {}),
   } as const;
+  if (document.kind === "poster") return { ...base, kind: "poster", width: placed.width || 720, height: placed.height || 480, document: structuredClone(document) };
+  if (document.kind === "scene") return { ...base, kind: "scene", width: placed.width || 720, height: placed.height || 480, document: structuredClone(document) };
+  if (document.kind === "unsupported") return { ...base, kind: "unsupported", width: placed.width || 720, height: placed.height || 480, document: structuredClone(document.envelope) };
   if (document.kind === "html") {
     validatePrototypeArtifactDocument(document);
     return { ...base, kind: document.preset, ...(document.deviceFrame === undefined ? {} : { deviceFrame: document.deviceFrame }), html: { entrypoint: document.entrypoint, files: structuredClone(document.files), ...(document.purpose === undefined ? {} : { purpose: document.purpose }) }, defaultViewport: { ...document.defaultViewport }, activePageId: document.entrypoint,
@@ -883,6 +911,7 @@ export function workspaceSnapshotFromBody(
     if (placed.revision === undefined) throw new Error("Workspace placement is missing its artifact revision.");
     return prototypeFromRevision(placed.revision, placed);
   }) : [];
+  if (prototypes.some((prototype) => prototype.boardElementId === undefined) || new Set(prototypes.map((prototype) => prototype.id)).size !== prototypes.length) throw new Error("Workspace placements must have unique Board element identities.");
   const frameValues = body["frames"];
   const frames = Array.isArray(frameValues) ? frameValues.map(canvasFrame) : [];
   const board = object(body["board"]);
@@ -903,7 +932,8 @@ export function workspaceSnapshotFromBody(
     const progress = run["progress"] === undefined ? undefined : parseGenerationProgress(run["progress"]);
     const promptId = `${generationId}:prompt`;
     if (!conversations.some((entry) => entry.id === promptId)) conversations.push({ id: promptId, role: "user", text: prompt, createdAt });
-    const completed = prototypes.find((prototype) => prototype.id === prototypeId);
+    const placements = prototypes.filter((prototype) => prototype.artifactId === prototypeId);
+    const completed = placements.length === 1 ? placements[0] : placements.find((prototype) => prototype.id === run["placementId"]);
     if (completed !== undefined) {
       completed.generationId = generationId;
       completed.generationPlaceholderId = placeholderId;
@@ -914,7 +944,7 @@ export function workspaceSnapshotFromBody(
       if (!conversations.some((entry) => entry.id === resultId)) conversations.push({ id: resultId, role: "assistant", text: "Created an editable Draft.", createdAt: updatedAt, ...(progress === undefined ? {} : { generationProgress: progress }) });
       continue;
     }
-    if (completed !== undefined) continue;
+    if (placements.length > 0) continue;
     const anchor = object(run["anchor"]);
     if (typeof anchor["x"] !== "number" || !Number.isFinite(anchor["x"]) || typeof anchor["y"] !== "number" || !Number.isFinite(anchor["y"])) throw new Error("Saved generation position is invalid.");
     const presentation = generationPlaceholderForKind(kind as Parameters<typeof generationPlaceholderForKind>[0]);
@@ -943,7 +973,7 @@ export function workspaceSnapshotFromBody(
     });
     prototypes.push(placeholder);
   }
-  return {
+  return normalizeWorkspaceSnapshot({
     projectId,
     boardId: string(body["boardId"]),
     boardRevision: safeInteger(board["boardRevision"]),
@@ -953,16 +983,17 @@ export function workspaceSnapshotFromBody(
     prototypes,
     frames,
     conversations,
-  };
+  });
 }
 
 function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocument & { schemaVersion: 1; createdAt: string; updatedAt: string } {
+  if (!isLegacyPrototype(prototype)) throw new Error("Native and unsupported documents cannot be serialized through the legacy save protocol.");
   const createdAt = prototype.artifactCreatedAt ?? timestamp;
   const updatedAt = prototype.artifactUpdatedAt ?? createdAt;
   const sourceFiles = prototype.sourceFiles === undefined ? {} : { sourceFiles: structuredClone(prototype.sourceFiles) };
   if (prototype.kind === "mobile" || prototype.kind === "web") {
     const deviceFrame = prototype.deviceFrame === undefined ? {} : { deviceFrame: prototype.deviceFrame };
-    if (prototype.html !== undefined) return { ...sourceFiles, ...deviceFrame, schemaVersion: 1, kind: "html", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, entrypoint: prototype.html.entrypoint, files: structuredClone(prototype.html.files), ...(prototype.html.purpose === undefined ? {} : { purpose: prototype.html.purpose }), createdAt, updatedAt };
+    if (prototype.html !== undefined) return { ...sourceFiles, ...deviceFrame, schemaVersion: 1, kind: "html", prototypeId: prototype.artifactId, name: prototype.title, preset: prototype.kind, defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, entrypoint: prototype.html.entrypoint, files: structuredClone(prototype.html.files), ...(prototype.html.purpose === undefined ? {} : { purpose: prototype.html.purpose }), createdAt, updatedAt };
     const pages = Object.fromEntries(prototype.pages.map((page) => {
       const rootIds = page.rootNodeIds?.filter((rootId) => page.nodes.some((node) => node.id === rootId)) ?? page.nodes.filter((node) => node.parentId === undefined).map((node) => node.id);
       const root = page.nodes.find((node) => rootIds.includes(node.id)) ?? page.nodes.find((node) => node.kind === "container") ?? page.nodes[0];
@@ -985,14 +1016,14 @@ function artifactDocument(prototype: Prototype, timestamp: string): ArtifactDocu
       }));
       return [page.id, { id: page.id, name: page.name, width: page.width, height: page.height, ...(page.state === undefined ? {} : { state: page.state }), rootNodeIds: rootIds.length > 0 ? rootIds : root === undefined ? [] : [root.id], nodes }];
     }));
-    return { ...sourceFiles, ...deviceFrame, schemaVersion: 1, kind: "ui", prototypeId: prototype.id, name: prototype.title, preset: prototype.kind, ...(prototype.experience === undefined ? {} : { experience: structuredClone(prototype.experience) }), defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt, updatedAt };
+    return { ...sourceFiles, ...deviceFrame, schemaVersion: 1, kind: "ui", prototypeId: prototype.artifactId, name: prototype.title, preset: prototype.kind, ...(prototype.experience === undefined ? {} : { experience: structuredClone(prototype.experience) }), defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, pageOrder: prototype.pages.map((page) => page.id), pages, createdAt, updatedAt };
   }
   if (prototype.kind === "diagram") {
     const nodes = Object.fromEntries(prototype.nodes.map((node) => [node.id, { id: node.id, type: node.semanticType, label: node.label, x: node.x, y: node.y, width: node.width, height: node.height }]));
     const edges = Object.fromEntries(prototype.edges.map((edge) => [edge.id, { id: edge.id, sourceNodeId: edge.sourceId, targetNodeId: edge.targetId, kind: edge.kind, ...(edge.label === undefined ? {} : { label: edge.label }) }]));
-    return { ...sourceFiles, schemaVersion: 1, kind: "diagram", prototypeId: prototype.id, name: prototype.title, diagramType: prototype.diagramType, nodeOrder: prototype.nodes.map((node) => node.id), nodes, edgeOrder: prototype.edges.map((edge) => edge.id), edges, createdAt, updatedAt };
+    return { ...sourceFiles, schemaVersion: 1, kind: "diagram", prototypeId: prototype.artifactId, name: prototype.title, diagramType: prototype.diagramType, nodeOrder: prototype.nodes.map((node) => node.id), nodes, edgeOrder: prototype.edges.map((edge) => edge.id), edges, createdAt, updatedAt };
   }
-  return { ...sourceFiles, schemaVersion: 1, kind: "blank", prototypeId: prototype.id, name: prototype.title, createdAt, updatedAt };
+  return { ...sourceFiles, schemaVersion: 1, kind: "blank", prototypeId: prototype.artifactId, name: prototype.title, createdAt, updatedAt };
 }
 
 export function prototypeDocumentForContext(prototype: Prototype): PrototypeArtifactDocument {
@@ -1026,8 +1057,18 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
   const projectId = options.projectId ?? "project-demo";
   const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
   const now = options.now ?? (() => new Date().toISOString());
+  let knownPlacements: Prototype[] = [];
+  const rememberWorkspace = (snapshot: WorkspaceSnapshot) => {
+    knownPlacements = snapshot.prototypes;
+    return snapshot;
+  };
+  const assertLegacyWrite = (prototype: Prototype) => {
+    if (prototype.placementIdentityUnresolved || knownPlacements.filter((candidate) => candidate.artifactId === prototype.artifactId).length > 1) {
+      throw new Error("This action requires placement-aware saving. Other placements of this artifact were kept unchanged.");
+    }
+  };
   const request = async (path: string, init?: RequestInit, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void) => {
-    const response = await fetcher(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}${path}`, options.boardId), init);
+    const response = await fetcher(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}${path}`, options.boardId), { ...init, headers: { ...NATIVE_ARTIFACT_HEADERS, ...Object.fromEntries(new Headers(init?.headers).entries()) } });
     const result = await readGenerationResponse(response, onProgress, onInteraction);
     const body = result.body;
     if (result.statusCode >= 400) {
@@ -1093,14 +1134,37 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
   const load = async (): Promise<WorkspaceSnapshot> => {
     const snapshot = workspaceSnapshotFromBody(await request("/workspace"), projectId);
     if (options.boardId !== undefined && snapshot.boardId !== options.boardId) throw new Error("Loaded workspace belongs to another canvas.");
-    return snapshot;
+    return rememberWorkspace(snapshot);
   };
   return {
     loadWorkspace: load,
     async loadArtifactHistory(artifactId) {
       return artifactHistory(await request(`/artifacts/${encodeURIComponent(artifactId)}/revisions`), projectId);
     },
-    async restoreArtifactRevision(artifactId, sourceRevisionId, expectedCurrentRevisionId, current) {
+    async restoreArtifactRevision(artifactId, sourceRevisionId, expectedCurrentRevisionId, current, placementId) {
+      const candidates = current.prototypes.filter((prototype) => prototype.artifactId === artifactId);
+      const selected = placementId === undefined ? candidates.length === 1 ? candidates[0] : undefined : candidates.find((prototype) => prototype.id === placementId);
+      if (selected === undefined) throw new Error("Choose one Canvas placement to restore.");
+      if (selected.boardElementId !== undefined && selected.elementRevision !== undefined && options.boardId !== undefined) {
+        if (selected.artifactRevisionId === undefined) throw new Error("Placement revision identity is missing.");
+        const mutationId = nextClientId("placement-restore");
+        const body = await request("/placement-mutations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+          operation: "restore", mutationId, clientTimestamp: now(), sourceRevisionId, expectedHeadRevisionId: expectedCurrentRevisionId,
+          target: { placementId: selected.id, artifactId, revisionId: selected.artifactRevisionId, elementRevision: selected.elementRevision },
+        }) });
+        const restored = revision(body["revision"]);
+        const element = object(body["placement"]);
+        if (body["mutationId"] !== mutationId || body["operation"] !== "restore" || element["id"] !== selected.id
+          || element["artifactId"] !== artifactId || element["artifactRevisionId"] !== restored.revisionId
+          || restored.document.prototypeId !== artifactId || restored.restoredFromRevisionId !== sourceRevisionId
+          || element["elementRevision"] === undefined) throw new Error("Product API returned a different placement Restore target.");
+        const updated = prototypeFromRevision(restored, placement({ ...element, elementId: element["id"], artifactHeadRevisionId: restored.revisionId }), selected.generationId);
+        const workspace = rememberWorkspace({ ...current, boardRevision: safeInteger(body["boardRevision"]), prototypes: current.prototypes.map((prototype) => prototype.id === selected.id ? updated : prototype.artifactId === artifactId ? { ...prototype, artifactHeadRevisionId: restored.revisionId } : prototype) });
+        const history = artifactHistory(await request(`/artifacts/${encodeURIComponent(artifactId)}/revisions`), projectId);
+        return { restoredRevisionId: restored.revisionId, history, workspace };
+      }
+      if (candidates.length !== 1) throw new Error("This server cannot restore an individual Canvas placement.");
+      assertLegacyWrite(selected);
       const body = await request(
         `/artifacts/${encodeURIComponent(artifactId)}/revisions/${encodeURIComponent(sourceRevisionId)}/restore`,
         {
@@ -1121,8 +1185,8 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       if (history.artifactId !== artifactId || history.currentRevisionId !== restored.revisionId) {
         throw new Error("Product API returned an inconsistent restored artifact head.");
       }
-      const workspace = workspaceSnapshotFromBody(body, projectId, current);
-      const placements = workspace.prototypes.filter((prototype) => prototype.id === artifactId);
+      const workspace = rememberWorkspace(workspaceSnapshotFromBody(body, projectId, current));
+      const placements = workspace.prototypes.filter((prototype) => prototype.artifactId === artifactId);
       if (placements.length === 0 || placements.some((prototype) => prototype.artifactRevisionId !== restored.revisionId)) {
         throw new Error("Product API did not repin every restored Canvas placement.");
       }
@@ -1192,12 +1256,33 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     },
     async saveDraft(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
-      const placement = draftPlacement(prototype);
-      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/save`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement, ...((prototype.kind === "web" || prototype.kind === "mobile") && prototype.html === undefined ? { uiExperienceVersion: 1 } : {}) }) });
+      if (prototype.artifactHeadRevisionId !== undefined && prototype.artifactHeadRevisionId !== prototype.artifactRevisionId) throw new Error("This placement is pinned to history. Fork it before saving edits.");
+      if (prototype.boardElementId !== undefined && prototype.elementRevision !== undefined && options.boardId !== undefined) {
+        const mutationId = nextClientId("placement-save");
+        const body = await request("/placement-mutations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+          operation: "save", mutationId, clientTimestamp: now(),
+          target: { placementId: prototype.id, artifactId: prototype.artifactId, revisionId: prototype.artifactRevisionId, elementRevision: prototype.elementRevision },
+          expectedHeadRevisionId: prototype.artifactRevisionId,
+          document: artifactDocument(prototype, now()),
+        }) });
+        const saved = revision(body["revision"]);
+        const element = object(body["placement"]);
+        if (body["mutationId"] !== mutationId || body["operation"] !== "save" || element["id"] !== prototype.id
+          || element["artifactId"] !== prototype.artifactId || element["artifactRevisionId"] !== saved.revisionId
+          || saved.document.prototypeId !== prototype.artifactId || element["elementRevision"] === undefined) throw new Error("Product API returned a different placement save target.");
+        const placed = placement({ ...element, elementId: element["id"], artifactHeadRevisionId: saved.revisionId });
+        const updated = prototypeFromRevision(saved, placed, prototype.generationId);
+        knownPlacements = knownPlacements.map((candidate) => candidate.id === updated.id ? updated : candidate);
+        return { prototype: updated, boardId: options.boardId, boardRevision: safeInteger(body["boardRevision"]) };
+      }
+      assertLegacyWrite(prototype);
+      const savedPlacement = draftPlacement(prototype);
+      const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/save`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement: savedPlacement, ...((prototype.kind === "web" || prototype.kind === "mobile") && prototype.html === undefined ? { uiExperienceVersion: 1 } : {}) }) });
       const saved = revision(body["draft"]);
+      if (saved.document.prototypeId !== prototype.artifactId) throw new Error("Product API returned a different artifact save target.");
       return {
         prototype: {
-          ...prototypeFromRevision(saved, { transform: placement, ...placement }, prototype.generationId),
+          ...prototypeFromRevision(saved, { elementId: prototype.boardElementId ?? prototype.id, elementRevision: prototype.elementRevision, transform: savedPlacement, ...savedPlacement }, prototype.generationId),
           boardElementId: prototype.boardElementId,
           ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
           ...(prototype.bookmarked === undefined ? {} : { bookmarked: prototype.bookmarked }),
@@ -1209,11 +1294,13 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     },
     async keep(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
+      assertLegacyWrite(prototype);
       const placement = draftPlacement(prototype);
       const body = await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/keep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: artifactDocument(prototype, now()), placement, ...((prototype.kind === "web" || prototype.kind === "mobile") && prototype.html === undefined ? { uiExperienceVersion: 1 } : {}) }) });
       const kept = revision(body["draft"]);
+      if (kept.document.prototypeId !== prototype.artifactId) throw new Error("Product API returned a different artifact Keep target.");
       return {
-        ...prototypeFromRevision(kept, { transform: placement, ...placement }, prototype.generationId),
+        ...prototypeFromRevision(kept, { elementId: prototype.boardElementId ?? prototype.id, elementRevision: prototype.elementRevision, transform: placement, ...placement }, prototype.generationId),
         boardElementId: prototype.boardElementId,
         ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
         ...(prototype.bookmarked === undefined ? {} : { bookmarked: prototype.bookmarked }),
@@ -1221,14 +1308,15 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     },
     async discard(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
+      assertLegacyWrite(prototype);
       await request(`/drafts/${encodeURIComponent(prototype.artifactRevisionId)}/discard`, { method: "POST" });
     },
     async organize(organization, current) {
-      return workspaceSnapshotFromBody(await request("/canvas-organization", {
+      return rememberWorkspace(workspaceSnapshotFromBody(await request("/canvas-organization", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(organization),
-      }), projectId, current);
+      }), projectId, current));
     },
   };
 }

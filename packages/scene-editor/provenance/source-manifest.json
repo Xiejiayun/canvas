@@ -1,0 +1,97 @@
+{
+  "source": "https://github.com/Xiejiayun/scene",
+  "revision": "a01b663a4083b8d2de67855de0c3e7cfb3182dc7",
+  "files": [
+    {
+      "sourcePath": "packages/view-scene/src/comment-layer.tsx",
+      "path": "src/comment-layer.tsx",
+      "originalPath": "provenance/upstream/src/comment-layer.tsx.source",
+      "sourceSha256": "b0cdd862e8c3af835035455230fa526707a1b8b9a2cd55b6e9d2374b5e62c35a",
+      "adaptedSha256": "b3b8cbc266e402ed7a7f8f73de1e179b2b673eb2aee301c209478ab524e4330d"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/editor.tsx",
+      "path": "src/editor.tsx",
+      "originalPath": "provenance/upstream/src/editor.tsx.source",
+      "sourceSha256": "e10143423a0c9ea54bf4c5d99f4efe9d263f92b35ce3750bf21fa22734b7378d",
+      "adaptedSha256": "36a4efcd88dbacc10874c88936c7fb52c5389df7db11016424de3b80dcb86578"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/object-tree.tsx",
+      "path": "src/object-tree.tsx",
+      "originalPath": "provenance/upstream/src/object-tree.tsx.source",
+      "sourceSha256": "bc2c9fabefc5a23e0fb1f43d4b6321a0f855d3f5f9146eb39c693e8d7c7c93df",
+      "adaptedSha256": "08790c1d8ba7914452751886d194c51db15c4e5cd496f8904d43a264dea09ac1"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/session.ts",
+      "path": "src/session.ts",
+      "originalPath": "provenance/upstream/src/session.ts.source",
+      "sourceSha256": "1eec2dce3f369f48f210c710e2a411fa449784f63330ed3b68a9b8b882b98c75",
+      "adaptedSha256": "d77239468d0444f2d558aa5f408510353f6340a41be6bad951a94cd6d17076c1"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/styles.css",
+      "path": "src/styles.css",
+      "originalPath": "provenance/upstream/src/styles.css.source",
+      "sourceSha256": "03cc530f867e95aba5a721e77c4251a7fa4a467ce0035087480903fe140cc9a5",
+      "adaptedSha256": "21b8a290ed251585b9d69d02704e4e2bb9757061368456e7fc050cea80a90635"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/viewport.ts",
+      "path": "src/viewport.ts",
+      "originalPath": "provenance/upstream/src/viewport.ts.source",
+      "sourceSha256": "18af0a601093af2c6cae2c5da77e10238d1b3f7711cd02441d2c6b1872651ecf",
+      "adaptedSha256": "4ce89b2da14da49fc8760ef2116949da0b6db4b37732201b0bebf0ebe5e0a217"
+    },
+    {
+      "sourcePath": "tests/view-scene/object-tree.test.ts",
+      "path": "test/object-tree.test.ts",
+      "originalPath": "provenance/upstream/test/object-tree.test.ts.source",
+      "sourceSha256": "24f71118fea5c4a613e29b3afe1d868b88e8b9dd40267cdf869e07dbfd719858",
+      "adaptedSha256": "c401e5bea47b7347c4fef1510c782de5b919dd8e8eeb4eaedac39e29ff208965"
+    },
+    {
+      "sourcePath": "tests/view-scene/viewport.test.ts",
+      "path": "test/viewport.test.ts",
+      "originalPath": "provenance/upstream/test/viewport.test.ts.source",
+      "sourceSha256": "96fe436e68e9f20c15a464d8ce6b1854f7c257a4a213af220a01a6ebdbbbc26b",
+      "adaptedSha256": "bdca735102ba7b95cf64d63374416f4503d8d9c194d1f0be31ae1ef30bea0fac"
+    },
+    {
+      "sourcePath": "tests/glb-fixtures.ts",
+      "path": "test/glb-fixtures.ts",
+      "originalPath": "provenance/upstream/test/glb-fixtures.ts.source",
+      "sourceSha256": "bfde5d9577ea479070c9a01f2ff96e80bb84ffc70b44cd3975717cd18d90f7ae",
+      "adaptedSha256": "bfde5d9577ea479070c9a01f2ff96e80bb84ffc70b44cd3975717cd18d90f7ae"
+    },
+    {
+      "sourcePath": "tests/fixtures/triangle.glb",
+      "path": "test/fixtures/triangle.glb",
+      "originalPath": "provenance/upstream/test/fixtures/triangle.glb.source",
+      "sourceSha256": "70f7ee5aa52adcd5d9c6405a7108f50b5422e1a3ffac84f57c79f1ebe4c85d23",
+      "adaptedSha256": "70f7ee5aa52adcd5d9c6405a7108f50b5422e1a3ffac84f57c79f1ebe4c85d23"
+    },
+    {
+      "sourcePath": "tests/fixtures/hierarchy-box.glb",
+      "path": "test/fixtures/hierarchy-box.glb",
+      "originalPath": "provenance/upstream/test/fixtures/hierarchy-box.glb.source",
+      "sourceSha256": "d2a2de3b6a5f06f63f7c0171b7597e3a05a197c6f344148a32b0fdeb5cac428c",
+      "adaptedSha256": "d2a2de3b6a5f06f63f7c0171b7597e3a05a197c6f344148a32b0fdeb5cac428c"
+    },
+    {
+      "sourcePath": "tests/fixtures/two-scenes.glb",
+      "path": "test/fixtures/two-scenes.glb",
+      "originalPath": "provenance/upstream/test/fixtures/two-scenes.glb.source",
+      "sourceSha256": "f8ebc020bd03691a957fdbbbc5dc9721460c0dc17440173d1a9396fb6f007811",
+      "adaptedSha256": "f8ebc020bd03691a957fdbbbc5dc9721460c0dc17440173d1a9396fb6f007811"
+    }
+  ],
+  "excluded": [
+    "interactive.ts",
+    "thumbnail.ts",
+    "view.ts (UniDocs bootstrap)",
+    "archive.ts (already in scene-core)",
+    "Operator/server/UniDocs protocols"
+  ]
+}

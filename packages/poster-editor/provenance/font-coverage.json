@@ -1,0 +1,53 @@
+{
+  "generator": "fontkit@2.0.4",
+  "fonts": [
+    {
+      "id": "noto-regular",
+      "file": "NotoSansSC-Regular.subset.otf",
+      "byteLength": 2002388,
+      "sha256": "bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8"
+    },
+    {
+      "id": "noto-bold",
+      "file": "NotoSansSC-Bold.subset.otf",
+      "byteLength": 1989020,
+      "sha256": "70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a"
+    },
+    {
+      "id": "bodoni-regular",
+      "file": "BodoniModa-Regular.ttf",
+      "byteLength": 58732,
+      "sha256": "0a02b2f64428a8e690dcf27b34aa01b2b675fb0a5ea6edd2ee89e378174b49d9"
+    },
+    {
+      "id": "bodoni-bold",
+      "file": "BodoniModa-Bold.ttf",
+      "byteLength": 58856,
+      "sha256": "039733b213ada30705532bd3d4e974c19059ea34e3418fd78342aac571daa1d1"
+    },
+    {
+      "id": "dm-regular",
+      "file": "DMSans-Regular.ttf",
+      "byteLength": 56756,
+      "sha256": "0b3b3e2bc9d636a29a1f64f01d65c6d30b1c3b4ed2c05be3f732bc340b65136e"
+    },
+    {
+      "id": "dm-bold",
+      "file": "DMSans-Bold.ttf",
+      "byteLength": 56656,
+      "sha256": "dc8e71c07e0eb450758b9b0aebc5fbf1f528ce983b1231359e564763eaa904da"
+    },
+    {
+      "id": "noto-serif-regular",
+      "file": "NotoSerifSC-Variable.subset.woff2",
+      "byteLength": 2975852,
+      "sha256": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae"
+    },
+    {
+      "id": "noto-serif-bold",
+      "file": "NotoSerifSC-Variable.subset.woff2",
+      "byteLength": 2975852,
+      "sha256": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import type {
 } from "@societas/prototype-artifacts";
 import type { PosterContent } from "@societas/poster-core";
 import type { SceneDocument } from "@societas/scene-core";
+import type { PosterResourceOrigins } from "./resource-origins.js";
 
 interface NativeArtifactDocument<K extends "poster" | "scene", Content> {
   schemaVersion: 1;
@@ -17,7 +18,7 @@ interface NativeArtifactDocument<K extends "poster" | "scene", Content> {
   content: Content;
 }
 
-export type PosterArtifactDocument = NativeArtifactDocument<"poster", PosterContent>;
+export type PosterArtifactDocument = NativeArtifactDocument<"poster", PosterContent> & { resourceOrigins?: PosterResourceOrigins };
 export type SceneArtifactDocument = NativeArtifactDocument<"scene", SceneDocument>;
 export type EditableArtifactDocument = PrototypeArtifactDocument | PosterArtifactDocument | SceneArtifactDocument;
 export type ArtifactKind = EditableArtifactDocument["kind"];

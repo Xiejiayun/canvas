@@ -11,6 +11,11 @@ import { reject } from "./errors.js";
 
 export function validateInvariants(board: BoardDocument): void {
   const { elements, orderByParent } = board;
+  for (const [elementId, revision] of Object.entries(board.deletedElementRevisions ?? {})) {
+    if (Object.hasOwn(elements, elementId) || !Number.isSafeInteger(revision) || revision < 2) {
+      reject("invariant_violation", "deleted element revisions must be valid and absent from live elements", { elementId });
+    }
+  }
 
   // 1. Every ordered child ID exists and appears exactly once across all orders.
   const seen = new Set<ID>();

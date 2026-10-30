@@ -1,0 +1,7 @@
+.canvas-poster-editor { position: relative; width: 100%; height: 100%; min-height: 480px; isolation: isolate; overflow: hidden; }
+@scope (.canvas-poster-editor) {
+  .poster-editor { height: 100%; min-height: 480px; }
+  .poster-host-error { background: #fdf4f3; color: #a33d39; padding: 12px 18px; }
+  .poster-host-loading { display: grid; place-items: center; min-height: 360px; color: #55544c; }
+}
+.canvas-poster-preview { min-height: 0; height: auto; }

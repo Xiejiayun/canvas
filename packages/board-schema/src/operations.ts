@@ -50,6 +50,16 @@ export interface DeleteElementsOperation extends OperationBase {
   elementIds: ID[];
 }
 
+/** Produced from accepted history by the trusted undo service, never a client payload. */
+export interface RestoreElementsOperation extends OperationBase {
+  type: "restoreElements";
+  elements: Array<{
+    element: BoardElement;
+    expectedDeletedRevision: number;
+    index: number;
+  }>;
+}
+
 export interface TransformElementsOperation extends OperationBase {
   type: "transformElements";
   transforms: Array<{
@@ -86,6 +96,7 @@ export type BoardOperation =
   | CreateElementOperation
   | UpdateElementFieldsOperation
   | DeleteElementsOperation
+  | RestoreElementsOperation
   | TransformElementsOperation
   | ReparentElementsOperation
   | ReorderChildrenOperation
@@ -112,6 +123,7 @@ export type TransactionSource =
   | "human"
   | "agent-apply"
   | "undo"
+  | "redo"
   | "migration"
   | "system";
 

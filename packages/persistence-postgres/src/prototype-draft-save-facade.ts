@@ -1,6 +1,7 @@
 import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-service";
 import { BoardService } from "@societas/board-service";
 import type { BoardCommand, ID } from "@societas/board-schema";
+import { assertLegacyPlacementCompatibility, assertWorkspaceArtifactCompatibility } from "@societas/editable-artifact-contracts";
 import type {
   PrototypeArtifactRecord,
   PrototypeArtifactRevisionRecord,
@@ -57,6 +58,14 @@ export class PostgresPrototypeDraftSaveFacade {
         }
 
         const bound = bindSqlClientToTransaction(tx);
+        if (input.board !== undefined) {
+          const current = await new PostgresPersistenceAdapter(bound).getLatestBoardSnapshot(input.board.command.boardId);
+          if (current !== undefined) {
+            const store = new PostgresPrototypeArtifactStore(bound);
+            await assertWorkspaceArtifactCompatibility(store, current.document, current.document.projectId, undefined);
+            await assertLegacyPlacementCompatibility(store, current.document);
+          }
+        }
         if (input.revision !== undefined) {
           await new PostgresPrototypeArtifactStore(bound).saveArtifactRevision(
             input.revision.artifact,

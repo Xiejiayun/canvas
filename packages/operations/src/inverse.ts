@@ -5,6 +5,7 @@ import {
   type BoardTransaction,
   type ID,
   type ReparentElementsOperation,
+  type RestoreElementsOperation,
   type RootKey,
   ROOT_PARENT,
 } from "@societas/board-schema";
@@ -19,11 +20,12 @@ const SUPPORTED_OPERATION_TYPES = new Set([
   "reparentElements",
   "reorderChildren",
   "replaceArtifactRevision",
+  "deleteElements",
+  "restoreElements",
 ]);
 
 const KNOWN_OPERATION_TYPES = new Set([
   ...SUPPORTED_OPERATION_TYPES,
-  "deleteElements",
   "setBoardContext",
 ]);
 
@@ -129,6 +131,37 @@ function inverseForReparent(
   return operations;
 }
 
+function deletedEntries(
+  before: BoardDocument,
+  elementIds: readonly ID[],
+  operationId: ID,
+): RestoreElementsOperation["elements"] {
+  const removed = new Set<ID>();
+  const collect = (id: ID): void => {
+    if (removed.has(id)) return;
+    requireElement(before, id, operationId);
+    removed.add(id);
+    for (const child of before.orderByParent[id] ?? []) collect(child);
+  };
+  elementIds.forEach(collect);
+  const entries: RestoreElementsOperation["elements"] = [];
+  // Restore parents before descendants and siblings in original order. Input
+  // delete IDs can be in any order, including both a parent and its child.
+  const visit = (key: ParentKey): void => {
+    (before.orderByParent[key] ?? []).forEach((id, index) => {
+      const element = requireElement(before, id, operationId);
+      if (removed.has(id)) entries.push({
+        element: structuredClone(element),
+        expectedDeletedRevision: element.elementRevision + 1,
+        index,
+      });
+      if (before.orderByParent[id] !== undefined) visit(id);
+    });
+  };
+  visit(ROOT_PARENT);
+  return entries;
+}
+
 function inverseForOperation(
   operation: BoardOperation,
   beforeOperation: BoardDocument,
@@ -149,6 +182,12 @@ function inverseForOperation(
       const fields: Record<string, unknown> = {};
       for (const field of Object.keys(operation.fields)) {
         if (!Object.prototype.hasOwnProperty.call(elementRecord, field)) {
+          // Legacy placements omitted false flags. Restore their visible
+          // semantics without an untyped delete or an undefined JSON value.
+          if (field === "bookmarked" || (element.type === "frame" && field === "collapsed")) {
+            fields[field] = false;
+            continue;
+          }
           reject(
             "unsupported_inverse",
             "update introduced an optional field that cannot yet be removed by typed operations",
@@ -222,6 +261,19 @@ function inverseForOperation(
       ];
     }
     case "deleteElements":
+      return [{
+        operationId: inverseOperationId(operation.operationId, "restore"),
+        schemaVersion: 1,
+        type: "restoreElements",
+        elements: deletedEntries(beforeOperation, operation.elementIds, operation.operationId),
+      }];
+    case "restoreElements":
+      return [{
+        operationId: inverseOperationId(operation.operationId, "delete"),
+        schemaVersion: 1,
+        type: "deleteElements",
+        elementIds: operation.elements.map(({ element }) => element.id),
+      }];
     case "setBoardContext":
       return reject("unsupported_inverse", "operation requires a dedicated restore capability", {
         operationId: operation.operationId,
@@ -476,7 +528,36 @@ function assertOperationEligible(
       }
       break;
     }
-    case "deleteElements":
+    case "deleteElements": {
+      const entries = deletedEntries(beforeOperation, operation.elementIds, operation.operationId);
+      const removedIds = new Set(entries.map(({ element }) => element.id));
+      const parentKeys = new Set<ParentKey>();
+      for (const { element, expectedDeletedRevision } of entries) {
+        if (currentBoard.elements[element.id] !== undefined
+          || currentBoard.deletedElementRevisions?.[element.id] !== expectedDeletedRevision) {
+          conflict("deleted element was restored or changed after acceptance", { operationId: operation.operationId, elementId: element.id });
+        }
+        const key = parentKey(element);
+        if (!removedIds.has(key)) {
+          if (key !== ROOT_PARENT && currentBoard.elements[key] === undefined) {
+            conflict("deleted element parent is no longer available", { operationId: operation.operationId, parentKey: key });
+          }
+          parentKeys.add(key);
+        }
+      }
+      for (const key of parentKeys) assertOrderEquals(expectedAfter, currentBoard, key, operation.operationId);
+      break;
+    }
+    case "restoreElements": {
+      for (const { element } of operation.elements) {
+        const { expected } = expectedElement(expectedAfter, currentBoard, element.id, operation.operationId);
+        if (!deepEqual(subtreeSnapshot(expectedAfter, element.id), subtreeSnapshot(currentBoard, element.id))) {
+          conflict("restored element or its descendants changed after acceptance", { operationId: operation.operationId, elementId: element.id });
+        }
+        assertRelativePositionUnchanged(expectedAfter, currentBoard, expected, operation.operationId);
+      }
+      break;
+    }
     case "setBoardContext":
       return reject("unsupported_inverse", "operation requires a dedicated restore capability", {
         operationId: operation.operationId,
@@ -515,6 +596,7 @@ export function assertInverseEligible(
     actorId: originalTransaction.actor.actorId,
     acceptedBoardSequence: originalTransaction.boardSequence,
     acceptedAt: originalTransaction.acceptedAt,
+    allowElementRestore: originalTransaction.source === "undo" || originalTransaction.source === "redo",
   };
   const inverseOperations = generateInverseOperations(
     beforeBoard,

@@ -30,7 +30,10 @@ const CURRENT_STATE_KEYS = new Set([
 ]);
 const CURRENT_STATE_TYPES = new Set(["artifact", "context", "designSystem"]);
 
-const OPERATION_KEYS: Record<BoardOperation["type"], ReadonlySet<string>> = {
+const OPERATION_KEYS: Record<BoardOperation["type"], ReadonlySet<string> | undefined> = {
+  // Only trusted history can restore a deleted identity. Candidate proposals
+  // must never be able to reserve or resurrect Board element revisions.
+  restoreElements: undefined,
   createElement: new Set([
     "operationId",
     "schemaVersion",

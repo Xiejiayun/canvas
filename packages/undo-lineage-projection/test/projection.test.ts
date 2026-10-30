@@ -100,6 +100,22 @@ test("ordinary requestedIntent remains an active original transaction", async ()
   assert.equal((await result.store.getLineage("original-agent"))?.state, "active");
 });
 
+test("trusted redo sources and repeated cycles replay without moving a later lineage backward", async () => {
+  const events = [
+    event(1, transaction("original", "human", 1)),
+    event(2, transaction("undo1", "undo", 2), "undo:original"),
+    event(3, transaction("redo1", "redo", 3), "redo:original"),
+    event(4, transaction("undo2", "undo", 4), "undo:original"),
+    event(5, transaction("redo2", "redo", 5), "redo:original"),
+  ];
+  const { store } = await projectUndoLineageFromOutbox(events);
+  const latest = await store.getLineage("original");
+  assert.equal(latest?.redoTransactionId, "redo2");
+  await projectUndoLineageFromOutbox(events, { store });
+  assert.deepEqual(await store.getLineage("original"), latest);
+  await assert.rejects(projectUndoLineageFromOutbox([event(6, transaction("forged", "redo", 6))]), /redo transaction requires/);
+});
+
 test("non-transaction events and migration or system transactions are skipped", async () => {
   const nonTransaction = {
     ...event(1, transaction("ignored-event", "human", 1)),

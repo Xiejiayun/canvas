@@ -96,7 +96,7 @@ export function buildCanvasSearchIndex(prototypes: Prototype[], frames: CanvasFr
           bookmarked: false,
         }));
       }
-    } else {
+    } else if (prototype.kind === "blank") {
       for (const node of prototype.nodes) {
         index.push(result({
           id: `object:${prototype.id}:${node.id}`,

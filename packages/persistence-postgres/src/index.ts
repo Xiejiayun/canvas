@@ -30,6 +30,7 @@ export type {
 } from "./agent-orchestration-store.js";
 export { PostgresCandidateStore } from "./candidate-adapter.js";
 export { PostgresCandidateApplyFacade } from "./candidate-apply-facade.js";
+export type { CandidateApplyNativeOptions } from "./candidate-apply-facade.js";
 export type {
   CandidateArtifactDiff,
   CandidateArtifactObjectDiff,
@@ -66,6 +67,7 @@ export { bindSqlClientToTransaction, createPgSqlClient } from "./sql-client.js";
 export { listOutboxEventsAfter, listProjectOutboxEventsAfter } from "./outbox-operations.js";
 export {
   PostgresPrototypeArtifactStore,
+  PostgresEditableArtifactStore,
   PrototypeArtifactStoreError,
 } from "./prototype-artifact-store.js";
 export {
@@ -179,6 +181,8 @@ export type {
   ProjectContextSaveResult,
 } from "./project-context-save-facade.js";
 export type { SqlClient, SqlExecutor, SqlResult, SqlRow } from "./sql-client.js";
+export { PostgresPlacementMutationFacade, PostgresArtifactMutationFacade, PlacementMutationError, placementContentHash } from "./placement-mutation-facade.js";
+export type { PlacementMutationScope, PlacementMutationContext, PlacementMutationOptions } from "./placement-mutation-facade.js";
 export {
   PostgresUserModelConnectionStore,
   UserModelConnectionStoreError,
@@ -224,6 +228,8 @@ export {
   recoverUndoLineageProjection,
 } from "./undo-lineage-adapter.js";
 export type { UndoLineageRecoveryResult } from "./undo-lineage-adapter.js";
+export { BoardHistoryError, parseBoardHistoryMutation, PostgresBoardHistoryFacade } from "./board-history-facade.js";
+export type { BoardHistoryAction, BoardHistoryMutation, BoardHistoryMutationResult, BoardHistoryEntry, BoardHistoryPage } from "./board-history-facade.js";
 export {
   ImageArtifactStoreError,
   PostgresImageArtifactStore,
@@ -234,6 +240,11 @@ export type {
 } from "./image-artifact-store.js";
 export { CanvasStoreError, PostgresCanvasStore } from "./canvas-store.js";
 export type { CanvasRecord, CanvasSummary } from "./canvas-store.js";
+export { ArtifactLibraryReadError, PostgresArtifactLibraryReader } from "./artifact-library-reader.js";
+export type { ArtifactLibraryReadScope } from "./artifact-library-reader.js";
+export { ArtifactResourceStoreError, PostgresArtifactResourceStore, ARTIFACT_UPLOAD_LIFETIME_MS, ARTIFACT_DRAFT_LIFETIME_MS } from "./artifact-resource-store.js";
+export type { ArtifactResourceActorScope, ArtifactResourceStoreOptions, AuthorizedArtifactResource } from "./artifact-resource-store.js";
+export { PostgresArtifactDraftStore } from "./artifact-draft-store.js";
 export { PostgresGitHubCopilotConnectionStore } from "./github-copilot-connection-store.js";
 export type {
   ConnectGitHubCopilotInput,
@@ -244,3 +255,6 @@ export type {
   SaveGitHubCopilotSettingsInput,
   StoredGitHubCopilotConnection,
 } from "./github-copilot-connection-store.js";
+export { assertActiveWorkflowRunLease } from "./workflow-run-store.js";
+export { NativeExportStoreError, PostgresNativeExportStore, nativeExportHash } from "./native-export-store.js";
+export type { NativeExportActor, NativeExportAuthorization, NativeExportClaim, NativeExportSource, NativeExportStoreOptions } from "./native-export-store.js";

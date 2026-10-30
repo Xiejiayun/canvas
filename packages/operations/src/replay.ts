@@ -48,6 +48,7 @@ export function replay(
       actorId: tx.actor.actorId,
       acceptedBoardSequence: tx.boardSequence,
       acceptedAt: tx.acceptedAt,
+      allowElementRestore: tx.source === "undo" || tx.source === "redo",
     }).board;
     lastSeq = tx.boardSequence;
   }

@@ -7,18 +7,23 @@ import {
   parseDiagramRenderRequest,
   parseUiRenderRequest,
   parseHtmlAppInspectionRequest,
+  parseNativeRenderRequest, NativeRenderProtocolError, NATIVE_RENDER_MAX_BODY_BYTES,
 } from "@societas/browser-protocol";
+import { NativeExportValidationError } from "@societas/editable-artifact-contracts/native-exports";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import type { BrowserSessionManager } from "./session-manager.js";
 import type { UiRenderer } from "./ui-renderer.js";
 import { LibrsvgDiagramRenderer, type DiagramRenderer } from "./diagram-renderer.js";
+import { NativeRendererError, type NativeRenderer } from "./native-renderer.js";
 
 export interface BrowserRunnerServerOptions {
   token: string;
   manager: BrowserSessionManager;
   renderer: UiRenderer;
   diagramRenderer?: DiagramRenderer;
+  nativeRenderer?: NativeRenderer;
+  maximumNativeRequests?: number;
   logger?: boolean;
 }
 
@@ -37,6 +42,9 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
   if (options.token.length < 24) throw new Error("Browser runner token must contain at least 24 characters.");
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 256 * 1024 });
   const diagramRenderer = options.diagramRenderer ?? new LibrsvgDiagramRenderer();
+  const maximumNativeRequests = options.maximumNativeRequests ?? 2;
+  if (!Number.isSafeInteger(maximumNativeRequests) || maximumNativeRequests < 1 || maximumNativeRequests > 4) throw new Error("Native request capacity must be 1 through 4.");
+  let nativeRequests = 0;
   app.get("/health", async () => ({ status: "ok" }));
   app.addHook("onRequest", async (request, reply) => {
     if (request.url === "/health") return;
@@ -106,6 +114,33 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
       } });
     }
   });
+  app.post("/v1/native-renders", {
+    bodyLimit: NATIVE_RENDER_MAX_BODY_BYTES,
+    // Reserve before Fastify reads a possibly 20 MiB body. Durable jobs retry
+    // capacity failures; never retain an in-memory queue of full native payloads.
+    onRequest: async (_request, reply) => {
+      if (options.nativeRenderer === undefined) return reply.code(503).send({ error: { code: "native_renderer_unavailable", message: "Native renderer is unavailable." } });
+      if (nativeRequests >= maximumNativeRequests) return reply.code(503).send({ error: { code: "native_renderer_busy", message: "Native renderer is busy." } });
+      nativeRequests++;
+      let released = false;
+      const release = () => { if (!released) { released = true; nativeRequests--; } };
+      reply.raw.once("finish", release); reply.raw.once("close", release);
+    },
+  }, async (request, reply) => {
+    const controller = new AbortController();
+    const aborted = () => controller.abort();
+    const closed = () => { if (!reply.raw.writableEnded) controller.abort(); };
+    request.raw.once("aborted", aborted); reply.raw.once("close", closed);
+    try { return await options.nativeRenderer!.render(parseNativeRenderRequest(request.body), controller.signal); }
+    catch (error) {
+      const clientError = error instanceof NativeRenderProtocolError || error instanceof NativeExportValidationError;
+      const code = error instanceof NativeRendererError ? error.code : clientError ? "invalid_native_render" : "native_render_failed";
+      return reply.code(code === "native_renderer_busy" ? 503 : clientError ? 400 : 422).send({ error: {
+        code, message: errorMessage(error, "Native rendering failed."),
+        ...(error instanceof NativeRendererError && error.details !== undefined ? { details: error.details } : {}),
+      } });
+    } finally { request.raw.removeListener("aborted", aborted); reply.raw.removeListener("close", closed); }
+  });
   app.post("/v1/html-app-inspections", { bodyLimit: 7_000_000 }, async (request, reply) => {
     const controller = new AbortController();
     const aborted = () => controller.abort();
@@ -125,7 +160,7 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
     }
   });
   app.addHook("onClose", async () => {
-    await Promise.all([options.manager.closeAll(), options.renderer.close(), diagramRenderer.close()]);
+    await Promise.all([options.manager.closeAll(), options.renderer.close(), diagramRenderer.close(), options.nativeRenderer?.close()]);
   });
   return app;
 }

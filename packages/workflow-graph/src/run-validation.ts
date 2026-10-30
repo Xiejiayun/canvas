@@ -364,6 +364,9 @@ export function assertWorkflowGraphRunnable(graph: unknown): asserts graph is Wo
   }
   const incoming = new Set(graph.edges.map((edge) => `${edge.targetBlockId}\u0000${edge.targetPortId}`));
   for (const block of graph.blocks) {
+    if (block.kind === "native-edit" && (block.config.placementId.length === 0 || block.config.intent.trim().length === 0)) {
+      fail("missing_input", `$.blocks.${block.blockId}.config`, "requires a saved native target and edit instructions before execution");
+    }
     for (const port of WORKFLOW_BLOCK_PORTS[block.kind].inputs) {
       if (port.required && !incoming.has(`${block.blockId}\u0000${port.portId}`)) {
         fail(

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  assertWorkflowGraphRunnable,
   WORKFLOW_EXPORT_FORMATS,
   topologicalWorkflowBlockIds,
   validateWorkflowGraphDocument,
@@ -12,6 +13,41 @@ import {
 } from "../src/index.js";
 
 const NOW = "2026-07-31T10:00:00.000Z";
+
+test("native Workflow exports validate fixed document options without extending legacy format options", () => {
+  const exportBlock = block("export", "export", 200);
+  for (const config of [
+    { format: "glb" }, { format: "scene", nativeOptions: {} }, { format: "poster", nativeOptions: {} },
+    { format: "png", nativeOptions: { viewId: "saved-view", width: 1600, height: 1200 } },
+    { format: "pdf", nativeOptions: { pageIds: ["p2", "p1"], quality: 0.9 } },
+  ]) assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({ blocks: [{ ...exportBlock, config } as WorkflowBlock], edges: [] })));
+  for (const config of [
+    { format: "html", nativeOptions: {} }, { format: "glb", nativeOptions: { url: "https://example.com" } },
+    { format: "png", nativeOptions: { viewId: "saved-view", width: 9000, height: 1200 } },
+    { format: "pdf", nativeOptions: { pageIds: ["p1", "p1"] } },
+  ]) assert.throws(() => validateWorkflowGraphDocument(graph({ blocks: [{ ...exportBlock, config } as WorkflowBlock], edges: [] })));
+});
+
+test("native editing pins a target, bounds its selection, and keeps incomplete drafts unexecutable", () => {
+  const edit = block("native", "native-edit", 0);
+  assert.equal(edit.kind, "native-edit");
+  if (edit.kind !== "native-edit") throw new Error("Expected native edit");
+  const value = graph({ blocks: [block("input", "input", 0), edit, block("review", "review", 200)], edges: [
+    edge("context", "input", "value", "native", "context"), edge("result", "native", "artifact", "review", "artifact"),
+  ] });
+  assert.doesNotThrow(() => assertWorkflowGraphRunnable(value));
+  for (const patch of [
+    { artifactId: "" }, { revisionId: "" }, { boardId: "\n" }, { scope: "selection", objectIds: [] },
+    { scope: "selection", objectIds: ["node", "node"] }, { scope: "page", pageId: "" },
+    { scope: "document", objectIds: ["node"] }, { resourceUrl: "https://example.com/font" },
+  ]) {
+    assert.throws(() => validateWorkflowGraphDocument({ ...value, blocks: [{ ...edit, config: { ...edit.config, ...patch } }], edges: [] }));
+  }
+  const draft = graph({ blocks: [{ ...edit, config: { ...edit.config, boardId: "", placementId: "", artifactId: "", revisionId: "" } }], edges: [] });
+  assert.doesNotThrow(() => validateWorkflowGraphDocument(draft));
+  assert.throws(() => assertWorkflowGraphRunnable(draft), /saved native target/);
+  assert.doesNotThrow(() => assertWorkflowGraphRunnable(graph({ blocks: [{ ...edit, config: { ...edit.config, scope: "selection", objectIds: ["node"] } }], edges: [] })));
+});
 
 function block(blockId: string, kind: WorkflowBlock["kind"], x: number): WorkflowBlock {
   const base = { blockId, kind, label: blockId, position: { x, y: 80 } };
@@ -77,6 +113,7 @@ function block(blockId: string, kind: WorkflowBlock["kind"], x: number): Workflo
   };
   if (kind === "prototype") return { ...base, kind, config: { intent: "Create a UI" } };
   if (kind === "diagram") return { ...base, kind, config: { intent: "Create a diagram" } };
+  if (kind === "native-edit") return { ...base, kind, config: { intent: "Edit title", boardId: "board-1", placementId: "p1", artifactId: "poster-1", revisionId: "rev-1", scope: "document", pageId: "", objectIds: [] } };
   if (kind === "review") return { ...base, kind, config: { rubric: "Check clarity" } };
   return { ...base, kind, config: { format: "png" } };
 }
@@ -220,7 +257,7 @@ test("Deep Research closes models, search scopes, documents, and bounded loop de
 });
 
 test("Export closes editable PPTX, DOCX, and XLSX alongside rendered PDF, self-contained HTML, React ZIP, and native formats", () => {
-  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx"]);
+  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx", "jpeg", "poster", "glb", "scene"]);
   const exportBlock = block("export", "export", 0);
   assert.ok(exportBlock.kind === "export");
   for (const format of WORKFLOW_EXPORT_FORMATS) {

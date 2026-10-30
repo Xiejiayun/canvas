@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.20.0@sha256:26147acbda4f14c5add9946e2fd2ed543fc402884fd75146bd342a7f6271dc1d
+
 FROM node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43 AS build
 
 ENV PNPM_HOME=/pnpm
@@ -8,14 +10,16 @@ WORKDIR /workspace
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/browser-runner/package.json apps/browser-runner/package.json
-COPY packages/browser-protocol/package.json packages/browser-protocol/package.json
+COPY --parents packages/*/package.json ./
 RUN pnpm install --frozen-lockfile
 
 COPY tsconfig.base.json eslint.config.mjs ./
 COPY apps/browser-runner apps/browser-runner
-COPY packages/browser-protocol packages/browser-protocol
+COPY packages packages
 # Refresh manifest-only workspace copies after adding their source.
 RUN pnpm install --frozen-lockfile --offline \
+  && pnpm artifacts:prepare \
+  && pnpm install --frozen-lockfile --offline --ignore-scripts \
   && pnpm --filter @societas/browser-runner build \
   && pnpm --filter @societas/browser-runner deploy --prod /opt/browser-runner
 
@@ -23,7 +27,10 @@ FROM mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4b
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends librsvg2-bin tini \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && test -x /usr/bin/Xvfb \
+  && test -f /usr/lib/x86_64-linux-gnu/dri/swrast_dri.so \
+  && test -f /usr/lib/x86_64-linux-gnu/libEGL_mesa.so.0
 
 # Browsers and application dependencies are already installed; package managers
 # are build-time tools. Remove their complete distributions and command aliases.
@@ -43,6 +50,7 @@ RUN rm -rf /usr/lib/node_modules/npm /usr/lib/node_modules/corepack /usr/lib/nod
 ENV BROWSER_RUNNER_ALLOW_PRIVATE_NETWORK=false
 ENV BROWSER_RUNNER_MAX_SESSIONS=4
 ENV BROWSER_RUNNER_UI_ENGINE=firefox
+ENV BROWSER_RUNNER_NATIVE_ENGINE=firefox
 ENV HOME=/tmp/browser-runner-home
 ENV HOST=127.0.0.1
 ENV NODE_ENV=production

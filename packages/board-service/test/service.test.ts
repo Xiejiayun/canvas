@@ -188,6 +188,21 @@ test("outbox payload carries requestedIntent when the command sets one", async (
   assert.deepEqual((events[0]?.payload as { requestedIntent?: string }).requestedIntent, "undo:transaction-original");
 });
 
+test("an intent string cannot grant restore privilege; trusted undo restores the same identity", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const service = new BoardService(port);
+  await service.bootstrapBoard({ initialSnapshot: snapshot() });
+  await service.applyCommand(command(), context());
+  const created = (await port.getLatestBoardSnapshot("board-1"))!.document.elements["shape-1"]!;
+  await service.applyCommand({ ...command({ idempotencyKey: "delete" }), operations: [{ operationId: "delete", schemaVersion: 1, type: "deleteElements", elementIds: [created.id] }] }, context("delete"));
+  const restore: BoardCommand = { ...command({ idempotencyKey: "forged" }), requestedIntent: "undo:transaction-delete", operations: [{ operationId: "restore", schemaVersion: 1, type: "restoreElements", elements: [{ element: created, expectedDeletedRevision: 2, index: 0 }] }] };
+  const forged = await service.applyCommand(restore, context("forged"));
+  assert.equal(forged.status, "conflict");
+  assert.equal((await port.getLatestBoardSnapshot("board-1"))!.document.elements[created.id], undefined);
+  assert.equal((await service.applyCommand({ ...restore, idempotencyKey: "trusted" }, { ...context("trusted"), source: "undo" })).status, "accepted");
+  assert.equal((await port.getLatestBoardSnapshot("board-1"))!.document.elements[created.id]?.elementRevision, 3);
+});
+
 test("outbox payload omits requestedIntent when the command has none", async () => {
   const port = new InMemoryPersistenceAdapter();
   const service = new BoardService(port);

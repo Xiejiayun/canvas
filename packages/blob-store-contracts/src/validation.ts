@@ -167,6 +167,9 @@ function validateBlobScopeAt(input: unknown, path: string, expectedClass: BlobCl
       && ownerKind !== "code_project_revision"
       && ownerKind !== "research_source_revision"
       && ownerKind !== "image_revision"
+      && ownerKind !== "artifact_upload"
+      && ownerKind !== "artifact_revision"
+      && ownerKind !== "artifact_draft"
     ) {
       fail("invalid_value", `${path}.ownerKind`, "is unsupported");
     }
@@ -177,7 +180,7 @@ function validateBlobScopeAt(input: unknown, path: string, expectedClass: BlobCl
     requiredString(value, "revisionId", path);
     const attemptId = optionalString(value, "attemptId", path);
     const outputKind = requiredString(value, "outputKind", path);
-    if (!(["bundle", "source_index", "selection_handle", "diagnostic", "capture", "zip", "prototype_document", "agent_node_output"] as const).includes(outputKind as never)) {
+    if (!(["bundle", "source_index", "selection_handle", "diagnostic", "capture", "zip", "prototype_document", "native_document", "agent_node_output"] as const).includes(outputKind as never)) {
       fail("invalid_value", `${path}.outputKind`, "is unsupported");
     }
     if (outputKind === "agent_node_output" && attemptId === undefined) {

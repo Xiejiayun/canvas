@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { createBlankPrototype, createMobilePrototype, type WorkspaceSnapshot } from "./model";
-import { AUTOMATIC_LAYOUT_MAX_ROW_WIDTH, canReloadFailedInitialGeneration, createInitialWorkspaceState, nextAutomaticPrototypeAnchor, workspaceReducer } from "./workspace-state";
+import { AUTOMATIC_LAYOUT_MAX_ROW_WIDTH, canReloadFailedInitialGeneration, createInitialWorkspaceState, nextAutomaticPrototypeAnchor, prototypeMutationTarget, workspaceReducer, type WorkspaceState } from "./workspace-state";
+
+function mutationTargetFor(state: WorkspaceState, prototypeId = state.selection.prototypeId) {
+  const prototype = state.prototypes.find((candidate) => candidate.id === prototypeId);
+  if (prototype === undefined) throw new Error(`Missing placement ${prototypeId}`);
+  return state.saveInFlight !== undefined && state.saveInFlight.prototypeId === prototypeId ? state.saveInFlight.target : prototypeMutationTarget(state, prototype);
+}
 
 function snapshot(): WorkspaceSnapshot {
   return {
@@ -28,15 +34,15 @@ describe("workspace reducer", () => {
     const state = workspaceReducer(createInitialWorkspaceState({ ...snapshot(), boardId: "board-1", boardRevision: 1, contextRevisionId: "context-1" }), {
       type: "generationStarted", placeholderId: "pending", anchor: { x: 800, y: 0 }, label: "Second diagram",
     });
-    const prototype = { ...createMobilePrototype("second", "Second artifact", { x: 800, y: 0 }), boardElementId: "element-2", artifactRevisionId: "revision-2" };
+    const prototype = { ...createMobilePrototype("second", "Second artifact", { x: 800, y: 0 }), id: "element-2", boardElementId: "element-2", artifactRevisionId: "revision-2" };
     const completed = workspaceReducer(state, {
       type: "generationResolved", placeholderId: "pending", prototype,
       boardId: "board-1", boardRevision: 2, contextRevisionId: "context-2",
       prompt: { id: "prompt", role: "user", text: "Generate another artifact", createdAt: "now" },
       response: { id: "reply", role: "assistant", text: "Created", createdAt: "now" },
     });
-    expect(completed).toMatchObject({ boardId: "board-1", boardRevision: 2, contextRevisionId: "context-2", selection: { prototypeId: "second" } });
-    expect(completed.prototypes.find((item) => item.id === "second")).toMatchObject({ boardElementId: "element-2", artifactRevisionId: "revision-2" });
+    expect(completed).toMatchObject({ boardId: "board-1", boardRevision: 2, contextRevisionId: "context-2", selection: { prototypeId: "element-2" } });
+    expect(completed.prototypes.find((item) => item.id === "element-2")).toMatchObject({ artifactId: "second", boardElementId: "element-2", artifactRevisionId: "revision-2" });
     expect(completed.busyGenerationIds).toEqual([]);
   });
 
@@ -337,7 +343,7 @@ describe("workspace reducer", () => {
     expect(canReloadFailedInitialGeneration({ ...failed, hasLocalOnlyChanges: true })).toBe(false);
     expect(canReloadFailedInitialGeneration({ ...failed, busyGenerationIds: ["pending"] })).toBe(false);
     expect(canReloadFailedInitialGeneration({ ...failed, pendingSavePrototypeIds: ["pending"] })).toBe(false);
-    expect(canReloadFailedInitialGeneration({ ...failed, saveInFlight: { prototypeId: "pending", editSequence: 1 } })).toBe(false);
+    expect(canReloadFailedInitialGeneration({ ...failed, saveInFlight: { prototypeId: "pending", editSequence: 1, target: mutationTargetFor(failed, "pending") } })).toBe(false);
     expect(canReloadFailedInitialGeneration({ ...failed, saveErrorPrototypeIds: ["pending"] })).toBe(false);
   });
 
@@ -367,13 +373,14 @@ describe("workspace reducer", () => {
     initialSnapshot.boardRevision = 1;
     const first = initialSnapshot.prototypes[0]!;
     first.boardElementId = "element-a";
-    const second = { ...createMobilePrototype("artifact-b", "Artifact B", { x: 2000, y: 0 }), boardElementId: "element-b", artifactRevisionId: "b-r1" };
+    first.id = "element-a";
+    const second = { ...createMobilePrototype("artifact-b", "Artifact B", { x: 2000, y: 0 }), id: "element-b", boardElementId: "element-b", artifactRevisionId: "b-r1" };
     initialSnapshot.prototypes.push(second);
     let state = createInitialWorkspaceState(initialSnapshot);
     state = workspaceReducer(state, { type: "renamePrototype", value: "Manual A" });
     const editSequence = state.editSequenceByPrototype[first.id]!;
-    state = workspaceReducer(state, { type: "saveDraftStarted", prototypeId: first.id, editSequence });
-    state = workspaceReducer(state, { type: "saveDraftResolved", prototypeId: first.id, editSequence, prototype: { ...state.prototypes[0]!, artifactRevisionId: "a-r2", version: 2 }, boardRevision: 2 });
+    state = workspaceReducer(state, { type: "saveDraftStarted", target: mutationTargetFor(state, first.id), prototypeId: first.id, editSequence });
+    state = workspaceReducer(state, { type: "saveDraftResolved", target: mutationTargetFor(state, first.id), prototypeId: first.id, editSequence, prototype: { ...state.prototypes[0]!, artifactRevisionId: "a-r2", version: 2 }, boardRevision: 2 });
     state = workspaceReducer(state, { type: "selectPrototype", prototypeId: second.id });
     state = workspaceReducer(state, {
       type: "artifactRevisionsReconciled", basePrototypes: [second],
@@ -387,8 +394,8 @@ describe("workspace reducer", () => {
     expect(undone.pendingSavePrototypeIds).toEqual([first.id]);
     expect(undone.selection.prototypeId).toBe(second.id);
     const undoSequence = undone.editSequenceByPrototype[first.id]!;
-    const savingUndo = workspaceReducer(undone, { type: "saveDraftStarted", prototypeId: first.id, editSequence: undoSequence });
-    const savedUndo = workspaceReducer(savingUndo, { type: "saveDraftResolved", prototypeId: first.id, editSequence: undoSequence, prototype: { ...undone.prototypes[0]!, artifactRevisionId: "a-r3", version: 3 } });
+    const savingUndo = workspaceReducer(undone, { type: "saveDraftStarted", target: mutationTargetFor(undone, first.id), prototypeId: first.id, editSequence: undoSequence });
+    const savedUndo = workspaceReducer(savingUndo, { type: "saveDraftResolved", target: mutationTargetFor(savingUndo, first.id), prototypeId: first.id, editSequence: undoSequence, prototype: { ...undone.prototypes[0]!, artifactRevisionId: "a-r3", version: 3 } });
     const redone = workspaceReducer(workspaceReducer(savedUndo, { type: "selectPrototype" }), { type: "redo" });
     expect(redone.prototypes[0]).toMatchObject({ title: "Manual A", artifactRevisionId: "a-r3", version: 3 });
     expect(redone.prototypes[1]).toEqual(appliedSecond);
@@ -418,8 +425,8 @@ describe("workspace reducer", () => {
 
   it("keeps or reverts the selected draft", () => {
     const initial = createInitialWorkspaceState(snapshot());
-    const kept = workspaceReducer(initial, { type: "keepSelected" });
-    const reverted = workspaceReducer(initial, { type: "revertSelected" });
+    const kept = workspaceReducer(initial, { type: "keepSelected", target: mutationTargetFor(initial) });
+    const reverted = workspaceReducer(initial, { type: "revertSelected", target: mutationTargetFor(initial) });
 
     expect(kept.prototypes[0]?.status).toBe("kept");
     expect(kept.syncStatus).toBe("local");
@@ -439,9 +446,9 @@ describe("workspace reducer", () => {
     const edited = workspaceReducer(selected, { type: "updateSelectedNode", fields: { text: "Durable edit" } });
     const sequence = edited.editSequenceByPrototype[prototype.id];
     if (sequence === undefined) throw new Error("Expected edit sequence");
-    const saving = workspaceReducer(edited, { type: "saveDraftStarted", prototypeId: prototype.id, editSequence: sequence });
+    const saving = workspaceReducer(edited, { type: "saveDraftStarted", target: mutationTargetFor(edited, prototype.id), prototypeId: prototype.id, editSequence: sequence });
     const savedPrototype = { ...saving.prototypes[0]!, artifactRevisionId: "revision-2", artifactUpdatedAt: "2026-07-31T08:01:00.000Z", version: 2 };
-    const saved = workspaceReducer(saving, { type: "saveDraftResolved", prototypeId: prototype.id, editSequence: sequence, prototype: savedPrototype, boardId: "board-1", boardRevision: 4, contextRevisionId: "context-4" });
+    const saved = workspaceReducer(saving, { type: "saveDraftResolved", target: mutationTargetFor(saving, prototype.id), prototypeId: prototype.id, editSequence: sequence, prototype: savedPrototype, boardId: "board-1", boardRevision: 4, contextRevisionId: "context-4" });
 
     expect(edited.syncStatus).toBe("local");
     expect(edited.pendingSavePrototypeIds).toEqual([prototype.id]);
@@ -501,10 +508,10 @@ describe("workspace reducer", () => {
     if (prototype === undefined) throw new Error("Expected prototype fixture");
     const moved = workspaceReducer(initial, { type: "movePrototype", prototypeId: prototype.id, x: 100, y: 120 });
     const firstSequence = moved.editSequenceByPrototype[prototype.id]!;
-    const saving = workspaceReducer(moved, { type: "saveDraftStarted", prototypeId: prototype.id, editSequence: firstSequence });
+    const saving = workspaceReducer(moved, { type: "saveDraftStarted", target: mutationTargetFor(moved, prototype.id), prototypeId: prototype.id, editSequence: firstSequence });
     const movedAgain = workspaceReducer(saving, { type: "movePrototype", prototypeId: prototype.id, x: 200, y: 240 });
     const savedPrototype = { ...moved.prototypes[0]!, artifactRevisionId: "revision-2", version: 2 };
-    const resolved = workspaceReducer(movedAgain, { type: "saveDraftResolved", prototypeId: prototype.id, editSequence: firstSequence, prototype: savedPrototype });
+    const resolved = workspaceReducer(movedAgain, { type: "saveDraftResolved", target: mutationTargetFor(movedAgain, prototype.id), prototypeId: prototype.id, editSequence: firstSequence, prototype: savedPrototype });
 
     expect(resolved.prototypes[0]).toMatchObject({ x: 200, y: 240, artifactRevisionId: "revision-2", version: 2 });
     expect(resolved.pendingSavePrototypeIds).toEqual([prototype.id]);
@@ -553,7 +560,7 @@ describe("workspace reducer", () => {
   it.each([false, true])("keeps a second generation when an earlier workspace refresh resolves (completed=%s)", (completedBeforeRefresh) => {
     const snapshot = durableSnapshot();
     const initial = createInitialWorkspaceState(snapshot);
-    const generated = { ...createMobilePrototype("second", "Second generation", { x: 900, y: 0 }), artifactRevisionId: "second-revision", boardElementId: "second-element" };
+    const generated = { ...createMobilePrototype("second", "Second generation", { x: 900, y: 0 }), artifactRevisionId: "second-revision", id: "second-element", boardElementId: "second-element" };
     const resolved = {
       type: "generationResolved" as const, placeholderId: "pending-second", prototype: generated,
       prompt: { id: "second-prompt", role: "user" as const, text: "Create another App", createdAt: "now" },
@@ -567,10 +574,10 @@ describe("workspace reducer", () => {
       expect(state.busyGenerationIds).toEqual(["pending-second"]);
       state = workspaceReducer(state, resolved);
     }
-    expect(state.prototypes.map((prototype) => prototype.id)).toEqual(["mobile-1", "second"]);
+    expect(state.prototypes.map((prototype) => prototype.id)).toEqual(["mobile-1", "second-element"]);
     expect(state.prototypes[1]).toMatchObject({ title: generated.title, pages: generated.pages });
     expect(state.busyGenerationIds).toEqual([]);
-    expect(state.selection.prototypeId).toBe("second");
+    expect(state.selection.prototypeId).toBe("second-element");
   });
 
   it("keeps concurrent edits and their save state when a workspace refresh resolves", () => {
@@ -578,7 +585,7 @@ describe("workspace reducer", () => {
     const initial = createInitialWorkspaceState(snapshot);
     const edited = workspaceReducer(initial, { type: "movePrototype", prototypeId: "mobile-1", x: 500, y: 600 });
     const sequence = edited.editSequenceByPrototype["mobile-1"]!;
-    const saving = workspaceReducer(edited, { type: "saveDraftStarted", prototypeId: "mobile-1", editSequence: sequence });
+    const saving = workspaceReducer(edited, { type: "saveDraftStarted", target: mutationTargetFor(edited, "mobile-1"), prototypeId: "mobile-1", editSequence: sequence });
     const state = { ...saving, saveErrorPrototypeIds: ["mobile-1"], hasLocalOnlyChanges: true };
     const reconciled = workspaceReducer(state, { type: "workspaceReconciled", snapshot, basePrototypes: initial.prototypes });
     expect(reconciled.prototypes[0]).toEqual(state.prototypes[0]);
@@ -636,7 +643,7 @@ describe("workspace reducer", () => {
     const remote = { ...createMobilePrototype("remote-deleted", "Remote deletion", { x: 900, y: 0 }), artifactRevisionId: "remote-revision" };
     snapshot.prototypes.push(remote);
     const initial = createInitialWorkspaceState(snapshot);
-    const deleted = workspaceReducer(initial, { type: "revertSelected" });
+    const deleted = workspaceReducer(initial, { type: "revertSelected", target: mutationTargetFor(initial) });
     const reconciled = workspaceReducer(deleted, {
       type: "workspaceReconciled", basePrototypes: initial.prototypes,
       snapshot: { ...snapshot, prototypes: [snapshot.prototypes[0]!] },
@@ -677,6 +684,7 @@ describe("workspace reducer", () => {
     snapshot.projectName = "Independent QA session";
     const qa = snapshot.prototypes[0]!;
     qa.boardElementId = "qa-element";
+    qa.id = "qa-element";
     qa.x = 87;
     qa.y = 42;
     qa.generationSources = [{ title: "GitHub", url: "https://github.com/github/copilot-sdk" }];
@@ -684,7 +692,7 @@ describe("workspace reducer", () => {
     const selectedNodeId = qa.pages[0]!.nodes[1]!.id;
     const initial = createInitialWorkspaceState(snapshot);
     const selected = { ...initial, selection: { prototypeId: qa.id, nodeIds: [selectedNodeId] }, focusedPrototypeId: qa.id, viewport: { x: 25, y: 30, zoom: 0.8 } };
-    const older = { ...createMobilePrototype("older", "Older board surface", { x: 0, y: 0 }), boardElementId: "older-element", artifactRevisionId: "older-revision" };
+    const older = { ...createMobilePrototype("older", "Older board surface", { x: 0, y: 0 }), id: "older-element", boardElementId: "older-element", artifactRevisionId: "older-revision" };
     const revised = structuredClone({ ...qa, artifactRevisionId: "revision-4", version: 4, title: "Edited QA artifact", x: 0, y: 0, sourceFiles: [{ path: "qa-notes.txt", content: "updated source" }] });
     revised.pages[0]!.nodes[1]!.text = "Applied node text";
     delete revised.generationSources;
@@ -707,6 +715,7 @@ describe("workspace reducer", () => {
     snapshot.boardId = "board-1";
     snapshot.boardRevision = 4;
     snapshot.prototypes[0]!.boardElementId = "element-1";
+    snapshot.prototypes[0]!.id = "element-1";
     const initial = createInitialWorkspaceState(snapshot);
     const action = { type: "artifactRevisionsReconciled" as const, snapshot, basePrototypes: snapshot.prototypes, response: { id: "applied", role: "assistant" as const, text: "Applied", createdAt: "now" } };
     for (const state of [
@@ -724,10 +733,11 @@ describe("workspace reducer", () => {
     snapshot.boardRevision = 3;
     const qa = snapshot.prototypes[0]!;
     qa.boardElementId = "qa-element";
+    qa.id = "qa-element";
     const initial = createInitialWorkspaceState(snapshot);
     const edited = workspaceReducer(initial, { type: "renamePrototype", value: "New local edit" });
     const sequence = edited.editSequenceByPrototype[qa.id]!;
-    const saving = workspaceReducer(edited, { type: "saveDraftStarted", prototypeId: qa.id, editSequence: sequence });
+    const saving = workspaceReducer(edited, { type: "saveDraftStarted", target: mutationTargetFor(edited, qa.id), prototypeId: qa.id, editSequence: sequence });
     const reconciled = workspaceReducer(saving, {
       type: "artifactRevisionsReconciled",
       snapshot: { ...snapshot, boardRevision: 4, prototypes: [{ ...qa, artifactRevisionId: "revision-4", title: "Applied candidate" }] },
@@ -740,7 +750,7 @@ describe("workspace reducer", () => {
     expect(reconciled.saveInFlight).toBeUndefined();
     expect(reconciled.syncStatus).toBe("error");
     expect(reconciled.conversations.at(-1)?.text).toContain("local edits were kept");
-    expect(workspaceReducer(reconciled, { type: "saveDraftResolved", prototypeId: qa.id, editSequence: sequence, prototype: { ...qa, artifactRevisionId: "stale-save" } })).toBe(reconciled);
+    expect(workspaceReducer(reconciled, { type: "saveDraftResolved", target: mutationTargetFor(reconciled, qa.id), prototypeId: qa.id, editSequence: sequence, prototype: { ...qa, artifactRevisionId: "stale-save" } })).toBe(reconciled);
   });
 
   it("retains unrelated pending edits and the active page while applying only targeted revisions", () => {
@@ -749,9 +759,10 @@ describe("workspace reducer", () => {
     snapshot.boardRevision = 3;
     const qa = snapshot.prototypes[0]!;
     qa.boardElementId = "qa-element";
+    qa.id = "qa-element";
     if (qa.kind !== "mobile") throw new Error("Expected UI fixture");
     qa.activePageId = qa.pages.at(-1)!.id;
-    const other = { ...createMobilePrototype("other", "Other session surface", { x: 2000, y: 0 }), artifactRevisionId: "other-r1", boardElementId: "other-element" };
+    const other = { ...createMobilePrototype("other", "Other session surface", { x: 2000, y: 0 }), artifactRevisionId: "other-r1", id: "other-element", boardElementId: "other-element" };
     snapshot.prototypes.push(other);
     const initial = createInitialWorkspaceState(snapshot);
     const edited = workspaceReducer(initial, { type: "movePrototype", prototypeId: other.id, x: 2400, y: 100 });
@@ -775,12 +786,13 @@ describe("workspace reducer", () => {
     snapshot.contextRevisionId = "context-4";
     const qa = snapshot.prototypes[0]!;
     qa.boardElementId = "qa-element";
-    const other = { ...createMobilePrototype("other", "Other surface", { x: 2000, y: 0 }), artifactRevisionId: "other-r1", boardElementId: "other-element" };
+    qa.id = "qa-element";
+    const other = { ...createMobilePrototype("other", "Other surface", { x: 2000, y: 0 }), artifactRevisionId: "other-r1", id: "other-element", boardElementId: "other-element" };
     snapshot.prototypes.push(other);
     const initial = createInitialWorkspaceState(snapshot);
     const edited = workspaceReducer(initial, { type: "movePrototype", prototypeId: other.id, x: 2400, y: 100 });
     const sequence = edited.editSequenceByPrototype[other.id]!;
-    const saving = workspaceReducer(edited, { type: "saveDraftStarted", prototypeId: other.id, editSequence: sequence });
+    const saving = workspaceReducer(edited, { type: "saveDraftStarted", target: mutationTargetFor(edited, other.id), prototypeId: other.id, editSequence: sequence });
     const reconciled = workspaceReducer(saving, {
       type: "artifactRevisionsReconciled",
       snapshot: { ...snapshot, boardRevision: 6, contextRevisionId: "context-6", prototypes: [{ ...qa, artifactRevisionId: "qa-r6" }, other] },
@@ -789,7 +801,7 @@ describe("workspace reducer", () => {
     });
     for (const boardId of ["board-1", undefined]) {
       const acknowledged = workspaceReducer(reconciled, {
-        type: "saveDraftResolved", prototypeId: other.id, editSequence: sequence,
+        type: "saveDraftResolved", target: mutationTargetFor(reconciled, other.id), prototypeId: other.id, editSequence: sequence,
         prototype: { ...other, artifactRevisionId: "other-r2", version: 2 },
         boardId, boardRevision: 5, contextRevisionId: "context-5",
       });
@@ -799,7 +811,7 @@ describe("workspace reducer", () => {
       expect(acknowledged.prototypes[1]).toMatchObject({ x: 2400, y: 100, artifactRevisionId: "other-r2", version: 2 });
     }
     const newer = workspaceReducer(reconciled, {
-      type: "saveDraftResolved", prototypeId: other.id, editSequence: sequence,
+      type: "saveDraftResolved", target: mutationTargetFor(reconciled, other.id), prototypeId: other.id, editSequence: sequence,
       prototype: { ...other, artifactRevisionId: "other-r3", version: 3 },
       boardId: "board-1", boardRevision: 7, contextRevisionId: "context-7",
     });
@@ -812,8 +824,8 @@ describe("workspace reducer", () => {
     if (prototype === undefined) throw new Error("Expected prototype fixture");
     const moved = workspaceReducer(initial, { type: "movePrototype", prototypeId: prototype.id, x: 100, y: 120 });
     const sequence = moved.editSequenceByPrototype[prototype.id]!;
-    const saving = workspaceReducer(moved, { type: "saveDraftStarted", prototypeId: prototype.id, editSequence: sequence });
-    const failed = workspaceReducer(saving, { type: "saveDraftFailed", prototypeId: prototype.id, editSequence: sequence });
+    const saving = workspaceReducer(moved, { type: "saveDraftStarted", target: mutationTargetFor(moved, prototype.id), prototypeId: prototype.id, editSequence: sequence });
+    const failed = workspaceReducer(saving, { type: "saveDraftFailed", target: mutationTargetFor(saving, prototype.id), prototypeId: prototype.id, editSequence: sequence });
     const retried = workspaceReducer(failed, { type: "movePrototype", prototypeId: prototype.id, x: 140, y: 160 });
 
     expect(failed.syncStatus).toBe("error");

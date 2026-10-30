@@ -12,6 +12,7 @@ import {
   reject,
 } from "@societas/candidate-apply";
 import { BoardService } from "@societas/board-service";
+import { assertWorkspaceArtifactCompatibility } from "@societas/editable-artifact-contracts";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
 import { PostgresCandidateArtifactMaterializer } from "./candidate-artifact-materializer.js";
@@ -27,6 +28,15 @@ import {
 import { reserveCandidateForApply } from "./candidate-operations.js";
 import { bindSqlClientToTransaction } from "./sql-client.js";
 import type { SqlClient, SqlExecutor } from "./sql-client.js";
+import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
+import type { NativeCandidateMaterializationOptions } from "./native-candidate-materializer.js";
+
+export interface CandidateApplyNativeOptions extends NativeCandidateMaterializationOptions {
+  artifactCapabilities?: unknown;
+  authorize(tx: SqlExecutor, boardId: string): Promise<void>;
+  /** Locks an enclosing execution authority before Canvas/Board locks and rechecks before commit. */
+  beforeApply?(tx: SqlExecutor): Promise<void>;
+}
 
 const APPLY_COLUMNS =
   "actor_id, candidate_set_id, idempotency_key, request_hash, result, " +
@@ -78,6 +88,7 @@ export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
   constructor(
     client: SqlClient,
     immutableStateResolver: CandidateApplyImmutableStateResolver,
+    private readonly native?: CandidateApplyNativeOptions,
   ) {
     this.#client = client;
     this.#immutableStateResolver = immutableStateResolver;
@@ -90,6 +101,11 @@ export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
     const parsed = parseApplyCandidateSetInput(input);
 
     return this.#client.transaction(async (tx) => {
+      await this.native?.beforeApply?.(tx);
+      if (this.native !== undefined) {
+        await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`canvas-lifecycle:${JSON.stringify([this.native.tenantId, this.native.projectId, deps.boardId])}`]);
+        await this.native.authorize(tx, deps.boardId);
+      }
       const bound = bindSqlClientToTransaction(tx);
       const adapter = new PostgresPersistenceAdapter(bound);
       const candidateStore = new PostgresCandidateStore(bound);
@@ -98,12 +114,17 @@ export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
         tx,
         adapter,
         this.#immutableStateResolver,
+        this.native === undefined ? undefined : async (document) => {
+          await this.native!.authorize(tx, deps.boardId);
+          if (document.projectId !== this.native!.projectId) reject("candidate_base_mismatch", "Candidate Board does not belong to this Project.");
+          await assertWorkspaceArtifactCompatibility(new PostgresEditableArtifactStore(bound), document, this.native!.projectId, this.native!.artifactCapabilities);
+        },
       );
       const idempotencyStore = new TransactionBoundApplyIdempotencyStore(
         tx,
         deps.boardContext.acceptedAt,
       );
-      const artifactMaterializer = new PostgresCandidateArtifactMaterializer(bound);
+      const artifactMaterializer = new PostgresCandidateArtifactMaterializer(bound, this.native);
 
       const reservation = await reserveCandidateForApply(
         tx,
@@ -121,7 +142,7 @@ export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
         });
       }
 
-      return applyCandidateSet(parsed, {
+      const result = await applyCandidateSet(parsed, {
         candidateStore,
         boardApply,
         currentState,
@@ -132,6 +153,8 @@ export class PostgresCandidateApplyFacade implements CandidateApplyAtomicPort {
         clientTimestamp: deps.clientTimestamp,
         boardContext: deps.boardContext,
       });
+      await this.native?.beforeApply?.(tx);
+      return result;
     });
   }
 }

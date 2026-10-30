@@ -18,16 +18,22 @@
     "start": "electron .",
     "test": "vitest run",
     "test:html-inspector": "node scripts/html-app-inspection-smoke.mjs",
+    "test:native-artifacts": "node scripts/native-artifact-smoke.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "undici": "7.29.0"
   },
   "devDependencies": {
+    "@societas/blob-store-contracts": "workspace:*",
+    "@societas/board-schema": "workspace:*",
     "@societas/browser-protocol": "workspace:*",
+    "@societas/editable-artifact-contracts": "workspace:*",
+    "@societas/poster-core": "workspace:*",
     "@societas/product": "workspace:*",
     "@societas/product-runtime": "workspace:*",
     "@societas/prototype-artifacts": "workspace:*",
+    "@societas/scene-core": "workspace:*",
     "electron": "43.4.0",
     "electron-builder": "26.15.3"
   },

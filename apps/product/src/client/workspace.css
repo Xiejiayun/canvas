@@ -302,7 +302,7 @@
 .generation-sources ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
 .generation-sources li { display: block; }
 .generation-sources a { color: #2563eb; overflow-wrap: anywhere; }
-.agent-activity { display: grid; gap: 10px; margin-top: 14px; padding: 13px 14px; border: 1px solid #cbd9f0; border-radius: 14px; background: linear-gradient(180deg, #f8fbff, #fff); box-shadow: 0 8px 24px rgb(37 99 235 / 8%); }
+.agent-activity { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; margin-top: 14px; padding: 13px 14px; border: 1px solid #cbd9f0; border-radius: 14px; background: linear-gradient(180deg, #f8fbff, #fff); box-shadow: 0 8px 24px rgb(37 99 235 / 8%); }
 .agent-activity > header { display: flex; align-items: center; gap: 9px; }
 .agent-status { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 8px; background: #dbeafe; color: #2563eb; }
 .agent-status.running svg, .agent-status.queued svg { animation: workspaceSpin .9s linear infinite; }
@@ -359,23 +359,24 @@
 .agent-lineage summary { display: flex; align-items: center; gap: 5px; color: #334155; font-size: 8.5px; font-weight: 720; cursor: pointer; }
 .agent-lineage ul { display: grid; gap: 6px; margin: 7px 0 0; padding: 0; list-style: none; }
 .agent-lineage li { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid #f1f5f9; color: #475569; font-size: 8px; }
-.candidate-card { display: grid; gap: 8px; padding: 10px; border: 1px solid #dbe3f3; border-radius: 11px; background: #fff; }
+.candidate-card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; padding: 10px; border: 1px solid #dbe3f3; border-radius: 11px; background: #fff; overflow-wrap: anywhere; }
+.candidate-card > * { min-width: 0; }
 .candidate-card > div, .candidate-card footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .candidate-card > div span { padding: 2px 6px; border-radius: 999px; background: #eef2ff; color: #4338ca; font-size: 8px; font-weight: 760; text-transform: uppercase; }
 .candidate-card > div span.clean, .candidate-applied { color: #047857; }
 .candidate-card > div span.conflict, .candidate-card > div span.stale { background: #fff7ed; color: #b45309; }
-.candidate-card footer { justify-content: flex-end; }
+.candidate-card footer { justify-content: flex-end; flex-wrap: wrap; }
 .candidate-card button, .agent-secondary { min-height: 28px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #334155; font-size: 9px; font-weight: 720; }
 .candidate-card button:last-child { border-color: #2563eb; background: #2563eb; color: #fff; }
 .candidate-card button:disabled, .agent-secondary:disabled { cursor: not-allowed; opacity: .48; }
 .candidate-warning { color: #b45309 !important; }
 .candidate-applied { display: flex; align-items: center; gap: 5px; font-weight: 720; }
 .candidate-artifact-diff { padding: 7px 8px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
-.candidate-artifact-diff summary { overflow: hidden; color: #334155; font-size: 8.5px; font-weight: 720; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.candidate-artifact-diff summary { color: #334155; font-size: 8.5px; font-weight: 720; white-space: normal; cursor: pointer; }
 .candidate-artifact-diff ul { display: grid; gap: 4px; margin: 7px 0 0; padding: 0; list-style: none; }
-.candidate-artifact-diff li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; color: #475569; font-size: 8px; }
-.candidate-artifact-diff li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.candidate-artifact-diff code { color: #2563eb; font-family: inherit; }
+.candidate-artifact-diff li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; color: #475569; font-size: 8px; }
+.candidate-artifact-diff li span { min-width: 0; white-space: normal; }
+.candidate-artifact-diff code { min-width: 0; color: #2563eb; font-family: inherit; }
 .agent-secondary { justify-self: start; }
 
 .canvas-chatbox { display: grid; gap: 9px; padding: 14px; border-top: 1px solid #dbe3f3; background: #fff; }

@@ -1,3 +1,5 @@
+export * from "./native-render.js";
+
 export const BROWSER_ACTION_TYPES = [
   "screenshot",
   "click",

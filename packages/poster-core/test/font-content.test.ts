@@ -6,6 +6,7 @@ import {
   materializePosterContent, sha256Hex, type PosterResourceWrite,
 } from "../src/index.js";
 import { richScene } from "./upstream/v4-test-support.js";
+import { validatePosterFontSources } from "../src/node.js";
 
 const root = new URL("../", import.meta.url);
 let engine: Awaited<ReturnType<typeof createTextEngine>>;
@@ -44,11 +45,17 @@ describe("real user-font resource admission", () => {
     expect(content.resources.uploaded.hash).toBe(`sha256:${prepared.metadata.digest}`);
     await expect(hydratePosterContent(content, async () => bytes)).rejects.toThrow("字体准入");
     const loaded = await hydratePosterContent(content, async () => bytes, admission);
+    await hydratePosterContent(content, async () => bytes, { validateFontSources: validatePosterFontSources });
     const native = await exportNativePoster(loaded.scene, loaded.assets, admission);
     const restored = await importNativePoster(native, admission);
     expect(restored.scene).toEqual(scene);
     expect(await sha256Hex(restored.assets.uploaded)).toBe(prepared.metadata.digest);
     const wrongIdentity = { ...content, resources: { uploaded: { ...content.resources.uploaded, hash: `sha256:${"0".repeat(64)}` } } };
     await expect(hydratePosterContent(wrongIdentity, async () => bytes, admission)).rejects.toThrow("resource reference");
+    const wrongFontMetadata = structuredClone(content);
+    wrongFontMetadata.scene.fonts["uploaded-face"].family = "Forged family";
+    await expect(hydratePosterContent(wrongFontMetadata, async () => bytes, { validateFontSources: validatePosterFontSources })).rejects.toThrow("与源文件");
+    // Rejection does not poison subsequent admission or retain an invalid font.
+    await hydratePosterContent(content, async () => bytes, { validateFontSources: validatePosterFontSources });
   });
 });

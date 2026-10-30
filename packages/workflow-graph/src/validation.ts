@@ -11,6 +11,7 @@ import {
   type WorkflowGraphDocument,
 } from "./contracts.js";
 import { BROWSER_ACTION_TYPES, browserHostnameAllowed } from "@societas/browser-protocol";
+import { parseNativeExportSelection } from "@societas/editable-artifact-contracts/native-exports";
 
 export type WorkflowGraphValidationCode =
   | "invalid_type"
@@ -369,12 +370,42 @@ function validateConfig(kind: WorkflowBlockKind, value: unknown, path: string): 
     closed(config, kind === "prototype" ? ["intent", "purpose"] : ["intent"], path);
     string(config, "intent", path, true);
     if (kind === "prototype" && config["purpose"] !== undefined) enumValue(config, "purpose", ["design", "prototype"] as const, path);
+  } else if (kind === "native-edit") {
+    closed(config, ["intent", "boardId", "placementId", "artifactId", "revisionId", "scope", "pageId", "objectIds"], path);
+    const intent = string(config, "intent", path, true);
+    if (intent.length > 20_000) fail("invalid_value", `${path}.intent`, "must be at most 20000 characters");
+    const identity = (field: string): string => {
+      const value = string(config, field, path, true);
+      if (value.length > 240 || value.trim() !== value || [...value].some(character => character.charCodeAt(0) < 32)) {
+        fail("invalid_value", `${path}.${field}`, "must be an empty or bounded identity");
+      }
+      return value;
+    };
+    const target = ["boardId", "placementId", "artifactId", "revisionId"].map(identity);
+    if (target.some(value => value.length > 0) && target.some(value => value.length === 0)) {
+      fail("invalid_value", path, "requires all four saved target identities, or an unconfigured draft");
+    }
+    const scope = enumValue(config, "scope", ["document", "page", "selection"] as const, path);
+    const pageId = identity("pageId");
+    const objectIds = stringArray(config, "objectIds", path);
+    if (objectIds.length > 2_000 || objectIds.some(value => value.length > 240 || value.trim() !== value || [...value].some(character => character.charCodeAt(0) < 32))) {
+      fail("invalid_value", `${path}.objectIds`, "must contain at most 2000 bounded object identities");
+    }
+    if (scope === "document" && (pageId !== "" || objectIds.length > 0)) fail("invalid_value", path, "document scope cannot include a partial selection");
+    if (scope === "page" && (pageId === "" || objectIds.length > 0)) fail("invalid_value", path, "page scope requires one page and no object selection");
+    if (scope === "selection" && objectIds.length === 0) fail("invalid_value", path, "selection scope requires at least one object");
   } else if (kind === "review") {
     closed(config, ["rubric"], path);
     string(config, "rubric", path, true);
   } else {
-    closed(config, ["format"], path);
-    enumValue(config, "format", WORKFLOW_EXPORT_FORMATS, path);
+    closed(config, ["format", "nativeOptions"], path);
+    const format = enumValue(config, "format", WORKFLOW_EXPORT_FORMATS, path);
+    if (config["nativeOptions"] !== undefined) {
+      const options = object(config["nativeOptions"], `${path}.nativeOptions`);
+      const nativeKind = format === "glb" || format === "scene" || Object.hasOwn(options, "viewId") ? "scene" : "poster";
+      try { parseNativeExportSelection({ kind: nativeKind, format, options }); }
+      catch { fail("invalid_value", `${path}.nativeOptions`, "must be valid bounded native options for this export format"); }
+    }
   }
 }
 

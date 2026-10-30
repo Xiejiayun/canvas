@@ -1,11 +1,9 @@
 import type { CandidateRevision } from "@societas/agent-contracts";
-import {
-  validatePrototypeArtifactDocument,
-  type PrototypeArtifactDocument,
-} from "@societas/prototype-artifacts";
+import { validateEditableArtifactDocument, parseNativeArtifactCandidatePayload, validateScopedNativeArtifactEdit, type EditableArtifactDocument } from "@societas/editable-artifact-contracts";
+import { pageElementIds } from "@societas/poster-core";
 
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
-import { PostgresPrototypeArtifactStore } from "./prototype-artifact-store.js";
+import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
 import type { SqlClient } from "./sql-client.js";
 
 export interface CandidateArtifactObjectDiff {
@@ -72,8 +70,8 @@ function objectChanges(
 }
 
 function documentDiff(
-  base: PrototypeArtifactDocument,
-  proposed: PrototypeArtifactDocument,
+  base: EditableArtifactDocument,
+  proposed: EditableArtifactDocument,
 ): Pick<CandidateArtifactDiff, "changedPageIds" | "changes"> {
   if (base.kind !== proposed.kind || base.prototypeId !== proposed.prototypeId) {
     throw new Error("candidate artifact documents do not share one identity");
@@ -125,6 +123,19 @@ function documentDiff(
     changes.push(...objectChanges(base.edges, proposed.edges, "edge"));
     return { changedPageIds: [], changes };
   }
+  if (base.kind === "scene" && proposed.kind === "scene") {
+    changes.push(...objectChanges(base.content.scene.nodes, proposed.content.scene.nodes, "node"));
+  }
+  if (base.kind === "poster" && proposed.kind === "poster") {
+    const layerChanges = objectChanges(base.content.scene.elements, proposed.content.scene.elements, "node");
+    changes.push(...objectChanges(base.content.scene.pages, proposed.content.scene.pages, "page"));
+    changes.push(...layerChanges);
+    return { changes, changedPageIds: [...new Set([...Object.keys(base.content.scene.pages), ...Object.keys(proposed.content.scene.pages)])].filter(pageId => {
+      const before = base.content.scene.pages[pageId], after = proposed.content.scene.pages[pageId];
+      return canonical(before) !== canonical(after) || layerChanges.some(change => (before === undefined ? [] : pageElementIds(base.content.scene, pageId)).includes(change.objectId)
+        || (after === undefined ? [] : pageElementIds(proposed.content.scene, pageId)).includes(change.objectId));
+    }) };
+  }
   return { changedPageIds: [], changes };
 }
 
@@ -134,18 +145,16 @@ export async function loadCandidateArtifactDiffs(
   actorId: string,
   readAt: string,
 ): Promise<CandidateArtifactDiff[]> {
-  const artifactStore = new PostgresPrototypeArtifactStore(client);
+  const artifactStore = new PostgresEditableArtifactStore(client);
   const blobStore = new PostgresA26BlobStore(client);
   const diffs: CandidateArtifactDiff[] = [];
   for (const candidateRevision of revisions) {
     for (const proposal of candidateRevision.proposedArtifactRevisions) {
-      if (proposal.recipeKind !== "prototype_document" || proposal.baseArtifactRevisionId === undefined) continue;
+      if ((proposal.recipeKind !== "prototype_document" && proposal.recipeKind !== "native_document") || proposal.baseArtifactRevisionId === undefined) continue;
       const attemptId = candidateRevision.provenance.attemptId;
       if (attemptId === undefined) throw new Error("candidate artifact diff is missing attempt provenance");
-      const [artifact, baseRevision] = await Promise.all([
-        artifactStore.getArtifact(proposal.artifactId),
-        artifactStore.getRevision(proposal.baseArtifactRevisionId),
-      ]);
+      const artifact = await artifactStore.getArtifact(proposal.artifactId);
+      const baseRevision = await artifactStore.getRevision(proposal.baseArtifactRevisionId);
       if (
         artifact === undefined
         || baseRevision === undefined
@@ -161,17 +170,23 @@ export async function loadCandidateArtifactDiffs(
           class: "derived",
           revisionId: proposal.proposedRevisionId,
           attemptId,
-          outputKind: "prototype_document",
+          outputKind: proposal.recipeKind,
         },
         expectedMediaType: "application/json",
         maxSizeBytes: 20 * 1024 * 1024,
         readAt,
       });
       if (blob === undefined) throw new Error("candidate artifact diff payload is unavailable");
-      const proposedDocument = JSON.parse(
+      const rawDocument = JSON.parse(
         new TextDecoder("utf-8", { fatal: true }).decode(blob.bytes),
-      ) as PrototypeArtifactDocument;
-      validatePrototypeArtifactDocument(proposedDocument);
+      );
+      const payload = proposal.recipeKind === "native_document" ? parseNativeArtifactCandidatePayload(rawDocument) : undefined;
+      const proposedDocument = payload?.document ?? rawDocument;
+      validateEditableArtifactDocument(proposedDocument);
+      if (payload !== undefined) {
+        if (baseRevision.document.kind !== "poster" && baseRevision.document.kind !== "scene") throw new Error("Native candidate requires a native base.");
+        validateScopedNativeArtifactEdit(baseRevision.document, payload.document, payload.editScope);
+      }
       const diff = documentDiff(baseRevision.document, proposedDocument);
       diffs.push({
         artifactId: proposal.artifactId,

@@ -10,6 +10,7 @@ import { firefox } from "playwright";
 
 import type { UiRenderer } from "./ui-renderer.js";
 import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionFillScript, inspectionProbePreparation, inspectionSource } from "./html-app-inspection.js";
+import { NativeDisplay } from "./native-display.js";
 
 export const FIREFOX_UI_RENDERER_VERSION = "canvas-firefox-bidi-renderer@1";
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -65,7 +66,9 @@ function timed<T>(promise: Promise<T>, signal: AbortSignal, milliseconds = 30_00
   });
 }
 
-class FirefoxRenderSession {
+export interface TrustedFirefoxDocument { url: string; assets: ReadonlyMap<string, { bytes: Buffer; type: string }> }
+
+export class FirefoxRenderSession {
   readonly #signal: AbortSignal;
   readonly #maximumMessageBytes: number;
   readonly #pending = new Map<number, { method: string; resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -80,6 +83,10 @@ class FirefoxRenderSession {
   #allowAppFrame = false;
   #nativeApp = false;
   #failure?: Error;
+  #starting?: Promise<void>;
+  #display?: NativeDisplay;
+  #trustedDocument?: TrustedFirefoxDocument;
+  #initialTrustedNavigation = false;
   readonly runtimeErrors: string[] = [];
 
   constructor(signal: AbortSignal, maximumOutputBytes: number) {
@@ -87,7 +94,12 @@ class FirefoxRenderSession {
     this.#maximumMessageBytes = Math.ceil(maximumOutputBytes * 4 / 3) + 16_384;
   }
 
-  async start(executablePath: string): Promise<void> {
+  start(executablePath: string, trustedDocument?: TrustedFirefoxDocument): Promise<void> {
+    this.#trustedDocument = trustedDocument;
+    return this.#starting = this.#start(executablePath);
+  }
+
+  async #start(executablePath: string): Promise<void> {
     if (process.platform !== "linux") throw new Error("The Firefox render engine requires Linux sandbox verification; use the Chromium engine on other platforms.");
     this.#signal.throwIfAborted();
     this.#profile = await mkdtemp(join(tmpdir(), "canvas-firefox-render-"));
@@ -102,9 +114,14 @@ class FirefoxRenderSession {
       "media.peerconnection.enabled": false,
     };
     await writeFile(join(this.#profile, "user.js"), Object.entries(preferences).map(([name, value]) => `user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});`).join("\n"));
+    let displayEnvironment: Record<string, string> = {};
+    if (this.#trustedDocument) {
+      this.#display = new NativeDisplay();
+      displayEnvironment = await this.#display.start(this.#profile, this.#signal);
+    }
     this.#signal.throwIfAborted();
-    const child = spawn(executablePath, ["--no-remote", "--headless", "--profile", this.#profile, "--remote-debugging-port", "0", "about:blank"], {
-      detached: true, stdio: ["ignore", "pipe", "pipe"], env: { HOME: this.#profile, XDG_CACHE_HOME: join(this.#profile, "cache"), LANG: "C.UTF-8", TZ: "UTC" }, windowsHide: true,
+    const child = spawn(executablePath, ["--no-remote", ...(this.#trustedDocument ? [] : ["--headless"]), "--profile", this.#profile, "--remote-debugging-port", "0", "about:blank"], {
+      detached: true, stdio: ["ignore", "pipe", "pipe"], env: { HOME: this.#profile, XDG_CACHE_HOME: join(this.#profile, "cache"), LANG: "C.UTF-8", TZ: "UTC", ...displayEnvironment }, windowsHide: true,
     });
     this.#child = child;
     this.#exited = new Promise((resolve) => child.once("close", () => resolve()));
@@ -131,9 +148,12 @@ class FirefoxRenderSession {
     const tree = await this.command<{ contexts: Array<{ context: string; url: string }> }>("browsingContext.getTree", { maxDepth: 0 });
     if (tree.contexts.length !== 1 || tree.contexts[0]?.url !== "about:blank") throw new Error("Firefox renderer did not start in one isolated blank context.");
     this.#context = tree.contexts[0].context;
-    await this.command("session.subscribe", { events: ["network.beforeRequestSent"], contexts: [this.#context] });
+    // Native packages never need another browsing context. Intercept globally so
+    // an unexpected popup cannot race its contextCreated/close event with egress.
+    const networkContexts = this.#trustedDocument ? {} : { contexts: [this.#context] };
+    await this.command("session.subscribe", { events: ["network.beforeRequestSent"], ...networkContexts });
     await this.command("session.subscribe", { events: ["browsingContext.contextCreated", "browsingContext.userPromptOpened", "browsingContext.navigationStarted"] });
-    await this.command("network.addIntercept", { phases: ["beforeRequestSent"], contexts: [this.#context] });
+    await this.command("network.addIntercept", { phases: ["beforeRequestSent"], ...networkContexts });
   }
 
   #fail(error: Error): void {
@@ -153,9 +173,21 @@ class FirefoxRenderSession {
       return;
     }
     if (message.method === "network.beforeRequestSent" && message.params?.["isBlocked"] === true) {
-      const request = message.params["request"] as { request: string; url: string };
+      const request = message.params["request"] as { request: string; url: string; method: string };
+      if (this.#trustedDocument) {
+        const url = new URL(request.url), origin = new URL(this.#trustedDocument.url).origin;
+        const asset = request.method === "GET" && request.url === `${origin}${url.pathname}` ? this.#trustedDocument.assets.get(url.pathname) : undefined;
+        if (asset) {
+          void this.command("network.provideResponse", { request: request.request, statusCode: 200, reasonPhrase: "OK",
+            headers: [{ name: "content-type", value: { type: "string", value: asset.type } }, { name: "cache-control", value: { type: "string", value: "no-store" } }],
+            body: { type: "base64", value: asset.bytes.toString("base64") },
+          }).catch(() => { this.#fail(new Error("Firefox could not load a trusted native asset.")); void this.close().catch(() => undefined); });
+          return;
+        }
+      }
       // Data images/fonts have no network channel in Firefox despite its blocked event.
       if (request.url.startsWith("data:") || request.url === "about:blank"
+        || (this.#trustedDocument && request.url.startsWith("blob:"))
         || (this.#nativeApp && (request.url.startsWith("blob:") || request.url === "about:srcdoc"))) return;
       void this.command("network.failRequest", { request: request.request }).catch(() => { this.#fail(new Error("Firefox could not block an external render request.")); void this.close().catch(() => undefined); });
     } else if (message.method === "log.entryAdded" && message.params?.["type"] === "javascript" && message.params?.["level"] === "error") {
@@ -169,8 +201,11 @@ class FirefoxRenderSession {
       void this.command("browsingContext.close", { context: message.params?.["context"] }).catch(() => { this.#fail(new Error("Firefox could not close an unexpected render context.")); void this.close().catch(() => undefined); });
     } else if (message.method === "browsingContext.userPromptOpened") {
       void this.command("browsingContext.handleUserPrompt", { context: message.params?.["context"], accept: false }).catch(() => { this.#fail(new Error("Firefox could not dismiss a render dialog.")); void this.close().catch(() => undefined); });
-    } else if (message.method === "browsingContext.navigationStarted" && message.params?.["context"] === this.#context && message.params?.["url"] !== "about:blank") {
-      this.#fail(new Error("Navigation outside the isolated render document was blocked.")); void this.close().catch(() => undefined);
+    } else if (message.method === "browsingContext.navigationStarted" && message.params?.["context"] === this.#context) {
+      if (this.#trustedDocument && this.#initialTrustedNavigation && message.params?.["url"] === this.#trustedDocument.url) { this.#initialTrustedNavigation = false; return; }
+      if (this.#trustedDocument || message.params?.["url"] !== "about:blank") {
+        this.#fail(new Error("Navigation outside the isolated render document was blocked.")); void this.close().catch(() => undefined);
+      }
     }
   }
 
@@ -180,7 +215,7 @@ class FirefoxRenderSession {
     const sequence = ++this.#sequence;
     const promise = new Promise<unknown>((resolve, reject) => this.#pending.set(sequence, { method, resolve, reject }));
     this.#socket!.send(JSON.stringify({ id: sequence, method, params }));
-    try { return await timed(promise, this.#signal) as T; }
+    try { return await timed(promise, this.#signal, this.#trustedDocument ? 120_000 : 30_000) as T; }
     finally { this.#pending.delete(sequence); }
   }
 
@@ -189,6 +224,15 @@ class FirefoxRenderSession {
     const result = await this.command<Evaluation>("script.evaluate", { target: { context: appFrame ? this.#appContext : this.#context }, awaitPromise: true, expression: `(async () => JSON.stringify(await (${expression})))()` });
     if (result.type !== "success" || result.result?.type !== "string" || result.result.value === undefined) throw new Error("Firefox could not evaluate the render document.");
     return JSON.parse(result.result.value) as T;
+  }
+
+  async loadTrustedDocument(): Promise<void> {
+    if (!this.#trustedDocument) throw new Error("A trusted native package is required.");
+    await this.command("session.subscribe", { events: ["log.entryAdded"] });
+    await this.command("browsingContext.setViewport", { context: this.#context, viewport: { width: 2048, height: 2048 }, devicePixelRatio: 1 });
+    this.#initialTrustedNavigation = true;
+    await this.command("browsingContext.navigate", { context: this.#context, url: this.#trustedDocument.url, wait: "complete" });
+    await this.evaluate(`(async () => { for (let attempt = 0; typeof window.canvasNativeRender !== 'function'; attempt++) { if (attempt >= 300) throw new Error('Native package did not initialize'); await new Promise(resolve => setTimeout(resolve, 100)); } return true; })()`);
   }
 
   async load(html: string, viewportWidth: number): Promise<RenderBounds> {
@@ -275,14 +319,14 @@ class FirefoxRenderSession {
       try {
         const status = await readFile(`/proc/${name}/status`, "utf8");
         records.set(Number(name), Object.fromEntries(status.split("\n").filter((line) => line.includes(":")).map((line) => { const offset = line.indexOf(":"); return [line.slice(0, offset), line.slice(offset + 1).trim()]; })));
-      } catch { /* An unrelated process can exit during the read. */ }
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
     const descendants = new Set([parent]);
     for (let pass = 0; pass < 8; pass++) for (const [pid, record] of records) if (descendants.has(Number(record["PPid"]))) descendants.add(pid);
     const baseline = Number(records.get(parent)?.["Seccomp_filters"]);
     const content = [...records].filter(([pid, record]) => descendants.has(pid) && (record["Name"] === "Web Content" || record["Name"]?.startsWith("Isolated Web Co")));
-    if (!Number.isFinite(baseline) || content.length === 0 || content.some(([, record]) => record["NoNewPrivs"] !== "1" || record["Seccomp"] !== "2"
-      || !/^0+$/u.test(record["CapEff"] ?? "") || Number(record["Seccomp_filters"]) <= baseline)) throw new Error("Firefox content-process sandbox was not active.");
+    if (!Number.isSafeInteger(baseline) || content.length === 0 || content.some(([, record]) => record["NoNewPrivs"] !== "1" || record["Seccomp"] !== "2"
+      || !/^0+$/u.test(record["CapEff"] ?? "") || !Number.isSafeInteger(Number(record["Seccomp_filters"])) || Number(record["Seccomp_filters"]) <= baseline)) throw new Error("Firefox content-process sandbox was not active.");
   }
 
   async screenshot(bounds: Rectangle): Promise<Buffer> {
@@ -310,12 +354,18 @@ class FirefoxRenderSession {
   close(): Promise<void> {
     this.#closing ??= (async () => {
       this.#fail(new Error("Firefox renderer was closed."));
+      // Cancellation can arrive while Xvfb or the Firefox profile is starting.
+      // Await that aborted startup before releasing every owned process/resource.
+      await this.#starting?.catch(() => undefined);
       this.#socket?.close();
       if (this.#child?.pid !== undefined) {
         try { process.kill(-this.#child.pid, "SIGKILL"); } catch { this.#child.kill("SIGKILL"); }
       }
       try { if (this.#exited !== undefined) await timed(this.#exited, new AbortController().signal, 5000); }
-      finally { if (this.#profile !== undefined) await rm(this.#profile, { recursive: true, force: true }); }
+      finally {
+        try { await this.#display?.close(); }
+        finally { if (this.#profile !== undefined) await rm(this.#profile, { recursive: true, force: true }); }
+      }
     })();
     return this.#closing;
   }

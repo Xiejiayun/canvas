@@ -36,6 +36,7 @@ const TRANSACTION_SOURCES = new Set([
   "human",
   "agent-apply",
   "undo",
+  "redo",
   "migration",
   "system",
 ]);
@@ -402,6 +403,7 @@ export function buildBoardReadModel(
       );
     }
     document = reduce(document, transaction.operations, {
+      allowElementRestore: transaction.source === "undo" || transaction.source === "redo",
       actorId: transaction.actor.actorId,
       acceptedBoardSequence: transaction.boardSequence,
       acceptedAt: transaction.acceptedAt,

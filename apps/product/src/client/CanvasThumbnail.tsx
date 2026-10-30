@@ -22,6 +22,7 @@ function previewPages(prototypes: Prototype[], channel: string, prototypeKind?: 
   if (prototype === undefined) return [];
   if (prototype.kind === "diagram") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagramToSvg(prototype))}` }];
   if (prototype.kind === "blank") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, html: prototypePreviewHtml(prototype) }];
+  if (prototype.kind !== "mobile" && prototype.kind !== "web") return [];
   const document = prototypeDocumentForContext(prototype);
   const limit = prototype.kind === "mobile" ? 3 : 1;
   if (document.kind === "html") {

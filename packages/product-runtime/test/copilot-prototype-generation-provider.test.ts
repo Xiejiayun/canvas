@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { createEmptyDocument } from "@societas/scene-core";
 
 import type { CopilotClientOptions, SessionConfig, SessionEvent, SessionEventHandler, ToolInvocation } from "@github/copilot-sdk";
 
@@ -26,6 +27,19 @@ const input: PrototypeGenerationInput = {
   intent: "Show the browser, server, and database",
   now: "2026-09-13T00:00:00.000Z",
 };
+
+test("Copilot native edits submit scoped domain operations through the selected account session", async () => {
+  const sdk = mockSdk(); sdk.automatePlan = false;
+  sdk.onSend = async () => { await sdk.invoke("submit_canvas_native_edit", { summary: "Changed exposure", operationsJson: JSON.stringify([{ type: "setEnvironment", patch: { exposure: 2 } }]) }); return undefined; };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).editNative({
+    document: { schemaVersion: 1, kind: "scene", prototypeId: "native", name: "Scene", createdAt: input.now, updatedAt: input.now, content: createEmptyDocument() },
+    editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "Increase exposure", now: input.now,
+  });
+  assert.equal(result.providerId, "github-copilot"); assert.equal(result.document.kind, "scene"); assert.equal(result.document.content.scene.environment.exposure, 2);
+  assert.deepEqual(sdk.configuration?.availableTools, ["submit_canvas_native_edit"]);
+  assert.equal(sdk.configuration?.enableConfigDiscovery, false);
+  await assertCleaned(sdk);
+});
 
 test("Copilot research plans produce native HTML and repair missing source dependencies", async () => {
   const sdk = mockSdk();

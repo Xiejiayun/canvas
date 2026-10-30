@@ -11,6 +11,56 @@ import {
 
 const TOKEN = `canvas_pat_${"a".repeat(43)}`;
 
+test("native export jobs preserve fixed revisions, replay keys and authenticated bounded downloads", async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const hash = `sha256:${"a".repeat(64)}`;
+  const client = new CanvasClient({ baseUrl: "https://canvas.example", token: TOKEN, fetch: async (url, init) => {
+    calls.push({ url: String(url), ...(init === undefined ? {} : { init }) });
+    return String(url).endsWith("/download") ? new Response(new Uint8Array([1, 2]), { headers: { "x-canvas-api-version": "1", "content-type": "model/gltf-binary", "content-disposition": 'attachment; filename="scene.glb"', "x-canvas-content-hash": hash } }) : json({ schemaVersion: 1, exportId: "job-1", status: "queued" });
+  } });
+  const request = { schemaVersion: 1 as const, idempotencyKey: "stable-export-key", format: "glb" as const, options: {} };
+  await client.createNativeExport("project one", "artifact", "r1", request);
+  await client.createNativeExport("project one", "artifact", "r1", request);
+  await client.getNativeExport("project one", "job-1");
+  await client.cancelNativeExport("project one", "job-1");
+  await client.retryNativeExport("project one", "job-1");
+  assert.deepEqual(await client.downloadNativeExport("project one", "job-1"), { bytes: new Uint8Array([1, 2]), mediaType: "model/gltf-binary", filename: "scene.glb", contentHash: hash });
+  assert.ok(calls[0]!.url.endsWith("/projects/project%20one/artifacts/artifact/revisions/r1/exports"));
+  assert.deepEqual(calls[0]!.init?.body, calls[1]!.init?.body);
+  assert.deepEqual(JSON.parse(calls[3]!.init!.body as string), { schemaVersion: 1 });
+  assert.ok(calls[4]!.url.endsWith("/artifact-exports/job-1/retry"));
+  for (const call of calls) assert.equal(new Headers(call.init?.headers).get("authorization"), `Bearer ${TOKEN}`);
+  const oversized = new CanvasClient({ baseUrl: "https://canvas.example", token: TOKEN, fetch: async () => new Response(null, { headers: { "x-canvas-api-version": "1", "content-length": String(16 * 1024 * 1024 + 1) } }) });
+  await assert.rejects(oversized.downloadNativeExport("project", "job-1"), CanvasProtocolError);
+});
+
+test("native resource methods preserve explicit pins, proof scope and capability headers without upgrading legacy calls", async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const hash = `sha256:${"a".repeat(64)}`;
+  const client = new CanvasClient({ baseUrl: "https://canvas.example", token: TOKEN, fetch: async (url, init) => {
+    calls.push({ url: String(url), ...(init === undefined ? {} : { init }) });
+    return String(url).includes("/artifact-resources/") ? new Response(new Uint8Array([1, 2]), { headers: { "x-canvas-api-version": "1", "content-type": "image/png" } }) : json({ schemaVersion: 1, items: [] });
+  } });
+  await client.listResources("project one", { limit: 2, cursor: "opaque&cursor" });
+  await client.listResourceRevisions("project one", "a");
+  await client.getResourceRevision("project one", "a", "r1");
+  const mutation = { operation: "pin" as const, mutationId: "stable", clientTimestamp: "2026-10-30T00:00:00.000Z", target: { placementId: "p", artifactId: "a", revisionId: "r1", elementRevision: 7 }, revisionId: "r2" };
+  await client.mutateArtifact("project one", "board one", mutation);
+  await client.uploadArtifactResource("project one", { schemaVersion: 1, uploadId: "u", resource: { kind: "canvas-resource", hash, mediaType: "image/png", sizeBytes: 2 }, dataBase64: "AQI=" });
+  assert.deepEqual(await client.readArtifactResource("project one", hash, { kind: "revision", artifactId: "a", revisionId: "r1" }), { bytes: new Uint8Array([1, 2]), mediaType: "image/png" });
+  await client.listBoardHistory("project one", "board one", 5);
+  await client.mutateBoardHistory("project one", "board one", "undo", { mutationId: "undo", originalTransactionId: "t1", expectedTransactionId: "t1" });
+  await client.listGraphs("project one");
+  assert.match(calls[0]!.url, /artifact-library\?limit=2&cursor=opaque%26cursor$/u);
+  assert.match(calls[3]!.url, /artifact-mutations\?boardId=board%20one$/u);
+  assert.deepEqual(JSON.parse(calls[3]!.init!.body as string), mutation);
+  assert.match(calls[5]!.url, /\?artifactId=a&revisionId=r1$/u);
+  for (const call of calls.slice(0, -1)) assert.deepEqual(JSON.parse(new Headers(call.init?.headers).get("x-canvas-artifact-capabilities")!).documentVersions.poster, [1]);
+  assert.equal(new Headers(calls.at(-1)?.init?.headers).has("x-canvas-artifact-capabilities"), false);
+  assert.throws(() => client.listResources("project", { limit: 101 }));
+  await assert.rejects(client.readArtifactResource("project", hash, { kind: "revision", artifactId: "a" } as never), /context/u);
+});
+
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,

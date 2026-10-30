@@ -7,7 +7,16 @@ import {
   validatePrototypeArtifactRevisionRecord,
 } from "@societas/prototype-artifacts";
 
+import {
+  validateEditableArtifactRecord, validateEditableArtifactRevisionRecord,
+  type EditableArtifactRecord, type EditableArtifactRevisionRecord,
+} from "@societas/editable-artifact-contracts";
 import type { SqlClient, SqlExecutor } from "./sql-client.js";
+
+interface ArtifactStoreCodec<A, R> {
+  artifact(value: unknown): A;
+  revision(value: unknown): R;
+}
 
 export class PrototypeArtifactStoreError extends Error {
   readonly code: "conflicting_record" | "missing_record" | "invalid_record";
@@ -52,11 +61,11 @@ function requiredString(value: unknown, path: string): string {
   return value;
 }
 
-function artifactFromRow(row: Record<string, unknown>): PrototypeArtifactRecord {
-  const record: PrototypeArtifactRecord = {
+function artifactFromRow<A, R>(row: Record<string, unknown>, codec: ArtifactStoreCodec<A, R>): A {
+  const record = {
     artifactId: requiredString(row["artifact_id"], "artifact.artifactId"),
     projectId: requiredString(row["project_id"], "artifact.projectId"),
-    kind: requiredString(row["kind"], "artifact.kind") as PrototypeArtifactRecord["kind"],
+    kind: requiredString(row["kind"], "artifact.kind"),
     currentRevisionId: requiredString(row["current_revision_id"], "artifact.currentRevisionId"),
     createdBy: requiredString(row["created_by"], "artifact.createdBy"),
     createdAt: iso(row["created_at"], "artifact.createdAt"),
@@ -64,12 +73,11 @@ function artifactFromRow(row: Record<string, unknown>): PrototypeArtifactRecord 
       ? {}
       : { deletedAt: iso(row["deleted_at"], "artifact.deletedAt") }),
   };
-  validatePrototypeArtifactRecord(record);
-  return record;
+  return codec.artifact(record);
 }
 
-function revisionFromRow(row: Record<string, unknown>): PrototypeArtifactRevisionRecord {
-  const record: PrototypeArtifactRevisionRecord = {
+function revisionFromRow<A, R>(row: Record<string, unknown>, codec: ArtifactStoreCodec<A, R>): R {
+  const record = {
     revisionId: requiredString(row["revision_id"], "revision.revisionId"),
     artifactId: requiredString(row["artifact_id"], "revision.artifactId"),
     projectId: requiredString(row["project_id"], "revision.projectId"),
@@ -82,15 +90,14 @@ function revisionFromRow(row: Record<string, unknown>): PrototypeArtifactRevisio
       : { restoredFromRevisionId: requiredString(row["restored_from_revision_id"], "revision.restoredFromRevisionId") }),
     ...(row["variant_lineage"] === null || row["variant_lineage"] === undefined
       ? {}
-      : { variant: structuredClone(row["variant_lineage"]) as NonNullable<PrototypeArtifactRevisionRecord["variant"]> }),
-    status: requiredString(row["status"], "revision.status") as PrototypeArtifactRevisionRecord["status"],
-    document: row["document"] as PrototypeArtifactRevisionRecord["document"],
+      : { variant: structuredClone(row["variant_lineage"]) }),
+    status: requiredString(row["status"], "revision.status"),
+    document: row["document"],
     contentHash: requiredString(row["content_hash"], "revision.contentHash"),
     createdBy: requiredString(row["created_by"], "revision.createdBy"),
     createdAt: iso(row["created_at"], "revision.createdAt"),
   };
-  validatePrototypeArtifactRevisionRecord(record);
-  return record;
+  return codec.revision(record);
 }
 
 const ARTIFACT_COLUMNS =
@@ -98,56 +105,65 @@ const ARTIFACT_COLUMNS =
 const REVISION_COLUMNS =
   "revision_id, artifact_id, project_id, revision_number, parent_revision_id, restored_from_revision_id, variant_lineage, status, document, content_hash, created_by, created_at";
 
-export class PostgresPrototypeArtifactStore {
+class PostgresArtifactStore<A extends EditableArtifactRecord, R extends EditableArtifactRevisionRecord> {
   readonly #client: SqlClient;
 
-  constructor(client: SqlClient) {
+  constructor(client: SqlClient, private readonly codec: ArtifactStoreCodec<A, R>) {
     this.#client = client;
   }
 
-  async getArtifact(artifactId: string): Promise<PrototypeArtifactRecord | undefined> {
+  async getArtifact(artifactId: string): Promise<A | undefined> {
     const result = await this.#client.query(
       `SELECT ${ARTIFACT_COLUMNS} FROM prototype_artifact WHERE artifact_id = $1`,
       [artifactId],
     );
-    return result.rows[0] === undefined ? undefined : artifactFromRow(result.rows[0]);
+    return result.rows[0] === undefined ? undefined : artifactFromRow(result.rows[0], this.codec);
   }
 
-  async getRevision(revisionId: string): Promise<PrototypeArtifactRevisionRecord | undefined> {
+  async getForkOrigin(artifactId: string): Promise<{ artifactId: string; revisionId: string } | undefined> {
+    const result = await this.#client.query("SELECT source_artifact_id, source_revision_id FROM prototype_artifact_fork WHERE artifact_id = $1", [artifactId]);
+    const row = result.rows[0];
+    return row === undefined ? undefined : {
+      artifactId: requiredString(row["source_artifact_id"], "fork.artifactId"),
+      revisionId: requiredString(row["source_revision_id"], "fork.revisionId"),
+    };
+  }
+
+  async getRevision(revisionId: string): Promise<R | undefined> {
     const result = await this.#client.query(
       `SELECT ${REVISION_COLUMNS} FROM prototype_artifact_revision WHERE revision_id = $1`,
       [revisionId],
     );
-    return result.rows[0] === undefined ? undefined : revisionFromRow(result.rows[0]);
+    return result.rows[0] === undefined ? undefined : revisionFromRow(result.rows[0], this.codec);
   }
 
-  async listArtifactRevisions(artifactId: string): Promise<PrototypeArtifactRevisionRecord[]> {
+  async listArtifactRevisions(artifactId: string): Promise<R[]> {
     const result = await this.#client.query(
       `SELECT ${REVISION_COLUMNS} FROM prototype_artifact_revision
        WHERE artifact_id = $1
        ORDER BY revision_number ASC, revision_id ASC`,
       [artifactId],
     );
-    return result.rows.map(revisionFromRow);
+    return result.rows.map(row => revisionFromRow(row, this.codec));
   }
 
-  async listProjectArtifacts(projectId: string): Promise<PrototypeArtifactRecord[]> {
+  async listProjectArtifacts(projectId: string): Promise<A[]> {
     const result = await this.#client.query(
       `SELECT ${ARTIFACT_COLUMNS} FROM prototype_artifact
        WHERE project_id = $1 AND deleted_at IS NULL
        ORDER BY created_at ASC, artifact_id ASC`,
       [projectId],
     );
-    return result.rows.map(artifactFromRow);
+    return result.rows.map(row => artifactFromRow(row, this.codec));
   }
 
   async saveArtifactRevision(
-    artifact: PrototypeArtifactRecord,
-    revision: PrototypeArtifactRevisionRecord,
+    artifact: A,
+    revision: R,
     expectedBaseRevisionId?: string,
   ): Promise<void> {
-    validatePrototypeArtifactRecord(artifact);
-    validatePrototypeArtifactRevisionRecord(revision);
+    this.codec.artifact(artifact);
+    this.codec.revision(revision);
     if (
       artifact.artifactId !== revision.artifactId ||
       artifact.projectId !== revision.projectId ||
@@ -277,7 +293,7 @@ export class PostgresPrototypeArtifactStore {
     });
   }
 
-  async markRevisionKept(artifactId: string, revisionId: string): Promise<PrototypeArtifactRevisionRecord> {
+  async markRevisionKept(artifactId: string, revisionId: string): Promise<R> {
     return this.#client.transaction(async (tx) => {
       const revision = await this.#revisionForUpdate(tx, revisionId);
       if (revision === undefined || revision.artifactId !== artifactId) {
@@ -293,7 +309,7 @@ export class PostgresPrototypeArtifactStore {
     artifactId: string,
     revisionId: string,
     deletedAt: string,
-  ): Promise<PrototypeArtifactRecord> {
+  ): Promise<A> {
     const canonicalDeletedAt = iso(deletedAt, "artifact.deletedAt");
     return this.#client.transaction(async (tx) => {
       const artifact = await this.#artifactForUpdate(tx, artifactId);
@@ -325,19 +341,39 @@ export class PostgresPrototypeArtifactStore {
     });
   }
 
-  async #artifactForUpdate(tx: SqlExecutor, artifactId: string): Promise<PrototypeArtifactRecord | undefined> {
+  async #artifactForUpdate(tx: SqlExecutor, artifactId: string): Promise<A | undefined> {
     const result = await tx.query(
       `SELECT ${ARTIFACT_COLUMNS} FROM prototype_artifact WHERE artifact_id = $1 FOR UPDATE`,
       [artifactId],
     );
-    return result.rows[0] === undefined ? undefined : artifactFromRow(result.rows[0]);
+    return result.rows[0] === undefined ? undefined : artifactFromRow(result.rows[0], this.codec);
   }
 
-  async #revisionForUpdate(tx: SqlExecutor, revisionId: string): Promise<PrototypeArtifactRevisionRecord | undefined> {
+  async #revisionForUpdate(tx: SqlExecutor, revisionId: string): Promise<R | undefined> {
     const result = await tx.query(
       `SELECT ${REVISION_COLUMNS} FROM prototype_artifact_revision WHERE revision_id = $1 FOR UPDATE`,
       [revisionId],
     );
-    return result.rows[0] === undefined ? undefined : revisionFromRow(result.rows[0]);
+    return result.rows[0] === undefined ? undefined : revisionFromRow(result.rows[0], this.codec);
+  }
+}
+
+/** Old handlers retain the strict four-kind codec even after native writes are enabled elsewhere. */
+export class PostgresPrototypeArtifactStore extends PostgresArtifactStore<PrototypeArtifactRecord, PrototypeArtifactRevisionRecord> {
+  constructor(client: SqlClient) {
+    super(client, {
+      artifact(value) { validatePrototypeArtifactRecord(value); return value; },
+      revision(value) { validatePrototypeArtifactRevisionRecord(value); return value; },
+    });
+  }
+}
+
+/** Only native-aware transaction facades should consume the composed codec. */
+export class PostgresEditableArtifactStore extends PostgresArtifactStore<EditableArtifactRecord, EditableArtifactRevisionRecord> {
+  constructor(client: SqlClient) {
+    super(client, {
+      artifact(value) { validateEditableArtifactRecord(value); return value; },
+      revision(value) { validateEditableArtifactRevisionRecord(value); return value; },
+    });
   }
 }

@@ -185,6 +185,7 @@ async function durablePort(options: {
     createdBy: "human-demo",
     createdAt: board.createdAt,
   };
+  const artifacts = new Map([[artifact.artifactId, structuredClone(artifact)]]);
   const revision: PrototypeArtifactRevisionRecord = {
     revisionId: "artifact-revision-2",
     artifactId: artifact.artifactId,
@@ -241,10 +242,10 @@ async function durablePort(options: {
         createdAt: board.createdAt,
       } : undefined;
     },
-    async getArtifact(artifactId) { return artifactId === artifact.artifactId ? structuredClone(artifact) : undefined; },
+    async getArtifact(artifactId) { return structuredClone(artifacts.get(artifactId)); },
     async getRevision(revisionId) { return structuredClone(revisions.get(revisionId)); },
     async listArtifactRevisions(artifactId) {
-      return artifactId === artifact.artifactId ? [...revisions.values()].map((value) => structuredClone(value)) : [];
+      return [...revisions.values()].filter(value => value.artifactId === artifactId).map((value) => structuredClone(value));
     },
     async commitDraftSave(input) {
       let boardResult;
@@ -257,6 +258,7 @@ async function durablePort(options: {
       }
       if (input.revision !== undefined) {
         artifact = structuredClone(input.revision.artifact);
+        artifacts.set(artifact.artifactId, structuredClone(artifact));
         revisions.set(input.revision.revision.revisionId, structuredClone(input.revision.revision));
         savedRevisions.push(structuredClone(input.revision.revision));
       }
@@ -271,6 +273,7 @@ async function durablePort(options: {
     },
     async discardDraft(_artifactId, _revisionId, deletedAt) {
       artifact = { ...artifact, deletedAt };
+      artifacts.set(artifact.artifactId, structuredClone(artifact));
       return structuredClone(artifact);
     },
     async applyCommand(command, context) {
@@ -420,6 +423,7 @@ test("workspace handler returns a closed workspace projection", async () => {
     prototypes: [
       {
         elementId: "prototype-1",
+        elementRevision: 2,
         kind: "ui",
         artifactId: "artifact-1",
         artifactRevisionId: "artifact-revision-2",
@@ -973,9 +977,9 @@ test("artifact history returns the immutable revision chain and exact current he
   })).statusCode, 404);
 });
 
-test("Restore appends exact historical content, repins every placement, and replays without writes", async () => {
+test("legacy Restore preserves exact historical content for one placement and replays without writes", async () => {
   const sourceDocument = { ...uiDocument(), name: "Original durable workspace", updatedAt: board.createdAt };
-  const setup = await durablePort({ olderDocument: sourceDocument, placementCount: 2 });
+  const setup = await durablePort({ olderDocument: sourceDocument });
   const handler = createWorkspaceReadHandler(setup.product, {
     projectId: "project-demo",
     boardId: "board-demo",
@@ -1006,14 +1010,13 @@ test("Restore appends exact historical content, repins every placement, and repl
   assert.deepEqual(appended.document, sourceDocument);
   assert.deepEqual(setup.commands[0]?.operations.map((operation) => operation.type), [
     "replaceArtifactRevision",
-    "replaceArtifactRevision",
   ]);
   const latest = await setup.persistence.getLatestBoardSnapshot("board-demo");
   assert.equal(latest?.boardSequence, 5);
-  assert.deepEqual(["prototype-1", "prototype-2"].map((elementId) => {
+  assert.deepEqual(["prototype-1"].map((elementId) => {
     const element = latest?.document.elements[elementId];
     return element?.type === "ui" ? element.artifactRevisionId : undefined;
-  }), [appended.revisionId, appended.revisionId]);
+  }), [appended.revisionId]);
   assert.equal((restored.body as { artifact: { currentRevisionId: string } }).artifact.currentRevisionId, appended.revisionId);
   assert.deepEqual((restored.body as { revisions: PrototypeArtifactRevisionRecord[] }).revisions.map((item) => ({
     revisionNumber: item.revisionNumber,
@@ -1024,6 +1027,16 @@ test("Restore appends exact historical content, repins every placement, and repl
     { revisionNumber: 2, parentRevisionId: "artifact-revision-1", restoredFromRevisionId: undefined },
     { revisionNumber: 3, parentRevisionId: "artifact-revision-2", restoredFromRevisionId: "artifact-revision-1" },
   ]);
+});
+
+test("legacy writes refuse multi-placement and historical-pin Boards without side effects", async () => {
+  for (const options of [{ placementCount: 2 as const }, { currentRevisionId: "artifact-revision-1" }]) {
+    const setup = await durablePort({ ...options, olderDocument: { ...uiDocument(), name: "Historical" } });
+    const handler = createWorkspaceReadHandler(setup.product, { projectId: "project-demo", boardId: "board-demo" });
+    const response = await handler({ method: "POST", path: "/api/projects/project-demo/drafts/artifact-revision-2/save", body: { document: { ...setup.document, name: "Unsafe legacy fanout" } } });
+    assert.equal(response.statusCode, 409);
+    assert.equal(setup.savedRevisions.length, 0); assert.equal(setup.commands.length, 0);
+  }
 });
 
 test("Restore rejects malformed, stale, current, unplaced, cross-scope, and Board-conflicting requests", async () => {

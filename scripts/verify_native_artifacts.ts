@@ -1,0 +1,364 @@
+/** Real App -> HTTP -> PostgreSQL acceptance for native versioned resources.
+ * Identity is a loopback fixture; documents, resources, mutation admission,
+ * history, browser editors and runtime restart use production implementations.
+ */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { createServer, type ViteDevServer } from "vite";
+import type { Browser } from "../apps/browser-runner/node_modules/playwright/index.js";
+import { createProductServer, type ProductApiHandlers } from "../apps/product/src/server/app.js";
+import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
+import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
+import { ARTIFACT_CLIENT_CAPABILITIES, collectArtifactResourceRefs, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type EditableArtifactRevisionRecord, type NativeArtifactDocument } from "../packages/editable-artifact-contracts/src/index.js";
+import { createDeskDocument } from "../packages/scene-core/src/index.js";
+import { triangleFixture } from "../packages/scene-core/test/glb-fixtures.js";
+import { initialPosterScene } from "../packages/poster-core/src/index.js";
+import { startTestPostgres } from "./test-support/postgres.js";
+import { startNativeModelHttpFixture } from "./test-support/native-model-http.js";
+import { startNativeRunnerHttp } from "./test-support/native-runner-http.js";
+import { CanvasClient, type CanvasNativeExportRequest } from "../packages/canvas-sdk/src/index.js";
+
+const root = resolve(process.cwd());
+const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
+const output = resolve(process.env.CANVAS_NATIVE_OUTPUT ?? "output/playwright/native-artifacts");
+const owner: ProductRequestIdentity = { actorId: "google:native-browser-owner", email: "native-browser@example.invalid", displayName: "Native acceptance", authMethod: "google" };
+const now = "2026-10-30T00:00:00.000Z";
+interface Workspace {
+  boardId: string;
+  board: { boardRevision: number };
+  prototypes: Array<{ elementId: string; elementRevision: number; artifactHeadRevisionId: string; revision: EditableArtifactRevisionRecord }>;
+}
+
+async function main() {
+  await mkdir(output, { recursive: true });
+  const postgres = await startTestPostgres();
+  const modelHttp = await startNativeModelHttpFixture();
+  const nativeRunner = await startNativeRunnerHttp(root, output);
+  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "50", RELAY_POLL_MS: "50", BROWSER_RUNNER_URL: nativeRunner.url, BROWSER_RUNNER_TOKEN_FILE: nativeRunner.tokenFile, BROWSER_RUNNER_TIMEOUT_MS: "120000" });
+  let backend = "", port = 0;
+  let vite: ViteDevServer | undefined;
+  let browser: Browser | undefined;
+  const unavailable = async () => { throw new Error("OAuth is outside loopback native acceptance."); };
+  const sdkToken = `canvas_pat_${"x".repeat(43)}`;
+  const auth: ProductAuthService = { publicConfig: () => ({ googleEnabled: false, developmentAuth: true, accessRestricted: true }), authenticate: async () => owner, authenticateApiToken: async header => header === `Bearer ${sdkToken}` ? owner : undefined, authenticateGoogleAccessToken: async () => owner, beginGoogleLogin: unavailable, completeGoogleLogin: unavailable, logout: async () => "", clearStateCookie: () => "" };
+  const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) {
+    const absent = async () => ({ statusCode: 404, body: {} });
+    const handlers: ProductApiHandlers = { workspace: input.workspaceHandler, workflowGraph: input.workflowGraphHandler, workflowRun: input.workflowRunHandler, workflowSchedule: input.workflowScheduleHandler, candidateApply: input.candidateHandler, agentLifecycle: input.handler, presence: input.presenceHandler, boardCommand: absent, undoRedo: absent };
+    const app = await createProductServer({ serveStatic: false, auth, apiHandlers: handlers, generationInteractions: input.generationInteractions });
+    return { async listen() { backend = await app.listen({ host: "127.0.0.1", port }); port = Number(new URL(backend).port); }, close: () => app.close() };
+  } }, { accountModels: modelHttp.accountModels(owner.actorId) }));
+  let runtime = createRuntime();
+  const report: Record<string, unknown> = { status: "running", authentication: "loopback authenticated owner/token fixture; live OAuth and token issuance not exercised", model: "deterministic loopback HTTP; actual provider, candidate and transaction pipeline; live inference not exercised", persistence: "isolated PostgreSQL 16", browser: "Chromium with software WebGL", apiMocks: false };
+  const checkpoint = async (stage: string) => {
+    Object.assign(report, { stage, checkpointAt: new Date().toISOString() });
+    await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2));
+    console.log(`Native artifacts: ${stage}`);
+  };
+  async function api<T>(suffix: string, body?: unknown): Promise<T> {
+    const response = await fetch(`${backend}/api/projects/${config.projectId}${suffix}`, {
+      ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+      headers: { "content-type": "application/json", "x-canvas-artifact-capabilities": JSON.stringify(ARTIFACT_CLIENT_CAPABILITIES), origin: backend },
+    });
+    const result = await response.json();
+    assert.ok(response.ok, `${suffix}: ${response.status} ${JSON.stringify(result)}`);
+    return result as T;
+  }
+  const read = () => api<Workspace>(`/workspace?boardId=${config.boardId}`);
+  const mutate = (body: ArtifactPlacementMutation) => api<ArtifactPlacementMutationResult>(`/artifact-mutations?boardId=${config.boardId}`, body);
+  async function until<T>(readValue: () => Promise<T>, matches: (value: T) => boolean, description: string, timeoutMs = 30_000) {
+    const deadline = Date.now() + timeoutMs;
+    let value = await readValue();
+    while (!matches(value) && Date.now() < deadline) { await new Promise(done => setTimeout(done, 100)); value = await readValue(); }
+    assert.ok(matches(value), `${description}: ${JSON.stringify(value)}`);
+    return value;
+  }
+  try {
+    await runtime.start();
+    await read();
+    const scene: NativeArtifactDocument = { schemaVersion: 1, kind: "scene", prototypeId: "native-browser-scene", name: "Versioned Scene", createdAt: now, updatedAt: now, content: createDeskDocument() };
+    const poster: NativeArtifactDocument = { schemaVersion: 1, kind: "poster", prototypeId: "native-browser-poster", name: "Versioned Poster", createdAt: now, updatedAt: now, content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } };
+    const sceneCreated = await mutate({ operation: "create", mutationId: "seed-scene", clientTimestamp: now, document: scene, resources: [], placement: { placementId: "scene-A", x: 60, y: 80, width: 420, height: 300 } });
+    const initialRevision = sceneCreated.revision!;
+    await mutate({ operation: "place", mutationId: "seed-second-placement", clientTimestamp: now, source: { artifactId: scene.prototypeId, revisionId: initialRevision.revisionId }, placement: { placementId: "scene-B", x: 540, y: 80, width: 420, height: 300 } });
+    const posterCreated = await mutate({ operation: "create", mutationId: "seed-poster", clientTimestamp: now, document: poster, resources: [], placement: { placementId: "poster-P", x: 60, y: 430, width: 420, height: 300 } });
+    await checkpoint("real-native-http-seed-ready");
+
+    const access = { projectId: config.projectId, actor: owner, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
+    const entry = resolve(output, "entry.tsx");
+    await writeFile(entry, `import React from "react";import{createRoot}from"react-dom/client";import{App}from"/src/client/App.tsx";import"@fontsource-variable/inter";import"/src/client/styles.css";createRoot(document.getElementById("root")).render(<App authUser={${JSON.stringify(owner)}} initialWorkspaceAccess={${JSON.stringify(access)}}/>);`);
+    vite = await createServer({ configFile: resolve(root, "apps/product/vite.config.ts"), root: resolve(root, "apps/product"), resolve: { dedupe: ["react", "react-dom", "@fontsource-variable/inter"] }, server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] }, fs: { allow: [root] }, proxy: { "/api": { target: backend, changeOrigin: true } } }, plugins: [{ name: "native-acceptance", configureServer(server) { server.middlewares.use("/native-acceptance", async (_request, response) => { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/native-acceptance", `<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@fs/${entry.replaceAll("\\", "/")}"></script></body></html>`)); }); } }] });
+    await vite.listen();
+    const address = vite.httpServer!.address(); assert.ok(address !== null && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}/native-acceptance?canvasId=${config.boardId}&view=canvas`;
+    const executablePath = process.env.BROWSER_EXECUTABLE_PATH ?? process.env.A26_CHROMIUM_PATH;
+    browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader"], ...(executablePath ? { executablePath } : {}) });
+    let context = await browser.newContext({ viewport: { width: 1700, height: 1200 } });
+    let page = await context.newPage();
+    const errors: string[] = [];
+    const recordErrors = () => page.on("pageerror", (error: Error) => errors.push(error.message));
+    recordErrors();
+    page.setDefaultTimeout(30_000);
+    const openScene = async (placement: string) => {
+      await page.locator(".react-flow__controls-fitview").click();
+      await page.locator(`[data-prototype="${placement}"]`).getByRole("button", { name: "Open Scene", exact: true }).click();
+      await page.getByTestId("scene-editor").waitFor({ timeout: 60_000 });
+      assert.equal(await page.locator('[data-testid="scene-editor"]').count(), 1);
+      assert.equal(await page.locator('[data-testid="poster-editor"]').count(), 0);
+    };
+    const openPoster = async (placement: string) => {
+      await page.locator(".react-flow__controls-fitview").click();
+      await page.locator(`[data-prototype="${placement}"]`).getByRole("button", { name: "Open Poster", exact: true }).click();
+      await page.getByTestId("poster-editor").waitFor({ timeout: 60_000 });
+    };
+    const closeEditor = async () => { await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "关闭", exact: true }).click(); await page.locator(".native-artifact-host").waitFor({ state: "detached" }); };
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await page.locator('[data-prototype="scene-A"]').waitFor({ timeout: 120_000 });
+    await page.screenshot({ path: resolve(output, "01-mixed-canvas.png") });
+    await openScene("scene-A");
+    const triangle = triangleFixture().bytes;
+    await page.getByLabel("导入模型文件", { exact: true }).setInputFiles({ name: "triangle.glb", mimeType: "model/gltf-binary", buffer: Buffer.from(triangle) });
+    await page.getByRole("button", { name: "选择 Triangle", exact: true }).waitFor();
+    const originalName = Object.values(scene.content.scene.nodes).find(node => node.kind === "primitive")!.name;
+    await page.getByRole("button", { name: `选择 ${originalName}`, exact: true }).click();
+    await page.getByLabel("对象名称", { exact: true }).fill("Durable scene revision 2");
+    await page.getByRole("button", { name: "聚焦选中 F", exact: true }).click();
+    await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存并保留旧版", exact: true }).click();
+    const afterSave = await until(read, value => value.prototypes.find(item => item.elementId === "scene-A")?.revision.revisionId !== initialRevision.revisionId, "Scene A advances");
+    const saved = afterSave.prototypes.find(item => item.elementId === "scene-A")!.revision;
+    assert.equal(afterSave.prototypes.length, 4);
+    assert.equal(afterSave.prototypes.find(item => item.elementId === "scene-B")!.revision.revisionId, initialRevision.revisionId);
+    assert.equal(afterSave.prototypes.filter(item => item.revision.artifactId === scene.prototypeId && item.revision.revisionId === initialRevision.revisionId).length, 2);
+    const resource = collectArtifactResourceRefs(saved.document)[0]!;
+    assert.equal(resource.hash, `sha256:${createHash("sha256").update(triangle).digest("hex")}`);
+    const resourceUrl = `${backend}/api/projects/${config.projectId}/artifact-resources/${encodeURIComponent(resource.hash)}?artifactId=${scene.prototypeId}&revisionId=${saved.revisionId}`;
+    const materialized = await fetch(resourceUrl); assert.equal(materialized.status, 200);
+    assert.deepEqual(Buffer.from(await materialized.arrayBuffer()), Buffer.from(triangle));
+    await checkpoint("browser-upload-save-keeps-independent-placement-pins");
+
+    await page.getByLabel("对象名称", { exact: true }).fill("Recovered unsaved scene");
+    await page.getByRole("button", { name: "聚焦选中 F", exact: true }).click();
+    await closeEditor();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await openScene("scene-A");
+    await page.getByRole("button", { name: "选择 Recovered unsaved scene", exact: true }).click();
+    assert.equal(await page.getByLabel("对象名称", { exact: true }).inputValue(), "Recovered unsaved scene");
+    assert.equal((await read()).prototypes.find(item => item.elementId === "scene-A")!.revision.revisionId, saved.revisionId);
+    await closeEditor();
+    await checkpoint("opaque-local-recovery-survives-browser-reload");
+
+    // A clean browser context proves reads use committed manifests, not recovered/upload bytes.
+    await context.close();
+    await runtime.stop(); runtime = createRuntime(); await runtime.start();
+    context = await browser.newContext({ viewport: { width: 1700, height: 1200 } }); page = await context.newPage(); recordErrors(); page.setDefaultTimeout(30_000);
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await openScene("scene-A");
+    await page.getByRole("button", { name: "选择 Triangle", exact: true }).waitFor();
+    await page.getByRole("button", { name: "选择 Durable scene revision 2", exact: true }).waitFor();
+    await closeEditor();
+    await openScene("scene-B");
+    assert.equal(await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).count(), 0);
+    await page.getByRole("button", { name: `选择 ${originalName}`, exact: true }).click();
+    assert.equal(await page.getByLabel("对象名称", { exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "选择 Triangle", exact: true }).count(), 0);
+    await closeEditor();
+    await checkpoint("runtime-restart-restores-exact-versions-and-glb-manifest");
+
+    await page.locator(".canvas-tool-dock").getByRole("button", { name: "Undo", exact: true }).click();
+    await until(read, value => value.prototypes.length === 3 && value.prototypes.find(item => item.elementId === "scene-A")?.revision.revisionId === initialRevision.revisionId, "Board undo restores pins");
+    assert.equal((await read()).prototypes.find(item => item.elementId === "scene-A")!.artifactHeadRevisionId, saved.revisionId);
+    await page.locator(".canvas-tool-dock").getByRole("button", { name: "Redo", exact: true }).click();
+    await until(read, value => value.prototypes.length === 4 && value.prototypes.find(item => item.elementId === "scene-A")?.revision.revisionId === saved.revisionId, "Board redo restores saved placement");
+    assert.equal((await fetch(resourceUrl)).status, 200, "Undo/redo must retain immutable resource bytes");
+    await checkpoint("board-undo-redo-retains-revision-and-materials");
+
+    await openPoster("poster-P");
+    assert.equal(await page.getByTestId("scene-editor").count(), 0);
+    await page.getByLabel("页面名称", { exact: true }).fill("Durable Poster page");
+    await page.locator(".canvas-poster-editor").focus();
+    await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).click();
+    await until(read, value => value.prototypes.find(item => item.elementId === "poster-P")?.revision.revisionId !== posterCreated.revision!.revisionId, "Poster save commits");
+    await page.screenshot({ path: resolve(output, "02-poster-editor.png") });
+    await closeEditor();
+    await page.getByRole("button", { name: "Project resources", exact: true }).first().click();
+    const library = page.getByRole("complementary", { name: "Project resource library" });
+    await library.getByRole("button").filter({ hasText: "Versioned Scene" }).click();
+    await library.locator(".resource-version-list button").filter({ hasText: "v1" }).click();
+    await library.getByRole("button", { name: "Fork v1", exact: true }).click();
+    const forked = await until(read, value => value.prototypes.length === 5, "Historical fork placed");
+    const fork = forked.prototypes.find(item => item.revision.artifactId !== scene.prototypeId && item.revision.artifactId !== poster.prototypeId)!;
+    assert.ok(fork); assert.equal(fork.revision.document.kind, "scene");
+    assert.notEqual(fork.revision.artifactId, scene.prototypeId);
+    assert.deepEqual(collectArtifactResourceRefs(fork.revision.document), [], "Fork retains the selected old revision without later GLB");
+    await page.getByRole("button", { name: "Close resource library", exact: true }).click();
+    await page.screenshot({ path: resolve(output, "03-independent-versions.png") });
+
+    // The converter must bind the saved revision even when the editor has a dirty draft.
+    await openScene("scene-A");
+    await page.getByRole("button", { name: "选择 Durable scene revision 2", exact: true }).click();
+    await page.getByLabel("对象名称", { exact: true }).fill("Unsaved conversion draft");
+    await page.getByRole("button", { name: "聚焦选中 F", exact: true }).click();
+    await page.getByRole("button", { name: "从已保存版本创建海报", exact: true }).click();
+    await page.getByTestId("poster-editor").waitFor({ timeout: 60_000 });
+    await page.getByText("场景来源 · 固定版本", { exact: true }).click();
+    await page.locator(`[data-source-revision="${saved.revisionId}"]`).waitFor();
+    const convertedWorkspace = await until(read, value => value.prototypes.length === 6, "Scene-derived Poster is placed");
+    const converted = convertedWorkspace.prototypes.find(item => item.revision.document.kind === "poster" && item.revision.artifactId !== poster.prototypeId)!;
+    assert.ok(converted); assert.equal(converted.revision.document.kind, "poster");
+    const origin = converted.revision.document.resourceOrigins!["scene-render"]!;
+    assert.equal(origin.source.revisionId, saved.revisionId);
+    assert.equal(origin.source.contentHash, saved.contentHash);
+    assert.equal(origin.viewId, "default");
+    const sdk = new CanvasClient({ baseUrl: backend, token: sdkToken });
+    const png = await sdk.readArtifactResource(config.projectId, origin.imageHash, { kind: "revision", artifactId: converted.revision.artifactId, revisionId: converted.revision.revisionId });
+    assert.equal(png.mediaType, "image/png");
+    assert.equal(`sha256:${createHash("sha256").update(png.bytes).digest("hex")}`, origin.imageHash);
+    assert.equal(Buffer.from(png.bytes).readUInt32BE(16), 1600); assert.equal(Buffer.from(png.bytes).readUInt32BE(20), 1200);
+    await page.screenshot({ path: resolve(output, "04-scene-derived-poster.png") });
+    await closeEditor();
+    await checkpoint("scene-to-poster-pins-saved-source-and-own-png");
+
+    // Real UI -> provider HTTP -> immutable candidate -> review/apply -> durable history.
+    await openScene("scene-A");
+    await page.getByRole("button", { name: "选择 Unsaved conversion draft", exact: true }).click();
+    assert.equal(await page.getByLabel("AI 编辑范围", { exact: true }).inputValue(), "selection");
+    await page.getByLabel("AI 编辑要求", { exact: true }).fill("Rename only the selected object");
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.locator(".native-artifact-host").waitFor({ state: "detached" });
+    const candidate = page.locator('section[aria-label="Canvas Agent activity"] .candidate-card').first();
+    await candidate.waitFor({ timeout: 60_000 });
+    assert.equal(modelHttp.calls.length, 1);
+    const sceneCall = modelHttp.calls[0]!;
+    assert.equal(sceneCall.document.kind, "scene"); assert.equal(sceneCall.scope.scope, "selection");
+    assert.equal(sceneCall.scope.objectIds.length, 1);
+    const selectedNodeId = sceneCall.scope.objectIds[0]!;
+    assert.equal(sceneCall.document.content.scene.nodes[selectedNodeId]!.name, "Unsaved conversion draft");
+    const aiBase = (await read()).prototypes.find(item => item.elementId === "scene-A")!.revision;
+    assert.notEqual(aiBase.revisionId, saved.revisionId, "Dirty state is saved before the task captures its base");
+    await candidate.getByRole("button", { name: "Preview", exact: true }).click();
+    await candidate.getByRole("button", { name: "Apply", exact: true }).click();
+    const applied = await until(read, value => value.prototypes.find(item => item.elementId === "scene-A")?.revision.revisionId !== aiBase.revisionId, "Scene AI candidate is applied");
+    const aiScene = applied.prototypes.find(item => item.elementId === "scene-A")!.revision;
+    assert.equal(aiScene.document.kind, "scene");
+    assert.equal(aiScene.document.content.scene.nodes[selectedNodeId]!.name, "Native AI Scene 1");
+    assert.deepEqual(collectArtifactResourceRefs(aiScene.document), collectArtifactResourceRefs(aiBase.document));
+    assert.equal(applied.prototypes.find(item => item.elementId === "scene-B")!.revision.revisionId, initialRevision.revisionId);
+    assert.deepEqual(applied.prototypes.find(item => item.elementId === converted.elementId)!.revision, converted.revision);
+    await candidate.getByText("Applied", { exact: true }).waitFor();
+    await page.locator(".canvas-tool-dock").getByRole("button", { name: "Undo", exact: true }).click();
+    await until(read, value => value.prototypes.find(item => item.elementId === "scene-A")?.revision.revisionId === aiBase.revisionId, "Human undo owns the AI apply transaction");
+    await page.locator(".canvas-tool-dock").getByRole("button", { name: "Redo", exact: true }).click();
+    await until(read, value => value.prototypes.find(item => item.elementId === "scene-A")?.revision.revisionId === aiScene.revisionId, "Human redo restores AI candidate pin");
+    await checkpoint("scene-ai-model-http-review-apply-undo-redo");
+
+    await openPoster("poster-P");
+    await page.getByLabel("AI 编辑范围", { exact: true }).selectOption("page");
+    await page.getByLabel("AI 编辑要求", { exact: true }).fill("Rename this Poster page");
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.locator(".native-artifact-host").waitFor({ state: "detached" });
+    await candidate.waitFor({ timeout: 60_000 });
+    await candidate.getByRole("button", { name: "Preview", exact: true }).click();
+    await candidate.getByRole("button", { name: "Apply", exact: true }).click();
+    await candidate.getByText("Applied", { exact: true }).waitFor();
+    assert.equal(modelHttp.calls.length, 2);
+    assert.equal(modelHttp.calls[1]!.document.kind, "poster"); assert.equal(modelHttp.calls[1]!.scope.scope, "page");
+    await checkpoint("poster-page-ai-model-http-review-apply");
+
+    await context.close(); await runtime.stop(); runtime = createRuntime(); await runtime.start();
+    context = await browser.newContext({ viewport: { width: 1700, height: 1200 } }); page = await context.newPage(); recordErrors(); page.setDefaultTimeout(30_000);
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await openPoster("poster-P");
+    assert.equal(await page.getByLabel("页面名称", { exact: true }).inputValue(), "Native AI Poster 2");
+    await closeEditor(); await openScene("scene-A");
+    await page.getByRole("button", { name: "选择 Native AI Scene 1", exact: true }).waitFor();
+    await closeEditor();
+    const libraryAfterRestart = await sdk.listResources(config.projectId);
+    assert.equal(libraryAfterRestart.items.length, 4);
+    const convertedAfterRestart = await sdk.getResourceRevision(config.projectId, converted.revision.artifactId, converted.revision.revisionId);
+    const sdkRevision = convertedAfterRestart["revision"];
+    assert.ok(sdkRevision !== null && typeof sdkRevision === "object" && !Array.isArray(sdkRevision));
+    assert.deepEqual(sdkRevision["document"], converted.revision.document);
+    assert.deepEqual((await sdk.readArtifactResource(config.projectId, origin.imageHash, { kind: "revision", artifactId: converted.revision.artifactId, revisionId: converted.revision.revisionId })).bytes, png.bytes);
+    const latestWorkspace = await read();
+    const aiPoster = latestWorkspace.prototypes.find(item => item.elementId === "poster-P")!.revision;
+    assert.equal(aiPoster.document.kind, "poster");
+    if (aiPoster.document.kind !== "poster" || initialRevision.document.kind !== "scene") throw new Error("Native revision kinds changed");
+    const posterPage = aiPoster.document.content.scene.pageOrder[0]!;
+    const exportCases: Array<{ revision: EditableArtifactRevisionRecord; request: CanvasNativeExportRequest }> = [
+      { revision: initialRevision, request: { schemaVersion: 1, idempotencyKey: "export-historical-scene-png", format: "png", options: { viewId: "default", width: 640, height: 480 } } },
+      ...(["glb", "scene"] as const).map(format => ({ revision: aiScene, request: { schemaVersion: 1 as const, idempotencyKey: `export-scene-${format}`, format, options: {} } })),
+      ...(["png", "jpeg", "svg"] as const).map(format => ({ revision: aiPoster, request: { schemaVersion: 1 as const, idempotencyKey: `export-poster-${format}`, format, options: { pageId: posterPage } } })),
+      { revision: aiPoster, request: { schemaVersion: 1, idempotencyKey: "export-poster-pdf", format: "pdf", options: { pageIds: [posterPage] } } },
+      { revision: aiPoster, request: { schemaVersion: 1, idempotencyKey: "export-poster-native", format: "poster", options: {} } },
+    ];
+    const exported: Array<{ exportId: string; format: string; revisionId: string; contentHash: string }> = [];
+    for (const { revision, request } of exportCases) {
+      const created = await sdk.createNativeExport(config.projectId, revision.artifactId, revision.revisionId, request);
+      const complete = await until(() => sdk.getNativeExport(config.projectId, created.exportId), job => ["succeeded", "failed", "cancelled"].includes(job.status), `Export ${request.format} completed`, 120_000);
+      assert.equal(complete.status, "succeeded", JSON.stringify(complete.failure));
+      assert.equal(complete.revisionId, revision.revisionId);
+      assert.equal(complete.sourceContentHash, revision.contentHash.startsWith("sha256:") ? revision.contentHash : `sha256:${revision.contentHash}`);
+      const download = await sdk.downloadNativeExport(config.projectId, complete.exportId);
+      assert.equal(download.bytes.length, complete.result!.sizeBytes);
+      assert.equal(`sha256:${createHash("sha256").update(download.bytes).digest("hex")}`, complete.result!.contentHash);
+      assert.equal(download.contentHash, complete.result!.contentHash);
+      await writeFile(resolve(output, complete.result!.filename), download.bytes);
+      exported.push({ exportId: complete.exportId, format: request.format, revisionId: revision.revisionId, contentHash: complete.result!.contentHash });
+    }
+    await checkpoint("real-runner-http-eight-native-formats-and-historical-pin");
+    await openScene("scene-A");
+    await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
+    const exportPanel = page.getByRole("region", { name: "固定版本服务端导出", exact: true });
+    await exportPanel.waitFor();
+    assert.equal(await exportPanel.locator("[data-export-revision]").getAttribute("data-export-revision"), aiScene.revisionId);
+    await exportPanel.getByLabel("服务端导出格式", { exact: true }).selectOption("png");
+    await exportPanel.getByRole("button", { name: "导出此已保存版本", exact: true }).click();
+    await exportPanel.getByRole("link", { name: /下载/ }).waitFor({ timeout: 120_000 });
+    const savedDownloadHref = await exportPanel.getByRole("link", { name: /下载/ }).getAttribute("href");
+    assert.ok(savedDownloadHref?.includes("artifact-exports/"));
+    await page.screenshot({ path: resolve(output, "06-fixed-version-server-export.png") });
+    const downloadEvent = page.waitForEvent("download");
+    await exportPanel.getByRole("link", { name: /下载/ }).click();
+    const browserDownload = await downloadEvent;
+    assert.ok(browserDownload.suggestedFilename().endsWith(".png"));
+    await browserDownload.saveAs(resolve(output, "browser-server-scene.png"));
+    await closeEditor();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await openScene("scene-A");
+    await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
+    const recoveredExport = page.getByRole("region", { name: "固定版本服务端导出", exact: true });
+    await recoveredExport.getByRole("link", { name: /下载/ }).waitFor({ timeout: 30_000 });
+    assert.equal(await recoveredExport.getByRole("link", { name: /下载/ }).getAttribute("href"), savedDownloadHref, "Reload must recover the same durable export job");
+    await closeEditor();
+    await context.close(); await runtime.stop(); runtime = createRuntime(); await runtime.start();
+    const replay = await sdk.createNativeExport(config.projectId, initialRevision.artifactId, initialRevision.revisionId, exportCases[0]!.request);
+    assert.equal(replay.exportId, exported[0]!.exportId);
+    assert.equal(replay.result!.contentHash, exported[0]!.contentHash);
+    assert.equal((await sdk.downloadNativeExport(config.projectId, replay.exportId)).contentHash, exported[0]!.contentHash);
+    await checkpoint("export-jobs-and-downloads-survive-runtime-restart");
+    context = await browser.newContext({ viewport: { width: 1700, height: 1200 } }); page = await context.newPage(); recordErrors(); page.setDefaultTimeout(30_000);
+    await page.goto(url, { waitUntil: "domcontentloaded" }); await page.locator('[data-prototype="scene-A"]').waitFor({ timeout: 60_000 });
+    await page.locator(".react-flow__controls-fitview").click();
+    for (const { elementId: placement, revision: { revisionId } } of (await read()).prototypes) {
+      await page.waitForFunction(({ placement, revisionId }) => {
+        const image = document.querySelector(`[data-prototype="${placement}"] .native-artifact-card__snapshot`);
+        return image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0 && image.dataset.revisionId === revisionId;
+      }, { placement, revisionId }, { timeout: 60_000 });
+    }
+    assert.equal(await page.locator(".native-artifact-card canvas").count(), 0, "Inactive cards must show saved bitmaps rather than retain live canvases");
+    await checkpoint("real-fixed-revision-card-previews-loaded");
+    await page.screenshot({ path: resolve(output, "05-ai-and-versioned-resources.png") });
+    assert.deepEqual(errors, [], "No uncaught browser runtime errors");
+    Object.assign(report, { status: "passed", sourceRevision: initialRevision.revisionId, savedRevision: saved.revisionId, resourceHash: resource.hash, historicalForkArtifact: fork.revision.artifactId, derivedPoster: converted.revision.artifactId, derivedSourceRevision: origin.source.revisionId, derivedPngHash: origin.imageHash, aiSceneRevision: aiScene.revisionId, modelHttpCalls: modelHttp.calls.length, sdkRealHttp: true, nativeRunnerRealHttp: true, fixedRevisionCardPreviews: true, exported, finalPlacementCount: (await read()).prototypes.length });
+    await checkpoint("native-resource-browser-acceptance-passed");
+  } catch (error) {
+    Object.assign(report, { status: "failed", error: error instanceof Error ? error.stack : String(error) });
+    await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2));
+    if (browser !== undefined) for (const context of browser.contexts()) for (const page of context.pages()) await page.screenshot({ path: resolve(output, "failure.png") }).catch(() => undefined);
+    throw error;
+  } finally { await browser?.close(); await vite?.close(); await runtime.stop(); await modelHttp.close(); await nativeRunner.close(); await postgres.stop(); }
+}
+
+void main().catch(error => { console.error(error); process.exitCode = 1; });

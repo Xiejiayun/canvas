@@ -46,6 +46,7 @@ const TRANSACTION_SOURCES = new Set([
   "human",
   "agent-apply",
   "undo",
+  "redo",
   "migration",
   "system",
 ]);
@@ -325,7 +326,15 @@ export async function projectUndoLineageFromOutbox(
       `${event.path}.payload.requestedIntent`,
     );
     if (source === "migration" || source === "system") continue;
-    if (source === "undo") {
+    if (source === "redo") {
+      if (intent.kind !== "redo") {
+        rejectIntentMismatch(event, "redo transaction requires redo:<transactionId> intent");
+      }
+      await store.recordRedo({
+        originalTransactionId: intent.originalTransactionId,
+        redoTransactionId: transactionId,
+      });
+    } else if (source === "undo") {
       if (intent.kind !== "undo") {
         rejectIntentMismatch(event, "undo transaction requires undo:<transactionId> intent");
       }

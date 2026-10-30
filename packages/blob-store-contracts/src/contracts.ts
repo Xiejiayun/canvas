@@ -22,7 +22,7 @@ export interface TrustedBlobAccessContext {
 
 export interface SourceBlobScope {
   class: "source";
-  ownerKind: "candidate_revision" | "code_project_revision" | "research_source_revision" | "image_revision";
+  ownerKind: "candidate_revision" | "code_project_revision" | "research_source_revision" | "image_revision" | "artifact_upload" | "artifact_revision" | "artifact_draft";
   ownerRevisionId: ID;
 }
 
@@ -30,7 +30,7 @@ export interface DerivedBlobScope {
   class: "derived";
   revisionId: ID;
   attemptId?: ID;
-  outputKind: "bundle" | "source_index" | "selection_handle" | "diagnostic" | "capture" | "zip" | "prototype_document" | "agent_node_output";
+  outputKind: "bundle" | "source_index" | "selection_handle" | "diagnostic" | "capture" | "zip" | "prototype_document" | "native_document" | "agent_node_output";
 }
 
 export interface EvidenceBlobScope {

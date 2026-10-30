@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import { LocalArtifactResources } from "./local-artifact-resources.js";
+import { LocalNativeArtifacts } from "./local-native-artifacts.js";
+import type { PosterContentAdmission } from "@societas/poster-core";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 4;
 const MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024;
 
-interface WorkspaceSnapshotRecord {
+export interface WorkspaceSnapshotRecord {
   projectId: string;
   projectName: string;
   intent: string;
@@ -41,6 +45,8 @@ export interface PendingSyncMutation {
   mutationId: string;
   sessionId: string;
   payload: Record<string, unknown>;
+  /** Remains pending locally until sync can transport native revisions and immutable bytes. */
+  blockedReason?: "native-artifact-transport-required";
 }
 
 interface SessionRow {
@@ -100,12 +106,16 @@ function summary(row: SessionRow): LocalSessionSummary {
 
 export class LocalSessionStore {
   readonly #database: DatabaseSyncType;
+  readonly artifacts: LocalArtifactResources;
+  readonly nativeArtifacts: LocalNativeArtifacts;
   #activeAccountId: string | undefined;
 
-  constructor(databasePath: string) {
+  constructor(databasePath: string, resourceDirectory?: string, posterAdmission?: PosterContentAdmission) {
     this.#database = new DatabaseSync(databasePath);
     this.#database.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
     this.#migrate();
+    this.artifacts = new LocalArtifactResources(this.#database, resourceDirectory ?? (databasePath === ":memory:" ? undefined : join(dirname(databasePath), "artifact-resources")));
+    this.nativeArtifacts = new LocalNativeArtifacts(this.#database, this.artifacts, (sessionId, snapshot) => { this.#saveInTransaction({ sessionId, snapshot }); }, posterAdmission);
   }
 
   #migrate(): void {
@@ -148,6 +158,26 @@ export class LocalSessionStore {
     }
     if (version === 1) {
       this.#database.exec("BEGIN IMMEDIATE; ALTER TABLE desktop_session ADD COLUMN account_id TEXT; PRAGMA user_version = 2; COMMIT;");
+    }
+    if (version < 3) {
+      this.#database.exec("BEGIN IMMEDIATE");
+      try {
+        LocalArtifactResources.migrate(this.#database);
+        this.#database.exec("PRAGMA user_version = 3; COMMIT;");
+      } catch (error) {
+        this.#database.exec("ROLLBACK");
+        throw error;
+      }
+    }
+    if (version < 4) {
+      this.#database.exec("BEGIN IMMEDIATE");
+      try {
+        LocalNativeArtifacts.migrate(this.#database);
+        this.#database.exec("PRAGMA user_version = 4; COMMIT;");
+      } catch (error) {
+        this.#database.exec("ROLLBACK");
+        throw error;
+      }
     }
   }
 
@@ -198,28 +228,39 @@ export class LocalSessionStore {
       WHERE session_id = ? AND archived_at IS NULL
     `).get(id) as SessionRow | undefined;
     if (row === undefined) return undefined;
-    return { ...summary(row), snapshot: validSnapshot(JSON.parse(row.snapshot_json) as unknown) };
+    return { ...summary(row), snapshot: this.nativeArtifacts.projectSnapshot(id, validSnapshot(JSON.parse(row.snapshot_json) as unknown)) };
   }
 
   save(input: SaveLocalSessionInput): LocalSessionSummary {
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.#saveInTransaction(input);
+      this.#database.exec("COMMIT");
+      return result;
+    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+  }
+
+  #saveInTransaction(input: SaveLocalSessionInput): LocalSessionSummary {
+    if (!this.#database.isTransaction) throw new Error("Session snapshot requires a transaction.");
     const sessionId = boundedString(input.sessionId, "Session id", 160);
-    const snapshot = validSnapshot(input.snapshot);
+    const incoming = validSnapshot(input.snapshot);
+    const existing = this.#database.prepare(
+      "SELECT local_revision, created_at, account_id, archived_at, project_id FROM desktop_session WHERE session_id = ?",
+    ).get(sessionId) as { local_revision: number; created_at: string; account_id: string | null; archived_at: string | null; project_id: string } | undefined;
+    if (existing?.archived_at != null) throw new Error("This local canvas has been deleted.");
+    if (existing !== undefined && existing.project_id !== incoming.projectId) throw new Error("A local canvas cannot change its project identity.");
+    const snapshot = this.nativeArtifacts.projectSnapshot(sessionId, incoming);
     const snapshotJson = JSON.stringify(snapshot);
     if (Buffer.byteLength(snapshotJson, "utf8") > MAX_SNAPSHOT_BYTES) {
       throw new Error("Workspace snapshot exceeds the 50 MB local-session limit.");
     }
-    const existing = this.#database.prepare(
-      "SELECT local_revision, created_at, account_id, archived_at FROM desktop_session WHERE session_id = ?",
-    ).get(sessionId) as { local_revision: number; created_at: string; account_id: string | null; archived_at: string | null } | undefined;
-    if (existing?.archived_at != null) throw new Error("This local canvas has been deleted.");
     const now = new Date().toISOString();
     const localRevision = (existing?.local_revision ?? 0) + 1;
     const createdAt = existing?.created_at ?? now;
     const accountId = existing?.account_id ?? this.#activeAccountId;
-    const payloadJson = JSON.stringify({ schemaVersion: 1, localRevision, ...(accountId === undefined ? {} : { accountId }), snapshot });
+    const payloadJson = JSON.stringify({ schemaVersion: 1, localRevision, ...(accountId === undefined ? {} : { accountId }), snapshot,
+      ...(this.nativeArtifacts.hasNativeState(sessionId) ? { requiresNativeArtifactTransport: true } : {}) });
 
-    this.#database.exec("BEGIN IMMEDIATE");
-    try {
       this.#database.prepare(`
         INSERT INTO desktop_session (
           session_id, account_id, project_id, title, intent, snapshot_json, prototype_count,
@@ -257,11 +298,6 @@ export class LocalSessionStore {
           base_version, payload_json, created_at
         ) VALUES (?, ?, ?, 'workspace_session', ?, ?, ?, ?)
       `).run(randomUUID(), dedupeKey, sessionId, sessionId, localRevision - 1, payloadJson, now);
-      this.#database.exec("COMMIT");
-    } catch (error) {
-      this.#database.exec("ROLLBACK");
-      throw error;
-    }
     return {
       sessionId,
       projectId: snapshot.projectId,
@@ -313,15 +349,17 @@ export class LocalSessionStore {
     return (this.#database.prepare("SELECT COUNT(*) AS count FROM sync_outbox").get() as { count: number }).count;
   }
 
-  pendingSync(): PendingSyncMutation[] {
+  pendingSync(options: { includeBlocked?: boolean } = {}): PendingSyncMutation[] {
     const rows = this.#database.prepare(
       "SELECT mutation_id, session_id, payload_json FROM sync_outbox ORDER BY created_at, mutation_id",
     ).all() as unknown as Array<{ mutation_id: string; session_id: string; payload_json: string }>;
-    return rows.map((row) => {
+    const mutations = rows.map((row) => {
       const payload = record(JSON.parse(row.payload_json) as unknown);
       if (payload === undefined) throw new Error("Pending sync payload is invalid.");
-      return { mutationId: row.mutation_id, sessionId: row.session_id, payload };
+      return { mutationId: row.mutation_id, sessionId: row.session_id, payload,
+        ...(payload["requiresNativeArtifactTransport"] === true ? { blockedReason: "native-artifact-transport-required" as const } : {}) };
     });
+    return options.includeBlocked ? mutations : mutations.filter(mutation => mutation.blockedReason === undefined);
   }
 
   close(): void {

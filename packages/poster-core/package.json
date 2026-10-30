@@ -21,6 +21,10 @@
       "types": "./dist/text-layout/index.d.ts",
       "default": "./dist/text-layout/index.js"
     },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
     "./assets/*": "./assets/*"
   },
   "scripts": {

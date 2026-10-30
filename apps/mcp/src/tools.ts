@@ -1,5 +1,6 @@
 import {
   CanvasApiError,
+  type CanvasArtifactMutation,
   type CanvasArtifactExport,
   type CanvasArtifactExportFormat,
   type CanvasClient,
@@ -13,6 +14,12 @@ import {
 } from "@societas/canvas-sdk";
 
 export type CanvasClientPort = Pick<CanvasClient,
+  | "listResources"
+  | "listResourceRevisions"
+  | "getResourceRevision"
+  | "mutateArtifact"
+  | "listBoardHistory"
+  | "mutateBoardHistory"
   | "listGraphs"
   | "getGraph"
   | "createGraph"
@@ -157,6 +164,12 @@ export const CANVAS_MCP_TOOLS: readonly McpToolDefinition[] = [
   { name: "list_artifact_revisions", title: "List Artifact revisions", description: "List immutable revisions and current Artifact metadata.", inputSchema: objectSchema({ artifactId: segmentSchema }, ["artifactId"]), annotations: readAnnotations },
   { name: "get_artifact_revision", title: "Get Artifact revision", description: "Read one immutable Artifact revision and its native document.", inputSchema: objectSchema({ artifactId: segmentSchema, revisionId: segmentSchema }, ["artifactId", "revisionId"]), annotations: readAnnotations },
   { name: "get_artifact_export", title: "Get Artifact export", description: "Export one immutable Artifact revision. Binary outputs are base64 and bounded by MCP_MAX_EXPORT_BYTES.", inputSchema: objectSchema({ artifactId: segmentSchema, revisionId: segmentSchema, format: { type: "string", enum: ["svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx"] } }, ["artifactId", "revisionId", "format"]), annotations: readAnnotations },
+  { name: "list_resources", title: "List project resources", description: "Find project resources, fixed versions and placements, including resources not on the current Canvas. Unknown document kinds are read-only.", inputSchema: objectSchema({ limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string", maxLength: 4096 } }, []), annotations: readAnnotations },
+  { name: "list_resource_revisions", title: "List resource versions", description: "Read a paginated immutable version history for any resource kind.", inputSchema: objectSchema({ artifactId: segmentSchema, limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string", maxLength: 4096 } }, ["artifactId"]), annotations: readAnnotations },
+  { name: "get_resource_revision", title: "Read resource version", description: "Read the exact editable document envelope or preserve unknown future fields as read-only JSON.", inputSchema: objectSchema({ artifactId: segmentSchema, revisionId: segmentSchema }, ["artifactId", "revisionId"]), annotations: readAnnotations },
+  { name: "mutate_artifact", title: "Change a resource placement", description: "Create, save, place, fork, pin, remove, update, or restore. Pass an explicit placement target with artifactId/revisionId/elementRevision, head CAS for save/restore, and exact resource proofs for create/save. Preserve mutationId when retrying. Historical editing requires fork. Removal preserves resource history.", inputSchema: objectSchema({ boardId: segmentSchema, mutation: { type: "object", properties: { operation: { enum: ["create", "save", "place", "fork", "pin", "remove", "update", "restore"] }, mutationId: idempotencySchema, clientTimestamp: { type: "string" } }, required: ["operation", "mutationId", "clientTimestamp"], additionalProperties: true } }, ["boardId", "mutation"]), annotations: mutateAnnotations },
+  { name: "list_board_history", title: "Read Canvas history", description: "Read the caller's durable Canvas actions and undo/redo availability.", inputSchema: objectSchema({ boardId: segmentSchema, beforeSequence: { type: "integer", minimum: 1 } }, ["boardId"]), annotations: readAnnotations },
+  { name: "mutate_board_history", title: "Undo or redo Canvas action", description: "Compensate an exact history transaction. Changes placements while retaining immutable resource versions.", inputSchema: objectSchema({ boardId: segmentSchema, action: { enum: ["undo", "redo"] }, mutationId: idempotencySchema, originalTransactionId: segmentSchema, expectedTransactionId: segmentSchema }, ["boardId", "action", "mutationId", "originalTransactionId", "expectedTransactionId"]), annotations: mutateAnnotations },
 ] as const;
 
 function plainObject(value: unknown, label: string, allowed: readonly string[]): Record<string, unknown> {
@@ -335,6 +348,31 @@ export async function callCanvasMcpTool(name: string, rawArguments: unknown, con
   const args = rawArguments === undefined ? {} : rawArguments;
   try {
     switch (name) {
+      case "list_resources":
+      case "list_resource_revisions": {
+        const input = plainObject(args, "arguments", name === "list_resources" ? ["limit", "cursor"] : ["artifactId", "limit", "cursor"]);
+        const page = { ...(input["limit"] === undefined ? {} : { limit: integer(input["limit"], "limit", 1, 100) }), ...(input["cursor"] === undefined ? {} : { cursor: text(input["cursor"], "cursor", 4096) }) };
+        return result(name === "list_resources" ? await context.client.listResources(context.projectId, page) : await context.client.listResourceRevisions(context.projectId, segment(input["artifactId"], "artifactId"), page));
+      }
+      case "get_resource_revision": {
+        const input = plainObject(args, "arguments", ["artifactId", "revisionId"]);
+        return result(await context.client.getResourceRevision(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId")));
+      }
+      case "mutate_artifact": {
+        const input = plainObject(args, "arguments", ["boardId", "mutation"]), mutation = jsonObject(input["mutation"], "mutation");
+        if (!["create", "save", "place", "fork", "pin", "remove", "update", "restore"].includes(String(mutation["operation"]))) throw new McpInvalidParamsError("Unknown artifact mutation operation.");
+        text(mutation["mutationId"], "mutation.mutationId"); text(mutation["clientTimestamp"], "mutation.clientTimestamp");
+        return result(await context.client.mutateArtifact(context.projectId, segment(input["boardId"], "boardId"), mutation as unknown as CanvasArtifactMutation));
+      }
+      case "list_board_history": {
+        const input = plainObject(args, "arguments", ["boardId", "beforeSequence"]);
+        return result(await context.client.listBoardHistory(context.projectId, segment(input["boardId"], "boardId"), optionalInteger(input["beforeSequence"], "beforeSequence", 1)));
+      }
+      case "mutate_board_history": {
+        const input = plainObject(args, "arguments", ["boardId", "action", "mutationId", "originalTransactionId", "expectedTransactionId"]);
+        const action = input["action"]; if (action !== "undo" && action !== "redo") throw new McpInvalidParamsError("History action must be undo or redo.");
+        return result(await context.client.mutateBoardHistory(context.projectId, segment(input["boardId"], "boardId"), action, { mutationId: text(input["mutationId"], "mutationId"), originalTransactionId: segment(input["originalTransactionId"], "originalTransactionId"), expectedTransactionId: segment(input["expectedTransactionId"], "expectedTransactionId") }));
+      }
       case "list_graphs": {
         plainObject(args, "arguments", []);
         return result(await context.client.listGraphs(context.projectId));

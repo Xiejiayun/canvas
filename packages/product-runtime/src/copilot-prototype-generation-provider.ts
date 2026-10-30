@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, nativeArtifactEditPrompt, parseNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -384,6 +385,25 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
 
   constructor(options: CopilotPrototypeGenerationProviderOptions) {
     this.#options = options;
+  }
+
+  async editNative(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult> {
+    if (input.modelId !== undefined && input.modelId !== this.#options.model) throw new Error("The selected Copilot model changed before native editing.");
+    const prompt = nativeArtifactEditPrompt(input), signal = input.signal ?? this.#options.signal;
+    return withCopilot({ ...this.#options, ...(signal === undefined ? {} : { signal }) }, async context => {
+      let result: NativeArtifactEditResult | undefined;
+      const submit: Tool = { name: "submit_canvas_native_edit", description: "Validate and submit a native domain operation batch.", parameters: NATIVE_EDIT_SCHEMA,
+        handler: async raw => {
+          if (result !== undefined) throw new Error("A native edit was already submitted.");
+          result = parseNativeArtifactEditResult(raw, { ...input, signal: context.signal }, this.id);
+          return { textResultForLlm: "The native operation batch passed document and scope validation.", resultType: "success" };
+        } };
+      const session = await context.createSession({ model: this.#options.model, tools: [submit], availableTools: [submit.name],
+        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, systemMessage: { mode: "replace", content: NATIVE_EDIT_INSTRUCTIONS }, streaming: false });
+      await sendCopilotTurn(session, `${prompt}\nSubmit exactly one validated edit with submit_canvas_native_edit.`, context.signal);
+      if (result === undefined) throw new Error("Copilot did not submit a valid native operation batch.");
+      return result;
+    });
   }
 
   async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {

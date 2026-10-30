@@ -1,0 +1,5 @@
+# Provenance hashes cover exact bytes on every Windows autocrlf setting.
+/LICENSE -text
+src/** -text
+test/** -text
+provenance/** -text

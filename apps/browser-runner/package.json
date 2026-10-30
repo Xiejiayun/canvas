@@ -4,16 +4,27 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && node scripts/build-native-renderer.mjs",
     "lint": "eslint .",
     "start": "node dist/index.js",
-    "test": "tsx --test \"test/**/*.test.ts\"",
+    "test": "pnpm build && tsx --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@societas/browser-protocol": "workspace:*",
+    "@societas/blob-store-contracts": "workspace:*",
+    "@societas/editable-artifact-contracts": "workspace:*",
+    "@societas/poster-core": "workspace:*",
+    "@societas/poster-editor": "workspace:*",
+    "@societas/scene-core": "workspace:*",
+    "@societas/scene-editor": "workspace:*",
     "fastify": "5.10.0",
     "pdf-lib": "1.17.1",
-    "playwright": "1.61.1"
+    "playwright": "1.61.1",
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
+  },
+  "devDependencies": {
+    "vite": "7.2.4"
   }
 }

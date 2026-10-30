@@ -1,0 +1,246 @@
+import type { HostImplementation } from '@unidocs/view-client';
+import type { ViewContext, ViewDraft, ViewRenderMode } from '@unidocs/protocol-platform';
+import { createSBlob } from '@unidocs/svalue-codec';
+import {
+  applyOperations, cloneDocument, createEmptyDocument, createDeskDocument, snapshotToSValue,
+  snapshotFromSValue, validateDocument, createAssetImport, inspectGlb, verifyAssetBytes, valuesEqual, newId, SCENE_LIMITS,
+  type SceneDocument, type SceneOperation,
+} from '@unidocs/doctype-scene';
+import { decodeDraft, encodeDraft, importNative, digest, ownBuffer } from './archive.js';
+
+export interface EditorState {
+  document: SceneDocument; selected: string[]; readOnly: boolean; compare: boolean; thumbnail: boolean;
+  dirty: boolean; saving: boolean; status: string; error: string | null; draftMessage: string | null;
+  draft: ViewDraft | null; remote: { document: SceneDocument; context: ViewContext } | null;
+  baseVersionIdx: number | null; undoCount: number; redoCount: number; revision: number; title: string;
+}
+interface HistoryEntry { document: SceneDocument; journal: SceneOperation[][] }
+
+/** Owns the editing session; the renderer never mutates this document. */
+export class SceneSession {
+  private listeners = new Set<() => void>();
+  private undoStack: HistoryEntry[] = [];
+  private redoStack: HistoryEntry[] = [];
+  private journal: SceneOperation[][] = [];
+  private saved: SceneDocument;
+  private pending = new Map<string, Uint8Array>();
+  private bytes = new Map<string, Uint8Array>();
+  private verifiedAssets = new Set<string>();
+  private backupTimer: ReturnType<typeof setTimeout> | undefined;
+  private disposed = false;
+  private backupRevision = 0;
+  private backupQueue: Promise<void> = Promise.resolve();
+  state: EditorState;
+
+  constructor(public host: HostImplementation, public context: ViewContext, mode: ViewRenderMode, document: SceneDocument) {
+    this.saved = cloneDocument(document);
+    this.state = { document, selected: [], readOnly: context.readOnly || mode.kind === 'thumbnail' || !!(mode.kind === 'interactive' && mode.compare), compare: mode.kind === 'interactive' && !!mode.compare, thumbnail: mode.kind === 'thumbnail', dirty: false, saving: false, status: '已保存', error: null, draftMessage: null, draft: null, remote: null, baseVersionIdx: context.viewVersion?.versionIdx ?? null, undoCount: 0, redoCount: 0, revision: 0, title: context.document.name };
+  }
+  subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
+  getSnapshot = (): EditorState => this.state;
+  private update(patch: Partial<EditorState>): void { if (this.disposed) return; this.state = { ...this.state, ...patch }; for (const listener of this.listeners) listener(); }
+  report(error: unknown): void { this.update({ error: error instanceof Error ? error.message : String(error) }); }
+  clearError(): void { this.update({ error: null }); }
+  select(ids: string[]): void { this.update({ selected: [...new Set(ids)].filter(id => this.state.document.scene.nodes[id]) }); }
+  private editable(): void { if (this.disposed || this.state.readOnly || this.state.saving) throw new Error('当前文档为只读、正在保存或会话已关闭'); }
+  private unchangedForReplacement(start: EditorState): void {
+    this.editable();
+    // File reads and asset verification yield to edits and incoming versions.
+    // A whole-document replacement must still target the state the user chose.
+    if (this.state.revision !== start.revision || this.state.remote !== start.remote) throw new Error('读取期间场景已发生变化；当前内容已保留，请重新导入或恢复草稿');
+  }
+  private changed(next: SceneDocument): void {
+    const dirty = !valuesEqual(next, this.saved);
+    this.update({ document: next, dirty, selected: this.state.selected.filter(id => next.scene.nodes[id]), revision: this.state.revision + 1, undoCount: this.undoStack.length, redoCount: this.redoStack.length, status: dirty ? '未保存' : '已保存', error: null });
+    this.scheduleBackup();
+  }
+  apply(operations: SceneOperation[]): void {
+    this.editable();
+    const result = applyOperations(this.state.document, operations);
+    if (!result.changed) return;
+    this.undoStack.push({ document: this.state.document, journal: this.journal });
+    if (this.undoStack.length > 100) this.undoStack.shift();
+    this.redoStack = [];
+    this.journal = [...this.journal, operations];
+    this.changed(result.document);
+  }
+  replace(document: SceneDocument, assets: Map<string, Uint8Array> = new Map()): void {
+    this.editable();
+    const next = cloneDocument(validateDocument(document));
+    const retired = new Set([...this.state.document.scene.retiredNodeIds, ...next.scene.retiredNodeIds]);
+    for (const id of Object.keys(this.state.document.scene.nodes)) if (!next.scene.nodes[id]) retired.add(id);
+    if (Object.keys(next.scene.nodes).some(id => retired.has(id))) throw new Error('导入内容复用了已删除对象的 ID；请导入到新文档，以免评论指向其他对象');
+    next.scene.retiredNodeIds = [...retired]; validateDocument(next);
+    this.undoStack.push({ document: this.state.document, journal: this.journal });
+    this.redoStack = []; this.journal = [];
+    for (const [hash, data] of assets) { this.pending.set(hash, data); this.bytes.set(hash, data); }
+    this.changed(next);
+  }
+  template(): void {
+    if (Object.keys(this.state.document.scene.nodes).length) throw new Error('桌面样例仅可应用到空场景；请新建文档或先删除已有对象');
+    const desk = cloneDocument(createDeskDocument());
+    const identities = new Map(Object.keys(desk.scene.nodes).map(id => [id, newId()]));
+    desk.scene.nodes = Object.fromEntries(Object.entries(desk.scene.nodes).map(([id, node]) => [identities.get(id)!, { ...node, parentId: node.parentId ? identities.get(node.parentId)! : null }]));
+    this.replace(desk);
+  }
+  undo(): void {
+    this.editable(); const previous = this.undoStack.pop(); if (!previous) return;
+    this.redoStack.push({ document: this.state.document, journal: this.journal }); this.journal = previous.journal; this.changed(previous.document);
+  }
+  redo(): void {
+    this.editable(); const next = this.redoStack.pop(); if (!next) return;
+    this.undoStack.push({ document: this.state.document, journal: this.journal }); this.journal = next.journal; this.changed(next.document);
+  }
+  async importFile(file: File, sceneIndex?: number): Promise<void> {
+    this.editable();
+    const start = this.state;
+    if (file.size > SCENE_LIMITS.downloadBytes) throw new Error('文件超过 16 MiB 上限');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    this.editable();
+    if (/\.zip$/i.test(file.name)) {
+      if (Object.keys(this.state.document.scene.nodes).length) throw new Error('原生项目包请导入到空白 Scene 文档，已有内容不会被覆盖');
+      const result = await importNative(bytes);
+      this.unchangedForReplacement(start);
+      this.replace(result.document, result.assets); return;
+    }
+    const result = await createAssetImport(bytes, file.name, { ...(sceneIndex === undefined ? {} : { sceneIndex }) });
+    // The shared validator runs before any document mutation or upload.
+    const hash = result.operation.asset.sha256;
+    this.apply([result.operation]);
+    this.pending.set(hash, bytes); this.bytes.set(hash, bytes);
+    this.select([result.instanceId]); this.scheduleBackup();
+  }
+  async recoverAsset(file: File): Promise<void> {
+    this.editable();
+    if (file.size > SCENE_LIMITS.glbBytes) throw new Error('模型超过 8 MiB 导入上限');
+    const bytes = new Uint8Array(await file.arrayBuffer()), hash = await digest(bytes);
+    const matching = Object.values(this.state.document.scene.assets).filter(value => value.sha256 === hash);
+    if (!matching.length) throw new Error('文件哈希与当前场景缺失资产不匹配');
+    for (const asset of matching) await verifyAssetBytes(asset, bytes);
+    this.bytes.set(hash, bytes); this.pending.set(hash, bytes);
+    this.update({ revision: this.state.revision + 1, error: null, status: '已恢复模型文件，请保存' }); this.scheduleBackup();
+  }
+  async readAsset(hash: string): Promise<Uint8Array> {
+    const matching = Object.values(this.state.document.scene.assets).filter(value => value.sha256 === hash), asset = matching[0];
+    if (!asset) throw new Error('场景没有引用此模型');
+    let bytes = this.bytes.get(hash);
+    if (!bytes) {
+      if (!asset.blob) throw new Error('未提交模型的本地字节缺失，请重新选择原文件并核对 SHA-256');
+      const response = await this.host.readBlob({ blob: { blobHash: asset.blob.hash, size: asset.byteLength, contentType: asset.contentType }, range: null });
+      if (!response.complete) throw new Error('模型下载不完整');
+      bytes = new Uint8Array(response.bytes);
+      if (bytes.length !== asset.byteLength || await digest(bytes) !== hash) throw new Error('模型大小或哈希校验失败');
+    }
+    // The same immutable file may be imported with another sceneIndex. Each
+    // asset's metadata must be verified even when its bytes are already cached.
+    for (const candidate of matching) {
+      const identity = JSON.stringify([hash, candidate.byteLength, candidate.contentType, candidate.metadata]);
+      if (!this.verifiedAssets.has(identity)) { await verifyAssetBytes(candidate, bytes); this.verifiedAssets.add(identity); }
+    }
+    this.bytes.set(hash, bytes); return bytes;
+  }
+  async save(): Promise<void> {
+    this.editable();
+    if (!this.state.dirty && this.state.baseVersionIdx !== null) return;
+    if (this.state.remote) throw new Error('存在外部版本，请先处理版本冲突');
+    this.update({ saving: true, status: '保存中…', error: null });
+    const captured = cloneDocument(this.state.document), base = this.state.baseVersionIdx;
+    try {
+      const uploaded = new Map<string, ReturnType<typeof createSBlob>>();
+      for (const asset of Object.values(captured.scene.assets)) {
+        const alreadyUploaded = uploaded.get(asset.sha256);
+        if (alreadyUploaded) { asset.blob = alreadyUploaded; continue; }
+        const bytes = this.pending.get(asset.sha256);
+        if (!bytes) { if (!asset.blob) throw new Error('未提交模型字节缺失，无法保存'); continue; }
+        const blob = await this.host.storeBlob({ purpose: 'document_content', contentType: asset.contentType, bytes: ownBuffer(bytes) });
+        if (blob.size !== asset.byteLength || blob.contentType !== asset.contentType) throw new Error('宿主返回的资产与上传内容不一致');
+        asset.blob = createSBlob(blob.blobHash); uploaded.set(asset.sha256, asset.blob);
+      }
+      if (this.disposed) throw new Error('保存前视图已关闭；未提交版本');
+      const committed = await this.host.commitVersion({ snapshot: snapshotToSValue(captured), baseVersionIdx: base });
+      this.saved = captured; this.journal = [];
+      const promoteReferences = (document: SceneDocument): SceneDocument => {
+        const next = cloneDocument(document);
+        for (const asset of Object.values(next.scene.assets)) { const ref = uploaded.get(asset.sha256); if (ref) asset.blob = ref; }
+        return next;
+      };
+      // Undo remains available after Save, but pre-save operations cannot be
+      // replayed against a later remote base as though they were new edits.
+      this.undoStack = this.undoStack.map(entry => ({ document: promoteReferences(entry.document), journal: [] }));
+      this.redoStack = this.redoStack.map(entry => ({ document: promoteReferences(entry.document), journal: [] }));
+      for (const asset of Object.values(captured.scene.assets)) this.pending.delete(asset.sha256);
+      const remoteAfterCommit = this.getSnapshot().remote;
+      this.update({ document: captured, revision: this.state.revision + 1, baseVersionIdx: committed.versionIdx, dirty: false, status: '已保存', saving: false, error: null, draft: null, draftMessage: null, remote: remoteAfterCommit?.context.viewVersion?.versionIdx === committed.versionIdx ? null : remoteAfterCommit });
+      // A clean draft prevents restoring an older unsaved state after a successful commit.
+      await this.backup();
+    } catch (error) {
+      this.update({ saving: false, status: /conflict|冲突|current version|base version/i.test(String(error)) ? '版本冲突 · 草稿已保留' : '保存失败 · 草稿已保留' });
+      this.report(error); this.scheduleBackup(); throw error;
+    }
+  }
+  acceptExternal(document: SceneDocument, context: ViewContext): boolean {
+    if (context.document.documentId !== this.context.document.documentId) throw new Error('不能在同一会话中切换文档');
+    this.update({ readOnly: context.readOnly || this.state.thumbnail || this.state.compare });
+    if (context.viewVersion?.versionIdx === this.state.baseVersionIdx) { this.context = context; return true; }
+    if (this.state.dirty || this.state.saving) { this.update({ remote: { document, context }, status: '发现新版本 · 本地草稿已保留' }); return false; }
+    this.adopt(document, context); return true;
+  }
+  private adopt(document: SceneDocument, context: ViewContext): void {
+    this.context = context; this.saved = cloneDocument(document); this.undoStack = []; this.redoStack = []; this.journal = [];
+    this.update({ document, baseVersionIdx: context.viewVersion?.versionIdx ?? null, selected: [], dirty: false, remote: null, undoCount: 0, redoCount: 0, revision: this.state.revision + 1, status: '已载入最新版本', error: null });
+  }
+  adoptLatest(): void { this.editable(); const remote = this.state.remote; if (!remote) return; this.adopt(remote.document, remote.context); this.scheduleBackup(); }
+  rebase(): void {
+    this.editable(); const remote = this.state.remote; if (!remote) return;
+    const journal = this.journal;
+    // A nonempty journal can still omit a replacement or post-save Undo.
+    // It can also generate new node/material IDs. Prove that it recreates
+    // the complete local draft before applying it to a different base.
+    const replayFailure = '本地修改无法完整重放；草稿已保留，请先导出草稿后加载最新版本';
+    let replayed = cloneDocument(this.saved);
+    try { for (const batch of journal) replayed = applyOperations(replayed, batch).document; }
+    catch (cause) { throw new Error(replayFailure, { cause }); }
+    if (!valuesEqual(replayed, this.state.document)) throw new Error(replayFailure);
+    let candidate = cloneDocument(remote.document);
+    for (const batch of journal) candidate = applyOperations(candidate, batch).document;
+    this.adopt(remote.document, remote.context); this.journal = journal;
+    this.undoStack.push({ document: remote.document, journal: [] }); this.changed(candidate);
+  }
+  async findDraft(): Promise<void> {
+    if (this.state.readOnly || this.state.thumbnail) return;
+    try {
+      const draft = await this.host.loadDraft({});
+      if (draft?.format === 'scene-draft/v1' && draft.state && typeof draft.state === 'object' && !Array.isArray(draft.state) && (draft.state as Readonly<Record<string, unknown>>)['dirty'] === true) this.update({ draft });
+    } catch (error) { this.update({ draftMessage: `草稿读取失败：${error instanceof Error ? error.message : String(error)}` }); }
+  }
+  async restoreDraft(): Promise<void> {
+    this.editable(); const draft = this.state.draft; if (!draft) return;
+    const start = this.state;
+    const result = await decodeDraft(new Uint8Array(draft.bytes));
+    if (draft.baseVersionIdx !== this.state.baseVersionIdx) throw new Error('草稿来自其他版本；请先导出草稿，不能覆盖当前版本');
+    this.unchangedForReplacement(start);
+    if (this.state.draft !== draft) throw new Error('待恢复草稿已变更；当前内容已保留，请重新选择草稿');
+    this.replace(result.document, result.assets);
+    const missing = result.missingAssets.map(id => result.document.scene.assets[id]!.name).join('、');
+    this.update({ draft: null, status: missing ? '草稿对象已恢复 · 模型文件缺失' : '已恢复本地草稿，请检查并保存', error: missing ? `模型文件缺失：${missing}。请重新选择原文件；通过 SHA-256 与导入元数据校验后才能保存。` : null });
+  }
+  dismissDraft(): void { this.update({ draft: null }); }
+  private scheduleBackup(): void { if (this.backupTimer) clearTimeout(this.backupTimer); this.backupTimer = setTimeout(() => { void this.backup(); }, 450); }
+  async backup(): Promise<void> {
+    if (this.disposed || this.state.readOnly || this.state.baseVersionIdx === null) return;
+    const revision = ++this.backupRevision;
+    try {
+      const bytes = encodeDraft(this.state.document, this.pending);
+      const request = { baseVersionIdx: this.state.baseVersionIdx, format: 'scene-draft/v1', bytes: ownBuffer(bytes), state: { dirty: this.state.dirty } };
+      // Serialize writes so an earlier dirty backup cannot finish after a
+      // newer clean backup and resurrect committed work when the document reopens.
+      const write = this.backupQueue.then(async () => { if (!this.disposed && revision === this.backupRevision) await this.host.saveDraft(request); });
+      this.backupQueue = write.then(() => {}, error => { if (revision === this.backupRevision) this.update({ draftMessage: `草稿保存失败：${error instanceof Error ? error.message : String(error)}` }); });
+      await write;
+      if (revision === this.backupRevision) this.update({ draftMessage: this.state.dirty ? '草稿已备份到此浏览器' : null });
+    } catch (error) { if (revision === this.backupRevision) this.update({ draftMessage: error instanceof Error ? error.message : String(error) }); }
+  }
+  dispose(): void { if (this.backupTimer) clearTimeout(this.backupTimer); this.disposed = true; this.listeners.clear(); this.bytes.clear(); this.pending.clear(); this.verifiedAssets.clear(); }
+}
+
+export { createEmptyDocument, snapshotFromSValue };

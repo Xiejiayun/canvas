@@ -9,6 +9,7 @@ import type {
   EditableArtifactRecord, EditableArtifactRevisionRecord,
 } from "./contracts.js";
 import { ARTIFACT_KINDS, ARTIFACT_METADATA, isArtifactKind } from "./metadata.js";
+import { assertPosterResourceOrigins } from "./resource-origins.js";
 
 export class ArtifactValidationError extends Error {
   constructor(public readonly path: string, message: string) {
@@ -33,6 +34,7 @@ export function plainRecord(value: unknown, path: string): Record<string, unknow
 
 function nativeEnvelope(value: Record<string, unknown>): void {
   const keys = ["schemaVersion", "kind", "prototypeId", "name", "createdAt", "updatedAt", "content"];
+  if (value["kind"] === "poster" && Object.hasOwn(value, "resourceOrigins")) keys.push("resourceOrigins");
   if (Object.keys(value).length !== keys.length || Object.keys(value).some(key => !keys.includes(key))) {
     throw new ArtifactValidationError("document", "has missing or unexpected fields");
   }
@@ -59,6 +61,7 @@ export function validateEditableArtifactDocument(value: unknown): asserts value 
   if (record["kind"] === "poster") {
     nativeEnvelope(record);
     assertPosterContent(record["content"]);
+    if (Object.hasOwn(record, "resourceOrigins")) assertPosterResourceOrigins(record["resourceOrigins"], record["content"]);
   } else if (record["kind"] === "scene") {
     nativeEnvelope(record);
     const document = validateSceneDocument(record["content"]);

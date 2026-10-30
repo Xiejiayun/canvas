@@ -1,11 +1,12 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts"],
+  entry: { index: 'src/index.ts', 'native-smoke': 'scripts/native-smoke.ts' },
   format: ["esm"],
   platform: "node",
   target: "node24",
   outDir: "dist",
   clean: true,
-  noExternal: ["@societas/browser-protocol"],
+  banner: { js: 'import { createRequire as createBundledRequire } from "node:module"; const require = createBundledRequire(import.meta.url);' },
+  noExternal: [/^@societas\//],
 });

@@ -31,13 +31,30 @@ function client(calls: Array<{ method: string; args: unknown[] }>): CanvasClient
   }) as CanvasClientPort;
 }
 
-test("publishes a unique closed 18-tool surface with mutation annotations", () => {
-  assert.equal(CANVAS_MCP_TOOLS.length, 18);
-  assert.equal(new Set(CANVAS_MCP_TOOLS.map((tool) => tool.name)).size, 18);
+test("publishes a unique closed 24-tool surface with mutation annotations", () => {
+  assert.equal(CANVAS_MCP_TOOLS.length, 24);
+  assert.equal(new Set(CANVAS_MCP_TOOLS.map((tool) => tool.name)).size, 24);
   assert.ok(CANVAS_MCP_TOOLS.every((tool) => tool.inputSchema["additionalProperties"] === false));
   assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "list_graphs")?.annotations.readOnlyHint, true);
   assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "save_graph")?.annotations.destructiveHint, true);
   assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "start_run")?.annotations.idempotentHint, true);
+});
+
+test("resource tools bind project scope and preserve exact version/CAS identities", async () => {
+  const calls: Array<{ method: string; args: unknown[] }> = [];
+  const context = { client: client(calls), projectId: "trusted-project" };
+  const mutation = { operation: "pin", mutationId: "stable", clientTimestamp: "2026-10-30T00:00:00.000Z", target: { placementId: "p", artifactId: "a", revisionId: "r1", elementRevision: 7 }, revisionId: "r2" };
+  await callCanvasMcpTool("list_resources", { limit: 20, cursor: "cursor" }, context);
+  await callCanvasMcpTool("list_resource_revisions", { artifactId: "a" }, context);
+  await callCanvasMcpTool("get_resource_revision", { artifactId: "a", revisionId: "r1" }, context);
+  await callCanvasMcpTool("mutate_artifact", { boardId: "b", mutation }, context);
+  await callCanvasMcpTool("list_board_history", { boardId: "b", beforeSequence: 4 }, context);
+  await callCanvasMcpTool("mutate_board_history", { boardId: "b", action: "undo", mutationId: "undo", originalTransactionId: "t1", expectedTransactionId: "t1" }, context);
+  assert.deepEqual(calls.map(call => call.method), ["listResources", "listResourceRevisions", "getResourceRevision", "mutateArtifact", "listBoardHistory", "mutateBoardHistory"]);
+  assert.ok(calls.every(call => call.args[0] === context.projectId));
+  assert.deepEqual(calls[3]?.args, [context.projectId, "b", mutation]);
+  await assert.rejects(callCanvasMcpTool("mutate_artifact", { boardId: "b", mutation, projectId: "other" }, context), McpInvalidParamsError);
+  await assert.rejects(callCanvasMcpTool("list_resources", { limit: 101 }, context), McpInvalidParamsError);
 });
 
 test("maps every MCP tool to the Project-scoped SDK without raw path input", async () => {
