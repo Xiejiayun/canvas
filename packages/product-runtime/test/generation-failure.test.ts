@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { GenerationFailure, generationFailureDetails, generationFailureDiagnostic, isGenerationFailureCode } from "../src/generation-failure.js";
+import { GenerationFailure, generationErrorMetadata, generationFailureDetails, generationFailureDiagnostic, isGenerationFailureCode } from "../src/generation-failure.js";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationInput } from "../src/prototype-generation-provider.js";
 
 const input: PrototypeGenerationInput = { kind: "architecture", prototypeId: "failure-test", intent: "private user prompt", now: "2026-09-14T00:00:00.000Z" };
@@ -13,7 +13,7 @@ test("generation failures copy only safe operational metadata and keep it immuta
   assert.deepEqual(generationFailureDetails(failure), {
     code: "generation_task_incomplete",
     message: "The generation provider did not complete the active TODO.",
-    diagnostic: { provider: "copilot-sdk", stage: "task", model: "gpt-5.6-sol", taskKind: "workspace", stepIndex: 2, attempt: 2, elapsedMs: 180_003, timeoutMs: 180_000 },
+    diagnostic: { provider: "copilot-sdk", stage: "task", model: "gpt-5.6-sol", taskKind: "workspace", stepIndex: 2, attempt: 2, elapsedMs: 180_003, timeoutMs: 180_000, errorCategory: "unknown" },
   });
   assert.equal(Object.isFrozen(failure), true);
   assert.equal(Object.isFrozen(failure.diagnostic), true);
@@ -35,6 +35,36 @@ test("HTTP diagnostic parsing rejects secret-bearing model identifiers and inval
   }
   assert.equal(generationFailureDiagnostic({ provider: "secret", stage: "request" }), undefined);
   assert.equal(generationFailureDiagnostic({ provider: "copilot-sdk", stage: "private user content" }), undefined);
+});
+
+test("diagnostic enums reject arbitrary identifiers, messages and nested provider payloads", () => {
+  const base = { provider: "copilot-sdk", stage: "session" };
+  for (const secret of ["private_identifier", "ghp_secret", "Bearer token", "https://private.test/?token=secret", "toString", "x".repeat(500)]) {
+    assert.deepEqual(generationFailureDiagnostic({ ...base, errorCategory: secret, operation: secret, providerErrorCode: secret, validationCode: secret, cause: { code: "ECONNRESET" }, message: secret }), base);
+    assert.deepEqual(generationErrorMetadata({ errorType: secret, errorCode: secret, statusCode: secret, message: secret, stack: secret, url: secret, providerCallId: secret }), {});
+  }
+  const safe = { ...base, errorCategory: "validation", operation: "native_validate", providerErrorCode: "ECONNRESET", validationCode: "invalid_operations_json", httpStatus: 502 };
+  assert.deepEqual(generationFailureDiagnostic({ ...safe, message: "private", token: "secret" }), safe);
+});
+
+test("structured provider errors retain only allowlisted categories, codes and numeric HTTP statuses", () => {
+  for (const errorType of ["authentication", "authorization", "quota", "rate_limit", "context_limit"]) {
+    assert.deepEqual(generationErrorMetadata({ errorType, message: "secret", stack: "secret", providerCallId: "secret" }), { errorCategory: errorType });
+  }
+  assert.deepEqual(generationErrorMetadata({ errorType: "quota", errorCode: "billing_not_configured", statusCode: 402, message: "secret" }), { errorCategory: "quota", providerErrorCode: "billing_not_configured", httpStatus: 402 });
+  assert.deepEqual(generationErrorMetadata({ errorType: "rate_limit", errorCode: "user_weekly_rate_limited", statusCode: 429 }), { errorCategory: "rate_limit", providerErrorCode: "user_weekly_rate_limited", httpStatus: 429 });
+  assert.deepEqual(generationErrorMetadata({ errorType: "query", statusCode: 503 }), { errorCategory: "provider", httpStatus: 503 });
+  for (const [status, errorCategory] of [[401, "authentication"], [403, "authorization"], [429, "rate_limit"], [502, "provider"]]) assert.deepEqual(generationErrorMetadata({ status }), { httpStatus: status, errorCategory });
+  for (const status of ["401", NaN, Infinity, 401.5, 99, 600]) assert.deepEqual(generationErrorMetadata({ status }), {});
+});
+
+test("transport causes are bounded and cycles and raw error messages cannot become metadata", () => {
+  const cause = Object.assign(new Error("Bearer private-token"), { code: "ECONNRESET" });
+  assert.deepEqual(generationErrorMetadata(new TypeError("fetch failed at private URL", { cause })), { errorCategory: "transport", providerErrorCode: "ECONNRESET" });
+  assert.deepEqual(generationErrorMetadata(new Error("HTTP 429 ECONNRESET private body")), {});
+  const cyclic: { cause?: unknown } = {}; cyclic.cause = cyclic;
+  assert.deepEqual(generationErrorMetadata(cyclic), {});
+  assert.deepEqual(generationErrorMetadata({ cause: { cause: { cause: { cause } } } }), {});
 });
 
 for (const phase of ["authentication", "request", "response", "artifact_validation"] as const) test(`OpenAI diagnostics redact provider data from ${phase} failures`, async () => {

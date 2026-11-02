@@ -19,6 +19,7 @@ import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
 import { htmlAppDesignFixture } from "./fixtures/html-app-design.js";
 import { createCopilotShellTools, resolveCopilotShellTools, type CopilotShellToolsOptions } from "../src/copilot-shell-tools.js";
 import { GenerationFailure, generationFailureDetails } from "../src/generation-failure.js";
+import type { NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
 import { formatUiUxProMaxContext, materializeUiUxProMaxLicense } from "../src/ui-ux-pro-max.js";
 
 const input: PrototypeGenerationInput = {
@@ -39,6 +40,146 @@ test("Copilot native edits submit scoped domain operations through the selected 
   assert.deepEqual(sdk.configuration?.availableTools, ["submit_canvas_native_edit"]);
   assert.equal(sdk.configuration?.enableConfigDiscovery, false);
   await assertCleaned(sdk);
+});
+
+function nativeInput(): NativeArtifactEditInput {
+  return { document: { schemaVersion: 1, kind: "scene", prototypeId: "native", name: "Private scene", createdAt: input.now, updatedAt: input.now, content: createEmptyDocument() },
+    editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "private-user-prompt", now: input.now };
+}
+
+test("Copilot native generation distinguishes an idle session with no submission from a session error", async () => {
+  const sdk = mockSdk();
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).editNative(nativeInput()), (error: unknown) => {
+    const { code, diagnostic } = generationFailureDetails(error);
+    assert.equal(code, "generation_artifact_missing");
+    assert.equal(diagnostic?.stage, "artifact_validation");
+    assert.equal(diagnostic?.operation, "native_submit");
+    assert.equal(diagnostic?.errorCategory, "missing_artifact");
+    assert.equal(diagnostic?.model, "test-model");
+    assert.equal(diagnostic?.timeoutMs, 2_000);
+    return true;
+  });
+  await assertCleaned(sdk);
+});
+
+for (const [raw, validationCode] of [
+  [{ secret: "private-provider-response" }, "invalid_envelope"],
+  [{ summary: "private-summary", operationsJson: "private-invalid-json" }, "invalid_operations_json"],
+  [{ summary: "private-summary", operationsJson: '[{"type":"private-invalid-operation"}]' }, "invalid_operations"],
+] as const) test(`Copilot retains ${validationCode} when the SDK consumes a rejected native tool result`, async () => {
+  const sdk = mockSdk();
+  sdk.onSend = async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await sdk.invoke("submit_canvas_native_edit", raw);
+      assert.equal((result as { resultType: string }).resultType, "failure");
+      assert.doesNotMatch(JSON.stringify(result), /private-/);
+    }
+    return undefined;
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).editNative(nativeInput()), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_artifact_invalid");
+    assert.equal(details.diagnostic?.stage, "artifact_validation");
+    assert.equal(details.diagnostic?.operation, "native_validate");
+    assert.equal(details.diagnostic?.errorCategory, "validation");
+    assert.equal(details.diagnostic?.validationCode, validationCode);
+    assert.equal(details.diagnostic?.attempt, 2);
+    assert.equal(details.diagnostic?.model, "test-model");
+    assert.doesNotMatch(JSON.stringify(details), /private-|stack|cause/);
+    return true;
+  });
+  await assertCleaned(sdk);
+});
+
+test("Copilot still accepts a valid native correction after a rejected operation batch", async () => {
+  const sdk = mockSdk();
+  sdk.onSend = async () => {
+    await sdk.invoke("submit_canvas_native_edit", { summary: "private", operationsJson: "not-json" });
+    await sdk.invoke("submit_canvas_native_edit", { summary: "Updated exposure", operationsJson: '[{"type":"setEnvironment","patch":{"exposure":2}}]' });
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).editNative(nativeInput());
+  assert.equal(result.document.kind, "scene");
+  assert.equal(result.document.content.scene.environment.exposure, 2);
+  await assertCleaned(sdk);
+});
+
+for (const phase of ["authentication", "startup"] as const) test(`Copilot native generation retains ${phase} diagnostics`, async () => {
+  const sdk = mockSdk();
+  const fail = async (): Promise<never> => { throw new Error("private-token private-provider-response"); };
+  if (phase === "startup") sdk.client.start = fail;
+  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), ...(phase === "authentication" ? { tokenProvider: fail } : {}) }).editNative(nativeInput()), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.diagnostic?.stage, phase);
+    assert.equal(details.diagnostic?.operation, phase === "authentication" ? "token_read" : "client_start");
+    assert.equal(details.diagnostic?.model, "test-model");
+    assert.doesNotMatch(JSON.stringify(details), /private-/);
+    return true;
+  });
+  if (phase === "startup") await assertCleaned(sdk, false);
+});
+
+for (const cancel of [false, true]) test(`Copilot native ${cancel ? "cancellation" : "timeout"} retains the active operation`, async context => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const sdk = mockSdk();
+  const controller = new AbortController();
+  sdk.onSend = async () => {
+    if (cancel) controller.abort(new Error("private-abort-reason"));
+    else context.mock.timers.tick(2_001);
+    return new Promise(() => {});
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).editNative({ ...nativeInput(), signal: controller.signal }), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, cancel ? "generation_cancelled" : "generation_timeout");
+    assert.equal(details.diagnostic?.errorCategory, cancel ? "cancelled" : "timeout");
+    assert.equal(details.diagnostic?.stage, "session");
+    assert.equal(details.diagnostic?.operation, "session_send");
+    assert.equal(details.diagnostic?.model, "test-model");
+    assert.doesNotMatch(JSON.stringify(details), /private-/);
+    return true;
+  });
+  await assertCleaned(sdk);
+});
+
+for (const native of [true, false]) test(`Copilot ${native ? "native" : "planned"} generation preserves structured session errors without payloads`, async () => {
+  const sdk = mockSdk();
+  sdk.session.send = async () => {
+    sdk.emit({ id: "private-event-id", timestamp: input.now, parentId: null, type: "session.error", data: {
+      errorType: "rate_limit", errorCode: "user_model_rate_limited", statusCode: 429, message: "private-provider-response", stack: "private-stack", providerCallId: "private-call", serviceRequestId: "private-request", url: "https://private.test/?token=secret",
+    } });
+    return new Promise(() => {});
+  };
+  const provider = new CopilotPrototypeGenerationProvider(options(sdk));
+  await assert.rejects(native ? provider.editNative(nativeInput()) : provider.generate(input), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_session_failed");
+    assert.equal(details.diagnostic?.stage, native ? "session" : "planning");
+    assert.equal(details.diagnostic?.operation, "session_event");
+    assert.equal(details.diagnostic?.errorCategory, "rate_limit");
+    assert.equal(details.diagnostic?.providerErrorCode, "user_model_rate_limited");
+    assert.equal(details.diagnostic?.httpStatus, 429);
+    assert.equal(details.diagnostic?.model, "test-model");
+    assert.doesNotMatch(JSON.stringify(details), /private-|secret|stack|cause/);
+    return true;
+  });
+  await assertCleaned(sdk);
+});
+
+for (const operation of ["session_create", "session_send"] as const) test(`Copilot native diagnostics distinguish ${operation} transport failure`, async () => {
+  const sdk = mockSdk();
+  const fail = async (): Promise<never> => { throw new Error("private-outer-error", { cause: Object.assign(new Error("private-inner-error"), { code: "ECONNRESET" }) }); };
+  if (operation === "session_create") sdk.client.createSession = fail;
+  else sdk.session.send = fail;
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).editNative(nativeInput()), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.diagnostic?.operation, operation);
+    assert.equal(details.diagnostic?.errorCategory, "transport");
+    assert.equal(details.diagnostic?.providerErrorCode, "ECONNRESET");
+    assert.equal(details.diagnostic?.model, "test-model");
+    assert.doesNotMatch(JSON.stringify(details), /private-|stack|cause/);
+    return true;
+  });
+  await assertCleaned(sdk, operation !== "session_create");
 });
 
 test("Copilot research plans produce native HTML and repair missing source dependencies", async () => {

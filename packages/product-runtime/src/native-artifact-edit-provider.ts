@@ -1,5 +1,14 @@
 import { applyNativeArtifactEditOperations, parseNativeArtifactEditScope, type NativeArtifactDocument, type NativeArtifactEditScope } from "@societas/editable-artifact-contracts";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
+import type { NativeValidationCode } from "./generation-failure.js";
+
+/** Stable reasons, without document content, object IDs, or raw validator text. */
+export class NativeArtifactEditValidationError extends TypeError {
+  constructor(readonly validationCode: NativeValidationCode) {
+    super(`Native edit validation failed: ${validationCode}.`);
+    this.name = "NativeArtifactEditValidationError";
+  }
+}
 
 export interface NativeArtifactEditInput {
   document: NativeArtifactDocument;
@@ -30,11 +39,16 @@ export function nativeArtifactEditPrompt(input: NativeArtifactEditInput): string
 }
 
 export function parseNativeArtifactEditResult(raw: unknown, input: NativeArtifactEditInput, providerId: string): NativeArtifactEditResult {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new TypeError("Native edit response must be an object.");
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new NativeArtifactEditValidationError("invalid_envelope");
   const value = raw as Record<string, unknown>;
   if (Object.keys(value).sort().join(",") !== "operationsJson,summary" || typeof value["summary"] !== "string" || value["summary"].trim() === "" || value["summary"].length > 4000
-    || typeof value["operationsJson"] !== "string" || value["operationsJson"].length > 1024 * 1024) throw new TypeError("Native edit response has an invalid envelope.");
+    || typeof value["operationsJson"] !== "string" || value["operationsJson"].length > 1024 * 1024) throw new NativeArtifactEditValidationError("invalid_envelope");
   input.signal?.throwIfAborted();
-  const document = applyNativeArtifactEditOperations(input.document, JSON.parse(value["operationsJson"]), input.editScope, input.now);
+  let operations: unknown;
+  try { operations = JSON.parse(value["operationsJson"]); }
+  catch { throw new NativeArtifactEditValidationError("invalid_operations_json"); }
+  let document: NativeArtifactDocument;
+  try { document = applyNativeArtifactEditOperations(input.document, operations, input.editScope, input.now); }
+  catch { throw new NativeArtifactEditValidationError("invalid_operations"); }
   return { document, summary: value["summary"], providerId };
 }

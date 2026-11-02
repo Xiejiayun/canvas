@@ -1930,6 +1930,27 @@ describe("generation progress streams", () => {
     expect(JSON.stringify(logs)).not.toMatch(/private-/);
   });
 
+  it.each(["application/x-ndjson", "application/json"])("retains native failure classification through the HTTP and logging boundaries for %s", async (accept) => {
+    for (const diagnostic of [
+      { errorCategory: "rate_limit", operation: "session_event", providerErrorCode: "user_model_rate_limited", httpStatus: 429 },
+      { errorCategory: "validation", operation: "native_validate", validationCode: "invalid_operations_json", attempt: 2 },
+    ] as const) {
+      const detail = { provider: "copilot-sdk", model: "gpt-test", stage: diagnostic.operation === "native_validate" ? "artifact_validation" : "session", ...diagnostic };
+      const workspace: ApiHandler = async () => ({ statusCode: 502, body: { rejection: {
+        code: diagnostic.operation === "native_validate" ? "generation_artifact_invalid" : "generation_session_failed",
+        message: "Generation failed.", detail: { ...detail, message: "private-prompt", stack: "private-stack", cause: { token: "private-token" }, providerCallId: "private-id", url: "https://private.test/?token=secret" },
+      } } });
+      const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+      servers.push(server);
+      const logs = captureGenerationLogs(server);
+      const response = await server.inject({ method: "POST", url: "/api/projects/project-1/generations", payload: {}, headers: { accept } });
+      const body = accept === "application/x-ndjson" ? JSON.parse(response.body.trim().split("\n").at(-1)!).body : response.json();
+      expect(body.rejection.detail).toEqual({ ...detail, diagnosticId: response.headers["x-generation-id"] });
+      expect(logs.filter(entry => entry["event"] === "generation.finished")).toEqual([expect.objectContaining({ ...detail, outcome: "failed", diagnosticId: response.headers["x-generation-id"] })]);
+      expect(JSON.stringify({ logs, body })).not.toMatch(/private-|private\.test|secret/);
+    }
+  });
+
   it.each(["application/x-ndjson", "application/json"])("lets generation outlive the normal handler deadline for %s", async (accept) => {
     const workspace: ApiHandler = async () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
