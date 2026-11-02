@@ -1107,9 +1107,11 @@ export function WorkspaceShell({ nativeArtifacts, boardHistory, onBoardHistoryAc
   const boardHistoryLoading = boardHistory !== undefined && (applyingCandidate || boardHistoryLoad?.request !== boardHistoryRequest);
   const visibleBoardHistory = !boardHistoryLoading && boardHistoryLoad?.status === "ready" && boardHistoryPage !== undefined && boardHistoryPage.boardId === state.boardId && boardHistoryPage.boardRevision === state.boardRevision ? boardHistoryPage : undefined;
   useEffect(() => {
+    // A newly created canvas has an ID before generation loads its first Board
+    // snapshot. An unknown revision cannot establish a history conflict.
     // Applying a Candidate can commit before the workspace refresh finishes.
     // The request identity invalidates the old cursor until Apply and a fresh read settle.
-    if (boardHistoryRequest.api === undefined || boardHistoryRequest.applyingCandidate) return;
+    if (boardHistoryRequest.api === undefined || boardHistoryRequest.revision === undefined || boardHistoryRequest.applyingCandidate) return;
     let active = true;
     void boardHistoryRequest.api.list().then((page) => { if (active) { setBoardHistoryPage(page); setBoardHistoryMessage(page.boardRevision === boardHistoryRequest.revision ? undefined : "Canvas history changed. Reload the canvas before undoing or redoing a change."); setBoardHistoryLoad({ request: boardHistoryRequest, status: "ready" }); } }, (error: unknown) => { if (active) { setBoardHistoryMessage(error instanceof Error ? error.message : "Canvas history could not be loaded."); setBoardHistoryLoad({ request: boardHistoryRequest, status: "error" }); } });
     return () => { active = false; };

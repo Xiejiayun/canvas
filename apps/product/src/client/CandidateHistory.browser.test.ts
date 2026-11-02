@@ -7,12 +7,12 @@ import { expect, it, onTestFinished } from "vitest";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
-it("fences dock, keyboard and drawer history actions until Candidate Apply and its history refresh finish", async () => {
+it("waits for a loaded Board revision, then fences history actions until Candidate Apply and refresh finish", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const code = `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState}from'/src/client/workspace-state.ts';import'/src/client/styles.css';import'/src/client/home.css';
     const noop=()=>{};window.historyRequests=[];window.historyActions=[];const history={list:()=>new Promise((resolve,reject)=>window.historyRequests.push({resolve,reject}))};
-    const initial=createInitialWorkspaceState();Object.assign(initial,{stage:'workspace',projectId:'project',boardId:'board',boardRevision:1});
-    function Test(){const[state,setState]=useState(initial),[operator,setOperator]=useState(initialOperatorState);window.startApply=()=>setOperator({...initialOperatorState,candidateActions:{candidate:{busy:'apply'}}});window.finishApply=()=>{setState(current=>({...current,boardRevision:2}));setOperator(initialOperatorState);};
+    const initial=createInitialWorkspaceState();Object.assign(initial,{stage:'workspace',projectId:'project',boardId:'board'});
+    function Test(){const[state,setState]=useState(initial),[operator,setOperator]=useState(initialOperatorState);window.loadWorkspace=()=>setState(current=>({...current,boardRevision:1}));window.startApply=()=>setOperator({...initialOperatorState,candidateActions:{candidate:{busy:'apply'}}});window.finishApply=()=>{setState(current=>({...current,boardRevision:2}));setOperator(initialOperatorState);};
       return React.createElement(WorkspaceShell,{state,operator,boardHistory:history,onBoardHistoryAction:async entry=>{window.historyActions.push(entry);},workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{read:true,edit:true,comment:false,manageMembers:false}},view:'canvas',dispatch:noop,onViewChange:noop,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}
     createRoot(document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/candidate-history-tests");
@@ -34,6 +34,15 @@ it("fences dock, keyboard and drawer history actions until Candidate Apply and i
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     const undo = page.getByRole("button", { name: "Undo", exact: true });
     const redo = page.getByRole("button", { name: "Redo", exact: true });
+    await undo.waitFor();
+    await page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    expect(await page.evaluate("window.historyRequests.length")).toBe(0);
+    expect(await undo.isDisabled()).toBe(true);
+    expect(await redo.isDisabled()).toBe(true);
+    expect(await page.getByRole("alert").count()).toBe(0);
+    await page.keyboard.press("Control+z"); await page.keyboard.press("Control+Shift+z");
+    expect(await page.evaluate("window.historyActions")).toEqual([]);
+    await page.evaluate("window.loadWorkspace()");
     const entry = (id: string, nextAction: "undo" | "redo", sequence: number) => ({ originalTransactionId: id, expectedTransactionId: id, nextAction, lastActionSequence: sequence, acceptedAt: "2026-10-30T00:00:00.000Z", operationTypes: ["replaceArtifactRevision"], available: true });
     const resolveHistory = async (index: number, boardRevision: number, nextUndo = entry("candidate-transaction", "undo", 2)) => {
       await expect.poll(() => page.evaluate("window.historyRequests.length")).toBe(index + 1);
