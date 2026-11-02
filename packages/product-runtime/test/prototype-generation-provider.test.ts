@@ -18,6 +18,20 @@ function response(protocol: string, value: unknown) {
 }
 
 for (const protocol of ["openai-responses", "openai-chat-completions"] as const) {
+  test(`${protocol} bounds only the preview title while preserving the canonical App name`, async () => {
+    for (const name of ["Long name ".repeat(150), "   "]) {
+      const updates: PrototypeGenerationCheckpoint["progress"][] = [];
+      const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+        fetchImpl: async (_url, init) => response(protocol, isHtmlDesignRequest(JSON.parse(String(init?.body))) ? htmlDesignBriefFixture() : { ...htmlAppResponse(), name }),
+      });
+      const result = await provider.generate({ ...input, onProgress: update => updates.push(update) });
+      assert.equal(result.document.name, name);
+      const preview = updates.find(update => update.pagePreview !== undefined);
+      assert.equal(preview?.pages?.[0]?.title, name.trim().slice(0, 1000) || "App draft");
+      assert.equal(preview?.pagePreview?.document.name, name);
+    }
+  });
+
   test(`${protocol} never publishes a candidate before its checkpoint commits`, async () => {
     let prepared!: () => void, rejectSave!: (error: Error) => void;
     const candidatePrepared = new Promise<void>(resolve => { prepared = resolve; });

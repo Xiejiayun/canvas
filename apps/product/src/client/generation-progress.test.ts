@@ -108,6 +108,15 @@ describe("generation page protocol", () => {
     expect(parseGenerationProgress(update)).toEqual(update);
   });
 
+  it.each(["release#1.html", "release\u007f.html"])("accepts canonical entrypoint filenames without interpreting URL fragments: %s", (entrypoint) => {
+    const document = previewDocument();
+    document.entrypoint = entrypoint;
+    document.files[0]!.path = entrypoint;
+    const update = { ...progress, pages: [{ ...page, entrypoint, scope: "entrypoint" }], pagePreview: { pageId: page.id, document } };
+    expect(parseGenerationProgress(update)).toEqual(update);
+    expect(() => parseGenerationProgress({ ...update, pages: [{ ...page, entrypoint }] })).toThrow();
+  });
+
   it.each([
     { pages: Array.from({ length: 13 }, (_, index) => ({ ...page, id: `page-${index}`, title: `Page ${index}`, entrypoint: `page-${index}.html` })) },
     ...["id", "title", "entrypoint"].map((field) => ({ pages: [page, { id: "other", title: "Other", entrypoint: "other.html", status: "pending", [field]: page[field as keyof typeof page] }] })),

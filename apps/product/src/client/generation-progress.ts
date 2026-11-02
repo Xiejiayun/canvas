@@ -86,7 +86,10 @@ export function parseGenerationProgress(value: unknown): PrototypeGenerationProg
       const id = page["id"], title = page["title"], entrypoint = page["entrypoint"], status = page["status"], scope = page["scope"];
       if (typeof id !== "string" || !id.trim() || id.length > 200 || pageIds.has(id)
         || typeof title !== "string" || !title.trim() || title.length > 1_000 || titles.has(title)
-        || typeof entrypoint !== "string" || entrypoint.length > 240 || !/\.html?$/iu.test(entrypoint) || /[\\?#:]|\p{Cc}/u.test(entrypoint)
+        || typeof entrypoint !== "string" || entrypoint.length > 240 || !/\.html?$/iu.test(entrypoint) || /[\\?:]/u.test(entrypoint)
+        // A canonical source filename may contain # or DEL; the sandbox encodes
+        // it as a path. Keep the existing stricter page-plan URL contract.
+        || (scope === "entrypoint" ? [...entrypoint].some(character => character.charCodeAt(0) < 32) : /#|\p{Cc}/u.test(entrypoint))
         || entrypoint.split("/").some((part) => part === "" || part === "." || part === "..") || entrypoints.has(entrypoint)
         || (status !== "pending" && status !== "active" && status !== "complete")
         || (scope !== undefined && scope !== "entrypoint")) throw new Error("Generation page is malformed.");

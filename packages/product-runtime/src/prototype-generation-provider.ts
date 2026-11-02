@@ -594,7 +594,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         savedCandidate = document;
         if (document.kind === "html") {
           const pageId = "app-entrypoint";
-          progress.pages = [{ id: pageId, title: document.name, entrypoint: document.entrypoint, status: "complete", scope: "entrypoint" }];
+          progress.pages = [{ id: pageId, title: document.name.trim().slice(0, 1000) || "App draft", entrypoint: document.entrypoint, status: "complete", scope: "entrypoint" }];
           savedPreview = { pageId, document };
         }
         try { await saveCheckpoint(); }
