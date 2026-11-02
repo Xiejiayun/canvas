@@ -28,6 +28,30 @@ try{localStorage.setItem('escape','1');throw Error('Inspection allowed storage a
 </script></body></html>`;
 
 for (const engine of ["chromium", "firefox"] as const) {
+  test(`${engine} selects a native option by value, dispatches change and verifies the saved owner`, {
+    skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
+    timeout: 60_000,
+  }, async () => {
+    const renderer = engine === "firefox" ? new FirefoxUiRenderer({ maximumConcurrentRenders: 1 }) : new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+    const source = '<!doctype html><html lang="en"><head><title>Assign task</title></head><body><form onsubmit="event.preventDefault();document.getElementById(\'saved\').textContent=document.getElementById(\'owner\').value"><label for="owner">Owner</label><select id="owner" oninput="document.getElementById(\'inputEvent\').textContent=this.value" onchange="document.getElementById(\'chosen\').textContent=this.value"><option value="lin">Lin</option><option value="zhou">Zhou</option><option value="">Unassigned</option><option value="disabled" disabled>Disabled</option><optgroup label="Unavailable" disabled><option value="group">Group</option></optgroup><option value="hidden" hidden>Hidden</option></select><button id="save">Save</button></form><p id="chosen">lin</p><p id="inputEvent">lin</p><p id="saved">Not saved</p><select id="multiple" multiple aria-label="Multiple"><option value="lin">Lin</option></select><select id="disabled" disabled aria-label="Disabled"><option value="lin">Lin</option></select></body></html>';
+    try {
+      const selected = await renderer.inspect({ ...request(source), probes: [
+        { type: "select", selector: "#owner", value: "zhou", expect: { selector: "#chosen", state: "text", value: "zhou" } },
+        { type: "click", selector: "#save", expect: { selector: "#saved", state: "text", value: "zhou" } },
+        { type: "select", selector: "#owner", value: "", expect: { selector: "#inputEvent", state: "text", value: "" } },
+        { type: "press", selector: "#save", key: "Enter", expect: { selector: "#saved", state: "text", value: "" } },
+      ] });
+      assert.deepEqual(selected.probes.map(probe => probe.status), Array(4).fill("passed"), JSON.stringify(selected.probes));
+      assert.deepEqual(selected.findings.filter(finding => finding.severity === "error"), []);
+      const invalid = await renderer.inspect({ ...request(source), probes: [
+        ...["Zhou", "missing", "disabled", "group", "hidden"].map(value => ({ type: "select" as const, selector: "#owner", value })),
+        ...["#multiple", "#disabled", "#save"].map(selector => ({ type: "select" as const, selector, value: "lin" })),
+      ] });
+      assert.ok(invalid.probes.every(probe => probe.status === "failed"));
+      assert.ok(invalid.findings.some(finding => finding.code === "interaction_failed"));
+    } finally { await renderer.close(); }
+  });
+
   test(`${engine} verifies real prototype outcomes and rejects dead actions or already-satisfied expectations`, {
     skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
     timeout: 120_000,

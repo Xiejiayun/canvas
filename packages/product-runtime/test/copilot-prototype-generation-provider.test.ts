@@ -1654,10 +1654,11 @@ test("HTML Copilot sends real image evidence and warns when submitted source cha
   sdk.tasks = [{ label: "Prepare the community booking screen", kind: "analyze" }, { label: "Inspect booking at desktop and mobile widths", kind: "review" }, { label: "Deliver the reviewed booking App", kind: "artifact" }];
   const fixture = htmlAppResponse();
   const inspectionWidths: number[] = [];
+  const selectProbe = { type: "select" as const, selector: "#owner", value: "zhou" };
   sdk.onTask = async () => { await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(fixture)); };
   const inspect = async (verifyOutcome = true) => {
     for (const width of [1280, 390]) {
-      const result = await sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [{ type: "click", selector: "#book", ...(verifyOutcome ? { expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } } : {}) }] }) as { resultType: string; binaryResultsForLlm: Array<{ type: string; data: string; mimeType: string }> };
+      const result = await sdk.invoke("inspect_canvas_app", { path: "artifact.json", entrypoint: "index.html", width, probes: [selectProbe, { type: "click", selector: "#book", ...(verifyOutcome ? { expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } } : {}) }] }) as { resultType: string; binaryResultsForLlm: Array<{ type: string; data: string; mimeType: string }> };
       assert.equal(result.resultType, "success");
       assert.equal(result.binaryResultsForLlm[0]?.type, "image");
       assert.equal(result.binaryResultsForLlm[0]?.data, "cG5n");
@@ -1682,7 +1683,7 @@ test("HTML Copilot sends real image evidence and warns when submitted source cha
     }
     return undefined;
   };
-  const result = await new CopilotPrototypeGenerationProvider({ ...options(sdk), htmlAppInspector: htmlInspectorFixture(value => inspectionWidths.push(value.viewport.width)) }).generate({ ...input, kind: "web" });
+  const result = await new CopilotPrototypeGenerationProvider({ ...options(sdk), htmlAppInspector: htmlInspectorFixture(value => { inspectionWidths.push(value.viewport.width); assert.deepEqual(value.probes?.[0], selectProbe); }) }).generate({ ...input, kind: "web" });
   assert.equal(result.document.kind, "html");
   assert.deepEqual(inspectionWidths, [1280, 390, 1280, 390]);
   assert.ok(result.progress?.warnings?.some(warning => warning.code === "generation_visual_review_failed"));

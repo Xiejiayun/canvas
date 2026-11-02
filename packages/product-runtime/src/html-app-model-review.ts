@@ -22,7 +22,7 @@ const REVIEW_SCHEMA = {
     probes: { type: "array", maxItems: 8, items: {
       type: "object", additionalProperties: false, required: ["entrypoint", "width", "type", "selector", "value", "key", "expect"],
       properties: { entrypoint: { type: "string" }, width: { type: "integer", enum: [1280, 390] },
-        type: { type: "string", enum: ["click", "fill", "press"] }, selector: { type: "string", minLength: 1, maxLength: 500 },
+        type: { type: "string", enum: ["click", "fill", "select", "press"] }, selector: { type: "string", minLength: 1, maxLength: 500 },
         value: { type: ["string", "null"] }, key: { type: ["string", "null"], enum: [...INSPECTION_KEYS, null] },
         expect: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["selector", "state", "value"], properties: {
           selector: { type: "string", minLength: 1, maxLength: 300 }, state: { type: "string", enum: ["visible", "hidden", "text", "value"] },
@@ -34,15 +34,15 @@ const REVIEW_SCHEMA = {
 
 interface ModelReview {
   approved: boolean; feedback: string;
-  probes: Array<{ entrypoint: string; width: number; type: "click" | "fill" | "press"; selector: string; value: string | null; key: string | null; expect?: HtmlAppInspectionExpectation | null }>;
+  probes: Array<{ entrypoint: string; width: number; type: "click" | "fill" | "select" | "press"; selector: string; value: string | null; key: string | null; expect?: HtmlAppInspectionExpectation | null }>;
 }
 
 function readReview(text: string): ModelReview {
   const result = JSON.parse(text) as ModelReview;
   if (result === null || typeof result !== "object" || typeof result.approved !== "boolean" || typeof result.feedback !== "string" || !result.feedback.trim() || result.feedback.length > 8000 || !Array.isArray(result.probes) || result.probes.length > 8) throw new Error("The model returned an invalid visual review.");
   for (const probe of result.probes) {
-    if (!probe || typeof probe.entrypoint !== "string" || ![1280, 390].includes(probe.width) || !["click", "fill", "press"].includes(probe.type) || typeof probe.selector !== "string" || !probe.selector || probe.selector.length > 500
-      || (probe.type === "fill" && (typeof probe.value !== "string" || probe.value.length > 4000)) || (probe.type === "press" && (typeof probe.key !== "string" || !INSPECTION_KEYS.includes(probe.key)))) throw new Error("The model returned invalid interaction probes.");
+    if (!probe || typeof probe.entrypoint !== "string" || ![1280, 390].includes(probe.width) || !["click", "fill", "select", "press"].includes(probe.type) || typeof probe.selector !== "string" || !probe.selector || probe.selector.length > 500
+      || (probe.type === "fill" && (typeof probe.value !== "string" || probe.value.length > 4000)) || (probe.type === "select" && (typeof probe.value !== "string" || probe.value.length > 1000)) || (probe.type === "press" && (typeof probe.key !== "string" || !INSPECTION_KEYS.includes(probe.key)))) throw new Error("The model returned invalid interaction probes.");
     if (probe.expect !== undefined && probe.expect !== null) {
       const { value, ...expectation } = probe.expect as unknown as Record<string, unknown>;
       probe.expect = parseHtmlAppInspectionExpectation({ ...expectation, ...(value === null || value === undefined ? {} : { value }) });
@@ -94,7 +94,7 @@ export async function reviewHtmlAppWithModel(document: HtmlPrototypeDocument, in
   let refinementBytes = 0, approved = true;
   const requireInteractions = (document.purpose ?? design?.designBrief?.purpose ?? "prototype") === "prototype";
   const purposeReview = requireInteractions
-    ? "This is an interactive prototype. Propose a short ordered critical-state test of the brief's primary journey and navigation using actual CSS selectors from the source: click, fill and press only. Budget at most eight actions per batch. First reach successful completion with valid input and assert the resulting summary/list/total; prioritize this before optional invalid-input cases. Include at least one click/press with expect describing a meaningful outcome that is false before and true after the action; use state visible/hidden with value null, or text/value with an exact expected string. Input filling, an unrelated privacy/theme toggle or a generic toast does not establish that the main workflow works. Inspect saving and affected lists/totals as applicable. Each viewport and each new batch starts from a fresh page; include all setup actions again, never assume earlier input persists. At most one follow-up batch can correct an invalid probe or cover a missing critical state on this unchanged source. Missing test coverage is not an App defect: request the missing probes instead of asking for a source rewrite. Return an empty probes array when review is complete or concrete source defects require repair."
+    ? "This is an interactive prototype. Propose a short ordered critical-state test of the brief's primary journey and navigation using actual CSS selectors from the source: click, fill, select and press only. Use fill for editable text inputs and textareas; use select for a native single-select with value equal to an enabled option value (not its label). Use click/press for custom dropdowns. Budget at most eight actions per batch. First reach successful completion with valid input and assert the resulting summary/list/total; prioritize this before optional invalid-input cases. Include at least one click/press with expect describing a meaningful outcome that is false before and true after the action; use state visible/hidden with value null, or text/value with an exact expected string. Input filling, an unrelated privacy/theme toggle or a generic toast does not establish that the main workflow works. Inspect saving and affected lists/totals as applicable. Each viewport and each new batch starts from a fresh page; include all setup actions again, never assume earlier input persists. At most one follow-up batch can correct an invalid probe or cover a missing critical state on this unchanged source. Missing test coverage is not an App defect: request the missing probes instead of asking for a source rewrite. Return an empty probes array when review is complete or concrete source defects require repair."
     : "This is a page-design deliverable. Review each page's actual copy, required content, visual hierarchy, composition and responsive presentation. Static presentational controls are valid. Do not reject it for absent click handlers, simulated confirmations, validation logic or other prototype behavior. Return probes: []; no interaction execution is required.";
   const directions = `${HTML_APP_REVIEW_GUIDANCE}\n${design === undefined ? "" : `Original user intent: ${design.userIntent}\n${design.designBrief === undefined ? "" : `${formatHtmlAppDesignBrief(design.designBrief)}\n`}`}Compare the chosen direction and primary task with the actual screenshots. Support each defect with its page, viewport and relevant visual state and give a focused repair. Do not change the user's style merely because another theme is familiar. Approve only a complete result with no blocking runtime/DOM findings. ${purposeReview} The layout viewport is separate from screenshot pixel dimensions: screenshots may be proportionally reduced to fit the image budget.`;
 
@@ -125,7 +125,7 @@ export async function reviewHtmlAppWithModel(document: HtmlPrototypeDocument, in
       for (const [width, probes] of groups) {
         signal?.throwIfAborted();
         const actions = probes.map(probe => ({ ...(probe.type === "click" ? { type: "click" as const, selector: probe.selector }
-          : probe.type === "fill" ? { type: "fill" as const, selector: probe.selector, value: probe.value! }
+          : probe.type === "fill" || probe.type === "select" ? { type: probe.type, selector: probe.selector, value: probe.value! }
             : { type: "press" as const, selector: probe.selector, key: probe.key as InspectionKey }), ...(probe.expect == null ? {} : { expect: probe.expect }) }));
         const result = await review.inspect(document, entrypoint, width, actions, signal);
         hasBlockingFindings ||= hasBlockingInspection(result);

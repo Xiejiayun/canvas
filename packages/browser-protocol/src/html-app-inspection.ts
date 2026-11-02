@@ -106,6 +106,20 @@ export function inspectionFillScript(probe: Extract<HtmlAppInspectionProbe, { ty
   return `(() => { const element = document.querySelector(${JSON.stringify(probe.selector)}); if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) || element.readOnly || element.disabled || (element instanceof HTMLInputElement && ['file','hidden','checkbox','radio','submit','button','reset'].includes(element.type))) throw new Error('Fill requires an editable text input or textarea.'); const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(prototype,'value').set.call(element,${JSON.stringify(probe.value)}); element.dispatchEvent(new Event('input',{bubbles:true})); element.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`;
 }
 
+/** Match an enabled native option by value, preserving normal input/change listeners. */
+export function inspectionSelectScript(probe: Extract<HtmlAppInspectionProbe, { type: "select" }>): string {
+  return `(() => {
+    const element = document.querySelector(${JSON.stringify(probe.selector)});
+    if (!(element instanceof HTMLSelectElement) || element.multiple || element.matches(':disabled')) throw new Error('Select requires an enabled native single-select.');
+    const options = [...element.options].filter(option => option.value === ${JSON.stringify(probe.value)});
+    if (options.length !== 1 || options[0].matches(':disabled') || options[0].closest('[hidden]')) throw new Error('Select requires exactly one available option with this value.');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(element,${JSON.stringify(probe.value)});
+    element.dispatchEvent(new Event('input',{bubbles:true}));
+    element.dispatchEvent(new Event('change',{bubbles:true}));
+    return true;
+  })()`;
+}
+
 function inspectionExpectationScript(expectation: HtmlAppInspectionExpectation, waitForMatch = false): string {
   return `(async () => {
     const matches=() => {

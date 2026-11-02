@@ -136,6 +136,27 @@ test("cross-page probes cannot skip the current page's independent review", asyn
   await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(2, "prototype"), inspector(), async () => JSON.stringify({ approved: true, feedback: "Probe another page.", probes: [{ entrypoint: "page-1.html", width: 390, type: "click", selector: "#book", value: null, key: null }] })), error => error instanceof HtmlAppReviewUnavailableError && error.cause instanceof Error && /different App page/u.test(error.cause.message));
 });
 
+test("model review forwards native option values and still requires the saved primary result", async () => {
+  const actions: unknown[] = [];
+  const result = await reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), inspector({ interactive: true, observe: input => { if (input.probes?.length) actions.push(input.probes); } }), async (prompt, schema, images) => {
+    assert.match(prompt, /native single-select.*enabled option value/);
+    const types = (schema.properties as { probes: { items: { properties: { type: { enum: string[] } } } } }).probes.items.properties.type.enum;
+    assert.ok(types.includes("select"));
+    return images.some(image => image.label === "after-probes") ? approved("The reassigned task appears under the new owner after saving.") : JSON.stringify({ approved: false, feedback: "Verify reassignment and saving.", probes: [
+      { entrypoint: "index.html", width: 390, type: "select", selector: "#assignee", value: "zhou", key: null, expect: { selector: "#assignee", state: "value", value: "zhou" } },
+      { entrypoint: "index.html", width: 390, type: "click", selector: "#save", value: null, key: null, expect: { selector: "#zhou-task", state: "visible", value: null } },
+    ] });
+  });
+  assert.deepEqual(actions, [[
+    { type: "select", selector: "#assignee", value: "zhou", expect: { selector: "#assignee", state: "value", value: "zhou" } },
+    { type: "click", selector: "#save", expect: { selector: "#zhou-task", state: "visible" } },
+  ]]);
+  assert.equal(result.approved, true);
+  for (const value of [null, "x".repeat(1001)]) await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), inspector(), async () => JSON.stringify({ approved: false, feedback: "Invalid selection", probes: [
+    { entrypoint: "index.html", width: 390, type: "select", selector: "#assignee", value, key: null, expect: null },
+  ] })), HtmlAppReviewUnavailableError);
+});
+
 const bookingProbe = (selector: string) => JSON.stringify({ approved: false, feedback: "The result still needs a rendered check on this source.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector, value: null, key: null,
   expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } }] });
 

@@ -9,7 +9,7 @@ import { PDFDocument } from "pdf-lib";
 import { firefox } from "playwright";
 
 import type { UiRenderer } from "./ui-renderer.js";
-import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionFillScript, inspectionProbePreparation, inspectionSource } from "./html-app-inspection.js";
+import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionFillScript, inspectionSelectScript, inspectionProbePreparation, inspectionSource } from "./html-app-inspection.js";
 import { NativeDisplay } from "./native-display.js";
 
 export const FIREFOX_UI_RENDERER_VERSION = "canvas-firefox-bidi-renderer@1";
@@ -303,6 +303,7 @@ export class FirefoxRenderSession {
   async inspectionProbe(probe: HtmlAppInspectionProbe): Promise<void> {
     const point = await this.evaluate<{ x: number; y: number }>(inspectionProbePreparation(probe), true);
     if (probe.type === "fill") { await this.evaluate(inspectionFillScript(probe), true); return; }
+    if (probe.type === "select") { await this.evaluate(inspectionSelectScript(probe), true); return; }
     const keys = { Enter: "\uE007", Escape: "\uE00C", Tab: "\uE004", Space: " ", ArrowUp: "\uE013", ArrowDown: "\uE015", ArrowLeft: "\uE012", ArrowRight: "\uE014" };
     await this.command("input.performActions", { context: this.#context, actions: probe.type === "click"
       ? [{ type: "pointer", id: "inspection-pointer", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(point.x), y: Math.round(point.y), origin: "viewport" }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }]
