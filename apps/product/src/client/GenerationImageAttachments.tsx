@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ImagePlus, LoaderCircle, X } from "lucide-react";
 
 import { generationImageBytes, generationImageFile, prepareGenerationImage, type GenerationImageAttachment } from "./generation-image-attachments";
+import { WorkflowApiError } from "./workflow-api";
 import "./generation-images.css";
 
 export interface GenerationImageAttachmentsProps {
@@ -56,7 +57,7 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
         next.push(image);
       }
       if (current()) onChange(next);
-    } catch (failure) { if (current()) setError(failure instanceof Error ? failure.message : "Image upload failed."); }
+    } catch (failure) { if (current()) setError(imageFailureMessage(failure, zh)); }
     finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
   }, [disabled, images, onBusyChange, onChange, prepare, role, zh]);
   useEffect(() => {
@@ -76,7 +77,7 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
     pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
     const current = () => mounted.current && pending.current?.id === id;
     try { const prepared = await prepare(generationImageFile(image), purpose, current); if (prepared !== undefined && current()) onChange(images.map(item => item === image ? prepared : item)); }
-    catch (failure) { if (current()) setError(failure instanceof Error ? failure.message : "Image preparation failed."); }
+    catch (failure) { if (current()) setError(imageFailureMessage(failure, zh)); }
     finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
   };
   return <div className={`generation-image-attachments${compact ? " generation-image-attachments-compact" : ""}`}>
@@ -87,4 +88,14 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
     {images.length === 0 ? null : <ul className="generation-image-list">{images.map(image => <li key={image.revisionId}><img src={`data:${image.mediaType};base64,${image.base64}`} alt={image.name} width={64} height={64} /><div><strong>{image.name}</strong><select aria-label={`Image purpose: ${image.name}`} disabled={disabled || busy} value={image.role} onChange={event => void changeRole(image, event.target.value as GenerationImageAttachment["role"])}><option value="reference">{zh ? "设计参考" : "Design reference"}</option><option value="asset">{zh ? "用作素材" : "Use in App"}</option></select></div><button type="button" aria-label={`Remove image ${image.name}`} disabled={disabled || busy} onClick={() => onChange(images.filter(item => item !== image))}><X size={14} /></button></li>)}</ul>}
     {error === undefined ? null : <p className="generation-image-error" role="alert">{error}</p>}
   </div>;
+}
+
+function imageFailureMessage(failure: unknown, zh: boolean): string {
+  if (failure instanceof WorkflowApiError && failure.code === "image_upload_unconfirmed") {
+    const recovery = zh
+      ? "图片上传尚未确认，已自动重试一次。请检查网络后重新添加图片。"
+      : "Image upload is still unconfirmed after one retry. Check your connection and attach the image again.";
+    return `${recovery} (${failure.message})`;
+  }
+  return failure instanceof Error ? failure.message : zh ? "图片处理失败，请重新添加。" : "Image preparation failed. Please attach it again.";
 }

@@ -669,7 +669,12 @@ export function createWorkflowApi(fetcher: Fetcher = fetch): WorkflowApi {
         // A lost connection can hide a committed upload. Retry once with the
         // same bytes and key; server rejections and invalid responses stay errors.
         if (!(error instanceof TypeError)) throw error;
-        result = await request(path, init);
+        try {
+          result = await request(path, init);
+        } catch (retryError) {
+          if (!(retryError instanceof TypeError)) throw retryError;
+          throw new WorkflowApiError("image_upload_unconfirmed", retryError.message, 0);
+        }
       }
       return imageAsset(result, "response");
     },

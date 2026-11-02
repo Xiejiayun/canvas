@@ -35,7 +35,7 @@ describe("image upload transport recovery", () => {
     let calls = 0;
     const error = new TypeError("Still offline");
     const api = createWorkflowApi(async () => { calls++; throw error; });
-    await expect(api.uploadImage("project-1", file, "upload-1")).rejects.toBe(error);
+    await expect(api.uploadImage("project-1", file, "upload-1")).rejects.toEqual(new WorkflowApiError("image_upload_unconfirmed", error.message, 0));
     expect(calls).toBe(2);
   });
 

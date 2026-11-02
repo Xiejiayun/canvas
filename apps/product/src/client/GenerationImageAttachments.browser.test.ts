@@ -10,9 +10,10 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 it("releases parent busy on unmount and prevents old uploads from changing a new instance or Project", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const code = `import React,{useState,useCallback} from 'react';import{createRoot}from'react-dom/client';import{GenerationImageAttachments}from'/src/client/GenerationImageAttachments.tsx';
+    import{WorkflowApiError}from'/src/client/workflow-api.ts';
     window.uploads=[];window.busyEvents=[];window.commits=[];
     function Test(){const[shown,show]=useState(true),[scope,setScope]=useState('A'),[images,setImages]=useState([]),[busy,setBusy]=useState(false);
-      const upload=useCallback(file=>new Promise(resolve=>window.uploads.push({scope,name:file.name,finish:()=>resolve({revisionId:scope+':'+file.name})})),[scope]);
+      const upload=useCallback(file=>new Promise((resolve,reject)=>window.uploads.push({scope,name:file.name,finish:()=>resolve({revisionId:scope+':'+file.name}),fail:()=>reject(new WorkflowApiError('image_upload_unconfirmed','Connection lost',0))})),[scope]);
       const onBusy=useCallback(value=>{window.busyEvents.push(value);setBusy(value)},[]);
       const onChange=useCallback(value=>{window.commits.push({scope,ids:value.map(image=>image.revisionId)});setImages(value)},[scope]);
       return React.createElement(React.Fragment,null,React.createElement('output',{id:'busy'},String(busy)),React.createElement('output',{id:'images'},images.map(image=>image.revisionId).join(',')),
@@ -71,5 +72,14 @@ it("releases parent busy on unmount and prevents old uploads from changing a new
     expect(await page.locator("#images").textContent()).toBe("");
     expect(await page.evaluate("window.commits")).toEqual([{ scope: "B", ids: ["B:third.png"] }]);
     expect(await page.evaluate("window.busyEvents")).toEqual([true, false, true, false, true, false, true, false]);
+    await page.evaluate("window.createImageBitmap = window.originalBitmap");
+    await page.locator('input[type="file"]').setInputFiles({ name: "unconfirmed.png", mimeType: "image/png", buffer: png });
+    await page.waitForFunction("window.uploads.length === 4");
+    await page.evaluate("window.uploads[3].fail()");
+    await page.getByRole("alert").waitFor();
+    expect(await page.getByRole("alert").textContent()).toBe("Image upload is still unconfirmed after one retry. Check your connection and attach the image again. (Connection lost)");
+    expect(await page.locator("#busy").textContent()).toBe("false");
+    expect(await page.locator("#images").textContent()).toBe("");
+    expect(await page.getByRole("button", { name: "Attach image", exact: true }).isEnabled()).toBe(true);
   } finally { await browser.close(); await vite.close(); }
 }, 60_000);
