@@ -194,6 +194,11 @@ export class UserModelConnectionService {
         if (provider.editNative === undefined) throw new Error("The selected account model does not support native editing.");
         return provider.editNative(input);
       },
+      reviewNative: async input => {
+        const provider = await resolve();
+        if (provider.reviewNative === undefined) throw new Error("The selected account model does not support native image review.");
+        return provider.reviewNative(input);
+      },
     }, this.#htmlAppInspector);
   }
 

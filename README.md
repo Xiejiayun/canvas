@@ -27,10 +27,12 @@ and APIs for workflow and agent integrations.
   or construction document. Empty or wrong-kind results fail validation. Hosted
   generation retains a native checkpoint before checking or saving a candidate.
   With the browser runner configured, Web generation checks actual PNG exports
-  for blank output and Poster text overflow/missing glyphs, then attempts one
-  repair. Resume reuses the saved candidate. Other runtimes explicitly mark
-  these checks as skipped. Basic rendering checks do not certify visual quality,
-  agreement with the brief or physical dimensions; see the
+  for blank output and Poster text overflow/missing glyphs. OpenAI-compatible and
+  Copilot providers also review each actual PNG against the pinned brief, with
+  one shared repair attempt. Resume reuses the saved candidate. Other runtimes
+  explicitly mark unavailable checks as skipped; a configured model's failed
+  image review retains the draft for retry. Model review still needs human
+  acceptance and does not certify factual accuracy or physical dimensions; see the
   [quality milestones](docs/PRODUCT_MILESTONES.md).
   For a stopped Web task with a saved native candidate, its initiating editor can
   choose **Open saved draft** to continue in the native editor without another
