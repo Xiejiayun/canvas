@@ -103,10 +103,17 @@ describe("generation page protocol", () => {
     expect(parseGenerationProgress(update)).toEqual(update);
   });
 
+  it("preserves the distinction between an App entrypoint preview and a complete page plan", () => {
+    const update = { ...progress, pages: [{ ...page, scope: "entrypoint" }], pagePreview: { pageId: page.id, document: previewDocument() } };
+    expect(parseGenerationProgress(update)).toEqual(update);
+  });
+
   it.each([
     { pages: Array.from({ length: 13 }, (_, index) => ({ ...page, id: `page-${index}`, title: `Page ${index}`, entrypoint: `page-${index}.html` })) },
     ...["id", "title", "entrypoint"].map((field) => ({ pages: [page, { id: "other", title: "Other", entrypoint: "other.html", status: "pending", [field]: page[field as keyof typeof page] }] })),
     { pages: [{ ...page, entrypoint: "../page.html" }] },
+    { pages: [{ ...page, scope: "approved" }] },
+    { pages: [{ ...page, scope: "entrypoint" }, { ...page, id: "second", title: "Second", entrypoint: "second.html" }] },
     { pages: [{ ...page, status: "active" }], pagePreview: { pageId: page.id, document: previewDocument() } },
     { pages: [page], pagePreview: { pageId: "unknown", document: previewDocument() } },
     { pages: [page], pagePreview: { pageId: page.id, document: previewDocument(1) } },

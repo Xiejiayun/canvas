@@ -95,8 +95,11 @@ export function recommendedPreset(intent: string): EntryPreset | undefined {
   const normalized = intent.toLowerCase();
   if (nativeKindForIntent(intent) !== undefined) return "custom";
   if (diagramTypeForIntent(intent) !== undefined || normalized.includes("diagram")) return "custom";
-  if (normalized.includes("mobile") || normalized.includes("ios") || normalized.includes("android") || /手机|移动端|安卓|小程序/u.test(intent)) return "mobile";
-  if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("website")) return "web";
+  // Match a mobile deliverable before broader Web terms; responsive requirements
+  // and phone-number fields do not change an explicitly requested website.
+  if (/\b(?:mobile|ios|android)(?:\s+[\w-]+){0,2}\s+(?:apps?|applications?|screens?|interfaces?|websites?|pages?)\b|(?:手机(?:端)?|移动端|安卓)[\p{Script=Han}]{0,4}(?:应用|页面|网页|网站|界面|原型)|小程序/iu.test(intent)) return "mobile";
+  if (/\b(?:web|website|dashboard|landing page)\b|网页|网站|落地页|仪表盘/iu.test(intent)) return "web";
+  if (/\b(?:mobile|ios|android)\b|手机端|移动端|安卓/u.test(normalized)) return "mobile";
   if (/\bapp\b/.test(normalized)) return "mobile";
   if (/网页|网站|页面|界面|设计稿|原型|落地页|仪表盘|\bui\b|\bscreens?\b|\bwireframes?\b|\bmockups?\b|page design/u.test(normalized)) return "web";
   if (intent.includes("图")) return "custom";

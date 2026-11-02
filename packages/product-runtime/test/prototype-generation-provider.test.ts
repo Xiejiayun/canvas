@@ -18,6 +18,28 @@ function response(protocol: string, value: unknown) {
 }
 
 for (const protocol of ["openai-responses", "openai-chat-completions"] as const) {
+  test(`${protocol} never publishes a candidate before its checkpoint commits`, async () => {
+    let prepared!: () => void, rejectSave!: (error: Error) => void;
+    const candidatePrepared = new Promise<void>(resolve => { prepared = resolve; });
+    const saving = new Promise<void>((_resolve, reject) => { rejectSave = reject; });
+    const updates: PrototypeGenerationCheckpoint["progress"][] = [];
+    let inspected = 0;
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
+      htmlAppInspector: htmlInspectorFixture(() => { inspected++; }),
+      fetchImpl: async (_url, init) => response(protocol, isHtmlDesignRequest(JSON.parse(String(init?.body))) ? htmlDesignBriefFixture() : htmlAppResponse()),
+    });
+    const pending = provider.generate({ ...input, onProgress: update => updates.push(update), onCheckpoint: async checkpoint => {
+      if (checkpoint.document !== undefined) { prepared(); await saving; }
+    } });
+    await candidatePrepared;
+    assert.ok(updates.every(update => update.pagePreview === undefined));
+    const rejected = assert.rejects(pending);
+    rejectSave(new Error("Candidate checkpoint failed"));
+    await rejected;
+    assert.equal(inspected, 0);
+    assert.ok(updates.every(update => update.pagePreview === undefined && update.pages === undefined), "Failed saves cannot advertise a new preview or its page metadata.");
+  });
+
   test(`${protocol} resumes a valid candidate through fresh rendered review without regenerating source`, async () => {
     let saved: PrototypeGenerationCheckpoint | undefined;
     let calls = 0;
@@ -397,8 +419,17 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
   const refined = structuredClone(original); refined.files[1]!.content += "\nh1 { font-size: clamp(2rem, 4vw, 3.5rem); }";
   let artifacts = 0, reviews = 0, designs = 0;
   const observedProbes: string[] = [];
+  const updates: PrototypeGenerationCheckpoint["progress"][] = [];
+  let saved: PrototypeGenerationCheckpoint | undefined;
   const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
-    htmlAppInspector: htmlInspectorFixture(value => { observedProbes.push(...(value.probes ?? []).map(probe => probe.selector)); }),
+    htmlAppInspector: htmlInspectorFixture(value => {
+      const preview = updates.filter(update => update.pagePreview !== undefined).at(-1);
+      assert.ok(preview?.pagePreview, "The saved candidate must already be visible when review starts.");
+      assert.deepEqual(preview.pagePreview.document, saved?.document);
+      assert.equal(saved?.completedDocument, undefined);
+      assert.ok(preview.steps.some(step => step.status !== "complete"));
+      observedProbes.push(...(value.probes ?? []).map(probe => probe.selector));
+    }),
     fetchImpl: async (_url, init) => {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       const format = protocol === "openai-responses" ? (body["text"] as { format: Record<string, unknown> }).format : (body["response_format"] as { json_schema: Record<string, unknown> }).json_schema;
@@ -415,12 +446,18 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
       return response(protocol, { approved: true, feedback: "Both widths and the visible local booking confirmation are acceptable.", probes: [] });
     },
   });
-  const result = await provider.generate(input);
+  const result = await provider.generate({ ...input, onCheckpoint: async checkpoint => { saved = structuredClone(checkpoint); }, onProgress: update => updates.push(update) });
   assert.equal(artifacts, 2); assert.equal(reviews, 3);
   assert.equal(designs, 1, "Visual repairs retain the chosen direction instead of re-planning the whole product.");
   assert.deepEqual(observedProbes, ["#book"]);
   assert.deepEqual(result.document.kind === "html" ? result.document.files : undefined, materializeUiUxProMaxLicense(refined.files));
   assert.ok(result.progress?.steps.every(step => step.status === "complete"));
+  const previews = updates.filter(update => update.pagePreview !== undefined);
+  assert.equal(previews.length, 2, "Only candidate changes resend source; review status updates must stay small.");
+  assert.deepEqual(previews.map(update => update.pages?.[0]?.scope), ["entrypoint", "entrypoint"]);
+  assert.notDeepEqual(previews[0]?.pagePreview?.document, previews[1]?.pagePreview?.document);
+  assert.deepEqual(saved?.progress.pagePreview?.document, result.document);
+  assert.equal(result.progress?.pagePreview, undefined);
 });
 
 test("renderer outages preserve the valid draft with an explicit review warning and no source regeneration", async () => {
