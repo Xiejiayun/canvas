@@ -271,8 +271,33 @@ async function main() {
     await openPoster("poster-P");
     await page.getByLabel("AI 编辑范围", { exact: true }).selectOption("page");
     await page.getByLabel("AI 编辑要求", { exact: true }).fill("Rename this Poster page");
+    // Drop a response only AFTER real HTTP admission. Retrying must recover the
+    // same durable task, not create another candidate or save another revision.
+    const taskSubmissions: Array<{ input: unknown; taskId: string }> = [];
+    const taskRoute = `**/api/boards/${config.boardId}/agent-tasks`;
+    await page.route(taskRoute, async route => {
+      if (route.request().method() !== "POST") { await route.continue(); return; }
+      const response = await route.fetch();
+      assert.ok(response.ok(), "Controlled response loss must follow successful real task admission");
+      const body = await response.json();
+      taskSubmissions.push({ input: route.request().postDataJSON(), taskId: body.taskAttempt.task.task.id });
+      if (taskSubmissions.length === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "提交前的编辑已保存，本机恢复点仍保留。AI 任务尚未确认" }).waitFor();
+    assert.equal(taskSubmissions.length, 1);
+    assert.equal(await page.getByLabel("AI 编辑要求", { exact: true }).inputValue(), "Rename this Poster page");
+    assert.equal(await page.getByLabel("AI 编辑范围", { exact: true }).inputValue(), "page");
+    const posterBeforeRetry = (await read()).prototypes.find(item => item.elementId === "poster-P")!.revision;
+    await page.screenshot({ path: resolve(output, "04b-native-task-confirmation-lost.png") });
     await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
     await page.locator(".native-artifact-host").waitFor({ state: "detached" });
+    assert.equal(taskSubmissions.length, 2);
+    assert.deepEqual(taskSubmissions[1], taskSubmissions[0], "Retry must preserve exact input and recover the same admitted task");
+    assert.equal((await read()).prototypes.find(item => item.elementId === "poster-P")!.revision.revisionId, posterBeforeRetry.revisionId);
+    await page.unroute(taskRoute);
+    report.taskTransportRecovery = { fault: "controlled response loss after real HTTP and PostgreSQL task admission", requestCount: taskSubmissions.length, taskId: taskSubmissions[0]!.taskId, exactRetryInput: true, savedRevisionUnchanged: true };
     await candidate.waitFor({ timeout: 60_000 });
     await candidate.getByRole("button", { name: "Preview", exact: true }).click();
     await candidate.getByRole("button", { name: "Apply", exact: true }).click();

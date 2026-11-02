@@ -102,6 +102,26 @@ reference input → alternatives → selection → local revision → review →
 handoff. Make capabilities, account requirements, language and errors consistent.
 Do not present every experimental output as equally mature.
 
+### Recover unloaded product surfaces (implementation in validation)
+
+An import failure for the workspace, account/model settings, shared page or
+native editor/preview shows an explicit recovery notice while the parent remains
+mounted. The workspace can return home; settings can close, including while they
+are loading. A late module response cannot reopen a dismissed settings dialog.
+
+Browsers retain failed module requests for the current document. Recovery uses
+an explicit **重新加载页面** action, with the possible loss of unsaved changes
+explained beforehand. It does not silently reload or offer an ineffective
+in-place import retry. Existing unload protection stays mounted, and diagnostic
+errors remain in the browser console. Successful imports remain cached.
+
+Browser acceptance blocks actual module HTTP requests, exercises explicit reload
+and recovery, verifies current input remains before reload/dismissal, and checks
+the actual App workspace/settings entry points. This handles on-demand module
+loading; it neither proves the cause of the earlier intermittent transport
+failure nor certifies the entire creation journey. Complete source and merged
+gates remain required.
+
 ## M4 — Broaden executable tasks and professional handoff
 
 Inventory account/provider support before adding workflow adapters. Expose useful

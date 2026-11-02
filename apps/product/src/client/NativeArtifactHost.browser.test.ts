@@ -187,9 +187,23 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     expect(await page.getByLabel("AI 编辑范围", { exact: true }).inputValue()).toBe("selection");
     await name.fill("Scene saved before AI");
     await page.getByLabel("AI 编辑要求", { exact: true }).fill("Move this selected object");
+    await page.route("**/artifact-mutations?*", (route: { abort(code: string): Promise<void> }) => route.abort("failed"), { times: 1 });
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "未能确认保存完成，本次未发送 AI 请求" }).waitFor();
+    expect(await page.evaluate("window.nativeEditRequest?.artifactId")).toBe("poster");
+    expect(await name.inputValue()).toBe("Scene saved before AI");
+    expect(writes).toHaveLength(3);
+    await page.screenshot({ path: resolve(output, "scene-ai-save-unconfirmed.png") });
     await page.evaluate("window.failNativeEdit=true");
     await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
     await page.getByRole("alert").filter({ hasText: "Task transport failed" }).waitFor();
+    expect(await page.getByRole("alert").innerText()).toContain("提交前的编辑已保存，本机恢复点仍保留。AI 任务尚未确认");
+    expect(await page.getByLabel("AI 编辑要求", { exact: true }).inputValue()).toBe("Move this selected object");
+    await page.screenshot({ path: resolve(output, "scene-ai-task-unconfirmed.png") });
+    await page.setViewportSize({ width: 540, height: 900 });
+    expect(await page.getByRole("alert").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.screenshot({ path: resolve(output, "scene-ai-task-unconfirmed-compact.png") });
+    await page.setViewportSize({ width: 1600, height: 1100 });
     expect(await page.evaluate(() => new Promise(resolve => {
       const request = indexedDB.open("canvas-native-editor-recovery", 1);
       request.onsuccess = () => {
