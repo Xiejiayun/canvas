@@ -127,6 +127,14 @@ test("fails closed for stale, unauthorized, malformed, and unsupported requests"
   assert.equal(saves.length, 0);
 });
 
+test("accepts capability transport metadata without widening the context body contract", async () => {
+  const { handler } = fixture();
+  const transport = { path: "/api/projects/project-1/context", artifactCapabilities: { protocolVersion: 1 } };
+  assert.equal((await handler({ ...transport, method: "GET" })).statusCode, 200);
+  assert.equal((await handler({ ...transport, method: "POST", body: saveBody() })).statusCode, 200);
+  assert.equal((await handler({ ...transport, method: "POST", body: { ...saveBody(), artifactCapabilities: {} } })).statusCode, 400);
+});
+
 test("propagates unknown persistence failures", async () => {
   const failure = new Error("database unavailable");
   const handler = createProjectContextHandler({ getCurrent: async () => context() }, {

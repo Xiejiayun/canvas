@@ -50,6 +50,10 @@ import {
 
 import { parseGenerationImageReferences, resolveGenerationImages, type GenerationImageReader, type GenerationImageReference } from "./generation-image-references.js";
 import { executeDurableGeneration, generationRunView, type GenerationRunStore, type SavedGenerationProviderInput } from "./generation-run-store.js";
+import { isNativeGenerationKind, nativeKindForIntent, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
+import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult } from "@societas/editable-artifact-contracts";
+import type { GenerationCommitFence } from "./generation-run-store.js";
+import { emptyNativeGenerationDocument, generateNativeArtifact, validateNativeGeneration } from "./native-artifact-generation.js";
 
 export interface WorkspaceReadPort {
   getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined>;
@@ -57,6 +61,8 @@ export interface WorkspaceReadPort {
 }
 
 export interface WorkspaceProductPort extends WorkspaceReadPort {
+  readNativeGeneration?(generationId: string, actorId: string): Promise<ArtifactPlacementMutationResult | undefined>;
+  commitNativeGeneration?(mutation: Extract<ArtifactPlacementMutation, { operation: "create" }>, capabilities: unknown, fence?: GenerationCommitFence): Promise<ArtifactPlacementMutationResult>;
   generationRuns?: GenerationRunStore;
   readGenerationImage?: GenerationImageReader["readGenerationImage"];
   getProjectContextRevision(projectId: ID, revisionId: ID): Promise<ProjectContextRevision | undefined>;
@@ -65,6 +71,7 @@ export interface WorkspaceProductPort extends WorkspaceReadPort {
   getRevision(revisionId: ID): Promise<PrototypeArtifactRevisionRecord | undefined>;
   listArtifactRevisions(artifactId: ID): Promise<PrototypeArtifactRevisionRecord[]>;
   commitDraftSave(input: {
+    newArtifactCapabilities?: unknown;
     revision?: {
       artifact: PrototypeArtifactRecord;
       revision: PrototypeArtifactRevisionRecord;
@@ -108,7 +115,7 @@ interface GenerationInput {
   purpose?: "design" | "prototype";
   idempotencyKey: string;
   intent: string;
-  kind: Exclude<DemoGenerationKind, "blank">;
+  kind: Exclude<DemoGenerationKind, "blank"> | NativeGenerationKind;
   scope: "project" | "prototype" | "page" | "selection";
   anchor: { x: number; y: number };
   contextRevisionId?: string;
@@ -163,6 +170,7 @@ const GENERATION_KINDS = new Set<GenerationInput["kind"]>([
   "mobile",
   "web",
   "diagram",
+  "scene", "poster",
   ...DIAGRAM_TYPES,
 ]);
 const GENERATION_SCOPES = new Set<GenerationInput["scope"]>([
@@ -1093,7 +1101,63 @@ export function createWorkspaceReadHandler(
       if (snapshot === undefined || snapshot.document.projectId !== projectId) {
         return rejection(404, "workspace_not_found", "Project workspace was not found.");
       }
-      const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [], snapshot);
+      if (isNativeGenerationKind(input.kind)) {
+        const kind = input.kind;
+        if (input.scope !== "project" || input.variantBaseRevisionId !== undefined || input.referenceScenario !== undefined) return rejection(400, "invalid_generation", "Create native documents at Canvas scope; use the native editor for scoped edits.");
+        if (products.commitNativeGeneration === undefined) return rejection(501, "native_generation_unavailable", "Native generation storage is unavailable in this runtime.");
+        const seed = emptyNativeGenerationDocument({ kind, prototypeId: "native-preflight", intent: input.intent, now: identity.now() });
+        const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [seed], snapshot, false);
+        if (incompatible !== undefined) return incompatible;
+        const ids = generatedIds(config.idempotencyScope === undefined ? projectId : `${projectId}\0${config.idempotencyScope}`, input.idempotencyKey);
+        return executeDurableGeneration(products.generationRuns, { ...generationScope, generationId: ids.generationId, prototypeId: ids.prototypeId,
+          actorId: config.actorId ?? "human-demo", request: { ...input } }, signal, onProgress, products.commitDraftSave.bind(products), async execution => {
+          const checkpoint = execution.run?.checkpoint;
+          let nativeInput = checkpoint?.nativeInput;
+          if (nativeInput === undefined) {
+            const contextId = input.contextRevisionId ?? snapshot!.document.contextRevisionId;
+            if (contextId !== snapshot!.document.contextRevisionId) return rejection(409, "generation_context_changed", "Project memory changed before Generation started.");
+            const context = await products.getProjectContextRevision(projectId, contextId);
+            if (context === undefined) return rejection(409, "generation_context_missing", "The pinned Project memory could not be resolved.");
+            const promptContext = buildPromptContextProjection(context, []);
+            for (const pin of input.artifactReferences) {
+              const element = snapshot!.document.elements[pin.boardElementId];
+              if (element === undefined || !isEditablePlacement(element) || element.artifactRevisionId !== pin.artifactRevisionId) return rejection(409, "generation_reference_changed", "An artifact reference no longer matches the Canvas.");
+              const source = await products.readArtifactPlacement?.(projectId, element.artifactId, pin.artifactRevisionId);
+              if (source === undefined) return rejection(409, "generation_reference_missing", "An artifact reference could not be resolved.");
+              promptContext.text += `\nReference data (${pin.label}): ${JSON.stringify(source.revision.document)}`;
+            }
+            if (input.imageReferences.length) return rejection(422, "native_generation_images_unsupported", "Create Scene/Poster from a text brief, then add media in its native editor. Attached-image generation is not yet supported.");
+            nativeInput = { kind, prototypeId: ids.prototypeId, intent: input.intent, now: identity.now(), promptContext, ...(input.modelId === undefined ? {} : { modelId: input.modelId }) };
+            await execution.onCheckpoint?.({ version: 1, providerId: generationProvider.id, prototypeId: ids.prototypeId, tasks: [], progress: { steps: [], sources: [] }, nativeInput });
+          }
+          let document, providerId = checkpoint?.providerId ?? generationProvider.id, progress = checkpoint?.progress;
+          try {
+            if (nativeInput.kind !== kind || nativeInput.prototypeId !== ids.prototypeId) throw new Error("Native checkpoint identity does not match the request.");
+            if (checkpoint?.nativeDocument !== undefined) document = validateNativeGeneration(checkpoint.nativeDocument, nativeInput);
+            else {
+              const generated = await generateNativeArtifact(generationProvider, { ...nativeInput,
+                ...(execution.signal === undefined ? {} : { signal: execution.signal }), ...(execution.onProgress === undefined ? {} : { onProgress: execution.onProgress }), ...(onInteraction === undefined ? {} : { onInteraction }) });
+              document = generated.document; providerId = generated.providerId; progress = generated.progress;
+              await execution.onCheckpoint?.({ version: 1, providerId, prototypeId: ids.prototypeId, tasks: [], progress, nativeInput, nativeDocument: document });
+            }
+          } catch (error) {
+            if (execution.signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
+            const failure = generationFailureDetails(error instanceof GenerationFailure ? error : new GenerationFailure("generation_artifact_invalid"));
+            return rejection(502, failure.code, failure.message, failure.diagnostic);
+          }
+          await execution.beforeCommit?.();
+          execution.signal?.throwIfAborted();
+          const saved = await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: nativeInput.now, document, resources: [],
+            placement: { placementId: ids.elementId, ...input.anchor, width: kind === "poster" ? 540 : 960, height: kind === "poster" ? 720 : 640 } }, request.artifactCapabilities, execution.fence);
+          if (saved.placement === null || saved.revision === undefined || saved.artifact === undefined) throw new Error("Native generation was not placed.");
+          return { statusCode: 201, body: { schemaVersion: 1, boardId: config.boardId, boardRevision: saved.boardRevision, contextRevisionId: snapshot!.document.contextRevisionId,
+            generation: { generationId: ids.generationId, status: "completed", provider: providerId, progress, intent: input.intent, kind, scope: input.scope, createdAt: nativeInput.now },
+            drafts: [{ generationId: ids.generationId, artifact: saved.artifact, revision: saved.revision, placement: prototypePlacement(saved.placement) }] } };
+        });
+      }
+      if (nativeKindForIntent(input.intent) !== undefined && input.kind !== "web" && input.kind !== "mobile") return rejection(422, "generation_kind_mismatch", "This request needs a native Scene or Poster. Reload Canvas and submit it again.");
+      const legacyKind = input.kind;
+      const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [], snapshot, false);
       if (incompatible !== undefined) return incompatible;
       const ids = generatedIds(config.idempotencyScope === undefined ? projectId : `${projectId}\0${config.idempotencyScope}`, input.idempotencyKey);
       return executeDurableGeneration(products.generationRuns, {
@@ -1173,7 +1237,7 @@ export function createWorkspaceReadHandler(
         try { referenceImages = await resolveGenerationImages(products.readGenerationImage === undefined ? undefined : { readGenerationImage: products.readGenerationImage.bind(products) }, projectId, config.actorId, input.imageReferences); }
         catch (error) { const failure = generationFailureDetails(error); return rejection(502, failure.code, failure.message, failure.diagnostic); }
         providerInput = {
-          kind: input.kind, prototypeId: ids.prototypeId, intent: input.intent, promptContext, now: createdAt,
+          kind: legacyKind, prototypeId: ids.prototypeId, intent: input.intent, promptContext, now: createdAt,
           ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
           ...(referenceImages.length === 0 ? {} : { referenceImages }),
           referenceDocuments: [
@@ -1310,6 +1374,7 @@ export function createWorkspaceReadHandler(
       if (revisionWrite !== undefined || boardWrite !== undefined) {
         if (signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
         const result = await execution.commitDraft({
+          ...(request.artifactCapabilities === undefined ? {} : { newArtifactCapabilities: request.artifactCapabilities }),
           ...(revisionWrite === undefined ? {} : { revision: revisionWrite }),
           ...(boardWrite === undefined ? {} : { board: boardWrite }),
         });
@@ -1354,6 +1419,12 @@ export function createWorkspaceReadHandler(
       const savedRun = generationId === undefined ? undefined : await products.generationRuns?.get(generationScope, generationId);
       if (savedRun !== undefined && generationMatch[2] === undefined) {
         return { statusCode: 200, body: { schemaVersion: 1, generation: generationRunView(savedRun, config.actorId) } };
+      }
+      if (savedRun?.status === "completed" && generationMatch[2] === "/drafts" && isNativeGenerationKind(savedRun.request["kind"])) {
+        // Recovery returns the immutable generation receipt, even after subsequent edits.
+        const saved = await products.readNativeGeneration?.(savedRun.generationId, savedRun.actorId);
+        if (saved?.revision !== undefined && saved.placement !== null && saved.placement !== undefined) return { statusCode: 200, body: { schemaVersion: 1,
+          drafts: [{ generationId, artifact: saved.artifact, revision: saved.revision, placement: prototypePlacement(saved.placement) }] } };
       }
       const revisionId = generationId === undefined ? undefined : revisionIdForGeneration(generationId);
       const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);

@@ -163,7 +163,7 @@ import type {
 import { ProductAgentNodeExecutor } from "./agent-node-executor.js";
 import { AccountPrototypeSemanticEditProvider } from "./account-prototype-semantic-edit-provider.js";
 import { GenerationInteractionBroker } from "./generation-interaction-broker.js";
-import { PostgresGenerationRunStore } from "./generation-run-store.js";
+import { PostgresGenerationRunStore, commitNativeGeneration } from "./generation-run-store.js";
 import { resolveGenerationImages, type GenerationImageReader } from "./generation-image-references.js";
 import { createAgentOrchestrationHandler } from "./agent-orchestration-handler.js";
 import { createProjectContextHandler } from "./project-context-handler.js";
@@ -1574,9 +1574,26 @@ export function createPostgresRuntimeComposition(
         }
         return { status: "allowed", identity, access: authorization.access };
       };
-      const workspaceHandlerFor = (actorId: string, boardId: string) => {
+      const workspaceHandlerFor = (actorId: string, boardId: string, identity: ProductRequestIdentity) => {
         const authorizeProject = (projectId: string) => projectId === config.projectId;
-        const workspaceLifecycleHandler = createWorkspaceReadHandler(workspacePort, {
+        const resourceOptions: ArtifactResourceStoreOptions = {
+          async authorize(tx, actor, mode) {
+            if (actor.actorId !== identity.actorId) throw new PlacementMutationError(403, "project_write_forbidden", "Resource actor does not match the authenticated identity.");
+            if (mode === "write") await authorizeProjectWrite(tx, actor, identity, config.agentActorId);
+            else await authorizeArtifactLibraryRead(tx, actor, identity, config.agentActorId);
+          },
+          admitDocument: options.nativeArtifactAdmission ?? ((document, read) => admitNativeArtifactResources(document, read, { validateFontSources: validatePosterFontSources })),
+        };
+        const workspaceLifecycleHandler = createWorkspaceReadHandler({ ...workspacePort,
+          async readNativeGeneration(generationId, generationActorId) {
+            const receipt = await adapter.getIdempotencyRecord({ tenantId: config.tenantId, actorId: generationActorId, operation: "artifact-mutation-v1", boardId }, generationId);
+            return receipt?.result as unknown as Awaited<ReturnType<NonNullable<WorkspaceProductPort["readNativeGeneration"]>>>;
+          },
+          commitNativeGeneration: (mutation, artifactCapabilities, fence) => commitNativeGeneration(resource.sql, fence, sql => new PostgresArtifactMutationFacade(sql, {
+            authorize: (tx, current) => authorizePlacementMutation(tx, current, identity, config.agentActorId), resources: resourceOptions, now,
+          }).mutate(mutation, { tenantId: config.tenantId, projectId: config.projectId, boardId, actorId,
+            actorType: identity.authMethod === "service" ? "agent" : "human", artifactCapabilities })),
+        }, {
           projectId: config.projectId,
           boardId,
           ...(boardId === config.boardId ? {} : { idempotencyScope: boardId }),
@@ -1865,7 +1882,7 @@ export function createPostgresRuntimeComposition(
             throw error;
           }
         }
-        const result = requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId, scope.boardId)(raw, signal, onProgress, onInteraction));
+        const result = requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId, scope.boardId, authorized.identity)(raw, signal, onProgress, onInteraction));
         if (result.statusCode === 200 && typeof result.body === "object" && result.body !== null && "board" in result.body) {
           const canvas = await canvasSummary(scope.boardId);
           if (canvas !== undefined) return { ...result, body: { ...result.body, canvas: canvasView(canvas) } };

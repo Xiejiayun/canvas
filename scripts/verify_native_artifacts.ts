@@ -350,6 +350,32 @@ async function main() {
     assert.equal(await page.locator(".native-artifact-card canvas").count(), 0, "Inactive cards must show saved bitmaps rather than retain live canvases");
     await checkpoint("real-fixed-revision-card-previews-loaded");
     await page.screenshot({ path: resolve(output, "05-ai-and-versioned-resources.png") });
+    for (const kind of ["scene", "poster"] as const) {
+      const before = new Set((await read()).prototypes.map(item => item.elementId));
+      await page.getByLabel("Generation options", { exact: true }).click();
+      await page.getByLabel("Prompt scope", { exact: true }).selectOption("canvas");
+      await page.locator('textarea[name="canvas-prompt"]').fill(kind === "scene" ? "创建一张3D的户型图，200平" : "创建一张秋日艺术展海报");
+      if (await page.getByRole("button", { name: "Send prompt", exact: true }).isDisabled()) {
+        await page.screenshot({ path: resolve(output, "chat-generation-before-submit.png") });
+        await writeFile(resolve(output, "chat-generation-before-submit.txt"), await page.locator("body").innerText());
+      }
+      await page.getByRole("button", { name: "Send prompt", exact: true }).click();
+      const generated = await until(read, value => value.prototypes.some(item => !before.has(item.elementId)), `chat generates ${kind}`);
+      const added = generated.prototypes.find(item => !before.has(item.elementId))!;
+      assert.equal(added.revision.document.kind, kind, "Chat must preserve the requested native artifact type");
+      await page.reload({ waitUntil: "domcontentloaded" });
+      if (kind === "scene") {
+        await openScene(added.elementId);
+        await page.getByRole("button", { name: "选择 200m² floor", exact: true }).waitFor();
+      } else {
+        await openPoster(added.elementId);
+        await page.getByTestId("poster-editor").getByRole("button", { name: "图层", exact: true }).click();
+        await page.getByTestId("poster-editor").getByText("Headline", { exact: true }).first().waitFor();
+      }
+      await page.screenshot({ path: resolve(output, `06-chat-generated-${kind}.png`) });
+      await closeEditor();
+    }
+    await checkpoint("chat-generates-native-scene-and-poster-through-real-http-and-reload");
     assert.deepEqual(errors, [], "No uncaught browser runtime errors");
     Object.assign(report, { status: "passed", sourceRevision: initialRevision.revisionId, savedRevision: saved.revisionId, resourceHash: resource.hash, historicalForkArtifact: fork.revision.artifactId, derivedPoster: converted.revision.artifactId, derivedSourceRevision: origin.source.revisionId, derivedPngHash: origin.imageHash, aiSceneRevision: aiScene.revisionId, modelHttpCalls: modelHttp.calls.length, sdkRealHttp: true, nativeRunnerRealHttp: true, fixedRevisionCardPreviews: true, exported, finalPlacementCount: (await read()).prototypes.length });
     await checkpoint("native-resource-browser-acceptance-passed");

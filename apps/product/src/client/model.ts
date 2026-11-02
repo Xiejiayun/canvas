@@ -330,6 +330,7 @@ export function normalizeWorkspaceSnapshot(snapshot: WorkspaceSnapshotInput): Wo
 }
 
 export interface EntryRequest {
+  artifactKind?: "poster" | "scene";
   purpose?: "design" | "prototype";
   referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[];
   imageReferences?: import("./generation-image-attachments").GenerationImageReference[];
@@ -350,7 +351,7 @@ export interface GenerationRequest {
   referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[];
   imageReferences?: import("./generation-image-attachments").GenerationImageReference[];
   prompt: string;
-  artifactKind?: "mobile" | "web" | "diagram" | DiagramType;
+  artifactKind?: "mobile" | "web" | "diagram" | "poster" | "scene" | DiagramType;
   scope: PromptScope;
   placeholderId: string;
   anchor: Point;

@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { parseNativeArtifactEditScope, validateEditableArtifactDocument, type NativeArtifactDocument, type NativeArtifactEditScope } from "../../packages/editable-artifact-contracts/src/index.js";
 import { OpenAiPrototypeGenerationProvider } from "../../packages/product-runtime/src/prototype-generation-provider.js";
+import { nativeGenerationOperations } from "./native-generation.js";
 
 export interface NativeModelHttpCall { document: NativeArtifactDocument; scope: NativeArtifactEditScope; intent: string; sequence: number }
 export async function startNativeModelHttpFixture(respond?: (call: NativeModelHttpCall) => { summary: string; operations: unknown[] }) {
@@ -28,6 +29,9 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
       calls.push(call);
       let output: { summary: string; operations: unknown[] };
       if (respond !== undefined) output = respond(call);
+      else if (scope.scope === "document" && (document.kind === "scene" ? Object.keys(document.content.scene.nodes).length === 0 : Object.keys(document.content.scene.elements).length === 0 && Object.hasOwn(document.content.scene.fonts, "noto-bold"))) {
+        output = { summary: "Created a native artifact from the controlled generation fixture", operations: nativeGenerationOperations(document.kind) };
+      }
       else if (document.kind === "scene") {
         const id = scope.objectIds[0] ?? Object.keys(document.content.scene.nodes)[0]; assert.ok(id);
         output = { summary: "Rename the selected Scene object", operations: [{ type: "updateNode", id, patch: { name: `Native AI Scene ${call.sequence}` } }] };

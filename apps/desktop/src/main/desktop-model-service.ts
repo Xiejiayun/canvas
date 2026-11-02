@@ -2,7 +2,7 @@ import { isDiagramType, parseHtmlAppPurpose, type DemoGenerationKind } from "@so
 import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
-import type { HtmlAppInspector } from "@societas/product-runtime";
+import { generateRequestedArtifact, type HtmlAppInspector } from "@societas/product-runtime";
 import { parsePrototypeGenerationImages, parsePrototypeGenerationImageReferences, type PrototypeGenerationImage, type PrototypeGenerationImageReference } from "@societas/product-runtime/generation-images";
 
 import { normalizeModelSettings, type ModelSettingsDraft, type ModelSettingsStore, type PublicModelSettings } from "./model-settings.js";
@@ -13,7 +13,7 @@ interface GeneratePrototypeInput {
   purpose?: "design" | "prototype";
   intent: string;
   prototypeId: string;
-  artifactKind: Exclude<DemoGenerationKind, "blank">;
+  artifactKind: Exclude<DemoGenerationKind, "blank"> | "poster" | "scene";
   artifactEdit?: ArtifactEditInput;
   imageReferences?: PrototypeGenerationImageReference[];
   referenceImages?: PrototypeGenerationImage[];
@@ -44,7 +44,7 @@ function generationInput(value: unknown): GeneratePrototypeInput {
   if (typeof prototypeId !== "string" || prototypeId.trim() === "" || prototypeId.length > 320) {
     throw new Error("Prototype id is invalid.");
   }
-  if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind)) {
+  if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && artifactKind !== "scene" && artifactKind !== "poster" && !isDiagramType(artifactKind)) {
     throw new Error("Requested artifact kind is unsupported.");
   }
   const imageReferences = parsePrototypeGenerationImageReferences(input["imageReferences"]);
@@ -155,7 +155,7 @@ export class DesktopModelService {
       fetchImpl: this.#fetch,
       htmlAppInspector: this.htmlAppInspector,
     });
-    return provider.generate({
+    return generateRequestedArtifact(provider, {
       kind: input.artifactKind,
       prototypeId: input.prototypeId,
       intent: input.intent,

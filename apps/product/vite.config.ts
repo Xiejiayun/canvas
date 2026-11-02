@@ -72,7 +72,7 @@ function llmPrototypeDevelopmentApi(): Plugin {
           if (typeof prototypeId !== "string" || prototypeId.trim().length === 0) {
             throw new Error("Prototype id must be non-empty.");
           }
-          if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !artifactModule.isDiagramType(artifactKind)) {
+          if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && artifactKind !== "scene" && artifactKind !== "poster" && !artifactModule.isDiagramType(artifactKind)) {
             throw new Error("Requested prototype kind is unsupported.");
           }
           const purpose = artifactModule.parseHtmlAppPurpose(body["purpose"]);
@@ -88,7 +88,7 @@ function llmPrototypeDevelopmentApi(): Plugin {
             providerId: "user-local-model",
             ...(htmlAppInspector === undefined ? {} : { htmlAppInspector }),
           });
-          const result = await provider.generate({
+          const result = await runtimeModule.generateRequestedArtifact(provider, {
             kind: artifactKind,
             prototypeId: prototypeId.trim(),
             intent: intent.trim(),

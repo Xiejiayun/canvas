@@ -8,7 +8,7 @@ import type {
 } from "@societas/prototype-artifacts";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
-import { PostgresPrototypeArtifactStore } from "./prototype-artifact-store.js";
+import { PostgresPrototypeArtifactStore, PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
 import { bindSqlClientToTransaction, type SqlClient } from "./sql-client.js";
 
 export interface PrototypeDraftRevisionWrite {
@@ -23,6 +23,8 @@ export interface PrototypeDraftBoardWrite {
 }
 
 export interface PrototypeDraftSaveInput {
+  /** Only a new generated legacy artifact may be added to a native-aware mixed Board. */
+  newArtifactCapabilities?: unknown;
   revision?: PrototypeDraftRevisionWrite;
   board?: PrototypeDraftBoardWrite;
 }
@@ -47,6 +49,13 @@ export class PostgresPrototypeDraftSaveFacade {
     if (input.revision === undefined && input.board === undefined) {
       throw new TypeError("draft save requires an artifact revision or Board write");
     }
+    if (input.newArtifactCapabilities !== undefined) {
+      const operations = input.board?.command.operations;
+      if (operations?.length !== 1 || operations[0]?.type !== "createElement" || (operations[0].element.type !== "ui" && operations[0].element.type !== "diagram")
+        || input.revision !== undefined && (input.revision.expectedBaseRevisionId !== undefined || input.revision.revision.revisionNumber !== 1 || operations[0].element.artifactId !== input.revision.artifact.artifactId)) {
+        throw new TypeError("Mixed-Board generation must only create a new legacy artifact placement.");
+      }
+    }
 
     try {
       return await this.#client.transaction(async (tx) => {
@@ -61,9 +70,13 @@ export class PostgresPrototypeDraftSaveFacade {
         if (input.board !== undefined) {
           const current = await new PostgresPersistenceAdapter(bound).getLatestBoardSnapshot(input.board.command.boardId);
           if (current !== undefined) {
-            const store = new PostgresPrototypeArtifactStore(bound);
-            await assertWorkspaceArtifactCompatibility(store, current.document, current.document.projectId, undefined);
-            await assertLegacyPlacementCompatibility(store, current.document);
+            if (input.newArtifactCapabilities !== undefined) {
+              await assertWorkspaceArtifactCompatibility(new PostgresEditableArtifactStore(bound), current.document, current.document.projectId, input.newArtifactCapabilities);
+            } else {
+              const store = new PostgresPrototypeArtifactStore(bound);
+              await assertWorkspaceArtifactCompatibility(store, current.document, current.document.projectId, undefined);
+              await assertLegacyPlacementCompatibility(store, current.document);
+            }
           }
         }
         if (input.revision !== undefined) {

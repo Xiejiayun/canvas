@@ -318,11 +318,14 @@ test("downgrades and foreign origins fail before queuing any image build", async
 
 test("build archives committed files, records the ACR run and requires both pushed digests", async (t) => {
   const repo = fixture(t);
+  const config = spawnSync("git", ["config", "core.autocrlf", "true"], { cwd: repo.root, windowsHide: true });
+  assert.equal(config.status, 0);
   await repo.plan();
   writeFileSync(join(repo.root, "output/local-secret.txt"), "ignored data must not enter the build");
   const build = await repo.build();
   assert.equal(build.status, "verified"); assert.equal(build.runId, "ca123");
   assert.equal(existsSync(join(repo.directory, "context/output/local-secret.txt")), false);
+  for (const script of SCRIPTS) assert.equal(readFileSync(join(repo.directory, "context", script), "utf8"), readFileSync(join(repo.root, script), "utf8"), "Archive must preserve committed script bytes despite autocrlf");
   assert.equal(build.images.length, 2);
   assert.ok(build.images.every((image) => image.includes("@sha256:")));
   const queued = repo.state.calls.find((args) => args[0] === "acr" && args[1] === "run");

@@ -88,6 +88,9 @@ export interface PrototypeGenerationCheckpoint {
   document?: PrototypeArtifactDocument;
   /** Source-valid deliverable; progress preserves any skipped steps or review limitations. */
   completedDocument?: PrototypeArtifactDocument;
+  /** Native creation uses its own document protocol and resource-adopting commit. */
+  nativeInput?: Omit<import("./native-artifact-generation.js").NativeGenerationInput, "signal" | "onProgress" | "onInteraction">;
+  nativeDocument?: import("@societas/editable-artifact-contracts").NativeArtifactDocument;
   workspaceFiles?: Array<{ path: string; content: string }>;
 }
 
