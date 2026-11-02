@@ -60,7 +60,10 @@ test("durable generation survives runtime replacement and the exact Board-commit
           await input.onCheckpoint?.(savedCheckpoint);
           input.onProgress?.(savedCheckpoint.progress);
         }
-        throw new GenerationFailure("generation_provider_failed");
+        throw new GenerationFailure("generation_session_failed", {
+          provider: "copilot-sdk", model: "fixture-model", stage: "session", operation: "session_event",
+          errorCategory: "rate_limit", providerErrorCode: "user_model_rate_limited", httpStatus: 429,
+        });
       } }; },
     },
   }));
@@ -74,11 +77,13 @@ test("durable generation survives runtime replacement and the exact Board-commit
     const request = { idempotencyKey: "recover-coffee", intent: "Build the coffee brand story and stores website", kind: "web", purpose: "prototype", scope: "project", anchor: { x: 42, y: 84 } };
     const first = await call("POST", `${prefix}/generations`, request);
     assert.equal(first.statusCode, 502, JSON.stringify(first.body));
+    const savedFailure = (first.body as { rejection: unknown }).rejection;
     const before = await call("GET", `${prefix}/workspace`);
     const run = (before.body as { boardId: string; generations: Array<{ generationId: string; canResume: boolean; status: string; pagePreviews: unknown[]; idempotencyKey: string; progress: PrototypeGenerationProgress }> }).generations[0]!;
     assert.equal(run.status, "failed"); assert.equal(run.canResume, true); assert.equal(run.pagePreviews.length, 2); assert.equal(run.idempotencyKey, request.idempotencyKey);
     assert.deepEqual(run.progress.warnings, progressWithSkippedSearch.warnings);
     assert.deepEqual(run.progress.steps, progressWithSkippedSearch.steps);
+    assert.deepEqual((run as unknown as { failure: unknown }).failure, savedFailure, "The workspace must expose the same sanitized failure metadata as the generation response.");
     const generationId = run.generationId;
     assert.equal((await call("POST", `${prefix}/generations/${encodeURIComponent(generationId)}/resume`, {}, bob)).statusCode, 404);
     assert.equal((await call("POST", `${prefix}/generations`, { ...request, intent: "Changed identity" })).statusCode, 409);
@@ -94,6 +99,7 @@ test("durable generation survives runtime replacement and the exact Board-commit
     const store = new PostgresGenerationRunStore(sql);
     const restored = await store.get(scope, generationId);
     assert.ok(restored);
+    assert.deepEqual(restored.failure, savedFailure, "Safe diagnostic classification must survive persistence and runtime replacement.");
     const resumedClaim = await store.claim({ ...scope, generationId, prototypeId: restored.prototypeId, actorId: alice.actorId, request: restored.request });
     assert.deepEqual(resumedClaim.run.checkpoint, savedCheckpoint, "A fresh store claim must retain skipped tasks, warnings, and saved page state.");
     assert.deepEqual(resumedClaim.run.progress?.warnings, progressWithSkippedSearch.warnings);

@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, nativeArtifactEditPrompt, parseNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
+import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, NativeArtifactEditValidationError, nativeArtifactEditPrompt, parseNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -9,7 +9,7 @@ import { renderHtmlPrototypeHtml, validatePrototypeArtifactDocument } from "@soc
 import { canvasResearchAgents, canvasToolPolicy, CANVAS_NATIVE_TOOLS, GITHUB_RESEARCH_TOOLS, nativeToolName } from "./copilot-tool-policy.js";
 import { buildWorkspaceArtifact, CANVAS_PAGE_GENERATION_GUIDANCE, CANVAS_WORKSPACE_GUIDANCE, prepareToolWorkspace, readWorkspaceArtifact, readWorkspaceCheckpoint, restoreWorkspaceCheckpoint, withWorkspaceSources } from "./copilot-tool-workspace.js";
 import { resolveCopilotShellTools, type CopilotShellTools, type CopilotShellToolsOptions } from "./copilot-shell-tools.js";
-import { GenerationFailure, type GenerationFailureCode, type GenerationFailureDiagnostic, type GenerationFailureStage } from "./generation-failure.js";
+import { GenerationFailure, generationErrorMetadata, type GenerationFailureCode, type GenerationFailureDiagnostic, type GenerationFailureStage } from "./generation-failure.js";
 import { addGenerationWarning, generationWarningContext } from "./generation-warning.js";
 import { HtmlAppQualityReview, HtmlAppReviewUnavailableError, HTML_VISUAL_REVIEW_GUIDANCE } from "./html-app-quality.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
@@ -77,7 +77,7 @@ function copilotDiagnostics(timeoutMs: number | undefined, model?: string) {
     details,
     beginUserInput: () => { pendingQuestions += 1; },
     endUserInput: () => { pendingQuestions -= 1; },
-    failure: (code: GenerationFailureCode, stage: GenerationFailureStage = pendingQuestions > 0 ? "user_input" : details.stage) => new GenerationFailure(code, { ...details, stage, elapsedMs: Math.max(0, Date.now() - startedAt) }),
+    failure: (code: GenerationFailureCode, stage: GenerationFailureStage = pendingQuestions > 0 ? "user_input" : details.stage, metadata: Partial<GenerationFailureDiagnostic> = {}) => new GenerationFailure(code, { ...details, ...metadata, stage, elapsedMs: Math.max(0, Date.now() - startedAt) }),
   };
 }
 
@@ -110,21 +110,22 @@ function waitFor<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T
 }
 
 /** SDK sendAndWait always installs a timer; generation instead waits for an actual terminal event. */
-async function sendCopilotTurn(session: CopilotSdkSession, prompt: string, signal: AbortSignal, attachments?: Parameters<CopilotSdkSession["send"]>[0]["attachments"]): Promise<AssistantMessageEvent | undefined> {
+async function sendCopilotTurn(session: CopilotSdkSession, prompt: string, signal: AbortSignal, diagnostics: ReturnType<typeof copilotDiagnostics>, attachments?: Parameters<CopilotSdkSession["send"]>[0]["attachments"]): Promise<AssistantMessageEvent | undefined> {
   signal.throwIfAborted();
-  let finish!: (outcome: "idle" | "error") => void;
-  const outcome = new Promise<"idle" | "error">((resolveOutcome) => { finish = resolveOutcome; });
+  diagnostics.details.operation = "session_send";
+  let finish!: (outcome: GenerationFailure | undefined) => void;
+  const outcome = new Promise<GenerationFailure | undefined>((resolveOutcome) => { finish = resolveOutcome; });
   let lastAssistantMessage: AssistantMessageEvent | undefined;
   const unsubscribe = session.on((event) => {
     if (event.type === "assistant.message") lastAssistantMessage = event;
-    else if (event.type === "session.idle" && event.data.mode !== "autopilot") finish("idle");
-    else if (event.type === "session.error") finish("error");
+    else if (event.type === "session.idle" && event.data.mode !== "autopilot") finish(undefined);
+    else if (event.type === "session.error") finish(diagnostics.failure("generation_session_failed", undefined, { ...generationErrorMetadata(event.data), operation: "session_event" }));
   });
   try {
     return await waitFor(async () => {
       await Promise.all([
         session.send({ prompt, ...(attachments === undefined ? {} : { attachments }) }),
-        outcome.then((result) => { if (result === "error") throw new Error("Copilot session failed."); }),
+        outcome.then((error) => { if (error !== undefined) throw error; }),
       ]);
       return lastAssistantMessage;
     }, signal);
@@ -171,9 +172,11 @@ async function withCopilot<T>(options: Omit<CopilotConnectionOptions, "timeoutMs
   let succeeded = false;
   try {
     diagnostics.details.stage = "authentication";
+    diagnostics.details.operation = "token_read";
     const token = (await waitFor(options.tokenProvider, controller.signal)).trim();
     if (token.length === 0) throw diagnostics.failure("generation_provider_not_connected");
     diagnostics.details.stage = "startup";
+    diagnostics.details.operation = "client_start";
     directory = await mkdtemp(join(tmpdir(), "canvas-copilot-"));
     const workingDirectory = join(directory, "workspace");
     const stateDirectory = join(directory, "runtime");
@@ -211,8 +214,8 @@ async function withCopilot<T>(options: Omit<CopilotConnectionOptions, "timeoutMs
         if (closed || checkingRuntime || controller.signal.aborted) return;
         checkingRuntime = true;
         // A disconnected SDK clears session listeners without a terminal event. RPC failure is terminal; elapsed time is not.
-        void Promise.resolve().then(() => ownedClient.ping()).catch(() => {
-          if (!closed && !controller.signal.aborted) controller.abort(diagnostics.failure("generation_session_failed"));
+        void Promise.resolve().then(() => ownedClient.ping()).catch((error: unknown) => {
+          if (!closed && !controller.signal.aborted) controller.abort(diagnostics.failure("generation_session_failed", undefined, { ...generationErrorMetadata(error), errorCategory: "transport", operation: "runtime_ping" }));
         }).finally(() => { checkingRuntime = false; });
       }, 10_000);
     }
@@ -225,6 +228,7 @@ async function withCopilot<T>(options: Omit<CopilotConnectionOptions, "timeoutMs
       signal: controller.signal,
       createSession: (configuration) => waitFor(async () => {
         diagnostics.details.stage = "session";
+        diagnostics.details.operation = "session_create";
         const created = await ownedClient.createSession({
           ...configuration,
           workingDirectory,
@@ -257,7 +261,7 @@ async function withCopilot<T>(options: Omit<CopilotConnectionOptions, "timeoutMs
     if (controller.signal.aborted) throw controller.signal.reason;
     if (error instanceof GenerationFailure) throw error;
     // SDK errors can contain upstream responses, subprocess output, or credentials.
-    throw diagnostics.failure(copilotFailureCode(diagnostics.details.stage));
+    throw diagnostics.failure(copilotFailureCode(diagnostics.details.stage), undefined, generationErrorMetadata(error));
   } finally {
     closed = true;
     if (timer !== undefined) clearTimeout(timer);
@@ -281,7 +285,7 @@ async function withCopilot<T>(options: Omit<CopilotConnectionOptions, "timeoutMs
       catch { cleanupFailed = true; }
     }
     // eslint-disable-next-line no-unsafe-finally -- Incomplete credential cleanup must prevent delivery of a successful result.
-    if (cleanupFailed) throw diagnostics.failure("generation_cleanup_failed", "cleanup");
+    if (cleanupFailed) throw diagnostics.failure("generation_cleanup_failed", "cleanup", { operation: "cleanup" });
   }
 }
 
@@ -388,22 +392,43 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
   }
 
   async editNative(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult> {
-    if (input.modelId !== undefined && input.modelId !== this.#options.model) throw new Error("The selected Copilot model changed before native editing.");
-    const prompt = nativeArtifactEditPrompt(input), signal = input.signal ?? this.#options.signal;
+    const diagnostics = copilotDiagnostics(this.#options.timeoutMs, this.#options.model);
+    if (input.modelId !== undefined && input.modelId !== this.#options.model) throw diagnostics.failure("generation_model_mismatch");
+    const signal = input.signal ?? this.#options.signal;
+    if (signal?.aborted) throw diagnostics.failure("generation_cancelled");
+    let prompt: string;
+    try { prompt = nativeArtifactEditPrompt(input); }
+    catch { throw diagnostics.failure("generation_configuration_invalid"); }
     return withCopilot({ ...this.#options, ...(signal === undefined ? {} : { signal }) }, async context => {
       let result: NativeArtifactEditResult | undefined;
+      let validationFailure: GenerationFailure | undefined;
+      let submissions = 0;
       const submit: Tool = { name: "submit_canvas_native_edit", description: "Validate and submit a native domain operation batch.", parameters: NATIVE_EDIT_SCHEMA,
         handler: async raw => {
-          if (result !== undefined) throw new Error("A native edit was already submitted.");
-          result = parseNativeArtifactEditResult(raw, { ...input, signal: context.signal }, this.id);
-          return { textResultForLlm: "The native operation batch passed document and scope validation.", resultType: "success" };
+          context.signal.throwIfAborted();
+          submissions += 1;
+          try {
+            if (result !== undefined) throw new NativeArtifactEditValidationError("duplicate_submission");
+            result = parseNativeArtifactEditResult(raw, { ...input, signal: context.signal }, this.id);
+            validationFailure = undefined;
+            return { textResultForLlm: "The native operation batch passed document and scope validation.", resultType: "success" };
+          } catch (error) {
+            context.signal.throwIfAborted();
+            if (!(error instanceof NativeArtifactEditValidationError)) throw error;
+            validationFailure = diagnostics.failure("generation_artifact_invalid", "artifact_validation", { operation: "native_validate", attempt: submissions, validationCode: error.validationCode });
+            // The SDK turns thrown tool errors into tool failures. Keep a safe
+            // reason locally as well, so an idle session cannot erase it.
+            return { textResultForLlm: error.message, resultType: "failure" };
+          }
         } };
       const session = await context.createSession({ model: this.#options.model, tools: [submit], availableTools: [submit.name],
         enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, systemMessage: { mode: "replace", content: NATIVE_EDIT_INSTRUCTIONS }, streaming: false });
-      await sendCopilotTurn(session, `${prompt}\nSubmit exactly one validated edit with submit_canvas_native_edit.`, context.signal);
-      if (result === undefined) throw new Error("Copilot did not submit a valid native operation batch.");
+      await sendCopilotTurn(session, `${prompt}\nSubmit exactly one validated edit with submit_canvas_native_edit.`, context.signal, diagnostics);
+      if (result === undefined) throw validationFailure === undefined
+        ? diagnostics.failure("generation_artifact_missing", "artifact_validation", { operation: "native_submit" })
+        : diagnostics.failure("generation_artifact_invalid", "artifact_validation", validationFailure.diagnostic);
       return result;
-    });
+    }, diagnostics);
   }
 
   async generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult> {
@@ -877,7 +902,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         const sendTurn = (prompt: string) => {
           const attachments = referenceAttachments;
           referenceAttachments = undefined;
-          return sendCopilotTurn(session, `${prompt}\n${generationWarningContext(progress)}`, context.signal, attachments);
+          return sendCopilotTurn(session, `${prompt}\n${generationWarningContext(progress)}`, context.signal, diagnostics, attachments);
         };
         const cancelBackgroundAgents = async () => {
           try { await context.wait(async () => { await session.rpc?.cancelAllBackgroundAgents(); }); }
@@ -1036,6 +1061,7 @@ export async function testCopilotConnection(options: CopilotPrototypeGenerationP
       systemMessage: { mode: "replace", content: "This is a connection test. Reply exactly CANVAS_COPILOT_OK." },
     });
     diagnostics.details.stage = "request";
+    diagnostics.details.operation = "session_send";
     const response = await context.wait(() => session.sendAndWait({ prompt: "Reply exactly CANVAS_COPILOT_OK." }, context.remainingMs()));
     if (response?.data.content.trim() !== "CANVAS_COPILOT_OK") throw diagnostics.failure("generation_response_invalid", "response");
   }, diagnostics);

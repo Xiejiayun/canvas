@@ -105,6 +105,8 @@ union isfuzzy=true ContainerAppConsoleLogs, ContainerAppConsoleLogs_CL
     Event=tostring(diagnostic.event), RequestId=tostring(diagnostic.requestId),
     DiagnosticId=tostring(diagnostic.diagnosticId), Outcome=tostring(diagnostic.outcome),
     FailureCode=tostring(diagnostic.failureCode), Stage=tostring(diagnostic.stage),
+    ErrorCategory=tostring(diagnostic.errorCategory), Operation=tostring(diagnostic.operation),
+    ProviderErrorCode=tostring(diagnostic.providerErrorCode), ValidationCode=tostring(diagnostic.validationCode),
     StatusCode=toint(diagnostic.statusCode), Provider=tostring(diagnostic.provider),
     Model=tostring(diagnostic.model), TaskKind=tostring(diagnostic.taskKind),
     Attempt=toint(diagnostic.attempt), HttpStatus=toint(diagnostic.httpStatus),
@@ -117,6 +119,31 @@ union isfuzzy=true ContainerAppConsoleLogs, ContainerAppConsoleLogs_CL
 `ProviderElapsedMs` measures the provider's reported execution interval. A
 streaming HTTP 200 alone does not establish generation success: inspect the
 `generation.finished` event's `Outcome` and `FailureCode`.
+
+Copilot failures retain a fixed `errorCategory` (for example `authentication`,
+`authorization`, `quota`, `rate_limit`, `context_limit`, `transport`, `validation`,
+or `unknown`) and an `operation` identifying token lookup, client startup,
+session creation/send, a session error event, runtime ping, native submission or
+validation, or cleanup. `stage` still identifies the generation phase, and
+`model`, elapsed time and the configured timeout remain available for native
+Scene/Poster calls. `httpStatus` is the upstream HTTP status when the SDK supplies
+it, distinct from the Product response's `statusCode`.
+
+Only documented quota/rate-limit codes and a fixed set of network codes enter
+`providerErrorCode`; unknown strings are omitted. An idle native session without
+a submitted artifact returns `generation_artifact_missing`. A rejected native
+submission returns `generation_artifact_invalid` with `validationCode` equal to
+`invalid_envelope`, `invalid_operations_json`, or `invalid_operations`, and its
+one-based submission `attempt`. The SDK may consume a tool failure and become
+idle; the host retains that validation reason until a corrected submission succeeds.
+
+These fields pass through the existing sanitized failure detail and structured
+`generation.finished` log. SDK debug logs remain disabled. Raw exception text,
+stacks, prompts, model output, object IDs, URLs, credentials and upstream request
+IDs are not recorded. Classification reads structured fields only, never guesses
+from an error message. An unknown provider error remains `unknown`; add explicit
+allowlist entries and redaction tests when supporting a new SDK error code.
+Historical failures cannot recover fields that were discarded before this change.
 
 For container crashes and platform changes:
 

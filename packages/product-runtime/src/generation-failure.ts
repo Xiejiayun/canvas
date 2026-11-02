@@ -30,6 +30,11 @@ export function isGenerationFailureCode(value: unknown): value is GenerationFail
 const STAGES = ["configuration", "authentication", "startup", "workspace", "session", "planning", "task", "artifact_validation", "finalization", "user_input", "cleanup", "request", "response"] as const;
 export type GenerationFailureStage = typeof STAGES[number];
 const TASK_KINDS = ["analyze", "web-search", "research", "workspace", "review", "artifact"] as const;
+const ERROR_CATEGORIES = ["authentication", "authorization", "quota", "rate_limit", "context_limit", "provider", "transport", "configuration", "validation", "missing_artifact", "timeout", "cancelled", "cleanup", "unknown"] as const;
+const OPERATIONS = ["token_read", "client_start", "session_create", "session_send", "session_event", "runtime_ping", "native_submit", "native_validate", "cleanup"] as const;
+const PROVIDER_ERROR_CODES = ["user_weekly_rate_limited", "user_global_rate_limited", "rate_limited", "user_model_rate_limited", "integration_rate_limited", "quota_exceeded", "session_quota_exceeded", "billing_not_configured", "ECONNRESET", "ECONNREFUSED", "EPIPE", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET"] as const;
+const VALIDATION_CODES = ["invalid_envelope", "invalid_operations_json", "invalid_operations", "duplicate_submission"] as const;
+export type NativeValidationCode = typeof VALIDATION_CODES[number];
 
 export interface GenerationFailureDiagnostic {
   provider: "copilot-sdk" | "openai-compatible";
@@ -42,6 +47,10 @@ export interface GenerationFailureDiagnostic {
   elapsedMs?: number;
   timeoutMs?: number;
   httpStatus?: number;
+  errorCategory?: typeof ERROR_CATEGORIES[number];
+  operation?: typeof OPERATIONS[number];
+  providerErrorCode?: typeof PROVIDER_ERROR_CODES[number];
+  validationCode?: NativeValidationCode;
 }
 
 /** Copy only bounded operational fields; never retain provider payloads or error text. */
@@ -62,7 +71,55 @@ export function generationFailureDiagnostic(raw: unknown): GenerationFailureDiag
   }
   const httpStatus = value["httpStatus"];
   if (typeof httpStatus === "number" && Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599) result.httpStatus = httpStatus;
+  // These strings come from external runtimes too. A length/character check is
+  // insufficient: a credential or user content can look like an identifier.
+  for (const [key, allowed] of [["errorCategory", ERROR_CATEGORIES], ["operation", OPERATIONS], ["providerErrorCode", PROVIDER_ERROR_CODES], ["validationCode", VALIDATION_CODES]] as const) {
+    const field = value[key];
+    if (typeof field === "string" && (allowed as readonly string[]).includes(field)) Object.assign(result, { [key]: field });
+  }
   return result;
+}
+
+/** Read structured status/codes only, including Node fetch's bounded cause chain.
+ * Never parse messages, stacks, URLs, request IDs, or serialized provider data. */
+export function generationErrorMetadata(error: unknown): Pick<GenerationFailureDiagnostic, "errorCategory" | "providerErrorCode" | "httpStatus"> {
+  const result: ReturnType<typeof generationErrorMetadata> = {};
+  const seen = new Set<unknown>();
+  for (let depth = 0; depth < 4 && typeof error === "object" && error !== null && !seen.has(error); depth += 1) {
+    seen.add(error);
+    const value = error as Record<string, unknown>;
+    const status = value["statusCode"] ?? value["status"];
+    if (result.httpStatus === undefined && typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599) result.httpStatus = status;
+    const code = value["errorCode"] ?? value["code"];
+    if (result.providerErrorCode === undefined && typeof code === "string" && (PROVIDER_ERROR_CODES as readonly string[]).includes(code)) result.providerErrorCode = code as NonNullable<GenerationFailureDiagnostic["providerErrorCode"]>;
+    const category = value["errorType"];
+    if (result.errorCategory === undefined && typeof category === "string") {
+      if (["authentication", "authorization", "quota", "rate_limit", "context_limit"].includes(category)) result.errorCategory = category as NonNullable<GenerationFailureDiagnostic["errorCategory"]>;
+      else if (category === "query") result.errorCategory = "provider";
+    }
+    error = value["cause"];
+  }
+  if (result.errorCategory === undefined) {
+    if (result.providerErrorCode?.startsWith("E") || result.providerErrorCode?.startsWith("UND_ERR_")) result.errorCategory = "transport";
+    else if (result.providerErrorCode?.endsWith("rate_limited") || result.httpStatus === 429) result.errorCategory = "rate_limit";
+    else if (["quota_exceeded", "session_quota_exceeded", "billing_not_configured"].includes(result.providerErrorCode ?? "")) result.errorCategory = "quota";
+    else if (result.httpStatus === 401) result.errorCategory = "authentication";
+    else if (result.httpStatus === 403) result.errorCategory = "authorization";
+    else if (result.httpStatus !== undefined && result.httpStatus >= 400) result.errorCategory = "provider";
+  }
+  return result;
+}
+
+function categoryForCode(code: GenerationFailureCode): NonNullable<GenerationFailureDiagnostic["errorCategory"]> {
+  if (code === "generation_timeout") return "timeout";
+  if (code === "generation_cancelled" || code === "generation_user_input_cancelled") return "cancelled";
+  if (code === "generation_provider_authentication_failed" || code === "generation_provider_not_connected") return "authentication";
+  if (code === "generation_configuration_invalid" || code === "generation_model_mismatch") return "configuration";
+  if (code === "generation_artifact_missing") return "missing_artifact";
+  if (code === "generation_artifact_invalid" || code === "generation_response_invalid" || code === "generation_plan_invalid") return "validation";
+  if (code === "generation_cleanup_failed") return "cleanup";
+  if (code === "generation_upstream_rejected") return "provider";
+  return "unknown";
 }
 
 export class GenerationFailure extends Error {
@@ -75,7 +132,8 @@ export class GenerationFailure extends Error {
     this.name = "GenerationFailure";
     this.code = safeCode;
     const safeDiagnostic = generationFailureDiagnostic(diagnostic);
-    if (safeDiagnostic !== undefined) this.diagnostic = Object.freeze(safeDiagnostic);
+    if (safeDiagnostic !== undefined) this.diagnostic = Object.freeze({ ...safeDiagnostic,
+      errorCategory: safeDiagnostic.errorCategory ?? generationErrorMetadata({ statusCode: safeDiagnostic.httpStatus }).errorCategory ?? categoryForCode(safeCode) });
     Object.freeze(this);
   }
 }
