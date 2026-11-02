@@ -19,7 +19,10 @@ export type NativeRenderRequest = NativeExportSelection & {
   optionsHash: string;
   resources: NativeRenderResource[];
   maxOutputBytes: number;
+  /** Opt-in generation check; ordinary exports retain their existing behavior. */
+  inspectContent?: true;
 };
+export interface NativeContentInspection { visiblePixels: number; totalPixels: number }
 export interface NativeRenderResponse {
   schemaVersion: 1;
   renderId: string;
@@ -37,6 +40,7 @@ export interface NativeRenderResponse {
   pageCount?: number;
   widthPx?: number;
   heightPx?: number;
+  contentInspection?: NativeContentInspection;
 }
 export class NativeRenderProtocolError extends Error {
   constructor(readonly path: string, message: string) { super(`${path} ${message}`); this.name = "NativeRenderProtocolError"; }
@@ -77,10 +81,11 @@ function identity(input: Record<string, unknown>) {
 /** This bounds transport allocations. The renderer must also revalidate the domain, hashes and exact manifest. */
 export function parseNativeRenderRequest(value: unknown): NativeRenderRequest {
   const input = record(value, "render");
-  closed(input, ["schemaVersion", "renderId", "kind", "document", "sourceContentHash", "resourceManifestHash", "optionsHash", "resources", "format", "options", "maxOutputBytes"], "render");
+  closed(input, ["schemaVersion", "renderId", "kind", "document", "sourceContentHash", "resourceManifestHash", "optionsHash", "resources", "format", "options", "maxOutputBytes", "inspectContent"], "render");
   if (input["schemaVersion"] !== 1) fail("schemaVersion", "must be 1");
   const selection = parseNativeExportSelection({ kind: input["kind"], format: input["format"], options: input["options"] });
   if (selection.format === "poster" || selection.format === "scene") fail("format", "native archives do not require a browser");
+  if (input["inspectContent"] !== undefined && (input["inspectContent"] !== true || selection.format !== "png")) fail("inspectContent", "requires true and PNG output");
   const document = record(input["document"], "document");
   if (document["kind"] !== selection.kind) fail("document.kind", "must match render kind");
   if (new TextEncoder().encode(canonicalNativeExportJson(document)).length > NATIVE_RENDER_MAX_DOCUMENT_BYTES) fail("document", "exceeds the document byte budget");
@@ -104,11 +109,11 @@ export function parseNativeRenderRequest(value: unknown): NativeRenderRequest {
     return { reference: { kind: "canvas-resource", hash: digest, mediaType, sizeBytes }, base64: base64(resource["base64"], sizeBytes, `${path}.base64`) };
   });
   return { ...identity(input), ...selection, document: structuredClone(document), resources,
-    maxOutputBytes: integer(input["maxOutputBytes"], "maxOutputBytes", 1, NATIVE_EXPORT_MAX_OUTPUT_BYTES) };
+    maxOutputBytes: integer(input["maxOutputBytes"], "maxOutputBytes", 1, NATIVE_EXPORT_MAX_OUTPUT_BYTES), ...(input["inspectContent"] === true ? { inspectContent: true } : {}) };
 }
 export function parseNativeRenderResponse(value: unknown): NativeRenderResponse {
   const input = record(value, "renderResult");
-  closed(input, ["schemaVersion", "renderId", "kind", "format", "sourceContentHash", "resourceManifestHash", "optionsHash", "rendererVersion", "fontSetHash", "mediaType", "sha256", "bytes", "base64", "pageCount", "widthPx", "heightPx"], "renderResult");
+  closed(input, ["schemaVersion", "renderId", "kind", "format", "sourceContentHash", "resourceManifestHash", "optionsHash", "rendererVersion", "fontSetHash", "mediaType", "sha256", "bytes", "base64", "pageCount", "widthPx", "heightPx", "contentInspection"], "renderResult");
   if (input["schemaVersion"] !== 1) fail("schemaVersion", "must be 1");
   const kind = input["kind"], format = input["format"];
   if ((kind !== "poster" && kind !== "scene") || !(kind === "poster" ? ["png", "jpeg", "svg", "pdf"] : ["png", "glb"]).includes(String(format))) fail("format", "is unsupported for this kind");
@@ -123,5 +128,13 @@ export function parseNativeRenderResponse(value: unknown): NativeRenderResponse 
   if (input["heightPx"] !== undefined) result.heightPx = integer(input["heightPx"], "heightPx", 1, 16384);
   if ((format === "png" || format === "jpeg") && (result.widthPx === undefined || result.heightPx === undefined)) fail("dimensions", "are required for raster output");
   if (kind === "poster" && result.pageCount === undefined) fail("pageCount", "is required for Poster output");
+  if (input["contentInspection"] !== undefined) {
+    if (format !== "png") fail("contentInspection", "requires PNG output");
+    const inspection = record(input["contentInspection"], "contentInspection");
+    closed(inspection, ["visiblePixels", "totalPixels"], "contentInspection");
+    const totalPixels = integer(inspection["totalPixels"], "contentInspection.totalPixels", 1, 16_000_000);
+    if (totalPixels !== result.widthPx! * result.heightPx!) fail("contentInspection.totalPixels", "must match the rendered dimensions");
+    result.contentInspection = { totalPixels, visiblePixels: integer(inspection["visiblePixels"], "contentInspection.visiblePixels", 0, totalPixels) };
+  }
   return result;
 }

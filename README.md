@@ -25,7 +25,13 @@ and APIs for workflow and agent integrations.
   attached-image generation is currently rejected explicitly. Add imported media
   through the native editor. Generated geometry is a design concept, not a CAD
   or construction document. Empty or wrong-kind results fail validation. Hosted
-  generation retains a native checkpoint for resume if saving is interrupted.
+  generation retains a native checkpoint before checking or saving a candidate.
+  With the browser runner configured, Web generation checks actual PNG exports
+  for blank output and Poster text overflow/missing glyphs, then attempts one
+  repair. Resume reuses the saved candidate. Other runtimes explicitly mark
+  these checks as skipped. Basic rendering checks do not certify visual quality,
+  agreement with the brief or physical dimensions; see the
+  [quality milestones](docs/PRODUCT_MILESTONES.md).
 - **Edit the actual artifact.** Change page content and styling visually, edit
   source files, or ask Canvas for a scoped change. Preview interactions in a
   sandbox and select desktop/mobile viewports and device frames.

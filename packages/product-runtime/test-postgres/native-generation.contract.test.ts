@@ -6,6 +6,7 @@ import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { nativeGenerationFixture } from "../../../scripts/test-support/native-generation.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
+import { NativeExportRenderError } from "../src/native-export-renderer.js";
 
 const owner: ProductRequestIdentity = { actorId: "google:native-generation", email: "native-generation@example.com", displayName: "Native generation", authMethod: "google" };
 test("native chat generation commits, reloads, resumes without re-inference, and coexists with diagrams", { timeout: 120_000 }, async () => {
@@ -64,5 +65,51 @@ test("native chat generation commits, reloads, resumes without re-inference, and
     const workspace = value<{ prototypes: { revision: { document: { kind: string } } }[]; generations: { status: string }[] }>(await call("GET", "/workspace"));
     assert.deepEqual(workspace.prototypes.map(item => item.revision.document.kind).sort(), ["diagram", "poster", "scene", "scene"]);
     assert.ok(workspace.generations.every(run => run.status === "completed"));
+  } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
+});
+
+test("renderer outage retains native candidate across runtime restart and resumes without another model call", { timeout: 120_000 }, async () => {
+  const postgres = await startTestPostgres();
+  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
+  const pool = new Pool({ connectionString: postgres.getConnectionUri() });
+  let handler!: ProductRuntimeApiHandler, calls = 0, renders = 0, outage = true;
+  const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handler = input.workspaceHandler; return { async listen() {}, async close() {} }; } }, {
+    accountModels: {
+      async resolveRoute() { return { providerId: "native-generation-fixture", modelOrAgentId: "fixture" }; },
+      providerFor() { return { id: "native-generation-fixture", async generate() { throw new Error("unused"); }, async editNative(input) { calls++; return nativeGenerationFixture(input); } }; },
+    },
+    nativeExportRenderer: { async render({ source, inspectContent }) {
+      renders++; assert.equal(inspectContent, true);
+      const saved = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE prototype_id=$1", [source.document.prototypeId])).rows[0];
+      assert.deepEqual(saved.checkpoint.nativeDocument, source.document, "save candidate before contacting the renderer");
+      if (outage) throw new NativeExportRenderError("native_render_timeout", "controlled renderer outage");
+      return { bytes: new Uint8Array(), result: { filename: "controlled.png", mediaType: "image/png", sizeBytes: 0, contentHash: "fixture", rendererVersion: "controlled", widthPx: 1024, heightPx: 768 },
+        contentInspection: { visiblePixels: 30000, totalPixels: 1024 * 768 } };
+    } },
+  }));
+  let runtime = createRuntime();
+  const call = (method: string, suffix: string, body?: unknown) => handler({ method, path: `/api/projects/${config.projectId}${suffix}?boardId=${config.boardId}`, ...(body === undefined ? {} : { body }), artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES }, owner);
+  try {
+    await runtime.start(); assert.equal((await call("GET", "/workspace")).statusCode, 200);
+    const failed = await call("POST", "/generations", { idempotencyKey: "render-outage", intent: "Create a 3D room", kind: "scene", scope: "project", anchor: { x: 0, y: 0 } });
+    assert.equal(failed.statusCode, 502); assert.match(JSON.stringify(failed.body), /generation_native_render_unavailable/);
+    const stored = (await pool.query("SELECT generation_id,status,checkpoint FROM canvas_generation_run WHERE request->>'idempotencyKey'='render-outage'")).rows[0];
+    assert.equal(stored.status, "failed"); assert.equal(stored.checkpoint.nativeDocument.kind, "scene"); assert.equal(stored.checkpoint.nativeRenderCheck, undefined);
+    const workspace = (await call("GET", "/workspace")).body as { generations: { hasNativeDraft: boolean; hasCheckpoint: boolean; checkpoint?: unknown }[]; prototypes: unknown[] };
+    assert.equal(workspace.prototypes.length, 0); assert.equal(workspace.generations[0]!.hasNativeDraft, true);
+    assert.equal(workspace.generations[0]!.hasCheckpoint, true); assert.equal(workspace.generations[0]!.checkpoint, undefined);
+    await runtime.stop(); outage = false; runtime = createRuntime(); await runtime.start();
+    const resumed = await call("POST", `/generations/${stored.generation_id}/resume`, {});
+    assert.equal(resumed.statusCode, 201, JSON.stringify(resumed.body)); assert.equal(calls, 1); assert.equal(renders, 2);
+    const result = resumed.body as { drafts: { revision: { document: NativeArtifactDocument } }[]; generation: { progress: { warnings: { code: string }[] } } };
+    const committed = result.drafts[0]!.revision.document;
+    // The existing mutation facade assigns authoritative commit timestamps.
+    // Every authored field must remain identical to the inspected candidate.
+    assert.deepEqual({ ...committed, createdAt: stored.checkpoint.nativeDocument.createdAt, updatedAt: stored.checkpoint.nativeDocument.updatedAt }, stored.checkpoint.nativeDocument);
+    assert.equal(committed.createdAt, committed.updatedAt);
+    assert.ok(Date.parse(committed.createdAt) >= Date.parse(stored.checkpoint.nativeDocument.createdAt));
+    assert.ok(result.generation.progress.warnings.some(warning => warning.code === "generation_native_quality_unverified"));
+    const replay = await call("POST", `/generations/${stored.generation_id}/resume`, {});
+    assert.equal(replay.statusCode, 201); assert.equal(calls, 1); assert.equal(renders, 2);
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });

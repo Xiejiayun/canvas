@@ -517,7 +517,9 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
         {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? "Generation stopped" : "Working"}</span><span>{(activeGeneration.generationSteps?.length ?? 0) > 0 ? `${activeGeneration.generationSteps!.length} steps` : null}<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
         {recoveredGenerations.map((prototype) => <details className="assistant-review" key={prototype.id} open>
           <summary><span><History size={14} />{prototype.generationRecovery!.status === "running" ? "Generation in progress" : prototype.generationRecovery!.status === "failed" ? "Generation failed" : "Generation interrupted"}</span><ChevronDown size={13} /></summary>
-          <article className="assistant-message"><p>{prototype.generationRecovery!.intent}</p><p>{prototype.generationRecovery!.hasCheckpoint
+          <article className="assistant-message"><p>{prototype.generationRecovery!.intent}</p><p>{prototype.generationRecovery!.hasNativeDraft
+            ? "A native draft is saved. Resume will continue checking or repairing it."
+            : prototype.generationRecovery!.hasCheckpoint
             ? "Generation progress is saved. Resuming will use that progress."
             : prototype.generationRecovery!.hasCheckpoint === false ? "Your request is saved. No generation checkpoint is available; resuming will restart generation."
               : "Your request is saved. Resume to continue with any available saved progress."}</p><p>{(prototype.generationPages?.filter(page => page.document !== undefined).length ?? 0) > 0

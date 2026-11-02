@@ -4,7 +4,8 @@ import { nativeKindForIntent } from "@societas/editable-artifact-contracts/metad
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import { emptyNativeGenerationDocument, generateNativeArtifact, generateRequestedArtifact, validateNativeGeneration } from "../src/native-artifact-generation.js";
 import { nativeGenerationFixture } from "../../../scripts/test-support/native-generation.js";
-import type { PrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
+import type { PrototypeGenerationCheckpoint, PrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
+import { GenerationFailure } from "../src/generation-failure.js";
 
 const base = { prototypeId: "generated-native", intent: "用户要求", now: "2026-11-02T00:00:00.000Z" };
 test("routes Chinese and English native deliverables without stealing Apps or diagrams", () => {
@@ -17,7 +18,9 @@ for (const kind of ["scene", "poster"] as const) test(`${kind} creates real edit
   const result = await generateRequestedArtifact(provider, { ...base, kind });
   assert.equal(result.document.kind, kind);
   assert.equal(result.document.prototypeId, base.prototypeId);
-  assert.ok(result.progress?.steps.every(step => step.status === "complete"));
+  assert.ok(result.progress?.steps.filter(step => step.id !== "native-render").every(step => step.status === "complete"));
+  assert.equal(result.progress?.steps.find(step => step.id === "native-render")?.status, "skipped");
+  assert.ok(result.progress?.warnings?.some(warning => warning.code === "generation_native_render_unavailable"));
   assert.deepEqual(validateNativeGeneration(result.document, { kind, prototypeId: base.prototypeId }), result.document);
 });
 test("empty, invisible and wrong-kind output cannot report success", async () => {
@@ -37,4 +40,57 @@ test("empty, invisible and wrong-kind output cannot report success", async () =>
 test("cancelled native generation never returns a completed artifact", async () => {
   const controller = new AbortController();
   await assert.rejects(generateNativeArtifact({ id: "fixture", async generate() { throw new Error("unused"); }, async editNative(input) { controller.abort(new Error("cancelled")); return nativeGenerationFixture(input); } }, { ...base, kind: "scene", signal: controller.signal }), /cancelled/);
+});
+
+test("render rejection repairs the saved candidate once and never certifies semantic quality", async () => {
+  let checkpoint: PrototypeGenerationCheckpoint | undefined, calls = 0, reviews = 0;
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async editNative(input) {
+    calls++;
+    if (calls === 1) return nativeGenerationFixture(input);
+    assert.deepEqual(input.document, checkpoint!.nativeDocument, "repair must start from the saved candidate");
+    assert.match(input.intent, /Camera is outside/);
+    return { document: { ...input.document, name: "Repaired view" }, providerId: "fixture", summary: "repaired" };
+  } };
+  const result = await generateNativeArtifact(provider, { ...base, kind: "scene", onCheckpoint: async value => { checkpoint = value; }, reviewer: { async review(document) {
+    reviews++; assert.deepEqual(document, checkpoint!.nativeDocument, "candidate must be durable before rendering");
+    return { approved: reviews > 1, feedback: "Camera is outside the scene." };
+  } } });
+  assert.equal(calls, 2); assert.equal(reviews, 2); assert.equal(result.document.name, "Repaired view");
+  assert.ok(result.progress.steps.every(step => step.status === "complete"));
+  assert.ok(result.progress.warnings?.some(warning => warning.code === "generation_native_quality_unverified"));
+  assert.ok(checkpoint!.nativeRenderCheck);
+});
+
+test("renderer outage preserves exact candidate and resume checks it without re-inference", async () => {
+  let checkpoint: PrototypeGenerationCheckpoint | undefined, calls = 0, reviews = 0;
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async editNative(input) { calls++; return nativeGenerationFixture(input); } };
+  const capture = async (value: PrototypeGenerationCheckpoint) => { checkpoint = value; };
+  await assert.rejects(generateNativeArtifact(provider, { ...base, kind: "poster", onCheckpoint: capture, reviewer: { async review() { throw new Error("unavailable"); } } }),
+    (error: unknown) => error instanceof GenerationFailure && error.code === "generation_native_render_unavailable");
+  const original = structuredClone(checkpoint!.nativeDocument);
+  assert.equal(calls, 1); assert.equal(checkpoint!.nativeRenderCheck, undefined);
+  const reviewer = { async review() { reviews++; return { approved: true, feedback: "rendered" }; } };
+  const resumed = await generateNativeArtifact(provider, { ...base, kind: "poster", resumeCheckpoint: checkpoint!, onCheckpoint: capture, reviewer });
+  assert.deepEqual(resumed.document, original); assert.equal(calls, 1); assert.equal(reviews, 1);
+  await generateNativeArtifact(provider, { ...base, kind: "poster", resumeCheckpoint: checkpoint!, reviewer });
+  assert.equal(reviews, 1, "matching policy and source evidence can be reused after commit failure");
+  const changed = structuredClone(checkpoint!); changed.nativeDocument!.name = "Changed after check";
+  await generateNativeArtifact(provider, { ...base, kind: "poster", resumeCheckpoint: changed, reviewer });
+  assert.equal(reviews, 2, "changed document must not reuse stale inspection evidence");
+});
+
+test("failed inspection retains repairable work; cancellation and failed persistence cannot commit or regenerate", async () => {
+  let checkpoint: PrototypeGenerationCheckpoint | undefined, calls = 0;
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async editNative(input) {
+    calls++;
+    return input.document.kind === "scene" && Object.keys(input.document.content.scene.nodes).length ? { document: input.document, providerId: "fixture", summary: "unchanged" } : nativeGenerationFixture(input);
+  } };
+  await assert.rejects(generateNativeArtifact(provider, { ...base, kind: "scene", onCheckpoint: async value => { checkpoint = value; }, reviewer: { async review() { return { approved: false, feedback: "Blank" }; } } }),
+    (error: unknown) => error instanceof GenerationFailure && error.code === "generation_native_render_failed");
+  assert.equal(calls, 2); assert.ok(checkpoint!.nativeDocument); assert.equal(checkpoint!.nativeRenderCheck, undefined);
+  const controller = new AbortController();
+  await assert.rejects(generateNativeArtifact(provider, { ...base, kind: "scene", resumeCheckpoint: checkpoint!, signal: controller.signal, reviewer: { async review() { controller.abort(new Error("cancelled check")); return { approved: true, feedback: "ignored" }; } } }), /cancelled check/);
+  assert.equal(calls, 2);
+  await assert.rejects(generateNativeArtifact(provider, { ...base, kind: "scene", onCheckpoint: async () => { throw new Error("storage unavailable"); }, reviewer: { async review() { assert.fail("unsaved candidate must not be inspected"); } } }), /storage unavailable/);
+  assert.equal(calls, 3);
 });

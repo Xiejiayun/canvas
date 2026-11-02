@@ -34,4 +34,10 @@ test("native renderer result must carry format, raster dimensions and Poster fon
   }
   assert.throws(() => parseNativeRenderResponse({ ...response, mediaType: "image/jpeg" }));
   assert.throws(() => parseNativeRenderResponse({ ...response, bytes: 2 }));
+  const inspected = { ...response, contentInspection: { visiblePixels: 100, totalPixels: 640 * 480 } };
+  assert.deepEqual(parseNativeRenderResponse(inspected), inspected);
+  for (const contentInspection of [{ visiblePixels: -1, totalPixels: 640 * 480 }, { visiblePixels: 400000, totalPixels: 640 * 480 }, { visiblePixels: 1, totalPixels: 1 }, { visiblePixels: 0.1, totalPixels: 640 * 480 }]) assert.throws(() => parseNativeRenderResponse({ ...response, contentInspection }));
+  assert.equal(parseNativeRenderRequest({ ...request, inspectContent: true }).inspectContent, true);
+  assert.throws(() => parseNativeRenderRequest({ ...request, inspectContent: false }));
+  assert.throws(() => parseNativeRenderRequest({ ...request, format: "glb", options: {}, inspectContent: true }));
 });

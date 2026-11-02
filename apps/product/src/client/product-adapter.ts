@@ -966,7 +966,7 @@ export function workspaceSnapshotFromBody(
       status: "interrupted",
       generationId,
       generationPlaceholderId: placeholderId,
-      generationRecovery: { intent: prompt, status, canResume: run["canResume"] === true, ...(typeof run["hasCheckpoint"] === "boolean" ? { hasCheckpoint: run["hasCheckpoint"] } : {}), createdAt },
+      generationRecovery: { intent: prompt, status, canResume: run["canResume"] === true, ...(typeof run["hasCheckpoint"] === "boolean" ? { hasCheckpoint: run["hasCheckpoint"] } : {}), ...(typeof run["hasNativeDraft"] === "boolean" ? { hasNativeDraft: run["hasNativeDraft"] } : {}), createdAt },
       ...(progress === undefined ? {} : generationProgressFields(progress)),
       generationStartedAt: Date.parse(createdAt),
       generationUpdatedAt: Date.parse(updatedAt),

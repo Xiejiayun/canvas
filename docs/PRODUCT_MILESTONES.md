@@ -25,14 +25,37 @@ receipt establishes the exact verified commit; this document is not a CI receipt
   library covers currently identify the artifact and open it; rendered native
   covers are a follow-up, not a claim of this milestone.
 
-## M2 — Accept rendered and meaningful results (next)
+## M2a — Check native rendering and retain rejected work (implemented)
 
-Extend native Poster/Scene generation beyond schema and minimal visibility checks.
-Reuse the existing renderer and model review mechanisms. Define explicit,
-bounded checks for the selected deliverable, surface review limitations, and
-retain rejected work for repair. Test blank/occluded scenes, unreadable/overflowing
-posters and recovery from rejection. Live model result quality needs a separate
-representative task set; controlled-provider tests establish protocol behavior.
+Configured Web runtimes check generated Poster pages and the Scene default view
+through the authenticated native PNG export service before committing a result.
+Poster exports use the editor's actual font loading, missing-glyph and text-box
+overflow checks. Pixel comparison with the same page/view rendered without
+authored objects rejects blank output and fewer than 16 visible authored pixels.
+All Poster pages are checked; a Scene check uses its default view at 1024×768.
+
+The source-valid candidate is checkpointed before rendering. One bounded repair
+uses that candidate; failed review retains it for resume. Renderer outage,
+capacity, cancellation or invalid evidence cannot claim a passed check. A
+successful check is reusable only for the same document hash and policy version.
+Recovery explicitly identifies a saved native draft. Runtimes without a
+configured reviewer retain generation with a visible skipped-check warning;
+this includes desktop/local and anonymous generation paths for now.
+
+This is a basic rendering gate. Sixteen visible pixels is a conservative blank
+check, not a useful-content or readability threshold. It does not certify
+composition, contrast, content accuracy, complete camera framing, occlusion of
+individual objects, floor area, adjacency or physical dimensions. Results keep
+an explicit quality-review limitation. No live model quality claim follows from
+controlled repair and real renderer tests.
+
+## M2b — Review meaningful native results (next)
+
+Add screenshot-informed model review and bounded task-specific criteria for the
+selected deliverable. Evaluate unreadable/occluded content, complete scene framing
+and agreement with the brief. Retain all rejected work for repair. Validate
+quality with representative live-model tasks and human acceptance; do not treat
+the rendering gate as a substitute for these checks.
 
 ## M3 — Complete one valuable creation journey
 

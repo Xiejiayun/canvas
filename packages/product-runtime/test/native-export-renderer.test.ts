@@ -31,10 +31,14 @@ test("native renderer client verifies provenance, actual file dimensions, byte d
   const job: NativeExportJob = { ...base, ...selection, sourceContentHash: nativeExportHash(source.document), resourceManifestHash: nativeExportHash([]), optionsHash: nativeExportHash(selection) };
   const response = { schemaVersion: 1, renderId: job.exportId, kind: job.kind, format: job.format, sourceContentHash: job.sourceContentHash, resourceManifestHash: job.resourceManifestHash,
     optionsHash: job.optionsHash, rendererVersion: "test-renderer/1", fontSetHash: hash(new Uint8Array()), mediaType: "image/png", bytes: renderedPng.length, sha256: hash(renderedPng), base64: renderedPng.toString("base64"), pageCount: 1, widthPx: 64, heightPx: 96 };
-  const render = (body: unknown, status = 200, headers?: Record<string, string>, selectedJob = job) => new HttpNativeExportRenderer({ baseUrl: "http://runner.invalid", tokenFile: "unused", timeoutMs: 1000, readToken: async () => "a".repeat(32),
+  const render = (body: unknown, status = 200, headers?: Record<string, string>, selectedJob = job, inspectContent?: true) => new HttpNativeExportRenderer({ baseUrl: "http://runner.invalid", tokenFile: "unused", timeoutMs: 1000, readToken: async () => "a".repeat(32),
     fetchImpl: (async (url, init) => { assert.equal(url, "http://runner.invalid/v1/native-renders"); assert.equal(init!.redirect, "error"); assert.equal(JSON.parse(String(init!.body)).document.kind, "poster"); return new Response(JSON.stringify(body), { status, ...(headers ? { headers } : {}) }); }) as typeof fetch,
-  }).render({ job: selectedJob, source, signal: new AbortController().signal });
+  }).render({ job: selectedJob, source, signal: new AbortController().signal, ...(inspectContent === undefined ? {} : { inspectContent }) });
   assert.deepEqual((await render(response)).bytes, renderedPng);
+  const contentInspection = { visiblePixels: 100, totalPixels: 64 * 96 };
+  assert.deepEqual((await render({ ...response, contentInspection }, 200, undefined, job, true)).contentInspection, contentInspection);
+  await assert.rejects(render(response, 200, undefined, job, true), /inspection does not match/);
+  await assert.rejects(render({ ...response, contentInspection }), /inspection does not match/);
   for (const patch of [{ sourceContentHash: hash(Buffer.from("other")) }, { renderId: "wrong" }, { optionsHash: hash(Buffer.from("other")) }, { resourceManifestHash: hash(Buffer.from("other")) }, { sha256: hash(Buffer.from("other")) }, { widthPx: 2 }, { pageCount: 2 }]) await assert.rejects(render({ ...response, ...patch }));
   await assert.rejects(render({ error: { code: "needs_batches", message: "Split the pages." } }, 422), error => error instanceof Error && "code" in error && error.code === "needs_batches");
   await assert.rejects(render(response, 200, { "content-length": "999999999" }), /byte budget/);

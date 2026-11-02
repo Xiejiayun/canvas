@@ -53,7 +53,8 @@ import { executeDurableGeneration, generationRunView, type GenerationRunStore, t
 import { isNativeGenerationKind, nativeKindForIntent, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
 import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult } from "@societas/editable-artifact-contracts";
 import type { GenerationCommitFence } from "./generation-run-store.js";
-import { emptyNativeGenerationDocument, generateNativeArtifact, validateNativeGeneration } from "./native-artifact-generation.js";
+import { emptyNativeGenerationDocument, generateNativeArtifact } from "./native-artifact-generation.js";
+import type { NativeGenerationReviewer } from "./native-generation-review.js";
 
 export interface WorkspaceReadPort {
   getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined>;
@@ -980,6 +981,7 @@ export function createWorkspaceReadHandler(
   identity: WorkspaceIdentitySource = DEFAULT_IDENTITY,
   generationProvider: PrototypeGenerationProvider = deterministicPrototypeGenerationProvider,
   uiRenderer?: UiDeliverableRenderer,
+  nativeGenerationReviewer?: NativeGenerationReviewer,
 ) {
   return async (raw: unknown, _requestIdentity?: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: GenerationInteractionHandler): Promise<HandlerResponse> => {
     const request = requestEnvelope(raw);
@@ -1133,13 +1135,12 @@ export function createWorkspaceReadHandler(
           let document, providerId = checkpoint?.providerId ?? generationProvider.id, progress = checkpoint?.progress;
           try {
             if (nativeInput.kind !== kind || nativeInput.prototypeId !== ids.prototypeId) throw new Error("Native checkpoint identity does not match the request.");
-            if (checkpoint?.nativeDocument !== undefined) document = validateNativeGeneration(checkpoint.nativeDocument, nativeInput);
-            else {
-              const generated = await generateNativeArtifact(generationProvider, { ...nativeInput,
-                ...(execution.signal === undefined ? {} : { signal: execution.signal }), ...(execution.onProgress === undefined ? {} : { onProgress: execution.onProgress }), ...(onInteraction === undefined ? {} : { onInteraction }) });
-              document = generated.document; providerId = generated.providerId; progress = generated.progress;
-              await execution.onCheckpoint?.({ version: 1, providerId, prototypeId: ids.prototypeId, tasks: [], progress, nativeInput, nativeDocument: document });
-            }
+            const generated = await generateNativeArtifact(generationProvider, { ...nativeInput,
+              ...(checkpoint === undefined ? {} : { resumeCheckpoint: checkpoint }),
+              ...(execution.onCheckpoint === undefined ? {} : { onCheckpoint: execution.onCheckpoint }),
+              ...(nativeGenerationReviewer === undefined ? {} : { reviewer: nativeGenerationReviewer }),
+              ...(execution.signal === undefined ? {} : { signal: execution.signal }), ...(execution.onProgress === undefined ? {} : { onProgress: execution.onProgress }), ...(onInteraction === undefined ? {} : { onInteraction }) });
+            document = generated.document; providerId = generated.providerId; progress = generated.progress;
           } catch (error) {
             if (execution.signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
             const failure = generationFailureDetails(error instanceof GenerationFailure ? error : new GenerationFailure("generation_artifact_invalid"));

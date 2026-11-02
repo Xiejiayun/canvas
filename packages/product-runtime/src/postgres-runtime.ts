@@ -96,6 +96,7 @@ import {
   type PrototypeSemanticEditProvider,
 } from "./prototype-semantic-edit-provider.js";
 import { buildWorkspaceProjection, createWorkspaceReadHandler, type WorkspaceProductPort } from "./workspace-handler.js";
+import { RenderedNativeGenerationReviewer } from "./native-generation-review.js";
 import { ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility, assertLegacyPlacementCompatibility } from "./artifact-compatibility.js";
 import { createPlacementMutationHandler, isPlacementMutationRequest } from "./placement-mutation-handler.js";
 import { createArtifactMutationHandler, isArtifactMutationRequest } from "./artifact-mutation-handler.js";
@@ -1383,6 +1384,8 @@ export function createPostgresRuntimeComposition(
           baseUrl: config.browserRunnerUrl, tokenFile: config.browserRunnerTokenFile, timeoutMs: config.browserRunnerTimeoutMs,
         }));
       const nativeExportConcurrency = new NativeExportConcurrency(2);
+      const nativeGenerationReviewer = options.nativeExportRenderer !== undefined || config.browserRunnerUrl !== undefined && config.browserRunnerTokenFile !== undefined
+        ? new RenderedNativeGenerationReviewer(nativeRenderer) : undefined;
       const createProjectRuntime = (config: ProductRuntimeConfig) => {
       const nativeExportActor = (identity: ProductRequestIdentity, workflowRunId?: string): NativeExportActor => ({ tenantId: config.tenantId, projectId: config.projectId, actorId: identity.actorId,
         authorization: { authMethod: identity.authMethod, ...(identity.apiTokenId === undefined ? {} : { apiTokenId: identity.apiTokenId }),
@@ -1602,7 +1605,7 @@ export function createPostgresRuntimeComposition(
           tenantId: config.tenantId,
           actorId,
           enabledModelIds: config.enabledModelIds,
-        }, undefined, actorId === config.agentActorId ? generationProvider : accountModels.providerFor(actorId), uiRenderer);
+        }, undefined, actorId === config.agentActorId ? generationProvider : accountModels.providerFor(actorId), uiRenderer, nativeGenerationReviewer);
         const projectContextHandler = createProjectContextHandler(
           projectContextStore,
           projectContextSaveFacade,
