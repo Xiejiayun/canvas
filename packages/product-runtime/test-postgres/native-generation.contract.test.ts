@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Pool } from "pg";
+import { ARTIFACT_CLIENT_CAPABILITIES, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
+import { nativeGenerationFixture } from "../../../scripts/test-support/native-generation.js";
+import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
+
+const owner: ProductRequestIdentity = { actorId: "google:native-generation", email: "native-generation@example.com", displayName: "Native generation", authMethod: "google" };
+test("native chat generation commits, reloads, resumes without re-inference, and coexists with diagrams", { timeout: 120_000 }, async () => {
+  const postgres = await startTestPostgres();
+  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
+  const pool = new Pool({ connectionString: postgres.getConnectionUri() });
+  let handler!: ProductRuntimeApiHandler, calls = 0;
+  const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handler = input.workspaceHandler; return { async listen() {}, async close() {} }; } }, { accountModels: {
+    async resolveRoute() { return { providerId: "native-generation-fixture", modelOrAgentId: "fixture" }; },
+    providerFor() { return { id: "native-generation-fixture", async generate(input) { return { document: generateDemoPrototype(input), providerId: "fixture" }; }, async editNative(input) { calls++; return nativeGenerationFixture(input); } }; },
+  } }));
+  let runtime = createRuntime();
+  const path = (suffix: string) => `/api/projects/${config.projectId}${suffix}?boardId=${config.boardId}`;
+  const call = (method: string, suffix: string, body?: unknown, capabilities: unknown = ARTIFACT_CLIENT_CAPABILITIES) => handler({ method, path: path(suffix), ...(body === undefined ? {} : { body }), ...(capabilities === null ? {} : { artifactCapabilities: capabilities }) }, owner);
+  const value = <T>(response: { statusCode: number; body: unknown }, status = 200): T => { assert.equal(response.statusCode, status, JSON.stringify(response.body)); return response.body as T; };
+  type Created = { generation: { generationId: string; status: string }; drafts: { revision: { revisionId: string; document: NativeArtifactDocument }; placement: { elementId: string; kind: string } }[] };
+  try {
+    await runtime.start(); value(await call("GET", "/workspace"));
+    value(await call("GET", "/context"));
+    for (const kind of ["scene", "poster"] as const) {
+      const request = { idempotencyKey: `native-${kind}`, intent: kind === "scene" ? "创建一张3D的户型图，200平" : "设计秋日艺术展海报", kind, scope: "project", anchor: { x: 20, y: 30 }, artifactReferences: [] };
+      value(await call("POST", "/generations", request, null), 409);
+      const created = value<Created>(await call("POST", "/generations", request), 201);
+      assert.equal(created.drafts[0]!.revision.document.kind, kind);
+      assert.equal(created.drafts[0]!.placement.kind, kind === "scene" ? "model3d" : "poster");
+      assert.equal(created.generation.status, "completed");
+      const before = calls;
+      const replay = value<Created>(await call("POST", "/generations", request), 201);
+      assert.deepEqual(replay.drafts, created.drafts); assert.equal(calls, before);
+      const resumed = value<Created>(await call("POST", `/generations/${created.generation.generationId}/resume`, {}), 201);
+      assert.deepEqual(resumed.drafts, created.drafts); assert.equal(calls, before);
+      assert.deepEqual(value<Created>(await call("GET", `/generations/${created.generation.generationId}/drafts`)).drafts, created.drafts);
+      const generated = created.drafts[0]!;
+      const placement = generated.placement as typeof generated.placement & { elementRevision: number };
+      value(await call("POST", "/artifact-mutations", { operation: "save", mutationId: `edit-${kind}`, clientTimestamp: new Date().toISOString(),
+        expectedHeadRevisionId: generated.revision.revisionId,
+        target: { placementId: placement.elementId, artifactId: generated.revision.document.prototypeId, revisionId: generated.revision.revisionId, elementRevision: placement.elementRevision },
+        document: { ...generated.revision.document, name: "Edited after generation" }, resources: [] }));
+      assert.deepEqual(value<Created>(await call("GET", `/generations/${created.generation.generationId}/drafts`)).drafts, created.drafts, "Generation recovery must keep its original revision after later edits");
+      value(await call("POST", "/generations", { ...request, intent: "changed" }), 409);
+      const saved = await pool.query("SELECT status, checkpoint FROM canvas_generation_run WHERE generation_id=$1", [created.generation.generationId]);
+      assert.equal(saved.rows[0].status, "completed"); assert.equal(saved.rows[0].checkpoint.nativeDocument.kind, kind);
+    }
+    value(await call("POST", "/generations", { idempotencyKey: "mixed-diagram", intent: "Draw a flowchart", kind: "flowchart", scope: "project", anchor: { x: 1000, y: 30 }, artifactReferences: [] }), 201);
+    value(await call("POST", "/generations", { idempotencyKey: "wrong-kind", intent: "创建3D户型图", kind: "diagram", scope: "project", anchor: { x: 0, y: 0 } }), 422);
+    await pool.query("ALTER TABLE prototype_artifact ADD CONSTRAINT native_generation_storage_failure CHECK (kind <> 'scene') NOT VALID");
+    const retryRequest = { idempotencyKey: "native-recovery", intent: "Create a 3D room", kind: "scene", scope: "project", anchor: { x: 0, y: 800 } };
+    value(await call("POST", "/generations", retryRequest), 503);
+    const interrupted = (await pool.query("SELECT generation_id, status, checkpoint FROM canvas_generation_run WHERE request ->> 'idempotencyKey' = 'native-recovery'")).rows[0];
+    assert.equal(interrupted.status, "interrupted"); assert.equal(interrupted.checkpoint.nativeDocument.kind, "scene");
+    await pool.query("ALTER TABLE prototype_artifact DROP CONSTRAINT native_generation_storage_failure");
+    const beforeResume = calls;
+    value(await call("POST", `/generations/${interrupted.generation_id}/resume`, {}), 201);
+    assert.equal(calls, beforeResume, "A saved native candidate must resume without re-inference");
+    await runtime.stop(); runtime = createRuntime(); await runtime.start();
+    const workspace = value<{ prototypes: { revision: { document: { kind: string } } }[]; generations: { status: string }[] }>(await call("GET", "/workspace"));
+    assert.deepEqual(workspace.prototypes.map(item => item.revision.document.kind).sort(), ["diagram", "poster", "scene", "scene"]);
+    assert.ok(workspace.generations.every(run => run.status === "completed"));
+  } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
+});

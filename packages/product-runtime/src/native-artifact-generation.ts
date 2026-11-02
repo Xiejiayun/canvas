@@ -1,0 +1,82 @@
+import { builtinFontsForVersion, initialPosterScene } from "@societas/poster-core";
+import { createEmptyDocument } from "@societas/scene-core";
+import { collectArtifactResourceRefs, readArtifactDocument, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import { isNativeGenerationKind, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
+import type { PrototypeGenerationInput, PrototypeGenerationProvider, PrototypeGenerationProgress } from "./prototype-generation-provider.js";
+import { GenerationFailure } from "./generation-failure.js";
+
+export interface NativeGenerationInput extends Omit<PrototypeGenerationInput, "kind" | "artifactEdit" | "resumeCheckpoint" | "onCheckpoint"> {
+  kind: NativeGenerationKind;
+}
+
+export async function generateRequestedArtifact(provider: PrototypeGenerationProvider, input: Omit<PrototypeGenerationInput, "kind"> & { kind: PrototypeGenerationInput["kind"] | NativeGenerationKind }) {
+  if (isNativeGenerationKind(input.kind)) {
+    if (input.artifactEdit !== undefined) throw new TypeError("Native documents use their native editing workflow.");
+    return generateNativeArtifact(provider, { ...input, kind: input.kind });
+  }
+  return provider.generate({ ...input, kind: input.kind });
+}
+
+export function emptyNativeGenerationDocument(input: Pick<NativeGenerationInput, "kind" | "prototypeId" | "intent" | "now">): NativeArtifactDocument {
+  const base = { schemaVersion: 1 as const, prototypeId: input.prototypeId, name: input.intent.trim().slice(0, 100), createdAt: input.now, updatedAt: input.now };
+  if (input.kind === "scene") return { ...base, kind: "scene", content: createEmptyDocument() };
+  const scene = initialPosterScene(3);
+  scene.fonts = structuredClone(builtinFontsForVersion(3));
+  return { ...base, kind: "poster", content: { format: "canvas-poster/1", scene, resources: {} } };
+}
+
+const SCENE_GUIDANCE = `Create the requested real editable 3D scene, using meter units with Y up. For a floor plan, use actual wall, floor, door-opening and furniture geometry with sensible dimensions, room adjacency and circulation; honor the requested area. Use a cutaway/dollhouse presentation so interiors are visible. Do not substitute labeled boxes arranged as a diagram. Set a saved default perspective view framing the complete model, with useful lighting and materials. No CAD or construction certification is implied.
+Example createNode operation (adapt all dimensions, names and coordinates to the request): {"type":"createNode","id":"11111111-1111-4111-8111-111111111111","node":{"kind":"primitive","name":"Wall","parentId":null,"order":0,"visible":true,"locked":false,"transform":{"position":[0,1.4,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"geometry":{"type":"box","width":5,"height":2.8,"depth":0.18},"materialId":"33333333-3333-4333-8333-333333333333"},"material":{"name":"Plaster","type":"standard","baseColor":"#E8E2D9","roughness":0.8,"metalness":0}}
+Node and material IDs must be valid UUIDs (like the example), not names. Reuse a materialId without repeating material when it already exists. Groups have kind group and the same base fields, without geometry/materialId. saveView example: {"type":"saveView","id":"default","view":{"name":"Overview","projection":"perspective","position":[18,20,22],"target":[0,0,0],"fovDegrees":45}}. Fit the camera to the actual bounds.`;
+const POSTER_GUIDANCE = `Create a finished editable poster with deliberate typography, hierarchy, composition, colors, and vector artwork matching the user's brief. Use the user's language. Author actual text and shape/path layers, not a diagram, a screenshot, or placeholder copy. Resize page-1 when the user requests a format. Fonts are the admitted built-in fonts in the document; do not invent media or resource references.
+Example text operation: {"type":"addElement","pageId":"page-1","elementId":"headline","element":{"type":"text","name":"Headline","text":"Use actual requested copy","transform":[1,0,0,1,80,100],"width":920,"height":220,"opacity":1,"locked":false,"hidden":false,"fontId":"noto-bold","fontSize":96,"fill":"#172B28","lineHeight":1.15,"letterSpacing":0,"align":"left","verticalAlign":"top"}}
+Example shape operation: {"type":"addElement","pageId":"page-1","elementId":"accent","element":{"type":"shape","name":"Accent","transform":[1,0,0,1,80,400],"width":240,"height":240,"opacity":1,"locked":false,"hidden":false,"kind":"ellipse","fill":"#E6A34A","stroke":"#E6A34A","strokeWidth":0,"cornerRadius":0}}. Add layers in intended back-to-front order. Use only supported shape kinds rect, ellipse, line, triangle, diamond, star, arrow.`;
+
+/** Validate both the native envelope and visible content; a renamed blank document is not a deliverable. */
+export function validateNativeGeneration(value: unknown, input: Pick<NativeGenerationInput, "kind" | "prototypeId">): NativeArtifactDocument {
+  const read = readArtifactDocument(value);
+  if (read.status !== "supported" || read.document.kind !== input.kind || read.document.prototypeId !== input.prototypeId) throw new Error("Generated artifact must match the requested native kind and identity.");
+  const document = read.document as NativeArtifactDocument;
+  if (collectArtifactResourceRefs(document).length !== 0) throw new Error("Generation cannot invent resource bindings. Use admitted native resources through the editor.");
+  if (document.kind === "scene") {
+    const nodes = document.content.scene.nodes;
+    const visible = (id: string): boolean => { const node = nodes[id]; return node !== undefined && node.visible && node.transform.scale.every(value => value !== 0) && (node.parentId === null || visible(node.parentId)); };
+    if (!Object.entries(nodes).some(([id, node]) => node.kind === "primitive" && node.geometry.type !== "plane" && visible(id))) throw new Error("A 3D scene needs visible volumetric geometry, not an empty scene or flat planes.");
+  } else {
+    const scene = document.content.scene;
+    const visible = (ids: string[]): boolean => ids.some(id => { const element = scene.elements[id]; return element !== undefined && !element.hidden && element.opacity > 0 && element.width > 0 && element.height > 0 && (element.type === "group" ? visible(element.childIds) : element.type !== "text" || element.text.trim().length > 0); });
+    if (!scene.pageOrder.some(id => visible(scene.pages[id]!.childIds))) throw new Error("A poster needs visible authored layers on a page.");
+  }
+  return document;
+}
+
+export async function generateNativeArtifact(provider: PrototypeGenerationProvider, input: NativeGenerationInput): Promise<{ document: NativeArtifactDocument; providerId: string; progress: PrototypeGenerationProgress }> {
+  if (provider.editNative === undefined) throw new Error("The selected model does not support native Scene/Poster generation.");
+  if (input.referenceImages?.length) throw new Error("Native Scene/Poster generation from attached images is not yet supported. Create from a text brief, then add media in the native editor.");
+  const seed = emptyNativeGenerationDocument(input);
+  const progress: PrototypeGenerationProgress = { steps: [
+    { id: "native-create", label: input.kind === "scene" ? "生成可编辑的三维场景" : "生成可编辑的海报图层", status: "active" },
+    { id: "native-validate", label: "校验作品类型与可见内容", status: "pending" },
+  ], sources: [] };
+  const publish = () => input.onProgress?.(structuredClone(progress));
+  publish();
+  let correction = "";
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    input.signal?.throwIfAborted();
+    try {
+      const result = await provider.editNative({ document: seed, editScope: { scope: "document", pageId: "", objectIds: [] }, now: input.now,
+        intent: `${input.intent}\n\n${input.kind === "scene" ? SCENE_GUIDANCE : POSTER_GUIDANCE}\n${input.promptContext?.text ?? ""}\n${correction}`,
+        ...(input.modelId === undefined ? {} : { modelId: input.modelId }), ...(input.signal === undefined ? {} : { signal: input.signal }), ...(input.onInteraction === undefined ? {} : { onInteraction: input.onInteraction }) });
+      input.signal?.throwIfAborted();
+      progress.steps[0]!.status = "complete"; progress.steps[1]!.status = "active"; publish();
+      const document = validateNativeGeneration(result.document, input);
+      progress.steps[1]!.status = "complete"; publish();
+      return { document, providerId: result.providerId, progress };
+    } catch (error) {
+      if (input.signal?.aborted || error instanceof GenerationFailure || attempt === 1) throw error;
+      correction = `The previous attempt failed validation: ${error instanceof Error ? error.message : "invalid operations"}. Return a corrected complete operation batch against the original empty document.`;
+      progress.steps[0]!.status = "active"; progress.steps[1]!.status = "pending"; publish();
+    }
+  }
+  throw new Error("Native generation did not produce an artifact.");
+}
