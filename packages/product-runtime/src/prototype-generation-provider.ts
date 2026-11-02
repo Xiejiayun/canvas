@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, nativeArtifactEditPrompt, parseNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
 import { createGenerationFetch } from "./generation-fetch.js";
+import { NATIVE_REVIEW_INSTRUCTIONS, NATIVE_REVIEW_SCHEMA, nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, readNativeReviewResponse, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
 
 import {
   DIAGRAM_NODE_TYPES,
@@ -92,6 +93,7 @@ export interface PrototypeGenerationCheckpoint {
   nativeInput?: Omit<import("./native-artifact-generation.js").NativeGenerationInput, "signal" | "onProgress" | "onInteraction" | "resumeCheckpoint" | "onCheckpoint" | "reviewer">;
   nativeDocument?: import("@societas/editable-artifact-contracts").NativeArtifactDocument;
   nativeRenderCheck?: { policy: string; sourceContentHash: string };
+  nativeQualityCheck?: { policy: string; sourceContentHash: string; briefHash: string };
   workspaceFiles?: Array<{ path: string; content: string }>;
 }
 
@@ -120,6 +122,7 @@ export interface PrototypeGenerationProvider {
   readonly id: string;
   generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult>;
   editNative?(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult>;
+  reviewNative?(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult>;
 }
 
 export const deterministicPrototypeGenerationProvider: PrototypeGenerationProvider = {
@@ -503,6 +506,30 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       if (!response.ok) throw new GenerationFailure("generation_upstream_rejected", { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "request", httpStatus: response.status });
       const payload = await response.json() as AerialResponse | ChatCompletionsResponse;
       return parseNativeArtifactEditResult(JSON.parse(responses ? outputText(payload as AerialResponse) : chatOutputText(payload as ChatCompletionsResponse)), input, this.id);
+    } finally { await transport.close(); }
+  }
+
+  async reviewNative(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult> {
+    const prompt = nativeArtifactReviewPrompt(input), transport = createGenerationFetch(this.#fetch);
+    try {
+      const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
+      input.signal?.throwIfAborted();
+      const responses = this.#protocol === "openai-responses", format = { name: "canvas_native_review", strict: true, schema: NATIVE_REVIEW_SCHEMA };
+      const imageUrl = `data:image/png;base64,${input.image.base64}`;
+      const response = await transport.fetch(`${this.#baseUrl}/${responses ? "responses" : "chat/completions"}`, {
+        method: "POST", headers: { "content-type": "application/json", ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }) },
+        body: JSON.stringify(responses ? { model: input.modelId ?? this.#model, instructions: NATIVE_REVIEW_INSTRUCTIONS,
+          input: [{ role: "user", content: [{ type: "input_text", text: prompt }, { type: "input_image", image_url: imageUrl, detail: "high" }] }],
+          text: { format: { type: "json_schema", ...format } }, store: false }
+          : { model: input.modelId ?? this.#model, messages: [{ role: "system", content: NATIVE_REVIEW_INSTRUCTIONS },
+            { role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: imageUrl, detail: "high" } }] }],
+            response_format: { type: "json_schema", json_schema: format } }),
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+      if (!response.ok) throw new GenerationFailure("generation_upstream_rejected", { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "request", httpStatus: response.status });
+      const payload = await readNativeReviewResponse(response) as AerialResponse | ChatCompletionsResponse;
+      input.signal?.throwIfAborted();
+      return parseNativeArtifactReviewResult(JSON.parse(responses ? outputText(payload as AerialResponse) : chatOutputText(payload as ChatCompletionsResponse)));
     } finally { await transport.close(); }
   }
 

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { nativeGenerationFixture } from '../../../scripts/test-support/native-generation.js';
+import { nativeGenerationFixture, nativeGenerationOperations } from '../../../scripts/test-support/native-generation.js';
+import { startNativeModelHttpFixture } from '../../../scripts/test-support/native-model-http.js';
+import { applyNativeArtifactEditOperations } from '../../../packages/editable-artifact-contracts/src/index.js';
 import { emptyNativeGenerationDocument, generateNativeArtifact } from '../../../packages/product-runtime/src/native-artifact-generation.js';
 import { HttpNativeExportRenderer } from '../../../packages/product-runtime/src/native-export-renderer.js';
 import { RenderedNativeGenerationReviewer } from '../../../packages/product-runtime/src/native-generation-review.js';
@@ -63,6 +65,45 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
     const tileCheck = await nativeRenderer.render({ ...nativeRequest(tilePoster, { kind: 'poster', format: 'png', options: { pageId: 'page-1', scale: 1 } }), inspectContent: true });
     assert.deepEqual(tileCheck.contentInspection, { visiblePixels: 400, totalPixels: 64 * 130 });
     evidence.push({ tiledComparison: tileCheck.contentInspection });
+    let semanticCheckpoint: PrototypeGenerationCheckpoint | undefined;
+    const requiredCopy = '夏日音乐节', semanticImageStart = images.length;
+    const model = await startNativeModelHttpFixture(call => {
+      assert.equal(call.document.kind, 'poster');
+      if (call.sequence === 1) return { summary: 'Controlled wrong-subject fixture', operations: nativeGenerationOperations('poster') };
+      assert.deepEqual(call.document, semanticCheckpoint!.nativeDocument);
+      assert.match(call.intent, /wrong event/);
+      return { summary: 'Correct the requested headline', operations: [{ type: 'updateText', elementId: 'headline', text: requiredCopy }] };
+    }, call => {
+      assert.equal(call.document.kind, 'poster');
+      if (call.document.kind !== 'poster') throw new Error('Poster required');
+      if (call.intent === 'Review both pages') return { approved: call.selection.kind === 'poster' && call.selection.pageId === 'page-1', feedback: 'Controlled model flags the second page for incomplete event content.' };
+      assert.equal(call.intent, `Create an event poster titled ${requiredCopy}`);
+      assert.deepEqual(call.document, semanticCheckpoint!.nativeDocument, 'the candidate is durable before the HTTP model review');
+      const headline = call.document.content.scene.elements['headline']; assert.equal(headline?.type, 'text');
+      const approved = headline?.type === 'text' && headline.text === requiredCopy;
+      return { approved, feedback: approved ? 'Controlled model: the screenshot contains the requested event headline.' : 'Controlled model: the screenshot headline is for the wrong event; use the requested headline.' };
+    });
+    try {
+      const provider = model.accountModels('review-owner').providerFor('review-owner');
+      const generated = await generateNativeArtifact(provider, { ...base, kind: 'poster', intent: `Create an event poster titled ${requiredCopy}`, reviewer,
+        onCheckpoint: async checkpoint => { semanticCheckpoint = checkpoint; } });
+      assert.equal(model.calls.length, 2); assert.equal(model.reviewCalls.length, 2);
+      assert.ok(semanticCheckpoint!.nativeQualityCheck); assert.ok(generated.progress.steps.every(step => step.status === 'complete'));
+      assert.equal(images.length, semanticImageStart + 2);
+      for (let index = 0; index < 2; index++) assert.equal(model.reviewCalls[index]!.image.base64, Buffer.from(images[semanticImageStart + index]!.bytes).toString('base64'));
+      assert.notEqual(model.reviewCalls[0]!.image.base64, model.reviewCalls[1]!.image.base64, 'the repaired copy must change the actual rendered screenshot');
+      assert.equal(generated.document.kind, 'poster');
+      if (generated.document.kind !== 'poster') throw new Error('Poster required');
+      const multiPage = applyNativeArtifactEditOperations(generated.document, [
+        { type: 'addPage', pageId: 'page-2', name: 'Second page', background: '#102C29' },
+        { type: 'addElement', pageId: 'page-2', elementId: 'second-headline', element: { ...generated.document.content.scene.elements['headline'], text: 'Second page' } },
+      ], { scope: 'document', pageId: '', objectIds: [] }, base.now);
+      const multi = await reviewer.review(multiPage, undefined, { intent: 'Review both pages', review: provider.reviewNative.bind(provider) });
+      assert.equal(multi.approved, false); assert.equal(multi.renderApproved, true); assert.equal(multi.qualityApproved, false); assert.match(multi.feedback, /page-2/);
+      assert.deepEqual(model.reviewCalls.slice(2).map(call => call.selection), [{ kind: 'poster', pageId: 'page-1' }, { kind: 'poster', pageId: 'page-2' }]);
+      evidence.push({ semanticReview: { model: 'controlled HTTP model, not live inference', editCalls: model.calls.length, imageReviewCalls: model.reviewCalls.length,
+        requiredCopy, qualityCheck: semanticCheckpoint!.nativeQualityCheck, multiPage: multi } });
+    } finally { await model.close(); }
     const output = fileURLToPath(new URL('../../../output/native-generation-review/', import.meta.url));
     await mkdir(output, { recursive: true });
     for (const image of images) await writeFile(`${output}/${image.filename}`, image.bytes);

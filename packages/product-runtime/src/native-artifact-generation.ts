@@ -6,7 +6,7 @@ import type { PrototypeGenerationInput, PrototypeGenerationProvider, PrototypeGe
 import { GenerationFailure } from "./generation-failure.js";
 import { nativeExportHash } from "@societas/persistence-postgres";
 import { addGenerationWarning } from "./generation-warning.js";
-import { NATIVE_GENERATION_RENDER_POLICY, type NativeGenerationReviewer } from "./native-generation-review.js";
+import { NATIVE_GENERATION_RENDER_POLICY, NATIVE_GENERATION_QUALITY_POLICY, type NativeGenerationReviewer } from "./native-generation-review.js";
 
 export interface NativeGenerationInput extends Omit<PrototypeGenerationInput, "kind" | "artifactEdit"> {
   kind: NativeGenerationKind;
@@ -63,17 +63,22 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
   let document = resumed?.nativeDocument === undefined ? undefined : validateNativeGeneration(resumed.nativeDocument, input);
   let providerId = resumed?.providerId ?? provider.id;
   let renderCheck = resumed?.nativeRenderCheck;
+  let qualityCheck = resumed?.nativeQualityCheck;
+  const briefHash = nativeExportHash({ intent: input.intent, context: input.promptContext ?? null });
+  const wantsQualityReview = provider.reviewNative !== undefined;
   const progress: PrototypeGenerationProgress = { steps: [
     { id: "native-create", label: input.kind === "scene" ? "生成可编辑的三维场景" : "生成可编辑的海报图层", status: "active" },
     { id: "native-validate", label: "校验作品类型与可见内容", status: "pending" },
     { id: "native-render", label: "检查导出、文字和画面可见性", status: "pending" },
+    { id: "native-quality", label: "结合实际画面评审需求匹配与视觉质量", status: "pending" },
   ], sources: [] };
   const publish = () => input.onProgress?.(structuredClone(progress));
   const save = async () => {
     const { signal, onProgress, onInteraction, onCheckpoint, resumeCheckpoint, reviewer, ...nativeInput } = input;
     void signal; void onProgress; void onInteraction; void onCheckpoint; void resumeCheckpoint; void reviewer;
     await input.onCheckpoint?.({ version: 1, providerId, prototypeId: input.prototypeId, tasks: [], progress: structuredClone(progress), nativeInput,
-      ...(document === undefined ? {} : { nativeDocument: structuredClone(document) }), ...(renderCheck === undefined ? {} : { nativeRenderCheck: { ...renderCheck } }) });
+      ...(document === undefined ? {} : { nativeDocument: structuredClone(document) }), ...(renderCheck === undefined ? {} : { nativeRenderCheck: { ...renderCheck } }),
+      ...(qualityCheck === undefined ? {} : { nativeQualityCheck: { ...qualityCheck } }) });
   };
   publish();
   let correction = "";
@@ -86,7 +91,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
       input.signal?.throwIfAborted();
       progress.steps[0]!.status = "complete"; progress.steps[1]!.status = "active"; publish();
       document = validateNativeGeneration(result.document, input);
-      providerId = result.providerId; renderCheck = undefined;
+      providerId = result.providerId; renderCheck = undefined; qualityCheck = undefined;
     } catch (error) {
       if (input.signal?.aborted || error instanceof GenerationFailure || attempt === 1) throw error;
       correction = `The previous attempt failed validation: ${error instanceof Error ? error.message : "invalid operations"}. Return corrected operations against the supplied pinned document.`;
@@ -98,32 +103,62 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
     // Persist the source-valid candidate before any external renderer call.
     // Persistence failures must not trigger another model invocation.
     await save();
-    if (renderCheck?.policy === NATIVE_GENERATION_RENDER_POLICY && renderCheck.sourceContentHash === nativeExportHash(document)) {
+    const sourceContentHash = nativeExportHash(document);
+    const renderCheckMatches = renderCheck?.policy === NATIVE_GENERATION_RENDER_POLICY && renderCheck.sourceContentHash === sourceContentHash;
+    const qualityCheckMatches = qualityCheck?.policy === NATIVE_GENERATION_QUALITY_POLICY && qualityCheck.sourceContentHash === sourceContentHash && qualityCheck.briefHash === briefHash;
+    if (renderCheckMatches && (!wantsQualityReview || qualityCheckMatches)) {
       progress.steps[2]!.status = "complete";
+      progress.steps[3]!.status = qualityCheckMatches ? "complete" : "skipped";
     } else if (input.reviewer === undefined) {
-      progress.steps[2]!.status = "skipped";
-      addGenerationWarning(progress, "generation_native_render_unavailable", "native-render");
+      progress.steps[2]!.status = renderCheckMatches ? "complete" : "skipped";
+      progress.steps[3]!.status = "skipped";
+      if (!renderCheckMatches) addGenerationWarning(progress, "generation_native_render_unavailable", "native-render");
     } else {
       let review;
-      try { review = await input.reviewer.review(structuredClone(document!), input.signal); }
+      qualityCheck = undefined;
+      try {
+        review = await input.reviewer.review(structuredClone(document!), input.signal, provider.reviewNative === undefined ? undefined : {
+          intent: input.intent, review: provider.reviewNative.bind(provider),
+          ...(input.promptContext === undefined ? {} : { context: input.promptContext.text }), ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
+          onReviewStart: () => { progress.steps[3]!.status = "active"; publish(); },
+        });
+        input.signal?.throwIfAborted();
+        if (review.renderApproved === true || review.approved) {
+          renderCheck = { policy: NATIVE_GENERATION_RENDER_POLICY, sourceContentHash };
+          progress.steps[2]!.status = "complete";
+        }
+        if (wantsQualityReview && review.approved && review.qualityApproved !== true) {
+          progress.steps[3]!.status = "failed";
+          throw new GenerationFailure("generation_native_quality_unavailable");
+        }
+      }
       catch (error) {
-        progress.steps[2]!.status = "failed"; publish();
+        if (progress.steps[2]!.status !== "complete") progress.steps[2]!.status = "failed";
+        if (progress.steps[3]!.status === "active") progress.steps[3]!.status = "failed";
+        publish();
         await save();
         input.signal?.throwIfAborted();
         throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_render_unavailable");
       }
       input.signal?.throwIfAborted();
       if (!review.approved) {
-        progress.steps[2]!.status = "failed"; publish(); await save();
-        if (attempt === 1) throw new GenerationFailure("generation_native_render_failed");
-        correction = `The saved candidate failed basic rendering checks: ${review.feedback.slice(0, 4000)}\nRepair the supplied document while preserving valid content and the user's brief. Do not claim visual or semantic quality has been certified.`;
-        progress.steps[0]!.status = "active"; progress.steps[1]!.status = "pending"; progress.steps[2]!.status = "pending"; publish();
+        const qualityFailed = review.renderApproved === true && review.qualityApproved === false;
+        if (qualityFailed) progress.steps[3]!.status = "failed";
+        else { renderCheck = undefined; progress.steps[2]!.status = "failed"; progress.steps[3]!.status = "pending"; }
+        publish(); await save();
+        if (attempt === 1) throw new GenerationFailure(qualityFailed ? "generation_native_quality_failed" : "generation_native_render_failed");
+        correction = `The saved candidate failed ${qualityFailed ? "screenshot-informed visual and brief-matching review" : "basic rendering checks"}: ${review.feedback.slice(0, 4000)}\nRepair the supplied document while preserving valid content and the user's brief. Do not claim human acceptance or physical/factual accuracy has been certified.`;
+        progress.steps[0]!.status = "active"; progress.steps[1]!.status = "pending"; progress.steps[2]!.status = "pending"; progress.steps[3]!.status = "pending"; publish();
         continue;
       }
-      renderCheck = { policy: NATIVE_GENERATION_RENDER_POLICY, sourceContentHash: nativeExportHash(document) };
+      renderCheck = { policy: NATIVE_GENERATION_RENDER_POLICY, sourceContentHash };
       progress.steps[2]!.status = "complete";
+      if (review.qualityApproved === true) {
+        qualityCheck = { policy: NATIVE_GENERATION_QUALITY_POLICY, sourceContentHash, briefHash };
+        progress.steps[3]!.status = "complete";
+      } else progress.steps[3]!.status = "skipped";
     }
-    addGenerationWarning(progress, "generation_native_quality_unverified", "native-render");
+    addGenerationWarning(progress, progress.steps[3]!.status === "complete" ? "generation_native_human_review_required" : "generation_native_quality_unverified", "native-quality");
     publish(); await save(); input.signal?.throwIfAborted();
     return { document: document!, providerId, progress };
   }

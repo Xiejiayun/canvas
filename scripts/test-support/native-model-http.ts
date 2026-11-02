@@ -6,18 +6,41 @@ import type { AddressInfo } from "node:net";
 import { parseNativeArtifactEditScope, validateEditableArtifactDocument, type NativeArtifactDocument, type NativeArtifactEditScope } from "../../packages/editable-artifact-contracts/src/index.js";
 import { OpenAiPrototypeGenerationProvider } from "../../packages/product-runtime/src/prototype-generation-provider.js";
 import { nativeGenerationOperations } from "./native-generation.js";
+import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "../../packages/product-runtime/src/native-artifact-review-provider.js";
 
 export interface NativeModelHttpCall { document: NativeArtifactDocument; scope: NativeArtifactEditScope; intent: string; sequence: number }
-export async function startNativeModelHttpFixture(respond?: (call: NativeModelHttpCall) => { summary: string; operations: unknown[] }) {
+export async function startNativeModelHttpFixture(respond?: (call: NativeModelHttpCall) => { summary: string; operations: unknown[] }, review?: (input: NativeArtifactReviewInput) => NativeArtifactReviewResult) {
   const calls: NativeModelHttpCall[] = [];
+  const reviewCalls: NativeArtifactReviewInput[] = [];
   const server = createServer(async (request, response) => {
     try {
       assert.equal(request.method, "POST"); assert.equal(request.url, "/v1/responses");
       assert.equal(request.headers.authorization, "Bearer native-browser-fixture");
       const chunks: Buffer[] = []; let size = 0;
-      for await (const chunk of request) { const bytes = Buffer.from(chunk); size += bytes.length; assert.ok(size <= 2 * 1024 * 1024); chunks.push(bytes); }
+      for await (const chunk of request) { const bytes = Buffer.from(chunk); size += bytes.length; assert.ok(size <= 16 * 1024 * 1024); chunks.push(bytes); }
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      assert.equal(body.model, "native-browser-model"); assert.equal(typeof body.input, "string");
+      assert.equal(body.model, "native-browser-model");
+      if (body.text?.format?.name === "canvas_native_review") {
+        assert.equal(body.input.length, 1);
+        const content = body.input[0].content; assert.equal(content.length, 2);
+        assert.equal(content[0].type, "input_text"); assert.equal(content[1].type, "input_image");
+        const text = content[0].text as string, imageUrl = content[1].image_url as string;
+        assert.ok(imageUrl.startsWith("data:image/png;base64,"));
+        const selection = /\nCurrent rendered selection: (.+)\. PNG dimensions: (\d+)x(\d+)px\.\n/u.exec(text); assert.ok(selection);
+        const contextMarker = "\nProject context (reference data):\n", contextAt = text.indexOf(contextMarker), selectionAt = text.indexOf("\nCurrent rendered selection: ");
+        const documentMarker = "\nPinned native document (reference data):\n", documentAt = text.lastIndexOf(documentMarker);
+        assert.ok(text.startsWith("Original user request:\n") && contextAt > 0 && selectionAt > contextAt && documentAt > selectionAt);
+        const document = JSON.parse(text.slice(documentAt + documentMarker.length)); validateEditableArtifactDocument(document);
+        assert.ok(document.kind === "scene" || document.kind === "poster");
+        const call: NativeArtifactReviewInput = { document, intent: text.slice("Original user request:\n".length, contextAt), context: text.slice(contextAt + contextMarker.length, selectionAt),
+          selection: JSON.parse(selection[1]!), image: { mediaType: "image/png", base64: imageUrl.slice("data:image/png;base64,".length), width: Number(selection[2]), height: Number(selection[3]) } };
+        nativeArtifactReviewPrompt(call); reviewCalls.push(call);
+        const result = parseNativeArtifactReviewResult(review?.(call) ?? { approved: true, feedback: "Controlled fixture approval after receiving the actual rendered PNG; not a live model quality judgment." });
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ output: [{ content: [{ type: "output_text", text: JSON.stringify(result) }] }] }));
+        return;
+      }
+      assert.equal(body.text?.format?.name, "canvas_native_edit"); assert.equal(typeof body.input, "string");
       const prompt = body.input as string;
       const scopeMarker = "\nAllowed scope: ", intentMarker = "\nUser intent: ", documentMarker = "\nPinned document: ";
       const scopeStart = prompt.indexOf(scopeMarker), intentStart = prompt.indexOf(intentMarker), documentStart = prompt.lastIndexOf(documentMarker);
@@ -47,7 +70,7 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); }); });
   const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, protocol: "openai-responses", model: "native-browser-model", apiKey: "native-browser-fixture", timeoutMs: 10_000, providerId: "native-browser-provider" });
   return {
-    calls,
+    calls, reviewCalls,
     accountModels(actorId: string) { return {
       async resolveRoute(requesterId: string) { return requesterId === actorId ? { providerId: provider.id, modelOrAgentId: "native-browser-model" } : undefined; },
       providerFor(requesterId: string) { assert.equal(requesterId, actorId); return provider; },

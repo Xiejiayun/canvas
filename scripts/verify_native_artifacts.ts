@@ -106,7 +106,14 @@ async function main() {
     let page = await context.newPage();
     const errors: string[] = [];
     report.browserErrors = errors;
-    const recordErrors = () => page.on("pageerror", (error: Error) => errors.push(error.message));
+    const loadingEvents: unknown[] = [];
+    report.loadingEvents = loadingEvents;
+    const recordErrors = () => {
+      page.on("pageerror", (error: Error) => errors.push(error.message));
+      page.on("requestfailed", request => loadingEvents.push({ type: "requestfailed", url: request.url(), resourceType: request.resourceType(), failure: request.failure(), at: new Date().toISOString() }));
+      page.on("response", response => { if (response.status() >= 400) loadingEvents.push({ type: "response", url: response.url(), status: response.status(), at: new Date().toISOString() }); });
+      page.on("framenavigated", frame => { if (frame === page.mainFrame()) loadingEvents.push({ type: "navigation", url: frame.url(), at: new Date().toISOString() }); });
+    };
     recordErrors();
     page.setDefaultTimeout(30_000);
     const openScene = async (placement: string) => {

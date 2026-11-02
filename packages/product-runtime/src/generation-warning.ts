@@ -4,6 +4,7 @@ import type { PrototypeGenerationProgress } from "./prototype-generation-provide
 const WARNING_MESSAGES: Partial<Record<GenerationFailureCode, string>> = {
   generation_native_render_unavailable: "Native rendering checks are not configured. This draft has not been checked for blank output or text overflow.",
   generation_native_quality_unverified: "Brief accuracy, visual quality and physical dimensions still need review; basic rendering checks do not certify them.",
+  generation_native_human_review_required: "AI image review passed. Your final acceptance is still needed; factual accuracy and physical dimensions are not certified.",
   generation_plan_invalid: "The planning step could not be completed. Generation continued from your original request.",
   generation_task_incomplete: "Part of the planned work could not be completed. This draft may need further changes.",
   generation_web_search_incomplete: "Web search did not complete. Online information could not be verified.",
