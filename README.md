@@ -34,6 +34,10 @@ and APIs for workflow and agent integrations.
   image review retains the draft for retry. Model review still needs human
   acceptance and does not certify factual accuracy or physical dimensions; see the
   [quality milestones](docs/PRODUCT_MILESTONES.md).
+  For a stopped Web task with a saved native candidate, its initiating editor can
+  choose **Open saved draft** to continue in the native editor without another
+  model call. Failed checks remain visible; saving the draft does not certify
+  its quality. The existing candidate becomes one recoverable, editable version.
 - **Edit the actual artifact.** Change page content and styling visually, edit
   source files, or ask Canvas for a scoped change. Preview interactions in a
   sandbox and select desktop/mobile viewports and device frames.

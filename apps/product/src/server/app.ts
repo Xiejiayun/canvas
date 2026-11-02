@@ -970,6 +970,7 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   registerPostRoute(app, "/api/projects/:projectId/workflow-runs/:runId/discard", handlers.workflowRun, auth);
   registerPostRoute(app, "/api/projects/:projectId/generations", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/generations/:generationId/resume", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/generations/:generationId/takeover", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/canvas-organization", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/placement-mutations", handlers.workspace, auth, APP_SOURCE_BODY_LIMIT);
   registerPostRoute(app, "/api/projects/:projectId/artifact-mutations", handlers.workspace, auth, APP_SOURCE_BODY_LIMIT);

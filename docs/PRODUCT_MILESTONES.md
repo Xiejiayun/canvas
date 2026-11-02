@@ -74,9 +74,25 @@ Representative live-model tasks and human acceptance remain required before this
 quality milestone is complete. A model approval is explicitly not human
 acceptance, factual verification, floor-area measurement or engineering approval.
 
-Manual takeover of rejected native drafts is still pending. Existing native
-preview/editing requires an immutable artifact revision; add scoped, authorized
-document-only access without exposing the full generation checkpoint.
+## M2c — Continue rejected native drafts by hand (implementation in validation)
+
+Stopped Web native tasks with a source-valid saved candidate offer **Open saved
+draft** to the initiating project editor. The action creates one immutable
+editable revision and opens the existing native editor without a model call.
+It preserves failed/pending checks and explicitly labels the result **Saved for
+manual editing**. Task completion means the draft is placed, not quality approval.
+
+The existing generation lease and native placement transaction serialize resume,
+takeover and retries. Current edit authorization is rechecked at commit; another
+actor cannot take over a private generation. A failed commit retains the source,
+and the original receipt remains immutable after later manual edits. Responses
+contain the saved artifact and public progress, never the complete checkpoint.
+
+Acceptance includes real PostgreSQL renderer/model-review outage and restart,
+commit failure, duplicate requests, active ownership, revoked permission,
+read-only tokens, and actual browser/native-editor save and reload. Complete
+source and merged-commit local gates remain required. This does not add desktop
+cloud recovery or certify the rejected draft's quality.
 
 ## M3 — Complete one valuable creation journey
 

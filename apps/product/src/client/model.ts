@@ -49,13 +49,14 @@ export function generationStatusForPhase(phase: GenerationPhase): { generationLa
 
 export function generationProgressFields(progress: PrototypeGenerationProgress) {
   const active = progress.steps.find((step) => step.status === "active" || step.status === "failed");
+  const manual = progress.warnings?.some(warning => warning.code === "generation_native_manual_takeover");
   return {
     generationSteps: structuredClone(progress.steps),
     generationSources: structuredClone(progress.sources),
     ...(progress.warnings === undefined ? {} : { generationWarnings: structuredClone(progress.warnings) }),
     ...(progress.tools === undefined ? {} : { generationTools: structuredClone(progress.tools) }),
     ...(progress.activity === undefined ? {} : { generationActivity: { ...progress.activity } }),
-    generationLabel: active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Analyzing your request" : (progress.warnings?.length ?? 0) > 0 || progress.steps.some((step) => step.status === "skipped") ? "Completed with warnings" : "Completed"),
+    generationLabel: manual ? "Saved for manual editing" : active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Analyzing your request" : (progress.warnings?.length ?? 0) > 0 || progress.steps.some((step) => step.status === "skipped") ? "Completed with warnings" : "Completed"),
     generationProgress: progress.steps.length === 0 ? 0 : Math.round(progress.steps.filter((step) => step.status === "complete" || step.status === "skipped").length / progress.steps.length * 100),
   };
 }
