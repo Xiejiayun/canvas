@@ -49,6 +49,7 @@ import { withBoardScope } from "./canvas-sessions";
 import { nextClientId } from "./client-id";
 import { readArtifactDocument, type NativeArtifactDocument, type ArtifactDocumentRead } from "@societas/editable-artifact-contracts";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
+import { isNativeGenerationKind, nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
 import { isLegacyPrototype } from "./model";
 
 export interface ProductAdapter {
@@ -381,7 +382,7 @@ async function generateLlmPrototype(
   intent: string,
   placeholderId: string,
   anchor: { x: number; y: number },
-  artifactKind: "mobile" | "web" | "diagram" | DiagramType,
+  artifactKind: "mobile" | "web" | "diagram" | "poster" | "scene" | DiagramType,
   connection: unknown,
   endpoint: string,
   onProgress?: (progress: GenerationProgressUpdate) => void,
@@ -415,11 +416,13 @@ async function generateLlmPrototype(
       : `LLM artifact generation failed (${result.statusCode}).`;
     throw new Error(message);
   }
-  const document = body["document"];
+  const documentRead = readArtifactDocument(body["document"]);
+  if (documentRead.status !== "supported") throw new Error("Generated artifact kind is unsupported.");
+  const document = documentRead.document;
   if (body["progress"] !== undefined) { progress = parseGenerationProgress(body["progress"]); onProgress?.(progress); }
   assertCompletedProgress(progress);
   onProgress?.("validating");
-  validatePrototypeArtifactDocument(document);
+  if (isNativeGenerationKind(artifactKind) && document.kind !== artifactKind) throw new Error("Generated artifact does not match the requested native type.");
   if (artifactEdit !== undefined && document.prototypeId !== artifactEdit.document.prototypeId) throw new Error("The edited artifact must preserve its identity.");
   const placement = document.kind === "diagram"
     ? Object.values(document.nodes).reduce(
@@ -450,11 +453,11 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
     loadProjectContext: fixture.loadProjectContext,
     saveProjectContext: fixture.saveProjectContext,
     async createWorkspace(request) {
-      const artifactKind = request.preset === "custom" && request.customOutput === "software-diagram"
-        ? request.diagramType ?? "diagram"
+      const artifactKind = request.artifactKind ?? (request.preset === "custom" && request.customOutput === "software-diagram"
+        ? nativeKindForIntent(request.intent) ?? request.diagramType ?? "diagram"
         : request.preset === "mobile" || request.preset === "web"
           ? request.preset
-          : undefined;
+          : undefined);
       if (artifactKind === undefined) return fixture.createWorkspace(request);
       const prototype = request.referenceScenario !== undefined && (artifactKind === "web" || artifactKind === "mobile")
         ? prototypeFromRevision({ revisionId: `development:${request.placeholderId}`, revisionNumber: 1, status: "draft", document: createUiReferencePrototype({ scenario: request.referenceScenario, preset: artifactKind, prototypeId: request.placeholderId, now: now() }) as unknown as ArtifactDocument }, { transform: request.anchor })
@@ -480,13 +483,13 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
       const normalizedPrompt = request.prompt.toLowerCase();
       const requestedKind = modifyingArtifact
         ? request.currentPrototype?.kind === "diagram" ? request.currentPrototype.diagramType : request.currentPrototype?.kind
-        : request.artifactKind ?? inferredDiagramType
+        : request.artifactKind ?? nativeKindForIntent(request.prompt) ?? inferredDiagramType
           ?? (normalizedPrompt.includes("diagram") || request.prompt.includes("图") ? "diagram" : undefined)
           ?? (normalizedPrompt.includes("mobile") || normalizedPrompt.includes("app") ? "mobile" : undefined)
           ?? (normalizedPrompt.includes("web") || normalizedPrompt.includes("dashboard") || normalizedPrompt.includes("site") ? "web" : undefined);
       if (modifyingArtifact && requestedKind === "blank") throw new Error("Blank artifacts do not support semantic edits.");
       if (requestedKind === undefined || requestedKind === "blank") return fixture.generate(request);
-      if (requestedKind === "poster" || requestedKind === "scene" || requestedKind === "unsupported") throw new Error("This document requires its native editing workflow.");
+      if (requestedKind === "unsupported" || modifyingArtifact && isNativeGenerationKind(requestedKind)) throw new Error("This document requires its native editing workflow.");
       const current = modifyingArtifact ? request.currentPrototype : undefined;
       const artifactEdit = current === undefined ? undefined : parseArtifactEditInput({
         document: prototypeDocumentForContext(current), scope: request.scope,
@@ -928,7 +931,7 @@ export function workspaceSnapshotFromBody(
     const prompt = string(run["intent"]), createdAt = string(run["createdAt"]), updatedAt = string(run["updatedAt"]);
     const status = run["status"], kind = run["kind"];
     if (!["running", "interrupted", "failed", "completed"].includes(String(status))
-      || !(kind === "mobile" || kind === "web" || kind === "diagram" || isDiagramType(kind))) throw new Error("Saved generation is invalid.");
+      || !(kind === "mobile" || kind === "web" || kind === "diagram" || isNativeGenerationKind(kind) || isDiagramType(kind))) throw new Error("Saved generation is invalid.");
     const progress = run["progress"] === undefined ? undefined : parseGenerationProgress(run["progress"]);
     const promptId = `${generationId}:prompt`;
     if (!conversations.some((entry) => entry.id === promptId)) conversations.push({ id: promptId, role: "user", text: prompt, createdAt });
@@ -1045,12 +1048,12 @@ function draftPlacement(prototype: Prototype) {
   };
 }
 
-function generationKind(intent: string, preset?: EntryRequest["preset"], output?: EntryRequest["customOutput"], diagramType?: EntryRequest["diagramType"]): "mobile" | "web" | "diagram" | DiagramType {
+function generationKind(intent: string, preset?: EntryRequest["preset"], output?: EntryRequest["customOutput"], diagramType?: EntryRequest["diagramType"]): "mobile" | "web" | "diagram" | "poster" | "scene" | DiagramType {
   if (preset === "mobile") return "mobile";
   if (preset === "web") return "web";
   if (output !== undefined && output !== "software-diagram") throw new Error("The durable backend does not support Blank or custom-size generation yet.");
   if (diagramType !== undefined) return diagramType;
-  return diagramTypeForIntent(intent) ?? "diagram";
+  return nativeKindForIntent(intent) ?? diagramTypeForIntent(intent) ?? "diagram";
 }
 
 export function createHttpProductAdapter(options: HttpAdapterOptions = {}): ProductAdapter {
@@ -1123,6 +1126,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
     onProgress?.("validating");
     const generated = draft(drafts[0]);
     const prototype = prototypeFromRevision(generated.revision, generated.placement, generated.generationId);
+    if (isNativeGenerationKind(kind) && prototype.kind !== kind) throw new Error("Generated artifact does not match the requested native type.");
     onProgress?.("rendering");
     return {
       prototype: { ...prototype, ...(progress === undefined ? {} : generationProgressFields(progress)) },
@@ -1207,10 +1211,10 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       }))["context"]);
     },
     async createWorkspace(entry) {
-      const created = await create(entry.intent, generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], undefined, undefined, entry.onProgress, entry.onInteraction, entry.referenceScenario, entry.imageReferences, entry.purpose);
+      const created = await create(entry.intent, entry.artifactKind ?? generationKind(entry.intent, entry.preset, entry.customOutput, entry.diagramType), "project", entry.anchor, entry.placeholderId, undefined, [], undefined, undefined, entry.onProgress, entry.onInteraction, entry.referenceScenario, entry.imageReferences, entry.purpose);
       return { projectId, boardId: created.boardId, boardRevision: created.boardRevision, contextRevisionId: created.contextRevisionId, projectName: entry.intent.trim().slice(0, 42) || "Untitled project", intent: entry.intent, prototypes: [created.prototype], conversations: [
         { id: `${created.prototype.generationId ?? entry.placeholderId}:prompt`, role: "user", text: entry.intent, createdAt: now() },
-        { id: `${created.prototype.generationId ?? entry.placeholderId}:result`, role: "assistant", text: `Created a durable ${created.prototype.kind} Draft.`, createdAt: now() },
+        { id: `${created.prototype.generationId ?? entry.placeholderId}:result`, role: "assistant", text: isNativeGenerationKind(created.prototype.kind) ? `Created an editable ${created.prototype.kind === "scene" ? "3D Scene" : "Poster"}.` : `Created a durable ${created.prototype.kind} Draft.`, createdAt: now() },
       ] };
     },
     async generate(generation) {

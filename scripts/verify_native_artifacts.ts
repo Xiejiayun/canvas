@@ -46,12 +46,19 @@ async function main() {
   const auth: ProductAuthService = { publicConfig: () => ({ googleEnabled: false, developmentAuth: true, accessRestricted: true }), authenticate: async () => owner, authenticateApiToken: async header => header === `Bearer ${sdkToken}` ? owner : undefined, authenticateGoogleAccessToken: async () => owner, beginGoogleLogin: unavailable, completeGoogleLogin: unavailable, logout: async () => "", clearStateCookie: () => "" };
   const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) {
     const absent = async () => ({ statusCode: 404, body: {} });
-    const handlers: ProductApiHandlers = { workspace: input.workspaceHandler, workflowGraph: input.workflowGraphHandler, workflowRun: input.workflowRunHandler, workflowSchedule: input.workflowScheduleHandler, candidateApply: input.candidateHandler, agentLifecycle: input.handler, presence: input.presenceHandler, boardCommand: absent, undoRedo: absent };
+    // The account uses the controlled HTTP model above; expose its settings to
+    // the home composer without exercising credential storage or live OAuth.
+    const workspace: ProductApiHandlers["workspace"] = async (raw, ...args) => {
+      const request = raw as { path: string; method: string };
+      if (request.method === "GET" && request.path === "/api/account/model-connection") return { statusCode: 200, body: { connection: { version: 1, protocol: "openai-responses", baseUrl: "http://127.0.0.1/native-model-fixture", model: "native-browser-model", timeoutMs: 10_000, hasApiKey: true, verifiedAt: now, updatedAt: now } } };
+      return input.workspaceHandler(raw, ...args);
+    };
+    const handlers: ProductApiHandlers = { workspace, workflowGraph: input.workflowGraphHandler, workflowRun: input.workflowRunHandler, workflowSchedule: input.workflowScheduleHandler, candidateApply: input.candidateHandler, agentLifecycle: input.handler, presence: input.presenceHandler, boardCommand: absent, undoRedo: absent };
     const app = await createProductServer({ serveStatic: false, auth, apiHandlers: handlers, generationInteractions: input.generationInteractions });
     return { async listen() { backend = await app.listen({ host: "127.0.0.1", port }); port = Number(new URL(backend).port); }, close: () => app.close() };
   } }, { accountModels: modelHttp.accountModels(owner.actorId) }));
   let runtime = createRuntime();
-  const report: Record<string, unknown> = { status: "running", authentication: "loopback authenticated owner/token fixture; live OAuth and token issuance not exercised", model: "deterministic loopback HTTP; actual provider, candidate and transaction pipeline; live inference not exercised", persistence: "isolated PostgreSQL 16", browser: "Chromium with software WebGL", apiMocks: false };
+  const report: Record<string, unknown> = { status: "running", authentication: "loopback authenticated owner/token fixture; live OAuth and token issuance not exercised", model: "deterministic loopback HTTP; actual provider, candidate and transaction pipeline; live inference not exercised", persistence: "isolated PostgreSQL 16", browser: "Chromium with software WebGL", apiMocks: ["GET /api/account/model-connection returns controlled model metadata"], artifactApiMocks: false };
   const checkpoint = async (stage: string) => {
     Object.assign(report, { stage, checkpointAt: new Date().toISOString() });
     await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2));
@@ -98,6 +105,7 @@ async function main() {
     let context = await browser.newContext({ viewport: { width: 1700, height: 1200 } });
     let page = await context.newPage();
     const errors: string[] = [];
+    report.browserErrors = errors;
     const recordErrors = () => page.on("pageerror", (error: Error) => errors.push(error.message));
     recordErrors();
     page.setDefaultTimeout(30_000);
@@ -350,6 +358,58 @@ async function main() {
     assert.equal(await page.locator(".native-artifact-card canvas").count(), 0, "Inactive cards must show saved bitmaps rather than retain live canvases");
     await checkpoint("real-fixed-revision-card-previews-loaded");
     await page.screenshot({ path: resolve(output, "05-ai-and-versioned-resources.png") });
+    for (const { kind, choice, prompt } of [
+      { kind: "scene", choice: "auto", prompt: "创建一张3D的户型图，200平" },
+      { kind: "poster", choice: "auto", prompt: "创建一张秋日艺术展海报" },
+      { kind: "scene", choice: "scene", prompt: "为房产网站制作一个户型展示，原木风" },
+      { kind: "poster", choice: "poster", prompt: "用于活动网站，秋日艺术展主视觉" },
+    ] as const) {
+      const before = new Set((await read()).prototypes.map(item => item.elementId));
+      await page.getByLabel("Generation options", { exact: true }).click();
+      await page.getByLabel("Prompt scope", { exact: true }).selectOption("canvas");
+      await page.getByRole("combobox", { name: "Output type", exact: true }).selectOption(choice);
+      await page.locator('textarea[name="canvas-prompt"]').fill(prompt);
+      if (await page.getByRole("button", { name: "Send prompt", exact: true }).isDisabled()) {
+        await page.screenshot({ path: resolve(output, "chat-generation-before-submit.png") });
+        await writeFile(resolve(output, "chat-generation-before-submit.txt"), await page.locator("body").innerText());
+      }
+      await page.getByRole("button", { name: "Send prompt", exact: true }).click();
+      const generated = await until(read, value => value.prototypes.some(item => !before.has(item.elementId)), `chat generates ${kind}`);
+      const added = generated.prototypes.find(item => !before.has(item.elementId))!;
+      assert.equal(added.revision.document.kind, kind, "Chat must preserve the requested native artifact type");
+      await page.reload({ waitUntil: "domcontentloaded" });
+      if (kind === "scene") {
+        await openScene(added.elementId);
+        await page.getByRole("button", { name: "选择 200m² floor", exact: true }).waitFor();
+      } else {
+        await openPoster(added.elementId);
+        await page.getByTestId("poster-editor").getByRole("button", { name: "图层", exact: true }).click();
+        await page.getByTestId("poster-editor").getByText("Headline", { exact: true }).first().waitFor();
+      }
+      await page.screenshot({ path: resolve(output, `06-chat-generated-${kind}-${choice}.png`) });
+      await closeEditor();
+      await checkpoint(`chat-generated-${kind}-${choice}-persisted-and-reopened`);
+    }
+    await checkpoint("chat-generates-native-scene-and-poster-through-real-http-and-reload");
+    for (const kind of ["scene", "poster"] as const) {
+      await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+      const chooser = page.getByRole("combobox", { name: "Output type", exact: true });
+      assert.deepEqual(await chooser.locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)), ["auto", "design", "prototype", "poster", "scene"]);
+      await chooser.selectOption(kind);
+      await page.getByRole("textbox", { name: "Creation prompt", exact: true }).fill(kind === "scene" ? "为房产网站制作一个户型展示，原木风" : "用于活动网站，秋日艺术展主视觉");
+      await page.screenshot({ path: resolve(output, `07-home-output-${kind}.png`) });
+      const previousCanvasId = new URL(page.url()).searchParams.get("canvasId");
+      await page.getByRole("button", { name: "Create session", exact: true }).click();
+      await page.waitForFunction(previous => { const current = new URL(location.href).searchParams.get("canvasId"); return current !== null && current !== previous; }, previousCanvasId);
+      const canvasId = new URL(page.url()).searchParams.get("canvasId")!;
+      const generated = await until(() => api<Workspace>(`/workspace?boardId=${encodeURIComponent(canvasId)}`), value => value.prototypes.length === 1, `home output choice creates ${kind}`);
+      assert.equal(generated.prototypes[0]!.revision.document.kind, kind, "Home output selection must override App keywords");
+      await page.reload({ waitUntil: "domcontentloaded" });
+      if (kind === "scene") await openScene(generated.prototypes[0]!.elementId);
+      else await openPoster(generated.prototypes[0]!.elementId);
+      await closeEditor();
+    }
+    await checkpoint("home-explicit-native-output-choices-persist-and-reload");
     assert.deepEqual(errors, [], "No uncaught browser runtime errors");
     Object.assign(report, { status: "passed", sourceRevision: initialRevision.revisionId, savedRevision: saved.revisionId, resourceHash: resource.hash, historicalForkArtifact: fork.revision.artifactId, derivedPoster: converted.revision.artifactId, derivedSourceRevision: origin.source.revisionId, derivedPngHash: origin.imageHash, aiSceneRevision: aiScene.revisionId, modelHttpCalls: modelHttp.calls.length, sdkRealHttp: true, nativeRunnerRealHttp: true, fixedRevisionCardPreviews: true, exported, finalPlacementCount: (await read()).prototypes.length });
     await checkpoint("native-resource-browser-acceptance-passed");

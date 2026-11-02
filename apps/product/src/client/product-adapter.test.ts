@@ -5,6 +5,8 @@ import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProduct
 import { generationPlaceholderForKind, type GenerationProgressUpdate } from "./model";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { PrototypeGenerationProgress } from "./generation-progress";
+import { emptyNativeGenerationDocument } from "../../../../packages/product-runtime/src/native-artifact-generation.js";
+import { nativeGenerationFixture } from "../../../../scripts/test-support/native-generation.js";
 import { createInitialWorkspaceState, prototypeMutationTarget, workspaceReducer } from "./workspace-state";
 
 const revision = {
@@ -67,6 +69,30 @@ function response(body: unknown, status = 200) {
 }
 
 const generationMeta = { boardId: "board-demo", boardRevision: 7, contextRevisionId: "context-demo" };
+
+it.each(["scene", "poster"] as const)("routes %s from home and Canvas and preserves its native document", async kind => {
+  const prompt = kind === "scene" ? "创建一张3D的户型图，200平" : "创建一张艺术展海报";
+  const seed = emptyNativeGenerationDocument({ kind, intent: prompt, prototypeId: "native", now: "2026-11-02T00:00:00.000Z" });
+  const document = nativeGenerationFixture({ document: seed, intent: prompt, now: seed.createdAt, editScope: { scope: "document", pageId: "", objectIds: [] } }).document;
+  for (const transport of ["http", "local"] as const) {
+    const sent: Record<string, unknown>[] = [];
+    const fetch = async (_url: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return response(transport === "http" ? { ...generationMeta, drafts: [{ generationId: "native-generation", revision: { revisionId: "native-r1", revisionNumber: 1, status: "draft", document }, placement: { elementId: "native-placement", elementRevision: 1 } }] } : { document, providerId: "fixture" });
+    };
+    const adapter = transport === "http" ? createHttpProductAdapter({ fetch }) : createLlmProductAdapter({ fetch });
+    const snapshot = await adapter.createWorkspace({ intent: prompt, preset: "custom", customOutput: "software-diagram", placeholderId: "pending", anchor: { x: 0, y: 0 } });
+    const result = await adapter.generate({ prompt, scope: "canvas", placeholderId: "pending-2", anchor: { x: 100, y: 0 }, selectedNodeIds: [] });
+    expect(sent.map(body => body[transport === "http" ? "kind" : "artifactKind"])).toEqual([kind, kind]);
+    expect(snapshot.prototypes[0]).toMatchObject({ kind, document });
+    expect(result.prototype).toMatchObject({ kind, document });
+  }
+});
+
+it("rejects a diagram returned for a requested native artifact", async () => {
+  const adapter = createLlmProductAdapter({ fetch: async () => response({ document: diagramRevision.document }) });
+  await expect(adapter.generate({ prompt: "创建3D户型图", scope: "canvas", placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] })).rejects.toThrow("native type");
+});
 const completedWithWarnings: PrototypeGenerationProgress = {
   steps: [{ id: "search", label: "Search references", status: "skipped" }, { id: "build", label: "Build the draft", status: "complete" }], sources: [],
   warnings: [{ code: "generation_web_search_incomplete", message: "Web search did not complete. Online information could not be verified.", stepId: "search" }],

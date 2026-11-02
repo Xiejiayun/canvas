@@ -1,5 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
+import { nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
+import { persistDesktopNativeGeneration } from "./desktop-native-generation";
 import type { ArtifactReferencePin, ProjectContextRevision } from "@societas/project-context";
 
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
@@ -21,7 +23,8 @@ import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { canReloadFailedInitialGeneration, createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, prototypeMutationTarget, workspaceReducer, type WorkspaceState } from "./workspace-state";
 import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 import { clearWorkspaceBrowserCache } from "./workspace-browser-cache";
-import type { GenerationPurposeChoice } from "./GenerationPurposeControl";
+import type { GenerationOutputChoice } from "./GenerationPurposeControl";
+import { generationOutputSelection } from "./generation-output";
 import { generationImageReferences, type GenerationImageAttachment, type GenerationImageReference } from "./generation-image-attachments";
 import { createCanvasSessionsClient, withBoardScope, type CanvasSession } from "./canvas-sessions";
 import { HomePage as IntentEntry } from "./HomePage";
@@ -90,6 +93,7 @@ function initialWorkspaceView(): WorkspaceView {
 // eslint-disable-next-line react-refresh/only-export-components -- prompt routing has direct regression coverage
 export function recommendedPreset(intent: string): EntryPreset | undefined {
   const normalized = intent.toLowerCase();
+  if (nativeKindForIntent(intent) !== undefined) return "custom";
   if (diagramTypeForIntent(intent) !== undefined || normalized.includes("diagram")) return "custom";
   if (normalized.includes("mobile") || normalized.includes("ios") || normalized.includes("android") || /手机|移动端|安卓|小程序/u.test(intent)) return "mobile";
   if (normalized.includes("web") || normalized.includes("dashboard") || normalized.includes("website")) return "web";
@@ -227,7 +231,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const resumingGenerations = useRef(new Set<string>());
   useEffect(() => { recoveryWorkspace.current = state; }, [state]);
   const [entryImages, setEntryImages] = useState<GenerationImageAttachment[]>([]), [entryImagesBusy, setEntryImagesBusy] = useState(false);
-  const [entryPurpose, setEntryPurpose] = useState<GenerationPurposeChoice>("auto");
+  const [entryPurpose, setEntryPurpose] = useState<GenerationOutputChoice>("auto");
   useEffect(() => {
     if (accountActorId === undefined || accountProjectId === undefined || isCanvasDesktop()) return;
     return () => {
@@ -616,7 +620,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return () => window.clearTimeout(timer);
   }, [adapter, effectiveWorkspaceAccess, state.sessionId, state.projectId, state.boardId, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
 
-  const startWorkspace = (intent: string, preset: EntryPreset) => {
+  const startWorkspace = (intent: string) => {
     if (openingSession || entryImagesBusy) return;
     if (usesWebCanvases && pendingCanvasChanges) {
       setNavigationMessage("Open the current canvas and finish saving it before starting another canvas.");
@@ -630,12 +634,17 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     candidateApplyRequest.current += 1;
     candidateApplyInFlight.current = undefined;
     const inferredDiagramType = diagramTypeForIntent(intent);
+    const inferredPreset = recommendedPreset(intent) ?? "web";
+    const selectedOutput = generationOutputSelection(entryPurpose, inferredPreset === "custom" ? nativeKindForIntent(intent) ?? inferredDiagramType ?? "diagram" : inferredPreset);
+    const preset: EntryPreset = selectedOutput.kind === "web" || selectedOutput.kind === "mobile" ? selectedOutput.kind : "custom";
+    const nativeKind = selectedOutput.kind === "poster" || selectedOutput.kind === "scene" ? selectedOutput.kind : undefined;
     const placeholderId = nextClientId("prototype");
     const navigationRequest = usesWebCanvases ? invalidateCanvasNavigation() : canvasNavigationRequest.current;
     const anchor = { x: 0, y: 0 };
     const request = {
       intent,
-      ...(entryPurpose === "auto" ? {} : { purpose: entryPurpose }),
+      ...(nativeKind === undefined ? {} : { artifactKind: nativeKind }),
+      ...(selectedOutput.purpose === undefined ? {} : { purpose: selectedOutput.purpose }),
       ...(entryImages.length === 0 ? {} : { referenceImages: entryImages, imageReferences: generationImageReferences(entryImages) }),
       preset,
       ...(preset !== "custom" ? {} : {
@@ -648,10 +657,21 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       onInteraction: (interaction: GenerationInteraction) => { if (navigationRequest === canvasNavigationRequest.current) receiveGenerationInteraction(placeholderId, interaction); },
     };
     setWorkspaceView("canvas");
-    dispatch({ type: "enterWorkspace", placeholderId, anchor, kind: preset === "custom" ? inferredDiagramType ?? "diagram" : preset });
+    dispatch({ type: "enterWorkspace", placeholderId, anchor, kind: selectedOutput.kind });
     let createdCanvasId: string | undefined;
     const create = async () => {
-      if (!usesWebCanvases) return adapter.createWorkspace(request);
+      if (!usesWebCanvases) {
+        const snapshot = await adapter.createWorkspace(request);
+        const prototype = snapshot.prototypes[0];
+        if (isCanvasDesktop() && prototype !== undefined && (prototype.kind === "poster" || prototype.kind === "scene")) {
+          const sessionId = window.crypto.randomUUID();
+          await window.canvasDesktop!.sessions.save({ sessionId, snapshot: { ...snapshot, prototypes: [] } });
+          const saved = await persistDesktopNativeGeneration(window.canvasDesktop!, sessionId, prototype);
+          if (navigationRequest === canvasNavigationRequest.current) { activeDesktopProjectId.current = snapshot.projectId; setActiveDesktopSessionId(sessionId); }
+          return { ...snapshot, boardId: saved.boardId, boardRevision: saved.boardRevision, prototypes: [saved.prototype] };
+        }
+        return snapshot;
+      }
       const canvas = await canvasSessions.create({ canvasId: window.crypto.randomUUID(), title: intent.trim().slice(0, 42) || "Untitled canvas", intent });
       if (navigationRequest !== canvasNavigationRequest.current) return undefined;
       createdCanvasId = canvas.canvasId;
@@ -683,7 +703,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const createWorkspace = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const intent = state.intent.trim();
-    startWorkspace(intent, entryPurpose === "auto" ? recommendedPreset(intent) ?? "web" : recommendedPreset(intent) === "mobile" ? "mobile" : "web");
+    startWorkspace(intent);
   };
 
   const rejectLifecycle = (error: unknown) => {
@@ -801,7 +821,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return true;
   };
 
-  const submitPrompt = ({ prompt, artifactReferences, referenceImages = [], purpose }: PromptSubmission) => {
+  const submitPrompt = ({ prompt, artifactReferences, referenceImages = [], purpose, artifactKind: selectedKind }: PromptSubmission) => {
     const navigation = canvasNavigationRequest.current;
     const targetError = scopedPromptTargetError(state);
     if (targetError !== undefined) {
@@ -816,7 +836,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     ) return;
     const localEdit = selected !== undefined && (state.promptScope === "prototype" || state.promptScope === "page" || state.promptScope === "selection") ? selected : undefined;
     const preset = recommendedPreset(prompt);
-    const artifactKind = preset === "mobile" || preset === "web" ? preset : purpose === undefined ? diagramTypeForIntent(prompt) ?? "diagram" : "web";
+    const { kind: artifactKind } = generationOutputSelection(selectedKind ?? purpose ?? "auto", nativeKindForIntent(prompt) ?? (preset === "mobile" || preset === "web" ? preset : diagramTypeForIntent(prompt) ?? "diagram"));
     const presentation = localEdit === undefined
       ? generationPlaceholderForKind(artifactKind)
       : { label: localEdit.title, size: prototypeSize(localEdit) };
@@ -844,13 +864,21 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       ...(referenceImages.length === 0 ? {} : { referenceImages, imageReferences: generationImageReferences(referenceImages) }),
       onProgress: (phase) => { if (navigation === canvasNavigationRequest.current) dispatch({ type: "generationProgressed", placeholderId, phase }); },
       onInteraction: (interaction) => { if (navigation === canvasNavigationRequest.current) receiveGenerationInteraction(placeholderId, interaction); },
+    }).then(async result => {
+      if (isCanvasDesktop() && (result.prototype.kind === "poster" || result.prototype.kind === "scene")) {
+        if (activeDesktopSessionId === undefined) throw new Error("Wait for the Canvas to finish saving before generating native content.");
+        if (latestDesktopSave.current !== undefined) await persistDesktopSession(latestDesktopSave.current);
+        await desktopSaveQueue.current;
+        return persistDesktopNativeGeneration(window.canvasDesktop!, activeDesktopSessionId, result.prototype);
+      }
+      return result;
     }).then(
       (result) => afterNextPaint(() => { if (navigation === canvasNavigationRequest.current) dispatch({
         ...(localEdit === undefined ? { type: "generationResolved" as const } : { type: "artifactEditResolved" as const, basePrototype: localEdit }),
         placeholderId,
         ...result,
         prompt: { id: nextClientId("conversation"), role: "user", text: prompt, createdAt: new Date().toISOString() },
-        response: { id: nextClientId("conversation"), role: "assistant", text: localEdit === undefined ? `Created ${result.prototype.title} as an editable Draft.` : `Updated ${result.prototype.title}. You can undo this edit.`, createdAt: new Date().toISOString() },
+        response: { id: nextClientId("conversation"), role: "assistant", text: localEdit === undefined ? `Created ${result.prototype.title} as an editable ${result.prototype.kind === "scene" ? "3D Scene" : result.prototype.kind === "poster" ? "Poster" : "Draft"}.` : `Updated ${result.prototype.title}. You can undo this edit.`, createdAt: new Date().toISOString() },
       }); }),
       (error: unknown) => { if (navigation === canvasNavigationRequest.current) dispatch({ type: "generationFailed", placeholderId, message: error instanceof Error ? error.message : "Generation failed." }); },
     );

@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
 import { isDiagramType, parseHtmlAppPurpose } from "@societas/prototype-artifacts";
+import { generateRequestedArtifact } from "@societas/product-runtime";
 import { parseArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import { ARTIFACT_CAPABILITIES_HEADER, ArtifactCompatibilityError, parseArtifactCapabilitiesHeader } from "@societas/product-runtime/artifact-compatibility";
 import { parsePrototypeGenerationImages } from "@societas/product-runtime/generation-images";
@@ -762,9 +763,9 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
       const purpose = parseHtmlAppPurpose(body["purpose"]);
       if (typeof intent !== "string" || intent.trim() === "" || intent.length > 20_000) throw new TypeError("Prototype intent is invalid.");
       if (typeof prototypeId !== "string" || prototypeId.trim() === "" || prototypeId.length > 320) throw new TypeError("Prototype id is invalid.");
-      if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind)) throw new TypeError("Requested prototype kind is unsupported.");
+      if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && artifactKind !== "scene" && artifactKind !== "poster" && !isDiagramType(artifactKind)) throw new TypeError("Requested prototype kind is unsupported.");
       const artifactEdit = body["artifactEdit"] === undefined ? undefined : parseArtifactEditInput(body["artifactEdit"], prototypeId.trim(), artifactKind);
-      const result = await new OpenAiPrototypeGenerationProvider({
+      const result = await generateRequestedArtifact(new OpenAiPrototypeGenerationProvider({
         baseUrl: settings.baseUrl,
         model: settings.model,
         timeoutMs: settings.timeoutMs,
@@ -773,7 +774,7 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
         providerId: "user-ephemeral-model",
         fetchImpl,
         ...(htmlAppInspector === undefined ? {} : { htmlAppInspector }),
-      }).generate({ kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), ...(purpose === undefined ? {} : { purpose }), ...(body["referenceImages"] === undefined ? {} : { referenceImages: parsePrototypeGenerationImages(body["referenceImages"]) }), now: new Date().toISOString(), signal: controller.signal, ...(artifactEdit === undefined ? {} : { artifactEdit }) });
+      }), { kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), ...(purpose === undefined ? {} : { purpose }), ...(body["referenceImages"] === undefined ? {} : { referenceImages: parsePrototypeGenerationImages(body["referenceImages"]) }), now: new Date().toISOString(), signal: controller.signal, ...(artifactEdit === undefined ? {} : { artifactEdit }) });
       return reply.code(200).send(result);
     } catch (error) {
       return reply.code(error instanceof TypeError ? 400 : 502).send({ error: error instanceof GenerationFailure ? generationFailureDetails(error) : { message: error instanceof Error ? error.message : "Prototype generation failed." } });

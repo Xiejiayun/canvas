@@ -19,3 +19,17 @@ export const ARTIFACT_CLIENT_CAPABILITIES: ArtifactClientCapabilities = Object.f
 export function isArtifactKind(value: unknown): value is ArtifactKind {
   return typeof value === "string" && Object.hasOwn(ARTIFACT_METADATA, value);
 }
+
+export type NativeGenerationKind = "poster" | "scene";
+export function isNativeGenerationKind(value: unknown): value is NativeGenerationKind {
+  return value === "poster" || value === "scene";
+}
+
+/** Recognize the requested deliverable, before falling back to a generic diagram. */
+export function nativeKindForIntent(intent: string): NativeGenerationKind | undefined {
+  // An App about posters or 3D models is still an App. A 3D-styled poster is a Poster.
+  if (/网站|网页|小程序|移动端|仪表盘|\b(?:app|website|webpage|dashboard|ui|interface)\b/i.test(intent)) return undefined;
+  if (/海报|招贴|宣传单|\b(?:posters?|flyers?)\b/i.test(intent)) return "poster";
+  if (/3\s*d|三维|立体|\b(?:3-dimensional|three-dimensional|scene|glb|gltf)\b/i.test(intent)) return "scene";
+  return undefined;
+}

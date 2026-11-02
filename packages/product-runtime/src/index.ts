@@ -35,6 +35,7 @@ export * from "./research-folder-synthesis-provider.js";
 export * from "./research-url-importer.js";
 export * from "./youtube-transcript-importer.js";
 export * from "./prototype-generation-provider.js";
+export * from "./native-artifact-generation.js";
 export * from "./html-app-inspector.js";
 export * from "./generation-images.js";
 export * from "./prototype-semantic-edit-provider.js";

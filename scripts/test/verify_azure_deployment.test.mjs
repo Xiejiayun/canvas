@@ -73,12 +73,14 @@ test("accepts healthy Product, Google auth, and MCP contracts", async (context) 
   context.after(async () => Promise.all([product.close(), mcp.close()]));
 
   const logs = [];
+  // These assertions verify response contracts, not localhost startup latency.
+  // Leave room for cold fetch initialization on shared CI hosts.
   await verifyAzureDeployment({
     productUrl: product.url,
     mcpUrl: mcp.url,
-    timeoutMs: 500,
+    timeoutMs: 5_000,
     intervalMs: 10,
-    requestTimeoutMs: 200,
+    requestTimeoutMs: 2_000,
   }, { log: (message) => logs.push(message) });
   assert.match(logs.at(-1), /passed on attempt 1/u);
 });
@@ -95,9 +97,9 @@ test("retries while a revision is starting", async (context) => {
   await verifyAzureDeployment({
     productUrl: product.url,
     mcpUrl: mcp.url,
-    timeoutMs: 500,
+    timeoutMs: 5_000,
     intervalMs: 5,
-    requestTimeoutMs: 200,
+    requestTimeoutMs: 2_000,
   }, { log() {} });
   assert.equal(readyAttempts, 2);
 });

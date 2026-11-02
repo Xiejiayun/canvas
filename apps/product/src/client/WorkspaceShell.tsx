@@ -29,7 +29,7 @@ import type { AuthUser } from "./auth-client";
 import type { GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import { GeneratedSourceFiles } from "./GeneratedSourceFiles";
 import { GenerationImageAttachments, type GenerationImageAttachmentsProps } from "./GenerationImageAttachments";
-import { GenerationPurposeControl, type GenerationPurposeChoice } from "./GenerationPurposeControl";
+import { GenerationOutputControl, GenerationPurposeControl, type GenerationOutputChoice } from "./GenerationPurposeControl";
 import { HtmlDesignPagePicker } from "./HtmlDesignPagePicker";
 import { htmlDesignPagePath, htmlDesignPreviewDocument } from "./html-design-pages";
 import type { GenerationImageAttachment } from "./generation-image-attachments";
@@ -87,6 +87,7 @@ export type ProjectMemoryDraft = Pick<
 export type ProjectMemoryStatus = "idle" | "loading" | "saving" | "saved" | "conflict" | "error";
 
 export interface PromptSubmission {
+  artifactKind?: "poster" | "scene";
   purpose?: "design" | "prototype";
   referenceImages?: GenerationImageAttachment[];
   prompt: string;
@@ -227,7 +228,10 @@ function referenceQuery(prompt: string): string | undefined {
 
 function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, generationImageUpload, inputRef, readOnly = false }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants" | "generationImageUpload"> & { inputRef: RefObject<HTMLTextAreaElement | null>; readOnly?: boolean }) {
   const [prompt, setPrompt] = useState("");
-  const [purpose, setPurpose] = useState<GenerationPurposeChoice>("auto");
+  const [output, setOutput] = useState<GenerationOutputChoice>("auto");
+  const creating = state.promptScope === "canvas" || state.promptScope === "generate-here";
+  const purpose = output === "design" || output === "prototype" ? output : "auto";
+  const artifactKind = creating && (output === "scene" || output === "poster") ? output : undefined;
   const [images, setImages] = useState<GenerationImageAttachment[]>([]), [imagesBusy, setImagesBusy] = useState(false);
   const [references, setReferences] = useState<ArtifactReferencePin[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -278,7 +282,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   const totalEstimatedTokens = (promptContext?.estimatedTokens ?? 0) + Math.ceil((prompt.length + scopeDescription.length) / 4);
   const optionsSummary = [
     state.promptScope === "canvas" ? undefined : { prototype: "Prototype", page: "Page", selection: "Selection", "generate-here": "Here" }[state.promptScope],
-    purpose === "auto" ? undefined : purpose === "design" ? "Design" : "Interactive",
+    artifactKind === "scene" ? "3D Scene" : artifactKind === "poster" ? "Poster" : purpose === "auto" ? undefined : purpose === "design" ? "Design" : "Interactive",
   ].filter(Boolean).join(" · ") || "Options";
 
   const addReference = (prototype: Prototype) => {
@@ -294,7 +298,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (readOnly || imagesBusy || prompt.trim() === "") return;
-    onPrompt({ prompt: prompt.trim(), artifactReferences: resolvedReferences, ...(purpose === "auto" ? {} : { purpose }), ...(images.length === 0 ? {} : { referenceImages: images }) });
+    onPrompt({ prompt: prompt.trim(), artifactReferences: resolvedReferences, ...(artifactKind === undefined ? {} : { artifactKind }), ...(purpose === "auto" ? {} : { purpose }), ...(images.length === 0 ? {} : { referenceImages: images }) });
     setImages([]);
     setPrompt("");
     setReferences([]);
@@ -313,7 +317,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
       <details ref={optionsRef} className="chatbox-options" onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
         <summary aria-label="Generation options" title={optionsSummary === "Options" ? "Generation options" : `Generation options · ${optionsSummary}`}><Settings2 size={14} /><span>{optionsSummary}</span><ChevronDown size={12} /></summary>
         <div className="chatbox-options-panel">
-          <GenerationPurposeControl value={purpose} onChange={setPurpose} disabled={readOnly || agentActive} savedPurpose={isHtmlPrototype(selected) && state.promptScope !== "canvas" && state.promptScope !== "generate-here" ? selected.html.purpose ?? "prototype" : undefined} />
+          {creating ? <GenerationOutputControl value={output} onChange={setOutput} disabled={readOnly || agentActive} /> : <GenerationPurposeControl value={purpose} onChange={setOutput} disabled={readOnly || agentActive} savedPurpose={isHtmlPrototype(selected) ? selected.html.purpose ?? "prototype" : undefined} />}
           <label className="chatbox-target"><span>Target</span><span className="prompt-scope"><select name="prompt-scope" value={state.promptScope} onChange={(event) => dispatch({ type: "setPromptScope", scope: event.target.value as PromptScope })} aria-label="Prompt scope">
             <option value="canvas">Canvas</option><option value="prototype">Prototype</option><option value="page" disabled={isHtmlPrototype(selected)}>Page</option><option value="selection" disabled={isHtmlPrototype(selected)}>Selection</option><option value="generate-here">Here</option>
           </select><ChevronDown size={13} /></span></label>

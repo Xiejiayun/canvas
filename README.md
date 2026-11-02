@@ -16,6 +16,16 @@ and APIs for workflow and agent integrations.
 - **Create and refine Apps.** Generate native HTML/CSS/JavaScript from a prompt
   or image reference. Choose Design for static layouts or Prototype for working
   interactions; Auto defaults new Web/Mobile Apps to Prototype.
+- **Generate native Posters and 3D Scenes.** Describe a poster or 3D scene in the
+  home or Canvas composer. These requests create editable Poster layers or Scene
+  geometry, with their native editors, instead of falling back to a diagram.
+  Choose Poster or 3D Scene in the output selector to set the type explicitly;
+  Auto infers it from the prompt, while the App options select Design or Prototype.
+  Text briefs use built-in fonts, vector artwork and primitive 3D geometry;
+  attached-image generation is currently rejected explicitly. Add imported media
+  through the native editor. Generated geometry is a design concept, not a CAD
+  or construction document. Empty or wrong-kind results fail validation. Hosted
+  generation retains a native checkpoint for resume if saving is interrupted.
 - **Edit the actual artifact.** Change page content and styling visually, edit
   source files, or ask Canvas for a scoped change. Preview interactions in a
   sandbox and select desktop/mobile viewports and device frames.

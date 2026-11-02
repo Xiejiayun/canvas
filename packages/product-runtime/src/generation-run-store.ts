@@ -76,6 +76,8 @@ export function generationRunView(run: GenerationRunRecord, actorId?: string): R
 }
 
 export interface GenerationRunExecution {
+  fence?: GenerationCommitFence;
+  beforeCommit?(): Promise<void>;
   run?: GenerationRunRecord;
   signal?: AbortSignal;
   onProgress?: (progress: PrototypeGenerationProgress) => void;
@@ -114,6 +116,8 @@ export async function executeDurableGeneration(
   try {
     const response = await execute({
       run: claimed.run, signal: executionSignal,
+      fence: { ...input, token },
+      async beforeCommit() { await pending; executionSignal.throwIfAborted(); },
       onProgress(progress) {
         const saved = structuredClone(progress);
         void enqueue(async () => {
@@ -144,6 +148,22 @@ export async function executeDurableGeneration(
     try { await store.finish(input, input.generationId, token, "interrupted", failure); } catch { /* A newer owner must retain its lease and state. */ }
     return { statusCode: error instanceof GenerationRunError ? 409 : 503, body: { rejection: failure } };
   } finally { clearInterval(heartbeat); }
+}
+
+export interface GenerationCommitFence extends GenerationRunScope { generationId: string; token: string }
+
+/** Native placement and completion share the lease-fenced transaction. */
+export async function commitNativeGeneration<T>(sql: SqlClient, fence: GenerationCommitFence | undefined, mutate: (sql: SqlClient) => Promise<T>): Promise<T> {
+  if (fence === undefined) return mutate(sql);
+  return sql.transaction(async tx => {
+    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`canvas-lifecycle:${JSON.stringify(scopeValues(fence))}`]);
+    const values = [...scopeValues(fence, fence.generationId), fence.token];
+    const locked = await tx.query(`SELECT generation_id FROM canvas_generation_run WHERE ${runWhere} AND owner_token = $5 AND status = 'running' AND lease_expires_at > clock_timestamp() FOR UPDATE`, values);
+    if (locked.rowCount !== 1) throw new GenerationRunError("generation_lease_lost", "The task was taken over by another server. Reload its saved progress.");
+    const result = await mutate(bindSqlClientToTransaction(tx));
+    await tx.query(`UPDATE canvas_generation_run SET status = 'completed', failure = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() WHERE ${runWhere} AND owner_token = $5`, values);
+    return result;
+  });
 }
 
 /** Generation ownership is fenced in PostgreSQL, including the final Board transaction. */

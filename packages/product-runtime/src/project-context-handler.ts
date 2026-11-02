@@ -76,7 +76,8 @@ export function createProjectContextHandler(
   return async (raw: unknown): Promise<HandlerResponse> => {
     try {
       const request = record(raw, "request");
-      exact(request, ["method", "path", "body"], "request");
+      // Native-capable clients attach this transport metadata to every API request.
+      exact(request, ["method", "path", "body", "artifactCapabilities"], "request");
       const method = requiredString(request["method"], "request.method");
       const path = requiredString(request["path"], "request.path");
       const projectId = route(path);

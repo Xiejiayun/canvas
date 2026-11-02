@@ -91,7 +91,9 @@ function localCommand(file, args, cwd) {
 }
 
 function archiveSource(root, head, archivePath) {
-  localCommand("git", ["archive", "--format=tar", `--output=${archivePath}`, head], root);
+  // Match committed bytes on Windows too; checkout line-ending conversion must
+  // not change the scripts whose hashes are bound into the release plan.
+  localCommand("git", ["-c", "core.autocrlf=false", "archive", "--format=tar", `--output=${archivePath}`, head], root);
 }
 
 function extractSource(archivePath, directory) {

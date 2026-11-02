@@ -118,7 +118,7 @@ it("submits an edit against the new board revision immediately after generating 
     expect(await composer.getByText(/paste images into the prompt|0\/4/).count()).toBe(0);
     expect((await composer.boundingBox())?.height).toBeLessThan(180);
     await options.click();
-    expect(await page.getByRole("combobox", { name: "App output", exact: true }).isVisible()).toBe(true);
+    expect(await page.getByRole("combobox", { name: "Output type", exact: true }).isVisible()).toBe(true);
     await page.getByRole("button", { name: /Context preview/ }).click();
     await page.getByText("Create editable architecture diagrams", { exact: false }).waitFor();
     await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("canvas");

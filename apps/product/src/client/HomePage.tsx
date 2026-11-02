@@ -6,7 +6,7 @@ import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { CanvasThumbnail } from "./CanvasThumbnail";
 import { CanvasDeleteDialog } from "./CanvasDeleteDialog";
 import { GenerationImageAttachments, type GenerationImageAttachmentsProps } from "./GenerationImageAttachments";
-import { GenerationPurposeControl, type GenerationPurposeChoice } from "./GenerationPurposeControl";
+import { GenerationOutputControl, type GenerationOutputChoice } from "./GenerationPurposeControl";
 import type { GenerationImageAttachment } from "./generation-image-attachments";
 import { canvasCategoryCounts, canvasUpdatedLabel, compactCanvasTitle, readCanvasFavorites, writeCanvasFavorites, type HomeCategory, type HomeSession } from "./home-library";
 import type { WorkspaceSnapshot } from "./model";
@@ -37,8 +37,8 @@ export interface HomePageProps {
   onImagesBusyChange?(busy: boolean): void;
   imageUpload?: GenerationImageAttachmentsProps["upload"];
   imagesBusy?: boolean;
-  purpose?: GenerationPurposeChoice;
-  onPurposeChange?(purpose: GenerationPurposeChoice): void;
+  purpose?: GenerationOutputChoice;
+  onPurposeChange?(purpose: GenerationOutputChoice): void;
   libraryScope?: string;
 }
 
@@ -181,7 +181,7 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession,
           <textarea ref={composer} required name="creation-prompt" autoComplete="off" rows={3} value={state.intent} disabled={openingSession} onChange={event => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!imagesBusy && !openingSession) event.currentTarget.form?.requestSubmit(); } }} placeholder="描述你的想法，或添加一张参考图…" aria-label="Creation prompt" />
           <div className="home-composer-toolbar">
             {onImagesChange === undefined ? <span /> : <GenerationImageAttachments images={images} onChange={onImagesChange} onBusyChange={onImagesBusyChange} upload={imageUpload} disabled={openingSession} pasteTargetRef={composer} compact locale="zh" />}
-            {onPurposeChange === undefined ? null : <GenerationPurposeControl value={purpose} onChange={onPurposeChange} disabled={openingSession || imagesBusy} compact locale="zh" />}
+            {onPurposeChange === undefined ? null : <GenerationOutputControl value={purpose} onChange={onPurposeChange} disabled={openingSession || imagesBusy} compact locale="zh" />}
             <button className="home-create" type="submit" disabled={!state.intent.trim() || openingSession || imagesBusy} aria-label="Create session" title="开始创建 · Ctrl / ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">{openingSession ? <LoaderCircle size={16} className="home-spinner" aria-hidden="true" /> : null}<span>{imagesBusy ? "准备图片…" : openingSession ? "正在打开…" : "开始创建"}</span><ArrowUpRight size={17} aria-hidden="true" /></button>
           </div>
         </form>

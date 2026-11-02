@@ -3,7 +3,9 @@ import {
   type SaveUserModelConnectionInput,
   type StoredUserModelConnection,
 } from "@societas/persistence-postgres";
-import { isDiagramType, parseHtmlAppPurpose, type DemoGenerationKind } from "@societas/prototype-artifacts";
+import { isDiagramType, parseHtmlAppPurpose } from "@societas/prototype-artifacts";
+import { isNativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
+import { generateRequestedArtifact } from "./native-artifact-generation.js";
 import { parseArtifactEditInput } from "./artifact-edit-input.js";
 
 import type { ProductRequestIdentity } from "./google-auth-store.js";
@@ -18,7 +20,7 @@ import {
   type PublicModelConnection,
   type ModelEndpointResolver,
 } from "./model-connection.js";
-import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationInput, type PrototypeGenerationProgress, type PrototypeGenerationProvider } from "./prototype-generation-provider.js";
+import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationProgress, type PrototypeGenerationProvider } from "./prototype-generation-provider.js";
 import { GenerationFailure, generationFailureDetails } from "./generation-failure.js";
 import type { GitHubCopilotConnectionService } from "./github-copilot-connection.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
@@ -203,13 +205,13 @@ export class UserModelConnectionService {
     const artifactKind = input["artifactKind"];
     if (typeof intent !== "string" || intent.trim() === "" || intent.length > 20_000) throw new TypeError("Prototype intent is invalid.");
     if (typeof prototypeId !== "string" || prototypeId.trim() === "" || prototypeId.length > 320) throw new TypeError("Prototype id is invalid.");
-    if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind)) {
+    if (artifactKind !== "mobile" && artifactKind !== "web" && artifactKind !== "diagram" && !isDiagramType(artifactKind) && !isNativeGenerationKind(artifactKind)) {
       throw new TypeError("Requested prototype kind is unsupported.");
     }
-    const generationInput: PrototypeGenerationInput = {
+    const generationInput: Parameters<typeof generateRequestedArtifact>[1] = {
       ...(purpose === undefined ? {} : { purpose }),
       ...(input["referenceImages"] === undefined ? {} : { referenceImages: parsePrototypeGenerationImages(input["referenceImages"]) }),
-      kind: artifactKind as Exclude<DemoGenerationKind, "blank">,
+      kind: artifactKind,
       prototypeId: prototypeId.trim(),
       intent: intent.trim(),
       now: this.#now(),
@@ -218,7 +220,7 @@ export class UserModelConnectionService {
       ...(onProgress === undefined ? {} : { onProgress }),
       ...(onInteraction === undefined ? {} : { onInteraction }),
     };
-    try { return await this.providerFor(actorId).generate(generationInput); }
+    try { return await generateRequestedArtifact(this.providerFor(actorId), generationInput); }
     catch (error) { throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_provider_failed"); }
   }
 }

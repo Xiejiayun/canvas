@@ -7,7 +7,8 @@ import { htmlDesignPages, htmlDesignPagePath, htmlDesignPreviewDocument } from "
 import { HtmlDesignPagePicker } from "./HtmlDesignPagePicker";
 import { HtmlAppCanvas } from "./HtmlAppCanvas";
 import { HtmlContentEditor } from "./HtmlContentEditor";
-import { GenerationPurposeControl } from "./GenerationPurposeControl";
+import { GenerationOutputControl, GenerationPurposeControl } from "./GenerationPurposeControl";
+import { generationOutputSelection } from "./generation-output";
 import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
 
 const document: HtmlPrototypeDocument = { schemaVersion: 1, kind: "html", prototypeId: "design", name: "Page designs", preset: "web", purpose: "design", entrypoint: "index.html", defaultViewport: { width: 1280, height: 800 }, createdAt: "2026-09-14", updatedAt: "2026-09-14",
@@ -74,4 +75,19 @@ it("offers Auto, Design and Prototype with a clear Auto preservation explanation
   expect(markup).toContain('value="prototype"');
   expect(markup).toContain("Keep this App as Design");
   expect(renderToStaticMarkup(<GenerationPurposeControl value="auto" savedPurpose="design" locale="zh" onChange={() => undefined} />)).toContain("保持当前视觉设计稿");
+});
+
+it("offers native output choices and honors explicit selection ahead of automatic routing", () => {
+  const markup = renderToStaticMarkup(<GenerationOutputControl value="scene" locale="zh" onChange={() => undefined} />);
+  expect(markup).toContain('aria-label="Output type"');
+  expect(markup).toContain('value="scene" selected=""');
+  expect(markup).toContain("3D 场景（Scene）");
+  expect(markup).toContain("海报（Poster）");
+  expect(markup).toContain("网页 / App 设计稿");
+  expect(generationOutputSelection("scene", "web")).toEqual({ kind: "scene" });
+  expect(generationOutputSelection("poster", "scene")).toEqual({ kind: "poster" });
+  expect(generationOutputSelection("auto", "scene")).toEqual({ kind: "scene" });
+  expect(generationOutputSelection("auto", "poster")).toEqual({ kind: "poster" });
+  expect(generationOutputSelection("design", "scene")).toEqual({ kind: "web", purpose: "design" });
+  expect(generationOutputSelection("prototype", "mobile")).toEqual({ kind: "mobile", purpose: "prototype" });
 });

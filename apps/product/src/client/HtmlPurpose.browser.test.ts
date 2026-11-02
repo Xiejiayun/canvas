@@ -49,16 +49,17 @@ it("selects output purpose, browses Design pages, and edits the selected page wi
     page.on("pageerror", (error: Error) => { errors.push(error.message); pageErrors.push(error.message); });
     page.on("console", (message: { type(): string; text(): string }) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`http://127.0.0.1:${address.port}/test`);
-    const purpose = page.getByRole("combobox", { name: "App output", exact: true });
-    await purpose.waitFor({ timeout: 15_000 }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
-    expect(await purpose.inputValue()).toBe("auto");
-    await purpose.selectOption("design");
-    expect(await purpose.inputValue()).toBe("design");
-    await purpose.selectOption("prototype");
-    expect(await purpose.inputValue()).toBe("prototype");
+    const outputType = page.getByRole("combobox", { name: "Output type", exact: true });
+    await outputType.waitFor({ timeout: 15_000 }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
+    expect(await outputType.inputValue()).toBe("auto");
+    for (const value of ["design", "prototype", "poster", "scene"]) {
+      await outputType.selectOption(value);
+      expect(await outputType.inputValue()).toBe(value);
+    }
     const output = resolve(root, "../../output/html-app-quality"); mkdirSync(output, { recursive: true });
     await page.screenshot({ path: resolve(output, "purpose-home.png"), animations: "disabled" });
     await page.getByRole("button", { name: "Show workspace", exact: true }).click();
+    const purpose = page.getByRole("combobox", { name: "App output", exact: true });
     expect(await page.locator('.chatbox-options select[aria-label="App output"]').inputValue()).toBe("auto");
     const prompt = page.locator('textarea[name="canvas-prompt"]');
     for (const value of ["auto", "design", "prototype"]) {
@@ -67,6 +68,19 @@ it("selects output purpose, browses Design pages, and edits the selected page wi
     }
     expect((await page.evaluate("window.submissions")).map((value: { purpose?: string }) => value.purpose)).toEqual([undefined, "design", "prototype"]);
     expect(await page.evaluate("Object.hasOwn(window.submissions[0], 'purpose')")).toBe(false);
+    await page.getByLabel("Generation options", { exact: true }).click();
+    await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("canvas");
+    await outputType.selectOption("scene");
+    await prompt.fill("A room in natural wood");
+    await page.getByRole("button", { name: "Send prompt", exact: true }).click();
+    expect(await page.evaluate("window.submissions.at(-1)")).toMatchObject({ artifactKind: "scene" });
+    expect(await page.evaluate("Object.hasOwn(window.submissions.at(-1), 'purpose')")).toBe(false);
+    await page.getByLabel("Generation options", { exact: true }).click();
+    await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("prototype");
+    expect(await purpose.inputValue()).toBe("auto");
+    await prompt.fill("Revise this App");
+    await page.getByRole("button", { name: "Send prompt", exact: true }).click();
+    expect(await page.evaluate("Object.hasOwn(window.submissions.at(-1), 'artifactKind')")).toBe(false);
     const canvasPicker = page.locator('.prototype-chrome select[aria-label="Design page"]');
     await canvasPicker.selectOption("details.html");
     await page.waitForFunction("window.currentState.prototypes[0].activePageId === 'details.html'");
@@ -243,7 +257,7 @@ it("selects output purpose, browses Design pages, and edits the selected page wi
     expect(await page.getByRole("group", { name: "Canvas tools", exact: true }).isVisible()).toBe(true);
     await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
     expect(await page.locator("main.session-canvas").count()).toBe(0);
-    expect(await purpose.isVisible()).toBe(true);
+    expect(await outputType.isVisible()).toBe(true);
     await page.getByRole("button", { name: "Show workflow", exact: true }).click();
     const workflowPurpose = page.getByRole("combobox", { name: "Workflow App output" });
     expect(await workflowPurpose.inputValue()).toBe("prototype");
