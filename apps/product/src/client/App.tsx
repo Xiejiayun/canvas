@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
+import { recoverableLazy } from "./recoverable-lazy";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
 import { nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
 import { persistDesktopNativeGeneration } from "./desktop-native-generation";
@@ -37,9 +38,9 @@ import { nativeEditTaskInput, type NativeEditRequest } from "./native-edit-reque
 import { createCandidateApplyAttempt } from "./candidate-apply-attempt";
 export { HomePage as IntentEntry } from "./HomePage";
 
-const WorkspaceShell = lazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
-const ModelConnectionDialog = lazy(() => import("./ModelConnectionDialog").then((module) => ({ default: module.ModelConnectionDialog })));
-const DesktopAccountDialog = lazy(() => import("./DesktopAccountDialog").then((module) => ({ default: module.DesktopAccountDialog })));
+const WorkspaceShell = recoverableLazy(() => import("./WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })), { title: "工作台", dismissLabel: "返回首页", onDismiss: props => props.onHome() });
+const ModelConnectionDialog = recoverableLazy(() => import("./ModelConnectionDialog").then((module) => ({ default: module.ModelConnectionDialog })), { title: "模型设置", modal: true, onDismiss: props => props.onClose() });
+const DesktopAccountDialog = recoverableLazy(() => import("./DesktopAccountDialog").then((module) => ({ default: module.DesktopAccountDialog })), { title: "账号设置", modal: true, onDismiss: props => props.onClose() });
 const DRAFT_AUTOSAVE_DELAY_MS = 600;
 
 interface AppProps {

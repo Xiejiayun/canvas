@@ -1,11 +1,12 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { recoverableLazy } from "./recoverable-lazy";
 import type { NativePrototype, UnsupportedPrototype } from "./model";
 import type { NativeArtifactPort } from "./native-artifact-api";
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
 import { useNativeThumbnail } from "./native-thumbnail-context";
 
-const PosterPreview = lazy(async () => ({ default: (await import("@societas/poster-editor")).PosterPreview }));
-const ScenePreview = lazy(async () => ({ default: (await import("@societas/scene-editor")).ScenePreview }));
+const PosterPreview = recoverableLazy(async () => ({ default: (await import("@societas/poster-editor")).PosterPreview }), { title: "海报预览" });
+const ScenePreview = recoverableLazy(async () => ({ default: (await import("@societas/scene-editor")).ScenePreview }), { title: "场景预览" });
 /** Ordinary nodes show a saved bitmap; no inactive Scene owns a WebGL context. */
 export function NativeArtifactCard({ prototype, onOpen }: { prototype: NativePrototype | UnsupportedPrototype; onOpen?(): void }) {
   const { element, state, retry } = useNativeThumbnail(prototype.kind === "unsupported" ? undefined : prototype);
