@@ -36,9 +36,10 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
       active?.release?.(false);
     };
   }, []);
-  const prepare = useCallback(async (file: File, purpose: GenerationImageAttachment["role"], current: () => boolean) => {
+  const prepare = useCallback(async (file: File, purpose: GenerationImageAttachment["role"], current: () => boolean, retained: readonly GenerationImageAttachment[]) => {
     const image = await prepareGenerationImage(file, purpose);
     if (!current()) return undefined;
+    if (retained.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(image)) > 6 * 1024 * 1024) throw new Error("Attached images must total at most 6 MiB.");
     if (upload !== undefined) image.revisionId = (await upload(generationImageFile(image))).revisionId;
     return current() ? image : undefined;
   }, [upload]);
@@ -48,16 +49,25 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
     const id = ++sequence.current;
     pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
     const current = () => mounted.current && pending.current?.id === id;
+    let activeFile: File | undefined;
     try {
       const next = [...images];
       for (const file of files) {
-        const image = await prepare(file, role, current);
+        activeFile = file;
+        const image = await prepare(file, role, current, next);
         if (image === undefined) return;
-        if (next.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(image)) > 6 * 1024 * 1024) throw new Error("Attached images must total at most 6 MiB.");
         next.push(image);
+        // Commit each confirmed attachment so a later failure cannot hide it.
+        if (current()) onChange([...next]);
       }
-      if (current()) onChange(next);
-    } catch (failure) { if (current()) setError(imageFailureMessage(failure, zh)); }
+    } catch (failure) {
+      if (current()) {
+        const detail = imageFailureMessage(failure, zh);
+        setError(files.length < 2 || activeFile === undefined ? detail : zh
+          ? `未完成添加“${activeFile.name}”。已添加的图片已保留，请重新添加未完成的图片。 ${detail}`
+          : `Could not attach “${activeFile.name}”. Attached images were kept; add any remaining images again. ${detail}`);
+      }
+    }
     finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
   }, [disabled, images, onBusyChange, onChange, prepare, role, zh]);
   useEffect(() => {
@@ -76,7 +86,7 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
     const id = ++sequence.current;
     pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
     const current = () => mounted.current && pending.current?.id === id;
-    try { const prepared = await prepare(generationImageFile(image), purpose, current); if (prepared !== undefined && current()) onChange(images.map(item => item === image ? prepared : item)); }
+    try { const prepared = await prepare(generationImageFile(image), purpose, current, images.filter(item => item !== image)); if (prepared !== undefined && current()) onChange(images.map(item => item === image ? prepared : item)); }
     catch (failure) { if (current()) setError(imageFailureMessage(failure, zh)); }
     finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
   };

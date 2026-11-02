@@ -12,6 +12,8 @@ Use **Attach image** or paste an image into the prompt. Choose **Design referenc
 
 Project image uploads retry once after a lost connection using the same bytes and idempotency key. A committed retry returns the original revision and creation time, including when duplicate requests arrive concurrently. Changed content or filenames under that key remain conflicts. Server rejections and malformed successful responses are not automatically retried; a second transport failure remains visible in the composer. This recovery applies to the current upload attempt, not a new attachment after reloading the page.
 
+When attaching multiple images, each confirmed image stays in the composer if a later image fails. The error identifies the unfinished file and asks for the remaining images again. The combined 6 MiB limit is checked after image normalization and before upload, so a rejected excess image is not saved to the project. Changing projects or leaving the composer still prevents pending uploads from modifying the new destination.
+
 An Image workflow result connected to App instructions now supplies the real image as a page asset. Large workflow images must fit the portable App image budget; oversize images are rejected before model generation with a resize/compression instruction.
 
 Select the App, then choose **Edit App** in the Canvas toolbar. **Content** lets you choose a page, click its text in the edit preview or select it from **Page content**, and change the text, color, background, font size, alignment and bold formatting. Choose **Save changes** to update the Canvas. **Reset edits** discards unsaved changes. Undo/Redo, draft saves, Keep/history, reload and exports all use the edited original source.
