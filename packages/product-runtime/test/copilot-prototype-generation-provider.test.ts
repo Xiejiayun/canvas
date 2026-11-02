@@ -20,6 +20,7 @@ import { htmlAppDesignFixture } from "./fixtures/html-app-design.js";
 import { createCopilotShellTools, resolveCopilotShellTools, type CopilotShellToolsOptions } from "../src/copilot-shell-tools.js";
 import { GenerationFailure, generationFailureDetails } from "../src/generation-failure.js";
 import type { NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
+import type { NativeArtifactReviewInput } from "../src/native-artifact-review-provider.js";
 import { formatUiUxProMaxContext, materializeUiUxProMaxLicense } from "../src/ui-ux-pro-max.js";
 
 const input: PrototypeGenerationInput = {
@@ -46,6 +47,36 @@ function nativeInput(): NativeArtifactEditInput {
   return { document: { schemaVersion: 1, kind: "scene", prototypeId: "native", name: "Private scene", createdAt: input.now, updatedAt: input.now, content: createEmptyDocument() },
     editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "private-user-prompt", now: input.now };
 }
+
+function nativeReviewInput(): NativeArtifactReviewInput {
+  return { document: nativeInput().document, intent: "Show the complete room", selection: { kind: "scene", viewId: "default" },
+    image: { mediaType: "image/png", base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6lWQAAAAASUVORK5CYII=", width: 1, height: 1 } };
+}
+
+test("Copilot native image review receives the real PNG and exposes only its review submission tool", async () => {
+  const sdk = mockSdk(); sdk.automatePlan = false;
+  sdk.onSend = async prompt => {
+    assert.match(prompt, /Show the complete room/);
+    await sdk.invoke("submit_canvas_native_review", { approved: false, feedback: "The room is clipped at the left edge." }); return undefined;
+  };
+  const request = nativeReviewInput();
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).reviewNative(request);
+  assert.equal(result.approved, false); assert.match(result.feedback, /clipped/);
+  assert.deepEqual(sdk.messages[0]?.attachments, [{ type: "blob", data: request.image.base64, mimeType: "image/png", displayName: "Rendered default view" }]);
+  assert.deepEqual(sdk.configuration?.availableTools, ["submit_canvas_native_review"]);
+  assert.equal(sdk.configuration?.enableConfigDiscovery, false);
+  await assertCleaned(sdk);
+});
+
+test("Copilot native review with malformed output or an idle session cannot approve the candidate", async () => {
+  for (const malformed of [false, true]) {
+    const sdk = mockSdk(); sdk.automatePlan = false;
+    sdk.onSend = async () => { if (malformed) await sdk.invoke("submit_canvas_native_review", { approved: true, feedback: " " }); return undefined; };
+    await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).reviewNative(nativeReviewInput()),
+      (error: unknown) => error instanceof GenerationFailure && error.code === "generation_native_quality_unavailable");
+    await assertCleaned(sdk);
+  }
+});
 
 test("Copilot native generation distinguishes an idle session with no submission from a session error", async () => {
   const sdk = mockSdk();

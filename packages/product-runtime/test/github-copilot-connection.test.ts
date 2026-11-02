@@ -21,6 +21,7 @@ import {
 import { ModelCredentialCipher } from "../src/model-connection.js";
 import { UserModelConnectionService } from "../src/model-connection-handler.js";
 import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
+import { emptyNativeGenerationDocument } from "../src/native-artifact-generation.js";
 
 const NOW = "2026-09-13T00:00:00.000Z";
 const FUTURE = "2026-09-13T02:00:00.000Z";
@@ -92,6 +93,7 @@ function fixture(options: Partial<GitHubCopilotConnectionServiceOptions> = {}, s
           tokens.push(await input.tokenProvider());
           return { providerId: "github-copilot", document: generateDemoPrototype(request) };
         },
+        async reviewNative() { tokens.push(await input.tokenProvider()); return { approved: true, feedback: "Controlled review fixture" }; },
       };
     },
   };
@@ -302,6 +304,25 @@ test("an already-resolved provider cannot generate under a replacement account a
   const reconnected = await connect(service, { accessToken: "replacement-authorization" });
   await service.save("actor-1", reconnected.version, { model: "model-1", timeoutMs: 60_000 });
   await assert.rejects(() => provider.generate({ kind: "mobile", prototypeId: "prototype-1", intent: "Build an app", now: NOW }), /connection changed/u);
+});
+
+test("an already-resolved native reviewer cannot use a changed model selection or replacement authorization", async () => {
+  for (const reconnect of [false, true]) {
+    const { service, tokens } = fixture();
+    await connect(service); await service.save("actor-1", 1, { model: "model-1", timeoutMs: 60_000 });
+    const provider = await service.resolveProvider("actor-1"); assert.ok(provider?.reviewNative);
+    const request = { document: emptyNativeGenerationDocument({ kind: "scene", prototypeId: "review", intent: "Room", now: NOW }), intent: "Review room", selection: { kind: "scene" as const, viewId: "default" as const },
+      image: { mediaType: "image/png" as const, base64: "controlled authorization fixture", width: 1024, height: 768 } };
+    assert.equal((await provider.reviewNative(request)).approved, true);
+    if (reconnect) {
+      await service.disconnect("actor-1", 2);
+      const connected = await connect(service, { accessToken: "replacement-authorization" });
+      await service.save("actor-1", connected.version, { model: "model-1", timeoutMs: 60_000 });
+    } else await service.save("actor-1", 2, { model: "model-1", timeoutMs: 90_000 });
+    const before = tokens.length;
+    await assert.rejects(provider.reviewNative(request), /connection changed/u);
+    assert.equal(tokens.length, before, "no new model request may use the stale reviewer");
+  }
 });
 
 test("stale browser save and disconnect requests cannot change a replacement GitHub account", async () => {

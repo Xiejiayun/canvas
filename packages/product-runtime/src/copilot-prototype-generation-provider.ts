@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, NativeArtifactEditValidationError, nativeArtifactEditPrompt, parseNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
+import { NATIVE_REVIEW_INSTRUCTIONS, NATIVE_REVIEW_SCHEMA, nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -427,6 +428,35 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
       if (result === undefined) throw validationFailure === undefined
         ? diagnostics.failure("generation_artifact_missing", "artifact_validation", { operation: "native_submit" })
         : diagnostics.failure("generation_artifact_invalid", "artifact_validation", validationFailure.diagnostic);
+      return result;
+    }, diagnostics);
+  }
+
+  async reviewNative(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult> {
+    const diagnostics = copilotDiagnostics(this.#options.timeoutMs, this.#options.model);
+    if (input.modelId !== undefined && input.modelId !== this.#options.model) throw diagnostics.failure("generation_model_mismatch");
+    const signal = input.signal ?? this.#options.signal;
+    if (signal?.aborted) throw diagnostics.failure("generation_cancelled");
+    const prompt = nativeArtifactReviewPrompt(input);
+    return withCopilot({ ...this.#options, ...(signal === undefined ? {} : { signal }) }, async context => {
+      let result: NativeArtifactReviewResult | undefined;
+      const submit: Tool = { name: "submit_canvas_native_review", description: "Submit the review of the attached native page or view.", parameters: NATIVE_REVIEW_SCHEMA,
+        handler: async raw => {
+          context.signal.throwIfAborted();
+          try {
+            if (result !== undefined) throw new TypeError("A review has already been submitted.");
+            result = parseNativeArtifactReviewResult(raw);
+            return { textResultForLlm: "The visual review has been recorded.", resultType: "success" };
+          } catch {
+            context.signal.throwIfAborted();
+            return { textResultForLlm: "Submit one bounded review with approved and nonempty visual feedback.", resultType: "failure" };
+          }
+        } };
+      const session = await context.createSession({ model: this.#options.model, tools: [submit], availableTools: [submit.name],
+        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, systemMessage: { mode: "replace", content: NATIVE_REVIEW_INSTRUCTIONS }, streaming: false });
+      await sendCopilotTurn(session, `${prompt}\nSubmit exactly one review with submit_canvas_native_review.`, context.signal, diagnostics,
+        [{ type: "blob", data: input.image.base64, mimeType: "image/png", displayName: `Rendered ${input.selection.kind === "poster" ? input.selection.pageId : "default view"}` }]);
+      if (result === undefined) throw diagnostics.failure("generation_native_quality_unavailable", "artifact_validation");
       return result;
     }, diagnostics);
   }

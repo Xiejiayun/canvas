@@ -2,32 +2,43 @@ import { randomUUID } from "node:crypto";
 import { collectArtifactResourceRefs, type NativeArtifactDocument, type NativeExportJob, type NativeExportSelection } from "@societas/editable-artifact-contracts";
 import { nativeExportHash } from "@societas/persistence-postgres";
 import { GenerationFailure } from "./generation-failure.js";
-import { NativeExportRenderError, type NativeExportRenderer } from "./native-export-renderer.js";
+import { NativeExportRenderError, type NativeExportRenderedFile, type NativeExportRenderer } from "./native-export-renderer.js";
+import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
 
 export const NATIVE_GENERATION_RENDER_POLICY = "native-generation-render/1";
-export interface NativeGenerationReviewResult { approved: boolean; feedback: string }
+export const NATIVE_GENERATION_QUALITY_POLICY = "native-generation-quality/1";
+export interface NativeGenerationReviewResult { approved: boolean; feedback: string; renderApproved?: true; qualityApproved?: boolean }
+export interface NativeGenerationQualityContext {
+  intent: string;
+  context?: string;
+  modelId?: string;
+  review(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult>;
+  onReviewStart?(): void;
+}
 export interface NativeGenerationReviewer {
-  review(document: NativeArtifactDocument, signal?: AbortSignal): Promise<NativeGenerationReviewResult>;
+  review(document: NativeArtifactDocument, signal?: AbortSignal, quality?: NativeGenerationQualityContext): Promise<NativeGenerationReviewResult>;
 }
 
 /** Use the production export path, including actual font loading/text layout.
  * No user-supplied URLs, mutable revisions or output files enter this check. */
 export class RenderedNativeGenerationReviewer implements NativeGenerationReviewer {
   constructor(private readonly renderer: NativeExportRenderer) {}
-  async review(document: NativeArtifactDocument, signal = new AbortController().signal): Promise<NativeGenerationReviewResult> {
+  async review(document: NativeArtifactDocument, signal = new AbortController().signal, quality?: NativeGenerationQualityContext): Promise<NativeGenerationReviewResult> {
     signal.throwIfAborted();
     if (collectArtifactResourceRefs(document).length) throw new GenerationFailure("generation_native_render_unavailable");
     const selections: Extract<NativeExportSelection, { format: "png" }>[] = document.kind === "poster"
       ? document.content.scene.pageOrder.map(pageId => ({ kind: "poster", format: "png", options: { pageId, scale: 1 } }))
       : [{ kind: "scene", format: "png", options: { viewId: "default", width: 1024, height: 768 } }];
     const sourceContentHash = nativeExportHash(document), resourceManifestHash = nativeExportHash([]);
+    const defects: string[] = [];
     for (const selection of selections) {
       signal.throwIfAborted();
       const job: NativeExportJob = { ...selection, schemaVersion: 1, exportId: randomUUID(), status: "running",
         projectId: "generation-review", artifactId: document.prototypeId, revisionId: sourceContentHash,
         createdAt: document.createdAt, updatedAt: document.updatedAt, sourceContentHash, resourceManifestHash, optionsHash: nativeExportHash(selection) };
+      let rendered: NativeExportRenderedFile;
       try {
-        const rendered = await this.renderer.render({ job, source: { document, resources: [] }, signal, inspectContent: true });
+        rendered = await this.renderer.render({ job, source: { document, resources: [] }, signal, inspectContent: true });
         signal.throwIfAborted();
         const inspection = rendered.contentInspection;
         if (inspection === undefined || !Number.isSafeInteger(inspection.visiblePixels) || !Number.isSafeInteger(inspection.totalPixels)
@@ -45,7 +56,27 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
           : "The real Scene PNG export failed. Check the saved default view, geometry, transforms, materials and rendering budgets." };
         throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_render_unavailable");
       }
+      if (quality !== undefined) {
+        signal.throwIfAborted(); quality.onReviewStart?.();
+        // Review one complete page/view at a time; retain findings, not image buffers.
+        const request: NativeArtifactReviewInput = { document: structuredClone(document), intent: quality.intent,
+          selection: selection.kind === "poster" ? { kind: "poster", pageId: selection.options.pageId } : { kind: "scene", viewId: "default" },
+          image: { mediaType: "image/png", base64: Buffer.from(rendered.bytes).toString("base64"), width: rendered.result.widthPx!, height: rendered.result.heightPx! }, signal,
+          ...(quality.context === undefined ? {} : { context: quality.context }), ...(quality.modelId === undefined ? {} : { modelId: quality.modelId }) };
+        try {
+          nativeArtifactReviewPrompt(request);
+          const result = parseNativeArtifactReviewResult(await quality.review(request));
+          signal.throwIfAborted();
+          if (!result.approved) defects.push(`${selection.kind === "poster" ? `Page ${JSON.stringify(selection.options.pageId)}` : "Default Scene view"}: ${result.feedback.slice(0, 2000)}`);
+        } catch (error) {
+          signal.throwIfAborted();
+          throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_quality_unavailable");
+        }
+      }
     }
-    return { approved: true, feedback: "Basic PNG export and visible-content checks passed. Brief accuracy, composition, readability and physical dimensions are not certified." };
+    return quality === undefined
+      ? { approved: true, renderApproved: true, feedback: "Basic PNG export and visible-content checks passed. Brief accuracy, composition, readability and physical dimensions are not certified." }
+      : { approved: defects.length === 0, renderApproved: true, qualityApproved: defects.length === 0,
+        feedback: defects.length ? defects.join("\n").slice(0, 8000) : "Every required page/view passed basic rendering and screenshot-informed model review. Human acceptance and physical/factual accuracy remain unverified." };
   }
 }
