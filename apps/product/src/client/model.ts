@@ -173,6 +173,7 @@ interface PrototypeBase {
     intent: string;
     status: "running" | "interrupted" | "failed";
     canResume: boolean;
+    hasCheckpoint?: boolean;
     createdAt: string;
   };
   title: string;

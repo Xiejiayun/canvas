@@ -81,6 +81,14 @@ test("durable generation survives runtime replacement and the exact Board-commit
     const before = await call("GET", `${prefix}/workspace`);
     const run = (before.body as { boardId: string; generations: Array<{ generationId: string; canResume: boolean; status: string; pagePreviews: unknown[]; idempotencyKey: string; progress: PrototypeGenerationProgress }> }).generations[0]!;
     assert.equal(run.status, "failed"); assert.equal(run.canResume, true); assert.equal(run.pagePreviews.length, 2); assert.equal(run.idempotencyKey, request.idempotencyKey);
+    assert.equal((run as unknown as { hasCheckpoint: boolean }).hasCheckpoint, true);
+    assert.equal("checkpoint" in run, false, "The public view exposes checkpoint availability, not raw provider state.");
+    const catalog = await call("GET", `${prefix}/canvases`);
+    const unfinished = (catalog.body as { canvases: Array<{ prototypeCount: number; generationActivity: unknown }> }).canvases;
+    assert.equal(unfinished.length, 1, "A legacy canvas with no final artifact must remain discoverable.");
+    assert.equal(unfinished[0]?.prototypeCount, 0);
+    assert.deepEqual(unfinished[0]?.generationActivity, { running: 0, interrupted: 0, failed: 1 });
+    assert.equal((await call("GET", `${prefix}/canvases`, undefined, bob)).statusCode, 404);
     assert.deepEqual(run.progress.warnings, progressWithSkippedSearch.warnings);
     assert.deepEqual(run.progress.steps, progressWithSkippedSearch.steps);
     assert.deepEqual((run as unknown as { failure: unknown }).failure, savedFailure, "The workspace must expose the same sanitized failure metadata as the generation response.");

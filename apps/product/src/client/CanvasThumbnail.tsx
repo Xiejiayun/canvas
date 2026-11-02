@@ -41,13 +41,14 @@ function previewPages(prototypes: Prototype[], channel: string, prototypeKind?: 
 }
 
 /** A read-only cover, using the same source and renderers as the open Canvas. */
-export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKind, prototypes, loadSessionPreview, locale = "en" }: {
+export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKind, prototypes, loadSessionPreview, locale = "en", activityLabel }: {
   sessionId: string;
   title: string;
   prototypeCount: number;
   prototypeKind?: Prototype["kind"];
   prototypes?: Prototype[];
   locale?: "en" | "zh";
+  activityLabel?: string;
   loadSessionPreview?(sessionId: string): Promise<WorkspaceSnapshot | undefined>;
 }) {
   const container = useRef<HTMLSpanElement>(null);
@@ -85,6 +86,7 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
     catch { return { pages: [], failed: true }; }
   }, [visible, content, channel, prototypeKind]);
   const { pages } = preview;
+  const nativeKind = content?.find(item => (prototypeKind === undefined || item.kind === prototypeKind) && (item.status === "draft" || item.status === "kept") && (item.kind === "poster" || item.kind === "scene"))?.kind;
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       for (const page of pages) {
@@ -105,11 +107,13 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
     : Math.min(1, (available.width - 28) / width, (available.height - 24) / height));
   const status = loaded?.failed || preview.failed || failedPages === pages || content === undefined && loadSessionPreview === undefined && prototypeCount > 0
     ? "unavailable"
-    : prototypeCount === 0 || content?.length === 0 ? "empty"
+    : activityLabel !== undefined ? "activity"
+      : prototypeCount === 0 ? "empty"
+      : nativeKind !== undefined ? "native"
       : content === undefined || !visible ? "loading" : "pending";
   const messages = locale === "zh"
-    ? { unavailable: "预览暂不可用", empty: "尚未生成 · 继续创作", loading: "正在加载预览…", pending: "预览准备中" }
-    : { unavailable: "Preview unavailable", empty: "Empty canvas", loading: "Loading preview…", pending: "No preview yet" };
+    ? { unavailable: "预览暂不可用", empty: "尚未生成 · 继续创作", loading: "正在加载预览…", pending: "预览准备中", activity: `${activityLabel} · 打开查看`, native: `${nativeKind === "poster" ? "海报" : "3D 场景"} · 打开查看` }
+    : { unavailable: "Preview unavailable", empty: "Empty canvas", loading: "Loading preview…", pending: "No preview yet", activity: `${activityLabel} · Open to review`, native: `${nativeKind === "poster" ? "Poster" : "3D scene"} · Open to view` };
   const StatusIcon = status === "unavailable" ? ImageOff : status === "loading" ? LoaderCircle : status === "empty" ? PenLine : LayoutDashboard;
   return <span ref={container} className={`recent-card-preview recent-card-preview-${pages[0]?.kind ?? "empty"}`} aria-hidden="true">
     {pages.length === 0 || failedPages === pages ? <span className={`recent-card-preview-status recent-card-preview-status-${status}`}><StatusIcon size={24} /><span>{messages[status]}</span></span>

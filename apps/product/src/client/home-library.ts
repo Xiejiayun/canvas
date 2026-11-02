@@ -1,19 +1,27 @@
 import type { Prototype } from "./model";
+import type { CanvasGenerationActivity } from "./canvas-sessions";
 
-export type HomeCategory = "all" | "app" | "web" | "diagram";
+export type HomeCategory = "all" | "app" | "web" | "diagram" | "poster" | "scene";
 
 export interface HomeSession {
   sessionId: string;
   title: string;
   updatedAt: string;
   prototypeCount: number;
+  generationActivity?: CanvasGenerationActivity;
 }
 
-export function canvasCategoryCounts(prototypes: Prototype[]): Record<Exclude<HomeCategory, "all">, number> {
-  const counts = { app: 0, web: 0, diagram: 0 };
+export function canvasActivityLabel(activity: CanvasGenerationActivity | undefined, locale: "en" | "zh" = "zh"): string | undefined {
+  if (activity === undefined) return undefined;
+  const labels = locale === "zh" ? { running: "正在生成", interrupted: "已中断", failed: "生成失败" } : { running: "running", interrupted: "interrupted", failed: "failed" };
+  return (["running", "interrupted", "failed"] as const).filter(key => activity[key] > 0).map(key => `${activity[key]} ${labels[key]}`).join(" · ") || undefined;
+}
+
+export function canvasCategoryCounts(prototypes: ReadonlyArray<Pick<Prototype, "kind">>): Record<Exclude<HomeCategory, "all">, number> {
+  const counts = { app: 0, web: 0, diagram: 0, poster: 0, scene: 0 };
   for (const prototype of prototypes) {
     if (prototype.kind === "mobile") counts.app += 1;
-    else if (prototype.kind === "web" || prototype.kind === "diagram") counts[prototype.kind] += 1;
+    else if (prototype.kind === "web" || prototype.kind === "diagram" || prototype.kind === "poster" || prototype.kind === "scene") counts[prototype.kind] += 1;
   }
   return counts;
 }

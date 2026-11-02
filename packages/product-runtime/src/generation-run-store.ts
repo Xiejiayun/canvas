@@ -18,6 +18,7 @@ export interface GenerationRunRecord extends GenerationRunScope {
   request: Record<string, unknown>;
   providerInput?: SavedGenerationProviderInput;
   checkpoint?: PrototypeGenerationCheckpoint;
+  hasCheckpoint?: boolean;
   progress?: PrototypeGenerationProgress;
   pagePreviews: NonNullable<PrototypeGenerationProgress["pagePreview"]>[];
   status: "running" | "interrupted" | "failed" | "completed";
@@ -57,6 +58,7 @@ function fromRow(row: SqlRow): GenerationRunRecord {
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), pagePreviews: Object.values(row.page_previews as Record<string, NonNullable<PrototypeGenerationProgress["pagePreview"]>>),
     ...(row.provider_input == null ? {} : { providerInput: row.provider_input as SavedGenerationProviderInput }),
     ...(row.checkpoint == null ? {} : { checkpoint: row.checkpoint as PrototypeGenerationCheckpoint }),
+    hasCheckpoint: row.has_checkpoint === true || row.checkpoint != null,
     ...(row.progress == null ? {} : { progress: row.progress as PrototypeGenerationProgress }),
     ...(row.failure == null ? {} : { failure: row.failure as NonNullable<GenerationRunRecord["failure"]> }),
     ...(row.lease_expires_at == null ? {} : { leaseExpiresAt: iso(row.lease_expires_at) }),
@@ -68,6 +70,7 @@ export function generationRunView(run: GenerationRunRecord, actorId?: string): R
   return {
     generationId: run.generationId, prototypeId: run.prototypeId, idempotencyKey: run.request["idempotencyKey"], status: run.status,
     canResume: run.actorId === actorId && (run.status === "interrupted" || run.status === "failed"),
+    hasCheckpoint: run.hasCheckpoint === true || run.checkpoint !== undefined,
     intent: run.request["intent"], kind: run.request["kind"], scope: run.request["scope"], anchor: run.request["anchor"],
     createdAt: run.createdAt, updatedAt: run.updatedAt, pagePreviews: run.status === "completed" ? [] : run.pagePreviews,
     ...(progress === undefined ? {} : { progress }),
@@ -171,7 +174,7 @@ export class PostgresGenerationRunStore implements GenerationRunStore {
   constructor(private readonly sql: SqlClient, private readonly leaseMs = 45_000) {}
   async list(scope: GenerationRunScope) {
     const result = await this.sql.query(`SELECT tenant_id, project_id, board_id, generation_id, prototype_id, actor_id, request, status, failure, created_at, updated_at,
-      progress - 'pagePreview' AS progress, CASE WHEN status = 'completed' THEN '{}'::jsonb ELSE page_previews END AS page_previews,
+      progress - 'pagePreview' AS progress, checkpoint IS NOT NULL AS has_checkpoint, CASE WHEN status = 'completed' THEN '{}'::jsonb ELSE page_previews END AS page_previews,
       lease_expires_at, lease_expires_at > clock_timestamp() AS lease_active
       FROM canvas_generation_run WHERE ${scopeWhere} ORDER BY created_at, generation_id`, scopeValues(scope));
     return result.rows.map(fromRow);
