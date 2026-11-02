@@ -1,5 +1,5 @@
-/* eslint-disable react-refresh/only-export-components -- this entrypoint owns its route-level lazy component */
-import { lazy, StrictMode, Suspense } from "react";
+import { StrictMode, Suspense } from "react";
+import { recoverableLazy } from "./recoverable-lazy";
 import { createRoot } from "react-dom/client";
 
 import "@fontsource-variable/inter";
@@ -12,7 +12,7 @@ import "./workspace.css";
 import "./workspace-theme.css";
 
 const root = document.getElementById("root");
-const SharedLinkPage = lazy(() => import("./share-links").then((module) => ({ default: module.SharedLinkPage })));
+const SharedLinkPage = recoverableLazy(() => import("./share-links").then((module) => ({ default: module.SharedLinkPage })), { title: "分享页面" });
 
 if (!root) {
   throw new Error("Product root element was not found.");

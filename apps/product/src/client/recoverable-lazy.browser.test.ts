@@ -1,0 +1,168 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { expect, it } from "vitest";
+
+const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
+interface TestRoute {
+  fulfill(options: { status: number; contentType: string; body: string }): Promise<void>;
+  continue(): Promise<void>;
+  abort(error: string): Promise<void>;
+}
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const output = resolve(root, "../../output/module-load-recovery");
+
+async function harness(code: string) {
+  const cacheRoot = resolve(root, "node_modules/.cache/module-load-tests");
+  mkdirSync(cacheRoot, { recursive: true }); mkdirSync(output, { recursive: true });
+  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  let vite: Awaited<ReturnType<typeof createServer>> | undefined;
+  let browser: { close(): Promise<void> } | undefined;
+  async function close() {
+    if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory");
+    try { await browser?.close(); } finally {
+      try { await vite?.close(); } finally {
+        rmSync(cacheDir, { recursive: true, force: true });
+      }
+    }
+  }
+  try {
+    vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+      plugins: [{ name: "module-load-test", resolveId(id) { if (id === "virtual:module-load-test") return "\0module-load-test"; }, load(id) { if (id === "\0module-load-test") return code; },
+        configureServer(server) { server.middlewares.use(async (request, response, next) => {
+          if (request.url?.split("?")[0] === "/module-content.js") { response.setHeader("content-type", "text/javascript"); response.end("export default function Loaded(props) { return props.children; }"); return; }
+          if (request.url?.startsWith("/api/")) { response.setHeader("content-type", "application/json"); response.end("{}"); return; }
+          if (request.url?.split("?")[0] !== "/test") return next();
+          response.setHeader("content-type", "text/html");
+          response.end(await server.transformIndexHtml("/test", '<!doctype html><html lang="zh"><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Module recovery</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:module-load-test"></script></body></html>'));
+        }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+    await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
+    const launchedBrowser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXECUTABLE_PATH ? { executablePath: process.env.BROWSER_EXECUTABLE_PATH } : {}) });
+    browser = launchedBrowser;
+    const page = await launchedBrowser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errors: string[] = [], diagnostics: string[] = [];
+    page.on("pageerror", (error: Error) => errors.push(error.message));
+    page.on("console", (message: { type(): string; text(): string }) => { if (message.type() === "error") diagnostics.push(message.text()); });
+    return { page, errors, diagnostics, url: `http://127.0.0.1:${address.port}/test`, close };
+  } catch (error) { await close(); throw error; }
+}
+
+it("keeps parent edits after a failed import until the user explicitly reloads, then caches success", async () => {
+  const h = await harness(`import React,{useState}from'react';import{createRoot}from'react-dom/client';import{recoverableLazy}from'/src/client/recoverable-lazy.tsx';
+    const moduleUrl='/module-content.js',Panel=recoverableLazy(()=>import(/* @vite-ignore */ moduleUrl),{title:'测试面板'});
+    window.pageIdentity=crypto.randomUUID();
+    function Test(){const[text,setText]=useState(''),[shown,setShown]=useState(false);return React.createElement(React.Fragment,null,
+      React.createElement('label',null,'未保存的内容',React.createElement('input',{value:text,onChange:event=>setText(event.target.value)})),
+      React.createElement('button',{onClick:()=>setShown(value=>!value)},'Toggle panel'),shown&&React.createElement(Panel,null,React.createElement('section',null,React.createElement('h2',null,'模块已载入'),React.createElement('output',null,text))));}
+    createRoot(document.getElementById('root')).render(React.createElement(Test));`);
+  let blocked = true, requests = 0;
+  try {
+    await h.page.route("**/module-content.js*", async (route: TestRoute) => { requests++; if (blocked) await route.fulfill({ status: 503, contentType: "text/plain", body: "private-diagnostic-marker" }); else await route.continue(); });
+    await h.page.goto(h.url);
+    const identity = await h.page.evaluate("window.pageIdentity");
+    await h.page.getByLabel("未保存的内容").fill("Keep this unsaved edit");
+    await h.page.getByRole("button", { name: "Toggle panel", exact: true }).click();
+    await h.page.getByRole("heading", { name: "测试面板暂时无法加载", exact: true }).waitFor();
+    expect(await h.page.locator("body").textContent()).not.toContain("private-diagnostic-marker");
+    expect(requests, h.diagnostics.join("\n")).toBe(1);
+    // Reopening retains the actionable failure instead of retrying a poisoned
+    // browser module map or silently refreshing away the parent's unsaved edit.
+    await h.page.getByRole("button", { name: "Toggle panel", exact: true }).click();
+    await h.page.getByRole("button", { name: "Toggle panel", exact: true }).click();
+    await h.page.getByRole("heading", { name: "测试面板暂时无法加载", exact: true }).waitFor();
+    expect(requests).toBe(1);
+    expect(await h.page.getByLabel("未保存的内容").inputValue()).toBe("Keep this unsaved edit");
+    expect(await h.page.evaluate("window.pageIdentity")).toBe(identity);
+    expect(await h.page.getByText(/尚未保存的修改可能丢失/).count()).toBe(1);
+    await h.page.setViewportSize({ width: 390, height: 844 });
+    expect(await h.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await h.page.screenshot({ path: resolve(output, "01-failed-mobile.png") });
+    blocked = false;
+    await h.page.getByRole("button", { name: "重新加载页面", exact: true }).focus();
+    await Promise.all([h.page.waitForNavigation(), h.page.keyboard.press("Enter")]);
+    expect(await h.page.evaluate("window.pageIdentity")).not.toBe(identity);
+    await h.page.getByRole("button", { name: "Toggle panel", exact: true }).click();
+    await h.page.getByRole("heading", { name: "模块已载入", exact: true }).waitFor();
+    expect(requests).toBe(2);
+    await h.page.getByRole("button", { name: "Toggle panel", exact: true }).click();
+    await h.page.getByRole("button", { name: "Toggle panel", exact: true }).click();
+    await h.page.getByRole("heading", { name: "模块已载入", exact: true }).waitFor();
+    expect(requests).toBe(2);
+    expect(h.errors).toEqual([]);
+    expect(h.diagnostics.some(message => message.includes("Canvas could not load 测试面板"))).toBe(true);
+  } finally { writeFileSync(resolve(output, "import-diagnostics.json"), JSON.stringify({ requests, diagnostics: h.diagnostics, errors: h.errors }, null, 2)); await h.close(); }
+}, 120_000);
+
+it("recovers actual App workspace and settings imports while retaining the current canvas", async () => {
+  const h = await harness(`import React from'react';import{createRoot}from'react-dom/client';import{App}from'/src/client/App.tsx';import{createDiagramPrototype}from'/src/client/model.ts';import{createLlmProductAdapter}from'/src/client/product-adapter.ts';import'/src/client/styles.css';
+    const snapshot={projectId:'module-test',projectName:'Preserved project',intent:'Preserved original brief',prototypes:[createDiagramPrototype('module-doc','Kept diagram',{x:0,y:0})],conversations:[]};
+    const adapter={...createLlmProductAdapter(),loadWorkspace:async()=>snapshot};
+    window.pageIdentity=crypto.randomUUID();createRoot(document.getElementById('root')).render(React.createElement(App,{initialSnapshot:snapshot,adapter}));`);
+  let blockWorkspace = true, blockSettings = true;
+  try {
+    await h.page.route("**/src/client/WorkspaceShell.tsx*", (route: TestRoute) => blockWorkspace ? route.abort("failed") : route.continue());
+    await h.page.route("**/src/client/ModelConnectionDialog.tsx*", (route: TestRoute) => blockSettings ? route.abort("failed") : route.continue());
+    await h.page.goto(h.url);
+    await h.page.getByRole("heading", { name: "工作台暂时无法加载", exact: true }).waitFor({ timeout: 60_000 });
+    const identity = await h.page.evaluate("window.pageIdentity");
+    await h.page.screenshot({ path: resolve(output, "02-workspace-failed.png") });
+    blockWorkspace = false;
+    await Promise.all([h.page.waitForNavigation(), h.page.getByRole("button", { name: "重新加载页面", exact: true }).click()]);
+    await h.page.locator('[data-prototype="module-doc"]').waitFor({ timeout: 60_000 });
+    expect(await h.page.evaluate("window.pageIdentity")).not.toBe(identity);
+    await h.page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    await h.page.getByRole("textbox", { name: "Creation prompt", exact: true }).fill("Unsaved next project brief");
+    await h.page.getByRole("button", { name: "模型设置", exact: false }).click();
+    await h.page.getByRole("heading", { name: "模型设置暂时无法加载", exact: true }).waitFor();
+    expect(await h.page.locator(".module-load-dialog").evaluate((element: HTMLElement) => element.matches(":modal"))).toBe(true);
+    await h.page.screenshot({ path: resolve(output, "03-settings-failed.png") });
+    await h.page.setViewportSize({ width: 390, height: 844 });
+    expect(await h.page.locator(".module-load-dialog").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await h.page.screenshot({ path: resolve(output, "04-settings-mobile.png") });
+    await h.page.setViewportSize({ width: 1440, height: 1000 });
+    await h.page.keyboard.press("Escape");
+    await h.page.locator(".module-load-dialog").waitFor({ state: "detached" });
+    expect(await h.page.getByRole("textbox", { name: "Creation prompt", exact: true }).inputValue()).toBe("Unsaved next project brief");
+    blockSettings = false;
+    await h.page.getByRole("button", { name: "模型设置", exact: false }).click();
+    await h.page.getByRole("heading", { name: "模型设置暂时无法加载", exact: true }).waitFor();
+    expect(await h.page.getByRole("textbox", { name: "Creation prompt", exact: true }).inputValue()).toBe("Unsaved next project brief");
+    await Promise.all([h.page.waitForNavigation(), h.page.getByRole("button", { name: "重新加载页面", exact: true }).click()]);
+    await h.page.locator('[data-prototype="module-doc"]').waitFor({ timeout: 60_000 });
+    await h.page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    await h.page.getByRole("button", { name: "模型设置", exact: false }).click();
+    await h.page.getByRole("dialog", { name: "Model connection", exact: true }).waitFor({ timeout: 60_000 });
+    expect(h.errors).toEqual([]);
+    writeFileSync(resolve(output, "app-result.json"), JSON.stringify({ passed: true, scope: "Actual App and module requests with controlled HTTP failure and in-memory adapter; no backend durability claim", diagnostics: h.diagnostics }, null, 2));
+  } catch (error) {
+    await h.page.screenshot({ path: resolve(output, "app-failure.png") });
+    writeFileSync(resolve(output, "app-failure.json"), JSON.stringify({ diagnostics: h.diagnostics, errors: h.errors, url: h.page.url(), text: await h.page.locator("body").innerText(), error: String(error) }, null, 2));
+    throw error;
+  } finally { await h.close(); }
+}, 180_000);
+
+it("keeps a dismissed loading dialog closed when its module arrives and uses fresh props on reopening", async () => {
+  const h = await harness(`import React,{useState}from'react';import{createRoot}from'react-dom/client';import{recoverableLazy}from'/src/client/recoverable-lazy.tsx';
+    const Panel=recoverableLazy(()=>new Promise(resolve=>{window.finishModule=()=>resolve({default:props=>React.createElement('output',null,props.label)});}),{title:'延迟设置',modal:true,onDismiss:props=>props.onClose()});
+    function Test(){const[shown,setShown]=useState(false),[text,setText]=useState('first');return React.createElement(React.Fragment,null,
+      React.createElement('label',null,'当前输入',React.createElement('input',{value:text,onChange:event=>setText(event.target.value)})),
+      React.createElement('button',{onClick:()=>setShown(true)},'Open deferred'),shown&&React.createElement(Panel,{label:text,onClose:()=>setShown(false)}));}
+    createRoot(document.getElementById('root')).render(React.createElement(Test));`);
+  try {
+    await h.page.goto(h.url);
+    await h.page.getByRole("button", { name: "Open deferred", exact: true }).click();
+    await h.page.getByRole("heading", { name: "正在加载延迟设置…", exact: true }).waitFor();
+    expect(await h.page.locator(".module-load-dialog").evaluate((element: HTMLElement) => element.matches(":modal"))).toBe(true);
+    await h.page.keyboard.press("Escape");
+    await h.page.locator(".module-load-dialog").waitFor({ state: "detached" });
+    await h.page.getByLabel("当前输入").fill("latest unsaved input");
+    await h.page.evaluate("window.finishModule()");
+    await h.page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    expect(await h.page.locator("output,.module-load-dialog").count()).toBe(0);
+    await h.page.getByRole("button", { name: "Open deferred", exact: true }).click();
+    await h.page.getByText("latest unsaved input", { exact: true }).waitFor();
+    expect(h.errors).toEqual([]);
+  } finally { await h.close(); }
+}, 120_000);
