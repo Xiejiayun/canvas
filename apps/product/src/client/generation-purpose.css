@@ -7,4 +7,4 @@
 .canvas-chatbox footer .generation-purpose > small { display:none; }
 @media(max-width:600px) { .generation-purpose > small { display:none; } }
 .generation-purpose-compact { gap:7px; color:var(--ui-muted,#68716b); font-size:12px; }
-.generation-purpose-compact select { max-width:132px; padding:7px 3px; border:0; background:#fff; color:var(--ui-ink,#202722); font:inherit; }
+.generation-purpose-compact select { max-width:168px; padding:7px 3px; border:0; background:#fff; color:var(--ui-ink,#202722); font:inherit; }

@@ -23,7 +23,8 @@ import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
 import { canReloadFailedInitialGeneration, createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, prototypeMutationTarget, workspaceReducer, type WorkspaceState } from "./workspace-state";
 import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 import { clearWorkspaceBrowserCache } from "./workspace-browser-cache";
-import type { GenerationPurposeChoice } from "./GenerationPurposeControl";
+import type { GenerationOutputChoice } from "./GenerationPurposeControl";
+import { generationOutputSelection } from "./generation-output";
 import { generationImageReferences, type GenerationImageAttachment, type GenerationImageReference } from "./generation-image-attachments";
 import { createCanvasSessionsClient, withBoardScope, type CanvasSession } from "./canvas-sessions";
 import { HomePage as IntentEntry } from "./HomePage";
@@ -230,7 +231,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const resumingGenerations = useRef(new Set<string>());
   useEffect(() => { recoveryWorkspace.current = state; }, [state]);
   const [entryImages, setEntryImages] = useState<GenerationImageAttachment[]>([]), [entryImagesBusy, setEntryImagesBusy] = useState(false);
-  const [entryPurpose, setEntryPurpose] = useState<GenerationPurposeChoice>("auto");
+  const [entryPurpose, setEntryPurpose] = useState<GenerationOutputChoice>("auto");
   useEffect(() => {
     if (accountActorId === undefined || accountProjectId === undefined || isCanvasDesktop()) return;
     return () => {
@@ -619,7 +620,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return () => window.clearTimeout(timer);
   }, [adapter, effectiveWorkspaceAccess, state.sessionId, state.projectId, state.boardId, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
 
-  const startWorkspace = (intent: string, preset: EntryPreset) => {
+  const startWorkspace = (intent: string) => {
     if (openingSession || entryImagesBusy) return;
     if (usesWebCanvases && pendingCanvasChanges) {
       setNavigationMessage("Open the current canvas and finish saving it before starting another canvas.");
@@ -633,14 +634,17 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     candidateApplyRequest.current += 1;
     candidateApplyInFlight.current = undefined;
     const inferredDiagramType = diagramTypeForIntent(intent);
-    const nativeKind = preset === "custom" ? nativeKindForIntent(intent) : undefined;
+    const inferredPreset = recommendedPreset(intent) ?? "web";
+    const selectedOutput = generationOutputSelection(entryPurpose, inferredPreset === "custom" ? nativeKindForIntent(intent) ?? inferredDiagramType ?? "diagram" : inferredPreset);
+    const preset: EntryPreset = selectedOutput.kind === "web" || selectedOutput.kind === "mobile" ? selectedOutput.kind : "custom";
+    const nativeKind = selectedOutput.kind === "poster" || selectedOutput.kind === "scene" ? selectedOutput.kind : undefined;
     const placeholderId = nextClientId("prototype");
     const navigationRequest = usesWebCanvases ? invalidateCanvasNavigation() : canvasNavigationRequest.current;
     const anchor = { x: 0, y: 0 };
     const request = {
       intent,
       ...(nativeKind === undefined ? {} : { artifactKind: nativeKind }),
-      ...(entryPurpose === "auto" ? {} : { purpose: entryPurpose }),
+      ...(selectedOutput.purpose === undefined ? {} : { purpose: selectedOutput.purpose }),
       ...(entryImages.length === 0 ? {} : { referenceImages: entryImages, imageReferences: generationImageReferences(entryImages) }),
       preset,
       ...(preset !== "custom" ? {} : {
@@ -653,7 +657,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       onInteraction: (interaction: GenerationInteraction) => { if (navigationRequest === canvasNavigationRequest.current) receiveGenerationInteraction(placeholderId, interaction); },
     };
     setWorkspaceView("canvas");
-    dispatch({ type: "enterWorkspace", placeholderId, anchor, kind: nativeKind ?? (preset === "custom" ? inferredDiagramType ?? "diagram" : preset) });
+    dispatch({ type: "enterWorkspace", placeholderId, anchor, kind: selectedOutput.kind });
     let createdCanvasId: string | undefined;
     const create = async () => {
       if (!usesWebCanvases) {
@@ -699,7 +703,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const createWorkspace = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const intent = state.intent.trim();
-    startWorkspace(intent, nativeKindForIntent(intent) !== undefined ? "custom" : entryPurpose === "auto" ? recommendedPreset(intent) ?? "web" : recommendedPreset(intent) === "mobile" ? "mobile" : "web");
+    startWorkspace(intent);
   };
 
   const rejectLifecycle = (error: unknown) => {
@@ -817,7 +821,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return true;
   };
 
-  const submitPrompt = ({ prompt, artifactReferences, referenceImages = [], purpose }: PromptSubmission) => {
+  const submitPrompt = ({ prompt, artifactReferences, referenceImages = [], purpose, artifactKind: selectedKind }: PromptSubmission) => {
     const navigation = canvasNavigationRequest.current;
     const targetError = scopedPromptTargetError(state);
     if (targetError !== undefined) {
@@ -832,7 +836,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     ) return;
     const localEdit = selected !== undefined && (state.promptScope === "prototype" || state.promptScope === "page" || state.promptScope === "selection") ? selected : undefined;
     const preset = recommendedPreset(prompt);
-    const artifactKind = nativeKindForIntent(prompt) ?? (preset === "mobile" || preset === "web" ? preset : purpose === undefined ? diagramTypeForIntent(prompt) ?? "diagram" : "web");
+    const { kind: artifactKind } = generationOutputSelection(selectedKind ?? purpose ?? "auto", nativeKindForIntent(prompt) ?? (preset === "mobile" || preset === "web" ? preset : diagramTypeForIntent(prompt) ?? "diagram"));
     const presentation = localEdit === undefined
       ? generationPlaceholderForKind(artifactKind)
       : { label: localEdit.title, size: prototypeSize(localEdit) };

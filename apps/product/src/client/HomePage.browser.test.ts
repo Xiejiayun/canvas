@@ -454,7 +454,7 @@ describe("home canvas library in the browser", () => {
       await prompt.dispatchEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, isComposing: true });
       await prompt.dispatchEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, keyCode: 229 });
       expect(await page.evaluate("window.created.length")).toBe(0);
-      await page.getByRole("combobox", { name: "App output", exact: true }).selectOption("design");
+      await page.getByRole("combobox", { name: "Output type", exact: true }).selectOption("design");
       await prompt.press("Control+Enter");
       await expect.poll(() => page.evaluate("window.created.length")).toBe(1);
       expect(await page.evaluate("window.created[0].purpose")).toBe("design");

@@ -1,6 +1,28 @@
 import "./generation-purpose.css";
 
 export type GenerationPurposeChoice = "auto" | "design" | "prototype";
+export type GenerationOutputChoice = GenerationPurposeChoice | "poster" | "scene";
+
+export function GenerationOutputControl({ value, onChange, disabled = false, compact = false, locale = "en" }: {
+  value: GenerationOutputChoice;
+  onChange(value: GenerationOutputChoice): void;
+  disabled?: boolean;
+  compact?: boolean;
+  locale?: "en" | "zh";
+}) {
+  const description = locale === "zh" ? "自动根据需求选择作品类型，也可以手动指定输出。" : "Choose the output type, or let Auto use your prompt.";
+  return <label className={`generation-purpose${compact ? " generation-purpose-compact" : ""}`} title={description}>
+    <span>{locale === "zh" ? "输出" : "Output"}</span>
+    <select aria-label="Output type" value={value} disabled={disabled} onChange={event => onChange(event.target.value as GenerationOutputChoice)}>
+      <option value="auto">{locale === "zh" ? "自动选择" : "Auto"}</option>
+      <option value="design">{locale === "zh" ? "网页 / App 设计稿" : "App design"}</option>
+      <option value="prototype">{locale === "zh" ? "网页 / App 交互原型" : "App prototype"}</option>
+      <option value="poster">{locale === "zh" ? "海报（Poster）" : "Poster"}</option>
+      <option value="scene">{locale === "zh" ? "3D 场景（Scene）" : "3D Scene"}</option>
+    </select>
+    {compact ? null : <small>{description}</small>}
+  </label>;
+}
 
 export function GenerationPurposeControl({ value, onChange, disabled = false, savedPurpose, compact = false, locale = "en" }: {
   value: GenerationPurposeChoice;

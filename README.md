@@ -19,6 +19,8 @@ and APIs for workflow and agent integrations.
 - **Generate native Posters and 3D Scenes.** Describe a poster or 3D scene in the
   home or Canvas composer. These requests create editable Poster layers or Scene
   geometry, with their native editors, instead of falling back to a diagram.
+  Choose Poster or 3D Scene in the output selector to set the type explicitly;
+  Auto infers it from the prompt, while the App options select Design or Prototype.
   Text briefs use built-in fonts, vector artwork and primitive 3D geometry;
   attached-image generation is currently rejected explicitly. Add imported media
   through the native editor. Generated geometry is a design concept, not a CAD
