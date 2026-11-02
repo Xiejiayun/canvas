@@ -44,6 +44,8 @@ Every Prototype App needs at least one verified primary interaction, even when i
 
 Inspection reports runtime errors, overflow, broken images and basic accessible-name problems, with separate warnings for issues needing visual judgment. The model sees original design references alongside current screenshots. An empty findings list does not prove an excellent design or certify accessibility; release acceptance additionally inspects representative complete products and their interactions. Multi-page image review is processed in bounded batches.
 
+Responses/Chat review preserves every state caption and probe result while sending an exact repeated screenshot only once within the same request, page and layout viewport. Later captions explicitly reference the earlier identical image. Different image bytes or dimensions, desktop/mobile views and user-supplied references remain separate. Existing review and combined-input limits remain conservative and count the full evidence before this transport optimization. This reduces repeated image payloads; it does not skip inspection, relax approval requirements or establish lower model latency or cost. Copilot inspection attachments are unchanged.
+
 Canvas, Preview and shared Apps show loading and runtime-error states. **Reload App** restarts the isolated page from the unchanged source. A failure is not silently replaced with a different generated page or template.
 
 ## Save and export
