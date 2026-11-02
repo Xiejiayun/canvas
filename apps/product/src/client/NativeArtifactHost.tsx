@@ -140,17 +140,28 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
     const capturedSelection = structuredClone(editorSelection), capturedScope = effectiveAiScope, goal = aiGoal.trim();
     if (!goal || capturedScope === "selection" && capturedSelection.objectIds.length === 0 || capturedScope === "page" && capturedSelection.pageId === undefined) { setError("请输入编辑要求，并选择有效的编辑范围。"); return; }
     setBusy(true); setError("");
+    let stage: "save" | "submit" | "cleanup" = "save";
     try {
       await handle.flushDraft();
       await handle.save();
       await handle.flushDraft();
       if (checkpointState.current?.revisionId !== session.currentRevisionId || checkpointState.current.dirty) throw new Error("仍有未保存的编辑，请完成保存后再请求 AI 编辑。");
+      stage = "submit";
       await props.onNativeEdit({ placementId: props.target.placementId, artifactId: props.target.artifactId, revisionId: session.currentRevisionId, goal, scope: capturedScope,
         ...(document.kind === "poster" && capturedScope !== "document" && capturedSelection.pageId !== undefined ? { pageId: capturedSelection.pageId } : {}), objectIds: capturedScope === "selection" ? capturedSelection.objectIds : [] });
+      stage = "cleanup";
       // The captured edits now belong to a durable revision. A clean recovery
       // package must not conflict when the reviewed candidate advances this pin.
       await session.discardRecovery(); session.close(); latest.current.onClose();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) {
+      const detail = reason instanceof Error ? reason.message : String(reason);
+      // A lost response cannot tell us whether the task was admitted. The App
+      // retains its exact attempt for a retry in this editor; do not claim failure
+      // or suggest a reload that would discard that in-memory identity.
+      setError(stage === "submit"
+        ? `提交前的编辑已保存，本机恢复点仍保留。AI 任务尚未确认；请按错误提示处理后，保持要求和范围不变，在当前编辑器内再次提交。${detail}`
+        : stage === "save" ? `未能确认保存完成，本次未发送 AI 请求。请保留编辑器并重试。${detail}` : detail);
+    }
     finally { setBusy(false); }
   };
   return <section className="native-artifact-host nodrag nopan nowheel" role="dialog" aria-modal="true" aria-busy={busy} aria-label={`${document.kind === "poster" ? "海报" : "场景"}编辑器`} data-keyboard-owner={document.kind} onKeyDownCapture={event => { if (busy) { event.preventDefault(); event.stopPropagation(); } }} onKeyDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
