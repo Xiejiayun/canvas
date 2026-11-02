@@ -3,6 +3,7 @@ import { GenerationFailure } from "../src/generation-failure.js";
 import { test } from "node:test";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-design.js";
 import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
+import { emptyNativeGenerationDocument } from "../src/native-artifact-generation.js";
 
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
 
@@ -45,6 +46,21 @@ class MemoryStore {
     this.values.delete(key);
   }
 }
+
+test("account native review resolves only the requesting actor and preserves the exact image and cancellation signal", async () => {
+  const controller = new AbortController(); let calls = 0;
+  const request = { document: emptyNativeGenerationDocument({ kind: "scene", prototypeId: "review", intent: "Room", now: "2026-11-02T00:00:00.000Z" }),
+    intent: "Review the entire room", selection: { kind: "scene" as const, viewId: "default" as const }, signal: controller.signal,
+    image: { mediaType: "image/png" as const, base64: "controlled image bytes forwarded unchanged", width: 1024, height: 768 } };
+  const service = new UserModelConnectionService(new MemoryStore(), { tenantId: "tenant-1", allowLoopbackHttp: true,
+    copilot: { async deactivate() {}, async resolveProvider(actorId) {
+      if (actorId !== "review-owner") return undefined;
+      return { id: "controlled-review", async generate() { throw new Error("unused"); }, async reviewNative(input) { calls++; assert.equal(input, request); return { approved: false, feedback: "The view is clipped." }; } };
+    } } });
+  assert.deepEqual(await service.providerFor("review-owner").reviewNative!(request), { approved: false, feedback: "The view is clipped." });
+  await assert.rejects(service.providerFor("outsider").reviewNative!(request), /Model connection is required/);
+  assert.equal(calls, 1);
+});
 
 const identity = {
   actorId: "google:user-1",

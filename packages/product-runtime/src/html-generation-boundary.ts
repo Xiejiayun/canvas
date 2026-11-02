@@ -4,7 +4,8 @@ import { addGenerationWarning } from "./generation-warning.js";
 
 /** A missing review service must not prevent creation of an editable draft. */
 export function inspectedHtmlGenerationProvider(provider: PrototypeGenerationProvider, inspector: HtmlAppInspector | undefined): PrototypeGenerationProvider {
-  return { id: provider.id, ...(provider.editNative === undefined ? {} : { editNative: provider.editNative.bind(provider) }), async generate(input) {
+  return { id: provider.id, ...(provider.editNative === undefined ? {} : { editNative: provider.editNative.bind(provider) }),
+    ...(provider.reviewNative === undefined ? {} : { reviewNative: provider.reviewNative.bind(provider) }), async generate(input) {
     const nativeHtml = input.artifactEdit?.document.kind === "html" || (input.artifactEdit === undefined && (input.kind === "web" || input.kind === "mobile"));
     const result = await provider.generate(input);
     if (!nativeHtml || inspector !== undefined || input.resumeCheckpoint?.completedDocument !== undefined) return result;

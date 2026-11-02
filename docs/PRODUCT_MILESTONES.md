@@ -49,13 +49,34 @@ individual objects, floor area, adjacency or physical dimensions. Results keep
 an explicit quality-review limitation. No live model quality claim follows from
 controlled repair and real renderer tests.
 
-## M2b — Review meaningful native results (next)
+## M2b — Review meaningful native results (mechanism implemented; quality validation pending)
 
-Add screenshot-informed model review and bounded task-specific criteria for the
-selected deliverable. Evaluate unreadable/occluded content, complete scene framing
-and agreement with the brief. Retain all rejected work for repair. Validate
-quality with representative live-model tasks and human acceptance; do not treat
-the rendering gate as a substitute for these checks.
+Configured Web generation sends each actual native PNG, its pinned source and
+the original intent/context to the selected OpenAI-compatible or Copilot provider.
+All Poster pages are reviewed sequentially; Scene uses its saved default view.
+The review considers visible brief matching, readability, occlusion and framing,
+while preserving the user's visual direction. Each complete image has a 12 MiB
+encoded budget; over-budget or unsupported image input cannot become approval.
+
+Basic rendering and model quality review have separate progress and evidence.
+An old render-only receipt cannot certify model review. A successful quality
+receipt binds the document, brief/context and policy. One bounded repair is shared
+with the basic render gate and starts from the saved candidate. Model errors,
+malformed responses and cancellation retain the draft; they do not trigger a new
+generation or fabricate review completion. Provider wrappers preserve account
+authorization and Copilot connection-version checks.
+
+Controlled HTTP model tests with real browser PNGs verify wrong-subject repair
+and every-page coverage. Real PostgreSQL tests cover a model outage, runtime
+restart, final commit failure and reuse of matching approval without another model
+request. These tests establish the mechanism, not live model design quality.
+Representative live-model tasks and human acceptance remain required before this
+quality milestone is complete. A model approval is explicitly not human
+acceptance, factual verification, floor-area measurement or engineering approval.
+
+Manual takeover of rejected native drafts is still pending. Existing native
+preview/editing requires an immutable artifact revision; add scoped, authorized
+document-only access without exposing the full generation checkpoint.
 
 ## M3 — Complete one valuable creation journey
 

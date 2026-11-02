@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import { Pool } from "pg";
 import { ARTIFACT_CLIENT_CAPABILITIES, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
@@ -9,6 +11,20 @@ import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRun
 import { NativeExportRenderError } from "../src/native-export-renderer.js";
 
 const owner: ProductRequestIdentity = { actorId: "google:native-generation", email: "native-generation@example.com", displayName: "Native generation", authMethod: "google" };
+
+/** Valid PNG bytes for the controlled renderer in persistence-only tests. */
+function controlledPng(width: number, height: number): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]), output = Buffer.alloc(body.length + 8); output.writeUInt32BE(data.length); body.copy(output, 4);
+    let crc = 0xffffffff;
+    for (const byte of body) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1; }
+    output.writeUInt32BE((crc ^ 0xffffffff) >>> 0, output.length - 4); return output;
+  };
+  const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 6;
+  const pixels = Buffer.alloc((width * 4 + 1) * height, 255);
+  for (let row = 0; row < height; row++) pixels[row * (width * 4 + 1)] = 0;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), chunk("IHDR", header), chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
+}
 test("native chat generation commits, reloads, resumes without re-inference, and coexists with diagrams", { timeout: 120_000 }, async () => {
   const postgres = await startTestPostgres();
   const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
@@ -111,5 +127,59 @@ test("renderer outage retains native candidate across runtime restart and resume
     assert.ok(result.generation.progress.warnings.some(warning => warning.code === "generation_native_quality_unverified"));
     const replay = await call("POST", `/generations/${stored.generation_id}/resume`, {});
     assert.equal(replay.statusCode, 201); assert.equal(calls, 1); assert.equal(renders, 2);
+  } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
+});
+
+test("model review outage preserves the candidate and a checked candidate resumes across failed commit and runtime restart", { timeout: 120_000 }, async () => {
+  const postgres = await startTestPostgres();
+  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
+  const pool = new Pool({ connectionString: postgres.getConnectionUri() });
+  const png = controlledPng(1024, 768), intent = "Create a 3D living room with the whole room visible";
+  let handler!: ProductRuntimeApiHandler, calls = 0, reviews = 0, renders = 0, outage = true;
+  const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handler = input.workspaceHandler; return { async listen() {}, async close() {} }; } }, {
+    accountModels: {
+      async resolveRoute() { return { providerId: "native-quality-fixture", modelOrAgentId: "quality-fixture" }; },
+      providerFor() { return { id: "native-quality-fixture", async generate() { throw new Error("unused"); }, async editNative(input) { calls++; return nativeGenerationFixture(input); }, async reviewNative(input) {
+        reviews++; assert.equal(input.intent, intent); assert.deepEqual(Buffer.from(input.image.base64, "base64"), png);
+        const stored = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE prototype_id=$1", [input.document.prototypeId])).rows[0];
+        assert.deepEqual(input.document, stored.checkpoint.nativeDocument, "the draft must be durable before the model sees its PNG");
+        if (outage) throw new Error("controlled model review outage");
+        return { approved: true, feedback: "Controlled model review, not live inference" };
+      } }; },
+    },
+    nativeExportRenderer: { async render({ inspectContent }) {
+      renders++; assert.equal(inspectContent, true);
+      return { bytes: png, result: { filename: "controlled.png", mediaType: "image/png", sizeBytes: png.length, contentHash: `sha256:${createHash("sha256").update(png).digest("hex")}`,
+        rendererVersion: "controlled-persistence-fixture", widthPx: 1024, heightPx: 768 }, contentInspection: { visiblePixels: 30000, totalPixels: 1024 * 768 } };
+    } },
+  }));
+  let runtime = createRuntime();
+  const call = (method: string, suffix: string, body?: unknown) => handler({ method, path: `/api/projects/${config.projectId}${suffix}?boardId=${config.boardId}`, ...(body === undefined ? {} : { body }), artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES }, owner);
+  try {
+    await runtime.start(); assert.equal((await call("GET", "/workspace")).statusCode, 200);
+    const failed = await call("POST", "/generations", { idempotencyKey: "quality-outage", intent, kind: "scene", scope: "project", anchor: { x: 0, y: 0 } });
+    assert.equal(failed.statusCode, 502); assert.match(JSON.stringify(failed.body), /generation_native_quality_unavailable/);
+    const stored = (await pool.query("SELECT generation_id,status,checkpoint FROM canvas_generation_run WHERE request->>'idempotencyKey'='quality-outage'")).rows[0];
+    assert.equal(stored.status, "failed"); assert.equal(stored.checkpoint.nativeDocument.kind, "scene"); assert.equal(stored.checkpoint.nativeQualityCheck, undefined);
+    const workspace = (await call("GET", "/workspace")).body as { generations: { hasNativeDraft: boolean; checkpoint?: unknown }[]; prototypes: unknown[] };
+    assert.equal(workspace.prototypes.length, 0); assert.equal(workspace.generations[0]!.hasNativeDraft, true); assert.equal(workspace.generations[0]!.checkpoint, undefined);
+    await runtime.stop(); outage = false; runtime = createRuntime(); await runtime.start();
+    await pool.query("ALTER TABLE prototype_artifact ADD CONSTRAINT native_quality_commit_failure CHECK (kind <> 'scene') NOT VALID");
+    const commitFailed = await call("POST", `/generations/${stored.generation_id}/resume`, {});
+    assert.equal(commitFailed.statusCode, 503, JSON.stringify(commitFailed.body));
+    const checked = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE generation_id=$1", [stored.generation_id])).rows[0].checkpoint;
+    assert.ok(checked.nativeRenderCheck); assert.ok(checked.nativeQualityCheck);
+    assert.deepEqual(checked.nativeDocument, stored.checkpoint.nativeDocument);
+    assert.equal(calls, 1); assert.equal(reviews, 2); assert.equal(renders, 2);
+    await pool.query("ALTER TABLE prototype_artifact DROP CONSTRAINT native_quality_commit_failure");
+    await runtime.stop(); runtime = createRuntime(); await runtime.start();
+    const resumed = await call("POST", `/generations/${stored.generation_id}/resume`, {});
+    assert.equal(resumed.statusCode, 201, JSON.stringify(resumed.body));
+    const result = resumed.body as { drafts: { revision: { document: NativeArtifactDocument } }[]; generation: { progress: { warnings: { code: string }[] } } };
+    const committed = result.drafts[0]!.revision.document;
+    assert.deepEqual({ ...committed, createdAt: checked.nativeDocument.createdAt, updatedAt: checked.nativeDocument.updatedAt }, checked.nativeDocument);
+    assert.ok(result.generation.progress.warnings.some(warning => warning.code === "generation_native_human_review_required"));
+    assert.equal((await call("POST", `/generations/${stored.generation_id}/resume`, {})).statusCode, 201);
+    assert.equal(calls, 1); assert.equal(reviews, 2); assert.equal(renders, 2, "matching source and brief evidence survives commit failure and restart");
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });

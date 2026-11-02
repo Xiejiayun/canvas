@@ -18,5 +18,10 @@ test("native browser model fixture exercises production provider HTTP and domain
       editScope: { scope: "page", pageId, objectIds: [] }, intent: "Rename this page", now });
     assert.equal(edited.document.kind, "poster"); assert.equal(edited.document.content.scene.pages[pageId]!.name, "Native AI Poster 2");
     assert.deepEqual(fixture.calls.map(call => call.scope.scope), ["selection", "page"]);
+    const image = { mediaType: "image/png" as const, base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6lWQAAAAASUVORK5CYII=", width: 1, height: 1 };
+    const review = await accounts.providerFor(actorId).reviewNative({ document: edited.document, intent: "Review this page", context: "Saved context", selection: { kind: "poster", pageId }, image });
+    assert.equal(review.approved, true); assert.match(review.feedback, /Controlled fixture/);
+    assert.equal(fixture.reviewCalls.length, 1); assert.deepEqual(fixture.reviewCalls[0]!.image, image);
+    assert.deepEqual(fixture.reviewCalls[0]!.document, edited.document); assert.equal(fixture.reviewCalls[0]!.intent, "Review this page");
   } finally { await fixture.close(); }
 });
