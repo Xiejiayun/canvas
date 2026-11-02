@@ -158,6 +158,8 @@ describe("prompt artifact routing", () => {
   it("keeps responsive websites on the Web preset without mistaking form fields for mobile intent", () => {
     expect(recommendedPreset("制作青禾家政中文网站交互原型；姓名、手机号、服务地址必填；桌面和390像素手机都应自然可用")).toBe("web");
     expect(recommendedPreset("制作预约网站，支持移动端和桌面端，手机号为11位")).toBe("web");
+    expect(recommendedPreset("制作网站的手机号校验页面，桌面和移动端可用")).toBe("web");
+    expect(recommendedPreset("制作手机验证码页面的网页原型")).toBe("web");
     expect(recommendedPreset("Build a responsive booking website with mobile support and an Android download link")).toBe("web");
     expect(recommendedPreset("Design registration UI screens with a phone number field")).toBe("web");
     expect(recommendedPreset("设计注册原型，包含姓名和手机号")).toBe("web");
