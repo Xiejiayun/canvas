@@ -5,6 +5,15 @@ const first = { canvasId: "canvas-a", projectId: "project-1", title: "First", in
 const second = { ...first, canvasId: "canvas-b", title: "Second", prototypeCount: 1 };
 
 describe("durable Web canvas catalog", () => {
+  it("retains bounded task counts without accepting malformed activity or additional server fields", async () => {
+    const generationActivity = { running: 1, interrupted: 2, failed: 3 };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ canvases: [{ ...first, generationActivity: { ...generationActivity, request: "private" } }] }));
+    expect(await createCanvasSessionsClient("project-1", fetcher).list()).toEqual([{ ...first, generationActivity }]);
+    for (const activity of [null, {}, { ...generationActivity, running: -1 }, { ...generationActivity, interrupted: 0.5 }, { ...generationActivity, failed: "1" }]) {
+      fetcher.mockResolvedValue(Response.json({ canvases: [{ ...first, generationActivity: activity }] }));
+      await expect(createCanvasSessionsClient("project-1", fetcher).list()).rejects.toThrow();
+    }
+  });
   it("preserves multiple records and their server ordering", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ canvases: [second, first] }));
     expect(await createCanvasSessionsClient("project-1", fetcher).list()).toEqual([second, first]);

@@ -83,7 +83,7 @@
 .home-view-all:hover { color: var(--ui-ink); }
 .home-library-description { margin: -6px 0 16px; color: var(--ui-muted); font-size: 12px; }
 .home-library-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 44px; margin-bottom: 21px; border-bottom: 1px solid var(--ui-line); }
-.home-category-tabs { display: flex; align-self: stretch; gap: 25px; }
+.home-category-tabs { display: flex; flex-wrap: wrap; max-width: 100%; align-self: stretch; gap: 6px 25px; }
 .home-category-tabs button { padding: 0 1px 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ui-muted); font-size: 13px; white-space: nowrap; }
 .home-category-tabs button[aria-pressed="true"] { border-bottom-color: var(--ui-ink); color: var(--ui-ink); font-weight: 600; }
 .session-search { display: flex; align-items: center; gap: 7px; width: 190px; padding: 0 0 10px; color: var(--ui-muted); }
@@ -97,6 +97,7 @@
 .recent-card-copy strong { overflow: hidden; font-size: 14px; font-weight: 590; text-overflow: ellipsis; white-space: nowrap; }
 .recent-card-meta { display: flex; flex-wrap: wrap; gap: 5px; color: var(--ui-muted); font-size: 12px; }
 .recent-card-meta time { font-variant-numeric: tabular-nums; }
+.recent-card-activity { color: var(--ui-ink); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .home-project-actions { position: absolute; right: -4px; bottom: 20px; display: flex; gap: 2px; }
 .home-favorite, .home-delete { display: grid; width: 32px; height: 32px; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--ui-muted); }
 .home-favorite:hover { background: var(--ui-panel); color: var(--ui-accent); }

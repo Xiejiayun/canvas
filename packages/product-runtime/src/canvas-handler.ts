@@ -7,8 +7,8 @@ export interface CanvasCollectionPort {
 }
 
 export function canvasView(canvas: CanvasSummary) {
-  const { canvasId, projectId, title, intent, createdAt, updatedAt, prototypeCount } = canvas;
-  return { canvasId, projectId, title, intent, createdAt, updatedAt, prototypeCount };
+  const { canvasId, projectId, title, intent, createdAt, updatedAt, prototypeCount, generationActivity } = canvas;
+  return { canvasId, projectId, title, intent, createdAt, updatedAt, prototypeCount, ...(generationActivity === undefined ? {} : { generationActivity }) };
 }
 
 export function requestPath(raw: unknown): string | undefined {

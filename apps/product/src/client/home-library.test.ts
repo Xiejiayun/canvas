@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBlankPrototype, createDiagramPrototype, createMobilePrototype, createWebPrototype } from "./model";
-import { canvasCategoryCounts, canvasUpdatedLabel, compactCanvasTitle, readCanvasFavorites, writeCanvasFavorites } from "./home-library";
+import { canvasActivityLabel, canvasCategoryCounts, canvasUpdatedLabel, compactCanvasTitle, readCanvasFavorites, writeCanvasFavorites } from "./home-library";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,10 +13,16 @@ describe("home canvas categories", () => {
       createWebPrototype("web", "TODO App", anchor),
       createMobilePrototype("mobile", "Mobile screens", anchor),
       createWebPrototype("second-web", "Another page", anchor),
-    ])).toEqual({ app: 1, web: 2, diagram: 1 });
-    expect(canvasCategoryCounts([createDiagramPrototype("architecture", "Website architecture", anchor)])).toEqual({ app: 0, web: 0, diagram: 1 });
-    expect(canvasCategoryCounts([createBlankPrototype("empty", "Mobile App", anchor)])).toEqual({ app: 0, web: 0, diagram: 0 });
-    expect(canvasCategoryCounts([])).toEqual({ app: 0, web: 0, diagram: 0 });
+    ])).toEqual({ app: 1, web: 2, diagram: 1, poster: 0, scene: 0 });
+    expect(canvasCategoryCounts([createDiagramPrototype("architecture", "Website architecture", anchor)])).toEqual({ app: 0, web: 0, diagram: 1, poster: 0, scene: 0 });
+    expect(canvasCategoryCounts([createBlankPrototype("empty", "Mobile App", anchor)])).toEqual({ app: 0, web: 0, diagram: 0, poster: 0, scene: 0 });
+    expect(canvasCategoryCounts([])).toEqual({ app: 0, web: 0, diagram: 0, poster: 0, scene: 0 });
+  });
+  it("includes native categories and keeps unfinished task counts distinct from artifacts", () => {
+    expect(canvasCategoryCounts([{ kind: "poster" }, { kind: "scene" }])).toEqual({ app: 0, web: 0, diagram: 0, poster: 1, scene: 1 });
+    expect(canvasActivityLabel({ running: 1, interrupted: 2, failed: 3 })).toBe("1 正在生成 · 2 已中断 · 3 生成失败");
+    expect(canvasActivityLabel({ running: 0, interrupted: 0, failed: 0 })).toBeUndefined();
+    expect(canvasActivityLabel(undefined)).toBeUndefined();
   });
 });
 

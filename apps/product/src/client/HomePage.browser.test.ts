@@ -17,6 +17,8 @@ const fixture = `import React,{useReducer,useState}from'react';import{createRoot
   const diagram=id=>createDiagramPrototype(id,'Application architecture',anchor);
   const content={active:[mobile('active-mobile')],web:[web('web-page')],diagram:[diagram('diagram-page')],empty:[],mixed:[mobile('mixed-mobile'),web('mixed-web')],notes:[web('notes-page')],'hidden-app':[mobile('travel-mobile')],'hidden-diagram':[diagram('payment-diagram')]};
   content['architecture-mixed']=[diagram('architecture-cover'),diagram('architecture-runtime'),diagram('architecture-sandbox'),diagram('architecture-security'),web('stride-web'),web('studio-web'),mobile('fieldnotes-mobile')];
+  // Controlled library metadata fixtures; native editing is exercised separately.
+  content.poster=[{id:'poster-artifact',kind:'poster',status:'draft'}];content.scene=[{id:'scene-artifact',kind:'scene',status:'draft'}];
   const snapshot=(sessionId,prototypes)=>({projectId:'workspace-a',boardId:sessionId,projectName:'Personal workspace',intent:'',prototypes,conversations:[]});
   const sessions=[['active','给我创建一个任务 App的设计稿',1],['web','Mobile App 产品网站',1],['diagram','Cloud deployment',1],['empty','还没有生成的想法',0],['mixed','Mixed mobile and website',2],['notes','Team knowledge base',1],['hidden-app','第七个 · 旅行计划',1],['hidden-diagram','第八个 · 支付架构',1],['unavailable','第九个 · 暂时不可用',1]].map(([sessionId,title,prototypeCount])=>({sessionId,title,prototypeCount,updatedAt:'2026-09-15T08:00:00.000Z'}));
   window.previewRequests=[];window.pendingPreviews=[];window.openedSessions=[];window.created=[];window.uploads=[];window.settingsOpened=0;window.deletedSessions=[];window.deleteRequests=[];
@@ -27,6 +29,7 @@ const fixture = `import React,{useReducer,useState}from'react';import{createRoot
     window.setIdentity=(nextActor,nextWorkspace)=>{setActor(nextActor);setWorkspace(nextWorkspace)};
     window.setLibraryScope=setLibraryScope;
     window.setRecentSessions=setRecent;
+    window.finishActiveInBackground=()=>{content.active=[web('completed-web')];dispatch({type:'returnHome'});dispatch({type:'sessionLoaded',snapshot:snapshot('active',[{...mobile('stale-placeholder'),status:'interrupted'}])});setRecent([{sessionId:'active',title:'Completed while away',prototypeCount:1,updatedAt:'2026-11-02T10:00:00Z'}])};
     window.showArchitectureMixedCanvas=()=>setRecent([{sessionId:'architecture-mixed',title:'Microsoft 365 Copilot · Runtime 与沙箱容器架构',prototypeCount:7,updatedAt:'2026-09-15T08:00:00.000Z'}]);
     return React.createElement(HomePage,{state:{...state,projectId:workspace},dispatch,sessions:recent,activeSessionId:'active',loadSessionPreview,libraryScope,
       authUser:{actorId:actor,email:actor+'@example.com',displayName:'Canvas designer',authMethod:'development'},
@@ -71,6 +74,20 @@ describe("home canvas library in the browser", () => {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   }, 60_000);
 
+  it("loads completed artifacts when the active workspace still contains a recovery placeholder", async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(url);
+      await page.locator(".home-recent-card").first().waitFor();
+      await page.evaluate("window.finishActiveInBackground()");
+      await page.getByRole("button", { name: "网站", exact: true }).click();
+      await expect.poll(() => page.locator(".home-recent-card").textContent()).toContain("Completed while away");
+      await expect.poll(() => page.evaluate("window.previewRequests.includes('active')")).toBe(true);
+      await page.locator(".home-recent-card").scrollIntoViewIfNeeded();
+      await page.locator(".home-recent-card iframe").waitFor();
+    } finally { await page.close(); }
+  }, 30_000);
+
   afterAll(async () => {
     await browser?.close();
     await vite?.close();
@@ -79,6 +96,39 @@ describe("home canvas library in the browser", () => {
       rmSync(cacheDir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it.each([{ width: 1440, height: 900 }, { width: 390, height: 844 }])("distinguishes unfinished tasks and filters native artifacts at $width px", async viewport => {
+    const page = await browser.newPage({ viewport });
+    try {
+      await page.goto(url);
+      await page.locator(".home-recent-card").first().waitFor();
+      await page.evaluate(`window.setRecentSessions([
+        {sessionId:'failed',title:'Failed request',prototypeCount:0,generationActivity:{running:0,interrupted:0,failed:1}},
+        {sessionId:'interrupted',title:'Interrupted request',prototypeCount:0,generationActivity:{running:0,interrupted:1,failed:0}},
+        {sessionId:'running',title:'Running request',prototypeCount:0,generationActivity:{running:1,interrupted:0,failed:0}},
+        {sessionId:'poster',title:'Campaign poster',prototypeCount:1},
+        {sessionId:'scene',title:'Living room scene',prototypeCount:1}
+      ].map(item=>({...item,updatedAt:'2026-11-02T10:00:00Z'})))`);
+      const card = (title: string) => page.locator(".home-recent-card").filter({ has: page.getByText(title, { exact: true }) });
+      await expect.poll(() => card("Failed request").textContent()).toContain("生成失败");
+      expect(await card("Failed request").textContent()).not.toContain("尚未生成");
+      expect(await card("Interrupted request").textContent()).toContain("已中断");
+      expect(await card("Running request").textContent()).toContain("正在生成");
+      await card("Failed request").click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["failed"]);
+      await page.getByRole("button", { name: "海报", exact: true }).click();
+      await expect.poll(() => page.locator(".home-recent-card").count()).toBe(1);
+      expect(await page.locator(".home-recent-card").textContent()).toContain("Campaign poster");
+      await page.getByRole("button", { name: "3D 场景", exact: true }).click();
+      await expect.poll(() => page.locator(".home-recent-card").textContent()).toContain("Living room scene");
+      expect(await page.locator(".home-recent-card").textContent()).not.toContain("尚未生成");
+      expect(await page.evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
+      await page.getByRole("button", { name: "全部", exact: true }).click();
+      const screenshots = resolve(root, "../../output/playwright");
+      mkdirSync(screenshots, { recursive: true });
+      await page.screenshot({ path: resolve(screenshots, `canvas-task-library-${viewport.width}.png`) });
+    } finally { await page.close(); }
+  }, 60_000);
 
   it.each([{ width: 1440, height: 900 }, { width: 390, height: 844 }])("confirms empty canvas deletion, handles failure, and keeps controls usable at $width px", async viewport => {
     const page = await browser.newPage({ viewport, reducedMotion: "reduce", hasTouch: viewport.width < 600 });

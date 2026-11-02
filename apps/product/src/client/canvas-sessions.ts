@@ -1,3 +1,5 @@
+export interface CanvasGenerationActivity { running: number; interrupted: number; failed: number }
+
 export interface CanvasSession {
   canvasId: string;
   projectId: string;
@@ -6,6 +8,7 @@ export interface CanvasSession {
   createdAt: string;
   updatedAt: string;
   prototypeCount: number;
+  generationActivity?: CanvasGenerationActivity;
 }
 
 export function withBoardScope(path: string, boardId?: string): string {
@@ -34,7 +37,15 @@ function session(value: unknown, projectId: string): CanvasSession {
   const prototypeCount = record["prototypeCount"];
   if (typeof prototypeCount !== "number" || !Number.isSafeInteger(prototypeCount) || prototypeCount < 0) throw new Error("Canvas response contains an invalid surface count.");
   if (typeof record["intent"] !== "string") throw new Error("Canvas response contains an invalid prompt.");
-  return { canvasId: text(record["canvasId"]), projectId, title: text(record["title"]), intent: record["intent"], createdAt, updatedAt, prototypeCount };
+  let generationActivity: CanvasGenerationActivity | undefined;
+  if (record["generationActivity"] !== undefined) {
+    const activity = object(record["generationActivity"]);
+    for (const key of ["running", "interrupted", "failed"] as const) {
+      if (typeof activity[key] !== "number" || !Number.isSafeInteger(activity[key]) || activity[key] < 0) throw new Error("Canvas response contains invalid generation activity.");
+    }
+    generationActivity = { running: activity["running"] as number, interrupted: activity["interrupted"] as number, failed: activity["failed"] as number };
+  }
+  return { canvasId: text(record["canvasId"]), projectId, title: text(record["title"]), intent: record["intent"], createdAt, updatedAt, prototypeCount, ...(generationActivity === undefined ? {} : { generationActivity }) };
 }
 
 export function createCanvasSessionsClient(projectId: string, fetcher: typeof fetch = fetch) {

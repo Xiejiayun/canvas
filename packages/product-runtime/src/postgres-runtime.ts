@@ -1498,10 +1498,12 @@ export function createPostgresRuntimeComposition(
         const first = prototypes[0];
         const firstRevision = first === undefined ? undefined : (await workspacePort.readArtifactPlacement?.(config.projectId, first.artifactId, first.artifactRevisionId))?.revision;
         const firstDocument = firstRevision?.document as { name?: string } | undefined;
+        const generation = await canvasStore.generationSummary(config.tenantId, config.projectId, boardId);
         return {
           ...(record ?? { tenantId: config.tenantId, projectId: config.projectId, canvasId: boardId, title: firstDocument?.name ?? "Previous canvas", intent: "", createdBy: firstRevision?.createdBy ?? config.agentActorId, createdAt: snapshot.document.createdAt }),
-          updatedAt: record !== undefined && record.createdAt > snapshot.createdAt ? record.createdAt : snapshot.createdAt,
+          updatedAt: [record?.createdAt ?? snapshot.createdAt, snapshot.createdAt, generation.updatedAt ?? snapshot.createdAt].sort().at(-1)!,
           prototypeCount: prototypes.length,
+          ...(generation.generationActivity === undefined ? {} : { generationActivity: generation.generationActivity }),
         };
       };
       const resolveBoard = async (raw: unknown) => {
@@ -1517,9 +1519,9 @@ export function createPostgresRuntimeComposition(
         async list() {
           const canvases = await canvasStore.list(config.tenantId, config.projectId);
           const legacySnapshot = await adapter.getLatestBoardSnapshot(config.boardId);
-          if (legacySnapshot !== undefined && Object.keys(legacySnapshot.document.elements).length > 0 && !canvases.some((canvas) => canvas.canvasId === config.boardId)) {
+          if (legacySnapshot !== undefined && !canvases.some((canvas) => canvas.canvasId === config.boardId)) {
             const legacy = await canvasSummary(config.boardId);
-            if (legacy !== undefined) canvases.push(legacy);
+            if (legacy !== undefined && (Object.keys(legacySnapshot.document.elements).length > 0 || legacy.generationActivity !== undefined)) canvases.push(legacy);
           }
           return canvases.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.canvasId.localeCompare(right.canvasId));
         },

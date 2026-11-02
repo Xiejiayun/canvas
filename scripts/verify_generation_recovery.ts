@@ -125,9 +125,19 @@ async function acceptance() {
     check("Visible partial page was saved before the final artifact exists");
     const killed = once(child!, "exit"); child!.kill("SIGKILL"); await killed;
     await start(new URL(backend).port);
-    await page.goto(`${page.url()}&view=canvas`);
+    const homeUrl = new URL(page.url());
+    homeUrl.searchParams.delete("view");
+    await page.goto(homeUrl.href);
+    const recoveringCard = page.locator(".home-recent-card").filter({ has: page.getByText(prompt, { exact: true }) });
+    await recoveringCard.waitFor({ timeout: 30_000 });
+    assert.ok(!(await recoveringCard.textContent())?.includes("尚未生成"));
+    // The catalog must refresh running leases without a manual page reload.
+    await recoveringCard.getByText("1 已中断", { exact: true }).waitFor({ timeout: 60_000 });
+    await page.screenshot({ path: resolve(output, "02a-home-interrupted.png") });
+    await recoveringCard.click();
     await page.locator('[data-generation-page="home"] iframe').waitFor({ timeout: 30_000 });
     assert.ok(await page.getByText(prompt, { exact: true }).count(), "Original generation request is restored in the conversation");
+    assert.ok(await page.getByText("Generation progress is saved. Resuming will use that progress.", { exact: true }).count());
     await page.screenshot({ path: resolve(output, "02-after-restart.png") });
     check("Fresh server process and browser reload restore original prompt and completed page");
     const resume = page.getByRole("button", { name: "Resume generation", exact: true }).first();
@@ -148,7 +158,12 @@ async function acceptance() {
     await page.screenshot({ path: resolve(output, "04-completed-reloaded.png") });
     assert.deepEqual(errors, []);
     check("Completed artifact survives another reload with no duplicate or recovery action");
-    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: true, checks, externalModel: false, oauthFlow: false, realPostgres: true, serverKilled: true, screenshots: ["01-before-crash.png", "02-after-restart.png", "03-ready-to-resume.png", "04-completed-reloaded.png"] }, null, 2));
+    await page.goto(homeUrl.href);
+    await page.locator(".home-recent-card .recent-card-meta").getByText("1 个作品", { exact: true }).waitFor({ timeout: 30_000 });
+    assert.equal(await page.locator(".recent-card-activity").count(), 0);
+    await page.screenshot({ path: resolve(output, "05-home-completed.png") });
+    check("Home discovers the interrupted task, updates its expired lease, and replaces attention with a completed artifact count");
+    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: true, checks, externalModel: false, oauthFlow: false, realPostgres: true, serverKilled: true, screenshots: ["01-before-crash.png", "02a-home-interrupted.png", "02-after-restart.png", "03-ready-to-resume.png", "04-completed-reloaded.png", "05-home-completed.png"] }, null, 2));
   } catch (error) {
     await page?.screenshot({ path: resolve(output, "failure.png") }).catch(() => undefined);
     await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: false, checks, errors, failure: String(error) }, null, 2));

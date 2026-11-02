@@ -55,12 +55,17 @@ it("offers resume for saved interrupted generations and explains waiting and own
   placeholder.generationId = "run-saved";
   placeholder.generationLabel = "Your saved progress is available.";
   placeholder.generationSteps = [{ id: "build", label: "Build pages", status: "active" }];
-  placeholder.generationRecovery = { intent: "Create coffee pages", status: "interrupted", canResume: true, createdAt: NOW };
+  placeholder.generationRecovery = { intent: "Create coffee pages", status: "interrupted", canResume: true, hasCheckpoint: false, createdAt: NOW };
   const state = createInitialWorkspaceState({ projectId: "project-1", projectName: "Coffee", intent: "Create coffee pages", prototypes: [placeholder], conversations: [{ id: "run-saved:prompt", role: "user", text: "Create coffee pages", createdAt: NOW }] });
   const access: WorkspaceAccess = { projectId: "project-1", actor: { actorId: "owner-1", email: "owner@example.com", displayName: "Owner" }, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
   const render = () => renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} workspaceAccess={access} dispatch={() => undefined} onPrompt={() => undefined} onResumeGeneration={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
   expect(render()).toContain("Resume generation");
-  expect(render()).toContain("Saved pages and progress are preserved.");
+  expect(render()).toContain("Generation interrupted");
+  expect(render()).toContain("No generation checkpoint is available; resuming will restart generation.");
+  expect(render()).toContain("No page previews have been saved yet.");
+  state.prototypes[0]!.generationRecovery!.hasCheckpoint = true;
+  expect(render()).toContain("Generation progress is saved. Resuming will use that progress.");
+  expect(render()).not.toContain("resuming will restart generation");
   expect(render()).toContain("Create coffee pages");
   expect(render()).not.toContain("Waiting for the previous run");
   state.prototypes[0]!.generationRecovery = { ...placeholder.generationRecovery, status: "running", canResume: false };
@@ -70,6 +75,10 @@ it("offers resume for saved interrupted generations and explains waiting and own
   state.prototypes[0]!.generationRecovery = { ...placeholder.generationRecovery, status: "interrupted", canResume: false };
   expect(render()).toContain("The person who started this generation can resume it.");
   expect(render()).not.toContain("Resume generation");
+  state.prototypes[0]!.generationRecovery = { ...placeholder.generationRecovery, status: "failed", canResume: true };
+  access.capabilities.edit = false;
+  expect(render()).toContain("Generation failed");
+  expect(render()).toMatch(/disabled="">Resume generation/);
 });
 
 describe("prompt artifact routing", () => {

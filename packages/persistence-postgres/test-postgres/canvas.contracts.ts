@@ -43,12 +43,12 @@ export function registerCanvasContracts(harness: PostgresContractHarness): void 
       const store = new PostgresCanvasStore(database.client);
       for (const id of ["canvas-a", "canvas-b", "canvas-c"]) await store.create({ ...record(id), ...(id === "canvas-c" ? { intent: "" } : {}) });
       await snapshot(database.client, "canvas-a", 0, LATEST, { obsolete: { type: "ui", artifactId: "gone" } });
-      await snapshot(database.client, "canvas-a", 1, LATER, { web: { type: "ui", artifactId: "web" }, diagram: { type: "diagram", artifactId: "diagram" }, frame: { type: "frame" } });
+      await snapshot(database.client, "canvas-a", 1, LATER, { web: { type: "ui", artifactId: "web" }, diagram: { type: "diagram", artifactId: "diagram" }, poster: { type: "poster", artifactId: "poster" }, scene: { type: "model3d", artifactId: "scene" }, invalid: { type: "poster" }, frame: { type: "frame" } });
       await snapshot(database.client, "canvas-b", 0, LATER);
       const reloaded = new PostgresCanvasStore(database.client);
       const history = await reloaded.list("tenant-1", "project-1");
       assert.deepEqual(history.map(({ canvasId, updatedAt, prototypeCount }) => ({ canvasId, updatedAt, prototypeCount })), [
-        { canvasId: "canvas-a", updatedAt: LATER, prototypeCount: 2 },
+        { canvasId: "canvas-a", updatedAt: LATER, prototypeCount: 4 },
         { canvasId: "canvas-b", updatedAt: LATER, prototypeCount: 0 },
         { canvasId: "canvas-c", updatedAt: NOW, prototypeCount: 0 },
       ]);
@@ -58,6 +58,39 @@ export function registerCanvasContracts(harness: PostgresContractHarness): void 
       assert.equal(await reloaded.get("tenant-1", "project-2", "canvas-b"), undefined);
       assert.deepEqual(await reloaded.list("tenant-2", "project-1"), []);
       assert.deepEqual(await reloaded.list("tenant-1", "project-2"), []);
+    });
+  });
+
+  test("[CV06] unfinished tasks remain discoverable across restart, lease expiry and completion without leaking other scopes", async () => {
+    await harness.withDatabase(async database => {
+      const store = new PostgresCanvasStore(database.client);
+      await store.create(record("tasks"));
+      await store.create({ ...record("empty"), createdAt: LATER });
+      for (const [id, status, scope] of [
+        ["running", "running", {}], ["expired", "running", {}], ["failed", "failed", {}], ["done", "completed", {}],
+        ["foreign-tenant", "failed", { tenantId: "other" }], ["foreign-project", "failed", { projectId: "other" }], ["foreign-board", "failed", { boardId: "other" }],
+      ] as const) {
+        await database.client.query(`INSERT INTO canvas_generation_run
+          (tenant_id, project_id, board_id, generation_id, prototype_id, actor_id, request, status, owner_token, lease_expires_at, updated_at)
+          VALUES ($1,$2,$3,$4,$4,'owner-1','{}'::jsonb,$5,$6,
+          CASE WHEN $5 = 'running' THEN clock_timestamp() + $7 * interval '1 hour' ELSE NULL END,$8)`,
+        ["tenantId" in scope ? scope.tenantId : "tenant-1", "projectId" in scope ? scope.projectId : "project-1", "boardId" in scope ? scope.boardId : "tasks", id, status, status === "running" ? id : null, id === "expired" ? -1 : 1, LATEST]);
+      }
+      const reloaded = new PostgresCanvasStore(database.client);
+      const catalog = await reloaded.list("tenant-1", "project-1");
+      assert.deepEqual(catalog.map(canvas => canvas.canvasId), ["tasks", "empty"]);
+      assert.equal(catalog[0]?.prototypeCount, 0);
+      assert.equal(catalog[0]?.updatedAt, LATEST);
+      assert.deepEqual(catalog[0]?.generationActivity, { running: 1, interrupted: 1, failed: 1 });
+      assert.equal(catalog[1]?.generationActivity, undefined);
+      assert.deepEqual(await reloaded.generationSummary("tenant-1", "project-1", "tasks"), { updatedAt: LATEST, generationActivity: { running: 1, interrupted: 1, failed: 1 } });
+      await database.client.query("UPDATE canvas_generation_run SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE generation_id = 'running'");
+      assert.deepEqual((await reloaded.list("tenant-1", "project-1"))[0]?.generationActivity, { running: 0, interrupted: 2, failed: 1 });
+      await database.client.query("UPDATE canvas_generation_run SET status = 'completed', owner_token = NULL, lease_expires_at = NULL WHERE tenant_id = 'tenant-1' AND project_id = 'project-1' AND board_id = 'tasks'");
+      await snapshot(database.client, "tasks", 0, LATEST, { scene: { type: "model3d", artifactId: "scene-result" } });
+      const completed = (await reloaded.list("tenant-1", "project-1"))[0]!;
+      assert.equal(completed.generationActivity, undefined);
+      assert.equal(completed.prototypeCount, 1);
     });
   });
 
