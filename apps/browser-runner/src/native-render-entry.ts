@@ -1,4 +1,4 @@
-import type { NativeRenderRequest } from '@societas/browser-protocol';
+import type { NativeContentInspection, NativeRenderRequest } from '@societas/browser-protocol';
 import { canonicalNativeExportJson } from '@societas/editable-artifact-contracts/native-exports';
 import type { NativeArtifactDocument } from '@societas/editable-artifact-contracts';
 import type { ArtifactResourceRef } from '@societas/blob-store-contracts';
@@ -6,8 +6,9 @@ import { BUILTIN_FONTS } from '@societas/poster-core';
 import textRuntime from '@societas/poster-core/assets/text-runtime/manifest.json' with { type: 'json' };
 import { exportPosterContent, PosterExportReviewRequiredError, type PosterExportOptions } from '@societas/poster-editor';
 import { exportSceneContent } from '@societas/scene-editor';
+import { inspectNativeContent } from './native-content-inspection.js';
 
-export type NativeBrowserResult = { ok: true; base64: string; mediaType: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number }
+export type NativeBrowserResult = { ok: true; base64: string; mediaType: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number; contentInspection?: NativeContentInspection }
   | { ok: false; code: string; message: string; details?: unknown };
 const base64 = (bytes: Uint8Array) => { let value = ''; for (let at = 0; at < bytes.length; at += 32768) value += String.fromCharCode(...bytes.subarray(at, at + 32768)); return btoa(value); };
 async function digest(value: unknown): Promise<string> {
@@ -29,12 +30,25 @@ async function render(input: NativeRenderRequest): Promise<NativeBrowserResult> 
       const result = await exportPosterContent(saved.content, read, options);
       if (result.bytes.length > input.maxOutputBytes) throw new Error('Native export exceeded maxOutputBytes.');
       const { bytes, ...metadata } = result;
-      return { ok: true, base64: base64(bytes), ...metadata, fontSetHash: await digest({ builtinFonts: BUILTIN_FONTS, textRuntime: textRuntime.identity, fontSources: saved.content.scene.schemaVersion === 4 ? saved.content.scene.fontSources : {} }) };
+      let contentInspection: NativeContentInspection | undefined;
+      if (input.inspectContent) {
+        const empty = structuredClone(saved.content);
+        empty.scene.elements = {};
+        for (const page of Object.values(empty.scene.pages)) page.childIds = [];
+        contentInspection = await inspectNativeContent(bytes, (await exportPosterContent(empty, read, options)).bytes);
+      }
+      return { ok: true, base64: base64(bytes), ...metadata, ...(contentInspection === undefined ? {} : { contentInspection }), fontSetHash: await digest({ builtinFonts: BUILTIN_FONTS, textRuntime: textRuntime.identity, fontSources: saved.content.scene.schemaVersion === 4 ? saved.content.scene.fontSources : {} }) };
     }
     if (input.kind === 'scene' && saved.kind === 'scene' && input.format !== 'scene') {
       const result = await exportSceneContent(saved.content, read, input.format === 'png' ? { format: 'png', ...input.options } : { format: 'glb' });
       if (result.bytes.length > input.maxOutputBytes) throw new Error('Native export exceeded maxOutputBytes.');
-      const { bytes, ...metadata } = result; return { ok: true, base64: base64(bytes), ...metadata };
+      const { bytes, ...metadata } = result;
+      let contentInspection: NativeContentInspection | undefined;
+      if (input.inspectContent && input.format === 'png') {
+        const empty = structuredClone(saved.content); empty.scene.nodes = {};
+        contentInspection = await inspectNativeContent(bytes, (await exportSceneContent(empty, read, { format: 'png', ...input.options })).bytes);
+      }
+      return { ok: true, base64: base64(bytes), ...metadata, ...(contentInspection === undefined ? {} : { contentInspection }) };
     }
     throw new Error('Native browser export kind or format is unsupported.');
   } catch (error) {

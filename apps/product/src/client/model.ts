@@ -174,6 +174,7 @@ interface PrototypeBase {
     status: "running" | "interrupted" | "failed";
     canResume: boolean;
     hasCheckpoint?: boolean;
+    hasNativeDraft?: boolean;
     createdAt: string;
   };
   title: string;

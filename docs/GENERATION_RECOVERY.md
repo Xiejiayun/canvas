@@ -12,6 +12,8 @@
 
 恢复失败仍保留检查点。重复点击、多个服务实例竞争、完成后重试都不会创建多个最终草稿。已经失去执行权的旧实例不能继续写检查点或提交画布结果。
 
+原生海报／3D 会在渲染检查前保存有效候选文档，恢复区会明确提示「A native draft is saved」。配置了浏览器渲染服务的 Web 生成会执行真实 PNG 导出检查：海报文字溢出／缺字、页面或默认视角没有可见内容时，最多尝试修复一次。检查未通过或渲染服务中断时保留候选文档，恢复从该文档继续检查或修复；检查通过的记录仅对相同文档哈希和检查策略有效。未配置检查器的运行环境会显示跳过检查的提示。基础检查不代表审美、内容准确性、户型面积或实际尺寸已经验收。
+
 ## 数据与恢复范围
 
 - 覆盖已登录 Web 画布的首次生成、新建生成和变体生成，即 `/generations` 链路。
@@ -28,6 +30,7 @@
 ```powershell
 pnpm verify
 pnpm --filter @societas/product-runtime exec tsx --test test-postgres/generation-recovery.contract.test.ts
+pnpm --filter @societas/product-runtime exec tsx --test test-postgres/native-generation.contract.test.ts
 pnpm exec tsx scripts/verify_generation_recovery.ts
 ```
 

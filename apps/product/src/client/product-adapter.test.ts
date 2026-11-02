@@ -123,6 +123,13 @@ describe("durable generation recovery", () => {
   const saved = { generationId: "saved-run", prototypeId: document.prototypeId, idempotencyKey: "local-placeholder", status: "interrupted", canResume: true, intent: "Build a coffee website", kind: "web", scope: "project", anchor: { x: 12, y: 34 }, createdAt, updatedAt: createdAt, progress, pagePreviews: [{ pageId: "home", document }] };
   const body = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" }, prototypes: [], generations: [saved] };
 
+  it("distinguishes a saved native candidate from an input-only checkpoint", () => {
+    for (const hasNativeDraft of [false, true]) {
+      const snapshot = workspaceSnapshotFromBody({ ...body, generations: [{ ...saved, kind: "scene", hasCheckpoint: true, hasNativeDraft, pagePreviews: [] }] }, "project-demo");
+      expect(snapshot.prototypes[0]?.generationRecovery).toMatchObject({ hasCheckpoint: true, hasNativeDraft });
+    }
+  });
+
   it("preserves skipped steps and warnings through refresh and resumed completion", async () => {
     const interrupted = { ...saved, progress: { ...completedWithWarnings, pages: progress.pages, steps: completedWithWarnings.steps.map((step) => step.id === "build" ? { ...step, status: "active" as const } : step) } };
     const snapshot = workspaceSnapshotFromBody({ ...body, generations: [interrupted] }, "project-demo");

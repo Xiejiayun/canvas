@@ -4,9 +4,13 @@ import { collectArtifactResourceRefs, readArtifactDocument, type NativeArtifactD
 import { isNativeGenerationKind, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
 import type { PrototypeGenerationInput, PrototypeGenerationProvider, PrototypeGenerationProgress } from "./prototype-generation-provider.js";
 import { GenerationFailure } from "./generation-failure.js";
+import { nativeExportHash } from "@societas/persistence-postgres";
+import { addGenerationWarning } from "./generation-warning.js";
+import { NATIVE_GENERATION_RENDER_POLICY, type NativeGenerationReviewer } from "./native-generation-review.js";
 
-export interface NativeGenerationInput extends Omit<PrototypeGenerationInput, "kind" | "artifactEdit" | "resumeCheckpoint" | "onCheckpoint"> {
+export interface NativeGenerationInput extends Omit<PrototypeGenerationInput, "kind" | "artifactEdit"> {
   kind: NativeGenerationKind;
+  reviewer?: NativeGenerationReviewer;
 }
 
 export async function generateRequestedArtifact(provider: PrototypeGenerationProvider, input: Omit<PrototypeGenerationInput, "kind"> & { kind: PrototypeGenerationInput["kind"] | NativeGenerationKind }) {
@@ -54,29 +58,74 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
   if (provider.editNative === undefined) throw new Error("The selected model does not support native Scene/Poster generation.");
   if (input.referenceImages?.length) throw new Error("Native Scene/Poster generation from attached images is not yet supported. Create from a text brief, then add media in the native editor.");
   const seed = emptyNativeGenerationDocument(input);
+  const resumed = input.resumeCheckpoint;
+  if (resumed !== undefined && (resumed.version !== 1 || resumed.prototypeId !== input.prototypeId)) throw new Error("Native checkpoint identity does not match the request.");
+  let document = resumed?.nativeDocument === undefined ? undefined : validateNativeGeneration(resumed.nativeDocument, input);
+  let providerId = resumed?.providerId ?? provider.id;
+  let renderCheck = resumed?.nativeRenderCheck;
   const progress: PrototypeGenerationProgress = { steps: [
     { id: "native-create", label: input.kind === "scene" ? "生成可编辑的三维场景" : "生成可编辑的海报图层", status: "active" },
     { id: "native-validate", label: "校验作品类型与可见内容", status: "pending" },
+    { id: "native-render", label: "检查导出、文字和画面可见性", status: "pending" },
   ], sources: [] };
   const publish = () => input.onProgress?.(structuredClone(progress));
+  const save = async () => {
+    const { signal, onProgress, onInteraction, onCheckpoint, resumeCheckpoint, reviewer, ...nativeInput } = input;
+    void signal; void onProgress; void onInteraction; void onCheckpoint; void resumeCheckpoint; void reviewer;
+    await input.onCheckpoint?.({ version: 1, providerId, prototypeId: input.prototypeId, tasks: [], progress: structuredClone(progress), nativeInput,
+      ...(document === undefined ? {} : { nativeDocument: structuredClone(document) }), ...(renderCheck === undefined ? {} : { nativeRenderCheck: { ...renderCheck } }) });
+  };
   publish();
   let correction = "";
   for (let attempt = 0; attempt < 2; attempt += 1) {
     input.signal?.throwIfAborted();
-    try {
-      const result = await provider.editNative({ document: seed, editScope: { scope: "document", pageId: "", objectIds: [] }, now: input.now,
+    if (document === undefined || correction !== "") try {
+      const result = await provider.editNative({ document: structuredClone(document ?? seed), editScope: { scope: "document", pageId: "", objectIds: [] }, now: input.now,
         intent: `${input.intent}\n\n${input.kind === "scene" ? SCENE_GUIDANCE : POSTER_GUIDANCE}\n${input.promptContext?.text ?? ""}\n${correction}`,
         ...(input.modelId === undefined ? {} : { modelId: input.modelId }), ...(input.signal === undefined ? {} : { signal: input.signal }), ...(input.onInteraction === undefined ? {} : { onInteraction: input.onInteraction }) });
       input.signal?.throwIfAborted();
       progress.steps[0]!.status = "complete"; progress.steps[1]!.status = "active"; publish();
-      const document = validateNativeGeneration(result.document, input);
-      progress.steps[1]!.status = "complete"; publish();
-      return { document, providerId: result.providerId, progress };
+      document = validateNativeGeneration(result.document, input);
+      providerId = result.providerId; renderCheck = undefined;
     } catch (error) {
       if (input.signal?.aborted || error instanceof GenerationFailure || attempt === 1) throw error;
-      correction = `The previous attempt failed validation: ${error instanceof Error ? error.message : "invalid operations"}. Return a corrected complete operation batch against the original empty document.`;
+      correction = `The previous attempt failed validation: ${error instanceof Error ? error.message : "invalid operations"}. Return corrected operations against the supplied pinned document.`;
       progress.steps[0]!.status = "active"; progress.steps[1]!.status = "pending"; publish();
+      continue;
     }
+    progress.steps[0]!.status = "complete"; progress.steps[1]!.status = "complete";
+    progress.steps[2]!.status = "active"; publish();
+    // Persist the source-valid candidate before any external renderer call.
+    // Persistence failures must not trigger another model invocation.
+    await save();
+    if (renderCheck?.policy === NATIVE_GENERATION_RENDER_POLICY && renderCheck.sourceContentHash === nativeExportHash(document)) {
+      progress.steps[2]!.status = "complete";
+    } else if (input.reviewer === undefined) {
+      progress.steps[2]!.status = "skipped";
+      addGenerationWarning(progress, "generation_native_render_unavailable", "native-render");
+    } else {
+      let review;
+      try { review = await input.reviewer.review(structuredClone(document!), input.signal); }
+      catch (error) {
+        progress.steps[2]!.status = "failed"; publish();
+        await save();
+        input.signal?.throwIfAborted();
+        throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_render_unavailable");
+      }
+      input.signal?.throwIfAborted();
+      if (!review.approved) {
+        progress.steps[2]!.status = "failed"; publish(); await save();
+        if (attempt === 1) throw new GenerationFailure("generation_native_render_failed");
+        correction = `The saved candidate failed basic rendering checks: ${review.feedback.slice(0, 4000)}\nRepair the supplied document while preserving valid content and the user's brief. Do not claim visual or semantic quality has been certified.`;
+        progress.steps[0]!.status = "active"; progress.steps[1]!.status = "pending"; progress.steps[2]!.status = "pending"; publish();
+        continue;
+      }
+      renderCheck = { policy: NATIVE_GENERATION_RENDER_POLICY, sourceContentHash: nativeExportHash(document) };
+      progress.steps[2]!.status = "complete";
+    }
+    addGenerationWarning(progress, "generation_native_quality_unverified", "native-render");
+    publish(); await save(); input.signal?.throwIfAborted();
+    return { document: document!, providerId, progress };
   }
   throw new Error("Native generation did not produce an artifact.");
 }

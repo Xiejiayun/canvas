@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { NATIVE_RENDER_MAX_BODY_BYTES, parseNativeRenderRequest, parseNativeRenderResponse } from "@societas/browser-protocol";
+import { NATIVE_RENDER_MAX_BODY_BYTES, parseNativeRenderRequest, parseNativeRenderResponse, type NativeContentInspection } from "@societas/browser-protocol";
 import { NATIVE_EXPORT_MAX_OUTPUT_BYTES, type NativeExportJob, type NativeExportResult } from "@societas/editable-artifact-contracts";
 import { effectivePageSize, exportNativePoster, hydratePosterContent } from "@societas/poster-core";
 import { validatePosterFontSources } from "@societas/poster-core/node";
 import { exportNative } from "@societas/scene-core";
 import { nativeExportHash, type NativeExportSource } from "@societas/persistence-postgres";
 
-export interface NativeExportRenderedFile { result: NativeExportResult; bytes: Uint8Array }
+export interface NativeExportRenderedFile { result: NativeExportResult; bytes: Uint8Array; contentInspection?: NativeContentInspection }
 export interface NativeExportRenderer {
-  render(input: { job: NativeExportJob; source: NativeExportSource; signal: AbortSignal }): Promise<NativeExportRenderedFile>;
+  render(input: { job: NativeExportJob; source: NativeExportSource; signal: AbortSignal; inspectContent?: true }): Promise<NativeExportRenderedFile>;
 }
 export class NativeExportRenderError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = "NativeExportRenderError"; }
@@ -62,10 +62,10 @@ function verifyFile(format: NativeExportJob["format"], bytes: Buffer, width?: nu
 export interface HttpNativeExportRendererOptions { baseUrl: string; tokenFile: string; timeoutMs: number; fetchImpl?: typeof fetch; readToken?: (path: string) => Promise<string> }
 export class HttpNativeExportRenderer implements NativeExportRenderer {
   constructor(private readonly options: HttpNativeExportRendererOptions) {}
-  async render({ job, source, signal }: Parameters<NativeExportRenderer["render"]>[0]): Promise<NativeExportRenderedFile> {
+  async render({ job, source, signal, inspectContent }: Parameters<NativeExportRenderer["render"]>[0]): Promise<NativeExportRenderedFile> {
     const request = parseNativeRenderRequest({ schemaVersion: 1, renderId: job.exportId, kind: job.kind, format: job.format, options: job.options,
       document: source.document, sourceContentHash: job.sourceContentHash, resourceManifestHash: job.resourceManifestHash, optionsHash: job.optionsHash,
-      resources: source.resources.map(({ resource, bytes }) => ({ reference: resource, base64: Buffer.from(bytes).toString("base64") })), maxOutputBytes: NATIVE_EXPORT_MAX_OUTPUT_BYTES });
+      resources: source.resources.map(({ resource, bytes }) => ({ reference: resource, base64: Buffer.from(bytes).toString("base64") })), maxOutputBytes: NATIVE_EXPORT_MAX_OUTPUT_BYTES, ...(inspectContent ? { inspectContent } : {}) });
     const body = JSON.stringify(request);
     if (Buffer.byteLength(body) > NATIVE_RENDER_MAX_BODY_BYTES) fail("Native renderer request exceeds its byte budget.");
     const token = (await (this.options.readToken ?? ((path: string) => readFile(path, "utf8")))(this.options.tokenFile)).trim();
@@ -83,6 +83,7 @@ export class HttpNativeExportRenderer implements NativeExportRenderer {
         typeof message === "string" ? message.slice(0,500) : `Native renderer failed with HTTP ${response.status}.`);
     }
     const rendered = parseNativeRenderResponse(raw);
+    if (inspectContent === true && rendered.contentInspection === undefined || inspectContent !== true && rendered.contentInspection !== undefined) fail("Native renderer content inspection does not match the request.");
     if (rendered.renderId !== job.exportId || rendered.kind !== job.kind || rendered.format !== job.format || rendered.sourceContentHash !== job.sourceContentHash
       || rendered.resourceManifestHash !== job.resourceManifestHash || rendered.optionsHash !== job.optionsHash) fail("Native renderer provenance does not match the pinned request.");
     if (job.kind === "poster" && rendered.pageCount !== (job.format === "pdf" ? job.options.pageIds.length : 1)) fail("Native renderer page count does not match the selection.");
@@ -97,7 +98,7 @@ export class HttpNativeExportRenderer implements NativeExportRenderer {
     const result: NativeExportResult = { filename: `${job.kind}-${job.exportId}.${job.format === "jpeg" ? "jpg" : job.format}`, mediaType: rendered.mediaType,
       contentHash: rendered.sha256, sizeBytes: bytes.length, rendererVersion: rendered.rendererVersion };
     for (const key of ["fontSetHash", "pageCount", "widthPx", "heightPx"] as const) if (rendered[key] !== undefined) Object.assign(result, { [key]: rendered[key] });
-    return { result, bytes };
+    return { result, bytes, ...(rendered.contentInspection === undefined ? {} : { contentInspection: rendered.contentInspection }) };
   }
 }
 

@@ -1,0 +1,51 @@
+import { randomUUID } from "node:crypto";
+import { collectArtifactResourceRefs, type NativeArtifactDocument, type NativeExportJob, type NativeExportSelection } from "@societas/editable-artifact-contracts";
+import { nativeExportHash } from "@societas/persistence-postgres";
+import { GenerationFailure } from "./generation-failure.js";
+import { NativeExportRenderError, type NativeExportRenderer } from "./native-export-renderer.js";
+
+export const NATIVE_GENERATION_RENDER_POLICY = "native-generation-render/1";
+export interface NativeGenerationReviewResult { approved: boolean; feedback: string }
+export interface NativeGenerationReviewer {
+  review(document: NativeArtifactDocument, signal?: AbortSignal): Promise<NativeGenerationReviewResult>;
+}
+
+/** Use the production export path, including actual font loading/text layout.
+ * No user-supplied URLs, mutable revisions or output files enter this check. */
+export class RenderedNativeGenerationReviewer implements NativeGenerationReviewer {
+  constructor(private readonly renderer: NativeExportRenderer) {}
+  async review(document: NativeArtifactDocument, signal = new AbortController().signal): Promise<NativeGenerationReviewResult> {
+    signal.throwIfAborted();
+    if (collectArtifactResourceRefs(document).length) throw new GenerationFailure("generation_native_render_unavailable");
+    const selections: Extract<NativeExportSelection, { format: "png" }>[] = document.kind === "poster"
+      ? document.content.scene.pageOrder.map(pageId => ({ kind: "poster", format: "png", options: { pageId, scale: 1 } }))
+      : [{ kind: "scene", format: "png", options: { viewId: "default", width: 1024, height: 768 } }];
+    const sourceContentHash = nativeExportHash(document), resourceManifestHash = nativeExportHash([]);
+    for (const selection of selections) {
+      signal.throwIfAborted();
+      const job: NativeExportJob = { ...selection, schemaVersion: 1, exportId: randomUUID(), status: "running",
+        projectId: "generation-review", artifactId: document.prototypeId, revisionId: sourceContentHash,
+        createdAt: document.createdAt, updatedAt: document.updatedAt, sourceContentHash, resourceManifestHash, optionsHash: nativeExportHash(selection) };
+      try {
+        const rendered = await this.renderer.render({ job, source: { document, resources: [] }, signal, inspectContent: true });
+        signal.throwIfAborted();
+        const inspection = rendered.contentInspection;
+        if (inspection === undefined || !Number.isSafeInteger(inspection.visiblePixels) || !Number.isSafeInteger(inspection.totalPixels)
+          || inspection.totalPixels !== (rendered.result.widthPx ?? 0) * (rendered.result.heightPx ?? 0)
+          || inspection.totalPixels <= 0 || inspection.visiblePixels < 0 || inspection.visiblePixels > inspection.totalPixels) throw new GenerationFailure("generation_native_render_unavailable");
+        if (inspection.visiblePixels < 16) return { approved: false, feedback: selection.kind === "poster"
+          ? `Page ${JSON.stringify(selection.options.pageId)} renders blank or has fewer than 16 visible authored pixels. Put meaningful content inside its page bounds; check transforms, opacity and background-colored layers.`
+          : "The saved default camera shows fewer than 16 visible model pixels. Frame the actual geometry, fix scale/visibility and ensure the model is visible against the background." };
+      } catch (error) {
+        signal.throwIfAborted();
+        // A completed export rejection is actionable; transport, capacity and
+        // provenance failures must preserve the candidate for a later retry.
+        if (error instanceof NativeExportRenderError && error.code === "native_render_failed") return { approved: false, feedback: document.kind === "poster"
+          ? "The real Poster PNG export failed. Check every page for text overflow, unsupported glyphs, invalid transforms and pixel budgets. Preserve the requested copy; enlarge text frames or use admitted fonts."
+          : "The real Scene PNG export failed. Check the saved default view, geometry, transforms, materials and rendering budgets." };
+        throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_render_unavailable");
+      }
+    }
+    return { approved: true, feedback: "Basic PNG export and visible-content checks passed. Brief accuracy, composition, readability and physical dimensions are not certified." };
+  }
+}

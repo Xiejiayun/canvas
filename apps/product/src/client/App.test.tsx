@@ -65,6 +65,8 @@ it("offers resume for saved interrupted generations and explains waiting and own
   expect(render()).toContain("No page previews have been saved yet.");
   state.prototypes[0]!.generationRecovery!.hasCheckpoint = true;
   expect(render()).toContain("Generation progress is saved. Resuming will use that progress.");
+  state.prototypes[0]!.generationRecovery!.hasNativeDraft = true;
+  expect(render()).toContain("A native draft is saved. Resume will continue checking or repairing it.");
   expect(render()).not.toContain("resuming will restart generation");
   expect(render()).toContain("Create coffee pages");
   expect(render()).not.toContain("Waiting for the previous run");
