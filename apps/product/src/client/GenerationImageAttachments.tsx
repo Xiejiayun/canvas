@@ -39,10 +39,12 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
   const prepare = useCallback(async (file: File, purpose: GenerationImageAttachment["role"], current: () => boolean, retained: readonly GenerationImageAttachment[]) => {
     const image = await prepareGenerationImage(file, purpose);
     if (!current()) return undefined;
-    if (retained.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(image)) > 6 * 1024 * 1024) throw new Error("Attached images must total at most 6 MiB.");
+    if (retained.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(image)) > 6 * 1024 * 1024) throw new Error(zh
+      ? "图片总大小不能超过 6 MiB。请移除一些已添加的图片，或缩小这张图片后再添加。"
+      : "Attached images must total at most 6 MiB. Remove an existing image or reduce this image's size before adding it again.");
     if (upload !== undefined) image.revisionId = (await upload(generationImageFile(image))).revisionId;
     return current() ? image : undefined;
-  }, [upload]);
+  }, [upload, zh]);
   const add = useCallback(async (files: File[]) => {
     if (disabled || pending.current || files.length === 0) return;
     if (images.length + files.length > 4) { setError(zh ? "最多添加 4 张图片。" : "Attach at most four images."); return; }

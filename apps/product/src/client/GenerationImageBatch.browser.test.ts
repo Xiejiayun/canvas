@@ -18,9 +18,9 @@ async function fixture() {
     rmSync(cacheDir, { recursive: true, force: true });
   });
   const code = `import React,{useState,useCallback}from'react';import{createRoot}from'react-dom/client';import{GenerationImageAttachments}from'/src/client/GenerationImageAttachments.tsx';
-    window.uploaded=[];
+    window.uploaded=[];window.rejectBatch=true;
     function Test(){const[images,setImages]=useState([]),[busy,setBusy]=useState(false);
-      const upload=useCallback(async file=>{window.uploaded.push({name:file.name,bytes:file.size});if(file.name==='failed.png')throw new Error('Controlled upload rejection');return{revisionId:'saved:'+file.name}},[]);
+      const upload=useCallback(async file=>{window.uploaded.push({name:file.name,bytes:file.size});if(file.name==='failed.png'&&window.rejectBatch){window.rejectBatch=false;throw new Error('Controlled upload rejection')}return{revisionId:'saved:'+file.name}},[]);
       return React.createElement(React.Fragment,null,React.createElement('button',{id:'generate',disabled:busy},'Generate'),React.createElement(GenerationImageAttachments,{images,onChange:setImages,onBusyChange:setBusy,upload,locale:'zh'}));}
     createRoot(document.getElementById('root')).render(React.createElement(Test));`;
   const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
@@ -54,10 +54,10 @@ it("keeps successful images when a later file in the same selection fails, then 
     expect(await page.getByRole("alert").textContent()).toContain("已添加的图片已保留");
     expect(await page.evaluate("window.uploaded.map(file=>file.name)")).toEqual(["first.png", "failed.png"]);
     expect(await page.locator("#generate").isEnabled()).toBe(true);
-    await page.locator('input[type="file"]').setInputFiles({ name: "third.png", mimeType: "image/png", buffer: png });
-    await page.waitForFunction("document.querySelectorAll('.generation-image-list img').length === 2");
-    expect(await page.locator(".generation-image-list img").evaluateAll((images: Element[]) => images.map(image => image.getAttribute("alt")))).toEqual(["first.png", "third.png"]);
-    expect(await page.evaluate("window.uploaded.map(file=>file.name)")).toEqual(["first.png", "failed.png", "third.png"]);
+    await page.locator('input[type="file"]').setInputFiles(["failed.png", "third.png"].map(name => ({ name, mimeType: "image/png", buffer: png })));
+    await page.waitForFunction("document.querySelectorAll('.generation-image-list img').length === 3");
+    expect(await page.locator(".generation-image-list img").evaluateAll((images: Element[]) => images.map(image => image.getAttribute("alt")))).toEqual(["first.png", "failed.png", "third.png"]);
+    expect(await page.evaluate("window.uploaded.map(file=>file.name)")).toEqual(["first.png", "failed.png", "failed.png", "third.png"]);
     expect(await page.getByRole("alert").count()).toBe(0);
     expect(f.errors).toEqual([]);
   } catch (error) { throw new Error(`Image batch regression failed; browser diagnostics: ${JSON.stringify(f.errors)}`, { cause: error }); }
@@ -78,6 +78,7 @@ it("checks the total normalized image budget before uploading and retains the pr
     expect(await page.locator(".generation-image-list img").count()).toBe(3);
     expect(await page.getByRole("alert").textContent()).toContain("four.png");
     expect(await page.getByRole("alert").textContent()).toContain("6 MiB");
+    expect(await page.getByRole("alert").textContent()).toContain("请移除一些已添加的图片，或缩小这张图片后再添加");
     expect(await page.locator("#generate").isEnabled()).toBe(true);
     expect(f.errors).toEqual([]);
   } catch (error) { throw new Error(`Image budget regression failed; browser diagnostics: ${JSON.stringify(f.errors)}`, { cause: error }); }
