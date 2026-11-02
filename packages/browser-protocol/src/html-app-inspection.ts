@@ -113,6 +113,11 @@ export function inspectionSelectScript(probe: Extract<HtmlAppInspectionProbe, { 
     if (!(element instanceof HTMLSelectElement) || element.multiple || element.matches(':disabled')) throw new Error('Select requires an enabled native single-select.');
     const options = [...element.options].filter(option => option.value === ${JSON.stringify(probe.value)});
     if (options.length !== 1 || options[0].matches(':disabled') || options[0].closest('[hidden]')) throw new Error('Select requires exactly one available option with this value.');
+    // Native options have no useful layout boxes while collapsed. A hidden
+    // option group still removes its choices from the user's keyboard path.
+    for (let ancestor = options[0]; ancestor !== element; ancestor = ancestor.parentElement) {
+      if (getComputedStyle(ancestor).display === 'none') throw new Error('Select cannot choose a hidden option.');
+    }
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(element,${JSON.stringify(probe.value)});
     element.dispatchEvent(new Event('input',{bubbles:true}));
     element.dispatchEvent(new Event('change',{bubbles:true}));

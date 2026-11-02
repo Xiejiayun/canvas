@@ -28,6 +28,28 @@ try{localStorage.setItem('escape','1');throw Error('Inspection allowed storage a
 </script></body></html>`;
 
 for (const engine of ["chromium", "firefox"] as const) {
+  test(`${engine} cannot select options hidden by CSS or their option group`, {
+    skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
+    timeout: 60_000,
+  }, async () => {
+    const renderer = engine === "firefox" ? new FirefoxUiRenderer({ maximumConcurrentRenders: 1 }) : new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+    const source = `<!doctype html><html lang="en"><head><title>Available owners</title><style>.unavailable{display:none}</style></head><body>
+      <label for="owner">Owner</label><select id="owner" oninput="document.getElementById('events').textContent=Number(document.getElementById('events').textContent)+1">
+      <option value="lin">Lin</option><option class="unavailable" value="css-hidden">Hidden option</option>
+      <optgroup class="unavailable" label="Unavailable group"><option value="group-hidden">Hidden group</option></optgroup><option value="zhou">Zhou</option></select>
+      <p id="events">0</p><p id="saved">Not saved</p><button id="save" onclick="document.getElementById('saved').textContent=document.getElementById('owner').value+' / '+document.getElementById('events').textContent">Save</button></body></html>`;
+    try {
+      const keyboard = await renderer.inspect({ ...request(source), probes: [{ type: "press", selector: "#owner", key: "ArrowDown", expect: { selector: "#owner", state: "value", value: "zhou" } }] });
+      assert.equal(keyboard.probes[0]!.status, "passed", "Native keyboard selection skips the hidden options.");
+      const attempted = await renderer.inspect({ ...request(source), probes: [
+        { type: "select", selector: "#owner", value: "css-hidden" },
+        { type: "select", selector: "#owner", value: "group-hidden" },
+        { type: "click", selector: "#save", expect: { selector: "#saved", state: "text", value: "lin / 0" } },
+      ] });
+      assert.deepEqual(attempted.probes.map(probe => probe.status), ["failed", "failed", "passed"], "Rejected hidden options must not change the selected owner or emit input events.");
+    } finally { await renderer.close(); }
+  });
+
   test(`${engine} selects a native option by value, dispatches change and verifies the saved owner`, {
     skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
     timeout: 60_000,
