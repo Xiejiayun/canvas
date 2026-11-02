@@ -9,6 +9,7 @@ import { RenderedNativeGenerationReviewer } from '../../../packages/product-runt
 import type { PrototypeGenerationCheckpoint } from '../../../packages/product-runtime/src/prototype-generation-provider.js';
 import { createNativeRenderer, nativeEngine } from '../src/native-renderer.js';
 import { createBrowserRunnerServer } from '../src/server.js';
+import { nativeRequest } from '../scripts/native-smoke-fixtures.js';
 
 const base = { prototypeId: 'native-review', intent: 'Create a useful editable draft', now: '2026-11-02T00:00:00.000Z' };
 
@@ -52,6 +53,16 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
         evidence.push({ repairCalls: calls, renderCheck: checkpoint!.nativeRenderCheck, warnings: result.progress.warnings });
       }
     }
+    const tilePoster = emptyNativeGenerationDocument({ ...base, kind: 'poster' }); assert.equal(tilePoster.kind, 'poster');
+    if (tilePoster.kind !== 'poster') throw new Error('Poster fixture required');
+    if (tilePoster.content.scene.schemaVersion !== 3) throw new Error('Generation uses Poster v3');
+    tilePoster.content.scene.pages['page-1']!.size = { width: 64, height: 130 };
+    tilePoster.content.scene.pages['page-1']!.childIds = ['tile-patch'];
+    tilePoster.content.scene.elements['tile-patch'] = { type: 'shape', name: 'Across comparison rows', transform: [1, 0, 0, 1, 10, 60], width: 20, height: 20,
+      opacity: 1, locked: false, hidden: false, kind: 'rect', fill: '#000000', stroke: '#000000', strokeWidth: 0, cornerRadius: 0 };
+    const tileCheck = await nativeRenderer.render({ ...nativeRequest(tilePoster, { kind: 'poster', format: 'png', options: { pageId: 'page-1', scale: 1 } }), inspectContent: true });
+    assert.deepEqual(tileCheck.contentInspection, { visiblePixels: 400, totalPixels: 64 * 130 });
+    evidence.push({ tiledComparison: tileCheck.contentInspection });
     const output = fileURLToPath(new URL('../../../output/native-generation-review/', import.meta.url));
     await mkdir(output, { recursive: true });
     for (const image of images) await writeFile(`${output}/${image.filename}`, image.bytes);
