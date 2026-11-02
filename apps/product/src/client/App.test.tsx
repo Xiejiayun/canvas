@@ -83,6 +83,33 @@ it("offers resume for saved interrupted generations and explains waiting and own
   expect(render()).toMatch(/disabled="">Resume generation/);
 });
 
+it("offers manual native takeover only for an owned stopped draft and labels its incomplete checks honestly", () => {
+  const placeholder = createPlaceholder("saved", { x: 0, y: 0 }, "Saved poster");
+  placeholder.status = "interrupted";
+  placeholder.generationRecovery = { intent: "Create a poster", status: "failed", canResume: true, hasNativeDraft: true, createdAt: NOW };
+  const state = createInitialWorkspaceState({ projectId: "project-1", projectName: "Poster", intent: "Create a poster", prototypes: [placeholder], conversations: [] });
+  const access: WorkspaceAccess = { projectId: "project-1", actor: { actorId: "owner", email: "owner@example.com", displayName: "Owner" }, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
+  const render = () => renderToStaticMarkup(<CanvasAssistant state={state} operator={initialOperatorState} workspaceAccess={access} dispatch={() => undefined} onPrompt={() => undefined} onResumeGeneration={() => undefined} onTakeOverGeneration={async () => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
+  expect(render()).toContain("Open saved draft");
+  expect(render()).toContain("Unfinished checks will remain visible");
+  access.capabilities.edit = false;
+  expect(render()).toMatch(/disabled="">Open saved draft/);
+  access.capabilities.edit = true;
+  state.prototypes[0]!.generationRecovery!.hasNativeDraft = false;
+  expect(render()).not.toContain("Open saved draft");
+  state.prototypes[0]!.generationRecovery!.hasNativeDraft = true;
+  state.prototypes[0]!.generationRecovery!.canResume = false;
+  state.prototypes[0]!.generationRecovery!.status = "running";
+  expect(render()).not.toContain("Open saved draft");
+  state.prototypes = [];
+  state.conversations = [{ id: "manual", role: "assistant", text: "Saved draft", createdAt: NOW, generationProgress: {
+    steps: [{ id: "review", label: "Visual review", status: "failed" }], sources: [], warnings: [{ code: "generation_native_manual_takeover", message: "Review this draft." }],
+  } }];
+  expect(render()).toContain("Saved for manual editing");
+  expect(render()).not.toContain("Completed with warnings");
+  expect(render()).toContain("0 of 1 steps complete");
+});
+
 describe("prompt artifact routing", () => {
   it("does not send the derived HTML viewport as a semantic page to the queued edit worker", () => {
     const selected = createWebPrototype("native", "Native App", { x: 0, y: 0 });

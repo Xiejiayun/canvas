@@ -105,6 +105,7 @@ interface WorkspaceShellProps {
   generationInteractions?: PendingGenerationInteraction[];
   onGenerationInteractionResponse?(id: string, response: GenerationInteractionResponse): Promise<void>;
   onResumeGeneration?(prototypeId: string): void;
+  onTakeOverGeneration?(prototypeId: string): Promise<string | undefined>;
   state: WorkspaceState;
   operator: OperatorState;
   view: WorkspaceView;
@@ -339,10 +340,11 @@ function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "g
   const skipped = steps.filter((step) => step.status === "skipped").length;
   const warnings = prototype.generationWarnings ?? [];
   const hasWarnings = warnings.length > 0 || skipped > 0;
+  const manual = warnings.some(warning => warning.code === "generation_native_manual_takeover");
   const working = prototype.status === "generating";
   const checking = !working && prototype.generationRecovery?.status === "running";
   const failed = !checking && (prototype.status === "failed" || prototype.status === "interrupted");
-  const statusLabel = checking ? "Checking generation" : failed ? "Generation stopped" : working ? "Working" : hasWarnings ? "Completed with warnings" : "Completed";
+  const statusLabel = checking ? "Checking generation" : failed ? "Generation stopped" : working ? "Working" : manual ? "Saved for manual editing" : hasWarnings ? "Completed with warnings" : "Completed";
   const label = prototype.generationLabel ?? (working && steps.length === 0 ? "Analyzing your request" : undefined);
   const showLabel = Boolean(label) && label !== statusLabel && !steps.some((step) => step.label === label);
   if (steps.length === 0 && !showLabel && warnings.length === 0 && (prototype.generationTools?.length ?? 0) === 0 && (prototype.generationSources?.length ?? 0) === 0) return null;
@@ -483,7 +485,7 @@ function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate,
   </section>;
 }
 
-export function CanvasAssistant({ generationImageUpload, generationInteractions = [], onGenerationInteractionResponse, onResumeGeneration, state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "generationImageUpload" | "generationInteractions" | "onGenerationInteractionResponse" | "onResumeGeneration" | "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void }) {
+export function CanvasAssistant({ generationImageUpload, generationInteractions = [], onGenerationInteractionResponse, onResumeGeneration, onTakeOverGeneration, state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "generationImageUpload" | "generationInteractions" | "onGenerationInteractionResponse" | "onResumeGeneration" | "onTakeOverGeneration" | "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void }) {
   const activeId = state.busyGenerationIds.at(-1);
   const latestPrototype = state.prototypes.at(-1);
   const selectedSourcePrototype = currentPrototype(state) ?? latestPrototype;
@@ -513,7 +515,7 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
         <div className="assistant-day"><time dateTime={activityAt} title={activityDate === undefined ? undefined : UI_DATE_TIME_FORMATTER.format(activityDate)}>{activityDay}</time></div>
         {messages.map((message) => message.role === "user"
           ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
-          : <details className="assistant-review" key={message.id} open><summary><span>{(message.generationProgress?.warnings?.length ?? 0) > 0 || message.generationProgress?.steps.some((step) => step.status === "skipped") ? <><TriangleAlert size={14} />Completed with warnings</> : <><Check size={14} />Completed</>}</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools, generationWarnings: message.generationProgress.warnings }} />}</details>)}
+          : <details className="assistant-review" key={message.id} open><summary><span>{(message.generationProgress?.warnings?.length ?? 0) > 0 || message.generationProgress?.steps.some((step) => step.status === "skipped") ? <><TriangleAlert size={14} />{message.generationProgress?.warnings?.some(warning => warning.code === "generation_native_manual_takeover") ? "Saved for manual editing" : "Completed with warnings"}</> : <><Check size={14} />Completed</>}</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools, generationWarnings: message.generationProgress.warnings }} />}</details>)}
         {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? "Generation stopped" : "Working"}</span><span>{(activeGeneration.generationSteps?.length ?? 0) > 0 ? `${activeGeneration.generationSteps!.length} steps` : null}<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
         {recoveredGenerations.map((prototype) => <details className="assistant-review" key={prototype.id} open>
           <summary><span><History size={14} />{prototype.generationRecovery!.status === "running" ? "Generation in progress" : prototype.generationRecovery!.status === "failed" ? "Generation failed" : "Generation interrupted"}</span><ChevronDown size={13} /></summary>
@@ -526,6 +528,8 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
             ? `${prototype.generationPages!.filter(page => page.document !== undefined).length} page preview(s) saved. The final result is not ready yet.`
             : "No page previews have been saved yet."}</p></article>
           <CodexProgress prototype={prototype} />
+          {prototype.generationRecovery!.canResume && prototype.generationRecovery!.hasNativeDraft && onTakeOverGeneration !== undefined
+            ? <div className="assistant-message"><p>Open the saved draft to edit it yourself. Unfinished checks will remain visible.</p><button className="agent-secondary" type="button" disabled={workspaceAccess?.capabilities.edit !== true || state.busyGenerationIds.length > 0} onClick={() => { void onTakeOverGeneration(prototype.id); }}>Open saved draft</button></div> : null}
           {prototype.generationRecovery!.canResume && onResumeGeneration !== undefined
             ? <button className="agent-secondary" type="button" disabled={workspaceAccess?.capabilities.edit !== true || state.busyGenerationIds.length > 0} onClick={() => onResumeGeneration(prototype.id)}>Resume generation</button>
             : <p className="assistant-message">{prototype.generationRecovery!.status === "running" ? "Waiting for the previous run to finish or become available to resume. This updates automatically." : "The person who started this generation can resume it."}</p>}
@@ -990,7 +994,7 @@ export function CanvasCommentsDrawer({
   </aside>;
 }
 
-export function WorkspaceShell({ nativeArtifacts, boardHistory, onBoardHistoryAction, resourceLibrary, resourceMutationPending = false, onResourceAction, generationImageUpload, generationInteractions, onGenerationInteractionResponse, onResumeGeneration, state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ nativeArtifacts, boardHistory, onBoardHistoryAction, resourceLibrary, resourceMutationPending = false, onResourceAction, generationImageUpload, generationInteractions, onGenerationInteractionResponse, onResumeGeneration, onTakeOverGeneration, state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const collaborationAvailable = !isCanvasDesktop();
   const serverFeaturesAvailable = collaborationAvailable;
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -1048,6 +1052,12 @@ export function WorkspaceShell({ nativeArtifacts, boardHistory, onBoardHistoryAc
     const placementId = await nativeArtifacts.fromScene!(source);
     setResourcesOpen(false);
     setNativeEditorPrototypeId(placementId);
+  };
+  const openSavedNativeDraft = onTakeOverGeneration === undefined || nativeArtifacts === undefined ? undefined : async (prototypeId: string) => {
+    if (htmlEditorPrototypeId !== undefined || nativeEditorPrototypeId !== undefined) { setResourceMessage("Close the current editor before opening the saved draft."); return; }
+    const placementId = await onTakeOverGeneration(prototypeId);
+    if (placementId !== undefined) setNativeEditorPrototypeId(placementId);
+    return placementId;
   };
   const submitNativeEdit = nativeArtifacts?.edit === undefined ? undefined : async (request: import("./native-edit-request").NativeEditRequest) => {
     await nativeArtifacts.edit!(request);
@@ -1314,7 +1324,7 @@ export function WorkspaceShell({ nativeArtifacts, boardHistory, onBoardHistoryAc
         <CanvasToolDock undoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(undoEntry)} redoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(redoEntry)} contentReadOnly={readOnly || isHistoricalPrototype(selected)} onUndo={undo} onRedo={redo} canUndo={canUndo && state.saveInFlight === undefined} canRedo={canRedo && state.saveInFlight === undefined} onDeleteSelection={deleteSelection} state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} onReview={() => { if (isNativePrototype(selected)) { openNative(selected); return; } if (isHtmlPrototype(selected)) { setHtmlEditorPrototypeId((current) => isHtmlPrototype(htmlEditorPrototype) ? current : selected.id); dispatch({ type: "focusPrototype", prototypeId: selected.id }); setDesignReviewOpen(false); } else if (!isHtmlPrototype(htmlEditorPrototype)) setDesignReviewOpen(true); }} />
         {selected === undefined ? null : <aside className="selection-hud" aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>Active surface</small><strong>{selected.title}</strong></div><kbd>↵ Focus</kbd></aside>}
       </section>
-      <CanvasAssistant generationImageUpload={generationImageUpload} generationInteractions={generationInteractions} onGenerationInteractionResponse={onGenerationInteractionResponse} onResumeGeneration={onResumeGeneration} state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />
+      <CanvasAssistant generationImageUpload={generationImageUpload} generationInteractions={generationInteractions} onGenerationInteractionResponse={onGenerationInteractionResponse} onResumeGeneration={onResumeGeneration} onTakeOverGeneration={openSavedNativeDraft} state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />
       {!isHistoricalPrototype(selected) || selected === undefined ? null : <div className="historical-placement-notice"><span>This placement pins a historical revision.</span>{onResourceAction === undefined ? null : <button type="button" disabled={readOnly} onClick={() => { void runResourceAction({ operation: "fork", source: { artifactId: selected.artifactId, revisionId: selected.artifactRevisionId! } }).catch(() => undefined); }}><GitBranch size={14} />Fork to edit</button>}</div>}
       {boardHistoryMessage === undefined || boardHistoryOpen ? null : <div className="canvas-organization-error" role="alert">{boardHistoryMessage}</div>}
       {resourceMessage === undefined ? null : <div className="canvas-organization-error" role="alert">{resourceMessage}</div>}

@@ -9,6 +9,7 @@ import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { nativeGenerationFixture } from "../../../scripts/test-support/native-generation.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 import { NativeExportRenderError } from "../src/native-export-renderer.js";
+import type { PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 
 const owner: ProductRequestIdentity = { actorId: "google:native-generation", email: "native-generation@example.com", displayName: "Native generation", authMethod: "google" };
 
@@ -130,7 +131,7 @@ test("renderer outage retains native candidate across runtime restart and resume
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });
 
-test("model review outage preserves the candidate and a checked candidate resumes across failed commit and runtime restart", { timeout: 120_000 }, async () => {
+for (const recovery of ["resume", "takeover"] as const) test(`model review outage retains the candidate for ${recovery} across runtime restart`, { timeout: 120_000 }, async () => {
   const postgres = await startTestPostgres();
   const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
   const pool = new Pool({ connectionString: postgres.getConnectionUri() });
@@ -163,6 +164,37 @@ test("model review outage preserves the candidate and a checked candidate resume
     assert.equal(stored.status, "failed"); assert.equal(stored.checkpoint.nativeDocument.kind, "scene"); assert.equal(stored.checkpoint.nativeQualityCheck, undefined);
     const workspace = (await call("GET", "/workspace")).body as { generations: { hasNativeDraft: boolean; checkpoint?: unknown }[]; prototypes: unknown[] };
     assert.equal(workspace.prototypes.length, 0); assert.equal(workspace.generations[0]!.hasNativeDraft, true); assert.equal(workspace.generations[0]!.checkpoint, undefined);
+    if (recovery === "takeover") {
+      assert.equal(calls, 1); assert.equal(reviews, 1); assert.equal(renders, 1);
+      await runtime.stop(); runtime = createRuntime(); await runtime.start();
+      const taken = await call("POST", `/generations/${stored.generation_id}/takeover`, {});
+      assert.equal(taken.statusCode, 201, JSON.stringify(taken.body));
+      const receipt = taken.body as { generation: { completion: string; progress: PrototypeGenerationProgress }; drafts: {
+        revision: { revisionId: string; document: NativeArtifactDocument }; placement: { elementId: string; elementRevision: number };
+      }[] };
+      const draft = receipt.drafts[0]!;
+      assert.equal(receipt.generation.completion, "manual");
+      assert.deepEqual(receipt.generation.progress.steps, stored.checkpoint.progress.steps, "manual editing must retain the failed quality step");
+      assert.equal(receipt.generation.progress.steps.find(step => step.id === "native-quality")?.status, "failed");
+      assert.ok(receipt.generation.progress.warnings?.some(warning => warning.code === "generation_native_manual_takeover"));
+      assert.ok(!receipt.generation.progress.warnings?.some(warning => warning.code === "generation_native_human_review_required"));
+      assert.deepEqual({ ...draft.revision.document, createdAt: stored.checkpoint.nativeDocument.createdAt, updatedAt: stored.checkpoint.nativeDocument.updatedAt }, stored.checkpoint.nativeDocument);
+      assert.ok(!JSON.stringify(taken.body).includes('"checkpoint"'));
+      const edited = await call("POST", "/artifact-mutations", { operation: "save", mutationId: "edit-after-model-outage", clientTimestamp: new Date().toISOString(),
+        expectedHeadRevisionId: draft.revision.revisionId,
+        target: { placementId: draft.placement.elementId, artifactId: draft.revision.document.prototypeId, revisionId: draft.revision.revisionId, elementRevision: draft.placement.elementRevision },
+        document: { ...draft.revision.document, name: "Manually finished after model outage" }, resources: [] });
+      assert.equal(edited.statusCode, 200, JSON.stringify(edited.body));
+      await runtime.stop(); runtime = createRuntime(); await runtime.start();
+      assert.match(JSON.stringify((await call("GET", "/workspace")).body), /Manually finished after model outage/);
+      const replay = await call("POST", `/generations/${stored.generation_id}/resume`, {});
+      assert.equal(replay.statusCode, 201);
+      assert.deepEqual((replay.body as typeof receipt).drafts, receipt.drafts, "resume replays the original manual receipt, not the later edit");
+      const saved = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE generation_id=$1", [stored.generation_id])).rows[0];
+      assert.equal(saved.checkpoint.nativeQualityCheck, undefined, "taking over cannot fabricate model approval");
+      assert.equal(calls, 1); assert.equal(reviews, 1); assert.equal(renders, 1, "takeover, manual save and replay do not invoke generation or review");
+      return;
+    }
     await runtime.stop(); outage = false; runtime = createRuntime(); await runtime.start();
     await pool.query("ALTER TABLE prototype_artifact ADD CONSTRAINT native_quality_commit_failure CHECK (kind <> 'scene') NOT VALID");
     const commitFailed = await call("POST", `/generations/${stored.generation_id}/resume`, {});
