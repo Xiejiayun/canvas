@@ -57,6 +57,26 @@ and agreement with the brief. Retain all rejected work for repair. Validate
 quality with representative live-model tasks and human acceptance; do not treat
 the rendering gate as a substitute for these checks.
 
+## M2c — Continue rejected native drafts by hand (implementation in validation)
+
+Stopped Web native tasks with a source-valid saved candidate offer **Open saved
+draft** to the initiating project editor. The action creates one immutable
+editable revision and opens the existing native editor without a model call.
+It preserves failed/pending checks and explicitly labels the result **Saved for
+manual editing**. Task completion means the draft is placed, not quality approval.
+
+The existing generation lease and native placement transaction serialize resume,
+takeover and retries. Current edit authorization is rechecked at commit; another
+actor cannot take over a private generation. A failed commit retains the source,
+and the original receipt remains immutable after later manual edits. Responses
+contain the saved artifact and public progress, never the complete checkpoint.
+
+Acceptance includes real PostgreSQL outage/restart, commit failure, duplicate
+requests, active ownership, revoked permission, read-only tokens, and actual
+browser/native-editor save and reload. Complete source and merged-commit local
+gates remain required. This does not add desktop cloud recovery or certify the
+rejected draft's quality.
+
 ## M3 — Complete one valuable creation journey
 
 Initial product hypothesis: product managers and small teams turn requirements

@@ -17,6 +17,7 @@ const FAILURE_MESSAGES = {
   generation_native_render_unavailable: "The native rendering check is unavailable. Resume to retry with any saved draft when the renderer is ready.",
   generation_native_render_failed: "The native draft did not pass rendering checks after repair. Resume to retry with any saved draft.",
   generation_native_quality_unverified: "Basic rendering checks do not verify brief accuracy, visual quality or physical dimensions. Review the draft before using it.",
+  generation_native_manual_takeover: "Manual editing was requested. Unfinished checks have not been completed; review the draft before relying on it.",
   generation_artifact_missing: "The generation provider did not produce an editable artifact.",
   generation_delegation_incomplete: "Delegated work is still running; the Canvas artifact cannot be finalized.",
   generation_user_input_required: "This generation needs a user answer. Use a Canvas client that supports interactive generation.",

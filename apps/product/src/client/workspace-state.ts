@@ -137,7 +137,7 @@ export type WorkspaceAction =
   | { type: "movePrototype"; prototypeId: string; x: number; y: number }
   | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
   | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size }
-  | { type: "generationResumed"; placeholderId: string }
+  | { type: "generationResumed"; placeholderId: string; mode?: "manual" }
   | { type: "generationProgressed"; placeholderId: string; phase: GenerationProgressUpdate }
   | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry; boardId?: string; boardRevision?: number; contextRevisionId?: string }
   | { type: "artifactEditResolved"; placeholderId: string; prototype: Prototype; basePrototype: Prototype; prompt: ConversationEntry; response: ConversationEntry }
@@ -511,6 +511,7 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
   const steps = prototype.generationSteps ?? pending?.generationSteps;
   const sources = prototype.generationSources ?? pending?.generationSources;
   const warnings = prototype.generationWarnings ?? pending?.generationWarnings;
+  const manual = warnings?.some(warning => warning.code === "generation_native_manual_takeover");
   return {
     ...completed,
     ...(pending?.generationPlaceholderId === undefined ? {} : { generationPlaceholderId: pending.generationPlaceholderId }),
@@ -519,8 +520,8 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
       generationSources: structuredClone(sources ?? []),
       ...(warnings === undefined ? {} : { generationWarnings: structuredClone(warnings) }),
       ...((prototype.generationTools ?? pending?.generationTools) === undefined ? {} : { generationTools: structuredClone(prototype.generationTools ?? pending?.generationTools) }),
-      generationProgress: 100,
-      generationLabel: (warnings?.length ?? 0) > 0 || steps.some((step) => step.status === "skipped") ? "Completed with warnings" : "Completed",
+      generationProgress: manual ? prototype.generationProgress ?? 0 : 100,
+      generationLabel: manual ? "Saved for manual editing" : (warnings?.length ?? 0) > 0 || steps.some((step) => step.status === "skipped") ? "Completed with warnings" : "Completed",
     }),
   };
 }
@@ -840,7 +841,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return {
         ...state,
         prototypes: state.prototypes.map((item) => item.id === action.placeholderId ? {
-          ...item, status: "generating", generationLabel: "Resuming from saved progress", generationUpdatedAt: Date.now(),
+          ...item, status: "generating", generationLabel: action.mode === "manual" ? "Opening the saved draft" : "Resuming from saved progress", generationUpdatedAt: Date.now(),
         } : item),
         busyGenerationIds: [...state.busyGenerationIds, action.placeholderId],
         selection: { prototypeId: action.placeholderId, nodeIds: [] },

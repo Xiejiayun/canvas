@@ -93,6 +93,33 @@ it("rejects a diagram returned for a requested native artifact", async () => {
   const adapter = createLlmProductAdapter({ fetch: async () => response({ document: diagramRevision.document }) });
   await expect(adapter.generate({ prompt: "创建3D户型图", scope: "canvas", placeholderId: "pending", anchor: { x: 0, y: 0 }, selectedNodeIds: [] })).rejects.toThrow("native type");
 });
+
+it.each(["scene", "poster"] as const)("opens a saved %s for manual editing and retains failed checks through completion and reload", async kind => {
+  const now = "2026-11-03T00:00:00.000Z", generationId = "takeover-run", placeholderId = "takeover-pending";
+  const document = emptyNativeGenerationDocument({ kind, intent: "Saved native draft", prototypeId: "takeover-artifact", now });
+  const progress: PrototypeGenerationProgress = { steps: [{ id: "create", label: "Create", status: "complete" }, { id: "review", label: "Check rendering", status: "failed" }], sources: [],
+    warnings: [{ code: "generation_native_manual_takeover", message: "Manual editing was requested. Unfinished checks have not been completed; review the draft before relying on it." }] };
+  const saved = { generationId, revision: { revisionId: "takeover-revision", revisionNumber: 1, status: "draft", document }, placement: { elementId: "takeover-placement", elementRevision: 1, transform: { x: 10, y: 20 } } };
+  const result = { ...generationMeta, generation: { generationId, status: "completed", completion: "manual", progress }, drafts: [saved] };
+  const fetcher = vi.fn(async () => response(result, 201)), adapter = createHttpProductAdapter({ projectId: "project-demo", boardId: "board-demo", fetch: fetcher });
+  const opened = await adapter.takeOverGeneration!(generationId);
+  expect(fetcher).toHaveBeenCalledWith("/api/projects/project-demo/generations/takeover-run/takeover?boardId=board-demo", expect.objectContaining({ method: "POST", body: "{}" }));
+  expect(opened.prototype).toMatchObject({ kind, generationSteps: progress.steps, generationLabel: "Saved for manual editing", generationProgress: 50 });
+  const run = { generationId, prototypeId: document.prototypeId, idempotencyKey: placeholderId, status: "failed", canResume: true, hasNativeDraft: true, intent: "Saved native draft", kind, createdAt: now, updatedAt: now, anchor: { x: 10, y: 20 }, pagePreviews: [], progress: { ...progress, warnings: [] } };
+  const body = { boardId: "board-demo", board: { boardRevision: 7, contextRevisionId: "context-demo" }, prototypes: [], generations: [run] };
+  let state = createInitialWorkspaceState(workspaceSnapshotFromBody(body, "project-demo"));
+  state = workspaceReducer(state, { type: "generationResumed", placeholderId, mode: "manual" });
+  expect(state.prototypes[0]?.generationLabel).toBe("Opening the saved draft");
+  state = workspaceReducer(state, { type: "generationResolved", placeholderId, ...opened,
+    prompt: { id: "prompt", role: "user", text: run.intent, createdAt: now }, response: { id: "response", role: "assistant", text: "Manual draft", createdAt: now } });
+  expect(state.prototypes[0]).toMatchObject({ status: "draft", generationLabel: "Saved for manual editing", generationProgress: 50, generationSteps: progress.steps });
+  const reloaded = workspaceSnapshotFromBody({ ...body, prototypes: [{ ...saved.placement, revision: saved.revision }], generations: [{ ...run, status: "completed", canResume: false, progress }] }, "project-demo");
+  expect(reloaded.prototypes[0]).toMatchObject({ generationLabel: "Saved for manual editing", generationSteps: progress.steps });
+  expect(reloaded.conversations.at(-1)?.text).toContain("manual editing");
+  expect((await adapter.resumeGeneration!({ generationId })).prototype.generationSteps).toEqual(progress.steps);
+  result.generation.progress = { ...progress, warnings: [] };
+  await expect(adapter.takeOverGeneration!(generationId)).rejects.toThrow("missing its review warning");
+});
 const completedWithWarnings: PrototypeGenerationProgress = {
   steps: [{ id: "search", label: "Search references", status: "skipped" }, { id: "build", label: "Build the draft", status: "complete" }], sources: [],
   warnings: [{ code: "generation_web_search_incomplete", message: "Web search did not complete. Online information could not be verified.", stepId: "search" }],

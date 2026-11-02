@@ -416,6 +416,13 @@ const routeCases = [
     body: {},
   },
   {
+    name: "open saved native generation for manual editing",
+    handler: "workspace",
+    method: "POST",
+    url: "/api/projects/project-1/generations/generation-1/takeover?boardId=canvas-1",
+    body: {},
+  },
+  {
     name: "read generation",
     handler: "workspace",
     method: "GET",

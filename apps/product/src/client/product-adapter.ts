@@ -68,6 +68,7 @@ export interface ProductAdapter {
   createWorkspace(request: EntryRequest): Promise<WorkspaceSnapshot>;
   generate(request: GenerationRequest): Promise<PrototypeGenerationResult>;
   resumeGeneration?(request: ResumeGenerationRequest): Promise<PrototypeGenerationResult>;
+  takeOverGeneration?(generationId: string): Promise<PrototypeGenerationResult>;
   saveDraft(prototype: Prototype): Promise<DraftSaveResult>;
   keep(prototype: Prototype): Promise<Prototype>;
   discard(prototype: Prototype): Promise<void>;
@@ -944,7 +945,7 @@ export function workspaceSnapshotFromBody(
     }
     if (status === "completed") {
       const resultId = `${generationId}:result`;
-      if (!conversations.some((entry) => entry.id === resultId)) conversations.push({ id: resultId, role: "assistant", text: "Created an editable Draft.", createdAt: updatedAt, ...(progress === undefined ? {} : { generationProgress: progress }) });
+      if (!conversations.some((entry) => entry.id === resultId)) conversations.push({ id: resultId, role: "assistant", text: progress?.warnings?.some(warning => warning.code === "generation_native_manual_takeover") ? "Saved the existing draft for manual editing. Review its unfinished checks before using it." : "Created an editable Draft.", createdAt: updatedAt, ...(progress === undefined ? {} : { generationProgress: progress }) });
       continue;
     }
     if (placements.length > 0) continue;
@@ -1085,6 +1086,19 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       throw new ProductApiError(message, result.statusCode, code, detail);
     }
     return object(body);
+  };
+  const nativeDraftResult = (body: Record<string, unknown>, generationId: string): PrototypeGenerationResult => {
+    const generation = object(body["generation"]), progress = parseGenerationProgress(generation["progress"]);
+    if (generation["generationId"] !== generationId || generation["status"] !== "completed") throw new Error("Product API returned another generation's draft.");
+    if (generation["completion"] === "manual") {
+      if (!progress.warnings?.some(warning => warning.code === "generation_native_manual_takeover")) throw new Error("Manual draft response is missing its review warning.");
+    } else assertCompletedProgress(progress);
+    const drafts = body["drafts"];
+    if (!Array.isArray(drafts) || drafts.length !== 1) throw new Error("Product API returned no unique saved draft.");
+    const saved = draft(drafts[0]), prototype = prototypeFromRevision(saved.revision, saved.placement, saved.generationId);
+    if (saved.generationId !== generationId || (prototype.kind !== "poster" && prototype.kind !== "scene")) throw new Error("Product API returned a different native draft.");
+    return { prototype: { ...prototype, ...generationProgressFields(progress) }, boardId: string(body["boardId"]),
+      boardRevision: safeInteger(body["boardRevision"]), contextRevisionId: string(body["contextRevisionId"]) };
   };
   const create = async (
     intent: string,
@@ -1243,6 +1257,7 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       const body = await request(`/generations/${encodeURIComponent(resume.generationId)}/resume`, {
         method: "POST", headers: { "content-type": "application/json", accept: "application/x-ndjson" }, body: "{}",
       }, (update) => { progress = update; resume.onProgress?.(update); }, resume.onInteraction);
+      if (typeof body["generation"] === "object" && body["generation"] !== null && object(body["generation"])["completion"] === "manual") return nativeDraftResult(body, resume.generationId);
       const terminalProgress = typeof body["generation"] === "object" && body["generation"] !== null ? object(body["generation"])["progress"] : undefined;
       if (terminalProgress !== undefined) { progress = parseGenerationProgress(terminalProgress); resume.onProgress?.(progress); }
       assertCompletedProgress(progress);
@@ -1257,6 +1272,12 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
         boardRevision: safeInteger(body["boardRevision"]),
         contextRevisionId: string(body["contextRevisionId"]),
       };
+    },
+    async takeOverGeneration(generationId) {
+      const body = await request(`/generations/${encodeURIComponent(generationId)}/takeover`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+      });
+      return nativeDraftResult(body, generationId);
     },
     async saveDraft(prototype) {
       if (prototype.artifactRevisionId === undefined) throw new Error("Draft revision identity is missing.");
