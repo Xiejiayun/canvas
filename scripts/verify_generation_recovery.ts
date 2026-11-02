@@ -15,6 +15,10 @@ import type { ProductAuthService } from "../apps/product/src/server/google-auth.
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
 import type { PrototypeGenerationCheckpoint, PrototypeGenerationProvider } from "../packages/product-runtime/src/prototype-generation-provider.js";
 import type { HtmlPrototypeDocument } from "../packages/prototype-artifacts/src/index.js";
+import { ARTIFACT_CLIENT_CAPABILITIES, type NativeArtifactDocument } from "../packages/editable-artifact-contracts/src/index.js";
+import { nativeGenerationFixture } from "./test-support/native-generation.js";
+import { validateNativeGeneration } from "../packages/product-runtime/src/native-artifact-generation.js";
+import { NativeExportRenderError } from "../packages/product-runtime/src/native-export-renderer.js";
 import type { Browser, Page } from "../apps/browser-runner/node_modules/playwright/index.js";
 
 const root = resolve(process.cwd());
@@ -32,7 +36,13 @@ function document(prototypeId: string, now: string): HtmlPrototypeDocument {
 
 async function serve() {
   const config = parseProductRuntimeConfig({ DATABASE_URL: process.env["CANVAS_RECOVERY_DATABASE_URL"], NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: identity.email, WORKER_IDLE_BACKOFF_MS: "30", RELAY_POLL_MS: "30" });
-  const provider: PrototypeGenerationProvider = { id: "recovery-acceptance", async generate(input) {
+  let nativeEdits = 0;
+  const provider: PrototypeGenerationProvider = { id: "recovery-acceptance", async editNative(input) {
+    process.send?.({ type: "native-edit", count: ++nativeEdits });
+    try { validateNativeGeneration(input.document, { kind: input.document.kind, prototypeId: input.document.prototypeId }); }
+    catch { return nativeGenerationFixture(input); }
+    return { document: input.document, providerId: "recovery-acceptance", summary: "Controlled unchanged native repair" };
+  }, async generate(input) {
     const saved = input.resumeCheckpoint;
     if (saved !== undefined) {
       assert.equal(saved.document?.kind, "html");
@@ -66,7 +76,9 @@ async function serve() {
     const absent: ApiHandler = async () => ({ statusCode: 404, body: {} });
     const app = await createProductServer({ serveStatic: false, auth, apiHandlers: { workspace, workflowGraph: input.workflowGraphHandler, workflowRun: input.workflowRunHandler, workflowSchedule: input.workflowScheduleHandler, boardCommand: absent, candidateApply: input.candidateHandler, undoRedo: absent, presence: input.presenceHandler, agentLifecycle: input.handler } });
     return { async listen() { const address = await app.listen({ host: "127.0.0.1", port: Number(process.env["CANVAS_RECOVERY_PORT"] ?? "0") }); process.send?.({ type: "ready", address }); }, async close() { await app.close(); } };
-  } }, { accountModels: { async resolveRoute() { return { providerId: provider.id, modelOrAgentId: "controlled-recovery" }; }, providerFor() { return provider; } } }));
+  } }, { accountModels: { async resolveRoute() { return { providerId: provider.id, modelOrAgentId: "controlled-recovery" }; }, providerFor() { return provider; } },
+    nativeExportRenderer: { async render() { throw new NativeExportRenderError("native_render_failed", "Controlled native rejection for manual takeover acceptance"); } },
+  }));
   await runtime.start();
 }
 
@@ -76,6 +88,8 @@ async function acceptance() {
   const database = await startTestPostgres();
   let child: ChildProcess | undefined, vite: ViteDevServer | undefined, browser: Browser | undefined, page: Page | undefined;
   let originalHome: string | undefined, resumedHome: string | undefined;
+  let nativeEdits = 0;
+  const nativeScreenshots: string[] = [];
   const checks: string[] = [], errors: string[] = [];
   const check = (message: string) => { checks.push(message); console.log(`PASS ${message}`); };
   async function start(port?: string): Promise<string> {
@@ -86,9 +100,10 @@ async function acceptance() {
       const timeout = setTimeout(() => reject(new Error(`Server readiness timed out: ${stderr}`)), 60_000);
       child!.once("exit", code => { clearTimeout(timeout); reject(new Error(`Server exited ${code}: ${stderr}`)); });
       child!.on("message", raw => {
-        const message = raw as { type: string; address: string; home?: string; preservedHome?: string };
+        const message = raw as { type: string; address: string; home?: string; preservedHome?: string; count?: number };
         if (message.type === "checkpoint") originalHome = message.home;
         if (message.type === "resumed") resumedHome = message.preservedHome;
+        if (message.type === "native-edit") nativeEdits = message.count!;
         if (message.type === "ready") { clearTimeout(timeout); resolveReady(message.address); }
       });
     });
@@ -103,7 +118,7 @@ async function acceptance() {
     vite = await createServer({ configFile: resolve(root, "apps/product/vite.config.ts"), root: resolve(root, "apps/product"), resolve: { dedupe: ["react", "react-dom"] }, server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] }, fs: { allow: [root] }, proxy: { "/api": { target: backend, changeOrigin: true } } }, plugins: [{ name: "generation-recovery-acceptance", configureServer(server) { server.middlewares.use("/generation-recovery", async (_request, response) => { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/generation-recovery", `<html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/@fs/${entry.replaceAll("\\", "/")}"></script></body></html>`)); }); } }] });
     await vite.listen();
     const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader"] });
     page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
     page.on("pageerror", error => errors.push(error.message));
     const initialWorkspace = page.waitForResponse(response => response.url().includes("/workspace") && response.status() === 200);
@@ -163,7 +178,63 @@ async function acceptance() {
     assert.equal(await page.locator(".recent-card-activity").count(), 0);
     await page.screenshot({ path: resolve(output, "05-home-completed.png") });
     check("Home discovers the interrupted task, updates its expired lease, and replaces attention with a completed artifact count");
-    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: true, checks, externalModel: false, oauthFlow: false, realPostgres: true, serverKilled: true, screenshots: ["01-before-crash.png", "02a-home-interrupted.png", "02-after-restart.png", "03-ready-to-resume.png", "04-completed-reloaded.png", "05-home-completed.png"] }, null, 2));
+    for (const kind of ["poster", "scene"] as const) {
+      const failed = await fetch(`${backend}/api/projects/${encodeURIComponent(access.projectId)}/generations?boardId=${canvasId}`, { method: "POST",
+        headers: { "content-type": "application/json", "x-canvas-artifact-capabilities": JSON.stringify(ARTIFACT_CLIENT_CAPABILITIES) },
+        body: JSON.stringify({ idempotencyKey: `manual-${kind}`, intent: `Create an editable ${kind} for manual continuation`, kind, scope: "project", anchor: { x: 1400, y: kind === "poster" ? 0 : 900 } }) });
+      assert.equal(failed.status, 502, await failed.text());
+      await page.goto(homeUrl.href);
+      const card = page.locator(".home-recent-card").filter({ has: page.getByText(prompt, { exact: true }) });
+      await card.getByText("1 生成失败", { exact: true }).waitFor({ timeout: 30_000 });
+      await card.click();
+      const open = page.getByRole("button", { name: "Open saved draft", exact: true });
+      await open.waitFor({ timeout: 30_000 });
+      const beforeTakeover = nativeEdits;
+      assert.equal(beforeTakeover, kind === "poster" ? 2 : 4, "each controlled rejection receives one bounded repair");
+      const takeover = page.waitForResponse(response => response.url().includes("/takeover") && response.request().method() === "POST");
+      await open.click();
+      const takeoverResponse = await takeover; assert.equal(takeoverResponse.status(), 201);
+      const receipt = await takeoverResponse.json() as { drafts: { revision: { document: NativeArtifactDocument } }[] };
+      await page.getByTestId(`${kind}-editor`).waitFor({ timeout: 60_000 });
+      const name = kind === "poster" ? "人工修订海报" : "人工修订场景对象";
+      if (kind === "scene") {
+        const document = receipt.drafts[0]!.revision.document; assert.equal(document.kind, "scene");
+        if (document.kind !== "scene") throw new Error("Scene required");
+        const node = Object.values(document.content.scene.nodes).find(node => node.kind === "primitive")!;
+        await page.getByRole("button", { name: `选择 ${node.name}`, exact: true }).click();
+      }
+      const input = page.getByLabel(kind === "poster" ? "页面名称" : "对象名称", { exact: true });
+      await input.fill(name);
+      if (kind === "poster") await page.locator(".canvas-poster-editor").focus();
+      else await page.getByRole("button", { name: "聚焦选中 F", exact: true }).click();
+      const saved = page.waitForResponse(response => response.url().includes("/artifact-mutations") && response.request().method() === "POST");
+      await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).click();
+      const savedResponse = await saved;
+      assert.equal(savedResponse.status(), 200);
+      const savedDocument = (await savedResponse.json() as { revision: { document: NativeArtifactDocument } }).revision.document;
+      if (savedDocument.kind === "poster") assert.ok(Object.values(savedDocument.content.scene.pages).some(item => item.name === name));
+      else if (savedDocument.kind === "scene") assert.ok(Object.values(savedDocument.content.scene.nodes).some(item => item.name === name));
+      else throw new Error("Native saved document required");
+      await page.getByRole("button", { name: "关闭", exact: true }).click();
+      const savedUrl = page.url();
+      // Discard browser-local recovery bytes so the reopen proves server persistence.
+      await page.close();
+      page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+      page.on("pageerror", error => errors.push(error.message));
+      await page.goto(savedUrl);
+      await page.getByText("Saved for manual editing", { exact: true }).first().waitFor({ timeout: 30_000 });
+      await page.getByRole("button", { name: kind === "poster" ? "Open Poster" : "Open Scene", exact: true }).click();
+      await page.getByTestId(`${kind}-editor`).waitFor({ timeout: 60_000 });
+      if (kind === "scene") await page.getByRole("button", { name: `选择 ${name}`, exact: true }).click();
+      assert.equal(await page.getByLabel(kind === "poster" ? "页面名称" : "对象名称", { exact: true }).inputValue(), name);
+      const screenshot = `06-manual-${kind}-reloaded.png`; nativeScreenshots.push(screenshot);
+      await page.screenshot({ path: resolve(output, screenshot) });
+      await page.getByRole("button", { name: "关闭", exact: true }).click();
+      assert.equal(nativeEdits, beforeTakeover, "manual takeover and editing never invoke generation");
+      check(`Failed ${kind} discovered from home, opened in the actual native editor, manually saved and reopened in a fresh browser context with its checks still incomplete`);
+    }
+    assert.deepEqual(errors, []);
+    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: true, checks, externalModel: false, nativeReview: "controlled rejection; actual editor and PostgreSQL persistence", oauthFlow: false, realPostgres: true, serverKilled: true, screenshots: ["01-before-crash.png", "02a-home-interrupted.png", "02-after-restart.png", "03-ready-to-resume.png", "04-completed-reloaded.png", "05-home-completed.png", ...nativeScreenshots] }, null, 2));
   } catch (error) {
     await page?.screenshot({ path: resolve(output, "failure.png") }).catch(() => undefined);
     await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: false, checks, errors, failure: String(error) }, null, 2));

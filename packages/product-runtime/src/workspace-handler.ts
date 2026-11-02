@@ -40,6 +40,7 @@ import { buildUiDocument } from "./ui-document.js";
 import { buildUiPresentation } from "./ui-presentation.js";
 import { buildUiWorkbook } from "./ui-workbook.js";
 import { GenerationFailure, generationFailureDetails } from "./generation-failure.js";
+import { addGenerationWarning } from "./generation-warning.js";
 import { ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility, assertLegacyPlacementCompatibility } from "./artifact-compatibility.js";
 import {
   deterministicPrototypeGenerationProvider,
@@ -49,11 +50,11 @@ import {
 } from "./prototype-generation-provider.js";
 
 import { parseGenerationImageReferences, resolveGenerationImages, type GenerationImageReader, type GenerationImageReference } from "./generation-image-references.js";
-import { executeDurableGeneration, generationRunView, type GenerationRunStore, type SavedGenerationProviderInput } from "./generation-run-store.js";
+import { executeDurableGeneration, generationRunView, type GenerationRunRecord, type GenerationRunStore, type SavedGenerationProviderInput } from "./generation-run-store.js";
 import { isNativeGenerationKind, nativeKindForIntent, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
 import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult } from "@societas/editable-artifact-contracts";
 import type { GenerationCommitFence } from "./generation-run-store.js";
-import { emptyNativeGenerationDocument, generateNativeArtifact } from "./native-artifact-generation.js";
+import { emptyNativeGenerationDocument, generateNativeArtifact, validateNativeGeneration } from "./native-artifact-generation.js";
 import type { NativeGenerationReviewer } from "./native-generation-review.js";
 
 export interface WorkspaceReadPort {
@@ -1021,11 +1022,62 @@ export function createWorkspaceReadHandler(
       return rejection(501, "workspace_route_not_available", "This product workspace route is not available yet.");
     }
     const generationScope = { tenantId: config.tenantId ?? "tenant-demo", projectId, boardId: config.boardId };
+    const nativeReceipt = async (run: GenerationRunRecord): Promise<HandlerResponse> => {
+      const saved = await products.readNativeGeneration?.(run.generationId, run.actorId);
+      const snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      if (saved?.artifact === undefined || saved.revision === undefined || saved.placement == null
+        || snapshot?.document.projectId !== projectId) return rejection(409, "generation_draft_unavailable", "The saved draft could not be resolved. Reload the canvas.");
+      return { statusCode: 201, body: { schemaVersion: 1, boardId: config.boardId, boardRevision: snapshot.boardSequence, contextRevisionId: snapshot.document.contextRevisionId,
+        generation: { generationId: run.generationId, status: "completed", provider: run.checkpoint?.providerId, progress: run.progress,
+          ...(run.progress?.warnings?.some(warning => warning.code === "generation_native_manual_takeover") ? { completion: "manual" } : {}),
+          intent: run.request["intent"], kind: run.request["kind"], scope: run.request["scope"], createdAt: saved.revision.createdAt },
+        drafts: [{ generationId: run.generationId, artifact: saved.artifact, revision: saved.revision, placement: prototypePlacement(saved.placement) }] } };
+    };
+    const takeoverMatch = /^\/generations\/([^/]+)\/takeover$/.exec(suffix);
+    if (request.method === "POST" && takeoverMatch !== null) {
+      const generationId = decodePathSegment(takeoverMatch[1]);
+      const run = generationId === undefined ? undefined : await products.generationRuns?.get(generationScope, generationId);
+      if (run === undefined || run.actorId !== (config.actorId ?? "human-demo") || !isNativeGenerationKind(run.request["kind"])) return rejection(404, "generation_not_found", "Generation was not found.");
+      if (typeof request.body !== "object" || request.body === null || Array.isArray(request.body) || Object.keys(request.body).length) return rejection(400, "invalid_generation_takeover", "Open the saved draft without replacing its content.");
+      if (run.status === "completed") return nativeReceipt(run);
+      if (run.status === "running") return rejection(409, "generation_already_running", "This task is still running. Wait until it stops before opening its saved draft.");
+      if (products.commitNativeGeneration === undefined || products.generationRuns === undefined) return rejection(501, "native_generation_unavailable", "Native generation storage is unavailable in this runtime.");
+      const input = generationInput(run.request);
+      if (input === undefined || !isNativeGenerationKind(input.kind)) return rejection(409, "generation_draft_unavailable", "The saved native request could not be resolved.");
+      const ids = generatedIds(config.idempotencyScope === undefined ? projectId : `${projectId}\0${config.idempotencyScope}`, input.idempotencyKey);
+      if (ids.generationId !== run.generationId || ids.prototypeId !== run.prototypeId) return rejection(409, "generation_identity_conflict", "The saved draft does not match this generation.");
+      const snapshot = await products.getLatestBoardSnapshot(config.boardId);
+      if (snapshot?.document.projectId !== projectId) return rejection(404, "workspace_not_found", "Project workspace was not found.");
+      let candidate;
+      try { candidate = validateNativeGeneration(run.checkpoint?.nativeDocument, { kind: input.kind, prototypeId: ids.prototypeId }); }
+      catch { return rejection(409, "generation_draft_unavailable", "No valid native draft is available. Resume generation to create one."); }
+      const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [candidate], snapshot, false);
+      if (incompatible !== undefined) return incompatible;
+      return executeDurableGeneration(products.generationRuns, { ...generationScope, generationId: run.generationId, prototypeId: run.prototypeId,
+        actorId: run.actorId, request: run.request }, signal, undefined, products.commitDraftSave.bind(products), async execution => {
+        // A concurrent resume or takeover may have committed between the read and claim.
+        if (execution.run?.status === "completed") return nativeReceipt(execution.run);
+        const checkpoint = execution.run?.checkpoint;
+        if (checkpoint === undefined) return rejection(409, "generation_draft_unavailable", "The saved native draft is unavailable.");
+        const document = validateNativeGeneration(checkpoint.nativeDocument, { kind: input.kind as NativeGenerationKind, prototypeId: ids.prototypeId });
+        const progress = structuredClone(checkpoint.progress);
+        delete progress.activity;
+        addGenerationWarning(progress, "generation_native_manual_takeover");
+        // Retain failed/pending checks. Saving an editable draft is not quality approval.
+        await execution.onCheckpoint?.({ ...checkpoint, progress });
+        await execution.beforeCommit?.();
+        execution.signal?.throwIfAborted();
+        await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: checkpoint.nativeInput?.now ?? document.createdAt,
+          document, resources: [], placement: { placementId: ids.elementId, ...input.anchor, width: input.kind === "poster" ? 540 : 960, height: input.kind === "poster" ? 720 : 640 } }, request.artifactCapabilities, execution.fence);
+        return nativeReceipt({ ...execution.run!, progress });
+      });
+    }
     const resumeMatch = /^\/generations\/([^/]+)\/resume$/.exec(suffix);
     if (request.method === "POST" && resumeMatch !== null) {
       const generationId = decodePathSegment(resumeMatch[1]);
       const run = generationId === undefined ? undefined : await products.generationRuns?.get(generationScope, generationId);
       if (run === undefined || run.actorId !== (config.actorId ?? "human-demo")) return rejection(404, "generation_not_found", "Generation was not found.");
+      if (run.status === "completed" && isNativeGenerationKind(run.request["kind"])) return nativeReceipt(run);
       request.body = run.request;
       suffix = "/generations";
     }
@@ -1113,6 +1165,7 @@ export function createWorkspaceReadHandler(
         const ids = generatedIds(config.idempotencyScope === undefined ? projectId : `${projectId}\0${config.idempotencyScope}`, input.idempotencyKey);
         return executeDurableGeneration(products.generationRuns, { ...generationScope, generationId: ids.generationId, prototypeId: ids.prototypeId,
           actorId: config.actorId ?? "human-demo", request: { ...input } }, signal, onProgress, products.commitDraftSave.bind(products), async execution => {
+          if (execution.run?.status === "completed") return nativeReceipt(execution.run);
           const checkpoint = execution.run?.checkpoint;
           let nativeInput = checkpoint?.nativeInput;
           if (nativeInput === undefined) {

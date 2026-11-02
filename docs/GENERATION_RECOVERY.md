@@ -16,7 +16,9 @@
 
 配置检查器时，OpenAI-compatible 和 Copilot 提供方还会把每页海报／3D 默认视角的实际 PNG 与原请求、固定项目上下文一起送入模型评审，检查需求匹配、可读性、遮挡和取景。多页海报逐页处理，每次图片编码上限为 12 MiB，超限不会截断图片后假称检查完整。基础检查和模型评审共用最多一次修复机会。模型不支持图片、返回格式错误或服务不可用时保留候选文档并报错；只有未提供检查能力的运行路径才明确跳过。通过的质量记录同时绑定文档、需求／上下文和策略版本；最终提交失败后可以复用，内容或需求变化后必须重新检查。AI 评审通过仍需要人工接受，不代表事实、户型面积或工程尺寸获得认证。
 
-被检查拒绝的原生候选目前只能通过恢复继续检查／修复，尚不能直接在原生编辑器中打开接管。完整检查点不会返回客户端；后续人工接管需要单独的文档读取与权限边界。
+生成已停止且存在有效原生候选时，发起任务的用户还可以选择 **Open saved draft**，直接打开海报／3D 编辑器手工修改。此操作需要当前项目编辑权限，不需要再次连接或调用模型。原候选会保存为同一任务对应的一个版本；失败／待完成检查和警告保持可见，界面显示 **Saved for manual editing**，不宣称检查已经通过。之后可以正常编辑、保存和重新打开。
+
+接管与恢复使用同一执行租约；运行中的任务不能被接管。草稿、画布位置与任务完成状态在同一个事务提交，重复点击不会创建多个草稿，提交失败仍保留候选。事务提交前会重新检查权限，权限撤销会阻止保存。客户端只读取保存后的作品版本与公开状态，不接收完整检查点、内部上下文或提供方工作文件。后续修改不会改写最初的生成回执。
 
 ## 数据与恢复范围
 
@@ -35,10 +37,13 @@
 pnpm verify
 pnpm --filter @societas/product-runtime exec tsx --test test-postgres/generation-recovery.contract.test.ts
 pnpm --filter @societas/product-runtime exec tsx --test test-postgres/native-generation.contract.test.ts
+pnpm --filter @societas/product-runtime exec tsx --test test-postgres/native-takeover.contract.test.ts
 pnpm exec tsx scripts/verify_generation_recovery.ts
 ```
 
 最后一条需要仓库的 Playwright Chromium，以及 Docker 或按 [本地 CI](LOCAL_CI.md) 配置的原生测试 PostgreSQL。它创建独立测试数据库，启动真实 Fastify 服务与产品界面，在页面保存后强制终止服务进程，从首页找到中断任务并重新打开、继续生成，再刷新验证最终草稿和首页作品数量。截图与断言写入 `output/playwright/generation-recovery/`。完整合并门禁仍须按本地 CI 文档运行。
+
+验收脚本还覆盖被拒绝的原生海报／3D：从首页找到失败任务，直接打开真实编辑器，手工修改并核对服务端保存的版本，再用全新的浏览器上下文重新打开，排除本机恢复缓存的影响，并确认没有重新调用模型。原生审核拒绝由可控渲染器故障触发；这部分验证接管和持久化，不评估真实模型或渲染审核质量。
 
 验收脚本使用可控生成提供方和测试身份，以稳定重现故障时机；不调用外部模型、不运行真实 OAuth，也不访问生产环境。提供方的恢复、内容保持与再次渲染由对应的专项测试验证。
 
