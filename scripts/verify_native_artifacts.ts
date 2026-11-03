@@ -101,7 +101,9 @@ async function main() {
     const address = vite.httpServer!.address(); assert.ok(address !== null && typeof address !== "string");
     const url = `http://127.0.0.1:${address.port}/native-acceptance?canvasId=${config.boardId}&view=canvas`;
     const executablePath = process.env.BROWSER_EXECUTABLE_PATH ?? process.env.A26_CHROMIUM_PATH;
-    browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader"], ...(executablePath ? { executablePath } : {}) });
+    // Keep default-redacted transport diagnostics for intermittent module loads;
+    // a caught editor import failure does not emit an uncaught pageerror.
+    browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader", `--log-net-log=${resolve(output, "chromium-netlog.json")}`], ...(executablePath ? { executablePath } : {}) });
     let context = await browser.newContext({ viewport: { width: 1700, height: 1200 } });
     let page = await context.newPage();
     const errors: string[] = [];
@@ -109,6 +111,7 @@ async function main() {
     const loadingEvents: unknown[] = [];
     report.loadingEvents = loadingEvents;
     const recordErrors = () => {
+      page.on("console", message => { if (message.type() === "error") loadingEvents.push({ type: "console", text: message.text(), location: message.location(), at: new Date().toISOString() }); });
       page.on("pageerror", (error: Error) => errors.push(error.message));
       page.on("requestfailed", request => loadingEvents.push({ type: "requestfailed", url: request.url(), resourceType: request.resourceType(), failure: request.failure(), at: new Date().toISOString() }));
       page.on("response", response => { if (response.status() >= 400) loadingEvents.push({ type: "response", url: response.url(), status: response.status(), at: new Date().toISOString() }); });

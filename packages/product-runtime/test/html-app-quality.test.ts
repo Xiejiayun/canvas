@@ -83,6 +83,8 @@ test("rendered interactive controls require current primary-flow evidence", asyn
   assert.throws(() => review.assertReviewed(document), /expected outcome/);
   await review.inspect(document, "index.html", 390, [{ type: "fill", selector: "#customer", value: "Alex", expect: { selector: "#customer", state: "value", value: "Alex" } }]);
   assert.throws(() => review.assertReviewed(document), /expected outcome/, "Filling input alone cannot establish a working primary action.");
+  await review.inspect(document, "index.html", 390, [{ type: "select", selector: "#assignee", value: "zhou", expect: { selector: "#assignee", state: "value", value: "zhou" } }]);
+  assert.throws(() => review.assertReviewed(document), /expected outcome/, "Selecting an option alone cannot establish a saved business result.");
   await review.inspect(document, "index.html", 390, [{ type: "click", selector: "#book", expect: { selector: "#confirmation", state: "visible" } }]);
   review.assertReviewed(document);
 });
