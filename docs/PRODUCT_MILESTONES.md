@@ -143,7 +143,10 @@ recorded task outcome.
 Acceptance covers missing/failed/skipped/active checks, mixed warnings, manual
 takeover, reducer completion and restored history, plus the actual App's keyboard
 disclosure and narrow-layout/reload behavior with recorded-progress fixtures.
-These UI checks do not establish backend durability or live model quality.
+The native-artifact and recovery acceptance scripts additionally check terminal
+review notices through real HTTP generation, PostgreSQL persistence and browser
+reload, including retained failed checks after manual takeover. Their controlled
+models do not establish live model quality or human acceptance.
 Complete source and actual-merge local gates remain required.
 
 ### Native variants from saved sources (implementation in validation)
