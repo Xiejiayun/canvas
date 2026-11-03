@@ -23,9 +23,19 @@ The request body is at most 20 MiB, the document at most 1 MiB, resources at mos
 6 MiB for Poster or 12 MiB for Scene (8 MiB each), and output at most 16 MiB.
 Existing native complexity and pixel budgets still apply. Concurrency is 1–4
 (`BROWSER_RUNNER_MAX_NATIVE_RENDERS`, default 2); admission reserves capacity
-before reading the body and returns 503 when full. Durable jobs own retries.
+before reading the body and returns 503 when full. Durable jobs own job retries.
 The renderer timeout defaults to 60 seconds. Disconnects, cancellation, timeout
 and shutdown close the request context and release its capacity.
+
+For Chromium Scene PNG only, confirmed WebGL context loss in a connected, active
+viewport during readiness/camera/encoding gets one recovery attempt after the
+failed context closes. The new isolated context uses the same admitted document,
+resources and options, the same capacity slot, and the original request deadline.
+The first failure's bounded diagnostics are logged as
+`native_scene_png_context_loss_recovery`; a second failure remains an error with
+its diagnostics. Other render errors, disposed/disconnected viewports, cancellation,
+timeouts, and non-PNG formats do not trigger recovery. This handles transient loss;
+it does not establish or fix the browser/driver cause of that loss.
 
 `BROWSER_RUNNER_NATIVE_ENGINE` explicitly selects `chromium` (development default,
 including Windows) or `firefox` (the production Dockerfile). There is no automatic

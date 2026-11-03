@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, firefox, type Browser, type BrowserContext } from 'playwright';
 import { parseNativeRenderRequest, parseNativeRenderResponse, type NativeRenderRequest, type NativeRenderResponse } from '@societas/browser-protocol';
 import { admitNativeArtifactResources, collectArtifactResourceRefs, validateEditableArtifactDocument } from '@societas/editable-artifact-contracts';
-import { canonicalNativeExportJson } from '@societas/editable-artifact-contracts/native-exports';
+import { canonicalNativeExportJson, selectNativeExportDiagnostics } from '@societas/editable-artifact-contracts/native-exports';
 import { createNodePosterFontValidator } from '@societas/poster-core/node';
 import type { NativeBrowserResult } from './native-render-entry.js';
 import { FirefoxRenderSession } from './firefox-ui-renderer.js';
@@ -166,8 +166,26 @@ export class PlaywrightNativeRenderer extends NativeRendererBase {
     }).catch((error: unknown) => { this.#browserPromise = undefined; throw error; });
   }
   protected async renderBrowser(input: NativeRenderRequest, assets: Awaited<ReturnType<typeof loadAssets>>, signal: AbortSignal): Promise<NativeBrowserResult> {
+    const first = await this.#renderAttempt(input, assets, signal);
+    if (first.ok || first.code !== 'native_render_failed' || input.kind !== 'scene' || input.format !== 'png') return first;
+    const diagnostics = selectNativeExportDiagnostics(first.details, input);
+    if (!diagnostics || !['ready', 'camera', 'encode'].includes(diagnostics.stage)
+      || diagnostics.widthPx !== input.options.width || diagnostics.heightPx !== input.options.height
+      || !diagnostics.viewport?.contextLost || diagnostics.viewport.disposed || !diagnostics.viewport.canvasConnected) return first;
+    // The failed context is already closed. Reuse the admitted snapshot, capacity
+    // and deadline; an active GL loss may recover, but never gets a third attempt.
+    signal.throwIfAborted();
+    console.warn(JSON.stringify({ event: 'native_scene_png_context_loss_recovery', renderId: input.renderId,
+      failedAttempt: 1, maximumAttempts: 2, diagnostics }));
+    return this.#renderAttempt(input, assets, signal);
+  }
+  async #renderAttempt(input: NativeRenderRequest, assets: Awaited<ReturnType<typeof loadAssets>>, signal: AbortSignal): Promise<NativeBrowserResult> {
     let context: BrowserContext | undefined;
-    const abort = () => { void context?.close().catch(() => undefined); };
+    let closing: Promise<void> | undefined;
+    // Playwright's second close() may return before the first one finishes.
+    // Abort and finally must await the same cleanup before capacity is released.
+    const close = () => context ? closing ??= context.close() : Promise.resolve();
+    const abort = () => { void close().catch(() => undefined); };
     try {
       const browser = await this.#browser(); signal.throwIfAborted();
       context = await browser.newContext({ viewport: { width: 2048, height: 2048 }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: 'reduce', acceptDownloads: false, serviceWorkers: 'block', permissions: [] });
@@ -195,7 +213,7 @@ export class PlaywrightNativeRenderer extends NativeRendererBase {
       signal.throwIfAborted(); await verifyLinuxSandbox(browser);
       if (result.ok && errors.length) throw new NativeRendererError('native_render_failed', errors[0]!);
       return result;
-    } finally { signal.removeEventListener('abort', abort); await context?.close(); }
+    } finally { signal.removeEventListener('abort', abort); await close(); }
   }
   protected override async closeBrowser(): Promise<void> {
     const browser = await this.#browserPromise?.catch(() => undefined); this.#browserPromise = undefined; await browser?.close();
