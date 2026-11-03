@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 
 import type { HtmlAppInspectionRequest } from "@societas/browser-protocol";
+import { blurSubmissionFixture, inputContrastFixture } from "../../../packages/browser-protocol/test/fixtures/html-form-review.js";
 
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../../../packages/prototype-artifacts/src/index.js";
 import { FirefoxUiRenderer } from "../src/firefox-ui-renderer.js";
@@ -28,6 +29,48 @@ try{localStorage.setItem('escape','1');throw Error('Inspection allowed storage a
 </script></body></html>`;
 
 for (const engine of ["chromium", "firefox"] as const) {
+  test(`${engine} checks painted input values and placeholders without reporting hidden or uncertain text`, {
+    skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
+    timeout: 60_000,
+  }, async () => {
+    const renderer = engine === "firefox" ? new FirefoxUiRenderer({ maximumConcurrentRenders: 1 }) : new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+    try {
+      const initial = await renderer.inspect(request(inputContrastFixture));
+      assert.deepEqual(initial.findings.filter(finding => finding.code === "low_input_contrast").map(finding => finding.selector).sort(),
+        ["#low-placeholder", "#low-value", "#low-area", "#painted", "#transparent"].sort());
+      const result = await renderer.inspect({ ...request(inputContrastFixture), probes: [
+        { type: "fill", selector: "#low-placeholder", value: "Readable" },
+        { type: "fill", selector: "#live", value: "private-live" },
+      ] });
+      const findings = result.findings.filter(finding => finding.code === "low_input_contrast");
+      assert.deepEqual(findings.map(finding => finding.selector).sort(),
+        ["#low-placeholder", "#low-value", "#low-area", "#painted", "#transparent", "#live"].sort());
+      assert.ok(findings.every(finding => finding.severity === "error"));
+      assert.ok(findings.some(finding => finding.selector === "#low-placeholder" && /4\.30:1.*4\.5:1/.test(finding.message)));
+      assert.ok(!findings.some(finding => finding.selector === "#low-placeholder" && !finding.message.startsWith("[initial]")), "A filled field no longer paints its placeholder.");
+      assert.ok(findings.some(finding => finding.selector === "#live" && finding.message.startsWith("[after-probes]")), "Newly entered values are inspected after the action.");
+      assert.ok(!JSON.stringify(result.findings).includes("private-"), "Findings must not copy field values.");
+    } finally { await renderer.close(); }
+  });
+
+  test(`${engine} preserves blur during the first pointer submission and retains its failure after recovery`, {
+    skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
+    timeout: 60_000,
+  }, async () => {
+    const renderer = engine === "firefox" ? new FirefoxUiRenderer({ maximumConcurrentRenders: 1 }) : new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+    try {
+      const result = await renderer.inspect({ ...request(blurSubmissionFixture), probes: [
+        { type: "fill", selector: "#email", value: "invalid-email" },
+        { type: "click", selector: "#submit", expect: { selector: "#result", state: "text", value: "down-before-blur" } },
+        { type: "click", selector: "#submit", expect: { selector: '#email[aria-invalid="true"]:focus', state: "visible" } },
+      ] });
+      assert.deepEqual(result.probes.map(probe => probe.status), ["passed", "failed", "passed"]);
+      assert.equal(result.probes[1]!.failureCode, undefined, "The lost first click is a real App failure.");
+      assert.ok(result.findings.some(finding => finding.code === "interaction_failed"));
+      assert.equal(result.screenshots.length, 4);
+    } finally { await renderer.close(); }
+  });
+
   test(`${engine} cannot select options hidden by CSS or their option group`, {
     skip: engine === "firefox" && process.platform !== "linux" ? "Firefox sandbox verification requires Linux /proc." : false,
     timeout: 60_000,

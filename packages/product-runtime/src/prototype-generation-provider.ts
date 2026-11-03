@@ -96,6 +96,8 @@ export interface PrototypeGenerationCheckpoint {
   nativeDocument?: import("@societas/editable-artifact-contracts").NativeArtifactDocument;
   nativeRenderCheck?: { policy: string; sourceContentHash: string };
   nativeQualityCheck?: { policy: string; sourceContentHash: string; briefHash: string };
+  /** Private repair feedback, bound to the exact candidate and brief; never a public diagnostic. */
+  nativeReviewFailure?: { policy: string; sourceContentHash: string; briefHash: string; stage: "render" | "quality"; feedback: string };
   workspaceFiles?: Array<{ path: string; content: string }>;
 }
 

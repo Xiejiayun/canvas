@@ -60,8 +60,13 @@ encoded budget; over-budget or unsupported image input cannot become approval.
 
 Basic rendering and model quality review have separate progress and evidence.
 An old render-only receipt cannot certify model review. A successful quality
-receipt binds the document, brief/context and policy. One bounded repair is shared
-with the basic render gate and starts from the saved candidate. Model errors,
+receipt binds the document, brief/context and policy. A rendering repair and up
+to two visual repairs have separate budgets and start from the saved candidate.
+The repair receives the full bounded review feedback, including later pages.
+Rejected feedback is checkpointed privately with the document, brief and policy
+hashes. Resume repairs a matching rejection directly; stale feedback is discarded
+and the candidate is reviewed again. Each explicit resume gets the same bounded
+repair budgets. Feedback is not included in public diagnostics or logs. Model errors,
 malformed responses and cancellation retain the draft; they do not trigger a new
 generation or fabricate review completion. Provider wrappers preserve account
 authorization and Copilot connection-version checks.
