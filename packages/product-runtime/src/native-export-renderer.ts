@@ -12,7 +12,7 @@ export interface NativeExportRenderer {
   render(input: { job: NativeExportJob; source: NativeExportSource; signal: AbortSignal; inspectContent?: true }): Promise<NativeExportRenderedFile>;
 }
 export class NativeExportRenderError extends Error {
-  constructor(readonly code: string, message: string) { super(message); this.name = "NativeExportRenderError"; }
+  constructor(readonly code: string, message: string, readonly details?: unknown) { super(message); this.name = "NativeExportRenderError"; }
 }
 const fail = (message: string): never => { throw new NativeExportRenderError("artifact_export_invalid", message); };
 const digest = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -79,8 +79,9 @@ export class HttpNativeExportRenderer implements NativeExportRenderer {
       const error = raw && typeof raw === "object" && "error" in raw ? raw.error : undefined;
       const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
       const message = error && typeof error === "object" && "message" in error ? error.message : undefined;
+      const details = error && typeof error === "object" && "details" in error ? error.details : undefined;
       throw new NativeExportRenderError(typeof code === "string" && /^[a-z0-9_]{1,120}$/u.test(code) ? code : "artifact_export_render_failed",
-        typeof message === "string" ? message.slice(0,500) : `Native renderer failed with HTTP ${response.status}.`);
+        typeof message === "string" ? message.slice(0,500) : `Native renderer failed with HTTP ${response.status}.`, details);
     }
     const rendered = parseNativeRenderResponse(raw);
     if (inspectContent === true && rendered.contentInspection === undefined || inspectContent !== true && rendered.contentInspection !== undefined) fail("Native renderer content inspection does not match the request.");

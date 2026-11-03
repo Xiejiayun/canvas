@@ -19,6 +19,21 @@ export interface NativeGenerationReviewer {
   review(document: NativeArtifactDocument, signal?: AbortSignal, quality?: NativeGenerationQualityContext): Promise<NativeGenerationReviewResult>;
 }
 
+function posterTextFeedback(details: unknown, document: NativeArtifactDocument, pageId: string): string {
+  if (document.kind !== "poster" || !details || typeof details !== "object" || !("findings" in details) || !Array.isArray(details.findings)) return "";
+  // Only pinned document identities and known diagnostics may reach the repair
+  // prompt. Never forward a renderer's arbitrary message or authored text.
+  const findings = details.findings.slice(0, 32).flatMap((finding: unknown) => {
+    if (!finding || typeof finding !== "object") return [];
+    const item = finding as Record<string, unknown>;
+    if (item.pageId !== pageId || typeof item.elementId !== "string" || document.content.scene.elements[item.elementId]?.type !== "text"
+      || (item.code !== "text-overflow" && item.code !== "missing-glyph")) return [];
+    return [{ pageId, elementId: item.elementId, code: item.code,
+      ...(typeof item.requiredHeight === "number" && Number.isFinite(item.requiredHeight) && item.requiredHeight > 0 && item.requiredHeight <= 100_000 ? { requiredHeight: item.requiredHeight } : {}) }];
+  });
+  return findings.length ? ` Text findings: ${JSON.stringify(findings)}. requiredHeight is the measured wrapped height, not a guarantee of horizontal fit. Adjust frame width/height, font size, tracking or alignment as needed; use an admitted font for missing glyphs.` : "";
+}
+
 /** Use the production export path, including actual font loading/text layout.
  * No user-supplied URLs, mutable revisions or output files enter this check. */
 export class RenderedNativeGenerationReviewer implements NativeGenerationReviewer {
@@ -31,6 +46,7 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
       : [{ kind: "scene", format: "png", options: { viewId: "default", width: 1024, height: 768 } }];
     const sourceContentHash = nativeExportHash(document), resourceManifestHash = nativeExportHash([]);
     const defects: string[] = [];
+    const renderDefects: string[] = [];
     for (const selection of selections) {
       signal.throwIfAborted();
       const job: NativeExportJob = { ...selection, schemaVersion: 1, exportId: randomUUID(), status: "running",
@@ -44,19 +60,22 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
         if (inspection === undefined || !Number.isSafeInteger(inspection.visiblePixels) || !Number.isSafeInteger(inspection.totalPixels)
           || inspection.totalPixels !== (rendered.result.widthPx ?? 0) * (rendered.result.heightPx ?? 0)
           || inspection.totalPixels <= 0 || inspection.visiblePixels < 0 || inspection.visiblePixels > inspection.totalPixels) throw new GenerationFailure("generation_native_render_unavailable");
-        if (inspection.visiblePixels < 16) return { approved: false, feedback: selection.kind === "poster"
+        if (inspection.visiblePixels < 16) { renderDefects.push(selection.kind === "poster"
           ? `Page ${JSON.stringify(selection.options.pageId)} renders blank or has fewer than 16 visible authored pixels. Put meaningful content inside its page bounds; check transforms, opacity and background-colored layers.`
-          : "The saved default camera shows fewer than 16 visible model pixels. Frame the actual geometry, fix scale/visibility and ensure the model is visible against the background." };
+          : "The saved default camera shows fewer than 16 visible model pixels. Frame the actual geometry, fix scale/visibility and ensure the model is visible against the background."); continue; }
       } catch (error) {
         signal.throwIfAborted();
         // A completed export rejection is actionable; transport, capacity and
         // provenance failures must preserve the candidate for a later retry.
-        if (error instanceof NativeExportRenderError && error.code === "native_render_failed") return { approved: false, feedback: document.kind === "poster"
-          ? "The real Poster PNG export failed. Check every page for text overflow, unsupported glyphs, invalid transforms and pixel budgets. Preserve the requested copy; enlarge text frames or use admitted fonts."
-          : "The real Scene PNG export failed. Check the saved default view, geometry, transforms, materials and rendering budgets." };
+        if (error instanceof NativeExportRenderError && (error.code === "native_render_failed" || error.code === "poster_text_invalid")) {
+          renderDefects.push(selection.kind === "poster"
+            ? `Page ${JSON.stringify(selection.options.pageId)}: the real Poster PNG export failed. Check text overflow, unsupported glyphs, transforms and pixel budgets. Preserve the requested copy.${posterTextFeedback(error.details, document, selection.options.pageId)}`
+            : "The real Scene PNG export failed. Check the saved default view, geometry, transforms, materials and rendering budgets.");
+          continue;
+        }
         throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_render_unavailable");
       }
-      if (quality !== undefined) {
+      if (quality !== undefined && renderDefects.length === 0) {
         signal.throwIfAborted(); quality.onReviewStart?.();
         // Review one complete page/view at a time; retain findings, not image buffers.
         const request: NativeArtifactReviewInput = { document: structuredClone(document), intent: quality.intent,
@@ -74,6 +93,9 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
         }
       }
     }
+    // Inspect every page before spending the single repair attempt. A first-page
+    // failure must not hide independent text defects on subsequent pages.
+    if (renderDefects.length) return { approved: false, feedback: renderDefects.join("\n").slice(0, 8000) };
     return quality === undefined
       ? { approved: true, renderApproved: true, feedback: "Basic PNG export and visible-content checks passed. Brief accuracy, composition, readability and physical dimensions are not certified." }
       : { approved: defects.length === 0, renderApproved: true, qualityApproved: defects.length === 0,
