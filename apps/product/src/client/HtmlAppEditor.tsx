@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, ChevronUp, Code2, Download, MessageSquareText, Play, Save } from "lucide-react";
 import type { UiPrototype, Size } from "./model";
 import { GeneratedSourceFiles, downloadGeneratedSourceFile } from "./GeneratedSourceFiles";
@@ -49,7 +49,8 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
   };
   const file = draft.files.find((item) => item.path === selectedPath) ?? draft.files[0]!;
   const dirty = JSON.stringify(draft) !== canonical;
-  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  // Pending actions must see committed editor changes before they resume.
+  useLayoutEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => {
     const element = editor.current;
     if (!visible || element === null) return;

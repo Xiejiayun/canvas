@@ -26,6 +26,14 @@
 
 原生验收脚本 `scripts/verify_native_artifacts.ts` 会在真实 HTTP／PostgreSQL 已接收任务后丢弃一次响应，再通过界面重试，核对输入、任务身份、保存版本和模型调用数量。故障注入只丢弃响应，不替换任务执行或持久化。编辑器专项浏览器测试另行覆盖保存失败时不提交任务，保留输入和恢复点。
 
+## 基于已保存结果创建变体
+
+**2 variants** 使用选中结果的已保存版本创建两个独立方向，需要服务端配置至少两个模型。HTML 设计稿继续生成 Design，交互原型继续生成 Prototype；旧版未标用途的 HTML 按 Prototype 处理。服务端从不可变来源版本解析用途，在调用模型前保存，因此重启恢复、重试不会把设计稿改成原型。API 显式指定另一用途时仍按该请求执行；用同一个幂等键修改用途会被拒绝。
+
+编辑器有未保存内容、画布仍在保存或保存失败、存在其他生成或冲突操作时，按钮会说明原因。重复点击不会重复查询模型或提交同一批变体。从已保存的 HTML 编辑器创建变体时，界面返回画布以展示新结果。加载模型期间，如果选中的来源、版本、画布、项目记忆或编辑状态改变，本次请求会停止，并提示从已保存来源重试；不会先创建占位结果或调用生成模型。这类提示显示为「Needs attention」，不会标成生成完成。
+
+打开原生 Poster／Scene 编辑器也会阻止变体请求，包括模型列表尚未返回的情况。关闭编辑器后可以重新尝试。此保护不代表原生作品已支持跨模型变体；原生变体生成能力仍待实现。
+
 ## 数据与恢复范围
 
 - 覆盖已登录 Web 画布的首次生成、新建生成和变体生成，即 `/generations` 链路。
@@ -50,6 +58,8 @@ pnpm verify
 pnpm --filter @societas/product-runtime exec tsx --test test-postgres/generation-recovery.contract.test.ts
 pnpm --filter @societas/product-runtime exec tsx --test test-postgres/native-generation.contract.test.ts
 pnpm --filter @societas/product-runtime exec tsx --test test-postgres/native-takeover.contract.test.ts
+pnpm --filter @societas/product-runtime exec tsx --test test-postgres/variant-purpose.contract.test.ts
+pnpm --filter @societas/product exec vitest run src/client/variant-generation.test.ts src/client/VariantGeneration.browser.test.ts src/client/NativeVariantAdmission.browser.test.ts
 pnpm exec tsx scripts/verify_generation_recovery.ts
 ```
 
