@@ -339,8 +339,14 @@ async function main() {
     const exported: Array<{ exportId: string; format: string; revisionId: string; contentHash: string }> = [];
     for (const { revision, request } of exportCases) {
       const created = await sdk.createNativeExport(config.projectId, revision.artifactId, revision.revisionId, request);
+      const currentExport = { exportId: created.exportId, artifactId: revision.artifactId, revisionId: revision.revisionId,
+        format: request.format, status: created.status, failure: created.failure };
+      report["currentExport"] = currentExport;
+      await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2));
       const complete = await until(() => sdk.getNativeExport(config.projectId, created.exportId), job => ["succeeded", "failed", "cancelled"].includes(job.status), `Export ${request.format} completed`, 120_000);
-      assert.equal(complete.status, "succeeded", JSON.stringify(complete.failure));
+      currentExport.status = complete.status; currentExport.failure = complete.failure;
+      await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2));
+      assert.equal(complete.status, "succeeded", JSON.stringify(report["currentExport"]));
       assert.equal(complete.revisionId, revision.revisionId);
       assert.equal(complete.sourceContentHash, revision.contentHash.startsWith("sha256:") ? revision.contentHash : `sha256:${revision.contentHash}`);
       const download = await sdk.downloadNativeExport(config.projectId, complete.exportId);
