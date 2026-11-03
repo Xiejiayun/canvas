@@ -21,6 +21,11 @@ export function isArtifactKind(value: unknown): value is ArtifactKind {
 }
 
 export type NativeGenerationKind = "poster" | "scene";
+/** Shared by generation placement and browser layout reservations. */
+export function nativeGenerationSize(kind: NativeGenerationKind): { width: number; height: number } {
+  return kind === "poster" ? { width: 540, height: 720 } : { width: 960, height: 640 };
+}
+
 export function isNativeGenerationKind(value: unknown): value is NativeGenerationKind {
   return value === "poster" || value === "scene";
 }

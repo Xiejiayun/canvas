@@ -127,6 +127,30 @@ loading; it neither proves the cause of the earlier intermittent transport
 failure nor certifies the entire creation journey. Complete source and merged
 gates remain required.
 
+### Native variants from saved sources (implementation in validation)
+
+Web **2 variants** starts Poster and Scene alternatives from the selected saved
+revision with independent artifact identities and selected model routes. The
+source document and Project context are pinned before inference. Existing pages,
+layers, image/font resources and imported GLBs are available to the model's native
+operations; new unbound resource hashes cannot be invented by generation.
+
+The production PNG review resolves authorized source bytes and checks every
+Poster page or the saved Scene view, including imported-only geometry. Final
+placement atomically retains its own resource manifest and immutable source/model
+lineage. Restart, retry and manual takeover retain the same source; updating the
+original head does not replace the pinned version. Public mutation bodies cannot
+forge generation lineage, and current write permission is rechecked at commit.
+Canvas reserves the generated card dimensions even when the source placement is
+resized, so both alternatives remain visible and their editor buttons reachable.
+
+Acceptance covers real resource admission, PostgreSQL, model HTTP, renderer HTTP
+and actual App variant creation, loaded previews, non-overlap and reopening.
+Controlled models establish protocol
+and persistence behavior, not live model diversity, design quality or human
+acceptance. Source and actual-merge local CI gates remain required. This does not
+add native variants to Desktop or generate new image/font/GLB bytes.
+
 ## M4 — Broaden executable tasks and professional handoff
 
 Inventory account/provider support before adding workflow adapters. Expose useful

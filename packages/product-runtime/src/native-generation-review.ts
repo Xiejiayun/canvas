@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
 import { collectArtifactResourceRefs, type NativeArtifactDocument, type NativeExportJob, type NativeExportSelection } from "@societas/editable-artifact-contracts";
-import { nativeExportHash } from "@societas/persistence-postgres";
+import { nativeExportHash, type AuthorizedArtifactResource } from "@societas/persistence-postgres";
 import { GenerationFailure } from "./generation-failure.js";
 import { NativeExportRenderError, type NativeExportRenderedFile, type NativeExportRenderer } from "./native-export-renderer.js";
 import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
@@ -8,6 +9,7 @@ import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type Nativ
 export const NATIVE_GENERATION_RENDER_POLICY = "native-generation-render/1";
 export const NATIVE_GENERATION_QUALITY_POLICY = "native-generation-quality/1";
 export interface NativeGenerationReviewResult { approved: boolean; feedback: string; renderApproved?: true; qualityApproved?: boolean }
+export type NativeGenerationResourceReader = (resource: ArtifactResourceRef) => Promise<AuthorizedArtifactResource>;
 export interface NativeGenerationQualityContext {
   intent: string;
   context?: string;
@@ -16,7 +18,7 @@ export interface NativeGenerationQualityContext {
   onReviewStart?(): void;
 }
 export interface NativeGenerationReviewer {
-  review(document: NativeArtifactDocument, signal?: AbortSignal, quality?: NativeGenerationQualityContext): Promise<NativeGenerationReviewResult>;
+  review(document: NativeArtifactDocument, signal?: AbortSignal, quality?: NativeGenerationQualityContext, readResource?: NativeGenerationResourceReader): Promise<NativeGenerationReviewResult>;
 }
 
 function posterTextFeedback(details: unknown, document: NativeArtifactDocument, pageId: string): string {
@@ -38,13 +40,23 @@ function posterTextFeedback(details: unknown, document: NativeArtifactDocument, 
  * No user-supplied URLs, mutable revisions or output files enter this check. */
 export class RenderedNativeGenerationReviewer implements NativeGenerationReviewer {
   constructor(private readonly renderer: NativeExportRenderer) {}
-  async review(document: NativeArtifactDocument, signal = new AbortController().signal, quality?: NativeGenerationQualityContext): Promise<NativeGenerationReviewResult> {
+  async review(document: NativeArtifactDocument, signal = new AbortController().signal, quality?: NativeGenerationQualityContext, readResource?: NativeGenerationResourceReader): Promise<NativeGenerationReviewResult> {
     signal.throwIfAborted();
-    if (collectArtifactResourceRefs(document).length) throw new GenerationFailure("generation_native_render_unavailable");
+    const refs = collectArtifactResourceRefs(document).sort((a, b) => a.hash.localeCompare(b.hash));
+    const resources: AuthorizedArtifactResource[] = [];
+    try {
+      for (const ref of refs) {
+        signal.throwIfAborted();
+        const resource = await readResource?.(ref);
+        if (resource === undefined || nativeExportHash(resource.resource) !== nativeExportHash(ref)
+          || resource.bytes.length !== ref.sizeBytes || `sha256:${createHash("sha256").update(resource.bytes).digest("hex")}` !== ref.hash) throw new Error("Pinned resource unavailable.");
+        resources.push(resource);
+      }
+    } catch { signal.throwIfAborted(); throw new GenerationFailure("generation_native_render_unavailable"); }
     const selections: Extract<NativeExportSelection, { format: "png" }>[] = document.kind === "poster"
       ? document.content.scene.pageOrder.map(pageId => ({ kind: "poster", format: "png", options: { pageId, scale: 1 } }))
       : [{ kind: "scene", format: "png", options: { viewId: "default", width: 1024, height: 768 } }];
-    const sourceContentHash = nativeExportHash(document), resourceManifestHash = nativeExportHash([]);
+    const sourceContentHash = nativeExportHash(document), resourceManifestHash = nativeExportHash(refs);
     const defects: string[] = [];
     const renderDefects: string[] = [];
     for (const selection of selections) {
@@ -54,7 +66,7 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
         createdAt: document.createdAt, updatedAt: document.updatedAt, sourceContentHash, resourceManifestHash, optionsHash: nativeExportHash(selection) };
       let rendered: NativeExportRenderedFile;
       try {
-        rendered = await this.renderer.render({ job, source: { document, resources: [] }, signal, inspectContent: true });
+        rendered = await this.renderer.render({ job, source: { document, resources }, signal, inspectContent: true });
         signal.throwIfAborted();
         const inspection = rendered.contentInspection;
         if (inspection === undefined || !Number.isSafeInteger(inspection.visiblePixels) || !Number.isSafeInteger(inspection.totalPixels)

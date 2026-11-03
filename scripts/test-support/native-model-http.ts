@@ -8,8 +8,8 @@ import { OpenAiPrototypeGenerationProvider } from "../../packages/product-runtim
 import { nativeGenerationOperations } from "./native-generation.js";
 import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "../../packages/product-runtime/src/native-artifact-review-provider.js";
 
-export interface NativeModelHttpCall { document: NativeArtifactDocument; scope: NativeArtifactEditScope; intent: string; sequence: number }
-export async function startNativeModelHttpFixture(respond?: (call: NativeModelHttpCall) => { summary: string; operations: unknown[] }, review?: (input: NativeArtifactReviewInput) => NativeArtifactReviewResult) {
+export interface NativeModelHttpCall { document: NativeArtifactDocument; scope: NativeArtifactEditScope; intent: string; sequence: number; modelId: string }
+export async function startNativeModelHttpFixture(respond?: (call: NativeModelHttpCall) => { summary: string; operations: unknown[] }, review?: (input: NativeArtifactReviewInput) => NativeArtifactReviewResult, modelIds: readonly string[] = ["native-browser-model"]) {
   const calls: NativeModelHttpCall[] = [];
   const reviewCalls: NativeArtifactReviewInput[] = [];
   const server = createServer(async (request, response) => {
@@ -19,7 +19,7 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
       const chunks: Buffer[] = []; let size = 0;
       for await (const chunk of request) { const bytes = Buffer.from(chunk); size += bytes.length; assert.ok(size <= 16 * 1024 * 1024); chunks.push(bytes); }
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      assert.equal(body.model, "native-browser-model");
+      assert.ok(modelIds.includes(body.model), "The HTTP request must use an enabled controlled model");
       if (body.text?.format?.name === "canvas_native_review") {
         assert.equal(body.input.length, 1);
         const content = body.input[0].content; assert.equal(content.length, 2);
@@ -48,7 +48,7 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
       const document = JSON.parse(prompt.slice(documentStart + documentMarker.length)); validateEditableArtifactDocument(document);
       assert.ok(document.kind === "scene" || document.kind === "poster");
       const scope = parseNativeArtifactEditScope(JSON.parse(prompt.slice(scopeStart + scopeMarker.length, intentStart)));
-      const call: NativeModelHttpCall = { document, scope, intent: prompt.slice(intentStart + intentMarker.length, documentStart), sequence: calls.length + 1 };
+      const call: NativeModelHttpCall = { document, scope, intent: prompt.slice(intentStart + intentMarker.length, documentStart), sequence: calls.length + 1, modelId: body.model };
       calls.push(call);
       let output: { summary: string; operations: unknown[] };
       if (respond !== undefined) output = respond(call);

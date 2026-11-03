@@ -4,6 +4,7 @@ import type { GenerationInteraction } from "@societas/product-runtime/generation
 import type { PrototypeGenerationProgress } from "./generation-progress";
 import { deviceFrameSize } from "./device-frame-geometry";
 import type { ArtifactDocumentRead, PosterArtifactDocument, SceneArtifactDocument } from "@societas/editable-artifact-contracts";
+import { nativeGenerationSize } from "@societas/editable-artifact-contracts/metadata";
 
 export type { DiagramType } from "@societas/prototype-artifacts";
 
@@ -578,7 +579,8 @@ export function generationPlaceholderForKind(kind: PrototypeKind | DiagramType):
   if (kind === "mobile") return { label: "Mobile prototype", size: { width: 390, height: 844 } };
   if (kind === "web") return { label: "Web prototype", size: { width: 1200, height: 760 } };
   if (kind === "blank") return { label: "Canvas", size: { width: 960, height: 640 } };
-  if (kind === "poster" || kind === "scene" || kind === "unsupported") return { label: kind === "poster" ? "Poster" : kind === "scene" ? "Scene" : "Unsupported document", size: { width: 720, height: 480 } };
+  if (kind === "poster" || kind === "scene") return { label: kind === "poster" ? "Poster" : "Scene", size: nativeGenerationSize(kind) };
+  if (kind === "unsupported") return { label: "Unsupported document", size: { width: 720, height: 480 } };
   return { label: kind === "diagram" ? "Diagram" : `${DIAGRAM_TYPE_LABELS[kind]} diagram`, size: { width: 1120, height: 640 } };
 }
 

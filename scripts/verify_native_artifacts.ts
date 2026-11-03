@@ -3,7 +3,7 @@
  * history, browser editors and runtime restart use production implementations.
  */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
@@ -19,6 +19,7 @@ import { initialPosterScene } from "../packages/poster-core/src/index.js";
 import { startTestPostgres } from "./test-support/postgres.js";
 import { startNativeModelHttpFixture } from "./test-support/native-model-http.js";
 import { startNativeRunnerHttp } from "./test-support/native-runner-http.js";
+import { nativeVariantSource } from "./test-support/native-variant-source.js";
 import { CanvasClient, type CanvasNativeExportRequest } from "../packages/canvas-sdk/src/index.js";
 
 const root = resolve(process.cwd());
@@ -30,14 +31,16 @@ interface Workspace {
   boardId: string;
   board: { boardRevision: number };
   prototypes: Array<{ elementId: string; elementRevision: number; artifactHeadRevisionId: string; revision: EditableArtifactRevisionRecord }>;
+  generations?: Array<{ generationId: string; status: string; failure?: unknown }>;
 }
 
 async function main() {
   await mkdir(output, { recursive: true });
   const postgres = await startTestPostgres();
-  const modelHttp = await startNativeModelHttpFixture();
+  const variantModels = ["native-browser-model", "native-browser-alternative"];
+  const modelHttp = await startNativeModelHttpFixture(undefined, undefined, variantModels);
   const nativeRunner = await startNativeRunnerHttp(root, output);
-  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "50", RELAY_POLL_MS: "50", BROWSER_RUNNER_URL: nativeRunner.url, BROWSER_RUNNER_TOKEN_FILE: nativeRunner.tokenFile, BROWSER_RUNNER_TIMEOUT_MS: "120000" });
+  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", MODEL_OR_AGENT_ID: variantModels[0]!, ENABLED_MODEL_IDS: variantModels.join(","), WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "50", RELAY_POLL_MS: "50", BROWSER_RUNNER_URL: nativeRunner.url, BROWSER_RUNNER_TOKEN_FILE: nativeRunner.tokenFile, BROWSER_RUNNER_TIMEOUT_MS: "120000" });
   let backend = "", port = 0;
   let vite: ViteDevServer | undefined;
   let browser: Browser | undefined;
@@ -451,6 +454,83 @@ async function main() {
       await closeEditor();
     }
     await checkpoint("home-explicit-native-output-choices-persist-and-reload");
+    const nativeVariants: unknown[] = [];
+    for (const kind of ["poster", "scene"] as const) {
+      const canvasId = randomUUID();
+      await api("/canvases", { canvasId, title: `Saved ${kind} variants`, intent: "Retain uploaded native resources" });
+      const source = await nativeVariantSource(kind, `variant-source-${kind}`);
+      for (const [index, item] of source.resources.entries()) await api("/artifact-resource-uploads", { schemaVersion: 1, uploadId: `variant-${kind}-${index}`, resource: item.resource, dataBase64: Buffer.from(item.bytes).toString("base64") });
+      const created = await api<ArtifactPlacementMutationResult>(`/artifact-mutations?boardId=${canvasId}`, { operation: "create", mutationId: `variant-source-${kind}`, clientTimestamp: now, document: source.document,
+        resources: source.resources.map((item, index) => ({ hash: item.resource.hash, source: { kind: "upload", uploadId: `variant-${kind}-${index}` } })), placement: { placementId: `variant-source-${kind}`, x: 0, y: 0, width: 420, height: 300 } });
+      const sourceRevision = created.revision!;
+      const variantUrl = new URL(url); variantUrl.searchParams.set("canvasId", canvasId);
+      await page.goto(variantUrl.href, { waitUntil: "domcontentloaded" });
+      if (kind === "poster") await openPoster(created.placement!.id); else await openScene(created.placement!.id);
+      await closeEditor();
+      const callsBefore = modelHttp.calls.length;
+      await page.getByLabel("Generation options", { exact: true }).click();
+      await page.getByRole("button", { name: "2 variants", exact: true }).click();
+      const workspace = await until(() => api<Workspace>(`/workspace?boardId=${canvasId}`), current => current.prototypes.length === 3
+        || current.generations?.length === 2 && current.generations.every(run => run.status !== "running"), `${kind} creates two saved-source variants`, 120_000);
+      assert.equal(workspace.prototypes.length, 3, JSON.stringify(workspace.generations));
+      const variants = workspace.prototypes.filter(item => item.revision.artifactId !== sourceRevision.artifactId);
+      const calls = modelHttp.calls.slice(callsBefore);
+      assert.equal(calls.length, 2);
+      assert.deepEqual(calls.map(call => call.modelId), variantModels);
+      for (const call of calls) {
+        assert.notEqual(call.document.prototypeId, sourceRevision.artifactId);
+        assert.deepEqual(call.document.content, source.document.content, "The model must receive the saved layers, pages, fonts and imported assets");
+      }
+      assert.equal(new Set(variants.map(item => item.revision.variant!.branchId)).size, 2);
+      assert.deepEqual(variants.map(item => item.revision.variant!.modelRoute.modelId).sort(), [...variantModels].sort());
+      for (const variant of variants) {
+        assert.equal(variant.revision.variant!.baseArtifactRevisionId, sourceRevision.revisionId);
+        assert.equal(variant.revision.variant!.baseContentHash, sourceRevision.contentHash);
+        assert.deepEqual(collectArtifactResourceRefs(variant.revision.document), collectArtifactResourceRefs(sourceRevision.document));
+        for (const item of source.resources) assert.deepEqual((await sdk.readArtifactResource(config.projectId, item.resource.hash, { kind: "revision", artifactId: variant.revision.artifactId, revisionId: variant.revision.revisionId })).bytes, item.bytes);
+        const reviews = modelHttp.reviewCalls.filter(call => call.document.prototypeId === variant.revision.artifactId);
+        assert.equal(reviews.length, kind === "poster" ? 2 : 1, "Review every real rendered page or imported-only Scene view");
+        for (const [index, review] of reviews.entries()) await writeFile(resolve(output, `variant-${kind}-${variant.revision.variant!.modelRoute.modelId}-${index}.png`), Buffer.from(review.image.base64, "base64"));
+      }
+      await page.getByLabel("Generation options", { exact: true }).click();
+      // Bring virtualized cards into view before waiting for their PNGs.
+      await page.locator(".react-flow__controls-fitview").click();
+      for (const { elementId: placement, revision: { revisionId } } of workspace.prototypes) {
+        await page.waitForFunction(({ placement, revisionId }) => {
+          const image = document.querySelector(`[data-prototype="${placement}"] .native-artifact-card__snapshot`);
+          return image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0 && image.dataset.revisionId === revisionId;
+        }, { placement, revisionId }, { timeout: 60_000 });
+      }
+      for (const variant of variants) await page.locator(`[data-prototype="${variant.elementId}"]`).getByRole("button", { name: kind === "poster" ? "Open Poster" : "Open Scene", exact: true }).click({ trial: true });
+      const bounds = await Promise.all(workspace.prototypes.map(item => page.locator(`[data-prototype="${item.elementId}"]`).boundingBox()));
+      for (const [index, left] of bounds.entries()) {
+        assert.ok(left);
+        for (const right of bounds.slice(index + 1)) {
+          assert.ok(right);
+          assert.ok(left.x + left.width <= right.x || right.x + right.width <= left.x || left.y + left.height <= right.y || right.y + right.height <= left.y,
+            "Generated native cards must not overlap even when their saved source was resized");
+        }
+      }
+      await page.screenshot({ path: resolve(output, `08-${kind}-two-resource-variants.png`) });
+      await context.close(); await runtime.stop(); runtime = createRuntime(); await runtime.start();
+      context = await browser.newContext({ viewport: { width: 1700, height: 1200 } }); page = await context.newPage(); recordErrors(); page.setDefaultTimeout(30_000);
+      await page.goto(variantUrl.href, { waitUntil: "domcontentloaded" });
+      const reopened = await api<Workspace>(`/workspace?boardId=${canvasId}`);
+      assert.deepEqual(reopened.prototypes.map(item => item.revision), workspace.prototypes.map(item => item.revision));
+      const original = reopened.prototypes.find(item => item.revision.artifactId === sourceRevision.artifactId)!;
+      assert.equal(original.artifactHeadRevisionId, sourceRevision.revisionId);
+      assert.equal(original.revision.contentHash, sourceRevision.contentHash);
+      assert.deepEqual(original.revision.document, sourceRevision.document);
+      for (const [index, variant] of variants.entries()) {
+        if (kind === "poster") await openPoster(variant.elementId); else await openScene(variant.elementId);
+        await page.screenshot({ path: resolve(output, `09-${kind}-variant-${index}-reopened.png`) });
+        await closeEditor();
+      }
+      assert.equal(modelHttp.calls.length, callsBefore + 2, "Reopening does not generate another variant");
+      nativeVariants.push({ kind, canvasId, sourceRevisionId: sourceRevision.revisionId, variants: variants.map(item => ({ artifactId: item.revision.artifactId, revisionId: item.revision.revisionId, lineage: item.revision.variant })), resourceHashes: source.resources.map(item => item.resource.hash) });
+      await checkpoint(`${kind}-two-model-variants-preserve-real-resources-and-reopen-after-restart`);
+    }
+    report.nativeVariants = nativeVariants;
     assert.deepEqual(errors, [], "No uncaught browser runtime errors");
     Object.assign(report, { status: "passed", sourceRevision: initialRevision.revisionId, savedRevision: saved.revisionId, resourceHash: resource.hash, historicalForkArtifact: fork.revision.artifactId, derivedPoster: converted.revision.artifactId, derivedSourceRevision: origin.source.revisionId, derivedPngHash: origin.imageHash, aiSceneRevision: aiScene.revisionId, modelHttpCalls: modelHttp.calls.length, sdkRealHttp: true, nativeRunnerRealHttp: true, fixedRevisionCardPreviews: true, exported, finalPlacementCount: (await read()).prototypes.length });
     await checkpoint("native-resource-browser-acceptance-passed");

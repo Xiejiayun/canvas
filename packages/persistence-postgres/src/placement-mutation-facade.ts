@@ -9,6 +9,7 @@ import {
   type PlacementMutation, type PlacementMutationResult, type PlacementSource, type NewPlacement,
 } from "@societas/editable-artifact-contracts";
 import type { JsonValue } from "@societas/persistence-ports";
+import type { PrototypeVariantLineage } from "@societas/prototype-artifacts";
 import { PostgresPersistenceAdapter } from "./adapter.js";
 import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
 import { PostgresArtifactResourceStore, type ArtifactResourceStoreOptions } from "./artifact-resource-store.js";
@@ -49,10 +50,10 @@ function editable(element: BoardElement | undefined): element is Extract<BoardEl
 class PlacementMutationEngine {
   constructor(private readonly client: SqlClient, private readonly options: PlacementMutationOptions, private readonly resources?: ArtifactResourceStoreOptions) {}
 
-  async mutate(mutation: PlacementMutation | ArtifactPlacementMutation, context: PlacementMutationContext): Promise<ArtifactPlacementMutationResult> {
+  async mutate(mutation: PlacementMutation | ArtifactPlacementMutation, context: PlacementMutationContext, generatedVariant?: PrototypeVariantLineage): Promise<ArtifactPlacementMutationResult> {
     const native = this.resources !== undefined;
     const semantic = Object.fromEntries(Object.entries(mutation).filter(([key]) => key !== "clientTimestamp"));
-    const requestHash = placementContentHash({ projectId: context.projectId, mutation: semantic });
+    const requestHash = placementContentHash({ projectId: context.projectId, mutation: semantic, ...(generatedVariant === undefined ? {} : { generatedVariant }) });
     const scope = { tenantId: context.tenantId, actorId: context.actorId, operation: native ? "artifact-mutation-v1" : "placement-mutation-v1", boardId: context.boardId };
     return this.client.transaction(async tx => {
       // One lock order for this boundary: business key, Canvas lifecycle, Board, artifacts, outbox.
@@ -134,8 +135,20 @@ class PlacementMutationEngine {
       const inheritedResources = (version: EditableArtifactRevisionRecord): ArtifactResourceBinding[] => collectArtifactResourceRefs(version.document)
         .map(ref => ({ hash: ref.hash, source: { kind: "revision", artifactId: version.artifactId, revisionId: version.revisionId } }));
       if (mutation.operation === "create") {
+        if (generatedVariant !== undefined) {
+          const base = await store.getRevision(generatedVariant.baseArtifactRevisionId);
+          if (base === undefined || base.projectId !== context.projectId) missing("Variant source was not found.");
+          // Source revisions are immutable. Lock their owning artifact against
+          // deletion until the new revision and its resource manifest commit.
+          await tx.query("SELECT artifact_id FROM prototype_artifact WHERE artifact_id=$1 FOR SHARE", [base.artifactId]);
+          const sourceArtifact = await store.getArtifact(base.artifactId);
+          if (sourceArtifact === undefined || sourceArtifact.projectId !== context.projectId || sourceArtifact.deletedAt !== undefined) missing("Variant source was not found.");
+          if (base.artifactId === artifactId || base.document.prototypeId !== base.artifactId || base.document.kind !== mutation.document.kind
+            || base.contentHash !== generatedVariant.baseContentHash || placementContentHash(base.document) !== base.contentHash) conflict("generation_variant_source_changed", "Variant source kind, identity or content does not match the pinned revision.");
+        }
         const document = { ...mutation.document, createdAt: now, updatedAt: now };
-        revision = { revisionId: id(), artifactId, projectId: context.projectId, revisionNumber: 1, status: "kept", document, contentHash: placementContentHash(document), createdBy: context.actorId, createdAt: now };
+        revision = { revisionId: id(), artifactId, projectId: context.projectId, revisionNumber: 1, status: "kept", document, contentHash: placementContentHash(document), createdBy: context.actorId, createdAt: now,
+          ...(generatedVariant === undefined ? {} : { variant: structuredClone(generatedVariant) }) };
         artifact = { artifactId, projectId: context.projectId, kind: document.kind, currentRevisionId: revision.revisionId, createdBy: context.actorId, createdAt: now };
         await store.saveArtifactRevision(artifact, revision);
         await retain(revision, mutation.resources);
@@ -243,5 +256,11 @@ export class PostgresArtifactMutationFacade {
   }
   mutate(raw: unknown, context: PlacementMutationContext): Promise<ArtifactPlacementMutationResult> {
     return this.engine.mutate(parseArtifactPlacementMutation(raw), context);
+  }
+  /** Trusted generation boundary. Public mutation bodies cannot supply lineage. */
+  createGenerated(raw: unknown, context: PlacementMutationContext, variant?: PrototypeVariantLineage): Promise<ArtifactPlacementMutationResult> {
+    const mutation = parseArtifactPlacementMutation(raw);
+    if (mutation.operation !== "create") throw new Error("Generated artifacts require a create mutation.");
+    return this.engine.mutate(mutation, context, variant);
   }
 }

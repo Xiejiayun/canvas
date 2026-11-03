@@ -1594,10 +1594,11 @@ export function createPostgresRuntimeComposition(
             const receipt = await adapter.getIdempotencyRecord({ tenantId: config.tenantId, actorId: generationActorId, operation: "artifact-mutation-v1", boardId }, generationId);
             return receipt?.result as unknown as Awaited<ReturnType<NonNullable<WorkspaceProductPort["readNativeGeneration"]>>>;
           },
-          commitNativeGeneration: (mutation, artifactCapabilities, fence) => commitNativeGeneration(resource.sql, fence, sql => new PostgresArtifactMutationFacade(sql, {
+          readNativeGenerationResource: binding => new PostgresArtifactResourceStore(resource.sql, resourceOptions).read(binding.hash, binding.source, { tenantId: config.tenantId, projectId: config.projectId, actorId }),
+          commitNativeGeneration: (mutation, artifactCapabilities, fence, variant) => commitNativeGeneration(resource.sql, fence, sql => new PostgresArtifactMutationFacade(sql, {
             authorize: (tx, current) => authorizePlacementMutation(tx, current, identity, config.agentActorId), resources: resourceOptions, now,
-          }).mutate(mutation, { tenantId: config.tenantId, projectId: config.projectId, boardId, actorId,
-            actorType: identity.authMethod === "service" ? "agent" : "human", artifactCapabilities })),
+          }).createGenerated(mutation, { tenantId: config.tenantId, projectId: config.projectId, boardId, actorId,
+            actorType: identity.authMethod === "service" ? "agent" : "human", artifactCapabilities }, variant)),
         }, {
           projectId: config.projectId,
           boardId,
