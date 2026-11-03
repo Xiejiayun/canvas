@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { app, BrowserWindow, session } from "electron";
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 import { ElectronHtmlAppInspector } from "../src/main/electron-html-app-inspector.js";
+import { blurSubmissionFixture, inputContrastFixture } from "../../../packages/browser-protocol/test/fixtures/html-form-review.js";
 
 const output = process.argv[2]!;
 const trace = (message: string) => appendFileSync(join(output, "steps.log"), `${new Date().toISOString()} ${message}\n`);
@@ -64,6 +65,22 @@ async function run() {
   const invalidOption = await inspector.inspect({ ...input(fixture, 390), probes: ["disabled", "hidden-css", "hidden-group"].map(value => ({ type: "select", selector: "#owner", value })) });
   assert.deepEqual(invalidOption.probes.map(probe => probe.status), ["failed", "failed", "failed"]);
   assert.ok(invalidOption.findings.some(finding => finding.code === "interaction_failed"));
+  const formFixture = (content: string) => ({ ...fixture, files: [{ path: "index.html", content }] });
+  const pointer = await inspector.inspect({ ...input(formFixture(blurSubmissionFixture), 390), probes: [
+    { type: "fill", selector: "#email", value: "invalid-email" },
+    { type: "click", selector: "#submit", expect: { selector: "#result", state: "text", value: "down-before-blur" } },
+    { type: "click", selector: "#submit", expect: { selector: '#email[aria-invalid="true"]:focus', state: "visible" } },
+  ] });
+  await writeFile(join(output, "form-pointer.json"), JSON.stringify({ probes: pointer.probes, findings: pointer.findings }, null, 2));
+  for (const image of pointer.screenshots) await writeFile(join(output, `form-pointer-${image.label}.png`), Buffer.from(image.base64, "base64"));
+  assert.deepEqual(pointer.probes.map(probe => probe.status), ["passed", "failed", "passed"], "Inspection must expose the first lost pointer submission even if a second click recovers.");
+  assert.equal(pointer.probes[1]!.failureCode, undefined);
+  assert.ok(pointer.findings.some(finding => finding.code === "interaction_failed"));
+  const contrast = await inspector.inspect(input(formFixture(inputContrastFixture), 390));
+  const inputFindings = contrast.findings.filter(finding => finding.code === "low_input_contrast");
+  await writeFile(join(output, "form-contrast.json"), JSON.stringify(contrast.findings, null, 2));
+  assert.deepEqual(inputFindings.map(finding => finding.selector).sort(), ["#low-placeholder", "#low-value", "#low-area", "#painted", "#transparent"].sort());
+  assert.ok(inputFindings.every(finding => finding.severity === "error"));
   let networkRequests = 0;
   const network = createServer((_request, response) => { networkRequests++; response.end("unexpected"); });
   await new Promise<void>(resolve => network.listen(0, "127.0.0.1", resolve));
@@ -86,6 +103,7 @@ async function run() {
   assert.equal(JSON.stringify(fixture), canonical);
   const secret = await session.defaultSession.cookies.get({ name: "host_secret" }); assert.equal(secret[0]?.value, "smoke-only-host-secret");
   return { status: "passed", electron: process.versions.electron, renderer: "canvas-electron-inspector@1", reports,
+    firstPointerFailureRetained: true, inputContrastFindings: inputFindings.length,
     isolatedWindows: windows.length, visibleWindows: shown, networkRequests, cancellationClosedWindow: true, canonicalSourcePreserved: true, defaultSessionPreserved: true };
 }
 

@@ -95,11 +95,39 @@ export const INSPECTION_DOM_SCRIPT = `(() => {
     const a = luminance(foreground), b = luminance(background), ratio = (Math.max(a,b)+.05)/(Math.min(a,b)+.05), minimum = size >= 24 || (size >= 18.66 && parseInt(style.fontWeight) >= 700) ? 3 : 4.5;
     if (ratio + .05 < minimum) add('warning','low_text_contrast','Text contrast is approximately ' + ratio.toFixed(2) + ':1; review against ' + minimum + ':1.',element);
   }
+  // Form values and placeholders are painted by the control, not DOM text nodes.
+  // Only block on simple opaque colors; compositing still needs visual review.
+  for (const element of controls.slice(0,1500)) {
+    if (!element.matches('textarea,input') || (element.tagName === 'INPUT' && !['text','search','tel','url','email','password','number'].includes(element.type))) continue;
+    if (!visible(element) || element.matches(':disabled') || element.closest('[aria-disabled="true"]')) continue;
+    const placeholder = element.matches(':placeholder-shown') && !!element.getAttribute('placeholder')?.trim();
+    if (!placeholder && !element.value.trim()) continue;
+    const style = getComputedStyle(element,placeholder ? '::placeholder' : null);
+    if (style.opacity !== '1' || style.visibility !== 'visible' || style.textShadow !== 'none' || parseFloat(style.webkitTextStrokeWidth || '0') > 0) continue;
+    const foreground = parseColor(style.webkitTextFillColor || style.color);
+    if (!foreground) continue;
+    let background, uncertain = false;
+    for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
+      const s = getComputedStyle(ancestor);
+      if (s.opacity !== '1' || s.filter !== 'none' || s.mixBlendMode !== 'normal' || (s.backdropFilter && s.backdropFilter !== 'none')) { uncertain = true; break; }
+      if (background) continue;
+      if (s.backgroundImage !== 'none') { uncertain = true; break; }
+      background = parseColor(s.backgroundColor);
+      if (!background && s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent') { uncertain = true; break; }
+    }
+    if (uncertain) continue;
+    background ||= [255,255,255];
+    const size = parseFloat(style.fontSize), minimum = size >= 24 || (size >= 18.66 && parseInt(style.fontWeight) >= 700) ? 3 : 4.5;
+    const a = luminance(foreground), b = luminance(background), ratio = (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    if (ratio + .05 < minimum) add('error','low_input_contrast',(placeholder ? 'Input placeholder' : 'Input text') + ' contrast is approximately ' + ratio.toFixed(2) + ':1; use at least ' + minimum + ':1.',element);
+  }
   return {findings,interactiveControls};
 })()`;
 
 export function inspectionProbePreparation(probe: HtmlAppInspectionProbe): string {
-  return `(() => { const elements = document.querySelectorAll(${JSON.stringify(probe.selector)}); if (elements.length !== 1) throw new Error('Probe selector must match exactly one element.'); const element = elements[0]; const style = getComputedStyle(element); if (element.disabled || element.closest('[hidden],[inert]') || style.display === 'none' || style.visibility === 'hidden') throw new Error('Probe target is not available.'); element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}); element.focus(); const r = element.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) throw new Error('Probe target is not visible.'); const point={x:r.x+r.width/2,y:r.y+r.height/2}; const hit=document.elementFromPoint(point.x,point.y); if (!hit || (hit!==element && !element.contains(hit))) throw new Error('Probe target is obscured.'); return point; })()`;
+  // Native pointerdown must trigger focus/blur in its normal order. Focusing
+  // here can move a submit button before the click and conceal a lost click.
+  return `(() => { const elements = document.querySelectorAll(${JSON.stringify(probe.selector)}); if (elements.length !== 1) throw new Error('Probe selector must match exactly one element.'); const element = elements[0]; const style = getComputedStyle(element); if (element.disabled || element.closest('[hidden],[inert]') || style.display === 'none' || style.visibility === 'hidden') throw new Error('Probe target is not available.'); element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}); ${probe.type === "click" ? "" : "element.focus();"} const r = element.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) throw new Error('Probe target is not visible.'); const point={x:r.x+r.width/2,y:r.y+r.height/2}; const hit=document.elementFromPoint(point.x,point.y); if (!hit || (hit!==element && !element.contains(hit))) throw new Error('Probe target is obscured.'); return point; })()`;
 }
 
 export function inspectionFillScript(probe: Extract<HtmlAppInspectionProbe, { type: "fill" }>): string {
