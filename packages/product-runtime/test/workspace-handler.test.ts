@@ -720,6 +720,49 @@ test("Generation persists independent cross-model variant lineage and rejects ro
   assert.deepEqual(seenModels, ["model-2"]);
 });
 
+test("HTML variants inherit their immutable base purpose while preserving explicit changes and replay identity", async () => {
+  for (const scenario of [
+    { base: "design", expected: "design" },
+    { base: "prototype", expected: "prototype" },
+    { expected: "prototype" },
+    { base: "design", explicit: "prototype", expected: "prototype" },
+    { base: "prototype", explicit: "design", expected: "design" },
+  ] as const) {
+    const document = generateDemoHtmlPrototype({ kind: "web", prototypeId: "artifact-1", intent: "Museum visit", now: SAVED_AT });
+    if ("base" in scenario) document.purpose = scenario.base;
+    else delete document.purpose;
+    const setup = await durablePort({ document });
+    const seen: Array<string | undefined> = [];
+    const handler = createWorkspaceReadHandler(setup.product, {
+      projectId: "project-demo", boardId: "board-demo", enabledModelIds: ["model-1"],
+    }, { now: () => SAVED_AT }, { id: "purpose-variant-provider", async generate(input) {
+      seen.push(input.purpose);
+      assert.equal(input.referenceDocuments?.[0]?.document.kind, "html");
+      assert.equal(input.referenceDocuments?.[0]?.document.prototypeId, "artifact-1");
+      return { document: { ...generateDemoHtmlPrototype(input), purpose: input.purpose ?? "prototype" }, providerId: "model-1" };
+    } });
+    const body = { idempotencyKey: "purpose-variant", intent: "Create an independent direction", kind: "web", scope: "prototype",
+      anchor: { x: 800, y: 120 }, contextRevisionId: "context-demo", artifactReferences: [], modelId: "model-1",
+      variantBaseRevisionId: "artifact-revision-2", ...("explicit" in scenario ? { purpose: scenario.explicit } : {}) };
+    const created = await handler({ method: "POST", path: "/api/projects/project-demo/generations", body });
+    assert.equal(created.statusCode, 201, JSON.stringify(created.body));
+    assert.deepEqual(seen, [scenario.expected]);
+    const saved = setup.savedRevisions[0]!;
+    assert.equal(saved.document.kind === "html" && saved.document.purpose, scenario.expected);
+    assert.equal(saved.variant?.baseArtifactRevisionId, "artifact-revision-2");
+    assert.equal(saved.variant?.baseContentHash, hash(document));
+    assert.deepEqual((await setup.product.getRevision("artifact-revision-2"))?.document, document);
+    assert.equal((await handler({ method: "POST", path: "/api/projects/project-demo/generations", body })).statusCode, 201);
+    assert.equal(seen.length, 1, "A retry must reuse the saved variant, not generate it again.");
+    assert.equal(setup.savedRevisions.length, 1);
+    const drift = await handler({ method: "POST", path: "/api/projects/project-demo/generations", body: {
+      ...body, purpose: scenario.expected === "design" ? "prototype" : "design",
+    } });
+    assert.equal(drift.statusCode, 409);
+    assert.equal(seen.length, 1);
+  }
+});
+
 test("explicit reference scenarios use the normal durable draft path without calling a model", async () => {
   for (const referenceScenario of ["booking", "work-items"] as const) for (const kind of ["web", "mobile"] as const) {
     const setup = await durablePort();

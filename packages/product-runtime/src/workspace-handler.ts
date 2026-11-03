@@ -1255,6 +1255,9 @@ export function createWorkspaceReadHandler(
           return rejection(409, "generation_variant_base_missing", "The immutable variant base revision could not be resolved.");
         }
         if (providerInput === undefined) {
+        // A variant is a new artifact, so the provider's ordinary edit defaults
+        // do not apply. Inherit from the pinned base before saving its input.
+        const purpose = input.purpose ?? (variantBase?.document.kind === "html" ? variantBase.document.purpose ?? "prototype" : undefined);
         const contextRevisionId = input.contextRevisionId ?? snapshot.document.contextRevisionId;
         if (contextRevisionId !== snapshot.document.contextRevisionId) {
           return rejection(409, "generation_context_changed", "Project memory changed before Generation started.");
@@ -1292,7 +1295,7 @@ export function createWorkspaceReadHandler(
         catch (error) { const failure = generationFailureDetails(error); return rejection(502, failure.code, failure.message, failure.diagnostic); }
         providerInput = {
           kind: legacyKind, prototypeId: ids.prototypeId, intent: input.intent, promptContext, now: createdAt,
-          ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+          ...(purpose === undefined ? {} : { purpose }),
           ...(referenceImages.length === 0 ? {} : { referenceImages }),
           referenceDocuments: [
             ...referenceSources.map(({ label: name, document }) => ({ name, document })),
