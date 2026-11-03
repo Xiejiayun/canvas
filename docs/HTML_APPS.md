@@ -52,6 +52,8 @@ Inspection reports runtime errors, overflow, broken images and basic accessible-
 
 Responses/Chat generation displays the current source-valid App draft as soon as its checkpoint is saved, while review and repairs continue. This preview shows the App's entry view, not a count of all completed pages. It is labeled **Not yet approved**, stays read-only during generation, and updates after each saved repair. Interrupted tasks retain their last saved preview. The final review and its warnings still determine the delivered result; a visible draft does not bypass them.
 
+Responses/Chat review preserves every state caption and probe result while sending an exact repeated screenshot only once within the same request, page and layout viewport. Later captions explicitly reference the earlier identical image. Different image bytes or dimensions, desktop/mobile views and user-supplied references remain separate. Existing review and combined-input limits remain conservative and count the full evidence before this transport optimization. This reduces repeated image payloads; it does not skip inspection, relax approval requirements or establish lower model latency or cost. Copilot inspection attachments are unchanged.
+
 Canvas, Preview and shared Apps show loading and runtime-error states. **Reload App** restarts the isolated page from the unchanged source. A failure is not silently replaced with a different generated page or template.
 
 ## Save and export

@@ -630,6 +630,16 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         const imageDescription = (image: typeof imageParts[number]) => image.viewport === undefined ? `${image.entrypoint}: ${image.width}x${image.height}px, ${image.label}`
           : `${image.entrypoint}: layout viewport ${image.viewport.width}x${image.viewport.height}px; screenshot ${image.width}x${image.height}px; state ${image.label}`;
         if (imageParts.reduce((total, image) => total + image.base64.length + 256, 0) > 24 * 1024 * 1024) throw new HtmlAppReviewUnavailableError(new Error("The combined reference and review image input exceeds 24 MiB."));
+        const describedImages = imageParts.map((image, index) => {
+          const viewport = image.viewport;
+          // Share only exact screenshot bytes in the same page/layout context.
+          // Keep every state caption and probe result; supplied references remain separate.
+          const previous = viewport === undefined ? -1 : imageParts.findIndex((earlier, earlierIndex) => earlierIndex < index
+            && earlier.entrypoint === image.entrypoint && earlier.viewport?.width === viewport.width && earlier.viewport?.height === viewport.height
+            && earlier.width === image.width && earlier.height === image.height && earlier.mediaType === image.mediaType && earlier.base64 === image.base64);
+          return { description: `Image ${index + 1}: ${imageDescription(image)}${previous < 0 ? "" : `. Identical pixels to Image ${previous + 1} above; use that image for this separately recorded state.`}`,
+            url: previous < 0 ? `data:${image.mediaType};base64,${image.base64}` : undefined };
+        });
         const responsesProtocol = this.#protocol === "openai-responses";
         diagnostic.stage = "request";
         input.signal?.throwIfAborted();
@@ -644,8 +654,8 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
               instructions,
               input: imageParts.length === 0 ? prompt : [{ role: "user", content: [
                 { type: "input_text", text: prompt },
-                ...imageParts.flatMap(image => [{ type: "input_text", text: imageDescription(image) },
-                  { type: "input_image", image_url: `data:${image.mediaType};base64,${image.base64}`, detail: "high" }]),
+                ...describedImages.flatMap(image => [{ type: "input_text", text: image.description },
+                  ...(image.url === undefined ? [] : [{ type: "input_image", image_url: image.url, detail: "high" }])]),
               ] }],
               text: { format: { type: "json_schema", ...schemaFormat } },
               reasoning: { effort: phase === "planning" || phase === "page-planning" || visualReview ? "medium" : "low" },
@@ -656,8 +666,8 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
                 { role: "system", content: instructions },
                 { role: "user", content: imageParts.length === 0 ? prompt : [
                   { type: "text", text: prompt },
-                  ...imageParts.flatMap(image => [{ type: "text", text: imageDescription(image) },
-                    { type: "image_url", image_url: { url: `data:${image.mediaType};base64,${image.base64}`, detail: "high" } }]),
+                  ...describedImages.flatMap(image => [{ type: "text", text: image.description },
+                    ...(image.url === undefined ? [] : [{ type: "image_url", image_url: { url: image.url, detail: "high" } }])]),
                 ] },
               ],
               response_format: {
