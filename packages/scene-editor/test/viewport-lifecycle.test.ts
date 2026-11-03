@@ -9,7 +9,7 @@ function fixture() {
   const geometry = new THREE.BoxGeometry(), material = new THREE.MeshStandardMaterial(), root = new THREE.Group(); root.add(new THREE.Mesh(geometry, material));
   const geometryDisposed = vi.fn(), materialDisposed = vi.fn(), leaseReleased = vi.fn(); geometry.addEventListener('dispose', geometryDisposed); material.addEventListener('dispose', materialDisposed);
   const resources = {root, objects: new Map(), geometries: new Set([geometry]), materials: new Set([material]), lights: new Set(), leases: [{gltf: {}, release: leaseReleased}]};
-  const renderer = {dispose: vi.fn(), forceContextLoss: vi.fn(), render: vi.fn(), domElement: {removeEventListener: vi.fn(), remove: vi.fn()}};
+  const renderer = {dispose: vi.fn(), forceContextLoss: vi.fn(), render: vi.fn(), domElement: {isConnected: true, removeEventListener: vi.fn(), remove: vi.fn()}};
   const viewport: SceneViewport = Object.create(SceneViewport.prototype) as SceneViewport;
   Object.assign(viewport, {loaded: Promise.resolve(), disposed: false, lost: false, generation: 1, frame: 0,
     resources, exportLeases: new Map(), retiredResources: new Set(), renderer, resizeObserver: {disconnect: vi.fn()}, orbit: {dispose: vi.fn()}, controls: {dispose: vi.fn()},
@@ -36,6 +36,7 @@ describe('Scene viewport asynchronous lifecycle', () => {
     await expect(ready).rejects.toThrow('已关闭'); expect(renderer.render).not.toHaveBeenCalled(); await expect(viewport.setDocument(createEmptyDocument())).rejects.toThrow('已关闭');
   });
   it('rejects exports during context loss', async () => {
-    const {viewport} = fixture(); Object.assign(viewport, {lost: true}); await expect(viewport.glb()).rejects.toThrow('上下文'); await expect(viewport.png()).rejects.toThrow('上下文'); viewport.dispose();
+    const {viewport} = fixture(); Object.assign(viewport, {lost: true});
+    expect(viewport.exportState()).toEqual({disposed: false, contextLost: true, canvasConnected: true}); await expect(viewport.glb()).rejects.toThrow('上下文'); await expect(viewport.png()).rejects.toThrow('上下文'); viewport.dispose();
   });
 });

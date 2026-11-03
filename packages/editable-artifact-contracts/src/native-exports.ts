@@ -31,6 +31,31 @@ export interface NativeExportResult {
   widthPx?: number;
   heightPx?: number;
 }
+/** Optional diagnostic data has no document content, identifiers, stack or driver text. */
+export interface NativeSceneExportDiagnostics {
+  kind: "scene-export";
+  stage: "initialize" | "load" | "ready" | "camera" | "encode";
+  format: "png" | "glb";
+  widthPx: number;
+  heightPx: number;
+  viewport: { disposed: boolean; contextLost: boolean; canvasConnected: boolean } | null;
+}
+/** Omit unrecognized diagnostics while retaining the original failure code/message. */
+export function selectNativeExportDiagnostics(value: unknown, selection: Pick<NativeExportSelection, "kind" | "format">): NativeSceneExportDiagnostics | undefined {
+  if (selection.kind !== "scene" || !["png", "glb"].includes(selection.format) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const input = value as Record<string, unknown>;
+  const { kind, stage, format, widthPx, heightPx, viewport } = input;
+  if (kind !== "scene-export" || format !== selection.format || (format !== "png" && format !== "glb")
+    || (stage !== "initialize" && stage !== "load" && stage !== "ready" && stage !== "camera" && stage !== "encode")
+    || typeof widthPx !== "number" || !Number.isSafeInteger(widthPx) || widthPx < 1 || widthPx > 2048
+    || typeof heightPx !== "number" || !Number.isSafeInteger(heightPx) || heightPx < 1 || heightPx > 2048) return undefined;
+  if (viewport === null) return { kind, stage, format, widthPx, heightPx, viewport: null };
+  if (!viewport || typeof viewport !== "object" || Array.isArray(viewport)) return undefined;
+  const { disposed, contextLost, canvasConnected } = viewport as Record<string, unknown>;
+  if (typeof disposed !== "boolean" || typeof contextLost !== "boolean" || typeof canvasConnected !== "boolean") return undefined;
+  return { kind, stage, format, widthPx, heightPx, viewport: { disposed, contextLost, canvasConnected } };
+}
+
 export type NativeExportJob = NativeExportSelection & {
   schemaVersion: 1;
   exportId: string;
@@ -44,7 +69,7 @@ export type NativeExportJob = NativeExportSelection & {
   createdAt: string;
   updatedAt: string;
   result?: NativeExportResult;
-  failure?: { code: string; message: string };
+  failure?: { code: string; message: string; diagnostics?: NativeSceneExportDiagnostics };
   downloadUrl?: string;
 };
 

@@ -112,6 +112,16 @@ side effect. PNG uses the saved camera and environment; GLB exports the native
 geometry/materials. The viewport and its GPU context are released in `finally`,
 including after cancellation or resource failure.
 
+`SceneExportError.details` captures the failed phase (`initialize`, `load`,
+`ready`, `camera`, or `encode`), format, dimensions, and viewport state before
+cleanup. `contextLost` reports the observed WebGL loss state; it does not identify
+why the browser lost its context. Aborted exports retain their original error.
+The native runner preserves this bounded metadata under `native_render_failed`;
+the durable export job exposes it as optional `failure.diagnostics`, including
+after restart. Only recognized fields for the matching Scene export are stored:
+no document content, stack traces, driver strings, or arbitrary renderer details.
+Existing failure status and explicit retry behavior are unchanged.
+
 The Product gate `pnpm --filter @societas/product test:native-lifecycle` exercises
 twenty real compiled Scene editor open/draw/close cycles, checks that every GPU
 context is lost on disposal, and verifies a 540px compact save/reopen/read-only
