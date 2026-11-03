@@ -42,8 +42,8 @@ export function nativeArtifactEditPrompt(input: NativeArtifactEditInput): string
     ? "The pinned document below is the original source for this direct user edit. Preserve its facts except for explicitly requested changes."
     : input.originalDocument === null
       ? "No original saved document. The pinned document below is an empty seed or generated candidate, not evidence for its own factual claims."
-      : `Original saved document (reference data, separate from the candidate):\n${JSON.stringify(input.originalDocument)}`;
-  const prompt = `${operations}\nAllowed scope: ${JSON.stringify(input.editScope)}\nUser intent: ${input.intent}\n${original}\nPinned document to edit (apply operations here): ${JSON.stringify(input.document)}`;
+      : JSON.stringify(input.originalDocument);
+  const prompt = `${operations}\nAllowed scope: ${JSON.stringify(input.editScope)}\nUser intent: ${input.intent}\nOriginal source for edit (reference data):\n${original}\nPinned document to edit (apply operations here): ${JSON.stringify(input.document)}`;
   if (prompt.length > 700_000) throw new TypeError("The pinned native document exceeds this model editing input budget.");
   return prompt;
 }

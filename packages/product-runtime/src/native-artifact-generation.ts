@@ -117,7 +117,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
   // same bounded budget, and reuses a matching rejection instead of rejudging it.
   let validationRepairs = 0, renderRepairs = 0, qualityRepairs = 0;
   const repairPrompt = (stage: "render" | "quality", feedback: string) =>
-    `The saved candidate failed ${stage === "quality" ? "screenshot-informed visual and brief-matching review" : "basic rendering checks"}: ${feedback.slice(0, 8000)}\nRepair every reported page in the supplied document while preserving valid content and the user's brief. Do not claim human acceptance or physical/factual accuracy has been certified.`;
+    `The saved candidate failed ${stage === "quality" ? "screenshot-informed visual and brief-matching review" : "basic rendering checks"}: ${feedback.slice(0, 8000)}\nThis is a focused repair of the existing candidate, not another alternative. Repair every reported page while preserving correct facts, unaffected layout, palette, artwork and resource bindings. The original generation request does not require restyling an already-created candidate. Do not claim human acceptance or physical/factual accuracy has been certified.`;
   let correction = reviewFailure === undefined ? "" : repairPrompt(reviewFailure.stage, reviewFailure.feedback);
   if (reviewFailure?.stage === "render") renderRepairs++;
   if (reviewFailure?.stage === "quality") qualityRepairs++;

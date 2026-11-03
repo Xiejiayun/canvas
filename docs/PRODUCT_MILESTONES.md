@@ -122,6 +122,13 @@ the original source also invalidates approval and rejection hashes. Re-review
 starts from the saved candidate; a policy change alone does not regenerate it.
 PostgreSQL recovery retains the pinned original even if its current head changes.
 
+Rendering feedback includes measured horizontal/vertical overflow flags as well
+as required height. This lets repairs target right-aligned negative tracking
+instead of repeatedly shrinking text for a horizontal defect. Focused repairs
+preserve unaffected facts, palette and layout. Render policy
+`native-generation-render/2` remeasures old candidates before reusing diagnostics;
+the actual overflow checks and repair-attempt limits are unchanged.
+
 Transport and state-machine tests establish rule delivery and recovery, not
 universal factual correctness. Live model checks must include the earlier
 film-night unsupported edition/entry-rule case, fresh generation, fictional
