@@ -138,6 +138,32 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     }
   });
 
+  test(`${protocol} completes a saved page design by repairing only its missing planned page`, async () => {
+    const phases: string[] = [];
+    const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000, htmlAppInspector: htmlInspectorFixture(),
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>, schema = format(body, protocol);
+        phases.push(String(schema["name"]));
+        if (isHtmlDesignRequest(body)) return response(protocol, htmlDesignBriefFixture({ purpose: "design" }));
+        if (schema["name"] === "canvas_html_page_plan") return response(protocol, { pages });
+        if (schema["name"] === "canvas_html_app") return response(protocol, { ...source, files: source.files.slice(0, 1) });
+        if (schema["name"] === "canvas_html_file_repair") {
+          const repairSchema = schema["schema"] as { properties: { baseSourceHash: { enum: string[] } } };
+          return response(protocol, { ...source, files: source.files.slice(1), baseSourceHash: repairSchema.properties.baseSourceHash.enum[0], deletedPaths: [] });
+        }
+        return response(protocol, { approved: true, feedback: "Controlled review: both planned pages contain the required copy.", probes: [] });
+      },
+    });
+    const result = await provider.generate({ ...input, purpose: "design" });
+    assert.deepEqual(phases, ["canvas_html_design_brief", "canvas_html_page_plan", "canvas_html_app", "canvas_html_file_repair", "canvas_html_visual_review", "canvas_html_visual_review"]);
+    assert.equal(result.document.kind, "html");
+    if (result.document.kind !== "html") throw new Error("Expected HTML");
+    assert.equal(result.document.purpose, "design");
+    for (const file of source.files) assert.deepEqual(result.document.files.find(candidate => candidate.path === file.path), file);
+    assert.deepEqual(result.pagePlan, pages);
+    assert.deepEqual(result.progress?.warnings ?? [], []);
+  });
+
   test(`${protocol} keeps the chosen design purpose and original page requirements when page planning is unavailable`, async () => {
     let pageCalls = 0, sourceCalls = 0;
     const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol, timeoutMs: 1000,
