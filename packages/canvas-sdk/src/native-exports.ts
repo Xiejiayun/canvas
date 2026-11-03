@@ -7,6 +7,14 @@ export type CanvasNativeExportRequest = { schemaVersion: 1; idempotencyKey: stri
   | { format: "pdf"; options: { pageIds: string[]; quality?: number } }
   | { format: "poster" | "glb" | "scene"; options: Record<string, never> }
 );
+export interface CanvasNativeSceneExportDiagnostics {
+  kind: "scene-export";
+  stage: "initialize" | "load" | "ready" | "camera" | "encode";
+  format: "png" | "glb";
+  widthPx: number;
+  heightPx: number;
+  viewport: { disposed: boolean; contextLost: boolean; canvasConnected: boolean } | null;
+}
 export interface CanvasNativeExportJob {
   schemaVersion: 1;
   exportId: string;
@@ -23,7 +31,7 @@ export interface CanvasNativeExportJob {
   createdAt: string;
   updatedAt: string;
   result?: { filename: string; mediaType: string; sizeBytes: number; contentHash: string; rendererVersion: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number };
-  failure?: { code: string; message: string };
+  failure?: { code: string; message: string; diagnostics?: CanvasNativeSceneExportDiagnostics };
   downloadUrl?: string;
 }
 export interface CanvasNativeExportDownload { bytes: Uint8Array; mediaType: string; filename?: string; contentHash?: string }

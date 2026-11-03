@@ -349,6 +349,10 @@ export class SceneViewport {
     else releaseSceneResources(resources);
   }
   async ready(): Promise<void> { await this.loadedCurrent(); await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); this.assertAvailable(); await this.loadedCurrent(); this.renderer.render(this.scene, this.camera); }
+  /** Capture before disposal; no GL queries or context restoration are performed. */
+  exportState(): { disposed: boolean; contextLost: boolean; canvasConnected: boolean } {
+    return { disposed: this.disposed, contextLost: this.lost, canvasConnected: this.renderer.domElement.isConnected };
+  }
   diagnostics(): Record<string, unknown> { return { renderer: this.renderer.getContext().getParameter(this.renderer.getContext().RENDERER), width: this.element.clientWidth, height: this.element.clientHeight, dpr: this.renderer.getPixelRatio(), triangles: this.renderer.info.render.triangles, calls: this.renderer.info.render.calls, geometries: this.renderer.info.memory.geometries, textures: this.renderer.info.memory.textures }; }
   dispose(): void {
     if (this.disposed) return;

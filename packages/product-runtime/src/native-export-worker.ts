@@ -1,3 +1,4 @@
+import { selectNativeExportDiagnostics } from "@societas/editable-artifact-contracts";
 import { NativeExportStoreError, type NativeExportClaim, type PostgresNativeExportStore } from "@societas/persistence-postgres";
 import { NativeExportRenderError, type NativeExportRenderer } from "./native-export-renderer.js";
 import type { RuntimeWorker } from "./runtime.js";
@@ -58,7 +59,9 @@ export class NativeExportWorker implements RuntimeWorker {
         const code = error instanceof NativeExportRenderError || error instanceof NativeExportStoreError ? error.code
           : error instanceof Error && "code" in error && typeof error.code === "string" && /^[a-z_]{1,120}$/u.test(error.code) ? error.code : "artifact_export_failed";
         const message = error instanceof NativeExportRenderError || error instanceof NativeExportStoreError ? error.message : "The native export could not be completed safely.";
-        await this.store.fail(claim, { code, message });
+        const diagnostics = code === "native_render_failed" && error instanceof NativeExportRenderError
+          ? selectNativeExportDiagnostics(error.details, claim.job) : undefined;
+        await this.store.fail(claim, { code, message, ...(diagnostics ? { diagnostics } : {}) });
       }
       return true;
     } finally { finished = true; clearTimeout(timer); await heartbeat; this.active = undefined; release(); }

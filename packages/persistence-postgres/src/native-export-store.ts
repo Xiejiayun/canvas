@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DerivedBlobScope } from "@societas/blob-store-contracts";
 import {
-  canonicalNativeExportJson, collectArtifactResourceRefs, NATIVE_EXPORT_MAX_OUTPUT_BYTES, parseNativeExportRequest, parseNativeExportSelection,
+  canonicalNativeExportJson, collectArtifactResourceRefs, NATIVE_EXPORT_MAX_OUTPUT_BYTES, parseNativeExportRequest, parseNativeExportSelection, selectNativeExportDiagnostics,
   type NativeArtifactDocument, type NativeExportJob, type NativeExportResult, type NativeExportSelection,
 } from "@societas/editable-artifact-contracts";
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
@@ -81,7 +81,9 @@ function jobFrom(row: SqlRow): NativeExportJob {
   }
   if (job.status === "failed") {
     const failure = row["failure"] as Record<string, unknown> | null;
-    job.failure = { code: text(failure?.["code"]), message: text(failure?.["message"]) };
+    const code = text(failure?.["code"]);
+    const diagnostics = code === "native_render_failed" ? selectNativeExportDiagnostics(failure?.["diagnostics"], job) : undefined;
+    job.failure = { code, message: text(failure?.["message"]), ...(diagnostics ? { diagnostics } : {}) };
   }
   return job;
 }
@@ -230,8 +232,9 @@ export class PostgresNativeExportStore {
       await tx.query(`UPDATE artifact_export_job SET status='succeeded',result=$5,lease_token=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE ${where} AND lease_token=$4`, [...values(claim.actor, claim.job.exportId), claim.leaseToken, result]);
     });
   }
-  async fail(claim: NativeExportClaim, failure: { code: string; message: string }): Promise<void> {
-    await this.sql.query(`UPDATE artifact_export_job SET status='failed',failure=$5,lease_token=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE ${where} AND status='running' AND lease_token=$4 AND lease_expires_at>clock_timestamp()`, [...values(claim.actor, claim.job.exportId), claim.leaseToken, { code: failure.code.slice(0, 120), message: failure.message.slice(0, 500) }]);
+  async fail(claim: NativeExportClaim, failure: NonNullable<NativeExportJob["failure"]>): Promise<void> {
+    const diagnostics = failure.code === "native_render_failed" ? selectNativeExportDiagnostics(failure.diagnostics, claim.job) : undefined;
+    await this.sql.query(`UPDATE artifact_export_job SET status='failed',failure=$5,lease_token=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE ${where} AND status='running' AND lease_token=$4 AND lease_expires_at>clock_timestamp()`, [...values(claim.actor, claim.job.exportId), claim.leaseToken, { code: failure.code.slice(0, 120), message: failure.message.slice(0, 500), ...(diagnostics ? { diagnostics } : {}) }]);
   }
   async cancelClaim(claim: NativeExportClaim): Promise<void> {
     await this.sql.query(`UPDATE artifact_export_job SET status='cancelled',lease_token=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE ${where} AND status='running' AND lease_token=$4 AND lease_expires_at>clock_timestamp()`, [...values(claim.actor, claim.job.exportId), claim.leaseToken]);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalNativeExportJson, parseNativeExportRequest, parseNativeExportSelection } from "../src/native-exports.js";
+import { canonicalNativeExportJson, parseNativeExportRequest, parseNativeExportSelection, selectNativeExportDiagnostics } from "../src/native-exports.js";
 
 test("fixed-revision export options normalize defaults without losing PDF page order", () => {
   assert.deepEqual(parseNativeExportRequest({ schemaVersion: 1, idempotencyKey: "export-1", format: "jpeg", options: { pageId: "p1" } }, "poster"),
@@ -27,4 +27,23 @@ test("export requests reject untrusted source overrides, unsupported options and
     { kind: "scene", format: "pdf", options: { pageIds: ["p1"] } },
     { kind: "poster", format: "poster", options: { includeRemote: true } },
   ]) assert.throws(() => parseNativeExportSelection(selection));
+});
+
+
+test("native failure diagnostics retain only bounded state for the matching export", () => {
+  const selection = { kind: "scene", format: "png" } as const;
+  const diagnostics = { kind: "scene-export", stage: "ready", format: "png", widthPx: 640, heightPx: 480,
+    viewport: { disposed: false, contextLost: true, canvasConnected: true } };
+  assert.deepEqual(selectNativeExportDiagnostics({ ...diagnostics, stack: "private", document: { name: "private" },
+    viewport: { ...diagnostics.viewport, driver: "private" } }, selection), diagnostics);
+  for (const patch of [{ stage: "private" }, { widthPx: 2049 }, { widthPx: 1.5 }, { heightPx: NaN }, { format: "glb" },
+    { viewport: { ...diagnostics.viewport, contextLost: "true" } }, { viewport: [] }]) {
+    assert.equal(selectNativeExportDiagnostics({ ...diagnostics, ...patch }, selection), undefined);
+  }
+  assert.equal(selectNativeExportDiagnostics(diagnostics, { kind: "poster", format: "png" }), undefined);
+  assert.equal(selectNativeExportDiagnostics(diagnostics, { kind: "scene", format: "scene" }), undefined);
+  assert.equal(selectNativeExportDiagnostics({ findings: [] }, selection), undefined);
+  assert.equal(selectNativeExportDiagnostics(undefined, selection), undefined);
+  assert.deepEqual(selectNativeExportDiagnostics({ ...diagnostics, stage: "initialize", viewport: null }, selection),
+    { ...diagnostics, stage: "initialize", viewport: null });
 });
