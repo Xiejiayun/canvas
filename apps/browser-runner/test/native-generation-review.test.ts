@@ -42,6 +42,7 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
       if (document.kind === 'poster') {
         const overflowing = structuredClone(document); overflowing.content.scene.elements['headline']!.height = 1;
         const rejected = await reviewer.review(overflowing); assert.equal(rejected.approved, false); evidence.push({ kind, overflow: rejected });
+        assert.match(rejected.feedback, /headline/); assert.match(rejected.feedback, /requiredHeight/);
         let calls = 0, checkpoint: PrototypeGenerationCheckpoint | undefined;
         const result = await generateNativeArtifact({ id: 'controlled-native-model', async generate() { throw new Error('unused'); }, async editNative(input) {
           calls++;
@@ -53,6 +54,29 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
         } }, { ...base, kind, reviewer, onCheckpoint: async value => { checkpoint = value; } });
         assert.equal(calls, 2); assert.ok(checkpoint!.nativeRenderCheck); assert.deepEqual(result.document, document);
         evidence.push({ repairCalls: calls, renderCheck: checkpoint!.nativeRenderCheck, warnings: result.progress.warnings });
+
+        const multiOverflow = applyNativeArtifactEditOperations(overflowing, [
+          { type: 'addPage', pageId: 'page-2', name: 'Another overflowing page', background: '#ffffff' },
+          { type: 'addElement', pageId: 'page-2', elementId: 'second-headline', element: { ...overflowing.content.scene.elements['headline'], text: '另一页的标题' } },
+          { type: 'addPage', pageId: 'page-3', name: 'Valid page', background: '#ffffff' },
+          { type: 'addElement', pageId: 'page-3', elementId: 'third-headline', element: document.content.scene.elements['headline'] },
+        ], { scope: 'document', pageId: '', objectIds: [] }, base.now);
+        const allDefects = await reviewer.review(multiOverflow);
+        assert.equal(allDefects.approved, false); assert.equal(allDefects.renderApproved, undefined);
+        assert.match(allDefects.feedback, /page-1/); assert.match(allDefects.feedback, /page-2/);
+        assert.match(allDefects.feedback, /second-headline/);
+        let repairCalls = 0;
+        const recovered = await generateNativeArtifact({ id: 'targeted-repair', async generate() { throw new Error('unused'); }, async editNative(input) {
+          repairCalls++;
+          assert.match(input.intent, /second-headline/); assert.match(input.intent, /page-1/);
+          const repaired = structuredClone(input.document); assert.equal(repaired.kind, 'poster');
+          if (repaired.kind !== 'poster') throw new Error('Poster required');
+          for (const id of ['headline', 'second-headline']) repaired.content.scene.elements[id]!.height = 240;
+          return { document: repaired, providerId: 'targeted-repair', summary: 'Repair both reported frames' };
+        } }, { ...base, kind: 'poster', reviewer, resumeCheckpoint: { version: 1, prototypeId: base.prototypeId, providerId: 'targeted-repair', tasks: [], progress: { steps: [], sources: [] }, nativeDocument: multiOverflow } });
+        assert.equal(repairCalls, 1, 'one repair receives defects from every page');
+        assert.equal(recovered.progress.steps[2]!.status, 'complete');
+        assert.equal(recovered.document.kind === 'poster' && recovered.document.content.scene.pageOrder.length, 3);
       }
     }
     const tilePoster = emptyNativeGenerationDocument({ ...base, kind: 'poster' }); assert.equal(tilePoster.kind, 'poster');

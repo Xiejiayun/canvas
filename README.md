@@ -27,7 +27,9 @@ and APIs for workflow and agent integrations.
   or construction document. Empty or wrong-kind results fail validation. Hosted
   generation retains a native checkpoint before checking or saving a candidate.
   With the browser runner configured, Web generation checks actual PNG exports
-  for blank output and Poster text overflow/missing glyphs. OpenAI-compatible and
+  for blank output and Poster text overflow/missing glyphs. Repairs receive the
+  affected page/text-layer IDs and measured heights
+  from all failing pages before the single repair attempt. OpenAI-compatible and
   Copilot providers also review each actual PNG against the pinned brief, with
   one shared repair attempt. Resume reuses the saved candidate. Other runtimes
   explicitly mark unavailable checks as skipped; a configured model's failed

@@ -4,7 +4,7 @@ import type { NativeArtifactDocument } from '@societas/editable-artifact-contrac
 import type { ArtifactResourceRef } from '@societas/blob-store-contracts';
 import { BUILTIN_FONTS } from '@societas/poster-core';
 import textRuntime from '@societas/poster-core/assets/text-runtime/manifest.json' with { type: 'json' };
-import { exportPosterContent, PosterExportReviewRequiredError, type PosterExportOptions } from '@societas/poster-editor';
+import { exportPosterContent, PosterExportReviewRequiredError, PosterTextExportError, type PosterExportOptions } from '@societas/poster-editor';
 import { exportSceneContent } from '@societas/scene-editor';
 import { inspectNativeContent } from './native-content-inspection.js';
 
@@ -52,8 +52,9 @@ async function render(input: NativeRenderRequest): Promise<NativeBrowserResult> 
     }
     throw new Error('Native browser export kind or format is unsupported.');
   } catch (error) {
-    return { ok: false, code: error instanceof PosterExportReviewRequiredError ? error.code : 'native_render_failed',
-      message: error instanceof Error ? error.message : String(error), ...(error instanceof PosterExportReviewRequiredError ? { details: error.details } : {}) };
+    const structured = error instanceof PosterExportReviewRequiredError || error instanceof PosterTextExportError;
+    return { ok: false, code: structured ? error.code : 'native_render_failed',
+      message: error instanceof Error ? error.message : String(error), ...(structured ? { details: error.details } : {}) };
   }
 }
 (window as unknown as { canvasNativeRender: typeof render }).canvasNativeRender = render;

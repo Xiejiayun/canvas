@@ -7,7 +7,7 @@ import { createEmptyDocument, importNative } from "@societas/scene-core";
 import { initialPosterScene, importNativePoster } from "@societas/poster-core";
 import { nativeExportHash, type NativeExportSource } from "@societas/persistence-postgres";
 import type { NativeExportJob } from "@societas/editable-artifact-contracts";
-import { CompositeNativeExportRenderer, HttpNativeExportRenderer } from "../src/native-export-renderer.js";
+import { CompositeNativeExportRenderer, HttpNativeExportRenderer, NativeExportRenderError } from "../src/native-export-renderer.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
 const hash = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -41,6 +41,10 @@ test("native renderer client verifies provenance, actual file dimensions, byte d
   await assert.rejects(render({ ...response, contentInspection }), /inspection does not match/);
   for (const patch of [{ sourceContentHash: hash(Buffer.from("other")) }, { renderId: "wrong" }, { optionsHash: hash(Buffer.from("other")) }, { resourceManifestHash: hash(Buffer.from("other")) }, { sha256: hash(Buffer.from("other")) }, { widthPx: 2 }, { pageCount: 2 }]) await assert.rejects(render({ ...response, ...patch }));
   await assert.rejects(render({ error: { code: "needs_batches", message: "Split the pages." } }, 422), error => error instanceof Error && "code" in error && error.code === "needs_batches");
+  const details = { findings: [{ pageId, elementId: "headline", code: "text-overflow", requiredHeight: 120 }] };
+  await assert.rejects(render({ error: { code: "poster_text_invalid", message: "Text needs repair.", details } }, 422), error => {
+    assert.ok(error instanceof NativeExportRenderError); assert.deepEqual(error.details, details); return true;
+  });
   await assert.rejects(render(response, 200, { "content-length": "999999999" }), /byte budget/);
   await assert.rejects(render({ ...response, widthPx: 1, heightPx: 1, base64: png.toString("base64"), bytes: png.length, sha256: hash(png) }), /pinned Poster page and scale/);
   const larger = solidPng(128, 192), largerResponse = { ...response, widthPx: 128, heightPx: 192, base64: larger.toString("base64"), bytes: larger.length, sha256: hash(larger) };

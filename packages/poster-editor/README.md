@@ -59,6 +59,11 @@ It returns bytes, media type, page count and raster/SVG dimensions. Options sele
 PNG/JPEG/SVG with a page ID (raster multiplier 1 or 2), or PDF with ordered page
 IDs and quality 0.1–1. PDF uses screen defaults and preserves structured
 `PosterExportReviewRequiredError` codes `needs_confirmation` and `needs_batches`.
+Raster text rejection uses `PosterTextExportError` (`poster_text_invalid`) with
+bounded page/element findings and measured wrapped heights, so generation can
+repair the specific frames while preserving the original copy. Export still
+rejects overflow and missing glyphs. This is a reviewed adaptation in the source
+manifest; the byte-exact upstream renderer remains retained.
 An optional AbortSignal cancels supported engine work; the host must also close
 its isolated browser context when cancelling an entire server render.
 
