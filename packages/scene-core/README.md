@@ -63,6 +63,9 @@ preserve Canvas resource descriptors and pending local bytes; missing pending
 files are reported for explicit recovery. UniDocs private draft files are
 rejected instead of relabeling their hashes as Canvas resources. The original
 8 MiB uncompressed draft and 16 MiB download/archive limits remain in force.
+Draft ZIP entry timestamps use the fixed local ZIP epoch (1980-01-01), so
+recapturing an unchanged document and pending bytes preserves the exact draft
+bytes. Existing v1 drafts with capture-time timestamps remain readable.
 
 GLB input is the original self-contained static PBR subset: external URIs,
 extensions (including compression), animation, skinning, morph targets,

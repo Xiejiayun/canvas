@@ -384,7 +384,7 @@
       "path": "src/render.ts",
       "sourceSha256": "c15a09cad08c55e459c687f1280eff79b3925f84544fef4ef6887fb986340c34",
       "originalPath": "provenance/upstream/src/render.ts.source",
-      "adaptedSha256": "c0f2918d181d83ab21ffdbff59e5a61b06238d4263e1a3af7be4db3ef9ccfc54"
+      "adaptedSha256": "7dc614b79b782390a48e32814360e1604c4563d57f9764540133b9da99090dab"
     },
     {
       "sourcePath": "packages/view-poster/src/resize-panel.css",
