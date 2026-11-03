@@ -31,6 +31,7 @@ import {
   type WorkspaceSnapshotInput,
 } from "./model";
 import { nextClientId } from "./client-id";
+import { generationCompletion } from "./generation-completion";
 
 export interface SelectionState {
   prototypeId?: string;
@@ -511,7 +512,7 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
   const steps = prototype.generationSteps ?? pending?.generationSteps;
   const sources = prototype.generationSources ?? pending?.generationSources;
   const warnings = prototype.generationWarnings ?? pending?.generationWarnings;
-  const manual = warnings?.some(warning => warning.code === "generation_native_manual_takeover");
+  const completion = generationCompletion({ steps: steps ?? [], warnings });
   return {
     ...completed,
     ...(pending?.generationPlaceholderId === undefined ? {} : { generationPlaceholderId: pending.generationPlaceholderId }),
@@ -520,8 +521,9 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
       generationSources: structuredClone(sources ?? []),
       ...(warnings === undefined ? {} : { generationWarnings: structuredClone(warnings) }),
       ...((prototype.generationTools ?? pending?.generationTools) === undefined ? {} : { generationTools: structuredClone(prototype.generationTools ?? pending?.generationTools) }),
-      generationProgress: manual ? prototype.generationProgress ?? 0 : 100,
-      generationLabel: manual ? "Saved for manual editing" : (warnings?.length ?? 0) > 0 || steps.some((step) => step.status === "skipped") ? "Completed with warnings" : "Completed",
+      generationProgress: completion.kind === "manual" ? prototype.generationProgress ?? 0
+        : completion.kind === "incomplete" || completion.kind === "stopped" ? generationProgressFields({ steps, sources: sources ?? [], warnings }).generationProgress : 100,
+      generationLabel: completion.label,
     }),
   };
 }
