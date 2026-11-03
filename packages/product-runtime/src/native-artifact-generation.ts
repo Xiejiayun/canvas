@@ -1,7 +1,7 @@
 import { builtinFontsForVersion, initialPosterScene } from "@societas/poster-core";
 import { createEmptyDocument } from "@societas/scene-core";
 import { collectArtifactResourceRefs, readArtifactDocument, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
-import { isNativeGenerationKind, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
+import type { NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
 import type { PrototypeGenerationInput, PrototypeGenerationProvider, PrototypeGenerationProgress } from "./prototype-generation-provider.js";
 import { GenerationFailure } from "./generation-failure.js";
 import { nativeExportHash } from "@societas/persistence-postgres";
@@ -13,13 +13,7 @@ export interface NativeGenerationInput extends Omit<PrototypeGenerationInput, "k
   reviewer?: NativeGenerationReviewer;
 }
 
-export async function generateRequestedArtifact(provider: PrototypeGenerationProvider, input: Omit<PrototypeGenerationInput, "kind"> & { kind: PrototypeGenerationInput["kind"] | NativeGenerationKind }) {
-  if (isNativeGenerationKind(input.kind)) {
-    if (input.artifactEdit !== undefined) throw new TypeError("Native documents use their native editing workflow.");
-    return generateNativeArtifact(provider, { ...input, kind: input.kind });
-  }
-  return provider.generate({ ...input, kind: input.kind });
-}
+export { generateRequestedArtifact } from "./requested-artifact-generation.js";
 
 export function emptyNativeGenerationDocument(input: Pick<NativeGenerationInput, "kind" | "prototypeId" | "intent" | "now">): NativeArtifactDocument {
   const base = { schemaVersion: 1 as const, prototypeId: input.prototypeId, name: input.intent.trim().slice(0, 100), createdAt: input.now, updatedAt: input.now };

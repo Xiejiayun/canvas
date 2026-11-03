@@ -7,6 +7,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./development-generation": "./src/development-generation.ts",
     "./prototype-generation-provider": "./src/prototype-generation-provider.ts",
     "./artifact-edit-input": "./src/artifact-edit-input.ts",
     "./artifact-compatibility": "./src/artifact-compatibility.ts",
