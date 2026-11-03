@@ -215,3 +215,46 @@ for (const recovery of ["resume", "takeover"] as const) test(`model review outag
     assert.equal(calls, 1); assert.equal(reviews, 2); assert.equal(renders, 2, "matching source and brief evidence survives commit failure and restart");
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });
+
+test("quality rejection persists privately across restart and resume repairs it before another review", { timeout: 120_000 }, async () => {
+  const postgres = await startTestPostgres();
+  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
+  const pool = new Pool({ connectionString: postgres.getConnectionUri() });
+  let handler!: ProductRuntimeApiHandler, edits = 0, reviews = 0, recover = false;
+  const feedback = "PRIVATE review: default view clips the requested geometry.";
+  const png = controlledPng(1024, 768);
+  const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handler = input.workspaceHandler; return { async listen() {}, async close() {} }; } }, {
+    accountModels: {
+      async resolveRoute() { return { providerId: "rejection-fixture", modelOrAgentId: "fixture" }; },
+      providerFor() { return { id: "rejection-fixture", async generate() { throw new Error("unused"); }, async editNative(input) {
+        edits++;
+        if (edits === 1) return nativeGenerationFixture(input);
+        assert.ok(input.intent.includes(feedback));
+        if (recover) assert.equal(reviews, 3, "restart must use the persisted rejection before requesting a fresh judgment");
+        return { document: { ...input.document, name: `Repaired ${edits}` }, providerId: "rejection-fixture", summary: "repair" };
+      }, async reviewNative() { reviews++; return { approved: recover, feedback }; } }; },
+    },
+    nativeExportRenderer: { async render() {
+      return { bytes: png, result: { filename: "controlled.png", mediaType: "image/png", sizeBytes: png.length, contentHash: `sha256:${createHash("sha256").update(png).digest("hex")}`,
+        rendererVersion: "controlled-persistence-fixture", widthPx: 1024, heightPx: 768 }, contentInspection: { visiblePixels: 30000, totalPixels: 1024 * 768 } };
+    } },
+  }));
+  let runtime = createRuntime();
+  const call = (method: string, suffix: string, body?: unknown) => handler({ method, path: `/api/projects/${config.projectId}${suffix}?boardId=${config.boardId}`, ...(body === undefined ? {} : { body }), artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES }, owner);
+  try {
+    await runtime.start(); assert.equal((await call("GET", "/workspace")).statusCode, 200);
+    const failed = await call("POST", "/generations", { idempotencyKey: "quality-rejection", intent: "Create a 3D living room", kind: "scene", scope: "project", anchor: { x: 0, y: 0 } });
+    assert.equal(failed.statusCode, 502); assert.match(JSON.stringify(failed.body), /generation_native_quality_failed/);
+    assert.ok(!JSON.stringify(failed.body).includes(feedback));
+    const saved = (await pool.query("SELECT generation_id,checkpoint FROM canvas_generation_run WHERE request->>'idempotencyKey'='quality-rejection'")).rows[0];
+    assert.equal(saved.checkpoint.nativeReviewFailure.feedback, `Default Scene view: ${feedback}`);
+    assert.equal(saved.checkpoint.nativeQualityCheck, undefined); assert.equal(edits, 3); assert.equal(reviews, 3);
+    assert.ok(!JSON.stringify((await call("GET", "/workspace")).body).includes(feedback));
+    await runtime.stop(); recover = true; runtime = createRuntime(); await runtime.start();
+    const resumed = await call("POST", `/generations/${saved.generation_id}/resume`, {});
+    assert.equal(resumed.statusCode, 201, JSON.stringify(resumed.body)); assert.equal(edits, 4); assert.equal(reviews, 4);
+    const completed = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE generation_id=$1", [saved.generation_id])).rows[0].checkpoint;
+    assert.equal(completed.nativeReviewFailure, undefined); assert.ok(completed.nativeQualityCheck);
+    assert.ok(!JSON.stringify(resumed.body).includes(feedback));
+  } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
+});

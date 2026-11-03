@@ -93,9 +93,9 @@ test("failed inspection retains repairable work; cancellation and failed persist
   assert.equal(calls, 2); assert.ok(checkpoint!.nativeDocument); assert.equal(checkpoint!.nativeRenderCheck, undefined);
   const controller = new AbortController();
   await assert.rejects(generateNativeArtifact(provider, { ...base, kind: "scene", resumeCheckpoint: checkpoint!, signal: controller.signal, reviewer: { async review() { controller.abort(new Error("cancelled check")); return { approved: true, feedback: "ignored" }; } } }), /cancelled check/);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3, "resume repairs the persisted rejection before the cancelled check");
   await assert.rejects(generateNativeArtifact(provider, { ...base, kind: "scene", onCheckpoint: async () => { throw new Error("storage unavailable"); }, reviewer: { async review() { assert.fail("unsaved candidate must not be inspected"); } } }), /storage unavailable/);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
 });
 
 test("quality repair preserves the candidate and cached approval binds both document and original brief", async () => {
@@ -146,5 +146,59 @@ test("quality outage or missing quality evidence preserves the draft instead of 
   await assert.rejects(generateNativeArtifact(provider, { ...base, kind: "scene", resumeCheckpoint: checkpoint!, onCheckpoint: async value => { checkpoint = value; },
     reviewer: { async review() { return { approved: false, renderApproved: true, qualityApproved: false, feedback: "The view still clips the requested geometry." }; } } }),
   (error: unknown) => error instanceof GenerationFailure && error.code === "generation_native_quality_failed");
-  assert.equal(calls, 2, "a resumed candidate receives only one repair"); assert.ok(checkpoint!.nativeRenderCheck); assert.equal(checkpoint!.nativeQualityCheck, undefined);
+  assert.equal(calls, 3, "a resumed candidate receives at most two quality repairs"); assert.ok(checkpoint!.nativeRenderCheck); assert.equal(checkpoint!.nativeQualityCheck, undefined);
+  assert.equal(checkpoint!.nativeReviewFailure?.stage, "quality");
+});
+
+test("render repair cannot exhaust visual repairs or truncate later-page feedback", async () => {
+  let checkpoint: PrototypeGenerationCheckpoint | undefined, edits = 0, reviews = 0;
+  const feedback = `Page 1: ${"first page detail. ".repeat(115)}\nPage 2: ${"second page detail. ".repeat(115)}\nPage 3: Increase footer contrast from 3.63:1 to the required 4.5:1.`;
+  assert.ok(feedback.indexOf("Page 3") > 4000);
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async reviewNative() { throw new Error("unused"); }, async editNative(input) {
+    edits++;
+    if (edits === 1) return nativeGenerationFixture(input);
+    assert.deepEqual(input.document, checkpoint!.nativeDocument);
+    if (edits === 2) assert.match(input.intent, /overflow on page 2/);
+    if (edits === 3) assert.ok(input.intent.includes(feedback), "every page's bounded feedback must reach the repair model");
+    if (edits === 4) assert.match(input.intent, /shared red labels/);
+    return { document: { ...input.document, name: `Repair ${edits}` }, providerId: "fixture", summary: "repair" };
+  } };
+  const result = await generateNativeArtifact(provider, { ...base, kind: "poster", onCheckpoint: async value => { checkpoint = value; }, reviewer: { async review() {
+    reviews++;
+    if (reviews === 1) return { approved: false, feedback: "Fix text overflow on page 2." };
+    return { approved: reviews === 4, renderApproved: true, qualityApproved: reviews === 4,
+      feedback: reviews === 2 ? feedback : "Fix shared red labels on all pages." };
+  } } });
+  assert.equal(edits, 4); assert.equal(reviews, 4);
+  assert.ok(result.progress.steps.every(step => step.status === "complete"));
+  assert.ok(checkpoint!.nativeQualityCheck); assert.equal(checkpoint!.nativeReviewFailure, undefined);
+});
+
+test("resume repairs a durable rejection without repeating judgment, but ignores stale feedback", async () => {
+  let checkpoint: PrototypeGenerationCheckpoint | undefined, edits = 0, reviews = 0, recover = false;
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async reviewNative() { throw new Error("unused"); }, async editNative(input) {
+    edits++;
+    if (edits === 1) return nativeGenerationFixture(input);
+    assert.match(input.intent, /Page 3 footer contrast/);
+    if (recover) assert.equal(reviews, 3, "resume starts with the saved rejection's repair, not another judgment");
+    return { document: { ...input.document, name: `Revision ${edits}` }, providerId: "fixture", summary: "repair" };
+  } };
+  const reviewer: NativeGenerationReviewer = { async review() {
+    reviews++;
+    return { approved: recover, renderApproved: true, qualityApproved: recover, feedback: "Page 3 footer contrast must meet 4.5:1." };
+  } };
+  await assert.rejects(generateNativeArtifact(provider, { ...base, kind: "poster", reviewer, onCheckpoint: async value => { checkpoint = value; } }), { code: "generation_native_quality_failed" });
+  assert.equal(edits, 3); assert.equal(reviews, 3);
+  const failed = structuredClone(checkpoint!);
+  assert.equal(failed.nativeReviewFailure!.feedback, "Page 3 footer contrast must meet 4.5:1.");
+  recover = true;
+  await generateNativeArtifact(provider, { ...base, kind: "poster", reviewer, resumeCheckpoint: failed, onCheckpoint: async value => { checkpoint = value; } });
+  assert.equal(edits, 4); assert.equal(reviews, 4); assert.equal(checkpoint!.nativeReviewFailure, undefined);
+  for (const change of ["document", "brief", "policy"] as const) {
+    const stale = structuredClone(failed);
+    if (change === "document") stale.nativeDocument!.name = "Changed";
+    if (change === "policy") stale.nativeReviewFailure!.policy = "obsolete";
+    await generateNativeArtifact(provider, { ...base, intent: change === "brief" ? "Different brief" : base.intent, kind: "poster", reviewer, resumeCheckpoint: stale });
+  }
+  assert.equal(edits, 4, "stale rejection must not change the document"); assert.equal(reviews, 7);
 });
