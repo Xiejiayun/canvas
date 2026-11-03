@@ -42,7 +42,7 @@
       "path": "src/viewport.ts",
       "originalPath": "provenance/upstream/src/viewport.ts.source",
       "sourceSha256": "18af0a601093af2c6cae2c5da77e10238d1b3f7711cd02441d2c6b1872651ecf",
-      "adaptedSha256": "4ce89b2da14da49fc8760ef2116949da0b6db4b37732201b0bebf0ebe5e0a217"
+      "adaptedSha256": "2502b3b17e2eae855592aa849ca9739d0a037639bd100bbfa18853cb9d1a9d77"
     },
     {
       "sourcePath": "tests/view-scene/object-tree.test.ts",

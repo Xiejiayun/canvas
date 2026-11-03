@@ -65,6 +65,22 @@ test("native exports pin source bytes, survive restart, fence stale workers and 
     const sceneCreated = value<ArtifactPlacementMutationResult>(await mutate({ operation: "create", mutationId: "create-export-scene", document: sceneDocument, placement: { placementId: "export-scene-card", x: 500, y: 0, width: 400, height: 300 }, resources: [] }));
     value(await request("POST", `/artifacts/export-scene/revisions/${sceneCreated.revision!.revisionId}/exports`, { schemaVersion: 1, idempotencyKey: "bad-view", format: "png", options: { viewId: "missing", width: 640, height: 480 } }), 400);
     await runtime.stop();
+    const diagnosticJob = (await store.create("export-scene", sceneCreated.revision!.revisionId, {
+      schemaVersion: 1, idempotencyKey: "context-loss-diagnostics", format: "png", options: { viewId: "default", width: 640, height: 480 },
+    }, actor())).job;
+    const diagnostics = { kind: "scene-export", stage: "ready", format: "png", widthPx: 640, heightPx: 480,
+      viewport: { disposed: false, contextLost: true, canvasConnected: true } };
+    const diagnosticWorker = new NativeExportWorker(store, { async render() {
+      // Controlled renderer failure; compiled browser/HTTP loss is covered separately.
+      throw new NativeExportRenderError("native_render_failed", "WebGL context unavailable", { ...diagnostics, stack: "private-stack", document: "private-document",
+        viewport: { ...diagnostics.viewport, driver: "private-driver" } });
+    } }, config, new NativeExportConcurrency(1));
+    assert.equal(await diagnosticWorker.runOnce(), true);
+    assert.deepEqual((await store.get(diagnosticJob.exportId, actor())).failure, {
+      code: "native_render_failed", message: "WebGL context unavailable", diagnostics,
+    });
+    assert.deepEqual((await pool.query("SELECT failure FROM artifact_export_job WHERE export_id=$1", [diagnosticJob.exportId])).rows[0].failure,
+      { code: "native_render_failed", message: "WebGL context unavailable", diagnostics });
     const capacity = new NativeExportConcurrency(1), releaseCapacity = capacity.acquire()!;
     const limitedWorker = new NativeExportWorker(store, renderer, config, capacity);
     assert.equal(await limitedWorker.runOnce(), false); releaseCapacity();
@@ -142,6 +158,12 @@ test("native exports pin source bytes, survive restart, fence stale workers and 
     assert.equal(sceneDone.status, "succeeded", JSON.stringify(sceneDone));
     assert.deepEqual((await importNative(value<Buffer>(await request("GET", `/artifact-exports/${sceneJob.exportId}/download`)))).document, sceneDocument.content);
     assert.equal(value<NativeExportJob>(await request("GET", itemPath)).result?.contentHash, done.result!.contentHash);
+    const diagnosticAfterRestart = value<NativeExportJob>(await request("GET", `/artifact-exports/${diagnosticJob.exportId}`));
+    assert.equal(diagnosticAfterRestart.status, "failed");
+    assert.deepEqual(diagnosticAfterRestart.failure?.diagnostics, diagnostics);
+    const retriedDiagnostic = value<NativeExportJob>(await request("POST", `/artifact-exports/${diagnosticJob.exportId}/retry`, { schemaVersion: 1 }));
+    assert.equal(retriedDiagnostic.status, "queued"); assert.equal(retriedDiagnostic.failure, undefined);
+    await request("POST", `/artifact-exports/${diagnosticJob.exportId}/cancel`, { schemaVersion: 1 });
     assert.equal(Number((await pool.query("SELECT count(*) FROM artifact_export_job WHERE idempotency_key='runtime-archive'")).rows[0].count), 1);
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });

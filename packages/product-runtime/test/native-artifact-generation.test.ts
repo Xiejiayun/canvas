@@ -25,6 +25,17 @@ for (const kind of ["scene", "poster"] as const) test(`${kind} creates real edit
   assert.ok(result.progress?.warnings?.some(warning => warning.code === "generation_native_render_unavailable"));
   assert.deepEqual(validateNativeGeneration(result.document, { kind, prototypeId: base.prototypeId }), result.document);
 });
+test("native dispatch pins the request before loading its generation module", async () => {
+  const input = { ...base, kind: "poster" as "poster" | "scene" };
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("must not use diagrams"); }, async editNative(value) { return nativeGenerationFixture(value); } };
+  const pending = generateRequestedArtifact(provider, input);
+  input.kind = "scene";
+  input.prototypeId = "changed-after-dispatch";
+  const result = await pending;
+  assert.equal(result.document.kind, "poster");
+  assert.equal(result.document.prototypeId, base.prototypeId);
+});
+
 test("empty, invisible and wrong-kind output cannot report success", async () => {
   for (const kind of ["scene", "poster"] as const) {
     const seed = emptyNativeGenerationDocument({ ...base, kind });

@@ -5,7 +5,7 @@ import type { ArtifactResourceRef } from '@societas/blob-store-contracts';
 import { BUILTIN_FONTS } from '@societas/poster-core';
 import textRuntime from '@societas/poster-core/assets/text-runtime/manifest.json' with { type: 'json' };
 import { exportPosterContent, PosterExportReviewRequiredError, PosterTextExportError, type PosterExportOptions } from '@societas/poster-editor';
-import { exportSceneContent } from '@societas/scene-editor';
+import { exportSceneContent, SceneExportError } from '@societas/scene-editor';
 import { inspectNativeContent } from './native-content-inspection.js';
 
 export type NativeBrowserResult = { ok: true; base64: string; mediaType: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number; contentInspection?: NativeContentInspection }
@@ -54,7 +54,7 @@ async function render(input: NativeRenderRequest): Promise<NativeBrowserResult> 
   } catch (error) {
     const structured = error instanceof PosterExportReviewRequiredError || error instanceof PosterTextExportError;
     return { ok: false, code: structured ? error.code : 'native_render_failed',
-      message: error instanceof Error ? error.message : String(error), ...(structured ? { details: error.details } : {}) };
+      message: error instanceof Error ? error.message : String(error), ...(structured || error instanceof SceneExportError ? { details: error.details } : {}) };
   }
 }
 (window as unknown as { canvasNativeRender: typeof render }).canvasNativeRender = render;

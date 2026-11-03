@@ -46,12 +46,12 @@ function llmPrototypeDevelopmentApi(): Plugin {
         try {
           const [artifactModule, runtimeModule, editModule, imageModule] = await Promise.all([
             tsImport("@societas/prototype-artifacts", { parentURL: import.meta.url }),
-            tsImport("@societas/product-runtime", { parentURL: import.meta.url }),
+            tsImport("@societas/product-runtime/development-generation", { parentURL: import.meta.url }),
             tsImport("@societas/product-runtime/artifact-edit-input", { parentURL: import.meta.url }),
             tsImport("@societas/product-runtime/generation-images", { parentURL: import.meta.url }),
           ]) as [
             typeof import("@societas/prototype-artifacts"),
-            typeof import("@societas/product-runtime"),
+            typeof import("@societas/product-runtime/development-generation"),
             typeof import("@societas/product-runtime/artifact-edit-input"),
             typeof import("@societas/product-runtime/generation-images"),
           ];
