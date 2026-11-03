@@ -154,7 +154,9 @@ it("waits for the complete initial viewport fit before the first object selectio
     expect(point.hit).toBe(true);
     await page.mouse.click(point.x, point.y);
     await page.waitForFunction("window.currentState.selection.nodeIds.includes('initial:page:1:node:2')");
-    expect(await page.locator(`[data-render-object="${objectId}"]`).getAttribute("class")).toContain(" selected");
+    // The parent reducer renders before React Flow propagates its node data.
+    // Wait for that same first click to become visible without repeating input.
+    await expect.poll(() => page.locator(`[data-render-object="${objectId}"]`).getAttribute("class"), { timeout: 1_000 }).toContain(" selected");
     expect(await page.evaluate("window.pointerTargets")).toEqual([objectId]);
     expect(await page.evaluate("window.fitRequests.length")).toBe(2);
 
