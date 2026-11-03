@@ -7,17 +7,17 @@ import { PlaywrightNativeRenderer } from '../src/native-renderer.js';
 import { createBrowserRunnerServer } from '../src/server.js';
 import { nativeRequest, sceneDocument } from '../scripts/native-smoke-fixtures.js';
 
-test('real WebGL loss keeps bounded pre-cleanup diagnostics through authenticated native HTTP', { timeout: 60_000 }, async () => {
+test('persistent real WebGL loss keeps bounded pre-cleanup diagnostics through authenticated native HTTP', { timeout: 60_000 }, async () => {
   const originalLaunch = chromium.launch;
-  let injectNext = false, opened = 0, closed = 0, activeLossObserved = false;
+  let remainingLosses = 0, opened = 0, closed = 0, activeLossObserved = false;
   chromium.launch = async function (options) {
     const browser = await originalLaunch.call(this, options);
     const originalContext = browser.newContext.bind(browser);
     browser.newContext = async options => {
       const context = await originalContext(options);
       opened++; context.on('close', () => { closed++; });
-      if (injectNext) {
-        injectNext = false;
+      if (remainingLosses > 0) {
+        remainingLosses--;
         context.on('page', page => page.on('console', message => {
           if (message.text() === 'NATIVE_TEST_ACTIVE_CONTEXT_LOSS') activeLossObserved = true;
         }));
@@ -61,7 +61,7 @@ test('real WebGL loss keeps bounded pre-cleanup diagnostics through authenticate
     const render = () => fetch(`${url}/v1/native-renders`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(input) });
     const first = await render(); assert.equal(first.status, 200);
     const baseline = await first.json();
-    injectNext = true;
+    remainingLosses = 2;
     const failed = await render(); assert.equal(failed.status, 422);
     const { error } = await failed.json();
     assert.equal(error.code, 'native_render_failed'); assert.match(error.message, /WebGL|上下文/);
@@ -75,7 +75,8 @@ test('real WebGL loss keeps bounded pre-cleanup diagnostics through authenticate
     const independent = await next.json();
     assert.equal(independent.sha256, baseline.sha256);
     assert.equal(independent.bytes, baseline.bytes);
-    assert.equal(opened, 3, 'one context per explicit request; no automatic retry');
+    assert.equal(opened, 4, 'persistent loss stops after one recovery; later explicit requests still work');
+    assert.equal(remainingLosses, 0, 'both attempts experienced real context loss');
   } finally {
     await app.close(); chromium.launch = originalLaunch;
   }
