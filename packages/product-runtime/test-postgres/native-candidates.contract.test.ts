@@ -26,6 +26,7 @@ test("account native candidates preview/apply/undo and Workflow recover durably 
   const boards = new PostgresPersistenceAdapter(sql), artifacts = new PostgresEditableArtifactStore(sql);
   let workspace!: ProductRuntimeApiHandler, lifecycle!: ProductRuntimeApiHandler, candidate!: ProductRuntimeApiHandler, graphs!: ProductRuntimeApiHandler, runs!: ProductRuntimeApiHandler;
   let modelCalls = 0, pageId = "", loseApplyResponse = false;
+  const backgroundFailures: unknown[] = [];
   const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "https://model.example/v1", model: "native-model", protocol: "openai-responses", timeoutMs: 2000, apiKey: "fixture-key", providerId: "native-model-provider",
     fetchImpl: (async (_url, init) => {
       modelCalls++; const body = JSON.parse(String(init!.body)); assert.equal(body.model, "native-model"); assert.match(body.input, /Pinned document/);
@@ -35,7 +36,17 @@ test("account native candidates preview/apply/undo and Workflow recover durably 
     const composition = createPostgresRuntimeComposition(config, { async build(input) { workspace = input.workspaceHandler; lifecycle = input.handler; candidate = input.candidateHandler; graphs = input.workflowGraphHandler; runs = input.workflowRunHandler; return { async listen() {}, async close() {} }; } }, {
       accountModels: { async resolveRoute(actorId) { return actorId === owner.actorId ? { providerId: provider.id, modelOrAgentId: "native-model" } : undefined; }, providerFor(actorId) { assert.equal(actorId, owner.actorId); return provider; } },
     });
-    return new ProductRuntime({ ...composition, async openPool() {
+    return new ProductRuntime({ ...composition, async buildLifecycle(current) {
+      const lifecycle = await composition.buildLifecycle(current);
+      // A stopped worker must fail at its cause, rather than look like a slow queued task.
+      return { ...lifecycle, worker: {
+        async run() { try { await lifecycle.worker.run(); } catch (error) { backgroundFailures.push(error); throw error; } },
+        stop: () => lifecycle.worker.stop(),
+      }, relay: {
+        async run() { try { await lifecycle.relay.run(); } catch (error) { backgroundFailures.push(error); throw error; } },
+        stopAndDrain: () => lifecycle.relay.stopAndDrain(),
+      } };
+    }, async openPool() {
       const current = await composition.openPool();
       const wrapped: SqlClient = { query: (query, params) => current.sql.query(query, params), async transaction(fn) {
         const result = await current.sql.transaction(fn);
@@ -64,6 +75,8 @@ test("account native candidates preview/apply/undo and Workflow recover durably 
       contextRevisionId: board.document.contextRevisionId, baseBoardRevision: board.boardSequence, visibility: "private", idempotencyKey: key,
     } }, owner)).taskAttempt.task.task;
     for (let i = 0; ; i++) {
+      assert.ifError(backgroundFailures[0]);
+      assert.equal(runtime.isReady(), true, "Runtime must remain ready while preparing a native candidate");
       const state = value<{ taskAttempt: DurableTaskAttempt }>(await lifecycle({ method: "GET", path: `/api/boards/${config.boardId}/agent-tasks/${task.id}` }, owner)).taskAttempt;
       if (state.task.task.status === "ready") break;
       assert.ok(i < 200 && ["running", "queued"].includes(state.task.task.status), JSON.stringify(state)); await delay(25);
@@ -118,6 +131,8 @@ test("account native candidates preview/apply/undo and Workflow recover durably 
     const started = value<{ snapshot: WorkflowRunSnapshot }>(await runs({ method: "POST", path: projectPath(`/workflows/${graph.graphId}/runs`), body: { idempotencyKey: "native-run", maxParallelism: 1, maxAttemptsPerBlock: 2 } }, owner), 202).snapshot;
     let completed = started;
     for (let i = 0; ; i++) {
+      assert.ifError(backgroundFailures[0]);
+      assert.equal(runtime.isReady(), true, "Runtime must remain ready while completing the native Workflow");
       completed = value<{ snapshot: WorkflowRunSnapshot }>(await runs({ method: "GET", path: projectPath(`/workflow-runs/${started.run.runId}`) }, owner)).snapshot;
       if (completed.status === "succeeded") break;
       assert.ok(i < 300 && ["queued", "running"].includes(completed.status), JSON.stringify(completed)); await delay(25);
