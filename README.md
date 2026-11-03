@@ -29,9 +29,10 @@ and APIs for workflow and agent integrations.
   With the browser runner configured, Web generation checks actual PNG exports
   for blank output and Poster text overflow/missing glyphs. Repairs receive the
   affected page/text-layer IDs and measured heights
-  from all failing pages before the single repair attempt. OpenAI-compatible and
+  from all failing pages before a rendering repair attempt. OpenAI-compatible and
   Copilot providers also review each actual PNG against the pinned brief, with
-  one shared repair attempt. Resume reuses the saved candidate. Other runtimes
+  up to two separate visual repair attempts. Resume reuses the saved candidate
+  and matching private rejection feedback. Other runtimes
   explicitly mark unavailable checks as skipped; a configured model's failed
   image review retains the draft for retry. Model review still needs human
   acceptance and does not certify factual accuracy or physical dimensions; see the

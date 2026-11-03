@@ -32,7 +32,7 @@ export function emptyNativeGenerationDocument(input: Pick<NativeGenerationInput,
 const SCENE_GUIDANCE = `Create the requested real editable 3D scene, using meter units with Y up. For a floor plan, use actual wall, floor, door-opening and furniture geometry with sensible dimensions, room adjacency and circulation; honor the requested area. Use a cutaway/dollhouse presentation so interiors are visible. Do not substitute labeled boxes arranged as a diagram. Set a saved default perspective view framing the complete model, with useful lighting and materials. No CAD or construction certification is implied.
 Example createNode operation (adapt all dimensions, names and coordinates to the request): {"type":"createNode","id":"11111111-1111-4111-8111-111111111111","node":{"kind":"primitive","name":"Wall","parentId":null,"order":0,"visible":true,"locked":false,"transform":{"position":[0,1.4,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"geometry":{"type":"box","width":5,"height":2.8,"depth":0.18},"materialId":"33333333-3333-4333-8333-333333333333"},"material":{"name":"Plaster","type":"standard","baseColor":"#E8E2D9","roughness":0.8,"metalness":0}}
 Node and material IDs must be valid UUIDs (like the example), not names. Reuse a materialId without repeating material when it already exists. Groups have kind group and the same base fields, without geometry/materialId. saveView example: {"type":"saveView","id":"default","view":{"name":"Overview","projection":"perspective","position":[18,20,22],"target":[0,0,0],"fovDegrees":45}}. Fit the camera to the actual bounds.`;
-const POSTER_GUIDANCE = `Create a finished editable poster with deliberate typography, hierarchy, composition, colors, and vector artwork matching the user's brief. Use the user's language. Author actual text and shape/path layers, not a diagram, a screenshot, or placeholder copy. Resize page-1 when the user requests a format. Fonts are the admitted built-in fonts in the document; do not invent media or resource references.
+const POSTER_GUIDANCE = `Create a finished editable poster with deliberate typography, hierarchy, composition, colors, and vector artwork matching the user's brief. Use the user's language. Author actual text and shape/path layers, not a diagram, a screenshot, or placeholder copy. Resize page-1 when the user requests a format. Fonts are the admitted built-in fonts in the document; do not invent media or resource references. Check text/background color pairs against the pinned accessibility policy on every page, including small labels and footers. When repairing a shared palette, fix every affected use across the requested pages while preserving the composition.
 Example text operation: {"type":"addElement","pageId":"page-1","elementId":"headline","element":{"type":"text","name":"Headline","text":"Use actual requested copy","transform":[1,0,0,1,80,100],"width":920,"height":220,"opacity":1,"locked":false,"hidden":false,"fontId":"noto-bold","fontSize":96,"fill":"#172B28","lineHeight":1.15,"letterSpacing":0,"align":"left","verticalAlign":"top"}}
 Example shape operation: {"type":"addElement","pageId":"page-1","elementId":"accent","element":{"type":"shape","name":"Accent","transform":[1,0,0,1,80,400],"width":240,"height":240,"opacity":1,"locked":false,"hidden":false,"kind":"ellipse","fill":"#E6A34A","stroke":"#E6A34A","strokeWidth":0,"cornerRadius":0}}. Add layers in intended back-to-front order. Use only supported shape kinds rect, ellipse, line, triangle, diamond, star, arrow.`;
 
@@ -64,7 +64,10 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
   let providerId = resumed?.providerId ?? provider.id;
   let renderCheck = resumed?.nativeRenderCheck;
   let qualityCheck = resumed?.nativeQualityCheck;
+  let reviewFailure = resumed?.nativeReviewFailure;
   const briefHash = nativeExportHash({ intent: input.intent, context: input.promptContext ?? null });
+  if (reviewFailure !== undefined && (document === undefined || reviewFailure.sourceContentHash !== nativeExportHash(document)
+    || reviewFailure.briefHash !== briefHash || reviewFailure.policy !== (reviewFailure.stage === "quality" ? NATIVE_GENERATION_QUALITY_POLICY : NATIVE_GENERATION_RENDER_POLICY))) reviewFailure = undefined;
   const wantsQualityReview = provider.reviewNative !== undefined;
   const progress: PrototypeGenerationProgress = { steps: [
     { id: "native-create", label: input.kind === "scene" ? "生成可编辑的三维场景" : "生成可编辑的海报图层", status: "active" },
@@ -78,11 +81,20 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
     void signal; void onProgress; void onInteraction; void onCheckpoint; void resumeCheckpoint; void reviewer;
     await input.onCheckpoint?.({ version: 1, providerId, prototypeId: input.prototypeId, tasks: [], progress: structuredClone(progress), nativeInput,
       ...(document === undefined ? {} : { nativeDocument: structuredClone(document) }), ...(renderCheck === undefined ? {} : { nativeRenderCheck: { ...renderCheck } }),
-      ...(qualityCheck === undefined ? {} : { nativeQualityCheck: { ...qualityCheck } }) });
+      ...(qualityCheck === undefined ? {} : { nativeQualityCheck: { ...qualityCheck } }),
+      ...(reviewFailure === undefined ? {} : { nativeReviewFailure: { ...reviewFailure } }) });
   };
   publish();
-  let correction = "";
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  // Rendering can reveal defects before visual review is possible. Its repair
+  // must not consume the visual repair budget. Each explicit resume gets the
+  // same bounded budget, and reuses a matching rejection instead of rejudging it.
+  let validationRepairs = 0, renderRepairs = 0, qualityRepairs = 0;
+  const repairPrompt = (stage: "render" | "quality", feedback: string) =>
+    `The saved candidate failed ${stage === "quality" ? "screenshot-informed visual and brief-matching review" : "basic rendering checks"}: ${feedback.slice(0, 8000)}\nRepair every reported page in the supplied document while preserving valid content and the user's brief. Do not claim human acceptance or physical/factual accuracy has been certified.`;
+  let correction = reviewFailure === undefined ? "" : repairPrompt(reviewFailure.stage, reviewFailure.feedback);
+  if (reviewFailure?.stage === "render") renderRepairs++;
+  if (reviewFailure?.stage === "quality") qualityRepairs++;
+  for (;;) {
     input.signal?.throwIfAborted();
     if (document === undefined || correction !== "") try {
       const result = await provider.editNative({ document: structuredClone(document ?? seed), editScope: { scope: "document", pageId: "", objectIds: [] }, now: input.now,
@@ -91,9 +103,10 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
       input.signal?.throwIfAborted();
       progress.steps[0]!.status = "complete"; progress.steps[1]!.status = "active"; publish();
       document = validateNativeGeneration(result.document, input);
-      providerId = result.providerId; renderCheck = undefined; qualityCheck = undefined;
+      providerId = result.providerId; renderCheck = undefined; qualityCheck = undefined; reviewFailure = undefined;
     } catch (error) {
-      if (input.signal?.aborted || error instanceof GenerationFailure || attempt === 1) throw error;
+      if (input.signal?.aborted || error instanceof GenerationFailure || validationRepairs >= 1) throw error;
+      validationRepairs++;
       correction = `The previous attempt failed validation: ${error instanceof Error ? error.message : "invalid operations"}. Return corrected operations against the supplied pinned document.`;
       progress.steps[0]!.status = "active"; progress.steps[1]!.status = "pending"; publish();
       continue;
@@ -145,12 +158,16 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
         const qualityFailed = review.renderApproved === true && review.qualityApproved === false;
         if (qualityFailed) progress.steps[3]!.status = "failed";
         else { renderCheck = undefined; progress.steps[2]!.status = "failed"; progress.steps[3]!.status = "pending"; }
+        reviewFailure = { policy: qualityFailed ? NATIVE_GENERATION_QUALITY_POLICY : NATIVE_GENERATION_RENDER_POLICY,
+          sourceContentHash, briefHash, stage: qualityFailed ? "quality" : "render", feedback: review.feedback.slice(0, 8000) };
         publish(); await save();
-        if (attempt === 1) throw new GenerationFailure(qualityFailed ? "generation_native_quality_failed" : "generation_native_render_failed");
-        correction = `The saved candidate failed ${qualityFailed ? "screenshot-informed visual and brief-matching review" : "basic rendering checks"}: ${review.feedback.slice(0, 4000)}\nRepair the supplied document while preserving valid content and the user's brief. Do not claim human acceptance or physical/factual accuracy has been certified.`;
+        if (qualityFailed ? qualityRepairs >= 2 : renderRepairs >= 1) throw new GenerationFailure(qualityFailed ? "generation_native_quality_failed" : "generation_native_render_failed");
+        if (qualityFailed) qualityRepairs++; else renderRepairs++;
+        correction = repairPrompt(reviewFailure.stage, reviewFailure.feedback);
         progress.steps[0]!.status = "active"; progress.steps[1]!.status = "pending"; progress.steps[2]!.status = "pending"; progress.steps[3]!.status = "pending"; publish();
         continue;
       }
+      reviewFailure = undefined;
       renderCheck = { policy: NATIVE_GENERATION_RENDER_POLICY, sourceContentHash };
       progress.steps[2]!.status = "complete";
       if (review.qualityApproved === true) {
@@ -162,5 +179,4 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
     publish(); await save(); input.signal?.throwIfAborted();
     return { document: document!, providerId, progress };
   }
-  throw new Error("Native generation did not produce an artifact.");
 }
