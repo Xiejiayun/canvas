@@ -423,8 +423,13 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           }
         } };
       const session = await context.createSession({ model: this.#options.model, tools: [submit], availableTools: [submit.name],
-        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, systemMessage: { mode: "replace", content: NATIVE_EDIT_INSTRUCTIONS }, streaming: false });
+        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false,
+        systemMessage: { mode: "replace", content: `${NATIVE_EDIT_INSTRUCTIONS}\nSubmit the JSON envelope by calling submit_canvas_native_edit. A text response does not submit an edit. Correct rejected arguments against the same pinned document until the tool accepts one batch.` }, streaming: false });
       await sendCopilotTurn(session, `${prompt}\nSubmit exactly one validated edit with submit_canvas_native_edit.`, context.signal, diagnostics);
+      // An idle turn may contain only text or a rejected tool call. Give the
+      // existing session one repair turn, within the original timeout/signal.
+      if (result === undefined) await sendCopilotTurn(session,
+        `No validated native edit was submitted. ${validationFailure === undefined ? "A text response does not apply operations." : `The last submission failed validation: ${validationFailure.diagnostic?.validationCode}.`}\nUse the same pinned document, allowed scope and original user request. Call submit_canvas_native_edit with corrected summary and operationsJson arguments. Do not return the batch only as text.`, context.signal, diagnostics);
       if (result === undefined) throw validationFailure === undefined
         ? diagnostics.failure("generation_artifact_missing", "artifact_validation", { operation: "native_submit" })
         : diagnostics.failure("generation_artifact_invalid", "artifact_validation", validationFailure.diagnostic);
@@ -453,9 +458,12 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           }
         } };
       const session = await context.createSession({ model: this.#options.model, tools: [submit], availableTools: [submit.name],
-        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, systemMessage: { mode: "replace", content: NATIVE_REVIEW_INSTRUCTIONS }, streaming: false });
+        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false,
+        systemMessage: { mode: "replace", content: `${NATIVE_REVIEW_INSTRUCTIONS}\nSubmit the review by calling submit_canvas_native_review with approved and feedback. A text response does not record a review. Correct rejected arguments until the tool accepts one review.` }, streaming: false });
       await sendCopilotTurn(session, `${prompt}\nSubmit exactly one review with submit_canvas_native_review.`, context.signal, diagnostics,
         [{ type: "blob", data: input.image.base64, mimeType: "image/png", displayName: `Rendered ${input.selection.kind === "poster" ? input.selection.pageId : "default view"}` }]);
+      if (result === undefined) await sendCopilotTurn(session,
+        "No valid native image review was submitted. Review the same attached PNG against the original request and pinned document. Call submit_canvas_native_review with a boolean approved and nonempty visual feedback. Preserve observed defects; do not assume approval. A text response does not record a review.", context.signal, diagnostics);
       if (result === undefined) throw diagnostics.failure("generation_native_quality_unavailable", "artifact_validation");
       return result;
     }, diagnostics);
