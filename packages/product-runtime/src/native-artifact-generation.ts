@@ -92,7 +92,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
   let renderCheck = resumed?.nativeRenderCheck;
   let qualityCheck = resumed?.nativeQualityCheck;
   let reviewFailure = resumed?.nativeReviewFailure;
-  const briefHash = nativeExportHash({ intent: input.intent, context: input.promptContext ?? null });
+  const briefHash = nativeExportHash({ intent: input.intent, context: input.promptContext ?? null, originalDocument: base?.document ?? null });
   if (reviewFailure !== undefined && (document === undefined || reviewFailure.sourceContentHash !== nativeExportHash(document)
     || reviewFailure.briefHash !== briefHash || reviewFailure.policy !== (reviewFailure.stage === "quality" ? NATIVE_GENERATION_QUALITY_POLICY : NATIVE_GENERATION_RENDER_POLICY))) reviewFailure = undefined;
   const wantsQualityReview = provider.reviewNative !== undefined;
@@ -124,7 +124,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
   for (;;) {
     input.signal?.throwIfAborted();
     if (document === undefined || correction !== "") try {
-      const result = await provider.editNative({ document: structuredClone(document ?? seed), editScope: { scope: "document", pageId: "", objectIds: [] }, now: input.now,
+      const result = await provider.editNative({ document: structuredClone(document ?? seed), originalDocument: base === undefined ? null : structuredClone(base.document), editScope: { scope: "document", pageId: "", objectIds: [] }, now: input.now,
         intent: `${input.intent}\n\n${base === undefined ? (input.kind === "scene" ? SCENE_GUIDANCE : POSTER_GUIDANCE) : "Create an alternative of the supplied saved native document. It already has a new independent identity. Preserve its content, pages, layers, imported assets and fonts unless the user's request requires changing them. Apply edits to this document; do not rebuild it from an empty template. You may reuse its existing resource references, but must not invent or replace their bytes or metadata. Keep a useful saved view and readable composition."}\n${input.promptContext?.text ?? ""}\n${correction}`,
         ...(input.modelId === undefined ? {} : { modelId: input.modelId }), ...(input.signal === undefined ? {} : { signal: input.signal }), ...(input.onInteraction === undefined ? {} : { onInteraction: input.onInteraction }) });
       input.signal?.throwIfAborted();
@@ -159,6 +159,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
       try {
         review = await input.reviewer.review(structuredClone(document!), input.signal, provider.reviewNative === undefined ? undefined : {
           intent: input.intent, review: provider.reviewNative.bind(provider),
+          ...(base === undefined ? {} : { originalDocument: structuredClone(base.document) }),
           ...(input.promptContext === undefined ? {} : { context: input.promptContext.text }), ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           onReviewStart: () => { progress.steps[3]!.status = "active"; publish(); },
         }, input.readResource);

@@ -37,6 +37,7 @@ test("Copilot native edits submit scoped domain operations through the selected 
   sdk.onSend = async () => { await sdk.invoke("submit_canvas_native_edit", { summary: "Changed exposure", operationsJson: JSON.stringify([{ type: "setEnvironment", patch: { exposure: 2 } }]) }); return undefined; };
   const result = await new CopilotPrototypeGenerationProvider(options(sdk)).editNative({
     document: { schemaVersion: 1, kind: "scene", prototypeId: "native", name: "Scene", createdAt: input.now, updatedAt: input.now, content: createEmptyDocument() },
+    originalDocument: { ...nativeInput().document, name: "Original saved facts" },
     editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "Increase exposure", now: input.now,
   });
   assert.equal(result.providerId, "github-copilot"); assert.equal(result.document.kind, "scene"); assert.equal(result.document.content.scene.environment.exposure, 2);
@@ -44,6 +45,8 @@ test("Copilot native edits submit scoped domain operations through the selected 
   assert.equal(sdk.configuration?.enableConfigDiscovery, false);
   assert.equal(sdk.messages.length, 1);
   assert.match(sdk.configuration?.systemMessage?.content ?? "", /submit_canvas_native_edit/);
+  assert.match(sdk.configuration?.systemMessage?.content ?? "", /A generated or rejected candidate cannot corroborate its own claims/);
+  assert.match(JSON.stringify(sdk.messages), /Original saved facts/);
   assert.doesNotMatch(sdk.configuration?.systemMessage?.content ?? "", /Return only/);
   await assertCleaned(sdk);
 });
@@ -196,6 +199,7 @@ test("Copilot native image review receives the real PNG and exposes only its rev
     await sdk.invoke("submit_canvas_native_review", { approved: false, feedback: "The room is clipped at the left edge." }); return undefined;
   };
   const request = nativeReviewInput();
+  request.originalDocument = { ...request.document, name: "Original saved facts" };
   const result = await new CopilotPrototypeGenerationProvider(options(sdk)).reviewNative(request);
   assert.equal(result.approved, false); assert.match(result.feedback, /clipped/);
   assert.deepEqual(sdk.messages[0]?.attachments, [{ type: "blob", data: request.image.base64, mimeType: "image/png", displayName: "Rendered default view" }]);
@@ -203,6 +207,8 @@ test("Copilot native image review receives the real PNG and exposes only its rev
   assert.equal(sdk.configuration?.enableConfigDiscovery, false);
   assert.equal(sdk.messages.length, 1);
   assert.match(sdk.configuration?.systemMessage?.content ?? "", /submit_canvas_native_review/);
+  assert.match(sdk.configuration?.systemMessage?.content ?? "", /Inspect every visible factual assertion/);
+  assert.match(JSON.stringify(sdk.messages), /Original saved facts/);
   assert.doesNotMatch(sdk.configuration?.systemMessage?.content ?? "", /Return only/);
   await assertCleaned(sdk);
 });

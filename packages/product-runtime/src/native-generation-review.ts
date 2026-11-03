@@ -7,11 +7,12 @@ import { NativeExportRenderError, type NativeExportRenderedFile, type NativeExpo
 import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
 
 export const NATIVE_GENERATION_RENDER_POLICY = "native-generation-render/1";
-export const NATIVE_GENERATION_QUALITY_POLICY = "native-generation-quality/1";
+export const NATIVE_GENERATION_QUALITY_POLICY = "native-generation-quality/2";
 export interface NativeGenerationReviewResult { approved: boolean; feedback: string; renderApproved?: true; qualityApproved?: boolean }
 export type NativeGenerationResourceReader = (resource: ArtifactResourceRef) => Promise<AuthorizedArtifactResource>;
 export interface NativeGenerationQualityContext {
   intent: string;
+  originalDocument?: NativeArtifactDocument;
   context?: string;
   modelId?: string;
   review(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult>;
@@ -91,6 +92,7 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
         signal.throwIfAborted(); quality.onReviewStart?.();
         // Review one complete page/view at a time; retain findings, not image buffers.
         const request: NativeArtifactReviewInput = { document: structuredClone(document), intent: quality.intent,
+          ...(quality.originalDocument === undefined ? {} : { originalDocument: structuredClone(quality.originalDocument) }),
           selection: selection.kind === "poster" ? { kind: "poster", pageId: selection.options.pageId } : { kind: "scene", viewId: "default" },
           image: { mediaType: "image/png", base64: Buffer.from(rendered.bytes).toString("base64"), width: rendered.result.widthPx!, height: rendered.result.heightPx! }, signal,
           ...(quality.context === undefined ? {} : { context: quality.context }), ...(quality.modelId === undefined ? {} : { modelId: quality.modelId }) };
