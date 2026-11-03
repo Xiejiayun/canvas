@@ -253,6 +253,20 @@ export function browserTextDiagnostics(scene: PosterDraftScene, selectedPageId?:
 }
 
 export interface RasterExportOptions { quality?: number }
+export class PosterTextExportError extends Error {
+  readonly code = 'poster_text_invalid';
+  readonly details: { findings: { code: BrowserTextDiagnostic['code']; pageId: string; elementId: string; requiredHeight?: number }[] };
+  constructor(scene: PosterDraftScene, findings: BrowserTextDiagnostic[], layouts: ReadonlyMap<string, TextLayout>) {
+    super('存在文字溢出或缺失字形，请调整文本框、字号或字体后再导出');
+    this.name = 'PosterTextExportError';
+    // Keep repair evidence bounded and omit authored copy and raw exception text.
+    this.details = { findings: findings.slice(0, 32).map(({ code, pageId, elementId }) => {
+      const element = scene.elements[elementId];
+      return { code, pageId, elementId, ...(code === 'text-overflow' && element.type === 'text'
+        ? { requiredHeight: measurePreparedText(scene, element, layouts.get(elementId)).requiredHeight } : {}) };
+    }) };
+  }
+}
 export async function exportRaster(scene: PosterDraftScene, bytes: LocalAssetBytes, format: 'png' | 'jpeg', multiplier = 1, pageId = scene.pageOrder[0], options: RasterExportOptions = {}): Promise<Uint8Array> {
   // Resource loading crosses awaits. Keep geometry, contents and bytes from the
   // same owned input even if a public scene is modified in place while loading.
@@ -264,9 +278,8 @@ export async function exportRaster(scene: PosterDraftScene, bytes: LocalAssetByt
   const resources = await acquirePageResources(exportScene, exportBytes, pageId, { priority: 'export' });
   let stage: Konva.Stage | undefined, canvas: HTMLCanvasElement | undefined, releaseScratch: (() => void) | undefined;
   try {
-    const missing = missingGlyphs(exportScene, pageId, resources.textLayouts);
-    if (missing.length) throw new Error('所选字体不支持这些字符：' + missing.slice(0, 12).join(' ') + '。请打开设计检查，定位并更换字体或字符后导出。');
-    if (textOverflows(exportScene, pageId, resources.textLayouts).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
+    const findings = browserTextDiagnostics(exportScene, pageId, resources.textLayouts);
+    if (findings.length) throw new PosterTextExportError(exportScene, findings, resources.textLayouts);
     releaseScratch = reserveScratchPixels(size.width * size.height * multiplier ** 2);
     stage = new Konva.Stage({ container: document.createElement('div'), width: size.width, height: size.height });
     if (format === 'jpeg' && exportScene.pages[pageId].background === 'transparent') exportScene.pages[pageId].background = '#ffffff';
