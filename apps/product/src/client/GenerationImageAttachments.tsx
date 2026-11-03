@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ImagePlus, LoaderCircle, X } from "lucide-react";
 
 import { generationImageBytes, generationImageFile, prepareGenerationImage, type GenerationImageAttachment } from "./generation-image-attachments";
+import { WorkflowApiError } from "./workflow-api";
 import "./generation-images.css";
 
 export interface GenerationImageAttachmentsProps {
@@ -35,28 +36,40 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
       active?.release?.(false);
     };
   }, []);
-  const prepare = useCallback(async (file: File, purpose: GenerationImageAttachment["role"], current: () => boolean) => {
+  const prepare = useCallback(async (file: File, purpose: GenerationImageAttachment["role"], current: () => boolean, retained: readonly GenerationImageAttachment[]) => {
     const image = await prepareGenerationImage(file, purpose);
     if (!current()) return undefined;
+    if (retained.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(image)) > 6 * 1024 * 1024) throw new Error(zh
+      ? "图片总大小不能超过 6 MiB。请移除一些已添加的图片，或缩小这张图片后再添加。"
+      : "Attached images must total at most 6 MiB. Remove an existing image or reduce this image's size before adding it again.");
     if (upload !== undefined) image.revisionId = (await upload(generationImageFile(image))).revisionId;
     return current() ? image : undefined;
-  }, [upload]);
+  }, [upload, zh]);
   const add = useCallback(async (files: File[]) => {
     if (disabled || pending.current || files.length === 0) return;
     if (images.length + files.length > 4) { setError(zh ? "最多添加 4 张图片。" : "Attach at most four images."); return; }
     const id = ++sequence.current;
     pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
     const current = () => mounted.current && pending.current?.id === id;
+    let activeFile: File | undefined;
     try {
       const next = [...images];
       for (const file of files) {
-        const image = await prepare(file, role, current);
+        activeFile = file;
+        const image = await prepare(file, role, current, next);
         if (image === undefined) return;
-        if (next.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(image)) > 6 * 1024 * 1024) throw new Error("Attached images must total at most 6 MiB.");
         next.push(image);
+        // Commit each confirmed attachment so a later failure cannot hide it.
+        if (current()) onChange([...next]);
       }
-      if (current()) onChange(next);
-    } catch (failure) { if (current()) setError(failure instanceof Error ? failure.message : "Image upload failed."); }
+    } catch (failure) {
+      if (current()) {
+        const detail = imageFailureMessage(failure, zh);
+        setError(files.length < 2 || activeFile === undefined ? detail : zh
+          ? `未完成添加“${activeFile.name}”。已添加的图片已保留，请重新添加未完成的图片。 ${detail}`
+          : `Could not attach “${activeFile.name}”. Attached images were kept; add any remaining images again. ${detail}`);
+      }
+    }
     finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
   }, [disabled, images, onBusyChange, onChange, prepare, role, zh]);
   useEffect(() => {
@@ -75,8 +88,8 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
     const id = ++sequence.current;
     pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
     const current = () => mounted.current && pending.current?.id === id;
-    try { const prepared = await prepare(generationImageFile(image), purpose, current); if (prepared !== undefined && current()) onChange(images.map(item => item === image ? prepared : item)); }
-    catch (failure) { if (current()) setError(failure instanceof Error ? failure.message : "Image preparation failed."); }
+    try { const prepared = await prepare(generationImageFile(image), purpose, current, images.filter(item => item !== image)); if (prepared !== undefined && current()) onChange(images.map(item => item === image ? prepared : item)); }
+    catch (failure) { if (current()) setError(imageFailureMessage(failure, zh)); }
     finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
   };
   return <div className={`generation-image-attachments${compact ? " generation-image-attachments-compact" : ""}`}>
@@ -87,4 +100,14 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
     {images.length === 0 ? null : <ul className="generation-image-list">{images.map(image => <li key={image.revisionId}><img src={`data:${image.mediaType};base64,${image.base64}`} alt={image.name} width={64} height={64} /><div><strong>{image.name}</strong><select aria-label={`Image purpose: ${image.name}`} disabled={disabled || busy} value={image.role} onChange={event => void changeRole(image, event.target.value as GenerationImageAttachment["role"])}><option value="reference">{zh ? "设计参考" : "Design reference"}</option><option value="asset">{zh ? "用作素材" : "Use in App"}</option></select></div><button type="button" aria-label={`Remove image ${image.name}`} disabled={disabled || busy} onClick={() => onChange(images.filter(item => item !== image))}><X size={14} /></button></li>)}</ul>}
     {error === undefined ? null : <p className="generation-image-error" role="alert">{error}</p>}
   </div>;
+}
+
+function imageFailureMessage(failure: unknown, zh: boolean): string {
+  if (failure instanceof WorkflowApiError && failure.code === "image_upload_unconfirmed") {
+    const recovery = zh
+      ? "图片上传尚未确认，已自动重试一次。请检查网络后重新添加图片。"
+      : "Image upload is still unconfirmed after one retry. Check your connection and attach the image again.";
+    return `${recovery} (${failure.message})`;
+  }
+  return failure instanceof Error ? failure.message : zh ? "图片处理失败，请重新添加。" : "Image preparation failed. Please attach it again.";
 }

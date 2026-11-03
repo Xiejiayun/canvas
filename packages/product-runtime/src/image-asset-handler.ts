@@ -6,6 +6,7 @@ import {
   ImageArtifactStoreError,
   type PostgresImageArtifactStore,
   type StoredImageArtifactRevision,
+  type WriteImageArtifactRevisionInput,
 } from "@societas/persistence-postgres";
 
 import { inspectImageBytes } from "./workflow-image-provider.js";
@@ -167,7 +168,7 @@ export function createImageAssetHandler(
           createdBy: config.actorId,
           createdAt,
         };
-        const saved = await store.writeRevision({
+        const write: WriteImageArtifactRevisionInput = {
           artifact,
           revision,
           actorId: config.actorId,
@@ -177,7 +178,23 @@ export function createImageAssetHandler(
           width: inspected.width,
           height: inspected.height,
           sizeBytes: inspected.bytes.length,
-        });
+        };
+        let saved: StoredImageArtifactRevision;
+        try {
+          saved = await store.writeRevision(write);
+        } catch (error) {
+          if (!(error instanceof ImageArtifactStoreError) || error.code !== "conflicting_record") throw error;
+          // Upload timestamps are server-generated. A committed retry (including
+          // a concurrent first write) must reuse those times, then pass the same
+          // strict idempotency hash check for every other field in the store.
+          const prior = await store.getRevision(projectId, revisionId);
+          if (prior === undefined) throw error;
+          saved = await store.writeRevision({
+            ...write,
+            artifact: { ...artifact, createdAt: prior.artifact.createdAt },
+            revision: { ...revision, createdAt: prior.revision.createdAt },
+          });
+        }
         return { statusCode: 201, body: imageAssetView(saved) };
       }
       const revisionId = decode(contentMatch?.[2] ?? revisionMatch?.[2]);
