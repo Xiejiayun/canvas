@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import process from "node:process";
@@ -41,6 +41,96 @@ function fixture(t) {
   };
   return { root, git, calls, runStage, report() {}, readReceipt: () => JSON.parse(readFileSync(join(root, "output/local-ci/receipt.json"), "utf8")) };
 }
+
+// Node's Windows replacement fails with EPERM while the destination is open,
+// including read handles with delete sharing. Use a real handle, not a mock.
+function holdReceipt(path, releaseAfterMs = 100) {
+  let descriptor = openSync(path, "r");
+  let timer;
+  const release = () => {
+    clearTimeout(timer);
+    if (descriptor !== undefined) { closeSync(descriptor); descriptor = undefined; }
+  };
+  if (releaseAfterMs !== null) timer = setTimeout(release, releaseAfterMs);
+  return release;
+}
+
+const windowsReceiptTest = { skip: process.platform !== "win32", timeout: 15_000 };
+
+test("Windows receipt replacement waits for a temporary reader before starting all stages", windowsReceiptTest, async (t) => {
+  const repo = fixture(t);
+  const path = join(repo.root, "output/local-ci/receipt.json");
+  mkdirSync(join(repo.root, "output/local-ci"), { recursive: true });
+  writeFileSync(path, JSON.stringify({ runId: "previous-run", status: "passed" }));
+  const release = holdReceipt(path);
+  const messages = [];
+  try {
+    const pending = runLocalCi({ ...repo, toolchain, report: (message) => messages.push(message) });
+    assert.equal(repo.readReceipt().runId, "previous-run", "Readers keep the previous complete JSON until atomic replacement");
+    assert.deepEqual(repo.calls, [], "No stage may run before its initial receipt is saved");
+    const receipt = await pending;
+    assert.equal(receipt.status, "passed", receipt.error);
+    assert.deepEqual(repo.calls, LOCAL_CI_STAGES.map(({ id }) => id));
+    assert.equal(verifyLocalCiReceipt({ root: repo.root, requireClean: true, toolchain }).runId, receipt.runId);
+    assert.equal(existsSync(`${path}.${process.pid}.tmp`), false);
+    assert.equal(messages.filter((message) => message.includes("retrying the atomic write")).length, 1);
+  } finally { release(); }
+});
+
+test("Windows receipt replacement preserves a failed stage after a temporary reader closes", windowsReceiptTest, async (t) => {
+  const repo = fixture(t);
+  let release;
+  try {
+    const receipt = await runLocalCi({ ...repo, toolchain, runStage: async (input) => {
+      const result = await repo.runStage(input);
+      if (input.stage.id !== "postgres") return result;
+      release = holdReceipt(join(repo.root, "output/local-ci/receipt.json"));
+      return { ...result, exitCode: 7 };
+    } });
+    assert.equal(receipt.status, "failed");
+    assert.equal(receipt.stages.at(-1).id, "postgres");
+    assert.equal(receipt.stages.at(-1).exitCode, 7);
+    assert.equal(repo.readReceipt().status, "failed");
+    assert.ok(!repo.calls.includes("renderer"));
+    assert.ok(!repo.calls.includes("e2e"));
+    assert.throws(() => verifyLocalCiReceipt({ root: repo.root, toolchain }), /passed local CI/u);
+  } finally { release?.(); }
+});
+
+test("Windows receipt replacement waits for the final stage result before reporting completion", windowsReceiptTest, async (t) => {
+  const repo = fixture(t);
+  let release;
+  try {
+    const receipt = await runLocalCi({ ...repo, toolchain, runStage: async (input) => {
+      const result = await repo.runStage(input);
+      if (input.stage.id === "e2e") release = holdReceipt(join(repo.root, "output/local-ci/receipt.json"));
+      return result;
+    } });
+    assert.equal(receipt.status, "passed", receipt.error);
+    assert.equal(repo.readReceipt().status, "passed");
+    assert.equal(verifyLocalCiReceipt({ root: repo.root, requireClean: true, toolchain }).runId, receipt.runId);
+  } finally { release?.(); }
+});
+
+test("Windows receipt replacement rejects persistent locking and retains the unsaved evidence", windowsReceiptTest, async (t) => {
+  const repo = fixture(t);
+  const path = join(repo.root, "output/local-ci/receipt.json");
+  mkdirSync(join(repo.root, "output/local-ci"), { recursive: true });
+  const previous = JSON.stringify({ runId: "previous-run", status: "passed" });
+  writeFileSync(path, previous);
+  const release = holdReceipt(path, null);
+  try {
+    await assert.rejects(runLocalCi({ ...repo, toolchain }), { code: "EPERM" });
+    assert.deepEqual(repo.calls, []);
+    assert.equal(readFileSync(path, "utf8"), previous);
+    const unsaved = JSON.parse(readFileSync(`${path}.${process.pid}.tmp`, "utf8"));
+    assert.equal(unsaved.status, "running");
+    assert.notEqual(unsaved.runId, "previous-run");
+    assert.equal(unsaved.source.head, repo.git("rev-parse", "HEAD"));
+    assert.deepEqual(unsaved.stages, []);
+    assert.throws(() => verifyLocalCiReceipt({ root: repo.root, toolchain }), /passed local CI/u);
+  } finally { release(); }
+});
 
 test("runs every fixed stage and verifies a receipt from the unchanged clean commit", async (t) => {
   const repo = fixture(t);
