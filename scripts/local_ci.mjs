@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const LOCAL_CI_SCHEMA = "canvas-local-ci@1";
@@ -107,11 +108,21 @@ function receiptDestination(root, output) {
   return destination;
 }
 
-function writeReceipt(path, receipt) {
+async function writeReceipt(path, receipt, report) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync(temporary, `${JSON.stringify(receipt, null, 2)}\n`);
-  renameSync(temporary, path);
+  // Windows can reject replacement while a monitoring reader briefly holds the
+  // old receipt. Retry only the atomic rename; never rerun a stage, truncate the
+  // previous receipt or discard the unsaved evidence on persistent failure.
+  for (let attempt = 0; ; attempt++) {
+    try { renameSync(temporary, path); return; }
+    catch (error) {
+      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(error?.code) || attempt >= 20) throw error;
+      if (attempt === 0) report(`[local-ci] Receipt replacement is busy on Windows (${error.code}); retrying the atomic write.\n`);
+      await delay(50);
+    }
+  }
 }
 
 export async function executeStage({ root, stage, logPath, env = process.env }) {
@@ -156,18 +167,18 @@ export async function runLocalCi({ root, output = "output/local-ci/receipt.json"
     },
     stages: [],
   };
-  writeReceipt(destination, receipt);
+  await writeReceipt(destination, receipt, report);
   try {
     receipt.toolchain = toolchain(root, env);
     for (const [index, stage] of LOCAL_CI_STAGES.entries()) {
       const result = { id: stage.id, command: ["pnpm", ...stage.args], startedAt: new Date().toISOString(), status: "running", logPath: join(logs, `${String(index + 1).padStart(2, "0")}-${stage.id}.log`) };
       receipt.stages.push(result);
-      writeReceipt(destination, receipt);
+      await writeReceipt(destination, receipt, report);
       report(`\n[local-ci] ${stage.id}: ${result.command.join(" ")}\n`);
       const outcome = await runStage({ root, stage, logPath: result.logPath, env });
       Object.assign(result, outcome, { completedAt: new Date().toISOString(), status: outcome.exitCode === 0 && !outcome.signal && !outcome.error ? "passed" : "failed" });
       if (existsSync(result.logPath)) result.logSha256 = sha256(readFileSync(result.logPath));
-      writeReceipt(destination, receipt);
+      await writeReceipt(destination, receipt, report);
       if (result.status !== "passed") throw new Error(`Required stage ${stage.id} failed; see ${result.logPath}.`);
       if (!result.logSha256) throw new Error(`Required stage ${stage.id} did not produce its log.`);
     }
@@ -179,7 +190,7 @@ export async function runLocalCi({ root, output = "output/local-ci/receipt.json"
     receipt.error = error instanceof Error ? error.message : String(error);
   }
   receipt.completedAt = new Date().toISOString();
-  writeReceipt(destination, receipt);
+  await writeReceipt(destination, receipt, report);
   return receipt;
 }
 

@@ -81,6 +81,13 @@ Changed source during a run fails it. Publication verification also requires
 the same clean commit, source bytes, lockfile, toolchain, and unmodified logs.
 `--output` / `--receipt` may select another ignored output location.
 
+On Windows, a reader holding the existing receipt can temporarily prevent its
+atomic replacement. The runner reports this and retries that rename up to 20
+times with a 50 ms delay for `EPERM`, `EACCES`, or `EBUSY`. It does not rerun or
+skip checks. Persistent failures still stop the run; the previous complete
+receipt and the unsaved `.tmp` file remain available for diagnosis. A `.tmp`
+file is not a successful receipt and must not be used to approve publication.
+
 `pnpm verify` remains a shorter developer check and is not the release gate.
 Run the complete gate again after committing any subsequent source change or
 after a merge produces a different commit.
