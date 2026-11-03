@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { createEmptyDocument } from "@societas/scene-core";
 
-import type { CopilotClientOptions, SessionConfig, SessionEvent, SessionEventHandler, ToolInvocation } from "@github/copilot-sdk";
+import type { CopilotClientOptions, PermissionRequest, SessionConfig, SessionEvent, SessionEventHandler, ToolInvocation } from "@github/copilot-sdk";
 
 import {
   CopilotPrototypeGenerationProvider,
@@ -33,7 +33,7 @@ const input: PrototypeGenerationInput = {
 };
 
 test("Copilot native edits submit scoped domain operations through the selected account session", async () => {
-  const sdk = mockSdk(); sdk.automatePlan = false;
+  const sdk = mockSdk(); sdk.automatePlan = false; sdk.enforcePermissions = true;
   sdk.onSend = async () => { await sdk.invoke("submit_canvas_native_edit", { summary: "Changed exposure", operationsJson: JSON.stringify([{ type: "setEnvironment", patch: { exposure: 2 } }]) }); return undefined; };
   const result = await new CopilotPrototypeGenerationProvider(options(sdk)).editNative({
     document: { schemaVersion: 1, kind: "scene", prototypeId: "native", name: "Scene", createdAt: input.now, updatedAt: input.now, content: createEmptyDocument() },
@@ -57,6 +57,51 @@ function nativeReviewInput(): NativeArtifactReviewInput {
   return { document: nativeInput().document, intent: "Show the complete room", selection: { kind: "scene", viewId: "default" },
     image: { mediaType: "image/png", base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6lWQAAAAASUVORK5CYII=", width: 1, height: 1 } };
 }
+
+for (const review of [false, true]) test(`native ${review ? "review" : "edit"} permission admits only its own tool and preserves managed approval`, async () => {
+  const sdk = mockSdk(); sdk.enforcePermissions = true;
+  const name = review ? "submit_canvas_native_review" : "submit_canvas_native_edit";
+  sdk.onSend = async () => {
+    const permission = sdk.configuration!.onPermissionRequest!;
+    const own: PermissionRequest = { kind: "custom-tool", toolName: name, toolDescription: "Native submission" };
+    const invoke = (request: PermissionRequest) => permission(request, { sessionId: sdk.session.sessionId });
+    assert.deepEqual(await invoke(own), { kind: "approve-once" });
+    for (const request of [{ ...own, toolName: review ? "submit_canvas_native_edit" : "submit_canvas_native_review" },
+      { ...own, managedApprovalRequired: true }, { ...own, requestSandboxBypass: true },
+      { kind: "read", path: "private.txt" }, { kind: "write", fileName: "private.txt", diff: "" },
+      { kind: "url", url: "https://example.com", intention: "Unrelated access" }]) {
+      assert.equal((await invoke(request as PermissionRequest)).kind, "reject");
+    }
+    await sdk.invoke(name, review ? { approved: false, feedback: "A wall occludes the room." }
+      : { summary: "Changed exposure", operationsJson: '[{"type":"setEnvironment","patch":{"exposure":2}}]' });
+    return undefined;
+  };
+  const provider = new CopilotPrototypeGenerationProvider(options(sdk));
+  if (review) assert.equal((await provider.reviewNative(nativeReviewInput())).approved, false);
+  else assert.equal((await provider.editNative(nativeInput())).providerId, "github-copilot");
+  await assertCleaned(sdk);
+});
+
+for (const approved of [false, true]) test(`native managed approval uses the actual user ${approved ? "approval" : "denial"}`, async () => {
+  const sdk = mockSdk();
+  let questions = 0;
+  sdk.onSend = async () => {
+    const permission = await sdk.configuration!.onPermissionRequest!({ kind: "custom-tool", toolName: "submit_canvas_native_edit", toolDescription: "Native submission", managedApprovalRequired: true }, { sessionId: sdk.session.sessionId });
+    assert.equal(permission.kind, approved ? "approve-once" : "reject");
+    if (permission.kind === "approve-once") {
+      assert.equal(permission.approvedInteractively, true);
+      await sdk.invoke("submit_canvas_native_edit", { summary: "Changed exposure", operationsJson: '[{"type":"setEnvironment","patch":{"exposure":2}}]' });
+    }
+    return undefined;
+  };
+  const operation = new CopilotPrototypeGenerationProvider(options(sdk)).editNative({ ...nativeInput(), onInteraction: async request => {
+    questions++; assert.equal(request.kind, "permission"); return { kind: "permission", approved };
+  } });
+  if (approved) await operation;
+  else await assert.rejects(operation, (error: unknown) => error instanceof GenerationFailure && error.code === "generation_artifact_missing");
+  assert.equal(questions, 1, "A declined approval must not be requested again by the repair turn.");
+  await assertCleaned(sdk);
+});
 
 for (const rejected of [false, true]) test(`Copilot repairs a native ${rejected ? "rejected submission" : "text-only answer"} in the same pinned session`, async () => {
   const sdk = mockSdk();
@@ -83,7 +128,7 @@ for (const rejected of [false, true]) test(`Copilot repairs a native ${rejected 
 });
 
 for (const kind of ["scene", "poster"] as const) test(`recovered Copilot ${kind} generation checkpoints validated native content before rendering`, async () => {
-  const sdk = mockSdk();
+  const sdk = mockSdk(); sdk.enforcePermissions = true;
   const valid = { summary: "Controlled native generation fixture", operationsJson: JSON.stringify(nativeGenerationOperations(kind)) };
   sdk.onSend = async () => {
     if (sdk.messages.length === 1) return assistant(JSON.stringify(valid));
@@ -145,7 +190,7 @@ for (const cancel of [false, true]) test(`native repair shares the original ${ca
 });
 
 test("Copilot native image review receives the real PNG and exposes only its review submission tool", async () => {
-  const sdk = mockSdk(); sdk.automatePlan = false;
+  const sdk = mockSdk(); sdk.automatePlan = false; sdk.enforcePermissions = true;
   sdk.onSend = async prompt => {
     assert.match(prompt, /Show the complete room/);
     await sdk.invoke("submit_canvas_native_review", { approved: false, feedback: "The room is clipped at the left edge." }); return undefined;
@@ -441,6 +486,7 @@ function mockSdk() {
     clearSessionListeners: () => handlers.clear(),
     get listenerCount() { return handlers.size; },
     automatePlan: true,
+    enforcePermissions: false,
     automateDesign: true,
     designRecorded: false,
     tasks: [{ label: "Identify the browser, API, and database", kind: "analyze" }, { label: "Draw their request and data paths", kind: "artifact" }],
@@ -452,6 +498,10 @@ function mockSdk() {
     invoke: async (name: string, value: unknown) => {
       const tool = configuration?.tools?.find((candidate) => candidate.name === name);
       assert.ok(tool?.handler);
+      if (state.enforcePermissions) {
+        const permission = await configuration?.onPermissionRequest?.({ kind: "custom-tool", toolName: name, toolCallId: "submit-1", toolDescription: tool.description ?? name }, { sessionId: session.sessionId });
+        if (permission?.kind !== "approve-once") return { resultType: "failure", textResultForLlm: "The host denied permission to invoke the submission tool." };
+      }
       return await tool.handler(value, { sessionId: session.sessionId, toolName: tool.name, toolCallId: "submit-1", arguments: value } as ToolInvocation);
     },
     submit: async (value: unknown) => state.invoke("submit_canvas_artifact", value),

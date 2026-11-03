@@ -4,7 +4,7 @@ import { NATIVE_REVIEW_INSTRUCTIONS, NATIVE_REVIEW_SCHEMA, nativeArtifactReviewP
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { AssistantMessageEvent, CopilotClient, CopilotClientOptions, CopilotSession, SessionConfig, SessionEventHandler, Tool } from "@github/copilot-sdk";
+import type { AssistantMessageEvent, CopilotClient, CopilotClientOptions, CopilotSession, PermissionHandler, SessionConfig, SessionEventHandler, Tool } from "@github/copilot-sdk";
 import { renderHtmlPrototypeHtml, validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
 
 import { canvasResearchAgents, canvasToolPolicy, CANVAS_NATIVE_TOOLS, GITHUB_RESEARCH_TOOLS, nativeToolName } from "./copilot-tool-policy.js";
@@ -294,6 +294,23 @@ function terminalJson(content: string | undefined): string {
   return (content ?? "").trim().replace(/^```(?:json)?\s*/u, "").replace(/\s*```$/u, "").trim();
 }
 
+/** Native tools only validate a pinned in-memory result; other capabilities stay denied. */
+function nativeSubmissionPermission(toolName: string, signal: AbortSignal, onInteraction?: NativeArtifactEditInput["onInteraction"]): PermissionHandler {
+  let declined = false;
+  return async request => {
+    const reject = () => ({ kind: "reject" as const, feedback: "Only this session's native submission tool is allowed; managed approval must be explicit." });
+    if (declined || signal.aborted || request.kind !== "custom-tool" || request.toolName !== toolName
+      || "requestSandboxBypass" in request && request.requestSandboxBypass) return reject();
+    if (!request.managedApprovalRequired) return { kind: "approve-once" };
+    if (onInteraction === undefined) return reject();
+    try {
+      const decision = await onInteraction({ kind: "permission", toolName, description: "Submit the requested native Canvas operation batch for document and scope validation." });
+      if (signal.aborted || decision.kind !== "permission" || !decision.approved) { declined = true; return reject(); }
+      return { kind: "approve-once", approvedInteractively: true };
+    } catch { declined = true; return reject(); }
+  };
+}
+
 interface PlannedTask { label: string; kind: "analyze" | "web-search" | "research" | "workspace" | "review" | "artifact" }
 
 function plannedTasks(value: unknown): PlannedTask[] {
@@ -423,6 +440,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           }
         } };
       const session = await context.createSession({ model: this.#options.model, tools: [submit], availableTools: [submit.name],
+        onPermissionRequest: nativeSubmissionPermission(submit.name, context.signal, input.onInteraction),
         enableSkills: false, enableHostGitOperations: false, enableFileHooks: false,
         systemMessage: { mode: "replace", content: `${NATIVE_EDIT_INSTRUCTIONS}\nSubmit the JSON envelope by calling submit_canvas_native_edit. A text response does not submit an edit. Correct rejected arguments against the same pinned document until the tool accepts one batch.` }, streaming: false });
       await sendCopilotTurn(session, `${prompt}\nSubmit exactly one validated edit with submit_canvas_native_edit.`, context.signal, diagnostics);
@@ -458,6 +476,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           }
         } };
       const session = await context.createSession({ model: this.#options.model, tools: [submit], availableTools: [submit.name],
+        onPermissionRequest: nativeSubmissionPermission(submit.name, context.signal),
         enableSkills: false, enableHostGitOperations: false, enableFileHooks: false,
         systemMessage: { mode: "replace", content: `${NATIVE_REVIEW_INSTRUCTIONS}\nSubmit the review by calling submit_canvas_native_review with approved and feedback. A text response does not record a review. Correct rejected arguments until the tool accepts one review.` }, streaming: false });
       await sendCopilotTurn(session, `${prompt}\nSubmit exactly one review with submit_canvas_native_review.`, context.signal, diagnostics,

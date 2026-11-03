@@ -5,13 +5,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { promisify } from "node:util";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import { createNativeRenderer, nativeEngine } from "../apps/browser-runner/src/native-renderer.js";
 import { createBrowserRunnerServer } from "../apps/browser-runner/src/server.js";
 import { generateNativeArtifact } from "../packages/product-runtime/src/native-artifact-generation.js";
 import { HttpNativeExportRenderer } from "../packages/product-runtime/src/native-export-renderer.js";
 import { RenderedNativeGenerationReviewer } from "../packages/product-runtime/src/native-generation-review.js";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProvider } from "../packages/product-runtime/src/prototype-generation-provider.js";
-import { CopilotPrototypeGenerationProvider } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
+import { CopilotPrototypeGenerationProvider, type CopilotSdkClient } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import { generationFailureDetails } from "../packages/product-runtime/src/generation-failure.js";
 import { NativeArtifactEditValidationError } from "../packages/product-runtime/src/native-artifact-edit-provider.js";
 
@@ -37,6 +39,7 @@ async function main() {
   const copilotToken = providerKind === "copilot" ? process.env.CANVAS_COPILOT_TEST_TOKEN?.trim()
     || (await command("gh", ["auth", "token", "--hostname", "github.com"], { windowsHide: true })).stdout.trim() : undefined;
   if (providerKind === "copilot") assert.ok(copilotToken, "An authorized Copilot account is required.");
+  const sdk = providerKind === "copilot" ? await import(pathToFileURL(createRequire(new URL("../packages/product-runtime/package.json", import.meta.url)).resolve("@github/copilot-sdk")).href) : undefined;
   const head = (await command("git", ["rev-parse", "HEAD"], { cwd: root, windowsHide: true })).stdout.trim();
   const status = (await command("git", ["status", "--porcelain"], { cwd: root, windowsHide: true })).stdout;
   const diff = (await command("git", ["diff", "HEAD", "--", "."], { cwd: root, windowsHide: true, maxBuffer: 8 * 1024 * 1024 })).stdout;
@@ -60,8 +63,21 @@ async function main() {
         humanAcceptance: "pending", status: "running", startedAt: new Date().toISOString(), intent: scenario.intent, edits: 0, renders: 0, reviews: 0 };
       const save = async () => writeFile(join(directory, "result.json"), JSON.stringify(report, null, 2));
       await save();
+      const permissions: Array<{ kind: string; toolName?: string; decision: string }> = [];
       const upstream = providerKind === "copilot"
-        ? new CopilotPrototypeGenerationProvider({ tokenProvider: async () => copilotToken!, model, timeoutMs: 300_000 })
+        ? new CopilotPrototypeGenerationProvider({ tokenProvider: async () => copilotToken!, model, timeoutMs: 300_000,
+          createClient(options) {
+            const client: CopilotSdkClient = new sdk!.CopilotClient(options), createSession = client.createSession.bind(client);
+            client.createSession = async config => {
+              return createSession({ ...config, onPermissionRequest: async (request, invocation) => {
+                const decision = await config.onPermissionRequest!(request, invocation);
+                permissions.push({ kind: request.kind, ...(request.kind === "custom-tool" ? { toolName: request.toolName } : {}), decision: decision.kind });
+                await writeFile(join(directory, "permissions.json"), JSON.stringify(permissions, null, 2));
+                return decision;
+              } });
+            };
+            return client;
+          } })
         : new OpenAiPrototypeGenerationProvider({ baseUrl: process.env.CANVAS_NATIVE_MODEL_URL ?? "http://127.0.0.1:18181/v1", apiKeyFile: keyFile!, model, protocol: "openai-responses", timeoutMs: 600_000 });
       const provider: PrototypeGenerationProvider = { id: upstream.id, generate: upstream.generate.bind(upstream),
         async editNative(input) { report.edits = Number(report.edits) + 1; await save(); return upstream.editNative(input); },
