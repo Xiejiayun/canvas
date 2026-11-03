@@ -65,7 +65,7 @@
 .react-flow__attribution { border: 1px solid rgb(89 150 177 / 10%); border-radius: 6px 0 0; background: rgb(6 14 22 / 68%) !important; color: #3b5267; opacity: .62; }
 
 /* Prototype surfaces */
-.prototype-frame { overflow: hidden; border: 1px solid rgb(103 156 184 / 31%); border-radius: 16px; background: #0a1520; box-shadow: 0 22px 65px rgb(0 0 0 / 40%); transition: border-color .18s, box-shadow .18s, transform .18s; }
+.prototype-frame { overflow: hidden; border: 1px solid rgb(103 156 184 / 31%); border-radius: 0; background: #0a1520; box-shadow: 0 22px 65px rgb(0 0 0 / 40%); transition: border-color .18s, box-shadow .18s, transform .18s; }
 .prototype-frame:hover { border-color: rgb(111 190 212 / 40%); }
 .prototype-frame.selected { border-color: #58dfe5; box-shadow: 0 0 0 2px rgb(66 221 228 / 15%), 0 0 40px rgb(45 209 216 / 12%), 0 28px 72px rgb(0 0 0 / 52%); }
 .prototype-frame.focused { border-color: #8b7dff; box-shadow: 0 0 0 2px rgb(139 125 255 / 16%), 0 0 44px rgb(118 96 255 / 11%), 0 28px 72px rgb(0 0 0 / 52%); }
