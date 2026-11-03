@@ -655,12 +655,28 @@ export function createWorkflowApi(fetcher: Fetcher = fetch): WorkflowApi {
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (bytes.length < 1 || bytes.length > 20_000_000) throw new Error("Image upload must be between 1 byte and 20 MB");
-      return imageAsset(await request(`${projectPath(projectId)}/image-assets/uploads`, post({
+      const path = `${projectPath(projectId)}/image-assets/uploads`;
+      const init = post({
         idempotencyKey,
         fileName: file.name,
         mediaType: file.type,
         bytesBase64: base64(bytes),
-      })), "response");
+      });
+      let result: unknown;
+      try {
+        result = await request(path, init);
+      } catch (error) {
+        // A lost connection can hide a committed upload. Retry once with the
+        // same bytes and key; server rejections and invalid responses stay errors.
+        if (!(error instanceof TypeError)) throw error;
+        try {
+          result = await request(path, init);
+        } catch (retryError) {
+          if (!(retryError instanceof TypeError)) throw retryError;
+          throw new WorkflowApiError("image_upload_unconfirmed", retryError.message, 0);
+        }
+      }
+      return imageAsset(result, "response");
     },
     async listResearchSources(projectId) {
       const body = record(await request(`${projectPath(projectId)}/research-sources?limit=100`), "response");
