@@ -34,7 +34,8 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
       } else if (format.name === "canvas_html_visual_review") {
         reviews++;
         value = { approved: reviews > 1, feedback: reviews === 1 ? "Controlled review: increase heading size." : "Controlled review: verify the local booking outcome.", probes: reviews === 2
-          ? [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null, expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } }] : [] };
+          ? [{ entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null, expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } },
+            { entrypoint: "index.html", width: 390, type: "click", selector: "#book", value: null, key: null, expect: null }] : [] };
       }
       const text = JSON.stringify(value);
       response.setHeader("content-type", "application/json");
@@ -58,7 +59,7 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     assert.ok(inspections.every(inspection => inspection.findings.every(finding => finding.severity !== "error")), JSON.stringify(inspections.map(inspection => inspection.findings)));
     assert.notEqual(inspections[0]!.htmlContentHash, inspections[2]!.htmlContentHash);
     assert.equal(inspections[2]!.htmlContentHash, inspections[4]!.htmlContentHash);
-    assert.deepEqual(inspections.at(-1)!.probes.map(probe => probe.status), ["passed"]);
+    assert.deepEqual(inspections.at(-1)!.probes.map(probe => probe.status), ["passed", "passed"]);
     assert.ok(inspections.at(-1)!.probes[0]!.expect);
     assert.equal(result.document.kind, "html");
     if (result.document.kind !== "html") throw new Error("Expected HTML");
@@ -71,9 +72,17 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     assert.deepEqual((repairResponse as { files: unknown[] }).files, [css]);
     assert.deepEqual(checkpoints.at(-1)?.completedDocument, result.document);
     const last = requests.at(-1)!.body;
-    const reviewContent = protocol === "openai-responses" ? (last["input"] as Array<{ content: Array<{ text?: string }> }>)[0]!.content
-      : (last["messages"] as Array<{ content: Array<{ text?: string }> }>)[1]!.content;
+    type ReviewPart = { type: string; text?: string; image_url?: string | { url: string } };
+    const reviewContent = protocol === "openai-responses" ? (last["input"] as Array<{ content: ReviewPart[] }>)[0]!.content
+      : (last["messages"] as Array<{ content: ReviewPart[] }>)[1]!.content;
     assert.ok(reviewContent.some(part => part.text?.includes(JSON.stringify(original.files[2]))), "The review receives the retained JavaScript source.");
+    const mobile = inspections.at(-1)!;
+    assert.notEqual(mobile.screenshots[0]!.base64, mobile.screenshots[1]!.base64);
+    assert.equal(mobile.screenshots[1]!.base64, mobile.screenshots[2]!.base64);
+    const imageUrls = reviewContent.filter(part => part.type === "input_image" || part.type === "image_url").map(part => typeof part.image_url === "string" ? part.image_url : part.image_url!.url);
+    assert.deepEqual(imageUrls, [inspections[2]!.screenshots[0]!, ...mobile.screenshots.slice(0, 2)].map(image => `data:${image.mediaType};base64,${image.base64}`));
+    assert.equal(reviewContent.filter(part => part.text?.startsWith("Image ")).length, 4);
+    assert.match(reviewContent.at(-1)!.text!, /Image 4:.*after-probes.*identical.*Image 3/i);
     const fullResponseBytes = Buffer.byteLength(JSON.stringify({ ...original, files: original.files.map(file => file.path === css.path ? css : file) }));
     const repairResponseBytes = Buffer.byteLength(JSON.stringify(repairResponse));
     assert.ok(repairResponseBytes < fullResponseBytes);
