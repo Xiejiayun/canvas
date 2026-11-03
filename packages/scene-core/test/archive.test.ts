@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { zipSync, strToU8, unzipSync } from 'fflate';
 import { createDeskDocument, createEmptyDocument, createAssetImport, applyOperations, encodeSnapshot, identityTransform, newId, SCENE_LIMITS } from '../src/index.js';
 import { decodeDraft, encodeDraft, exportNative, importNative } from '../src/archive.js';
@@ -109,6 +109,26 @@ describe('portable Scene packages', () => {
   it('uses a versioned local draft with unchanged object identity', async () => {
     const original = createDeskDocument(), draft = encodeDraft(original, new Map());
     expect((await decodeDraft(draft)).document).toEqual(original);
+  });
+  it('keeps unchanged draft bytes stable across capture times while preserving models and legacy archives', async () => {
+    const bytes = triangleGlb(), imported = await createAssetImport(bytes, 'triangle.glb');
+    const document = applyOperations(createEmptyDocument(), [imported.operation]).document;
+    const hash = imported.operation.asset.sha256, pending = new Map([[hash, bytes]]);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 0, 1, 12, 0, 0));
+      const first = encodeDraft(document, pending);
+      vi.setSystemTime(new Date(2028, 6, 10, 23, 59, 58));
+      const later = encodeDraft(document, pending);
+      expect(later).toEqual(first);
+      const restored = await decodeDraft(later);
+      expect(restored.document).toEqual(document); expect(restored.assets.get(hash)).toEqual(bytes);
+      // Older drafts have capture-time ZIP metadata; they remain readable.
+      const legacy = await decodeDraft(zipSync(unzipSync(first), { level: 0 }));
+      expect(legacy.document).toEqual(document); expect(legacy.assets.get(hash)).toEqual(bytes);
+      const edited = applyOperations(document, [{ type: 'updateNode', id: imported.instanceId, patch: { name: 'Edited model' } }]).document;
+      expect(encodeDraft(edited, pending)).not.toEqual(first);
+    } finally { vi.useRealTimers(); }
   });
   it('round-trips embedded GLB bytes, source TRS and overrides as pending assets', async () => {
     const bytes = triangleGlb(), imported = await createAssetImport(bytes, 'triangle.glb');

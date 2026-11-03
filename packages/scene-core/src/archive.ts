@@ -104,7 +104,9 @@ export function encodeDraft(doc: SceneDocument, pending: ReadonlyMap<string, Uin
   files['scene.json'] = encoder.encode(JSON.stringify(portable));
   files['manifest.json'] = encoder.encode(JSON.stringify(manifest));
   // No compression makes the 8 MiB promise reflect recoverable local bytes.
-  const result = zipSync(files, { level: 0 });
+  // Capture time is not draft content. Use ZIP's local-time epoch so unchanged
+  // drafts retain identical bytes across retries, timezones and clock changes.
+  const result = zipSync(files, { level: 0, mtime: new Date(1980, 0, 1) });
   if (result.length > SCENE_LIMITS.draftBytes) throw new Error('此导入尚不能完整备份（草稿上限 8 MiB），请先保存文档');
   return result;
 }

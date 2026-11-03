@@ -47,7 +47,9 @@ describe('Canvas native Scene session', () => {
     second.session.redo(); await second.session.save(); expect(second.host.stageResource).toHaveBeenCalledTimes(1);
   });
   it.each(['upload', 'CAS', 'reference'])('retains the original draft and pending model after %s failure', async failure => {
+    vi.useFakeTimers({toFake: ['Date']}); vi.setSystemTime(new Date(2026, 0, 1, 12, 0, 0));
     const {session, host} = fixture(); await session.importFile(file()); const draft = session.captureDraft();
+    vi.setSystemTime(new Date(2026, 0, 1, 12, 0, 4));
     if (failure === 'upload') vi.mocked(host.stageResource).mockRejectedValueOnce(new Error('offline upload'));
     if (failure === 'CAS') vi.mocked(host.saveContent).mockRejectedValueOnce(new Error('base revision conflict'));
     if (failure === 'reference') vi.mocked(host.stageResource).mockResolvedValueOnce({kind: 'canvas-resource', hash: 'sha256:incorrect', sizeBytes: bytes.length, mediaType: 'model/gltf-binary'});
