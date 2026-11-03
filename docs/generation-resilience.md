@@ -12,6 +12,7 @@ An unavailable auxiliary operation must not discard an editable draft. A complet
 | Page previews | Final source may be submitted without separate publication calls. Previously published pages are retained from their saved source and revalidated if omitted by a later candidate. Missing planned work remains visible as a warning. |
 | Visual review | Continue attempting real inspection and refinement. Unavailable inspection, invalid reviewer output, or unresolved findings yield an explicitly unreviewed draft. Successful inspection after recovery clears resolved review warnings. |
 | Final submission | After repair attempts, use an already validated candidate if one exists, retain warnings, and run the normal final artifact checks. Never manufacture a substitute artifact. |
+| Copilot native Scene/Poster submission and image review | Permit only that session's dedicated submission tool, preserving managed approval requirements. If the session becomes idle without an accepted result, allow one repair turn in the same pinned session and original timeout/cancellation budget. Text alone never counts as a submitted artifact or image review; rejected operations retain their validation diagnostics. |
 | Progress notification | A failing presentation callback cannot cancel durably saved work. Storage failures remain terminal. |
 
 Warnings survive streaming, saved generation history, checkpoint recovery, and Desktop transport. The UI shows completed and skipped counts separately and labels the result “Completed with warnings”. `generation.finished` logs the final skipped count and allowlisted warning codes, including completed-checkpoint replays.
@@ -25,3 +26,24 @@ Warnings survive streaming, saved generation history, checkpoint recovery, and D
 - Failure to stop owned processes or clear isolated credential state.
 
 These conditions cannot safely be relabeled as successful generation. Existing checkpoints remain available wherever persistence succeeded.
+
+## Live native submission acceptance
+
+The opt-in native quality harness can use an existing authorized GitHub CLI account
+with Copilot access (or `CANVAS_COPILOT_TEST_TOKEN` supplied privately). This case
+uses the original prompt `创建一张3D的户型图，300平`, real model inference,
+the local HTTP native renderer, and screenshot-informed review:
+
+```powershell
+$env:CANVAS_NATIVE_PROVIDER = 'copilot'
+$env:CANVAS_NATIVE_TEST_MODEL = 'gpt-5.6-sol'
+$env:CANVAS_NATIVE_QUALITY_SCENARIO = 'floor-plan-300'
+pnpm --filter @societas/browser-runner build
+pnpm exec tsx scripts/verify_native_generation_quality_live.ts
+```
+
+Results, source identity, editable documents, checkpoints, review feedback and PNGs
+are retained under `output/native-generation-quality-live/`. Credentials are kept
+in memory. This does not exercise production OAuth or certify physical dimensions;
+inspect the rendered result before treating the run as accepted. Omitting
+`CANVAS_NATIVE_PROVIDER` preserves the OpenAI-compatible local-model path.
