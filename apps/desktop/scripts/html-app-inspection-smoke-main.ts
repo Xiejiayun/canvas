@@ -34,10 +34,10 @@ async function run() {
   const fixture: HtmlPrototypeDocument = { schemaVersion: 1, kind: "html", prototypeId: "desktop-inspection", name: "Desktop inspection", preset: "web", entrypoint: "index.html",
     defaultViewport: { width: 1280, height: 800 }, createdAt: "2026-09-14", updatedAt: "2026-09-14",
     files: [
-      { path: "index.html", content: `<!doctype html><html lang="en"><head><title>Priorities</title><style>body{font:18px system-ui;margin:0;padding:36px;color:#183d33;background:#f8f8f2}form{display:grid;gap:14px;max-width:400px}input,button,a{font:inherit;padding:12px}h1{font-size:42px}a{display:block}</style></head><body><h1>Clear priorities</h1><form><label for="name">Your name</label><input id="name"><button id="submit">Save priority</button></form><a id="navigate" href="detail.html">Open detail</a><script>
+      { path: "index.html", content: `<!doctype html><html lang="en"><head><title>Priorities</title><style>body{font:18px system-ui;margin:0;padding:36px;color:#183d33;background:#f8f8f2}form{display:grid;gap:14px;max-width:400px}input,button,a{font:inherit;padding:12px}h1{font-size:42px}a{display:block}</style></head><body><h1>Clear priorities</h1><form><label for="name">Your name</label><input id="name"><label for="owner">Owner</label><select id="owner" onchange="document.querySelector('#chosen').textContent=this.value"><option value="lin">Lin</option><option value="zhou">Zhou</option><option value="">Unassigned</option><option value="disabled" disabled>Unavailable</option><option value="hidden-css" style="display:none">Hidden</option><optgroup label="Hidden group" style="display:none"><option value="hidden-group">Hidden group</option></optgroup></select><p id="chosen">lin</p><button id="submit">Save priority</button></form><a id="navigate" href="detail.html">Open detail</a><script>
       let parentBlocked=false,storageBlocked=false;try{void parent.document.cookie}catch{parentBlocked=true}try{void localStorage.length}catch{storageBlocked=true}
       if(!parentBlocked||!storageBlocked||typeof require!=='undefined'||typeof process!=='undefined'||typeof window.canvasDesktop!=='undefined')throw Error('Desktop isolation failed');
-      document.querySelector('form').onsubmit=event=>{event.preventDefault();if(!event.isTrusted)throw Error('Expected native trusted input');document.querySelector('h1').textContent='Saved for '+document.querySelector('#name').value;};
+      document.querySelector('form').onsubmit=event=>{event.preventDefault();if(!event.isTrusted)throw Error('Expected native trusted input');document.querySelector('h1').textContent='Saved for '+document.querySelector('#name').value+' / '+document.querySelector('#owner').value;};
       </script></body></html>` },
       { path: "detail.html", content: '<!doctype html><html lang="en"><head><title>Details</title></head><body><h1>Priority details</h1><p>The local flow completed.</p></body></html>' },
     ] };
@@ -49,9 +49,9 @@ async function run() {
   const reports = [];
   for (const width of [1280, 390]) {
     trace(`Inspect ${width}px`);
-    const result = await inspector.inspect({ ...input(fixture, width), probes: [{ type: "fill", selector: "#name", value: "Canvas" }, { type: "click", selector: "#submit" }, { type: "press", selector: "#name", key: "Enter" }, { type: "click", selector: "#navigate" }] });
+    const result = await inspector.inspect({ ...input(fixture, width), probes: [{ type: "fill", selector: "#name", value: "Canvas" }, { type: "select", selector: "#owner", value: "zhou", expect: { selector: "#chosen", state: "text", value: "zhou" } }, { type: "click", selector: "#submit", expect: { selector: "h1", state: "text", value: "Saved for Canvas / zhou" } }, { type: "select", selector: "#owner", value: "", expect: { selector: "#owner", state: "value", value: "" } }, { type: "press", selector: "#name", key: "Enter", expect: { selector: "h1", state: "text", value: "Saved for Canvas /" } }, { type: "click", selector: "#navigate" }] });
     trace(`Inspected ${width}px`);
-    assert.equal(result.interactiveControls, 3);
+    assert.equal(result.interactiveControls, 4);
     assert.deepEqual(result.findings.filter(finding => finding.severity === "error"), []);
     assert.ok(result.probes.every(probe => probe.status === "passed"));
     assert.equal(result.screenshots.length, result.probes.length + 1);
@@ -61,6 +61,9 @@ async function run() {
     reports.push({ width, probes: result.probes, screenshots: result.screenshots.map(({ label, width, height, sha256 }) => ({ label, width, height, sha256 })) });
     assert.equal(BrowserWindow.getAllWindows().length, 0);
   }
+  const invalidOption = await inspector.inspect({ ...input(fixture, 390), probes: ["disabled", "hidden-css", "hidden-group"].map(value => ({ type: "select", selector: "#owner", value })) });
+  assert.deepEqual(invalidOption.probes.map(probe => probe.status), ["failed", "failed", "failed"]);
+  assert.ok(invalidOption.findings.some(finding => finding.code === "interaction_failed"));
   let networkRequests = 0;
   const network = createServer((_request, response) => { networkRequests++; response.end("unexpected"); });
   await new Promise<void>(resolve => network.listen(0, "127.0.0.1", resolve));

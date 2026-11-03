@@ -28,6 +28,17 @@ test("HTML inspection accepts bounded outcome assertions and rejects executable 
   }
 });
 
+test("native-select probes accept exact bounded option values without executable fields", () => {
+  for (const value of ["zhou", "", "a'\";not-code"]) {
+    const probes = [{ type: "select", selector: "#assignee", value, expect: { selector: "#assignee", state: "value", value } }];
+    assert.deepEqual(parseHtmlAppInspectionRequest({ ...request, probes }).probes, probes);
+  }
+  for (const probe of [{ type: "select", selector: "#assignee" }, { type: "select", selector: "#assignee", value: ["zhou"] },
+    { type: "select", selector: "#assignee", value: "x".repeat(1001) }, { type: "select", selector: "#assignee", value: "zhou", script: "true" }]) {
+    assert.throws(() => parseHtmlAppInspectionRequest({ ...request, probes: [probe] }));
+  }
+});
+
 test("HTML inspection binds every ordered interaction screenshot and permits proportional image scaling", () => {
   const png = Buffer.alloc(24), digest = `sha256:${"a".repeat(64)}`;
   const screenshot = { mediaType: "image/png", bytes: png.length, base64: png.toString("base64"), sha256: digest, width: 312, height: 675 };
@@ -35,6 +46,7 @@ test("HTML inspection binds every ordered interaction screenshot and permits pro
     screenshots: ["initial", "after-probe-1", "after-probes"].map(label => ({ ...screenshot, label })),
     probes: [{ type: "click", selector: "#start", status: "passed", expect: { selector: "#form", state: "visible" } }, { type: "click", selector: "#finish", status: "passed" }], rendererVersion: "fixture" };
   assert.equal(parseHtmlAppInspection(inspection).screenshots.length, 3);
+  assert.equal(parseHtmlAppInspection({ ...inspection, probes: [{ ...inspection.probes[0], type: "select" }, inspection.probes[1]] }).probes[0]!.type, "select");
   assert.deepEqual(parseHtmlAppInspection(inspection).probes[0]!.expect, { selector: "#form", state: "visible" });
   const invalidExpectation = { ...inspection, probes: [{ ...inspection.probes[0], status: "failed", failureCode: "invalid_expectation" }, inspection.probes[1]] };
   assert.equal(parseHtmlAppInspection(invalidExpectation).probes[0]!.failureCode, "invalid_expectation");

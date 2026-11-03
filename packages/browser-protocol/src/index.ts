@@ -120,6 +120,7 @@ export type HtmlAppInspectionExpectation =
 export type HtmlAppInspectionProbe = (
   | { type: "click"; selector: string }
   | { type: "fill"; selector: string; value: string }
+  | { type: "select"; selector: string; value: string }
   | { type: "press"; selector: string; key: typeof HTML_APP_INSPECTION_KEYS[number] }
 ) & { expect?: HtmlAppInspectionExpectation };
 
@@ -463,7 +464,7 @@ export function parseHtmlAppInspectionRequest(value: unknown): HtmlAppInspection
     const type = text(probe, "type", path, 12), selector = text(probe, "selector", path, 300);
     const expectation = probe["expect"] === undefined ? {} : { expect: parseHtmlAppInspectionExpectation(probe["expect"], `${path}.expect`) };
     if (type === "click") { closed(probe, ["type", "selector", "expect"], path); return { type, selector, ...expectation }; }
-    if (type === "fill") {
+    if (type === "fill" || type === "select") {
       closed(probe, ["type", "selector", "value", "expect"], path);
       if (typeof probe["value"] !== "string" || probe["value"].length > 1_000) fail(`${path}.value`, "must be a string of at most 1000 characters");
       return { type, selector, value: probe["value"], ...expectation };
@@ -474,7 +475,7 @@ export function parseHtmlAppInspectionRequest(value: unknown): HtmlAppInspection
       if (!HTML_APP_INSPECTION_KEYS.includes(key as typeof HTML_APP_INSPECTION_KEYS[number])) fail(`${path}.key`, "is unsupported");
       return { type, selector, key: key as typeof HTML_APP_INSPECTION_KEYS[number], ...expectation };
     }
-    return fail(`${path}.type`, "must be click, fill or press");
+    return fail(`${path}.type`, "must be click, fill, select or press");
   });
   return { schemaVersion: 1, inspectionId: text(input, "inspectionId", "$", 200), htmlBase64: encoded.value, htmlBytes,
     htmlContentHash: digest(input, "htmlContentHash", "$"), viewport: inspectionViewport(input["viewport"], "$.viewport"), probes,
@@ -512,7 +513,7 @@ export function parseHtmlAppInspection(value: unknown): HtmlAppInspection {
     const path = `$.probes[${index}]`, probe = record(raw, path);
     closed(probe, ["type", "selector", "expect", "status", "failureCode", "message"], path);
     const type = text(probe, "type", path, 12), status = text(probe, "status", path, 12);
-    if (type !== "click" && type !== "fill" && type !== "press") fail(`${path}.type`, "is unsupported");
+    if (type !== "click" && type !== "fill" && type !== "select" && type !== "press") fail(`${path}.type`, "is unsupported");
     if (status !== "passed" && status !== "failed") fail(`${path}.status`, "is unsupported");
     if (probe["failureCode"] !== undefined && (probe["failureCode"] !== "invalid_expectation" || status !== "failed" || probe["expect"] === undefined)) fail(`${path}.failureCode`, "requires a failed outcome assertion with invalid_expectation");
     return { type, selector: text(probe, "selector", path, 300), status,

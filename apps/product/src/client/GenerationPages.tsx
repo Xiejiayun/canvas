@@ -15,21 +15,23 @@ const PagePreview = memo(function PagePreview({ document, title }: { document: H
 
 export function GenerationPages({ prototype }: { prototype: Prototype }) {
   const pages = prototype.generationPages ?? [];
+  const entryPreview = pages.length === 1 && pages[0]?.scope === "entrypoint";
   const failed = prototype.status === "failed" || prototype.status === "interrupted";
   const readyCount = pages.filter((page) => page.document !== undefined).length;
   const steps = prototype.generationSteps ?? [];
   const activeTask = steps.find((step) => step.status === "active")?.label ?? prototype.generationLabel;
-  return <section className={`generation-pages nodrag${failed ? " failed" : ""}`} style={prototypeSize(prototype)} aria-label="Pages being generated">
-    {failed ? <span className="sr-only">{readyCount} of {pages.length} pages ready</span> : <div className="generation-pages-progress">
-      <div className="generation-pages-counts" role="status"><strong>{readyCount} of {pages.length} pages ready</strong>{steps.length === 0 ? null : <span>{steps.filter((step) => step.status === "complete").length} of {steps.length} steps complete{steps.some((step) => step.status === "skipped") ? ` · ${steps.filter((step) => step.status === "skipped").length} skipped` : null}</span>}</div>
-      <progress value={readyCount} max={pages.length} aria-label="Pages ready" />
+  const previewStatus = entryPreview ? "App draft preview · Not yet approved" : `${readyCount} of ${pages.length} pages ready`;
+  return <section className={`generation-pages nodrag${failed ? " failed" : ""}`} style={prototypeSize(prototype)} aria-label={entryPreview ? "App draft being generated" : "Pages being generated"}>
+    {failed ? <span className="sr-only">{previewStatus}</span> : <div className="generation-pages-progress">
+      <div className="generation-pages-counts" role="status"><strong>{previewStatus}</strong>{steps.length === 0 ? null : <span>{steps.filter((step) => step.status === "complete").length} of {steps.length} steps complete{steps.some((step) => step.status === "skipped") ? ` · ${steps.filter((step) => step.status === "skipped").length} skipped` : null}</span>}</div>
+      {entryPreview ? null : <progress value={readyCount} max={pages.length} aria-label="Pages ready" />}
       <GenerationActivity prototype={prototype} />
     </div>}
     {failed ? <p className="generation-pages-failure" role="status"><strong>{prototype.generationRecovery?.status === "running" ? "Checking generation" : "Generation stopped"}</strong><span>{prototype.generationLabel ?? "The request could not be completed."}</span></p> : null}
     <div className="generation-page-row">
       {pages.map((page, index) => {
         const size = generationPageSize(prototype, page);
-        const label = page.document !== undefined ? "Ready" : failed ? "Not completed" : page.status === "active" ? "Creating" : page.status === "complete" ? "Preparing preview" : "Waiting";
+        const label = page.document !== undefined ? entryPreview ? "Draft entry view" : "Ready" : failed ? "Not completed" : page.status === "active" ? "Creating" : page.status === "complete" ? "Preparing preview" : "Waiting";
         return <article className={`generation-page ${page.document !== undefined ? "ready" : page.status}`} key={page.id} data-generation-page={page.id} data-page-status={page.status} style={{ width: size.width }}>
           <header><strong><span>{index + 1}</span>{page.title}</strong><small>{label}</small></header>
           <div className="generation-page-content" style={size}>

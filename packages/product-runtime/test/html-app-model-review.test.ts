@@ -133,7 +133,115 @@ test("a mobile interaction failure supplies its after-action image as the page r
 });
 
 test("cross-page probes cannot skip the current page's independent review", async () => {
-  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(2, "prototype"), inspector(), async () => JSON.stringify({ approved: true, feedback: "Probe another page.", probes: [{ entrypoint: "page-1.html", width: 390, type: "click", selector: "#book", value: null, key: null }] })), /different App page/u);
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(2, "prototype"), inspector(), async () => JSON.stringify({ approved: true, feedback: "Probe another page.", probes: [{ entrypoint: "page-1.html", width: 390, type: "click", selector: "#book", value: null, key: null }] })), error => error instanceof HtmlAppReviewUnavailableError && error.cause instanceof Error && /different App page/u.test(error.cause.message));
+});
+
+test("model review forwards native option values and still requires the saved primary result", async () => {
+  const actions: unknown[] = [];
+  const result = await reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), inspector({ interactive: true, observe: input => { if (input.probes?.length) actions.push(input.probes); } }), async (prompt, schema, images) => {
+    assert.match(prompt, /native single-select.*enabled option value/);
+    const types = (schema.properties as { probes: { items: { properties: { type: { enum: string[] } } } } }).probes.items.properties.type.enum;
+    assert.ok(types.includes("select"));
+    return images.some(image => image.label === "after-probes") ? approved("The reassigned task appears under the new owner after saving.") : JSON.stringify({ approved: false, feedback: "Verify reassignment and saving.", probes: [
+      { entrypoint: "index.html", width: 390, type: "select", selector: "#assignee", value: "zhou", key: null, expect: { selector: "#assignee", state: "value", value: "zhou" } },
+      { entrypoint: "index.html", width: 390, type: "click", selector: "#save", value: null, key: null, expect: { selector: "#zhou-task", state: "visible", value: null } },
+    ] });
+  });
+  assert.deepEqual(actions, [[
+    { type: "select", selector: "#assignee", value: "zhou", expect: { selector: "#assignee", state: "value", value: "zhou" } },
+    { type: "click", selector: "#save", expect: { selector: "#zhou-task", state: "visible" } },
+  ]]);
+  assert.equal(result.approved, true);
+  for (const value of [null, "x".repeat(1001)]) await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), inspector(), async () => JSON.stringify({ approved: false, feedback: "Invalid selection", probes: [
+    { entrypoint: "index.html", width: 390, type: "select", selector: "#assignee", value, key: null, expect: null },
+  ] })), HtmlAppReviewUnavailableError);
+});
+
+const bookingProbe = (selector: string) => JSON.stringify({ approved: false, feedback: "The result still needs a rendered check on this source.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector, value: null, key: null,
+  expect: { selector: "#status", state: "text", value: "Booking confirmed locally" } }] });
+
+test("an incomplete primary-flow review can request one follow-up without regenerating the App", async () => {
+  let generations = 0, reviews = 0;
+  const hashes: string[] = [];
+  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000,
+    htmlAppInspector: inspector({ interactive: true, observe: input => hashes.push(input.htmlContentHash) }),
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      let response: string;
+      if (isHtmlDesignRequest(body)) response = JSON.stringify(htmlDesignBriefFixture());
+      else if (body.text?.format?.name === "canvas_html_visual_review") {
+        reviews++;
+        if (reviews === 3) assert.equal(body.text.format.schema.properties.probes.maxItems, 0, "The final review must disallow more actions");
+        response = reviews < 3 ? bookingProbe(reviews === 1 ? "#open" : "#book") : approved("The complete booking result is verified.");
+      } else { generations++; response = JSON.stringify(htmlAppResponse()); }
+      return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text: response }] }] }), { status: 200 });
+    },
+  });
+  const result = await provider.generate({ kind: "web", prototypeId: "follow-up-review", intent: "Make a complete booking App", now: "2026-09-14" });
+  assert.equal(generations, 1);
+  assert.equal(reviews, 3);
+  assert.equal(hashes.length, 4, "Two initial viewports plus two independent interaction batches");
+  assert.equal(new Set(hashes).size, 1, "All review evidence must match the unchanged source");
+  assert.deepEqual(result.progress?.warnings ?? [], []);
+  assert.equal(result.progress?.steps.find(step => step.id === "review")?.status, "complete");
+});
+
+for (const invalidExpectation of [true, false]) {
+  test(`a follow-up ${invalidExpectation ? "corrects an invalid expectation" : "cannot erase a real interaction failure"} on unchanged source`, async () => {
+    let batches = 0, requests = 0;
+    const base = inspector({ interactive: true });
+    const result = await reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), { async inspect(input) {
+      const result = await base.inspect(input);
+      if (input.probes?.length && ++batches === 1) {
+        result.probes = result.probes.map(probe => ({ ...probe, status: "failed", ...(invalidExpectation ? { failureCode: "invalid_expectation" as const } : {}), message: invalidExpectation ? "Already true before action" : "Booking did not save" }));
+        result.findings = [{ severity: invalidExpectation ? "warning" : "error", code: invalidExpectation ? "interaction_expectation_invalid" : "interaction_failed", message: invalidExpectation ? "Already true before action" : "Booking did not save" }];
+      }
+      return result;
+    } }, async (prompt, schema) => {
+      requests++;
+      if (requests === 2 && !invalidExpectation) {
+        assert.equal((schema.properties as { probes: { maxItems: number } }).probes.maxItems, 0, "A real failure cannot be hidden by repeating even the same batch");
+        assert.match(prompt, /Booking did not save/);
+        return approved("The reviewer overlooked the failure.");
+      }
+      if (requests === 2) assert.match(prompt, /fresh, complete follow-up batch on the SAME source/);
+      if (requests === 3) {
+        assert.equal((schema.properties as { probes: { maxItems: number } }).probes.maxItems, 0);
+        if (!invalidExpectation) assert.match(prompt, /Booking did not save/);
+        return approved("The last action worked.");
+      }
+      return bookingProbe(requests === 1 ? "#open" : "#book");
+    });
+    assert.equal(batches, invalidExpectation ? 2 : 1);
+    assert.equal(result.approved, invalidExpectation);
+    if (!invalidExpectation) assert.match(result.feedback, /Booking did not save/);
+  });
+}
+
+test("a reviewer that exceeds the follow-up budget stops without another source generation", async () => {
+  let generations = 0, reviews = 0, batches = 0;
+  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "http://model.test/v1", model: "test", protocol: "openai-responses", timeoutMs: 1000,
+    htmlAppInspector: inspector({ interactive: true, observe: input => { if (input.probes?.length) batches++; } }),
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      let response: string;
+      if (isHtmlDesignRequest(body)) response = JSON.stringify(htmlDesignBriefFixture());
+      else if (body.text?.format?.name === "canvas_html_visual_review") { reviews++; response = bookingProbe("#book"); }
+      else { generations++; response = JSON.stringify(htmlAppResponse()); }
+      return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text: response }] }] }), { status: 200 });
+    },
+  });
+  const result = await provider.generate({ kind: "web", prototypeId: "bounded-follow-up", intent: "Make a complete booking App", now: "2026-09-14" });
+  assert.equal(generations, 1);
+  assert.equal(reviews, 3);
+  assert.equal(batches, 2);
+  assert.equal(result.document.kind, "html");
+  assert.equal(result.progress?.warnings?.[0]?.code, "generation_visual_review_unavailable");
+  assert.equal(result.progress?.steps.find(step => step.id === "review")?.status, "skipped");
+});
+
+test("malformed reviewer output is unavailable evidence, not a reason to rewrite valid source", async () => {
+  await assert.rejects(reviewHtmlAppWithModel(multiPageDocument(1), inspector(), async () => "not JSON"), HtmlAppReviewUnavailableError);
 });
 
 test("model approval cannot turn action-only probes into verified prototype outcomes", async () => {

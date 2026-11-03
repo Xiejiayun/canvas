@@ -63,8 +63,9 @@ export interface PrototypeGenerationProgress {
   /** Observed activity only; outputCharacters counts message/tool input text, never reasoning. */
   activity?: { state: "thinking" | "responding" | "tool"; updatedAt: string; outputCharacters: number };
   tools?: Array<{ id: string; name: string; label: string; status: "active" | "complete" | "failed" }>;
-  /** Ordered page readiness. Preview source is sent only when a page changes. */
-  pages?: Array<{ id: string; title: string; entrypoint: string; status: "pending" | "active" | "complete" }>;
+  /** Ordered page readiness, or one entrypoint-only draft (not a complete page plan).
+   * Preview source is sent only when it changes; readiness never means review approval. */
+  pages?: Array<{ id: string; title: string; entrypoint: string; status: "pending" | "active" | "complete"; scope?: "entrypoint" }>;
   pagePreview?: { pageId: string; document: HtmlPrototypeDocument };
 }
 
@@ -557,6 +558,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       let pagePlan: HtmlAppPlannedPage[] | undefined = resumed?.pagePlan;
       let savedCandidate = resumed?.document;
       let resumedCandidate = resumed?.document;
+      let savedPreview = resumed?.progress.pagePreview;
       let checkpointFailed = false;
       const requiredFailure = (error: unknown) => input.signal?.aborted || checkpointFailed || (error instanceof GenerationFailure
         && (error.code === "generation_cancelled" || error.code === "generation_provider_authentication_failed" || error.diagnostic?.httpStatus === 401 || error.diagnostic?.httpStatus === 403));
@@ -569,18 +571,43 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         { id: "compose", label: "Build the App from its design brief", status: nativeHtml && designBrief === undefined ? "pending" : "active" },
         ...(nativeHtml ? [{ id: "review", label: "Review design fit, responsive views and task states", status: visualReview ? "pending" as const : "skipped" as const }] : []),
       ] };
+      if (savedPreview !== undefined && resumed?.progress.pages !== undefined) progress.pages = structuredClone(resumed.progress.pages);
       const composeStep = progress.steps.find(step => step.id === "compose")!;
       const reviewStep = progress.steps.find(step => step.id === "review");
       if (nativeHtml && !visualReview) addGenerationWarning(progress, "generation_visual_review_unavailable", "review");
-      const publish = () => { try { if (nativeHtml) input.onProgress?.(structuredClone(progress)); } catch { /* An optional progress observer cannot stop generation. */ } };
+      const publish = (pagePreview?: PrototypeGenerationProgress["pagePreview"]) => {
+        try { if (nativeHtml) input.onProgress?.({ ...structuredClone(progress), ...(pagePreview === undefined ? {} : { pagePreview: structuredClone(pagePreview) }) }); }
+        catch { /* An optional progress observer cannot stop generation. */ }
+      };
       const saveCheckpoint = async (completedDocument?: PrototypeArtifactDocument) => {
         if (input.onCheckpoint === undefined) return;
         try {
           await input.onCheckpoint(structuredClone({ version: 1, providerId: this.id, prototypeId: input.prototypeId,
-            tasks: progress.steps.map(step => ({ ...step, kind: step.id === "design" ? "analyze" as const : step.id === "review" ? "review" as const : "artifact" as const })), progress,
+            tasks: progress.steps.map(step => ({ ...step, kind: step.id === "design" ? "analyze" as const : step.id === "review" ? "review" as const : "artifact" as const })),
+            progress: { ...progress, ...(savedPreview === undefined ? {} : { pagePreview: savedPreview }) },
             ...(designBrief === undefined ? {} : { designBrief }), ...(pagePlan === undefined ? {} : { pagePlan }),
             ...(savedCandidate === undefined ? {} : { document: savedCandidate }), ...(completedDocument === undefined ? {} : { completedDocument }) }));
         } catch (error) { checkpointFailed = true; throw error; }
+      };
+      const saveCandidate = async (document: PrototypeArtifactDocument) => {
+        const previousCandidate = savedCandidate, previousPreview = savedPreview, previousPages = progress.pages;
+        savedCandidate = document;
+        if (document.kind === "html") {
+          const pageId = "app-entrypoint";
+          progress.pages = [{ id: pageId, title: document.name.trim().slice(0, 1000) || "App draft", entrypoint: document.entrypoint, status: "complete", scope: "entrypoint" }];
+          savedPreview = { pageId, document };
+        }
+        try { await saveCheckpoint(); }
+        catch (error) {
+          savedCandidate = previousCandidate; savedPreview = previousPreview;
+          if (previousPages === undefined) delete progress.pages;
+          else progress.pages = previousPages;
+          throw error;
+        }
+        input.signal?.throwIfAborted();
+        // Publish only after the checkpoint resolves. Review and repair can take
+        // minutes; an available source preview is not a completed or approved App.
+        if (document.kind === "html") publish(savedPreview);
       };
       failProgress = () => { const active = progress.steps.find(step => step.status === "active"); if (active !== undefined) { active.status = "failed"; publish(); } };
       const finish = async (document: PrototypeArtifactDocument): Promise<PrototypeGenerationResult> => {
@@ -647,7 +674,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
           ? outputText(payload as AerialResponse)
           : chatOutputText(payload as ChatCompletionsResponse);
       };
-      publish();
+      publish(savedPreview);
       if (nativeHtml) {
         const planningContext = [
           `User intent: ${input.intent}`,
@@ -722,8 +749,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         try {
           diagnostic.stage = "artifact_validation";
           const document = restoredCandidate ?? buildDocument(JSON.parse(generatedText), input);
-          savedCandidate = document;
-          await saveCheckpoint();
+          await saveCandidate(document);
           let reviewedPagePlan = pagePlan;
           if (document.kind === "html" && pagePlan !== undefined) {
             try {

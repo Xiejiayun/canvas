@@ -4,7 +4,7 @@ import type { HtmlAppInspection, HtmlAppInspectionRequest, UiRenderRequest, UiRe
 import { PDFDocument } from "pdf-lib";
 import { chromium, type Browser } from "playwright";
 
-import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionSource } from "./html-app-inspection.js";
+import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionProbePreparation, inspectionSelectScript, inspectionSource } from "./html-app-inspection.js";
 
 export const UI_RENDERER_VERSION = "canvas-playwright-renderer@1";
 
@@ -297,6 +297,7 @@ export class PlaywrightUiRenderer implements UiRenderer {
           const target = frame.locator(probe.selector);
           if (probe.type === "click") await target.click();
           else if (probe.type === "fill") await target.fill(probe.value);
+          else if (probe.type === "select") { await frame.evaluate(inspectionProbePreparation(probe)); await frame.evaluate(inspectionSelectScript(probe)); }
           else await target.press(probe.key === "Space" ? " " : probe.key);
         },
         screenshot: async () => Buffer.from(await page.screenshot({ type: "png", animations: "disabled", caret: "hide" })),

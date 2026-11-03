@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BrowserWindow, session, type WebFrameMain } from "electron";
 import type { HtmlAppInspectionProbe } from "@societas/browser-protocol";
-import { inspectionSource, inspectHtmlApp, INSPECTION_FRAME_READY_SCRIPT, inspectionProbePreparation, inspectionFillScript } from "@societas/browser-protocol/html-app-inspection";
+import { inspectionSource, inspectHtmlApp, INSPECTION_FRAME_READY_SCRIPT, inspectionProbePreparation, inspectionFillScript, inspectionSelectScript } from "@societas/browser-protocol/html-app-inspection";
 import type { HtmlAppInspector } from "@societas/product-runtime";
 
 const RENDERER_VERSION = "canvas-electron-inspector@1";
@@ -63,6 +63,7 @@ export class ElectronHtmlAppInspector implements HtmlAppInspector {
         const frame = await appFrame();
         const point = await frame.executeJavaScript(inspectionProbePreparation(action)) as { x: number; y: number };
         if (action.type === "fill") { await frame.executeJavaScript(inspectionFillScript(action)); return; }
+        if (action.type === "select") { await frame.executeJavaScript(inspectionSelectScript(action)); return; }
         // CDP input acts on this hidden renderer; sendInputEvent would require OS focus.
         if (action.type === "click") {
           await contents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });

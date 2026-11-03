@@ -19,6 +19,24 @@ const firstPage = { steps: [{ id: "build", label: "Build pages", status: "active
 const started = () => workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 }, kind: "mobile" });
 
 describe("progressive page generation", () => {
+  it("shows an entrypoint draft without implying every App page or review is complete", () => {
+    const update = { ...firstPage, pages: [{ ...pagePlan[0]!, scope: "entrypoint" as const }], steps: [{ id: "review", label: "Reviewing the App", status: "active" as const }] };
+    const progressed = workspaceReducer(started(), { type: "generationProgressed", placeholderId: "pending", phase: update });
+    const prototype = progressed.prototypes[0]!;
+    const markup = renderToStaticMarkup(<BlankView prototype={prototype} />);
+    expect(markup).toContain("App draft preview · Not yet approved");
+    expect(markup).toContain("Draft entry view");
+    expect(markup).not.toContain("1 of 1 pages ready");
+    expect(markup).not.toContain('aria-label="Pages ready"');
+    expect(markup).toContain('inert=""');
+    expect(prototype.status).toBe("generating");
+    prototype.status = "interrupted";
+    const stopped = renderToStaticMarkup(<BlankView prototype={prototype} />);
+    expect(stopped).toContain("Not yet approved");
+    expect(stopped).toContain("Generation stopped");
+    expect(stopped.match(/<iframe /gu)).toHaveLength(1);
+  });
+
   it("renders restored interrupted previews without a generating spinner", () => {
     const progressed = workspaceReducer(started(), { type: "generationProgressed", placeholderId: "pending", phase: firstPage });
     const prototype = progressed.prototypes[0]!;

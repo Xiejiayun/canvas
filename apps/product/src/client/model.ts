@@ -32,7 +32,7 @@ export function mergeGenerationPages(previous: GenerationPage[] | undefined, pro
   const pages = progress.pages.map((page) => {
     const current = previous?.find((candidate) => candidate.id === page.id);
     const document = progress.pagePreview?.pageId === page.id ? progress.pagePreview.document : current?.document;
-    if (current?.title === page.title && current.entrypoint === page.entrypoint && current.status === page.status && current.document === document) return current;
+    if (current?.title === page.title && current.entrypoint === page.entrypoint && current.status === page.status && current.scope === page.scope && current.document === document) return current;
     return { ...page, ...(document === undefined ? {} : { document }) };
   });
   // A resumed attempt can announce a new plan before it repeats the saved page list.

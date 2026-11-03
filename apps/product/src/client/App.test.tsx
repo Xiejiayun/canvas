@@ -181,6 +181,21 @@ describe("prompt artifact routing", () => {
     expect(recommendedPreset("请设计手机端课程页面")).toBe("mobile");
     expect(recommendedPreset("请画移动端登录时序图")).toBe("custom");
   });
+
+  it("keeps responsive websites on the Web preset without mistaking form fields for mobile intent", () => {
+    expect(recommendedPreset("制作青禾家政中文网站交互原型；姓名、手机号、服务地址必填；桌面和390像素手机都应自然可用")).toBe("web");
+    expect(recommendedPreset("制作预约网站，支持移动端和桌面端，手机号为11位")).toBe("web");
+    expect(recommendedPreset("制作网站的手机号校验页面，桌面和移动端可用")).toBe("web");
+    expect(recommendedPreset("制作手机验证码页面的网页原型")).toBe("web");
+    expect(recommendedPreset("Build a responsive booking website with mobile support and an Android download link")).toBe("web");
+    expect(recommendedPreset("Design registration UI screens with a phone number field")).toBe("web");
+    expect(recommendedPreset("设计注册原型，包含姓名和手机号")).toBe("web");
+    expect(recommendedPreset("Design studios booking UI screens")).toBe("web");
+    expect(recommendedPreset("Create a mobile booking app with a link to our website")).toBe("mobile");
+    expect(recommendedPreset("请制作手机端课程页面，链接到官方网站")).toBe("mobile");
+    expect(recommendedPreset("Design an iOS app using a website as reference")).toBe("mobile");
+    expect(recommendedPreset("Create a mobile website for event check-in")).toBe("mobile");
+  });
 });
 
 describe("renderer acceptance access boundary", () => {
