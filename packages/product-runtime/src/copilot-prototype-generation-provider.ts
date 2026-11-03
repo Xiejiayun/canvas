@@ -4,7 +4,7 @@ import { NATIVE_REVIEW_INSTRUCTIONS, NATIVE_REVIEW_SCHEMA, nativeArtifactReviewP
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { AssistantMessageEvent, CopilotClient, CopilotClientOptions, CopilotSession, SessionConfig, SessionEventHandler, Tool } from "@github/copilot-sdk";
+import type { AssistantMessageEvent, CopilotClient, CopilotClientOptions, CopilotSession, PermissionHandler, SessionConfig, SessionEventHandler, Tool } from "@github/copilot-sdk";
 import { renderHtmlPrototypeHtml, validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
 
 import { canvasResearchAgents, canvasToolPolicy, CANVAS_NATIVE_TOOLS, GITHUB_RESEARCH_TOOLS, nativeToolName } from "./copilot-tool-policy.js";
@@ -294,6 +294,23 @@ function terminalJson(content: string | undefined): string {
   return (content ?? "").trim().replace(/^```(?:json)?\s*/u, "").replace(/\s*```$/u, "").trim();
 }
 
+/** Native tools only validate a pinned in-memory result; other capabilities stay denied. */
+function nativeSubmissionPermission(toolName: string, signal: AbortSignal, onInteraction?: NativeArtifactEditInput["onInteraction"]): PermissionHandler {
+  let declined = false;
+  return async request => {
+    const reject = () => ({ kind: "reject" as const, feedback: "Only this session's native submission tool is allowed; managed approval must be explicit." });
+    if (declined || signal.aborted || request.kind !== "custom-tool" || request.toolName !== toolName
+      || "requestSandboxBypass" in request && request.requestSandboxBypass) return reject();
+    if (!request.managedApprovalRequired) return { kind: "approve-once" };
+    if (onInteraction === undefined) return reject();
+    try {
+      const decision = await onInteraction({ kind: "permission", toolName, description: "Submit the requested native Canvas operation batch for document and scope validation." });
+      if (signal.aborted || decision.kind !== "permission" || !decision.approved) { declined = true; return reject(); }
+      return { kind: "approve-once", approvedInteractively: true };
+    } catch { declined = true; return reject(); }
+  };
+}
+
 interface PlannedTask { label: string; kind: "analyze" | "web-search" | "research" | "workspace" | "review" | "artifact" }
 
 function plannedTasks(value: unknown): PlannedTask[] {
@@ -423,8 +440,14 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           }
         } };
       const session = await context.createSession({ model: this.#options.model, tools: [submit], availableTools: [submit.name],
-        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, systemMessage: { mode: "replace", content: NATIVE_EDIT_INSTRUCTIONS }, streaming: false });
+        onPermissionRequest: nativeSubmissionPermission(submit.name, context.signal, input.onInteraction),
+        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false,
+        systemMessage: { mode: "replace", content: `${NATIVE_EDIT_INSTRUCTIONS}\nSubmit the JSON envelope by calling submit_canvas_native_edit. A text response does not submit an edit. Correct rejected arguments against the same pinned document until the tool accepts one batch.` }, streaming: false });
       await sendCopilotTurn(session, `${prompt}\nSubmit exactly one validated edit with submit_canvas_native_edit.`, context.signal, diagnostics);
+      // An idle turn may contain only text or a rejected tool call. Give the
+      // existing session one repair turn, within the original timeout/signal.
+      if (result === undefined) await sendCopilotTurn(session,
+        `No validated native edit was submitted. ${validationFailure === undefined ? "A text response does not apply operations." : `The last submission failed validation: ${validationFailure.diagnostic?.validationCode}.`}\nUse the same pinned document, allowed scope and original user request. Call submit_canvas_native_edit with corrected summary and operationsJson arguments. Do not return the batch only as text.`, context.signal, diagnostics);
       if (result === undefined) throw validationFailure === undefined
         ? diagnostics.failure("generation_artifact_missing", "artifact_validation", { operation: "native_submit" })
         : diagnostics.failure("generation_artifact_invalid", "artifact_validation", validationFailure.diagnostic);
@@ -453,9 +476,13 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           }
         } };
       const session = await context.createSession({ model: this.#options.model, tools: [submit], availableTools: [submit.name],
-        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, systemMessage: { mode: "replace", content: NATIVE_REVIEW_INSTRUCTIONS }, streaming: false });
+        onPermissionRequest: nativeSubmissionPermission(submit.name, context.signal),
+        enableSkills: false, enableHostGitOperations: false, enableFileHooks: false,
+        systemMessage: { mode: "replace", content: `${NATIVE_REVIEW_INSTRUCTIONS}\nSubmit the review by calling submit_canvas_native_review with approved and feedback. A text response does not record a review. Correct rejected arguments until the tool accepts one review.` }, streaming: false });
       await sendCopilotTurn(session, `${prompt}\nSubmit exactly one review with submit_canvas_native_review.`, context.signal, diagnostics,
         [{ type: "blob", data: input.image.base64, mimeType: "image/png", displayName: `Rendered ${input.selection.kind === "poster" ? input.selection.pageId : "default view"}` }]);
+      if (result === undefined) await sendCopilotTurn(session,
+        "No valid native image review was submitted. Review the same attached PNG against the original request and pinned document. Call submit_canvas_native_review with a boolean approved and nonempty visual feedback. Preserve observed defects; do not assume approval. A text response does not record a review.", context.signal, diagnostics);
       if (result === undefined) throw diagnostics.failure("generation_native_quality_unavailable", "artifact_validation");
       return result;
     }, diagnostics);
