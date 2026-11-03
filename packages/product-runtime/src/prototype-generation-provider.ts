@@ -26,7 +26,8 @@ import { artifactEditRequest, HTML_ARTIFACT_EDIT_SCHEMA, PERSISTED_ARTIFACT_EDIT
 import { GenerationFailure, type GenerationFailureCode, type GenerationFailureDiagnostic } from "./generation-failure.js";
 import { addGenerationWarning, generationWarningContext } from "./generation-warning.js";
 import { reviewHtmlAppWithModel, type HtmlReviewImage } from "./html-app-model-review.js";
-import { HtmlAppReviewUnavailableError } from "./html-app-quality.js";
+import { HtmlAppReviewUnavailableError, htmlAppSourceHash } from "./html-app-quality.js";
+import { applyHtmlAppFileRepair, htmlAppFileRepairPrompt, htmlAppFileRepairSchema, HTML_FILE_REPAIR_INSTRUCTIONS } from "./html-app-file-repair.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
 import { HTML_DESIGN_ASSET_GUIDANCE, materializeHtmlDesignAssets } from "./html-design-assets.js";
 import { HTML_DESIGN_ICON_NAMES } from "./html-design-icon-catalog.js";
@@ -565,6 +566,8 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       let implementationContext = requestContext;
       const visualReview = this.#htmlAppInspector !== undefined && nativeHtml;
       let refinementImages: HtmlReviewImage[] = [];
+      let repairBase: HtmlPrototypeDocument | undefined;
+      let repairFindings: string | undefined;
       let finalFailure: GenerationFailureCode = "generation_artifact_invalid";
       const progress: PrototypeGenerationProgress = { sources: [], ...(resumed?.progress.warnings === undefined ? {} : { warnings: structuredClone(resumed.progress.warnings) }), steps: [
         ...(nativeHtml ? [{ id: "design", label: "Choose a design direction for this product", status: designBrief === undefined ? "active" as const : "complete" as const }] : []),
@@ -616,11 +619,12 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         await saveCheckpoint(document); publish();
         return { document, providerId: this.id, ...(nativeHtml ? { progress } : {}), ...(designBrief === undefined ? {} : { designBrief }), ...(pagePlan === undefined ? {} : { pagePlan }) };
       };
-      const request = async (prompt: string, schemaFormat: { name: string; strict: boolean; schema: unknown }, images: HtmlReviewImage[] = [], phase: "planning" | "page-planning" | "generation" | "review" = "generation"): Promise<string> => {
+      const request = async (prompt: string, schemaFormat: { name: string; strict: boolean; schema: unknown }, images: HtmlReviewImage[] = [], phase: "planning" | "page-planning" | "generation" | "repair" | "review" = "generation"): Promise<string> => {
         prompt = [prompt, generationWarningContext(progress)].filter(Boolean).join("\n\n");
         const instructions = phase === "planning" ? `${HTML_APP_DESIGN_PLANNING_PROMPT}\n${HTML_DESIGN_MEDIA_GUIDANCE}\nAvailable Lucide icon names for this design step: select relevant exact names in visualDirection when they help the task. This is a reference catalog, not content to reproduce in the brief or App. The selected names resolve as canvas-assets/icons/NAME.svg.\n${HTML_DESIGN_ICON_NAMES}`
           : phase === "page-planning" ? "Plan complete pages for a page-design deliverable. Return only the page-plan JSON matching the schema. Each page needs an exact HTML entrypoint, title, content goal, required real content and a deliberate composition. Use the selected visual direction. Include every requested page and preserve existing pages during a narrow edit. Do not write source or add simulated workflows to make the design clickable."
-            : phase === "review" ? `${HTML_APP_REVIEW_GUIDANCE}\nReturn only the review JSON matching the schema. Do not return App source or a new design brief.` : prototypeGenerationInstructions(input);
+            : phase === "review" ? `${HTML_APP_REVIEW_GUIDANCE}\nReturn only the review JSON matching the schema. Do not return App source or a new design brief.`
+              : `${prototypeGenerationInstructions(input)}${phase === "repair" ? `\n${HTML_FILE_REPAIR_INSTRUCTIONS}` : ""}`;
         const referenceParts = (input.referenceImages ?? []).map(image => ({ mediaType: image.mediaType, base64: image.base64, width: image.width, height: image.height, label: `${image.role}: ${image.name}`, entrypoint: "User-supplied image", viewport: undefined }));
         const imageParts = [...referenceParts, ...images];
         const imageDescription = (image: typeof imageParts[number]) => image.viewport === undefined ? `${image.entrypoint}: ${image.width}x${image.height}px, ${image.label}`
@@ -735,11 +739,11 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         resumedCandidate = undefined;
         let generatedText: string;
         try {
-          generatedText = restoredCandidate === undefined ? await request(requestInput, {
+          generatedText = restoredCandidate === undefined ? await request(requestInput, repairBase === undefined ? {
             name: input.artifactEdit?.document.kind === "ui" ? "canvas_ui_artifact" : ui ? "canvas_html_app" : "canvas_diagram_artifact",
             // Persisted artifacts have optional fields and arbitrary ID maps that strict output cannot express.
             strict: input.artifactEdit === undefined, schema: prototypeGenerationSchema(input),
-          }, refinementImages) : JSON.stringify(restoredCandidate);
+          } : { name: "canvas_html_file_repair", strict: true, schema: htmlAppFileRepairSchema(repairBase) }, refinementImages, repairBase === undefined ? "generation" : "repair") : JSON.stringify(restoredCandidate);
         } catch (error) {
           if (requiredFailure(error) || finalFailure !== "generation_visual_review_failed" || savedCandidate === undefined) throw error;
           addGenerationWarning(progress, "generation_visual_review_failed", "review");
@@ -748,7 +752,18 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         }
         try {
           diagnostic.stage = "artifact_validation";
-          const document = restoredCandidate ?? buildDocument(JSON.parse(generatedText), input);
+          let candidate: unknown;
+          if (restoredCandidate === undefined) {
+            candidate = JSON.parse(generatedText);
+            if (repairBase !== undefined) {
+              const repaired = applyHtmlAppFileRepair(repairBase, candidate);
+              candidate = input.artifactEdit !== undefined ? repaired : { name: repaired.name, preset: repaired.preset, defaultViewport: repaired.defaultViewport, entrypoint: repaired.entrypoint, files: repaired.files };
+            }
+          }
+          const document = restoredCandidate ?? buildDocument(candidate, input);
+          if (repairBase !== undefined && document.kind === "html" && htmlAppSourceHash(document) === htmlAppSourceHash(repairBase)) {
+            throw new Error("HTML file repair produced no effective source changes.");
+          }
           await saveCandidate(document);
           let reviewedPagePlan = pagePlan;
           if (document.kind === "html" && pagePlan !== undefined) {
@@ -767,7 +782,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
             let feedback: Awaited<ReturnType<typeof reviewHtmlAppWithModel>>;
             try {
               feedback = await reviewHtmlAppWithModel(document, this.#htmlAppInspector!, (prompt, schema, images) => request(
-                `${input.promptContext?.text ?? ""}\n\nCurrent App source (reference data):\n${generatedText}\n\n${prompt}`,
+                `${input.promptContext?.text ?? ""}\n\nCurrent App source (reference data):\n${JSON.stringify(prototypeModelContextDocument(document))}\n\n${prompt}`,
                 { name: "canvas_html_visual_review", strict: true, schema }, images, "review"), input.signal, { userIntent: input.intent, ...(designBrief === undefined ? {} : { designBrief }), ...(reviewedPagePlan === undefined ? {} : { pagePlan: reviewedPagePlan }) });
             } catch (error) {
               if (requiredFailure(error)) throw error;
@@ -783,7 +798,9 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
                 return await finish(document);
               }
               refinementImages = feedback.images;
-              requestInput = prototypeGenerationRepair(implementationContext, `Rendered design and interaction review:\n${feedback.feedback}`, generatedText);
+              repairBase = document;
+              repairFindings = `Rendered design and interaction review:\n${feedback.feedback}`;
+              requestInput = htmlAppFileRepairPrompt(implementationContext, repairFindings, repairBase);
               composeStep.status = "active"; reviewStep!.status = "pending"; publish();
               continue;
             }
@@ -796,7 +813,10 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
           if (finalFailure !== "generation_visual_review_failed") finalFailure = "generation_artifact_invalid";
           if (attempt === maximumAttempts) break;
           const message = error instanceof Error ? error.message : String(error);
-          requestInput = prototypeGenerationRepair(implementationContext, message, generatedText);
+          if (savedCandidate?.kind === "html") {
+            repairBase = savedCandidate;
+            requestInput = htmlAppFileRepairPrompt(implementationContext, [repairFindings, `Repair validation failed: ${message}`].filter(Boolean).join("\n\n"), repairBase);
+          } else requestInput = prototypeGenerationRepair(implementationContext, message, generatedText);
         }
       }
       if (savedCandidate !== undefined) {

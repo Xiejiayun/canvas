@@ -448,7 +448,11 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       const format = protocol === "openai-responses" ? (body["text"] as { format: Record<string, unknown> }).format : (body["response_format"] as { json_schema: Record<string, unknown> }).json_schema;
       if (isHtmlDesignRequest(body)) { designs++; return response(protocol, htmlDesignBriefFixture()); }
-      if (format["name"] !== "canvas_html_visual_review") return response(protocol, ++artifacts === 1 ? original : refined);
+      if (format["name"] !== "canvas_html_visual_review") {
+        if (++artifacts === 1) return response(protocol, original);
+        const schema = format["schema"] as { properties: { baseSourceHash: { enum: string[] } } };
+        return response(protocol, { ...refined, baseSourceHash: schema.properties.baseSourceHash.enum[0], files: [refined.files[1]], deletedPaths: [] });
+      }
       reviews += 1;
       const content = protocol === "openai-responses" ? (body["input"] as Array<{ content: unknown[] }>)[0]!.content : (body["messages"] as Array<{ content: unknown[] }>)[1]!.content;
       assert.match(JSON.stringify(content), /data:image\/png;base64,cG5n/);
