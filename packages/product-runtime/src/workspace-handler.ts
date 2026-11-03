@@ -12,7 +12,7 @@ import type {
 import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-service";
 import type { BoardSnapshotRecord } from "@societas/persistence-ports";
 import type { ArtifactLibraryRevisionRecord } from "@societas/editable-artifact-contracts";
-import { ArtifactLibraryReadError } from "@societas/persistence-postgres";
+import { ArtifactLibraryReadError, nativeExportHash, type AuthorizedArtifactResource } from "@societas/persistence-postgres";
 import {
   DIAGRAM_TYPES,
   HTML_APP_CSP,
@@ -23,6 +23,7 @@ import {
   type PrototypeArtifactDocument,
   type PrototypeArtifactRecord,
   type PrototypeArtifactRevisionRecord,
+  type PrototypeVariantLineage,
 } from "@societas/prototype-artifacts";
 import {
   buildPromptContextProjection,
@@ -51,10 +52,10 @@ import {
 
 import { parseGenerationImageReferences, resolveGenerationImages, type GenerationImageReader, type GenerationImageReference } from "./generation-image-references.js";
 import { executeDurableGeneration, generationRunView, type GenerationRunRecord, type GenerationRunStore, type SavedGenerationProviderInput } from "./generation-run-store.js";
-import { isNativeGenerationKind, nativeKindForIntent, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
-import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult } from "@societas/editable-artifact-contracts";
+import { isNativeGenerationKind, nativeKindForIntent, nativeGenerationSize, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
+import { readArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding } from "@societas/editable-artifact-contracts";
 import type { GenerationCommitFence } from "./generation-run-store.js";
-import { emptyNativeGenerationDocument, generateNativeArtifact, validateNativeGeneration } from "./native-artifact-generation.js";
+import { emptyNativeGenerationDocument, generateNativeArtifact, validateNativeGeneration, nativeGenerationResources, nativeGenerationVariant, type NativeGenerationInput } from "./native-artifact-generation.js";
 import type { NativeGenerationReviewer } from "./native-generation-review.js";
 
 export interface WorkspaceReadPort {
@@ -64,7 +65,8 @@ export interface WorkspaceReadPort {
 
 export interface WorkspaceProductPort extends WorkspaceReadPort {
   readNativeGeneration?(generationId: string, actorId: string): Promise<ArtifactPlacementMutationResult | undefined>;
-  commitNativeGeneration?(mutation: Extract<ArtifactPlacementMutation, { operation: "create" }>, capabilities: unknown, fence?: GenerationCommitFence): Promise<ArtifactPlacementMutationResult>;
+  commitNativeGeneration?(mutation: Extract<ArtifactPlacementMutation, { operation: "create" }>, capabilities: unknown, fence?: GenerationCommitFence, variant?: PrototypeVariantLineage): Promise<ArtifactPlacementMutationResult>;
+  readNativeGenerationResource?(binding: ArtifactResourceBinding): Promise<AuthorizedArtifactResource>;
   generationRuns?: GenerationRunStore;
   readGenerationImage?: GenerationImageReader["readGenerationImage"];
   getProjectContextRevision(projectId: ID, revisionId: ID): Promise<ProjectContextRevision | undefined>;
@@ -1048,8 +1050,10 @@ export function createWorkspaceReadHandler(
       if (ids.generationId !== run.generationId || ids.prototypeId !== run.prototypeId) return rejection(409, "generation_identity_conflict", "The saved draft does not match this generation.");
       const snapshot = await products.getLatestBoardSnapshot(config.boardId);
       if (snapshot?.document.projectId !== projectId) return rejection(404, "workspace_not_found", "Project workspace was not found.");
+      if (input.variantBaseRevisionId !== undefined && (run.checkpoint?.nativeInput?.variantBase?.revisionId !== input.variantBaseRevisionId
+        || run.checkpoint.nativeInput.modelId !== input.modelId)) return rejection(409, "generation_draft_unavailable", "The saved native source or model does not match this variant.");
       let candidate;
-      try { candidate = validateNativeGeneration(run.checkpoint?.nativeDocument, { kind: input.kind, prototypeId: ids.prototypeId }); }
+      try { candidate = validateNativeGeneration(run.checkpoint?.nativeDocument, { ...run.checkpoint?.nativeInput, kind: input.kind, prototypeId: ids.prototypeId }); }
       catch { return rejection(409, "generation_draft_unavailable", "No valid native draft is available. Resume generation to create one."); }
       const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [candidate], snapshot, false);
       if (incompatible !== undefined) return incompatible;
@@ -1059,7 +1063,9 @@ export function createWorkspaceReadHandler(
         if (execution.run?.status === "completed") return nativeReceipt(execution.run);
         const checkpoint = execution.run?.checkpoint;
         if (checkpoint === undefined) return rejection(409, "generation_draft_unavailable", "The saved native draft is unavailable.");
-        const document = validateNativeGeneration(checkpoint.nativeDocument, { kind: input.kind as NativeGenerationKind, prototypeId: ids.prototypeId });
+        if (input.variantBaseRevisionId !== undefined && (checkpoint.nativeInput?.variantBase?.revisionId !== input.variantBaseRevisionId
+          || checkpoint.nativeInput.modelId !== input.modelId)) return rejection(409, "generation_draft_unavailable", "The saved native source or model does not match this variant.");
+        const document = validateNativeGeneration(checkpoint.nativeDocument, { ...checkpoint.nativeInput, kind: input.kind as NativeGenerationKind, prototypeId: ids.prototypeId });
         const progress = structuredClone(checkpoint.progress);
         delete progress.activity;
         addGenerationWarning(progress, "generation_native_manual_takeover");
@@ -1068,7 +1074,8 @@ export function createWorkspaceReadHandler(
         await execution.beforeCommit?.();
         execution.signal?.throwIfAborted();
         await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: checkpoint.nativeInput?.now ?? document.createdAt,
-          document, resources: [], placement: { placementId: ids.elementId, ...input.anchor, width: input.kind === "poster" ? 540 : 960, height: input.kind === "poster" ? 720 : 640 } }, request.artifactCapabilities, execution.fence);
+          document, resources: nativeGenerationResources(document, checkpoint.nativeInput?.variantBase), placement: { placementId: ids.elementId, ...input.anchor, ...nativeGenerationSize(document.kind) } }, request.artifactCapabilities, execution.fence,
+          checkpoint.nativeInput === undefined ? undefined : nativeGenerationVariant(checkpoint.nativeInput, checkpoint.providerId));
         return nativeReceipt({ ...execution.run!, progress });
       });
     }
@@ -1157,7 +1164,7 @@ export function createWorkspaceReadHandler(
       }
       if (isNativeGenerationKind(input.kind)) {
         const kind = input.kind;
-        if (input.scope !== "project" || input.variantBaseRevisionId !== undefined || input.referenceScenario !== undefined) return rejection(400, "invalid_generation", "Create native documents at Canvas scope; use the native editor for scoped edits.");
+        if ((input.variantBaseRevisionId === undefined ? input.scope !== "project" : input.scope !== "prototype" && input.scope !== "project") || input.referenceScenario !== undefined) return rejection(400, "invalid_generation", "Create native documents at Canvas scope or create an alternative from a saved native source; use the native editor for scoped edits.");
         if (products.commitNativeGeneration === undefined) return rejection(501, "native_generation_unavailable", "Native generation storage is unavailable in this runtime.");
         const seed = emptyNativeGenerationDocument({ kind, prototypeId: "native-preflight", intent: input.intent, now: identity.now() });
         const incompatible = await artifactWriteCompatibility(products, config, request.artifactCapabilities, [seed], snapshot, false);
@@ -1169,6 +1176,16 @@ export function createWorkspaceReadHandler(
           const checkpoint = execution.run?.checkpoint;
           let nativeInput = checkpoint?.nativeInput;
           if (nativeInput === undefined) {
+            let variantBase: NativeGenerationInput["variantBase"];
+            if (input.variantBaseRevisionId !== undefined) {
+              const element = Object.values(snapshot!.document.elements).find(item => isEditablePlacement(item) && item.artifactRevisionId === input.variantBaseRevisionId);
+              const saved = element !== undefined && isEditablePlacement(element) ? await products.readArtifactPlacement?.(projectId, element.artifactId, input.variantBaseRevisionId) : undefined;
+              if (saved === undefined) return rejection(409, "generation_variant_base_missing", "The saved variant source is no longer available on this Canvas.");
+              const source = readArtifactDocument(saved.revision.document);
+              if (source.status !== "supported" || source.document.kind !== kind || source.document.prototypeId !== saved.revision.artifactId
+                || saved.revision.projectId !== projectId || nativeExportHash(source.document) !== `sha256:${saved.revision.contentHash}`) return rejection(409, "generation_variant_kind_conflict", "The saved variant source kind or content does not match the request.");
+              variantBase = { revisionId: saved.revision.revisionId, contentHash: saved.revision.contentHash, document: source.document };
+            }
             const contextId = input.contextRevisionId ?? snapshot!.document.contextRevisionId;
             if (contextId !== snapshot!.document.contextRevisionId) return rejection(409, "generation_context_changed", "Project memory changed before Generation started.");
             const context = await products.getProjectContextRevision(projectId, contextId);
@@ -1182,13 +1199,21 @@ export function createWorkspaceReadHandler(
               promptContext.text += `\nReference data (${pin.label}): ${JSON.stringify(source.revision.document)}`;
             }
             if (input.imageReferences.length) return rejection(422, "native_generation_images_unsupported", "Create Scene/Poster from a text brief, then add media in its native editor. Attached-image generation is not yet supported.");
-            nativeInput = { kind, prototypeId: ids.prototypeId, intent: input.intent, now: identity.now(), promptContext, ...(input.modelId === undefined ? {} : { modelId: input.modelId }) };
+            nativeInput = { kind, prototypeId: ids.prototypeId, intent: input.intent, now: identity.now(), promptContext, ...(input.modelId === undefined ? {} : { modelId: input.modelId }), ...(variantBase === undefined ? {} : { variantBase }) };
             await execution.onCheckpoint?.({ version: 1, providerId: generationProvider.id, prototypeId: ids.prototypeId, tasks: [], progress: { steps: [], sources: [] }, nativeInput });
           }
           let document, providerId = checkpoint?.providerId ?? generationProvider.id, progress = checkpoint?.progress;
           try {
             if (nativeInput.kind !== kind || nativeInput.prototypeId !== ids.prototypeId) throw new Error("Native checkpoint identity does not match the request.");
+            if (nativeInput.variantBase?.revisionId !== input.variantBaseRevisionId || nativeInput.modelId !== input.modelId) throw new Error("Native checkpoint source or model does not match the request.");
+            const base = nativeInput.variantBase;
+            const bindings = base === undefined ? [] : nativeGenerationResources(base.document, base);
             const generated = await generateNativeArtifact(generationProvider, { ...nativeInput,
+              readResource: async resource => {
+                const binding = bindings.find(item => item.hash === resource.hash);
+                if (binding === undefined || products.readNativeGenerationResource === undefined) throw new Error("The pinned native resource is unavailable.");
+                return products.readNativeGenerationResource(binding);
+              },
               ...(checkpoint === undefined ? {} : { resumeCheckpoint: checkpoint }),
               ...(execution.onCheckpoint === undefined ? {} : { onCheckpoint: execution.onCheckpoint }),
               ...(nativeGenerationReviewer === undefined ? {} : { reviewer: nativeGenerationReviewer }),
@@ -1201,8 +1226,8 @@ export function createWorkspaceReadHandler(
           }
           await execution.beforeCommit?.();
           execution.signal?.throwIfAborted();
-          const saved = await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: nativeInput.now, document, resources: [],
-            placement: { placementId: ids.elementId, ...input.anchor, width: kind === "poster" ? 540 : 960, height: kind === "poster" ? 720 : 640 } }, request.artifactCapabilities, execution.fence);
+          const saved = await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: nativeInput.now, document, resources: nativeGenerationResources(document, nativeInput.variantBase),
+            placement: { placementId: ids.elementId, ...input.anchor, ...nativeGenerationSize(kind) } }, request.artifactCapabilities, execution.fence, nativeGenerationVariant(nativeInput, providerId));
           if (saved.placement === null || saved.revision === undefined || saved.artifact === undefined) throw new Error("Native generation was not placed.");
           return { statusCode: 201, body: { schemaVersion: 1, boardId: config.boardId, boardRevision: saved.boardRevision, contextRevisionId: snapshot!.document.contextRevisionId,
             generation: { generationId: ids.generationId, status: "completed", provider: providerId, progress, intent: input.intent, kind, scope: input.scope, createdAt: nativeInput.now },

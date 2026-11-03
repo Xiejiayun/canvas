@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import { recoverableLazy } from "./recoverable-lazy";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts";
-import { nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
+import { nativeKindForIntent, nativeGenerationSize, isNativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
 import { persistDesktopNativeGeneration } from "./desktop-native-generation";
 import type { ArtifactReferencePin, ProjectContextRevision } from "@societas/project-context";
 
@@ -969,9 +969,11 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const attempt = { sessionId: state.sessionId };
     variantGenerationAttempt.current = attempt;
     setVariantGenerationSession(state.sessionId);
-    const size = prototypeSize(selected);
+    const sourceSize = prototypeSize(selected);
+    // A resized source does not change the dimensions of newly generated cards.
+    const size = isNativeGenerationKind(selected.kind) ? nativeGenerationSize(selected.kind) : sourceSize;
     const planned = [...state.prototypes];
-    let preferredAnchor = { x: selected.x + size.width + 96, y: selected.y };
+    let preferredAnchor = { x: selected.x + sourceSize.width + 96, y: selected.y };
     void (async () => {
       try {
         const { models } = await workflows.listModels(state.projectId!);
@@ -985,7 +987,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         const variants = models.slice(0, 2).map((model) => {
           const placeholderId = nextClientId("variant");
           const anchor = nextAutomaticPrototypeAnchor(planned, preferredAnchor, size);
-          planned.push({ ...selected, id: placeholderId, artifactId: placeholderId, boardElementId: undefined, x: anchor.x, y: anchor.y });
+          planned.push({ ...selected, ...size, id: placeholderId, artifactId: placeholderId, boardElementId: undefined, x: anchor.x, y: anchor.y });
           preferredAnchor = { x: anchor.x + size.width + 96, y: anchor.y };
           dispatch({ type: "generationStarted", placeholderId, anchor, label: `${selected.title} · ${model.displayName}`, size });
           return { model, placeholderId, anchor };

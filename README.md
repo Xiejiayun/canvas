@@ -41,6 +41,12 @@ and APIs for workflow and agent integrations.
   choose **Open saved draft** to continue in the native editor without another
   model call. Failed checks remain visible; saving the draft does not certify
   its quality. The existing candidate becomes one recoverable, editable version.
+  In signed-in Web, select a saved Poster or Scene and choose **2 variants**
+  with two enabled models. Each alternative starts from that fixed version,
+  including existing images, uploaded fonts and imported GLBs, and saves an
+  independent resource manifest and source/model lineage. Save and close the
+  native editor first. Retry or manual takeover retains the same source even
+  if its original head changes; generation cannot invent new resource bytes.
 - **Edit the actual artifact.** Change page content and styling visually, edit
   source files, or ask Canvas for a scoped change. Preview interactions in a
   sandbox and select desktop/mobile viewports and device frames.

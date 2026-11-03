@@ -43,8 +43,8 @@ it.each(["poster", "scene"] as const)("rechecks the open %s editor after model d
         if (request.method === "POST" && path.endsWith("/generations")) {
           let text = ""; for await (const chunk of request) text += chunk.toString();
           generations.push(JSON.parse(text) as Record<string, unknown>);
-          // Admission is this test's boundary. Native generation remains a
-          // separate capability; never fabricate successful native variants.
+          // Admission is this test's boundary. Actual native variant generation,
+          // resources and recovery are covered by the real Product E2E harness.
           response.statusCode = 400; response.end(JSON.stringify({ rejection: { code: "fixture_generation_boundary", message: "Reached the controlled generation boundary." } })); return;
         }
         response.statusCode = 404; response.end(JSON.stringify({ rejection: { code: "fixture_endpoint_unused", message: "Outside this browser regression." } }));

@@ -1,16 +1,35 @@
 import { builtinFontsForVersion, initialPosterScene } from "@societas/poster-core";
 import { createEmptyDocument } from "@societas/scene-core";
-import { collectArtifactResourceRefs, readArtifactDocument, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import { collectArtifactResourceRefs, readArtifactDocument, type ArtifactResourceBinding, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { PrototypeVariantLineage } from "@societas/prototype-artifacts";
 import type { NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
 import type { PrototypeGenerationInput, PrototypeGenerationProvider, PrototypeGenerationProgress } from "./prototype-generation-provider.js";
 import { GenerationFailure } from "./generation-failure.js";
 import { nativeExportHash } from "@societas/persistence-postgres";
 import { addGenerationWarning } from "./generation-warning.js";
-import { NATIVE_GENERATION_RENDER_POLICY, NATIVE_GENERATION_QUALITY_POLICY, type NativeGenerationReviewer } from "./native-generation-review.js";
+import { NATIVE_GENERATION_RENDER_POLICY, NATIVE_GENERATION_QUALITY_POLICY, type NativeGenerationReviewer, type NativeGenerationResourceReader } from "./native-generation-review.js";
 
 export interface NativeGenerationInput extends Omit<PrototypeGenerationInput, "kind" | "artifactEdit"> {
   kind: NativeGenerationKind;
   reviewer?: NativeGenerationReviewer;
+  /** Immutable, authorized source pinned before inference; never supplied by the model. */
+  variantBase?: { revisionId: string; contentHash: string; document: NativeArtifactDocument };
+  readResource?: NativeGenerationResourceReader;
+}
+
+export function nativeGenerationResources(document: NativeArtifactDocument, base?: NativeGenerationInput["variantBase"]): ArtifactResourceBinding[] {
+  const allowed = new Map(collectArtifactResourceRefs(base?.document ?? document).map(ref => [ref.hash, ref]));
+  return collectArtifactResourceRefs(document).map(ref => {
+    if (base === undefined || nativeExportHash(allowed.get(ref.hash) ?? null) !== nativeExportHash(ref)) throw new Error("Generation cannot invent resource bindings. Use resources from the pinned native source.");
+    return { hash: ref.hash, source: { kind: "revision", artifactId: base.document.prototypeId, revisionId: base.revisionId } };
+  });
+}
+
+export function nativeGenerationVariant(input: NativeGenerationInput, providerId: string): PrototypeVariantLineage | undefined {
+  if (input.variantBase === undefined) return undefined;
+  if (!input.modelId) throw new Error("A native variant requires its selected model route.");
+  return { branchId: `native-variant:${input.prototypeId}`, baseArtifactRevisionId: input.variantBase.revisionId,
+    baseContentHash: input.variantBase.contentHash, modelRoute: { providerId, modelId: input.modelId, displayName: input.modelId } };
 }
 
 export { generateRequestedArtifact } from "./requested-artifact-generation.js";
@@ -31,15 +50,22 @@ Example text operation: {"type":"addElement","pageId":"page-1","elementId":"head
 Example shape operation: {"type":"addElement","pageId":"page-1","elementId":"accent","element":{"type":"shape","name":"Accent","transform":[1,0,0,1,80,400],"width":240,"height":240,"opacity":1,"locked":false,"hidden":false,"kind":"ellipse","fill":"#E6A34A","stroke":"#E6A34A","strokeWidth":0,"cornerRadius":0}}. Add layers in intended back-to-front order. Use only supported shape kinds rect, ellipse, line, triangle, diamond, star, arrow.`;
 
 /** Validate both the native envelope and visible content; a renamed blank document is not a deliverable. */
-export function validateNativeGeneration(value: unknown, input: Pick<NativeGenerationInput, "kind" | "prototypeId">): NativeArtifactDocument {
+export function validateNativeGeneration(value: unknown, input: Pick<NativeGenerationInput, "kind" | "prototypeId" | "variantBase">): NativeArtifactDocument {
   const read = readArtifactDocument(value);
   if (read.status !== "supported" || read.document.kind !== input.kind || read.document.prototypeId !== input.prototypeId) throw new Error("Generated artifact must match the requested native kind and identity.");
   const document = read.document as NativeArtifactDocument;
-  if (collectArtifactResourceRefs(document).length !== 0) throw new Error("Generation cannot invent resource bindings. Use admitted native resources through the editor.");
+  nativeGenerationResources(document, input.variantBase);
   if (document.kind === "scene") {
     const nodes = document.content.scene.nodes;
     const visible = (id: string): boolean => { const node = nodes[id]; return node !== undefined && node.visible && node.transform.scale.every(value => value !== 0) && (node.parentId === null || visible(node.parentId)); };
-    if (!Object.entries(nodes).some(([id, node]) => node.kind === "primitive" && node.geometry.type !== "plane" && visible(id))) throw new Error("A 3D scene needs visible volumetric geometry, not an empty scene or flat planes.");
+    if (!Object.entries(nodes).some(([id, node]) => {
+      if (!visible(id)) return false;
+      if (node.kind === "primitive") return node.geometry.type !== "plane";
+      if (node.kind !== "asset-node") return false;
+      const instance = nodes[node.instanceId];
+      const asset = instance?.kind === "asset-instance" ? document.content.scene.assets[instance.assetId] : undefined;
+      return asset?.metadata.nodes.some(source => source.nodeIndex === node.sourceNodeIndex && source.triangleCount > 0) === true;
+    })) throw new Error("A 3D scene needs visible geometry, not an empty scene or flat primitives.");
   } else {
     const scene = document.content.scene;
     const visible = (ids: string[]): boolean => ids.some(id => { const element = scene.elements[id]; return element !== undefined && !element.hidden && element.opacity > 0 && element.width > 0 && element.height > 0 && (element.type === "group" ? visible(element.childIds) : element.type !== "text" || element.text.trim().length > 0); });
@@ -51,7 +77,14 @@ export function validateNativeGeneration(value: unknown, input: Pick<NativeGener
 export async function generateNativeArtifact(provider: PrototypeGenerationProvider, input: NativeGenerationInput): Promise<{ document: NativeArtifactDocument; providerId: string; progress: PrototypeGenerationProgress }> {
   if (provider.editNative === undefined) throw new Error("The selected model does not support native Scene/Poster generation.");
   if (input.referenceImages?.length) throw new Error("Native Scene/Poster generation from attached images is not yet supported. Create from a text brief, then add media in the native editor.");
-  const seed = emptyNativeGenerationDocument(input);
+  const base = input.variantBase;
+  if (base !== undefined) {
+    const read = readArtifactDocument(base.document);
+    if (read.status !== "supported" || read.document.kind !== input.kind || read.document.prototypeId === input.prototypeId
+      || nativeExportHash(read.document) !== `sha256:${base.contentHash}`) throw new Error("Native variant source must have the requested kind, exact saved content and a separate identity.");
+    nativeGenerationVariant(input, provider.id);
+  }
+  const seed = base === undefined ? emptyNativeGenerationDocument(input) : { ...structuredClone(base.document), prototypeId: input.prototypeId, createdAt: input.now, updatedAt: input.now };
   const resumed = input.resumeCheckpoint;
   if (resumed !== undefined && (resumed.version !== 1 || resumed.prototypeId !== input.prototypeId)) throw new Error("Native checkpoint identity does not match the request.");
   let document = resumed?.nativeDocument === undefined ? undefined : validateNativeGeneration(resumed.nativeDocument, input);
@@ -71,8 +104,8 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
   ], sources: [] };
   const publish = () => input.onProgress?.(structuredClone(progress));
   const save = async () => {
-    const { signal, onProgress, onInteraction, onCheckpoint, resumeCheckpoint, reviewer, ...nativeInput } = input;
-    void signal; void onProgress; void onInteraction; void onCheckpoint; void resumeCheckpoint; void reviewer;
+    const { signal, onProgress, onInteraction, onCheckpoint, resumeCheckpoint, reviewer, readResource, ...nativeInput } = input;
+    void signal; void onProgress; void onInteraction; void onCheckpoint; void resumeCheckpoint; void reviewer; void readResource;
     await input.onCheckpoint?.({ version: 1, providerId, prototypeId: input.prototypeId, tasks: [], progress: structuredClone(progress), nativeInput,
       ...(document === undefined ? {} : { nativeDocument: structuredClone(document) }), ...(renderCheck === undefined ? {} : { nativeRenderCheck: { ...renderCheck } }),
       ...(qualityCheck === undefined ? {} : { nativeQualityCheck: { ...qualityCheck } }),
@@ -92,7 +125,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
     input.signal?.throwIfAborted();
     if (document === undefined || correction !== "") try {
       const result = await provider.editNative({ document: structuredClone(document ?? seed), editScope: { scope: "document", pageId: "", objectIds: [] }, now: input.now,
-        intent: `${input.intent}\n\n${input.kind === "scene" ? SCENE_GUIDANCE : POSTER_GUIDANCE}\n${input.promptContext?.text ?? ""}\n${correction}`,
+        intent: `${input.intent}\n\n${base === undefined ? (input.kind === "scene" ? SCENE_GUIDANCE : POSTER_GUIDANCE) : "Create an alternative of the supplied saved native document. It already has a new independent identity. Preserve its content, pages, layers, imported assets and fonts unless the user's request requires changing them. Apply edits to this document; do not rebuild it from an empty template. You may reuse its existing resource references, but must not invent or replace their bytes or metadata. Keep a useful saved view and readable composition."}\n${input.promptContext?.text ?? ""}\n${correction}`,
         ...(input.modelId === undefined ? {} : { modelId: input.modelId }), ...(input.signal === undefined ? {} : { signal: input.signal }), ...(input.onInteraction === undefined ? {} : { onInteraction: input.onInteraction }) });
       input.signal?.throwIfAborted();
       progress.steps[0]!.status = "complete"; progress.steps[1]!.status = "active"; publish();
@@ -128,7 +161,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
           intent: input.intent, review: provider.reviewNative.bind(provider),
           ...(input.promptContext === undefined ? {} : { context: input.promptContext.text }), ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           onReviewStart: () => { progress.steps[3]!.status = "active"; publish(); },
-        });
+        }, input.readResource);
         input.signal?.throwIfAborted();
         if (review.renderApproved === true || review.approved) {
           renderCheck = { policy: NATIVE_GENERATION_RENDER_POLICY, sourceContentHash };
