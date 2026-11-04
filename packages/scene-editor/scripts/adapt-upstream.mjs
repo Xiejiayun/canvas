@@ -2,6 +2,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+if (JSON.parse(readFileSync(resolve(root, 'provenance/source-manifest.json'), 'utf8')).revision !== 'a01b663a4083b8d2de67855de0c3e7cfb3182dc7') throw new Error('Initial v1 extraction only; preserve the reviewed current Canvas adapters');
 const write = (path, text) => writeFileSync(resolve(root, path), text);
 for (const path of ['src/viewport.ts', 'src/object-tree.tsx', 'src/editor.tsx', 'src/comment-layer.tsx', 'test/object-tree.test.ts', 'test/viewport.test.ts', 'test/glb-fixtures.ts']) {
   let text = readFileSync(resolve(root, `provenance/upstream/${path}.source`), 'utf8');

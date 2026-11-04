@@ -1,15 +1,21 @@
+import { randomUUID } from "node:crypto";
 import { isDiagramType, parseHtmlAppPurpose, type DemoGenerationKind } from "@societas/prototype-artifacts";
 import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
-import { generateRequestedArtifact, type HtmlAppInspector } from "@societas/product-runtime";
+import { generateRequestedArtifact, type HtmlAppInspector, type NativeGenerationInput } from "@societas/product-runtime";
 import { parsePrototypeGenerationImages, parsePrototypeGenerationImageReferences, type PrototypeGenerationImage, type PrototypeGenerationImageReference } from "@societas/product-runtime/generation-images";
+import { collectArtifactResourceRefs, readArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import type { LocalGeneratedArtifactResources } from "../shared/artifact-storage.js";
+import type { LocalSessionStore } from "./local-session-store.js";
 
 import { normalizeModelSettings, type ModelSettingsDraft, type ModelSettingsStore, type PublicModelSettings } from "./model-settings.js";
 import { AccountModelClient, CanvasAccountChangedError, type AccountModelSettings } from "./account-model-client.js";
 import type { DesktopCopilotService } from "./desktop-copilot-service.js";
 
 interface GeneratePrototypeInput {
+  sessionId?: string;
   purpose?: "design" | "prototype";
   intent: string;
   prototypeId: string;
@@ -34,10 +40,12 @@ function record(value: unknown): Record<string, unknown> | undefined {
 function generationInput(value: unknown): GeneratePrototypeInput {
   const input = record(value);
   if (input === undefined) throw new Error("Prototype generation input must be an object.");
-  if (Object.keys(input).some((key) => !["intent", "prototypeId", "artifactKind", "artifactEdit", "imageReferences", "referenceImages", "purpose"].includes(key))) throw new Error("Prototype generation input contains an unsupported field.");
+  if (Object.keys(input).some((key) => !["intent", "prototypeId", "artifactKind", "artifactEdit", "imageReferences", "referenceImages", "purpose", "sessionId"].includes(key))) throw new Error("Prototype generation input contains an unsupported field.");
   const intent = input["intent"];
   const prototypeId = input["prototypeId"];
   const artifactKind = input["artifactKind"];
+  const sessionId = input["sessionId"];
+  if (sessionId !== undefined && (typeof sessionId !== "string" || !sessionId.trim() || sessionId.length > 1024 || [...sessionId].some(character => character.charCodeAt(0) < 32))) throw new Error("Generation session id is invalid.");
   if (typeof intent !== "string" || intent.trim() === "" || intent.length > 20_000) {
     throw new Error("Prototype intent must be a non-empty string of at most 20000 characters.");
   }
@@ -51,7 +59,7 @@ function generationInput(value: unknown): GeneratePrototypeInput {
   const referenceImages = parsePrototypeGenerationImages(input["referenceImages"]);
   const purpose = parseHtmlAppPurpose(input["purpose"]);
   if (imageReferences.length > 0 && referenceImages.length > 0 && (imageReferences.length !== referenceImages.length || imageReferences.some(reference => !referenceImages.some(image => image.revisionId === reference.revisionId && image.name === reference.name && image.role === reference.role)))) throw new Error("Image data must match the selected image references.");
-  return { intent: intent.trim(), prototypeId, artifactKind, ...(purpose === undefined ? {} : { purpose }), ...(input["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(input["artifactEdit"], prototypeId, artifactKind) }),
+  return { intent: intent.trim(), prototypeId, artifactKind, ...(sessionId === undefined ? {} : { sessionId: sessionId as string }), ...(purpose === undefined ? {} : { purpose }), ...(input["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(input["artifactEdit"], prototypeId, artifactKind) }),
     ...(imageReferences.length === 0 ? {} : { imageReferences }), ...(referenceImages.length === 0 ? {} : { referenceImages }) };
 }
 
@@ -60,7 +68,7 @@ export class DesktopModelService {
   readonly #fetch: typeof fetch;
   readonly #account: AccountModelClient | undefined;
 
-  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch, account?: AccountModelClient, private readonly copilot?: DesktopCopilotService, private readonly htmlAppInspector?: HtmlAppInspector) {
+  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch, account?: AccountModelClient, private readonly copilot?: DesktopCopilotService, private readonly htmlAppInspector?: HtmlAppInspector, private readonly nativeStorage?: Pick<LocalSessionStore, "read" | "artifacts">) {
     this.#settings = settings;
     this.#fetch = fetchImpl;
     this.#account = account;
@@ -132,17 +140,34 @@ export class DesktopModelService {
     await this.#account.respondToGenerationInteraction(id, response);
   }
 
-  async generatePrototype(value: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress }> {
+  async generatePrototype(value: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress } & LocalGeneratedArtifactResources> {
     const input = generationInput(value);
     if (input.imageReferences?.length && !input.referenceImages?.length) throw new Error("Image data is unavailable for this generation. Reattach the images before generating.");
+    const native = input.artifactKind === "scene" || input.artifactKind === "poster", sessionId = input.sessionId;
+    const session = native && sessionId !== undefined ? this.nativeStorage?.read(sessionId) : undefined;
+    if (native && session === undefined) throw new Error("Create and save the local Canvas session before generating native content.");
+    const assertSession = () => {
+      signal?.throwIfAborted();
+      if (sessionId === undefined || session === undefined || this.nativeStorage?.read(sessionId)?.projectId !== session.projectId) throw new Error("The local generation session is no longer available.");
+    };
     if (this.#settings.usesAccountSource()) {
       if (this.#account === undefined) throw new Error("Canvas account server is not configured.");
       // Account generation also works on this local session. Its attachment IDs
       // are not durable Project revisions; send the validated image bytes.
-      return this.#account.generatePrototype({ intent: input.intent, prototypeId: input.prototypeId, artifactKind: input.artifactKind,
+      const result = await this.#account.generatePrototype({ intent: input.intent, prototypeId: input.prototypeId, artifactKind: input.artifactKind,
         ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
         ...(input.artifactEdit === undefined ? {} : { artifactEdit: input.artifactEdit }),
         ...(input.referenceImages === undefined ? {} : { referenceImages: input.referenceImages }) }, onProgress, signal, onInteraction);
+      if (native) {
+        assertSession();
+        const document = readArtifactDocument(result.document);
+        if (document.status !== "supported" || document.document.kind !== input.artifactKind || document.document.prototypeId !== input.prototypeId) throw new Error("The account model returned an invalid native document.");
+        // The account endpoint does not transport immutable asset bytes or local
+        // upload authority. A server hash or receipt must never become a local grant.
+        if (collectArtifactResourceRefs(document.document).length > 0) throw new Error("This account-generated Scene or Poster contains media that cannot yet be transferred into Canvas Desktop. Use a local model connection for generated 3D assets, or create it in the web Canvas.");
+        return { ...result, resourceSessionId: sessionId!, generatedResources: [] };
+      }
+      return result;
     }
     const settings = this.#settings.resolve();
     const provider = new OpenAiPrototypeGenerationProvider({
@@ -155,7 +180,23 @@ export class DesktopModelService {
       fetchImpl: this.#fetch,
       htmlAppInspector: this.htmlAppInspector,
     });
-    return generateRequestedArtifact(provider, {
+    const uploads = new Map<string, ArtifactResourceRef>();
+    const resourcePorts: Pick<NativeGenerationInput, "stageResource" | "readResourceBinding"> = native ? {
+      stageResource: async (resource, bytes) => {
+        assertSession();
+        const staged = this.nativeStorage!.artifacts.stageResource({ sessionId: sessionId!, uploadId: randomUUID(), resource, bytes });
+        uploads.set(staged.uploadId, structuredClone(staged.resource));
+        return { hash: staged.resource.hash, source: { kind: "upload", uploadId: staged.uploadId } };
+      },
+      readResourceBinding: async binding => {
+        assertSession();
+        const resource = binding.source.kind === "upload" ? uploads.get(binding.source.uploadId) : undefined;
+        if (resource === undefined || resource.hash !== binding.hash || binding.source.kind !== "upload") throw new Error("Generation resource receipt does not belong to this local session.");
+        const bytes = this.nativeStorage!.artifacts.readResource({ sessionId: sessionId!, resource, source: binding.source });
+        return { resource: structuredClone(resource), bytes };
+      },
+    } : {};
+    const result = await generateRequestedArtifact(provider, {
       kind: input.artifactKind,
       prototypeId: input.prototypeId,
       intent: input.intent,
@@ -165,7 +206,15 @@ export class DesktopModelService {
       now: new Date().toISOString(),
       onProgress,
       signal,
+      ...resourcePorts,
     });
+    if (native) {
+      assertSession();
+      if (!("generatedResources" in result)) throw new Error("Native generation did not return its resource receipts.");
+      const hashes = new Set(collectArtifactResourceRefs(result.document).map(resource => resource.hash));
+      return { ...result, generatedResources: result.generatedResources.filter(item => hashes.has(item.resource.hash)), resourceSessionId: sessionId! };
+    }
+    return result;
   }
 
   async getSettings(): Promise<PublicModelSettings> {

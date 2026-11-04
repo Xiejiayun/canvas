@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  collectArtifactResourceRefs, parseArtifactDraftCheckpoint, validateEditableArtifactDocument,
+  assertArtifactClientCanWrite, collectArtifactResourceRefs, parseArtifactDraftCheckpoint, validateEditableArtifactDocument,
   type ArtifactDraftCheckpointResult, type ArtifactDraftRead, type NativeArtifactDocument,
 } from "@societas/editable-artifact-contracts";
 import {
@@ -11,6 +11,10 @@ import {
 import { placementContentHash } from "./placement-mutation-facade.js";
 import { bindSqlClientToTransaction, type SqlClient, type SqlExecutor } from "./sql-client.js";
 
+// Drafts predate capability headers. Preserve their legacy v1 native behavior;
+// advanced Scene content always requires an explicit version declaration.
+const LEGACY_DRAFT_CAPABILITIES = { protocolVersion: 1, documentVersions: { poster: [1], scene: [1] } } as const;
+
 /** Private recovery checkpoints never change resource heads, Board pins or undo history. */
 export class PostgresArtifactDraftStore {
   constructor(private readonly client: SqlClient, private readonly options: ArtifactResourceStoreOptions) {}
@@ -19,14 +23,16 @@ export class PostgresArtifactDraftStore {
     await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`artifact-draft:${JSON.stringify([actor.tenantId, actor.projectId, actor.actorId, draftId])}`]);
   }
 
-  async checkpoint(raw: unknown, actor: ArtifactResourceActorScope): Promise<ArtifactDraftCheckpointResult> {
+  async checkpoint(raw: unknown, actor: ArtifactResourceActorScope, capabilities?: unknown): Promise<ArtifactDraftCheckpointResult> {
     const input = parseArtifactDraftCheckpoint(raw);
+    const clientCapabilities = capabilities === undefined ? LEGACY_DRAFT_CAPABILITIES : capabilities;
     const { mutationId, ...semantic } = input;
     semantic.resources.sort((left, right) => left.hash.localeCompare(right.hash));
     const requestHash = placementContentHash(semantic);
     return this.client.transaction(async tx => {
       await this.lock(tx, actor, input.draftId);
       await this.options.authorize(tx, actor, "write");
+      assertArtifactClientCanWrite(clientCapabilities, [input.document]);
       const keys = [actor.tenantId, actor.projectId, actor.actorId, input.draftId];
       const previous = await tx.query("SELECT request_hash,result FROM artifact_draft_checkpoint WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND draft_id=$4 AND mutation_id=$5", [...keys, mutationId]);
       if (previous.rows[0] !== undefined) {
@@ -42,11 +48,16 @@ export class PostgresArtifactDraftStore {
         const previousDocument = row["document"];
         try { validateEditableArtifactDocument(previousDocument); } catch { artifactResourceConflict("artifact_document_unreadable", "The stored draft cannot be read safely."); }
         if (previousDocument.kind !== input.document.kind) artifactResourceConflict("artifact_draft_identity", "A draft cannot change its artifact kind.");
+        assertArtifactClientCanWrite(clientCapabilities, [previousDocument]);
       }
-      if (input.baseRevisionId !== undefined) {
-        const base = await tx.query(`SELECT 1 FROM prototype_artifact_revision revision JOIN prototype_artifact artifact ON artifact.artifact_id=revision.artifact_id AND artifact.project_id=revision.project_id
-          WHERE artifact.project_id=$1 AND artifact.artifact_id=$2 AND revision.revision_id=$3 AND artifact.kind=$4 AND artifact.deleted_at IS NULL`, [actor.projectId, input.document.prototypeId, input.baseRevisionId, input.document.kind]);
+      // Check both bases: omitting/replacing a base cannot let an old client
+      // overwrite a checkpoint whose previous source it cannot understand.
+      const baseRevisionIds = new Set([input.baseRevisionId, row?.["base_revision_id"]].filter((id): id is string => typeof id === "string"));
+      for (const baseRevisionId of baseRevisionIds) {
+        const base = await tx.query(`SELECT revision.document FROM prototype_artifact_revision revision JOIN prototype_artifact artifact ON artifact.artifact_id=revision.artifact_id AND artifact.project_id=revision.project_id
+          WHERE artifact.project_id=$1 AND artifact.artifact_id=$2 AND revision.revision_id=$3 AND artifact.kind=$4 AND artifact.deleted_at IS NULL`, [actor.projectId, input.document.prototypeId, baseRevisionId, input.document.kind]);
         if (base.rowCount !== 1) throw new ArtifactResourceStoreError(404, "resource_not_found", "Draft base revision was not found.");
+        assertArtifactClientCanWrite(clientCapabilities, [base.rows[0]!["document"]]);
       }
       const resourceStore = new PostgresArtifactResourceStore(bindSqlClientToTransaction(tx), this.options);
       const resources = await resourceStore.admit(tx, input.document, input.resources, actor, currentTime);
@@ -88,15 +99,16 @@ export class PostgresArtifactDraftStore {
     });
   }
 
-  async discard(draftId: string, expectedDraftVersion: number, actor: ArtifactResourceActorScope): Promise<void> {
+  async discard(draftId: string, expectedDraftVersion: number, actor: ArtifactResourceActorScope, capabilities?: unknown): Promise<void> {
     if (!Number.isSafeInteger(expectedDraftVersion) || expectedDraftVersion < 1) throw new ArtifactResourceStoreError(400, "invalid_artifact_draft", "A positive draft checkpoint version is required.");
     await this.client.transaction(async tx => {
       await this.lock(tx, actor, draftId);
       await this.options.authorize(tx, actor, "write");
       const keys = [actor.tenantId, actor.projectId, actor.actorId, draftId];
-      const result = await tx.query("SELECT draft_version,discarded_at FROM artifact_edit_draft WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND draft_id=$4 FOR UPDATE", keys);
+      const result = await tx.query("SELECT draft_version,discarded_at,document FROM artifact_edit_draft WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND draft_id=$4 FOR UPDATE", keys);
       const row = result.rows[0]; if (row === undefined) throw new ArtifactResourceStoreError(404, "resource_not_found", "Draft was not found.");
       if (Number(row["draft_version"]) !== expectedDraftVersion) artifactResourceConflict("artifact_draft_changed", "The private draft checkpoint changed concurrently.");
+      assertArtifactClientCanWrite(capabilities === undefined ? LEGACY_DRAFT_CAPABILITIES : capabilities, [row["document"]]);
       if (row["discarded_at"] !== null) return;
       await tx.query("UPDATE artifact_edit_draft SET discarded_at=$5 WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND draft_id=$4", [...keys, this.now()]);
     });

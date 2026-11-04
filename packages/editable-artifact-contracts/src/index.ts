@@ -7,5 +7,6 @@ export * from "./workspace-compatibility.js";
 export * from "./artifact-library.js";
 export * from "./artifact-resources.js";
 export * from "./native-artifact-edits.js";
+export { createSourcePolicy } from "./scene-source-policy.js";
 export * from "./resource-origins.js";
 export * from "./native-exports.js";

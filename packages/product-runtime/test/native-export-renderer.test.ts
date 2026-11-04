@@ -3,7 +3,7 @@ import test from "node:test";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { deflateSync } from "node:zlib";
-import { createEmptyDocument, importNative } from "@societas/scene-core";
+import { createEmptyDocument, createDeskDocument, importNative, exportSceneStl } from "@societas/scene-core";
 import { initialPosterScene, importNativePoster } from "@societas/poster-core";
 import { nativeExportHash, type NativeExportSource } from "@societas/persistence-postgres";
 import type { NativeExportJob } from "@societas/editable-artifact-contracts";
@@ -76,4 +76,19 @@ test("native source archives reopen with exact Poster bytes and Scene document",
   const selection = { kind: "scene" as const, format: "scene" as const, options: {} };
   const sceneJob: NativeExportJob = { ...base, ...selection, sourceContentHash: nativeExportHash(sceneSource.document), resourceManifestHash: nativeExportHash([]), optionsHash: nativeExportHash(selection) };
   assert.deepEqual((await importNative((await renderer.render({ job: sceneJob, source: sceneSource, signal })).bytes)).document, content);
+});
+test("fixed-revision STL exports return real binary meshes and audit metadata without a browser", async () => {
+  const content = createDeskDocument(), source: NativeExportSource = { document: { schemaVersion: 1, kind: "scene", prototypeId: "artifact-1", name: "Desk", createdAt: now, updatedAt: now, content }, resources: [] };
+  const first = Object.entries(content.scene.nodes).find(([, node]) => node.kind === "primitive")!;
+  content.scene.nodes = { [first[0]]: { ...first[1], parentId: null } };
+  const selection = { kind: "scene" as const, format: "stl" as const, options: {} };
+  const job: NativeExportJob = { ...base, ...selection, sourceContentHash: nativeExportHash(source.document), resourceManifestHash: nativeExportHash([]), optionsHash: nativeExportHash(selection) };
+  const exported = await new CompositeNativeExportRenderer().render({ job, source, signal: new AbortController().signal });
+  const expected = exportSceneStl(content);
+  assert.deepEqual(exported.bytes, expected.bytes); assert.deepEqual(exported.result.report, expected.report);
+  assert.equal(exported.result.mediaType, "model/stl"); assert.equal(exported.result.contentHash, hash(exported.bytes));
+  assert.ok(expected.report.triangles > 0);
+  const binary = Buffer.from(exported.bytes); assert.equal(binary.length, 84 + 50 * binary.readUInt32LE(80));
+  const aborted = AbortSignal.abort();
+  await assert.rejects(new CompositeNativeExportRenderer().render({ job, source, signal: aborted }));
 });

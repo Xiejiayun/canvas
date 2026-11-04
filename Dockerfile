@@ -9,6 +9,7 @@ RUN corepack enable
 WORKDIR /workspace
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches patches
 COPY apps/product/package.json apps/product/package.json
 COPY --parents packages/*/package.json ./
 RUN pnpm install --frozen-lockfile

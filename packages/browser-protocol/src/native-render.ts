@@ -1,6 +1,6 @@
 import {
-  NATIVE_EXPORT_MAX_OUTPUT_BYTES, canonicalNativeExportJson, parseNativeExportSelection,
-  type NativeExportSelection,
+  NATIVE_EXPORT_MAX_OUTPUT_BYTES, canonicalNativeExportJson, parseNativeExportSelection, parseMeshExportReport,
+  type NativeExportSelection, type MeshExportReport,
 } from "@societas/editable-artifact-contracts/native-exports";
 
 export const NATIVE_RENDER_MAX_BODY_BYTES = 20 * 1024 * 1024;
@@ -41,6 +41,7 @@ export interface NativeRenderResponse {
   widthPx?: number;
   heightPx?: number;
   contentInspection?: NativeContentInspection;
+  report?: MeshExportReport;
 }
 export class NativeRenderProtocolError extends Error {
   constructor(readonly path: string, message: string) { super(`${path} ${message}`); this.name = "NativeRenderProtocolError"; }
@@ -113,15 +114,19 @@ export function parseNativeRenderRequest(value: unknown): NativeRenderRequest {
 }
 export function parseNativeRenderResponse(value: unknown): NativeRenderResponse {
   const input = record(value, "renderResult");
-  closed(input, ["schemaVersion", "renderId", "kind", "format", "sourceContentHash", "resourceManifestHash", "optionsHash", "rendererVersion", "fontSetHash", "mediaType", "sha256", "bytes", "base64", "pageCount", "widthPx", "heightPx", "contentInspection"], "renderResult");
+  closed(input, ["schemaVersion", "renderId", "kind", "format", "sourceContentHash", "resourceManifestHash", "optionsHash", "rendererVersion", "fontSetHash", "mediaType", "sha256", "bytes", "base64", "pageCount", "widthPx", "heightPx", "contentInspection", "report"], "renderResult");
   if (input["schemaVersion"] !== 1) fail("schemaVersion", "must be 1");
   const kind = input["kind"], format = input["format"];
-  if ((kind !== "poster" && kind !== "scene") || !(kind === "poster" ? ["png", "jpeg", "svg", "pdf"] : ["png", "glb"]).includes(String(format))) fail("format", "is unsupported for this kind");
-  const mediaTypes: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", svg: "image/svg+xml", pdf: "application/pdf", glb: "model/gltf-binary" };
+  if ((kind !== "poster" && kind !== "scene") || !(kind === "poster" ? ["png", "jpeg", "svg", "pdf"] : ["png", "glb", "stl"]).includes(String(format))) fail("format", "is unsupported for this kind");
+  const mediaTypes: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", svg: "image/svg+xml", pdf: "application/pdf", glb: "model/gltf-binary", stl: "model/stl" };
   if (input["mediaType"] !== mediaTypes[String(format)]) fail("mediaType", "must match the format");
   const bytes = integer(input["bytes"], "bytes", 1, NATIVE_EXPORT_MAX_OUTPUT_BYTES);
   const result: NativeRenderResponse = { ...identity(input), kind, format: format as NativeRenderResponse["format"], mediaType: input["mediaType"] as string,
     rendererVersion: text(input["rendererVersion"], "rendererVersion", 120), sha256: hash(input["sha256"], "sha256"), bytes, base64: base64(input["base64"], bytes, "base64") };
+  if (input["report"] !== undefined) {
+    if (kind !== "scene" || format !== "glb" && format !== "stl") fail("report", "requires a Scene mesh export");
+    result.report = parseMeshExportReport(input["report"], format);
+  }
   if (kind === "poster" || input["fontSetHash"] !== undefined) result.fontSetHash = hash(input["fontSetHash"], "fontSetHash");
   if (input["pageCount"] !== undefined) result.pageCount = integer(input["pageCount"], "pageCount", 1, 20);
   if (input["widthPx"] !== undefined) result.widthPx = integer(input["widthPx"], "widthPx", 1, 16384);

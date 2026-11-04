@@ -3,16 +3,18 @@ import type { ViewContext, ViewDraft, ViewRenderMode } from '@unidocs/protocol-p
 import { createSBlob } from '@unidocs/svalue-codec';
 import {
   applyOperations, cloneDocument, createEmptyDocument, createDeskDocument, snapshotToSValue,
-  snapshotFromSValue, validateDocument, createAssetImport, inspectGlb, verifyAssetBytes, valuesEqual, newId, SCENE_LIMITS,
+  snapshotFromSValue, validateDocument, createAssetImport, inspectGlb, verifyAssetBytes, valuesEqual, newId, SCENE_LIMITS, migrateLegacyToPrototype, migrateToSketch, migrateToRevolve, migrateToConstraint, migrateToBoolean, migrateToComponent, migrateToAssembly, migrateToMechanism, migrateToSpace,
   type SceneDocument, type SceneOperation,
 } from '@unidocs/doctype-scene';
 import { decodeDraft, encodeDraft, importNative, digest, ownBuffer } from './archive.js';
+import { compatibilityError, type SceneBinding, type SceneProfile } from './profile.js';
 
 export interface EditorState {
   document: SceneDocument; selected: string[]; readOnly: boolean; compare: boolean; thumbnail: boolean;
   dirty: boolean; saving: boolean; status: string; error: string | null; draftMessage: string | null;
   draft: ViewDraft | null; remote: { document: SceneDocument; context: ViewContext } | null;
-  baseVersionIdx: number | null; undoCount: number; redoCount: number; revision: number; title: string;
+  baseVersionIdx: number | null; undoCount: number; redoCount: number; revision: number; contextRevision: number; title: string;
+  compatibilityError: string | null;
 }
 interface HistoryEntry { document: SceneDocument; journal: SceneOperation[][] }
 
@@ -30,11 +32,16 @@ export class SceneSession {
   private disposed = false;
   private backupRevision = 0;
   private backupQueue: Promise<void> = Promise.resolve();
+  private binding: SceneBinding;
+  private observedContext: ViewContext;
+  private suspendedReason: string | null = null;
   state: EditorState;
 
-  constructor(public host: HostImplementation, public context: ViewContext, mode: ViewRenderMode, document: SceneDocument) {
+  constructor(public host: HostImplementation, public context: ViewContext, mode: ViewRenderMode, document: SceneDocument, readonly profile: SceneProfile = 'legacy') {
+    this.binding = { documentId: context.document.documentId, documentType: context.document.documentType, profile }; this.observedContext = context;
+    const unsupported = compatibilityError(this.binding, context, document);
     this.saved = cloneDocument(document);
-    this.state = { document, selected: [], readOnly: context.readOnly || mode.kind === 'thumbnail' || !!(mode.kind === 'interactive' && mode.compare), compare: mode.kind === 'interactive' && !!mode.compare, thumbnail: mode.kind === 'thumbnail', dirty: false, saving: false, status: '已保存', error: null, draftMessage: null, draft: null, remote: null, baseVersionIdx: context.viewVersion?.versionIdx ?? null, undoCount: 0, redoCount: 0, revision: 0, title: context.document.name };
+    this.state = { document, selected: [], readOnly: !!unsupported || context.readOnly || mode.kind === 'thumbnail' || !!(mode.kind === 'interactive' && mode.compare), compare: mode.kind === 'interactive' && !!mode.compare, thumbnail: mode.kind === 'thumbnail', dirty: false, saving: false, status: '已保存', error: null, draftMessage: null, draft: null, remote: null, baseVersionIdx: context.viewVersion?.versionIdx ?? null, undoCount: 0, redoCount: 0, revision: 0, contextRevision: 0, title: context.document.name, compatibilityError: unsupported };
   }
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
   getSnapshot = (): EditorState => this.state;
@@ -42,12 +49,24 @@ export class SceneSession {
   report(error: unknown): void { this.update({ error: error instanceof Error ? error.message : String(error) }); }
   clearError(): void { this.update({ error: null }); }
   select(ids: string[]): void { this.update({ selected: [...new Set(ids)].filter(id => this.state.document.scene.nodes[id]) }); }
-  private editable(): void { if (this.disposed || this.state.readOnly || this.state.saving) throw new Error('当前文档为只读、正在保存或会话已关闭'); }
+  assertSupportedContract(document = this.state.document): void {
+    const reason = this.suspendedReason ?? compatibilityError(this.binding, this.observedContext, document);
+    if (reason) throw new Error(reason);
+  }
+  /** Observe the trusted context before decoding, so a failed load cannot leave writes enabled. */
+  observeContext(context: ViewContext): void {
+    this.observedContext = context; this.suspendedReason = null;
+    const unsupported = compatibilityError(this.binding, context, this.state.document);
+    // Transient analyses must expire even when a Host update retains the same snapshot/version.
+    this.update({ contextRevision: this.state.contextRevision + 1, compatibilityError: unsupported, readOnly: !!unsupported || context.readOnly || this.state.thumbnail || this.state.compare });
+  }
+  suspendWrites(reason: string): void { this.suspendedReason = reason; this.update({ readOnly: true, compatibilityError: reason }); }
+  private editable(): void { this.assertSupportedContract(); if (this.disposed || this.state.readOnly || this.state.saving) throw new Error('当前文档为只读、正在保存或会话已关闭'); }
   private unchangedForReplacement(start: EditorState): void {
     this.editable();
     // File reads and asset verification yield to edits and incoming versions.
-    // A whole-document replacement must still target the state the user chose.
-    if (this.state.revision !== start.revision || this.state.remote !== start.remote) throw new Error('读取期间场景已发生变化；当前内容已保留，请重新导入或恢复草稿');
+    // An import or recovery must still target the state the user chose.
+    if (this.state.revision !== start.revision || this.state.remote !== start.remote) throw new Error('读取期间场景已发生变化；当前内容已保留，请重新导入或恢复');
   }
   private changed(next: SceneDocument): void {
     const dirty = !valuesEqual(next, this.saved);
@@ -65,23 +84,104 @@ export class SceneSession {
     this.changed(result.document);
   }
   replace(document: SceneDocument, assets: Map<string, Uint8Array> = new Map()): void {
-    this.editable();
+    this.editable(); this.assertSupportedContract(document);
     const next = cloneDocument(validateDocument(document));
     const retired = new Set([...this.state.document.scene.retiredNodeIds, ...next.scene.retiredNodeIds]);
     for (const id of Object.keys(this.state.document.scene.nodes)) if (!next.scene.nodes[id]) retired.add(id);
     if (Object.keys(next.scene.nodes).some(id => retired.has(id))) throw new Error('导入内容复用了已删除对象的 ID；请导入到新文档，以免评论指向其他对象');
-    next.scene.retiredNodeIds = [...retired]; validateDocument(next);
+    next.scene.retiredNodeIds = [...retired];
+    if (next.version !== 1 && this.state.document.version !== 1) {
+      const retiredParameters = new Set([...this.state.document.scene.retiredParameterIds, ...next.scene.retiredParameterIds]);
+      for (const id of Object.keys(this.state.document.scene.parameters)) if (!next.scene.parameters[id]) retiredParameters.add(id);
+      if (Object.keys(next.scene.parameters).some(id => retiredParameters.has(id))) throw new Error('导入内容复用了已删除参数的 ID；请导入到新文档');
+      next.scene.retiredParameterIds = [...retiredParameters];
+    }
+    if ('components' in next.scene && 'components' in this.state.document.scene) {
+      const retiredComponents = new Set([...this.state.document.scene.retiredComponentIds, ...next.scene.retiredComponentIds]);
+      for (const id of Object.keys(this.state.document.scene.components)) if (!next.scene.components[id]) retiredComponents.add(id);
+      if (Object.keys(next.scene.components).some(id => retiredComponents.has(id))) throw new Error('导入内容复用了已删除组件定义的 ID；请导入到新文档');
+      next.scene.retiredComponentIds = [...retiredComponents];
+    }
+    if ('joints' in next.scene && 'joints' in this.state.document.scene) {
+      const previous = this.state.document.scene;
+      for (const [id, joint] of Object.entries(next.scene.joints)) {
+        if (previous.joints[id] && previous.joints[id]!.type !== joint.type) throw new Error('导入内容改变了已有运动副的类型但复用了 ID；请导入到新文档');
+      }
+      for (const [active, tombstones, label] of [['componentFrames', 'retiredFrameIds', '基准'], ['joints', 'retiredJointIds', '运动副']] as const) {
+        const retired = new Set([...previous[tombstones], ...next.scene[tombstones]]);
+        for (const id of Object.keys(previous[active])) if (!next.scene[active][id]) retired.add(id);
+        if (Object.keys(next.scene[active]).some(id => retired.has(id))) throw new Error(`导入内容复用了已删除${label}的 ID；请导入到新文档`);
+        next.scene[tombstones] = [...retired];
+      }
+    }
+    if ('sketches' in next.scene && 'sketches' in this.state.document.scene) {
+      const previous = this.state.document.scene, retiredSketches = new Set([...previous.retiredSketchIds, ...next.scene.retiredSketchIds]);
+      for (const id of Object.keys(previous.sketches)) if (!next.scene.sketches[id]) retiredSketches.add(id);
+      if (Object.keys(next.scene.sketches).some(id => retiredSketches.has(id))) throw new Error('导入内容复用了已删除轮廓的 ID；请导入到新文档');
+      next.scene.retiredSketchIds = [...retiredSketches];
+      for (const [id, sketch] of Object.entries(next.scene.sketches)) {
+        const before = previous.sketches[id]; if (!before) continue;
+        const retired = new Set([...before.retiredPrimitiveIds, ...sketch.retiredPrimitiveIds]);
+        for (const primitiveId of Object.keys(before.primitives)) if (!sketch.primitives[primitiveId]) retired.add(primitiveId);
+        if (Object.keys(sketch.primitives).some(primitiveId => retired.has(primitiveId))) throw new Error('导入内容复用了已删除图元的 ID；请导入到新文档');
+        sketch.retiredPrimitiveIds = [...retired];
+      }
+    }
+    if ('sketchConstraints' in next.scene && 'sketchConstraints' in this.state.document.scene) {
+      for (const [id, before] of Object.entries(this.state.document.scene.sketchConstraints)) {
+        if (!next.scene.sketches[id]) continue;
+        const system = next.scene.sketchConstraints[id];
+        if (!system) throw new Error('导入内容移除了已有轮廓的约束系统；请导入到新文档');
+        for (const [constraintId, constraint] of Object.entries(system.constraints)) {
+          if (before.constraints[constraintId] && before.constraints[constraintId]!.type !== constraint.type) throw new Error('导入内容改变了已有约束的类型但复用了 ID；请导入到新文档');
+        }
+        for (const [active, tombstones, label] of [['constraints', 'retiredConstraintIds', '约束'], ['constructionLines', 'retiredConstructionIds', '构造线']] as const) {
+          const retired = new Set([...before[tombstones], ...system[tombstones]]);
+          for (const itemId of Object.keys(before[active])) if (!system[active][itemId]) retired.add(itemId);
+          if (Object.keys(system[active]).some(itemId => retired.has(itemId))) throw new Error(`导入内容复用了已删除${label}的 ID；请导入到新文档`);
+          system[tombstones] = [...retired];
+        }
+      }
+    }
+    validateDocument(next);
     this.undoStack.push({ document: this.state.document, journal: this.journal });
     this.redoStack = []; this.journal = [];
     for (const [hash, data] of assets) { this.pending.set(hash, data); this.bytes.set(hash, data); }
     this.changed(next);
   }
   template(): void {
-    if (Object.keys(this.state.document.scene.nodes).length) throw new Error('桌面样例仅可应用到空场景；请新建文档或先删除已有对象');
+    if (Object.keys(this.state.document.scene.nodes).length || this.state.document.version !== 1 && Object.keys(this.state.document.scene.parameters).length || 'sketches' in this.state.document.scene && Object.keys(this.state.document.scene.sketches).length || 'components' in this.state.document.scene && Object.keys(this.state.document.scene.components).length) throw new Error('桌面样例仅可应用到空场景；请新建文档或先删除已有对象');
     const desk = cloneDocument(createDeskDocument());
     const identities = new Map(Object.keys(desk.scene.nodes).map(id => [id, newId()]));
     desk.scene.nodes = Object.fromEntries(Object.entries(desk.scene.nodes).map(([id, node]) => [identities.get(id)!, { ...node, parentId: node.parentId ? identities.get(node.parentId)! : null }]));
-    this.replace(desk);
+    this.replace(this.profile === 'space' ? migrateToSpace(desk) : this.profile === 'mechanism' ? migrateToMechanism(desk) : this.profile === 'assembly' ? migrateToAssembly(desk) : this.profile === 'component' ? migrateToComponent(desk) : this.profile === 'boolean' ? migrateToBoolean(desk) : this.profile === 'constraint' ? migrateToConstraint(desk) : this.profile === 'revolve' ? migrateToRevolve(desk) : this.profile === 'sketch' ? migrateToSketch(desk) : this.profile === 'prototype' ? migrateLegacyToPrototype(desk) : desk);
+  }
+  async templateFromArchive(read: () => Promise<Uint8Array>): Promise<void> {
+    this.editable();
+    if (this.state.document.version !== 1 || Object.keys(this.state.document.scene.nodes).length) throw new Error('日光客厅请载入到空白 Scene 文档');
+    const start = this.state;
+    const bytes = await read();
+    if (bytes.length > SCENE_LIMITS.downloadBytes) throw new Error('样例包超过 16 MiB 上限');
+    const result = await importNative(bytes), document = result.document;
+    if (document.version !== 1) throw new Error('不支持的场景样例版本');
+    // A template creates new objects. Remap every reference, including GLB
+    // instance identities, so reloading it cannot revive retired comment targets.
+    const nodes = new Map(Object.keys(document.scene.nodes).map(id => [id, newId()]));
+    const materials = new Map(Object.keys(document.scene.materials).map(id => [id, newId()]));
+    const assets = new Map(Object.keys(document.scene.assets).map(id => [id, newId()]));
+    document.scene.nodes = Object.fromEntries(Object.entries(document.scene.nodes).map(([id, source]) => {
+      const node = { ...source, parentId: source.parentId ? nodes.get(source.parentId)! : null };
+      if (node.kind === 'primitive') node.materialId = materials.get(node.materialId)!;
+      if (node.kind === 'asset-instance') node.assetId = assets.get(node.assetId)!;
+      if (node.kind === 'asset-node') node.instanceId = nodes.get(node.instanceId)!;
+      return [nodes.get(id)!, node];
+    }));
+    document.scene.materials = Object.fromEntries(Object.entries(document.scene.materials).map(([id, value]) => [materials.get(id)!, value]));
+    document.scene.assets = Object.fromEntries(Object.entries(document.scene.assets).map(([id, value]) => [assets.get(id)!, value]));
+    document.scene.retiredNodeIds = [];
+    this.unchangedForReplacement(start);
+    if (this.state.contextRevision !== start.contextRevision) throw new Error('载入期间宿主状态已变化，请重新载入样例');
+    this.replace(document, result.assets);
   }
   undo(): void {
     this.editable(); const previous = this.undoStack.pop(); if (!previous) return;
@@ -91,18 +191,66 @@ export class SceneSession {
     this.editable(); const next = this.redoStack.pop(); if (!next) return;
     this.undoStack.push({ document: this.state.document, journal: this.journal }); this.journal = next.journal; this.changed(next.document);
   }
-  async importFile(file: File, sceneIndex?: number): Promise<void> {
+  async importFile(file: File, sceneIndex?: number, options: { migrateLegacy?: boolean; migrateSketch?: boolean; migrateRevolve?: boolean; migrateConstraint?: boolean; migrateBoolean?: boolean; migrateComponent?: boolean; migrateAssembly?: boolean; migrateMechanism?: boolean; migrateSpace?: boolean } = {}): Promise<void> {
     this.editable();
     const start = this.state;
     if (file.size > SCENE_LIMITS.downloadBytes) throw new Error('文件超过 16 MiB 上限');
     const bytes = new Uint8Array(await file.arrayBuffer());
     this.editable();
     if (/\.zip$/i.test(file.name)) {
-      if (Object.keys(this.state.document.scene.nodes).length) throw new Error('原生项目包请导入到空白 Scene 文档，已有内容不会被覆盖');
+      if (Object.keys(this.state.document.scene.nodes).length || this.state.document.version !== 1 && Object.keys(this.state.document.scene.parameters).length || 'sketches' in this.state.document.scene && Object.keys(this.state.document.scene.sketches).length || 'components' in this.state.document.scene && Object.keys(this.state.document.scene.components).length) throw new Error('原生项目包请导入到空白 Scene 文档，已有内容不会被覆盖');
       const result = await importNative(bytes);
+      let candidate = result.document;
+      if (options.migrateSpace) {
+        if (this.profile !== 'space' || candidate.version >= 10) throw new Error('空间副本迁移需要空白空间类型目标和 v1–v9 原生包');
+        candidate = migrateToSpace(candidate);
+      } else if (options.migrateMechanism) {
+        if (this.profile !== 'mechanism' || candidate.version >= 9) throw new Error('机构副本迁移需要空白机构类型目标和 v1–v8 原生包');
+        candidate = migrateToMechanism(candidate);
+      } else if (options.migrateAssembly) {
+        if (this.profile !== 'assembly' || candidate.version >= 8) throw new Error('装配副本迁移需要空白装配类型目标和 v1–v7 原生包');
+        candidate = migrateToAssembly(candidate);
+      } else if (options.migrateComponent) {
+        if (this.profile !== 'component' || candidate.version >= 7) throw new Error('组件副本迁移需要空白组件类型目标和 v1–v6 原生包');
+        candidate = migrateToComponent(candidate);
+      } else if (options.migrateBoolean) {
+        if (this.profile !== 'boolean' || candidate.version >= 6) throw new Error('布尔副本迁移需要空白布尔类型目标和 v1/v2/v3/v4/v5 原生包');
+        candidate = migrateToBoolean(candidate);
+      } else if (options.migrateConstraint) {
+        if (this.profile !== 'constraint' || candidate.version >= 5) throw new Error('约束副本迁移需要空白约束类型目标和 v1/v2/v3/v4 原生包');
+        candidate = migrateToConstraint(candidate);
+      } else if (options.migrateRevolve) {
+        if (this.profile !== 'revolve' || (candidate.version !== 1 && candidate.version !== 2 && candidate.version !== 3)) throw new Error('旋转副本迁移需要空白旋转类型目标和 v1/v2/v3 原生包');
+        candidate = migrateToRevolve(candidate);
+      } else if (options.migrateSketch) {
+        if (this.profile !== 'sketch' || (candidate.version !== 1 && candidate.version !== 2)) throw new Error('轮廓副本迁移需要空白轮廓类型目标和 v1/v2 原生包');
+        candidate = migrateToSketch(candidate);
+      } else if (options.migrateLegacy) {
+        if (this.profile !== 'prototype' || candidate.version !== 1) throw new Error('旧 Scene 副本迁移需要原型类型目标和 v1 原生包');
+        candidate = migrateLegacyToPrototype(candidate);
+      } else if (this.profile === 'space' && candidate.version < 10) throw new Error('请使用“导入旧 Scene 为空间副本”，源文档和已有内容不会改变');
+      else if (this.profile === 'mechanism' && candidate.version < 9) throw new Error('请使用“导入旧 Scene 为机构副本”，源文档和已有内容不会改变');
+      else if (this.profile === 'assembly' && candidate.version < 8) throw new Error('请使用“导入旧 Scene 为装配副本”，源文档和已有内容不会改变');
+      else if (this.profile === 'component' && candidate.version < 7) throw new Error('请使用“导入旧 Scene 为组件副本”，源文档和已有内容不会改变');
+      else if (this.profile === 'boolean' && candidate.version < 6) throw new Error('请使用“导入旧 Scene 为布尔副本”，源文档和已有内容不会改变');
+      else if (this.profile === 'constraint' && candidate.version < 5) throw new Error('请使用“导入旧 Scene 为约束副本”，源文档和已有内容不会改变');
+      else if (this.profile === 'revolve' && (candidate.version === 1 || candidate.version === 2 || candidate.version === 3)) throw new Error('请使用“导入旧 Scene 为旋转副本”，源文档和已有内容不会改变');
+      else if (this.profile === 'sketch' && (candidate.version === 1 || candidate.version === 2)) throw new Error('请使用“导入旧 Scene 为轮廓副本”，源文档和已有内容不会改变');
+      else if (this.profile === 'prototype' && candidate.version === 1) throw new Error('请使用“导入旧 Scene 为原型副本”，源文档和已有内容不会改变');
       this.unchangedForReplacement(start);
-      this.replace(result.document, result.assets); return;
+      this.replace(candidate, result.assets);
+      if (options.migrateSpace) this.update({ status: '已导入旧 Scene 空间副本，请检查并保存' });
+      if (options.migrateMechanism) this.update({ status: '已导入旧 Scene 机构副本，请检查并保存' });
+      if (options.migrateAssembly) this.update({ status: '已导入旧 Scene 装配副本，请检查并保存' });
+      if (options.migrateComponent) this.update({ status: '已导入旧 Scene 组件副本，请检查并保存' });
+      if (options.migrateBoolean) this.update({ status: '已导入旧 Scene 布尔副本，请检查并保存' });
+      if (options.migrateConstraint) this.update({ status: '已导入旧 Scene 约束副本，请检查并保存' });
+      if (options.migrateRevolve) this.update({ status: '已导入旧 Scene 旋转副本，请检查并保存' });
+      if (options.migrateSketch) this.update({ status: '已导入旧 Scene 轮廓副本，请检查并保存' });
+      if (options.migrateLegacy) this.update({ status: '已导入旧 Scene 原型副本，请检查并保存' });
+      return;
     }
+    if (options.migrateLegacy || options.migrateSketch || options.migrateRevolve || options.migrateConstraint || options.migrateBoolean || options.migrateComponent || options.migrateAssembly || options.migrateMechanism || options.migrateSpace) throw new Error('旧 Scene 副本迁移仅接受原生 ZIP');
     const result = await createAssetImport(bytes, file.name, { ...(sceneIndex === undefined ? {} : { sceneIndex }) });
     // The shared validator runs before any document mutation or upload.
     const hash = result.operation.asset.sha256;
@@ -112,11 +260,14 @@ export class SceneSession {
   }
   async recoverAsset(file: File): Promise<void> {
     this.editable();
+    const start = this.state;
     if (file.size > SCENE_LIMITS.glbBytes) throw new Error('模型超过 8 MiB 导入上限');
     const bytes = new Uint8Array(await file.arrayBuffer()), hash = await digest(bytes);
     const matching = Object.values(this.state.document.scene.assets).filter(value => value.sha256 === hash);
     if (!matching.length) throw new Error('文件哈希与当前场景缺失资产不匹配');
     for (const asset of matching) await verifyAssetBytes(asset, bytes);
+    // Recovery must not populate a changed or closed session after file validation yields.
+    this.unchangedForReplacement(start);
     this.bytes.set(hash, bytes); this.pending.set(hash, bytes);
     this.update({ revision: this.state.revision + 1, error: null, status: '已恢复模型文件，请保存' }); this.scheduleBackup();
   }
@@ -157,6 +308,8 @@ export class SceneSession {
         asset.blob = createSBlob(blob.blobHash); uploaded.set(asset.sha256, asset.blob);
       }
       if (this.disposed) throw new Error('保存前视图已关闭；未提交版本');
+      this.assertSupportedContract(captured);
+      if (this.state.readOnly || this.state.remote) throw new Error('保存期间权限或当前版本已改变；草稿已保留');
       const committed = await this.host.commitVersion({ snapshot: snapshotToSValue(captured), baseVersionIdx: base });
       this.saved = captured; this.journal = [];
       const promoteReferences = (document: SceneDocument): SceneDocument => {
@@ -179,15 +332,20 @@ export class SceneSession {
     }
   }
   acceptExternal(document: SceneDocument, context: ViewContext): boolean {
-    if (context.document.documentId !== this.context.document.documentId) throw new Error('不能在同一会话中切换文档');
-    this.update({ readOnly: context.readOnly || this.state.thumbnail || this.state.compare });
+    this.observeContext(context);
+    const unsupported = compatibilityError(this.binding, context, document);
+    if (unsupported) { this.suspendWrites(unsupported); return false; }
+    this.update({ compatibilityError: null, readOnly: context.readOnly || this.state.thumbnail || this.state.compare });
     if (context.viewVersion?.versionIdx === this.state.baseVersionIdx) { this.context = context; return true; }
     if (this.state.dirty || this.state.saving) { this.update({ remote: { document, context }, status: '发现新版本 · 本地草稿已保留' }); return false; }
     this.adopt(document, context); return true;
   }
   private adopt(document: SceneDocument, context: ViewContext): void {
+    this.assertSupportedContract(document);
     this.context = context; this.saved = cloneDocument(document); this.undoStack = []; this.redoStack = []; this.journal = [];
-    this.update({ document, baseVersionIdx: context.viewVersion?.versionIdx ?? null, selected: [], dirty: false, remote: null, undoCount: 0, redoCount: 0, revision: this.state.revision + 1, status: '已载入最新版本', error: null });
+    // Keep surviving stable IDs so local property forms can detect changed sources
+    // and retain their unapplied draft instead of being silently unmounted.
+    this.update({ document, baseVersionIdx: context.viewVersion?.versionIdx ?? null, selected: this.state.selected.filter(id => document.scene.nodes[id]), dirty: false, remote: null, undoCount: 0, redoCount: 0, revision: this.state.revision + 1, status: '已载入最新版本', error: null });
   }
   adoptLatest(): void { this.editable(); const remote = this.state.remote; if (!remote) return; this.adopt(remote.document, remote.context); this.scheduleBackup(); }
   rebase(): void {
@@ -228,16 +386,22 @@ export class SceneSession {
   private scheduleBackup(): void { if (this.backupTimer) clearTimeout(this.backupTimer); this.backupTimer = setTimeout(() => { void this.backup(); }, 450); }
   async backup(): Promise<void> {
     if (this.disposed || this.state.readOnly || this.state.baseVersionIdx === null) return;
+    this.assertSupportedContract();
     const revision = ++this.backupRevision;
     try {
       const bytes = encodeDraft(this.state.document, this.pending);
       const request = { baseVersionIdx: this.state.baseVersionIdx, format: 'scene-draft/v1', bytes: ownBuffer(bytes), state: { dirty: this.state.dirty } };
       // Serialize writes so an earlier dirty backup cannot finish after a
       // newer clean backup and resurrect committed work when the document reopens.
-      const write = this.backupQueue.then(async () => { if (!this.disposed && revision === this.backupRevision) await this.host.saveDraft(request); });
+      const write = this.backupQueue.then(async () => {
+        if (this.disposed || revision !== this.backupRevision || this.state.readOnly) return false;
+        this.assertSupportedContract();
+        await this.host.saveDraft(request);
+        return true;
+      });
       this.backupQueue = write.then(() => {}, error => { if (revision === this.backupRevision) this.update({ draftMessage: `草稿保存失败：${error instanceof Error ? error.message : String(error)}` }); });
-      await write;
-      if (revision === this.backupRevision) this.update({ draftMessage: this.state.dirty ? '草稿已备份到此浏览器' : null });
+      const written = await write;
+      if (written && revision === this.backupRevision) this.update({ draftMessage: this.state.dirty ? '草稿已备份到此浏览器' : null });
     } catch (error) { if (revision === this.backupRevision) this.update({ draftMessage: error instanceof Error ? error.message : String(error) }); }
   }
   dispose(): void { if (this.backupTimer) clearTimeout(this.backupTimer); this.disposed = true; this.listeners.clear(); this.bytes.clear(); this.pending.clear(); this.verifiedAssets.clear(); }

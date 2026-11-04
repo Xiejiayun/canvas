@@ -7,6 +7,7 @@ RUN corepack enable
 WORKDIR /workspace
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches patches
 COPY apps/mcp/package.json apps/mcp/package.json
 COPY packages/canvas-sdk/package.json packages/canvas-sdk/package.json
 RUN pnpm install --frozen-lockfile

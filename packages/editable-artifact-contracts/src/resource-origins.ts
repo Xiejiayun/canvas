@@ -1,5 +1,5 @@
 import type { PosterContent } from "@societas/poster-core";
-import { createEmptyDocument, validateDocument, type Environment, type SavedView } from "@societas/scene-core";
+import { createEmptySpaceDocument, validateDocument, type Environment, type AnySavedView } from "@societas/scene-core";
 import type { EditableArtifactRevisionRecord, PosterArtifactDocument } from "./contracts.js";
 import { ArtifactValidationError, plainRecord } from "./registry.js";
 
@@ -18,7 +18,7 @@ export interface SceneRenderResourceOrigin {
   source: { artifactId: string; revisionId: string; contentHash: string };
   imageHash: string;
   viewId: string;
-  camera: SavedView;
+  camera: AnySavedView;
   environment: Environment;
   recipe: SceneRenderRecipe;
 }
@@ -60,8 +60,8 @@ export function assertPosterResourceOrigins(value: unknown, content: PosterConte
     const resource = Object.hasOwn(content.resources, assetId) ? content.resources[assetId] : undefined;
     const asset = Object.hasOwn(content.scene.assets, assetId) ? content.scene.assets[assetId] : undefined;
     if (!resource || !asset || resource.mediaType !== "image/png" || origin["imageHash"] !== resource.hash || asset.width !== origin["recipe"].width || asset.height !== origin["recipe"].height) throw new ArtifactValidationError(path, "must bind the exact PNG resource and pixel dimensions");
-    const probe = createEmptyDocument();
-    probe.scene.views = { default: origin["camera"] as SavedView }; probe.scene.environment = origin["environment"] as Environment;
+    const probe = createEmptySpaceDocument();
+    probe.scene.views = { default: origin["camera"] as AnySavedView }; probe.scene.environment = origin["environment"] as Environment;
     validateDocument(probe);
   }
 }

@@ -1,10 +1,117 @@
 import { validateArtifactResourceRef } from '@societas/blob-store-contracts';
 import { decodeSceneValue, encodeSceneValue, SCENE_SNAPSHOT_FORMAT } from './codec.js';
-import { sceneDocumentSchema, sceneSnapshotSchema, validateSchema } from './schema.js';
-import { GEOMETRY_SEGMENTS, SCENE_LIMITS, SceneError, type Geometry, type SceneDocument, type SceneBudget, type SceneNode, type Transform } from './types.js';
+import { sceneDocumentSchema, sceneSnapshotSchema, prototypeSnapshotSchema, sketchSnapshotSchema, revolveSnapshotSchema, constraintSnapshotSchema, booleanSnapshotSchema, componentSnapshotSchema, assemblySnapshotSchema, mechanismSnapshotSchema, spaceSnapshotSchema, validateSchema, type Schema } from './schema.js';
+import { componentTriangleCount } from './components.js';
+import { evaluateSceneGeometry, type SceneGeometryEvaluation } from './sketches.js';
+import type { BooleanBudget } from './boolean-kernel.js';
+import { GEOMETRY_SEGMENTS, SCENE_LIMITS, SceneError, type Geometry, type SceneDocument, type PrototypeDocument, type SketchDocument, type RevolveDocument, type ConstraintDocument, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type LegacySceneDocument, type SceneBudget, type SceneNode, type Transform } from './types.js';
 
 export function createEmptyDocument(): SceneDocument {
   return { format: 'scene-document', version: 1, scene: { unit: 'meter', upAxis: 'Y', nodes: {}, materials: {}, assets: {}, views: { default: { name: '默认视角', projection: 'perspective', position: [2.2, 1.6, 2.3], target: [0, 0.6, 0], fovDegrees: 45 } }, environment: { background: '#F5F5F4', ambientIntensity: 0.4, exposure: 1 }, retiredNodeIds: [] } };
+}
+export function createEmptyPrototypeDocument(): PrototypeDocument {
+  return { format: 'scene-document', version: 2, algorithmVersion: 1, scene: { ...(createEmptyDocument() as LegacySceneDocument).scene, parameters: {}, retiredParameterIds: [] } };
+}
+export function createEmptySketchDocument(): SketchDocument {
+  return { format: 'scene-document', version: 3, algorithmVersion: 1, scene: { ...createEmptyPrototypeDocument().scene, sketches: {}, retiredSketchIds: [] } };
+}
+export function createEmptyRevolveDocument(): RevolveDocument {
+  return { ...createEmptySketchDocument(), version: 4 };
+}
+export function createEmptyConstraintDocument(): ConstraintDocument {
+  const source = createEmptyRevolveDocument();
+  return { ...source, version: 5, scene: { ...source.scene, sketchConstraints: {} } };
+}
+export function createEmptyBooleanDocument(): BooleanDocument {
+  return { ...createEmptyConstraintDocument(), version: 6 };
+}
+export function createEmptyComponentDocument(): ComponentDocument {
+  const base = createEmptyBooleanDocument();
+  return { ...base, version: 7, scene: { ...base.scene, components: {}, retiredComponentIds: [] } };
+}
+export function createEmptyAssemblyDocument(): AssemblyDocument {
+  const base = createEmptyComponentDocument();
+  return { ...base, version: 8, scene: { ...base.scene, componentFrames: {}, retiredFrameIds: [], fixedInstances: [], joints: {}, retiredJointIds: [] } };
+}
+export function createEmptyMechanismDocument(): MechanismDocument { return { ...createEmptyAssemblyDocument(), version: 9 }; }
+export function createEmptySpaceDocument(): SpaceDocument {
+  const base = createEmptyMechanismDocument();
+  return { ...base, version: 10, scene: { ...base.scene, clearanceZones: [] } };
+}
+/** Explicit copy migration retains source identities, perspective views and Canvas resource references. */
+export function migrateToSpace(document: SceneDocument): SpaceDocument {
+  if (document.version === 10) throw new SceneError('unsupported_format', 'Document already uses the space format');
+  const source = cloneDocument(validateDocument(document));
+  if (source.version === 10) throw new SceneError('unsupported_format', 'Unexpected source format');
+  const base = source.version === 9 ? source : migrateToMechanism(source);
+  const result: SpaceDocument = { ...base, version: 10, scene: { ...base.scene, clearanceZones: [] } };
+  validateDocument(result); return result;
+}
+/** Copy migration; existing prismatic relations and genuine Canvas resource references are unchanged. */
+export function migrateToMechanism(document: SceneDocument): MechanismDocument {
+  if (document.version === 9 || document.version === 10) throw new SceneError('unsupported_format', 'Document already uses the mechanism format');
+  const source = cloneDocument(validateDocument(document));
+  if (source.version === 9 || source.version === 10) throw new SceneError('unsupported_format', 'Unexpected source format');
+  const result: MechanismDocument = { ...(source.version === 8 ? source : migrateToAssembly(source)), version: 9 };
+  validateDocument(result); return result;
+}
+/** Copy migration preserves all prior source and Canvas resource references. */
+export function migrateToAssembly(document: SceneDocument): AssemblyDocument {
+  if (document.version >= 8) throw new SceneError('unsupported_format', 'Document already uses the assembly format');
+  const source = cloneDocument(validateDocument(document));
+  if (source.version === 8 || source.version === 9 || source.version === 10) throw new SceneError('unsupported_format', 'Unexpected source format');
+  const base = source.version === 7 ? source : migrateToComponent(source);
+  const result: AssemblyDocument = { ...base, version: 8, scene: { ...base.scene, componentFrames: {}, retiredFrameIds: [], fixedInstances: [], joints: {}, retiredJointIds: [] } };
+  validateDocument(result); return result;
+}
+export function migrateToComponent(document: SceneDocument): ComponentDocument {
+  if (document.version >= 7) throw new SceneError('unsupported_format', 'Document already uses the component format');
+  const source = cloneDocument(validateDocument(document));
+  if (source.version === 7 || source.version === 8 || source.version === 9 || source.version === 10) throw new SceneError('unsupported_format', 'Unexpected source format');
+  const base = source.version === 6 ? source : migrateToBoolean(source);
+  const result: ComponentDocument = { ...base, version: 7, scene: { ...base.scene, components: {}, retiredComponentIds: [] } };
+  validateDocument(result); return result;
+}
+/** Copy migration; all earlier source features and genuine Canvas resource references survive. */
+export function migrateToBoolean(document: SceneDocument): BooleanDocument {
+  if (document.version >= 6) throw new SceneError('unsupported_format', 'Document already uses the boolean format');
+  const source = cloneDocument(validateDocument(document));
+  if (source.version === 6 || source.version === 7 || source.version === 8 || source.version === 9 || source.version === 10) throw new SceneError('unsupported_format', 'Unexpected source format');
+  const result: BooleanDocument = { ...(source.version === 5 ? source : migrateToConstraint(source)), version: 6 };
+  validateDocument(result); return result;
+}
+/** Copy only; constraints are opt-in, so existing v1-v4 sources keep their evaluator. */
+export function migrateToConstraint(document: SceneDocument): ConstraintDocument {
+  if (document.version >= 5) throw new SceneError('unsupported_format', 'Only earlier sources can be copied into the constraint format');
+  const source = cloneDocument(validateDocument(document));
+  if (source.version === 5 || source.version === 6 || source.version === 7 || source.version === 8 || source.version === 9 || source.version === 10) throw new SceneError('unsupported_format', 'Unexpected source format');
+  const base = source.version === 4 ? source : migrateToRevolve(source);
+  const result: ConstraintDocument = { ...base, version: 5, scene: { ...base.scene, sketchConstraints: {} } };
+  validateDocument(result); return result;
+}
+/** Copy migration; existing source, stable identities and Canvas resource references are retained. */
+export function migrateToRevolve(document: SceneDocument): RevolveDocument {
+  if (document.version >= 4) throw new SceneError('unsupported_format', 'Only earlier sources can be copied into the revolve format');
+  const source = cloneDocument(validateDocument(document));
+  if (source.version === 4 || source.version === 5 || source.version === 6 || source.version === 7 || source.version === 8 || source.version === 9 || source.version === 10) throw new SceneError('unsupported_format', 'Unexpected source format');
+  const result: RevolveDocument = { ...(source.version === 3 ? source : migrateToSketch(source)), version: 4 };
+  validateDocument(result); return result;
+}
+/** Copy migration; all existing IDs, expressions and Canvas resource references are retained. */
+export function migrateToSketch(document: SceneDocument): SketchDocument {
+  if (document.version !== 1 && document.version !== 2) throw new SceneError('unsupported_format', 'Only legacy and prototype sources can be copied into the sketch format');
+  const source = cloneDocument(validateDocument(document));
+  if (source.version !== 1 && source.version !== 2) throw new SceneError('unsupported_format', 'Unexpected source format');
+  const result: SketchDocument = { format: 'scene-document', version: 3, algorithmVersion: 1, scene: { ...source.scene, parameters: source.version === 2 ? source.scene.parameters : {}, retiredParameterIds: source.version === 2 ? source.scene.retiredParameterIds : [], sketches: {}, retiredSketchIds: [] } };
+  validateDocument(result); return result;
+}
+/** Explicit copy conversion; keeps original identities, literal shapes and Canvas resource references. */
+export function migrateLegacyToPrototype(document: SceneDocument): PrototypeDocument {
+  if (document.version !== 1) throw new SceneError('unsupported_format', 'Only a legacy Scene can be converted to a prototype copy');
+  const source = cloneDocument(validateDocument(document));
+  if (source.version !== 1) throw new SceneError('unsupported_format', 'Unexpected source format');
+  const result: PrototypeDocument = { format: 'scene-document', version: 2, algorithmVersion: 1, scene: { ...source.scene, parameters: {}, retiredParameterIds: [] } };
+  validateDocument(result); return result;
 }
 /** Copies domain state without a Host SDK or mutable aliases to resource descriptors. */
 export function cloneDocument(doc: SceneDocument): SceneDocument {
@@ -45,10 +152,16 @@ export function isNodeLocked(doc: SceneDocument, id: string): boolean {
   return false;
 }
 export function measureScene(doc: SceneDocument): SceneBudget {
+  return measureSceneWithEvaluation(doc, doc.version !== 1 ? evaluateSceneGeometry(doc) : undefined);
+}
+function measureSceneWithEvaluation(doc: SceneDocument, evaluation?: SceneGeometryEvaluation): SceneBudget {
   let triangles = 0, lights = 0, shadowLights = 0;
   for (const [id, node] of Object.entries(doc.scene.nodes)) {
     if (!isNodeVisible(doc, id)) continue;
     if (node.kind === 'primitive') triangles += primitiveTriangleCount(node.geometry);
+    if (node.kind === 'parametric-box') triangles += 12;
+    if (node.kind === 'extrusion' || node.kind === 'revolve' || node.kind === 'boolean') { const geometry = evaluation!.geometries[id]!; if (geometry.type === 'mesh') triangles += geometry.indices.length / 3; }
+    if (node.kind === 'component-instance') triangles += componentTriangleCount(doc, id, evaluation);
     if (node.kind === 'light') { lights++; if (node.light.castShadow) shadowLights++; }
     if (node.kind === 'asset-node') {
       const instance = doc.scene.nodes[node.instanceId];
@@ -58,8 +171,12 @@ export function measureScene(doc: SceneDocument): SceneBudget {
   const uniqueAssets = new Map(Object.values(doc.scene.assets).map(a => [a.sha256, a]));
   return { nodes: Object.keys(doc.scene.nodes).length, triangles, lights, shadowLights, assetBytes: [...uniqueAssets.values()].reduce((n, a) => n + a.byteLength, 0), textureBytes: [...uniqueAssets.values()].reduce((n, a) => n + a.metadata.textureBytes, 0), snapshotBytes: encodeSceneValue(doc).byteLength };
 }
-export function validateDocument(value: unknown): SceneDocument {
-  validateSchema(value, sceneDocumentSchema);
+export function validateDocument(value: unknown): SceneDocument { return validateDocumentGeometry(value).document; }
+/** One trusted validation path; callers may share a budget, never supply derived geometry. */
+export function validateDocumentGeometry(value: unknown, booleanBudget?: BooleanBudget): { document: SceneDocument; evaluation?: SceneGeometryEvaluation } {
+  let evaluation: SceneGeometryEvaluation | undefined;
+  if (value && typeof value === 'object' && [2, 3, 4, 5, 6, 7, 8, 9, 10].includes((value as SceneDocument).version)) evaluation = evaluateSceneGeometry(value as Exclude<SceneDocument, { version: 1 }>, booleanBudget);
+  else validateSchema(value, sceneDocumentSchema);
   const doc = value as SceneDocument, { nodes, materials, assets, retiredNodeIds } = doc.scene;
   const retired = new Set(retiredNodeIds);
   const visited = new Set<string>(), visiting = new Set<string>();
@@ -72,9 +189,9 @@ export function validateDocument(value: unknown): SceneDocument {
   for (const [id, node] of Object.entries(nodes)) {
     if (retired.has(id)) throw new SceneError('retired_identity', `Node ${id} was retired and cannot be reused`);
     visit(id); validateTransform(node.transform, `$.scene.nodes.${id}.transform`);
-    if (node.kind === 'primitive') {
+    if (node.kind === 'primitive' || node.kind === 'parametric-box' || node.kind === 'extrusion' || node.kind === 'revolve' || node.kind === 'boolean') {
       if (!materials[node.materialId]) throw new SceneError('missing_material', `Node ${id} references missing material`);
-      if (node.geometry.type === 'cylinder' && node.geometry.radiusTop + node.geometry.radiusBottom <= 0) throw new SceneError('invalid_geometry', 'Cylinder must have a positive radius');
+      if (node.kind === 'primitive' && node.geometry.type === 'cylinder' && node.geometry.radiusTop + node.geometry.radiusBottom <= 0) throw new SceneError('invalid_geometry', 'Cylinder must have a positive radius');
     }
     if (node.kind === 'asset-instance' && !assets[node.assetId]) throw new SceneError('missing_asset', `Node ${id} references missing asset`);
     if (node.kind === 'asset-node') {
@@ -113,17 +230,20 @@ export function validateDocument(value: unknown): SceneDocument {
       if (new Set(mapped).size !== seen.size || mapped.length !== seen.size || mapped.some(i => !seen.has(i))) throw new SceneError('invalid_asset_mapping', 'Every imported source node must have exactly one stable document node');
     }
   }
-  for (const view of Object.values(doc.scene.views)) if (view.position.every((n, i) => n === view.target[i])) throw new SceneError('invalid_camera', 'Camera position and target must differ');
-  const budget = measureScene(doc);
+  for (const view of Object.values(doc.scene.views)) if (view.projection === 'perspective' && view.position.every((n, i) => n === view.target[i])) throw new SceneError('invalid_camera', 'Camera position and target must differ');
+  const budget = measureSceneWithEvaluation(doc, evaluation);
   for (const key of ['nodes', 'triangles', 'assetBytes', 'textureBytes', 'lights', 'shadowLights', 'snapshotBytes'] as const) if (budget[key] > SCENE_LIMITS[key]) throw new SceneError('budget_exceeded', `${key}: ${budget[key]} exceeds ${SCENE_LIMITS[key]}`);
-  return doc;
+  return { document: doc, ...(evaluation === undefined ? {} : { evaluation }) };
 }
 export function snapshotToValue(doc: SceneDocument): SceneDocument {
   validateDocument(doc);
   for (const asset of Object.values(doc.scene.assets)) if (asset.blob === null) throw new SceneError('pending_asset', 'Upload every pending asset before saving a snapshot');
   return doc;
 }
-export function snapshotFromValue(value: unknown): SceneDocument { validateSchema(value, sceneSnapshotSchema); return validateDocument(value); }
+export function snapshotFromValue(value: unknown): SceneDocument {
+  const version = value && typeof value === 'object' && !Array.isArray(value) ? (value as unknown as SceneDocument).version : undefined;
+  validateSchema(value, (version === 10 ? spaceSnapshotSchema : version === 9 ? mechanismSnapshotSchema : version === 8 ? assemblySnapshotSchema : version === 7 ? componentSnapshotSchema : version === 6 ? booleanSnapshotSchema : version === 5 ? constraintSnapshotSchema : version === 4 ? revolveSnapshotSchema : version === 3 ? sketchSnapshotSchema : version === 2 ? prototypeSnapshotSchema : sceneSnapshotSchema) as Schema); return validateDocument(value);
+}
 /** Canvas snapshots have an explicit envelope and are not UniDocs SValue binaries. */
 export function encodeSnapshot(doc: SceneDocument): Uint8Array {
   return encodeSceneValue({ format: SCENE_SNAPSHOT_FORMAT, version: 1, document: snapshotToValue(doc) });

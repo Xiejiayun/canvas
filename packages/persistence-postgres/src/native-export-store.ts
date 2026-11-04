@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DerivedBlobScope } from "@societas/blob-store-contracts";
 import {
-  canonicalNativeExportJson, collectArtifactResourceRefs, NATIVE_EXPORT_MAX_OUTPUT_BYTES, parseNativeExportRequest, parseNativeExportSelection, selectNativeExportDiagnostics,
+  canonicalNativeExportJson, collectArtifactResourceRefs, NATIVE_EXPORT_MAX_OUTPUT_BYTES, parseNativeExportRequest, parseNativeExportSelection, selectNativeExportDiagnostics, parseMeshExportReport,
   type NativeArtifactDocument, type NativeExportJob, type NativeExportResult, type NativeExportSelection,
 } from "@societas/editable-artifact-contracts";
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
@@ -54,6 +54,7 @@ function resultFrom(value: unknown): NativeExportResult {
     || !Number.isSafeInteger(result.sizeBytes) || result.sizeBytes < 1 || result.sizeBytes > NATIVE_EXPORT_MAX_OUTPUT_BYTES
     || result.rendererVersion.length > 120 || [...result.rendererVersion].some(char => char.charCodeAt(0) < 32)) conflict("artifact_export_corrupt", "Export output metadata is invalid.");
   if (input["fontSetHash"] !== undefined) result.fontSetHash = hash(input["fontSetHash"]);
+  if (input["report"] !== undefined) result.report = parseMeshExportReport(input["report"], result.mediaType === "model/stl" ? "stl" : result.mediaType === "model/gltf-binary" ? "glb" : "unsupported");
   for (const key of ["pageCount", "widthPx", "heightPx"] as const) {
     if (input[key] === undefined) continue;
     const number = Number(input[key]);
