@@ -13,8 +13,8 @@ test("repair feedback accepts only known findings for the pinned document and om
   const document = poster();
   const result = await new RenderedNativeGenerationReviewer({ async render() {
     throw new NativeExportRenderError("poster_text_invalid", "PRIVATE raw exception", { findings: [
-      { code: "text-overflow", pageId: "page-1", elementId: "headline", requiredHeight: 123, message: "PRIVATE authored copy" },
-      { code: "missing-glyph", pageId: "page-1", elementId: "headline", requiredHeight: Infinity },
+      { code: "text-overflow", pageId: "page-1", elementId: "headline", horizontal: true, vertical: false, requiredHeight: 123, message: "PRIVATE authored copy" },
+      { code: "missing-glyph", pageId: "page-1", elementId: "headline", requiredHeight: Infinity, horizontal: "PRIVATE direction", vertical: 1 },
       { code: "unknown PRIVATE", pageId: "page-1", elementId: "headline" },
       { code: "text-overflow", pageId: "PRIVATE unknown-page", elementId: "headline" },
       { code: "text-overflow", pageId: "page-1", elementId: "PRIVATE unknown-element" },
@@ -24,6 +24,7 @@ test("repair feedback accepts only known findings for the pinned document and om
   assert.equal(result.approved, false);
   assert.match(result.feedback, /"elementId":"headline"/);
   assert.match(result.feedback, /"requiredHeight":123/);
+  assert.match(result.feedback, /"horizontal":true/); assert.match(result.feedback, /"vertical":false/);
   assert.match(result.feedback, /missing-glyph/);
   assert.doesNotMatch(result.feedback, /PRIVATE|Infinity/);
 });

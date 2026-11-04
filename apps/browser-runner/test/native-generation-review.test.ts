@@ -43,6 +43,25 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
         const overflowing = structuredClone(document); overflowing.content.scene.elements['headline']!.height = 1;
         const rejected = await reviewer.review(overflowing); assert.equal(rejected.approved, false); evidence.push({ kind, overflow: rejected });
         assert.match(rejected.feedback, /headline/); assert.match(rejected.feedback, /requiredHeight/);
+        assert.match(rejected.feedback, /"horizontal":false/); assert.match(rejected.feedback, /"vertical":true/);
+        const tracked = structuredClone(document), headline = tracked.content.scene.elements['headline'];
+        assert.ok(headline?.type === 'text' && !('defaultStyle' in headline));
+        headline.align = 'right'; headline.letterSpacing = -2;
+        const horizontal = await reviewer.review(tracked);
+        assert.equal(horizontal.approved, false); assert.match(horizontal.feedback, /"horizontal":true/); assert.match(horizontal.feedback, /"vertical":false/);
+        assert.match(horizontal.feedback, /Remove negative tracking/);
+        let horizontalRepairs = 0;
+        const trackedRepair = await generateNativeArtifact({ id: 'tracked-repair', async generate() { throw new Error('unused'); }, async editNative(input) {
+          horizontalRepairs++; assert.deepEqual(input.document, tracked);
+          assert.match(input.intent, /"horizontal":true/); assert.match(input.intent, /focused repair/);
+          const fixed = applyNativeArtifactEditOperations(input.document, [{ type: 'updateStyle', elementId: 'headline', patch: { letterSpacing: 0 } }], input.editScope, input.now);
+          return { document: fixed, providerId: 'tracked-repair', summary: 'Repair only negative tracking' };
+        } }, { ...base, kind: 'poster', reviewer, resumeCheckpoint: { version: 1, prototypeId: base.prototypeId, providerId: 'tracked-repair', tasks: [], progress: { steps: [], sources: [] }, nativeDocument: tracked } });
+        assert.equal(horizontalRepairs, 1); assert.equal(trackedRepair.progress.steps[2]!.status, 'complete');
+        assert.ok(trackedRepair.document.kind === 'poster');
+        const expectedTracked = structuredClone(tracked.content); expectedTracked.scene.elements['headline'] = { ...headline, letterSpacing: 0 };
+        assert.deepEqual(trackedRepair.document.content, expectedTracked);
+        evidence.push({ horizontalOverflow: horizontal, horizontalRepairs, retainedAllOtherContent: true });
         let calls = 0, checkpoint: PrototypeGenerationCheckpoint | undefined;
         const result = await generateNativeArtifact({ id: 'controlled-native-model', async generate() { throw new Error('unused'); }, async editNative(input) {
           calls++;
@@ -93,6 +112,7 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
     const requiredCopy = '夏日音乐节', semanticImageStart = images.length;
     const model = await startNativeModelHttpFixture(call => {
       assert.equal(call.document.kind, 'poster');
+      assert.equal(call.originalDocument, null, 'fresh generation and repairs must not use the candidate as factual evidence');
       if (call.sequence === 1) return { summary: 'Controlled wrong-subject fixture', operations: nativeGenerationOperations('poster') };
       assert.deepEqual(call.document, semanticCheckpoint!.nativeDocument);
       assert.match(call.intent, /wrong event/);
@@ -122,9 +142,10 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
         { type: 'addPage', pageId: 'page-2', name: 'Second page', background: '#102C29' },
         { type: 'addElement', pageId: 'page-2', elementId: 'second-headline', element: { ...generated.document.content.scene.elements['headline'], text: 'Second page' } },
       ], { scope: 'document', pageId: '', objectIds: [] }, base.now);
-      const multi = await reviewer.review(multiPage, undefined, { intent: 'Review both pages', review: provider.reviewNative.bind(provider) });
+      const multi = await reviewer.review(multiPage, undefined, { intent: 'Review both pages', originalDocument: generated.document, review: provider.reviewNative.bind(provider) });
       assert.equal(multi.approved, false); assert.equal(multi.renderApproved, true); assert.equal(multi.qualityApproved, false); assert.match(multi.feedback, /page-2/);
       assert.deepEqual(model.reviewCalls.slice(2).map(call => call.selection), [{ kind: 'poster', pageId: 'page-1' }, { kind: 'poster', pageId: 'page-2' }]);
+      for (const call of model.reviewCalls.slice(2)) assert.deepEqual(call.originalDocument, generated.document, 'original facts traverse real HTTP separately from the rendered multi-page candidate');
       evidence.push({ semanticReview: { model: 'controlled HTTP model, not live inference', editCalls: model.calls.length, imageReviewCalls: model.reviewCalls.length,
         requiredCopy, qualityCheck: semanticCheckpoint!.nativeQualityCheck, multiPage: multi } });
     } finally { await model.close(); }

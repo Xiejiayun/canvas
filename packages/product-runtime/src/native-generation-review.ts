@@ -6,12 +6,13 @@ import { GenerationFailure } from "./generation-failure.js";
 import { NativeExportRenderError, type NativeExportRenderedFile, type NativeExportRenderer } from "./native-export-renderer.js";
 import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
 
-export const NATIVE_GENERATION_RENDER_POLICY = "native-generation-render/1";
-export const NATIVE_GENERATION_QUALITY_POLICY = "native-generation-quality/1";
+export const NATIVE_GENERATION_RENDER_POLICY = "native-generation-render/2";
+export const NATIVE_GENERATION_QUALITY_POLICY = "native-generation-quality/2";
 export interface NativeGenerationReviewResult { approved: boolean; feedback: string; renderApproved?: true; qualityApproved?: boolean }
 export type NativeGenerationResourceReader = (resource: ArtifactResourceRef) => Promise<AuthorizedArtifactResource>;
 export interface NativeGenerationQualityContext {
   intent: string;
+  originalDocument?: NativeArtifactDocument;
   context?: string;
   modelId?: string;
   review(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult>;
@@ -31,9 +32,15 @@ function posterTextFeedback(details: unknown, document: NativeArtifactDocument, 
     if (item.pageId !== pageId || typeof item.elementId !== "string" || document.content.scene.elements[item.elementId]?.type !== "text"
       || (item.code !== "text-overflow" && item.code !== "missing-glyph")) return [];
     return [{ pageId, elementId: item.elementId, code: item.code,
+      ...(typeof item.horizontal === "boolean" ? { horizontal: item.horizontal } : {}),
+      ...(typeof item.vertical === "boolean" ? { vertical: item.vertical } : {}),
       ...(typeof item.requiredHeight === "number" && Number.isFinite(item.requiredHeight) && item.requiredHeight > 0 && item.requiredHeight <= 100_000 ? { requiredHeight: item.requiredHeight } : {}) }];
   });
-  return findings.length ? ` Text findings: ${JSON.stringify(findings)}. requiredHeight is the measured wrapped height, not a guarantee of horizontal fit. Adjust frame width/height, font size, tracking or alignment as needed; use an admitted font for missing glyphs.` : "";
+  const trackedRightOverflow = findings.some(finding => {
+    const element = document.content.scene.elements[finding.elementId];
+    return finding.horizontal && element?.type === "text" && !("defaultStyle" in element) && element.align === "right" && element.letterSpacing < 0;
+  });
+  return findings.length ? ` Text findings: ${JSON.stringify(findings)}. horizontal and vertical identify the measured overflow directions. requiredHeight is the measured wrapped height, not a guarantee of horizontal fit. Adjust only the affected frame, font size, tracking or alignment as needed; use an admitted font for missing glyphs.${trackedRightOverflow ? " Right-aligned legacy text with negative tracking can put the final glyph past the right edge regardless of frame width or font size. Remove negative tracking or choose an alignment that keeps every glyph in bounds; preserve the text and unrelated styling." : ""}` : "";
 }
 
 /** Use the production export path, including actual font loading/text layout.
@@ -91,6 +98,7 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
         signal.throwIfAborted(); quality.onReviewStart?.();
         // Review one complete page/view at a time; retain findings, not image buffers.
         const request: NativeArtifactReviewInput = { document: structuredClone(document), intent: quality.intent,
+          ...(quality.originalDocument === undefined ? {} : { originalDocument: structuredClone(quality.originalDocument) }),
           selection: selection.kind === "poster" ? { kind: "poster", pageId: selection.options.pageId } : { kind: "scene", viewId: "default" },
           image: { mediaType: "image/png", base64: Buffer.from(rendered.bytes).toString("base64"), width: rendered.result.widthPx!, height: rendered.result.heightPx! }, signal,
           ...(quality.context === undefined ? {} : { context: quality.context }), ...(quality.modelId === undefined ? {} : { modelId: quality.modelId }) };

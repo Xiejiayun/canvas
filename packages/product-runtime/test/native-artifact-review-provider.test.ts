@@ -23,9 +23,16 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     assert.equal(content[1].type, protocol === "openai-responses" ? "input_image" : "image_url");
     assert.equal(protocol === "openai-responses" ? content[1].image_url : content[1].image_url.url, `data:image/png;base64,${png}`);
     assert.match(content[0].text, /Show the entire room/); assert.match(content[0].text, /saved material palette/); assert.match(content[0].text, /review-fixture/);
+    assert.match(content[0].text, /Original saved facts/);
+    assert.match(content[0].text, /Candidate native document \(under review, not factual evidence\)/);
+    const instructions = protocol === "openai-responses" ? body.instructions : body.messages[0].content;
+    assert.match(instructions, /Inspect every visible factual assertion/);
+    assert.match(instructions, /fictional, sample or demo/);
     return Response.json(protocol === "openai-responses" ? { output: [{ content: [{ type: "output_text", text: JSON.stringify(reviewed) }] }] } : { choices: [{ message: { content: JSON.stringify(reviewed) } }] });
   }) as typeof fetch });
-  assert.deepEqual(await inspectedHtmlGenerationProvider(provider, undefined).reviewNative!(input()), reviewed);
+  const request = input();
+  request.originalDocument = { ...request.document, name: "Original saved facts" };
+  assert.deepEqual(await inspectedHtmlGenerationProvider(provider, undefined).reviewNative!(request), reviewed);
   assert.equal(calls, 1);
 });
 
@@ -34,6 +41,8 @@ test("review rejects wrong selections, dimensions, image budgets and excessive t
   const prompt = nativeArtifactReviewPrompt(value);
   assert.ok(prompt.includes(value.intent)); assert.ok(prompt.includes(value.context!)); assert.ok(prompt.includes(JSON.stringify(value.document)));
   assert.ok(!prompt.includes(png));
+  assert.match(prompt, /No original saved document was supplied/);
+  assert.throws(() => nativeArtifactReviewPrompt({ ...value, originalDocument: { ...value.document, name: "x".repeat(700_000) } }), /input budget/);
   for (const patch of [{ selection: { kind: "poster" as const, pageId: "not-a-scene" } }, { intent: "x".repeat(20_001) }, { context: "x".repeat(700_000) },
     { image: { ...value.image, width: 2 } }, { image: { ...value.image, base64: "YWJjZA==" } }, { image: { ...value.image, base64: "A".repeat(NATIVE_REVIEW_IMAGE_BUDGET_BYTES) } }]) {
     assert.throws(() => nativeArtifactReviewPrompt({ ...value, ...patch }), TypeError);
