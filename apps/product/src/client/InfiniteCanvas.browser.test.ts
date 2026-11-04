@@ -14,7 +14,7 @@ it("waits for the complete initial viewport fit before the first object selectio
     import { createRoot } from 'react-dom/client';
     import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
     import { InfiniteCanvas } from '/src/client/InfiniteCanvas.tsx';
-    import { createMobilePrototype } from '/src/client/model.ts';
+    import { createMobilePrototype, createDiagramPrototype } from '/src/client/model.ts';
     import { createInitialWorkspaceState, workspaceReducer } from '/src/client/workspace-state.ts';
     import '@xyflow/react/dist/style.css';
     import '/src/client/workspace.css';
@@ -25,6 +25,7 @@ it("waits for the complete initial viewport fit before the first object selectio
     // Match WorkspaceShell's explicit collection props across child updates.
     const comments = [], presence = [], agentJobs = [];
     window.fitRequests = [];
+    window.unregisteredFitTargets = [];
     window.releaseFits = [];
     window.pointerTargets = [];
     window.addEventListener('pointerdown', event => window.pointerTargets.push(event.target.closest('[data-render-object]')?.getAttribute('data-render-object')), true);
@@ -36,7 +37,11 @@ it("waits for the complete initial viewport fit before the first object selectio
         let instrumented;
         let original;
         const install = () => {
-          const panZoom = store.getState().panZoom;
+          const flowState = store.getState();
+          if (flowState.fitViewQueued) for (const target of flowState.fitViewOptions?.nodes ?? []) {
+            if (!flowState.nodeLookup.has(target.id)) window.unregisteredFitTargets.push(target.id);
+          }
+          const panZoom = flowState.panZoom;
           if (!panZoom || instrumented === panZoom) return;
           instrumented = panZoom;
           original = panZoom.setViewport;
@@ -64,6 +69,14 @@ it("waits for the complete initial viewport fit before the first object selectio
         prototype: createMobilePrototype('generated', 'Generated canvas', { x: 2200, y: 0 }),
         prompt: { id: 'prompt', role: 'user', text: 'Create a mobile page', createdAt: '2026-10-30T00:00:00Z' },
         response: { id: 'response', role: 'assistant', text: 'Created a mobile page', createdAt: '2026-10-30T00:00:00Z' } });
+      window.generateImmediateDiagram = () => {
+        // A fast/cached response can replace the placeholder in the same React batch.
+        dispatch({ type: 'generationStarted', placeholderId: 'pending-diagram', anchor: { x: 5200, y: 0 }, label: 'Generating diagram' });
+        dispatch({ type: 'generationResolved', placeholderId: 'pending-diagram',
+          prototype: createDiagramPrototype('new-diagram', 'New architecture', { x: 5200, y: 0 }),
+          prompt: { id: 'diagram-prompt', role: 'user', text: 'Create a diagram', createdAt: '2026-10-30T00:00:00Z' },
+          response: { id: 'diagram-response', role: 'assistant', text: 'Created a diagram', createdAt: '2026-10-30T00:00:00Z' } });
+      };
       return React.createElement(ReactFlowProvider, null, React.createElement(ViewportGate),
         React.createElement(InfiniteCanvas, { state, dispatch, comments, presence, agentJobs, onToggleFrame: noop, onBookmarkFrame: noop, onMoveFrame: noop }));
     }
@@ -166,6 +179,13 @@ it("waits for the complete initial viewport fit before the first object selectio
     await page.evaluate("window.completeGeneration()");
     await page.waitForFunction(`window.currentState.busyGenerationIds.length === 0 && window.fitRequests.length > ${beforeCompletion} && window.flowStore.getState().transform[2] === 1`);
     expect(await page.evaluate("window.currentState.selection.prototypeId")).toBe("generated");
+    await page.evaluate("window.generateImmediateDiagram()");
+    await expect.poll(() => page.locator('.react-flow__node[data-id="new-diagram"]').count(), { timeout: 5_000 }).toBe(1);
+    expect(await page.evaluate("window.unregisteredFitTargets")).not.toContain("new-diagram");
+    expect(await page.locator('.react-flow__node[data-id="new-diagram"]').evaluate((element: HTMLElement) => {
+      const rect = element.getBoundingClientRect(), canvas = document.querySelector('.infinite-canvas')!.getBoundingClientRect();
+      return rect.right > canvas.left && rect.left < canvas.right && rect.bottom > canvas.top && rect.top < canvas.bottom;
+    })).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

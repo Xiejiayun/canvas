@@ -239,6 +239,30 @@ add native variants to Desktop or generate new image/font/GLB bytes.
 
 ## M4 — Broaden executable tasks and professional handoff
 
+### Clear native save and export actions (implementation in validation)
+
+Canvas supplies one visible version-save action for embedded Poster and Scene
+editors. Native packages retain their default toolbar action for other hosts;
+keyboard and imperative saves continue through the same authorized save port.
+Native **导出当前内容** includes open edits and pending imported resources without
+creating a version. **导出已保存版本** remains pinned to the saved revision, with
+its existing unsaved-edit notice. Local draft recovery and all native formats
+remain available. Browser acceptance inspects actual downloaded native packages,
+unchanged saved pins, keyboard save and its settled status, read-only behavior,
+and visible save/export actions at 540px. Actual HTTP/PostgreSQL/renderer and
+rebuilt offline Electron/SQLite acceptance also pass with controlled account/model
+fixtures. These checks do not establish live inference or human acceptance;
+full source and merge gates remain required.
+
+The workspace badge names canvas persistence separately from open App, Poster
+and Scene edits. **Editor unsaved** can coexist with **Canvas saved**, **Canvas
+save failed** or **Canvas offline**; it does not imply cloud synchronization.
+Saving or resetting the editor clears its draft indication only. Closing an
+editor hides its indication while retaining the existing local recovery flow.
+Native notifications belong to the current editor session, including when the
+same placement is reopened; delayed callbacks cannot relabel a newer editor.
+Compact screens retain the editor's existing in-body save status.
+
 Inventory account/provider support before adding workflow adapters. Expose useful
 task templates and explicit prerequisites. Research/browser/image operations
 need execution, provenance, permission and recovery tests. Office exports need

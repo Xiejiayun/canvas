@@ -20,7 +20,7 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
   const appDocument = { schemaVersion: 1, kind: "html", prototypeId: "tab-app", name: "Fieldnotes", preset: "mobile", purpose: "prototype", entrypoint: "index.html", defaultViewport: { width: 390, height: 680 }, createdAt: "2026-09-15", updatedAt: "2026-09-15", files: [{ path: "index.html", content: source }] };
   const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{prototypeFromRevisionResponse,prototypeDocumentForContext}from'/src/client/product-adapter.ts';import'/src/client/styles.css';import'/src/client/home.css';
     const document=${JSON.stringify(appDocument)};const prototype=prototypeFromRevisionResponse({revisionId:'development:tab-app',revisionNumber:1,status:'draft',document});const initial=createInitialWorkspaceState({projectId:'project',projectName:'Fieldnotes',intent:'A personal mobile space',prototypes:[prototype],conversations:[]});initial.selection={prototypeId:prototype.id,nodeIds:[]};initial.promptScope='prototype';const noop=()=>{};
-    function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas');window.canonical=prototypeDocumentForContext(state.prototypes[0]);window.currentState=state;return React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
+    function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas');window.canonical=prototypeDocumentForContext(state.prototypes[0]);window.currentState=state;window.dispatch=dispatch;return React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-tab-edit-tests");
   mkdirSync(cacheRoot, { recursive: true });
   const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
@@ -43,8 +43,9 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
     const errors: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));
-    const output = resolve(root, "../../output/html-app-tab-edit");
-    mkdirSync(output, { recursive: true });
+    const outputRoot = resolve(root, "../../output/html-app-tab-edit");
+    mkdirSync(outputRoot, { recursive: true });
+    const output = mkdtempSync(resolve(outputRoot, "run-"));
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
     const canvasHost = page.locator('.canvas-workspace .html-app-canvas > iframe');
     await page.locator('.canvas-workspace .html-app-canvas[data-app-state="ready"]').waitFor({ timeout: 15_000 }).catch(async (error: unknown) => {
@@ -104,7 +105,14 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     const text = editor.getByRole("textbox", { name: "Text content", exact: true });
     await text.waitFor();
     await expect.poll(() => text.inputValue()).toBe("Make this space yours");
+    const saveBadge = page.locator(".sync-badge");
+    expect(await saveBadge.innerText()).not.toContain("Editor unsaved");
     await text.fill("Your own quiet corner");
+    await expect.poll(() => saveBadge.innerText()).toContain("Editor unsaved");
+    await page.evaluate("window.dispatch({type:'setSyncStatus',status:'error'})");
+    await expect.poll(() => saveBadge.innerText()).toContain("Canvas save failed");
+    expect(await saveBadge.innerText()).toContain("Editor unsaved");
+    await page.screenshot({ path: resolve(output, "04-canvas-error-with-editor-draft.png"), animations: "disabled" });
     await editor.getByRole("textbox", { name: "Text color", exact: true }).fill("#854d0e");
     await app.getByRole("heading", { name: "Your own quiet corner", exact: true }).waitFor();
     await expect.poll(() => app.locator("#third h1").evaluate((element: HTMLElement) => getComputedStyle(element).color)).toBe("rgb(133, 77, 14)");
@@ -112,6 +120,8 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     await expectRuntime();
     await editor.getByRole("button", { name: "Save changes", exact: true }).click();
     await page.waitForFunction("window.canonical.files[0].content.includes('Your own quiet corner')");
+    await expect.poll(() => saveBadge.innerText()).not.toContain("Editor unsaved");
+    await expect.poll(() => saveBadge.innerText()).toContain("Canvas unsaved");
     const saved = await page.evaluate("window.canonical.files[0].content") as string;
     expect(saved).toContain("Today in the garden");
     expect(saved).toContain("Your saved moments");
@@ -132,7 +142,9 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     await editor.waitFor();
     await expectRuntime();
     await clickApp("#third h1");
+    expect(await saveBadge.innerText()).not.toContain("Editor unsaved");
     await text.fill("Discard this draft");
+    await expect.poll(() => saveBadge.innerText()).toContain("Editor unsaved");
     await app.getByRole("heading", { name: "Discard this draft", exact: true }).waitFor();
     const workspaceNavigation = page.getByRole("navigation", { name: "Workspace navigation", exact: true });
     await workspaceNavigation.getByRole("button", { name: "Workflow builder · server required", exact: true }).click();
@@ -141,6 +153,7 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     await workspaceNavigation.getByRole("button", { name: "Artifact canvas", exact: true }).click();
     await editor.waitFor();
     expect(await text.inputValue()).toBe("Discard this draft");
+    expect(await saveBadge.innerText()).toContain("Editor unsaved");
     await expectRuntime();
     await editor.getByRole("button", { name: "Source", exact: true }).click();
     expect(await editor.getByRole("textbox", { name: "Source for index.html", exact: true }).inputValue()).toContain("Discard this draft");
@@ -148,6 +161,7 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     await editor.getByRole("button", { name: "Settings", exact: true }).click();
     await expectRuntime();
     await editor.getByRole("button", { name: "Reset edits", exact: true }).click();
+    await expect.poll(() => saveBadge.innerText()).not.toContain("Editor unsaved");
     await app.getByRole("heading", { name: "Your own quiet corner", exact: true }).waitFor();
     await expectRuntime();
     await editor.getByRole("button", { name: "Content", exact: true }).click();
@@ -166,6 +180,7 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     await expectRuntime(false);
     await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
     await editor.waitFor({ state: "hidden" });
+    expect(await saveBadge.innerText()).not.toContain("Editor unsaved");
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await page.waitForFunction("window.canonical.files[0].content.includes('Make this space yours')");
     await attachAppFrame();

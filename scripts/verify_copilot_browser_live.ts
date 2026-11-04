@@ -77,7 +77,7 @@ async function verifySavedDiagram(workspace: Awaited<ReturnType<typeof createCop
   assert.ok(edited, "Editing a visible node must save a new immutable artifact revision.");
   const editedRevision = edited.revisions.at(-1)!;
   assert.equal(editedRevision.revisionNumber, 2);
-  await waitFor("document.querySelector('.sync-badge')?.textContent === 'saved'");
+  await waitFor("document.querySelector('.sync-badge')?.textContent === 'Canvas saved'");
   await screenshot("browser-edited-saved.png");
   await browser!.send("Page.reload", {}, screenshotSession);
   await waitFor(`document.querySelector(${JSON.stringify(`${selector} .diagram-label-object`)})?.textContent === ${JSON.stringify(editedLabel)}`);

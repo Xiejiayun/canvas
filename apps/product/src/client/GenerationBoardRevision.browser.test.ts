@@ -127,7 +127,10 @@ it("submits an edit against the new board revision immediately after generating 
     await page.getByText("Created Architecture 2 as an editable Draft.", { exact: true }).waitFor();
     expect(generationRequests).toHaveLength(1);
     // React Flow reconciles mapped nodes in an effect after the chat message renders.
-    await expect.poll(() => page.locator('.react-flow__node[data-id="element-2"]').count(), { timeout: 5_000 }).toBe(1);
+    await expect.poll(() => page.locator('.react-flow__node[data-id="element-2"]').count(), { timeout: 5_000 }).toBe(1).catch(async (error: unknown) => {
+      await page.screenshot({ path: resolve(output, "generation-node-failure.png") });
+      throw new Error(`${String(error)}\n${JSON.stringify({ errors, nodes: await page.locator('.react-flow__node').evaluateAll((nodes: HTMLElement[]) => nodes.map(node => ({ id: node.dataset['id'], text: node.innerText }))), body: await page.locator('body').innerText() })}`);
+    });
     await assistant.screenshot({ path: resolve(output, "desktop.png") });
 
     expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();

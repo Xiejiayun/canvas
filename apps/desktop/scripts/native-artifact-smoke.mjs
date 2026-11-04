@@ -35,6 +35,10 @@ async function openScene() {
   await page.getByRole("dialog", { name: "场景编辑器", exact: true }).waitFor();
   await page.locator(".canvas-scene-editor .viewport canvas").waitFor({ timeout: 60000 });
 }
+async function expectSaveBadge(dirty) {
+  // Canvas saved means the local workspace is persisted; no cloud sync is implied.
+  await page.waitForFunction(expected => window.document.querySelector(".sync-badge")?.textContent === expected, dirty ? "Canvas savedEditor unsaved" : "Canvas saved");
+}
 async function closeWindow() {
   const closed = application.waitForEvent("close", { timeout: 60000 });
   await application.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close(); });
@@ -60,8 +64,10 @@ try {
   assert.equal(created.rejected, true); assert.equal(created.library.items.length, 2);
   check("real preload/main IPC and copied WASM admit an uploaded font; forged metadata rejected");
   await page.reload(); await openScene();
+  await expectSaveBadge(false);
   await page.getByLabel("导入模型文件", { exact: true }).setInputFiles(join(root, "packages/scene-core/test/fixtures/hierarchy-box.glb"));
   await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "true");
+  await expectSaveBadge(true);
   await page.screenshot({ path: join(output, "offline-dirty-scene.png") });
   // Keep the native flusher and workspace flusher real; a third observer proves the bridge waits for all.
   await page.evaluate(() => { window.canvasDesktop.lifecycle.onBeforeClose(() => new Promise(resolve => { window.releaseSmokeClose = resolve; })); });
@@ -73,6 +79,7 @@ try {
   await launch(); await openScene();
   await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "true");
   assert.equal(await page.getByRole("button", { name: "载入桌面样例", exact: true }).count(), 0);
+  await expectSaveBadge(true);
   await page.getByRole("button", { name: "保存版本", exact: true }).click();
   await page.waitForFunction(async () => {
     const record = await window.canvasDesktop.sessions.read("native-smoke");
@@ -80,8 +87,10 @@ try {
     return scene?.version === 2 && Object.keys(scene.document.content.scene.assets).length === 1;
   });
   await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "false");
+  await expectSaveBadge(false);
   await page.screenshot({ path: join(output, "reopened-scene-saved-offline.png") });
   check("full process restart restores native GLB draft; editor commits formal revision offline");
+  check("workspace badge distinguishes persisted local canvas from restored unsaved editor, then clears after SQLite save");
   await closeWindow(); await launch();
   const persisted = await page.evaluate(async () => {
     const api = window.canvasDesktop, record = await api.sessions.read("native-smoke"), scene = record.snapshot.prototypes.find(value => value.id === "scene-placement");
@@ -121,9 +130,11 @@ try {
   await waitHomeCover("Native artifact smoke", persisted.revisions.items[0].revisionId);
   check("Home renders GLB and uploaded-font covers from separate session IPC stores, survives process restart and opens the selected card by keyboard");
   await openScene();
+  await expectSaveBadge(false);
   await page.getByRole("button", { name: "从已保存版本创建海报", exact: true }).click();
   await page.getByRole("dialog", { name: "海报编辑器", exact: true }).waitFor({ timeout: 60000 });
   await page.locator(".canvas-poster-editor").waitFor({ timeout: 60000 });
+  await expectSaveBadge(false);
   await page.getByText("场景来源 · 固定版本", { exact: true }).click();
   const derived = await page.evaluate(async () => {
     const record = await window.canvasDesktop.sessions.read("native-smoke");
