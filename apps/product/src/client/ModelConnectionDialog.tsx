@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { CheckCircle2, KeyRound, LoaderCircle, PlugZap, ShieldCheck, X } from "lucide-react";
 
 import { GitHubCopilotConnection } from "./GitHubCopilotConnection";
@@ -25,22 +25,7 @@ function signature(draft: DesktopModelSettingsDraft): string {
   return JSON.stringify(draft);
 }
 
-export function ModelConnectionDialog({
-  open,
-  models,
-  accountAvailable = false,
-  accountOnly = false,
-  accountId,
-  accountEmail,
-  desktop = false,
-  onConnectAccount,
-  copilot,
-  copilotState,
-  copilotCallback,
-  onCopilotChanged,
-  onClose,
-  onSaved,
-}: {
+interface ModelConnectionDialogProps {
   open: boolean;
   models: ModelConnectionApi;
   accountAvailable?: boolean;
@@ -55,7 +40,19 @@ export function ModelConnectionDialog({
   onCopilotChanged?(state: GitHubCopilotState): void;
   onClose(): void;
   onSaved?(settings: DesktopModelSettings): void;
-}) {
+}
+
+export function ModelConnectionDialog(props: ModelConnectionDialogProps) {
+  // Closing or changing accounts starts a fresh editing session, including its
+  // unsaved credential input and verified draft. Completed requests stay scoped
+  // to the session that initiated them.
+  return props.open ? <ModelConnectionSession key={JSON.stringify([props.accountId, props.accountAvailable, props.accountOnly, props.desktop])} {...props} /> : null;
+}
+
+function ModelConnectionSession({
+  open, models, accountAvailable = false, accountOnly = false, accountId, accountEmail,
+  desktop = false, onConnectAccount, copilot, copilotState, copilotCallback, onCopilotChanged, onClose, onSaved,
+}: ModelConnectionDialogProps) {
   const [chosenProvider, setProvider] = useState<"openai" | "github-copilot">();
   const provider = chosenProvider ?? (copilot !== undefined && (copilotState?.connection.selected || copilotCallback !== undefined) ? "github-copilot" : "openai");
   const [settings, setSettings] = useState<DesktopModelSettings>(DEFAULT_SETTINGS);
@@ -67,6 +64,18 @@ export function ModelConnectionDialog({
   const [status, setStatus] = useState<"idle" | "loading" | "testing" | "saving">("loading");
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
+  const [loadedModels, setLoadedModels] = useState<ModelConnectionApi>();
+  const requestVersion = useRef(0);
+  const operationPending = useRef(false);
+  useLayoutEffect(() => {
+    requestVersion.current += 1;
+    operationPending.current = false;
+    return () => { requestVersion.current += 1; };
+  }, [models]);
+  const currentRequest = () => {
+    const version = requestVersion.current;
+    return () => version === requestVersion.current;
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -76,14 +85,22 @@ export function ModelConnectionDialog({
       setSettings(value);
       setApiKey("");
       setClearApiKey(false);
+      setAvailableModels([]);
       setVerified(undefined);
       setError(undefined);
       setMessage(undefined);
       setStatus("idle");
+      setLoadedModels(models);
     }, (reason: unknown) => {
       if (!active) return;
+      setSettings(DEFAULT_SETTINGS);
+      setApiKey("");
+      setClearApiKey(false);
+      setAvailableModels([]);
+      setVerified(undefined);
       setError(reason instanceof Error ? reason.message : "Model settings could not be loaded.");
       setStatus("idle");
+      setLoadedModels(models);
     });
     return () => { active = false; };
   }, [models, open]);
@@ -93,7 +110,10 @@ export function ModelConnectionDialog({
       return;
     }
     let active = true;
-    void models.getAccountSettings().then((value) => { if (active) setAccountSettings(value); }, () => undefined);
+    const isCurrent = currentRequest();
+    void models.getAccountSettings().then((value) => { if (active && isCurrent()) setAccountSettings(value); }, reason => {
+      if (active && isCurrent()) setError(reason instanceof Error ? reason.message : "Account model settings could not be loaded.");
+    });
     return () => { active = false; };
   }, [accountAvailable, models, open]);
 
@@ -119,11 +139,15 @@ export function ModelConnectionDialog({
     setSettings(change);
   };
   const testConnection = () => {
+    if (loadedModels !== models || status !== "idle" || operationPending.current) return;
+    const isCurrent = currentRequest();
+    operationPending.current = true;
     setStatus("testing");
     setError(undefined);
     setMessage(undefined);
     const candidate = draft();
     void models.testConnection(candidate).then((result: DesktopModelConnectionResult) => {
+      if (!isCurrent()) return;
       setAvailableModels(result.models);
       const nextSettings = settings.model.trim() === "" && result.models[0] !== undefined
         ? { ...settings, model: result.models[0] }
@@ -132,27 +156,39 @@ export function ModelConnectionDialog({
       setVerified(signature(draft(nextSettings)));
       setMessage(result.message);
       setStatus("idle");
+      operationPending.current = false;
     }, (reason: unknown) => {
+      if (!isCurrent()) return;
       setVerified(undefined);
       setError(reason instanceof Error ? reason.message : "Model connection failed.");
       setStatus("idle");
+      operationPending.current = false;
     });
   };
-  const deactivateCopilot = async () => {
-    if (copilot === undefined || !accountAvailable || copilotState?.connection.selected !== true) return;
+  const deactivateCopilot = async (isCurrent: () => boolean) => {
+    if (!isCurrent() || copilot === undefined || !accountAvailable || copilotState?.connection.selected !== true) return;
     await copilot.deactivate();
-    onCopilotChanged?.(await copilot.getConnection());
+    if (!isCurrent()) return;
+    const connection = await copilot.getConnection();
+    if (isCurrent()) onCopilotChanged?.(connection);
   };
   const updateCopilotConnection = (value: GitHubCopilotState) => {
     onCopilotChanged?.(value);
-    if (desktop && !value.connection.selected) void models.getSettings().then(setSettings, () => undefined);
+    const isCurrent = currentRequest();
+    if (desktop && !value.connection.selected) void models.getSettings().then(settings => { if (isCurrent()) setSettings(settings); }, reason => {
+      if (isCurrent()) setError(reason instanceof Error ? reason.message : "Model settings could not be loaded.");
+    });
   };
   const persist = (scope: "account" | "local") => {
-    if (status !== "idle" || verified !== signature(draft())) return;
+    if (loadedModels !== models || status !== "idle" || operationPending.current || verified !== signature(draft())) return;
+    requestVersion.current += 1;
+    const isCurrent = currentRequest();
+    operationPending.current = true;
     setStatus("saving");
     setError(undefined);
     setMessage(undefined);
-    void saveModelConnection(models, draft(), scope, deactivateCopilot).then((value) => {
+    void saveModelConnection(models, draft(), scope, () => deactivateCopilot(isCurrent)).then((value) => {
+      if (!isCurrent()) return;
       setSettings(value);
       if (scope === "account") setAccountSettings(value as AccountModelSettings);
       onSaved?.(value);
@@ -161,9 +197,12 @@ export function ModelConnectionDialog({
       setVerified(undefined);
       setMessage(scope === "account" ? "Model connection encrypted and saved to your account." : "Model settings saved securely.");
       setStatus("idle");
+      operationPending.current = false;
     }, (reason: unknown) => {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : "Model settings could not be saved.");
       setStatus("idle");
+      operationPending.current = false;
     });
   };
   const save = (event: FormEvent<HTMLFormElement>) => {
@@ -174,36 +213,44 @@ export function ModelConnectionDialog({
     persist("account");
   };
   const removeFromAccount = () => {
-    if (models.removeAccountSettings === undefined || accountSettings === undefined) return;
+    if (loadedModels !== models || status !== "idle" || operationPending.current || models.removeAccountSettings === undefined || accountSettings === undefined) return;
+    requestVersion.current += 1;
+    const isCurrent = currentRequest();
+    operationPending.current = true;
     setStatus("saving");
     setError(undefined);
     void models.removeAccountSettings().then(() => {
+      if (!isCurrent()) return;
       setAccountSettings(undefined);
       if (accountOnly) { setSettings(DEFAULT_SETTINGS); onSaved?.(DEFAULT_SETTINGS); }
       setMessage(accountOnly ? "Account model connection removed." : "Account model connection removed. Local settings were kept.");
       setStatus("idle");
+      operationPending.current = false;
     }, (reason: unknown) => {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : "Account model connection could not be removed.");
       setStatus("idle");
+      operationPending.current = false;
     });
   };
 
-  const busy = status !== "idle";
+  const busy = loadedModels !== models || status !== "idle";
   const currentSignature = signature(draft());
   return <div className="desktop-settings-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="desktop-settings-dialog model-connection-dialog" role="dialog" aria-modal="true" aria-labelledby="model-connection-title">
       <header><div><span><PlugZap size={18} /></span><div><h2 id="model-connection-title">Model connection</h2><p>Choose the model Canvas uses to create.</p></div></div><button type="button" onClick={onClose} aria-label="Close model settings"><X size={17} /></button></header>
       {copilot === undefined ? null : <div className="desktop-account-content model-connection-provider"><label><span>Provider</span><select value={provider} disabled={busy} onChange={(event) => setProvider(event.target.value as typeof provider)}><option value="openai">OpenAI-compatible API</option><option value="github-copilot">GitHub Copilot</option></select></label></div>}
       {provider === "github-copilot" && copilot !== undefined ? <GitHubCopilotConnection key={accountId ?? "anonymous"} api={copilot} accountAvailable={accountAvailable} accountId={accountId} accountEmail={accountEmail} desktop={desktop} onSignIn={onConnectAccount} initialState={copilotState} callback={copilotCallback} onChanged={updateCopilotConnection} /> : <form onSubmit={save}>
-        {status === "loading" ? <p className="model-connection-loading" role="status"><LoaderCircle size={15} className="spin" aria-hidden="true" /><span>Loading model settings…</span></p> : null}
-        <label><span>API protocol</span><select value={settings.protocol} onChange={(event) => changeSettings((current) => ({ ...current, protocol: event.target.value as DesktopModelSettings["protocol"] }))}><option value="openai-chat-completions">Chat Completions</option><option value="openai-responses">Responses API</option></select><small>Choose the protocol implemented by your model server.</small></label>
-        <label><span>Base URL</span><input required type="url" value={settings.baseUrl} onChange={(event) => changeSettings((current) => ({ ...current, baseUrl: event.target.value }))} placeholder="https://provider.example.com/v1" /><small>Loopback HTTP is allowed locally. Remote endpoints must use HTTPS.</small></label>
-        <label><span>Model ID</span><input required list="model-connection-options" value={settings.model} onChange={(event) => changeSettings((current) => ({ ...current, model: event.target.value }))} placeholder="Select after testing or enter an ID" /><datalist id="model-connection-options">{availableModels.map((model) => <option key={model} value={model} />)}</datalist></label>
-        <label><span>API key <em>optional for keyless local servers</em></span><div className="desktop-secret-input"><KeyRound size={15} /><input type="password" autoComplete="new-password" value={apiKey} disabled={clearApiKey} onChange={(event) => { setVerified(undefined); setApiKey(event.target.value); }} placeholder={settings.hasApiKey ? "Saved securely — enter to replace" : "Enter a key when the provider requires one"} /></div></label>
-        {settings.hasApiKey ? <label className="desktop-clear-key"><input type="checkbox" checked={clearApiKey} onChange={(event) => { setVerified(undefined); setClearApiKey(event.target.checked); if (event.target.checked) setApiKey(""); }} />Remove the saved API key</label> : null}
+        {loadedModels !== models || status === "loading" ? <p className="model-connection-loading" role="status"><LoaderCircle size={15} className="spin" aria-hidden="true" /><span>Loading model settings…</span></p> : null}
+        <label><span>API protocol</span><select disabled={busy} value={settings.protocol} onChange={(event) => changeSettings((current) => ({ ...current, protocol: event.target.value as DesktopModelSettings["protocol"] }))}><option value="openai-chat-completions">Chat Completions</option><option value="openai-responses">Responses API</option></select><small>Choose the protocol implemented by your model server.</small></label>
+        <label><span>Base URL</span><input disabled={busy} required type="url" value={settings.baseUrl} onChange={(event) => changeSettings((current) => ({ ...current, baseUrl: event.target.value }))} placeholder="https://provider.example.com/v1" /><small>Loopback HTTP is allowed locally. Remote endpoints must use HTTPS.</small></label>
+        <label><span>Model ID</span><input disabled={busy} required list="model-connection-options" value={settings.model} onChange={(event) => changeSettings((current) => ({ ...current, model: event.target.value }))} placeholder="Select after testing or enter an ID" /><datalist id="model-connection-options">{availableModels.map((model) => <option key={model} value={model} />)}</datalist></label>
+        <label><span>API key <em>optional for keyless local servers</em></span><div className="desktop-secret-input"><KeyRound size={15} /><input type="password" autoComplete="new-password" value={apiKey} disabled={busy || clearApiKey} onChange={(event) => { setVerified(undefined); setApiKey(event.target.value); }} placeholder={settings.hasApiKey ? "Saved securely — enter to replace" : "Enter a key when the provider requires one"} /></div></label>
+        {settings.hasApiKey ? <label className="desktop-clear-key"><input type="checkbox" disabled={busy} checked={clearApiKey} onChange={(event) => { setVerified(undefined); setClearApiKey(event.target.checked); if (event.target.checked) setApiKey(""); }} />Remove the saved API key</label> : null}
         <div className="desktop-security-note"><ShieldCheck size={16} /><span>The key is never shown after saving and is not included in Canvas documents.</span></div>
         {error === undefined ? null : <p className="desktop-settings-error" role="alert">{error}</p>}
         {message === undefined ? null : <p className="desktop-settings-success" role="status"><CheckCircle2 size={15} />{message}</p>}
+        {status === "saving" ? <p className="copilot-connection-description" role="status">Closing this window does not cancel a submitted change. Reopen settings to check its saved state.</p> : null}
         <footer>
           {accountAvailable && accountSettings !== undefined && models.removeAccountSettings !== undefined ? <button type="button" className="secondary" disabled={busy} onClick={removeFromAccount}>{accountOnly ? "Remove account connection" : "Remove account copy"}</button> : null}
           <button type="button" className="secondary" aria-busy={status === "testing"} disabled={busy || settings.baseUrl.trim() === ""} onClick={testConnection}>{status === "testing" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <PlugZap size={15} />}Test connection</button>
