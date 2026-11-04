@@ -177,7 +177,11 @@ changing correct materials. These are authoring instructions, not clamps on save
 documents or a guarantee of generated quality. Quality-object prompts also expose
 the compiler's part, distinct-material and triangle limits, including how material
 overrides count, and instruct the model to split large compositions while retaining
-their required detail. Known geometry and budget failures supply fixed repair
+their required detail. Triangle planning uses the compiler's actual allocation
+calculation: 2,028 per rounded box and 3,968 per sphere; the per-object triangle
+limit allows 24 rounded boxes even though the part limit is 32. Whole-scene
+triangle, node and asset-byte limits still apply across the split objects.
+Known geometry and budget failures supply fixed repair
 guidance, including the rounded-box radius/thickness constraint; raw validator
 messages, object names and IDs are not forwarded. Real-model PNG inspection remains
 required, separately from transport and state-machine regression tests.

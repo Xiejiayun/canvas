@@ -7,6 +7,7 @@ import { qualityGeometry, qualityTriangleBudget, validateQualityGeometry, type Q
 import { qualityTextures, type QualityTextureSet, type SurfaceTexture } from './quality-textures.js';
 
 export type { QualityGeometry } from './quality-geometry.js';
+export { qualityTriangleBudget } from './quality-geometry.js';
 export const QUALITY_ASSET_LIMITS = Object.freeze({ parts: 32, materials: 8, triangles: 50_000, profilePoints: 32, pathPoints: 16 });
 const coordinate: Schema = { type: 'number', minimum: -1000, maximum: 1000 };
 const shapeCoordinate: Schema = { type: 'number', minimum: -500, maximum: 500 };
