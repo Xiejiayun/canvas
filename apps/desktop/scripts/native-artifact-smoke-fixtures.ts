@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEmptyDocument } from "@societas/scene-core";
-import { initialPosterScene, materializePosterContent } from "@societas/poster-core";
+import { applyOperations, elementBaseV4, initialPosterScene, materializePosterContent, type InlineStyle } from "@societas/poster-core";
 import { createTextEngine } from "@societas/poster-core/text-layout";
 
 /** Real user-uploaded font bytes; no mocked parser or metadata enters this smoke. */
@@ -22,6 +22,11 @@ export async function prepareFixtures(root: string) {
       const resource = { kind: "canvas-resource" as const, hash: `sha256:${request.sha256}`, mediaType: request.resource.metadata.mediaType, sizeBytes: bytes.length };
       uploads.push({ resource, bytes: [...bytes], uploadId: "actual-user-font" }); return resource;
     }, { validateFontSources: engine.validateFontSources });
-    return { blankScene, uploads, fontPoster: { schemaVersion: 1, kind: "poster", prototypeId: "font-poster", name: "Uploaded-font Poster", createdAt: timestamp, updatedAt: timestamp, content } };
+    const fontPoster = { schemaVersion: 1, kind: "poster", prototypeId: "font-poster", name: "Uploaded-font Poster", createdAt: timestamp, updatedAt: timestamp, content };
+    const text = "Saved work", style: InlineStyle = { fontId: "uploaded-face", fontSize: 64, fill: "#18382b", letterSpacing: 0, italic: false, underline: false, strikethrough: false };
+    const coverScene = applyOperations(content.scene, [{ type: "addElement", pageId: "page-1", elementId: "cover-title", element: {
+      ...elementBaseV4("Uploaded-font title", 580, 120), transform: [1, 0, 0, 1, 50, 120], type: "text", text, defaultStyle: style, runs: [{ start: 0, end: text.length, style }], paragraph: { align: "left", verticalAlign: "top", lineHeight: 1.2 }, flow: { kind: "box" },
+    } }]);
+    return { blankScene, uploads, fontPoster, coverPoster: { ...fontPoster, content: { ...content, scene: coverScene } } };
   } finally { engine.dispose(); }
 }

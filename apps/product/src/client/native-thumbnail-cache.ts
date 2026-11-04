@@ -85,7 +85,17 @@ export class NativeThumbnailQueue {
       this.queued.set(key, saved); this.set(key, { status: "queued", cacheWarning: reason instanceof Error ? reason.message : String(reason) }); this.drain();
     });
   }
-  retry(prototype: NativePrototype): void { const key = this.key(prototype); if (key === undefined || this.get(key).status !== "error") return; this.states.delete(key); this.request(prototype); }
+  rejectImage(prototype: NativePrototype): void {
+    const key = this.key(prototype); if (key === undefined || this.disposed) return;
+    const state = this.get(key); if (state.status !== "ready") return;
+    if (state.url) URL.revokeObjectURL(state.url);
+    this.set(key, { status: "error", message: "无法读取已保存的预览图，请重新生成预览。" });
+  }
+  retry(prototype: NativePrototype): void {
+    const key = this.key(prototype); if (key === undefined || this.disposed || this.get(key).status !== "error") return;
+    // A retry renders from the saved source instead of rereading a damaged cached PNG.
+    this.queued.set(key, structuredClone(prototype)); this.set(key, { status: "queued" }); this.drain();
+  }
   retain(): () => void { this.owners++; return () => { this.owners--; queueMicrotask(() => { if (this.owners === 0) this.dispose(); }); }; }
   setEnabled(enabled: boolean): void { this.enabled = enabled; if (!enabled) this.active?.abort(); else this.drain(); }
   private drain(): void {

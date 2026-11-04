@@ -19,6 +19,29 @@ function memory() {
   return { blobs, store };
 }
 describe("immutable native thumbnail cache", () => {
+  it("rebuilds an unreadable cached image from the saved source when explicitly retried", async () => {
+    const { store, blobs } = memory(), render = vi.fn(async () => png), queue = new NativeThumbnailQueue(scope, port, store, render);
+    blobs.set(nativeThumbnailKey(scope, native())!, new Blob([png], { type: "image/png" }));
+    try {
+      queue.request(native()); await vi.waitFor(() => expect(queue.get(queue.key(native())!).status).toBe("ready"));
+      expect(render).not.toHaveBeenCalled();
+      queue.rejectImage(native()); expect(queue.get(queue.key(native())!).status).toBe("error");
+      expect(queue.get(queue.key(native())!).url).toBeUndefined();
+      queue.retry(native()); await vi.waitFor(() => expect(queue.get(queue.key(native())!).status).toBe("ready"));
+      expect(render).toHaveBeenCalledOnce(); expect(store.read).toHaveBeenCalledOnce(); expect(store.write).toHaveBeenCalledOnce();
+    } finally { queue.dispose(); }
+  });
+  it("serializes renders across two different desktop session queues", async () => {
+    let active = 0, maximum = 0;
+    const render = vi.fn(async () => { active++; maximum = Math.max(maximum, active); await new Promise(resolve => setTimeout(resolve, 10)); active--; return png; });
+    const first = new NativeThumbnailQueue({ ...scope, desktopSessionId: "first" }, port, memory().store, render);
+    const second = new NativeThumbnailQueue({ ...scope, desktopSessionId: "second" }, port, memory().store, render);
+    try {
+      first.request(native()); second.request(native());
+      await vi.waitFor(() => { expect(first.get(first.key(native())!).status).toBe("ready"); expect(second.get(second.key(native())!).status).toBe("ready"); });
+      expect(render).toHaveBeenCalledTimes(2); expect(maximum).toBe(1);
+    } finally { first.dispose(); second.dispose(); }
+  });
   it("shares only the same resource revision and keeps earlier previews after saving a new revision", async () => {
     const { store, blobs } = memory(), render = vi.fn(async () => png), queue = new NativeThumbnailQueue(scope, port, store, render);
     try {

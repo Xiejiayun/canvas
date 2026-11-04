@@ -59,6 +59,9 @@ and APIs for workflow and agent integrations.
 - **Keep work available.** Signed-in Web sessions use PostgreSQL; desktop
   sessions use local SQLite. Supported Web generation requests save checkpoints
   so interrupted work can be resumed from its last persisted step.
+  Home cards show saved Poster and Scene previews using their actual resources.
+  Previews follow the selected category and saved revision; a failed preview has
+  a separate retry action, while unfinished generation remains visible.
 - **Export and integrate.** Download HTML or a source ZIP with referenced
   resources and license notices. Saved server revisions support PNG/PDF export.
   TypeScript/Python SDKs and an MCP server expose workflow, agent, and artifact
