@@ -1,7 +1,7 @@
 # Canvas native Scene editor
 
 `SceneEditor` and `ScenePreview` are ordinary React components extracted from the
-pinned upstream Scene v1 editor. Canvas owns the React root, authorization,
+pinned upstream Scene v1–v10 editor. Canvas owns the React root, authorization,
 resource persistence, revision CAS, Placement identity and draft storage.
 
 ## Host integration
@@ -35,7 +35,7 @@ Native **导出当前内容** exports the open scene and pending imported assets
 creating a saved version. Canvas's **导出已保存版本** uses its pinned revision.
 
 The ref exposes `save()`, `flushDraft()`, synchronous `captureDraft()`,
-`canClose()`, `export('png'|'glb'|'scene')` and `focusNode(nodeId)`. Before closing
+`canClose()`, `export('png'|'glb'|'stl'|'scene')` and `focusNode(nodeId)`. Before closing
 or switching, respect `canClose()` and await `flushDraft()`. Uncommitted field,
 IME and transform gestures must finish first. During initialization, capture
 returns the original envelope. An unreadable or mismatched draft is retained;
@@ -77,9 +77,25 @@ otherwise valid model near 8 MiB or a large native package may be rejected befor
 mutation. The original file and current scene remain available. No silent asset
 drop, proxy model, system-font replacement or fake upload reference is used.
 
-The pinned static v1 format does not add animation, skinning, CAD, physics or
-newer uncommitted upstream features. GLB export includes geometry/materials;
-native ZIP preserves the complete editing document, lights and views.
+The editor supports precision transforms and snapping, alignment and arrays,
+named dimensions, sketches and linear constraints, extrusion and revolve,
+bounded Boolean solids, reusable components, prismatic/revolute assembly,
+interference analysis, and parameterized rooms, workstations and clearance zones.
+Orthographic views are persisted in v10. Presentation lighting, physical surface
+presets and three bundled living-room palettes are included.
+
+Loading an older document preserves its version. “启用完整建模” upgrades a copy
+to v10 as an undoable edit; saving creates a new Canvas revision and preserves
+the original in history. Newer documents require a client that declares their
+`sceneContentVersions`. Unapplied multi-field edits block save, object switching
+and closing until applied or reset. Each geometry operation retains upstream
+topology, precision and cumulative work budgets; this is not an unrestricted
+CAD kernel or physical simulation.
+
+GLB includes geometry/materials and a mesh audit report that identifies uncertified
+content. Binary STL requires closed certified solids, uses millimetres with Z up,
+and rejects open/imported meshes or touching/intersecting separate bodies.
+Native ZIP preserves the full source document, lights and views.
 
 CSS is scoped under `.canvas-scene-editor` and uses container queries and
 `@scope`. Provide a bounded nonzero height (editor minimum 320px, preview 160px).
@@ -110,7 +126,8 @@ for thumbnails and for Scene-derived Poster PNGs; source/revision authorization,
 provenance and resource retention belong to the Canvas host.
 
 `exportSceneContent(content, resolveResource, { format, width, height, viewId,
-signal })` exposes the same disposable renderer for PNG or GLB. It captures the
+signal })` exposes the same disposable renderer for PNG or GLB, plus DOM-free
+STL export. GLB/STL return a typed mesh audit `report`. It captures the
 saved document and options before awaiting resource reads, verifies original
 GLB bytes, and returns bytes/media type (plus PNG dimensions) without a download
 side effect. PNG uses the saved camera and environment; GLB exports the native

@@ -4,6 +4,7 @@ import type { CanvasArtifactRecord, CanvasArtifactRevision, CanvasJsonObject } f
 export const CANVAS_ARTIFACT_CAPABILITIES = {
   protocolVersion: 1,
   documentVersions: { ui: [1], html: [1], diagram: [1], blank: [1], poster: [1], scene: [1] },
+  sceneContentVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
 } as const;
 export interface CanvasPlacementTarget { placementId: string; artifactId: string; revisionId: string; elementRevision: number }
 export interface CanvasPlacementSource { artifactId: string; revisionId: string }

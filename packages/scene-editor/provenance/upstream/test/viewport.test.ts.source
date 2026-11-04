@@ -106,6 +106,18 @@ describe('Comment anchor projection', () => {
     blocker.visible = false; expect(projectObjectAnchor(node, root, camera, rect).status).toBe('visible');
     mesh.geometry.dispose(); mesh.material.dispose();
   });
+  it('uses parallel occlusion rays for orthographic anchors away from the optical axis', () => {
+    const { root, node, mesh } = scene(), camera = new THREE.OrthographicCamera(-4, 4, 3, -3, 0.01, 100);
+    camera.position.set(0, 0, 5); camera.lookAt(0, 0, 0); node.position.x = 2;
+    const blocker = new THREE.Mesh(mesh.geometry, mesh.material); blocker.position.set(2, 0, 2.5); root.add(blocker); root.updateMatrixWorld(true);
+    const before = { camera: camera.position.toArray(), rotation: camera.quaternion.toArray(), node: node.position.toArray() };
+    expect(projectObjectAnchor(node, root, camera, rect)).toEqual({ status: 'occluded' });
+    // This blocks the perspective ray from the camera origin, but not the parallel viewing ray.
+    blocker.position.x = 1; root.updateMatrixWorld(true);
+    expect(projectObjectAnchor(node, root, camera, rect)).toEqual({ status: 'visible', rect: { left: 614, top: 324, width: 12, height: 12 } });
+    expect({ camera: camera.position.toArray(), rotation: camera.quaternion.toArray(), node: node.position.toArray() }).toEqual(before);
+    mesh.geometry.dispose(); mesh.material.dispose();
+  });
 });
 
 describe('Object focus framing', () => {

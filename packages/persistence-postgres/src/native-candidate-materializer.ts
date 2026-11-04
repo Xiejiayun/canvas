@@ -34,7 +34,13 @@ export async function materializeNativeCandidate(
   if (payload.target.artifactId !== artifact.artifactId || payload.target.revisionId !== base.revisionId || operation.elementId !== payload.target.placementId
     || artifactPrecondition?.expectedRevisionId !== base.revisionId || artifactPrecondition.expectedContentHash !== base.contentHash
     || placementPrecondition?.expectedRevision !== payload.target.elementRevision) fail("payload must match the exact placement and base preconditions");
-  const document = validateScopedNativeArtifactEdit(base.document, payload.document, payload.editScope);
+  const resourceStore = new PostgresArtifactResourceStore(client, options.resources);
+  const actor = { tenantId: options.tenantId, projectId: options.projectId, actorId: input.actorId };
+  await options.resources.authorize(client, actor, "write");
+  // Only actual bytes reached through this actor's explicit resource contexts
+  // can extend the scope validator's resource allowlist.
+  const admitted = await resourceStore.admit(client, payload.document, payload.resources, actor, input.createdAt);
+  const document = validateScopedNativeArtifactEdit(base.document, payload.document, payload.editScope, { admittedResources: admitted.map(item => item.resource) });
   const numbering = await client.query("SELECT coalesce(max(revision_number),0)::int AS maximum FROM prototype_artifact_revision WHERE artifact_id=$1", [artifact.artifactId]);
   await store.saveArtifactRevision({ ...artifact, currentRevisionId: proposal.proposedRevisionId }, {
     revisionId: proposal.proposedRevisionId, artifactId: artifact.artifactId, projectId: options.projectId,

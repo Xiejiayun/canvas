@@ -1,13 +1,14 @@
 # Scene editor provenance
 
-Source: [Xiejiayun/scene](https://github.com/Xiejiayun/scene), commit
-`a01b663a4083b8d2de67855de0c3e7cfb3182dc7`. Extraction reads only pinned Git
-objects; the upstream working tree and later uncommitted prototype are excluded.
+Source: [Digital-Artifact-MoE/scene](https://github.com/Digital-Artifact-MoE/scene), commit
+`3557e637b4abb9aefa6cdfc5ba236bf473efe826`. Extraction reads pinned Git objects;
+the source checkout was clean and is not modified by the integration.
 
 `provenance/source-manifest.json` records original and reviewed adapted SHA-256
 hashes. `provenance/upstream` retains byte-exact original sources and fixtures.
-Twelve sources/fixtures cover the real editor, hierarchy, comment projection,
-session, CSS, Three viewport and upstream regressions. `verify:source` verifies
+The recorded sources include the complete modeling editor, hierarchy, comment
+projection, session, CSS, Three viewport, bundled examples and upstream regressions.
+`verify:source` verifies
 both originals and adaptations without another checkout.
 
 Adaptations replace UniDocs host/bootstrapping with Canvas resource ports,
@@ -18,6 +19,13 @@ belongs to the embedded container. Asynchronous viewport exports retain source
 resources until completion. The canonical document/GLB/archive core is reused
 from `@societas/scene-core`, not copied again. No source-repository runtime path,
 UniDocs View host, Operator runtime or second version service is introduced.
+
+Canvas accepts the versioned domain in one Scene resource type. Explicit v10
+upgrade is an undoable draft edit, committed through normal revision CAS. The
+UniDocs profile/type registration restriction is replaced by Canvas's nested
+Scene version capability negotiation. Pending multi-field forms remain guarded
+across blur and object selection. Existing draft recovery, save acknowledgement,
+read-only and asynchronous import/export guards remain part of the adapter.
 
 Canvas disposal also explicitly loses the viewport's WebGL context after releasing
 renderer resources. The Product lifecycle regression measures twenty real editor

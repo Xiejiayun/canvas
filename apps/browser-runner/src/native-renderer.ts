@@ -140,6 +140,7 @@ abstract class NativeRendererBase implements NativeRenderer {
       if (input.format === 'jpeg' && (bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217)) throw new NativeRendererError('native_render_integrity', 'Rendered JPEG signature is invalid.');
       if (input.format === 'pdf' && !bytes.subarray(0, 8).toString().startsWith('%PDF-')) throw new NativeRendererError('native_render_integrity', 'Rendered PDF signature is invalid.');
       if (input.format === 'glb' && (bytes.length < 12 || bytes.subarray(0, 4).toString() !== 'glTF' || bytes.readUInt32LE(4) !== 2 || bytes.readUInt32LE(8) !== bytes.length)) throw new NativeRendererError('native_render_integrity', 'Rendered GLB header is invalid.');
+      if (input.format === 'stl' && (bytes.length < 84 || bytes.length !== 84 + bytes.readUInt32LE(80) * 50)) throw new NativeRendererError('native_render_integrity', 'Rendered STL header is invalid.');
       const { ok, ...metadata } = result; void ok;
       return parseNativeRenderResponse({ schemaVersion: 1, renderId: input.renderId, kind: input.kind, format: input.format,
         sourceContentHash: input.sourceContentHash, resourceManifestHash: input.resourceManifestHash, optionsHash: input.optionsHash,

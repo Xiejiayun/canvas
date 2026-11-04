@@ -44,10 +44,12 @@ import {
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
+import type { LocalGeneratedArtifactResources } from "../../../desktop/src/shared/artifact-storage";
+import { validateArtifactResourceRef } from "@societas/blob-store-contracts";
 import { parseGenerationProgress, readGenerationResponse, type GenerationResponse, type PrototypeGenerationProgress } from "./generation-progress";
 import { withBoardScope } from "./canvas-sessions";
 import { nextClientId } from "./client-id";
-import { readArtifactDocument, type NativeArtifactDocument, type ArtifactDocumentRead } from "@societas/editable-artifact-contracts";
+import { parseArtifactResourceBindings, readArtifactDocument, type NativeArtifactDocument, type ArtifactDocumentRead } from "@societas/editable-artifact-contracts";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
 import { isNativeGenerationKind, nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
 import { isLegacyPrototype } from "./model";
@@ -65,7 +67,7 @@ export interface ProductAdapter {
   ): Promise<ArtifactRestoreResult>;
   loadProjectContext(): Promise<ProjectContextRevision>;
   saveProjectContext(request: ProjectContextSaveRequest): Promise<ProjectContextRevision>;
-  createWorkspace(request: EntryRequest): Promise<WorkspaceSnapshot>;
+  createWorkspace(request: EntryRequest): Promise<WorkspaceCreationResult>;
   generate(request: GenerationRequest): Promise<PrototypeGenerationResult>;
   resumeGeneration?(request: ResumeGenerationRequest): Promise<PrototypeGenerationResult>;
   takeOverGeneration?(generationId: string): Promise<PrototypeGenerationResult>;
@@ -118,7 +120,9 @@ export interface DraftSaveResult {
   contextRevisionId?: string;
 }
 
-export interface PrototypeGenerationResult {
+export interface WorkspaceCreationResult extends WorkspaceSnapshot, LocalGeneratedArtifactResources {}
+
+export interface PrototypeGenerationResult extends LocalGeneratedArtifactResources {
   prototype: Prototype;
   boardId?: string;
   boardRevision?: number;
@@ -378,6 +382,22 @@ export function createFixtureProductAdapter(options: FixtureAdapterOptions = {})
   };
 }
 
+function desktopGenerationResources(body: Record<string, unknown>, expectedSessionId?: string): LocalGeneratedArtifactResources {
+  if (body["generatedResources"] === undefined && body["resourceSessionId"] === undefined) return {};
+  const resourceSessionId = body["resourceSessionId"];
+  if (expectedSessionId === undefined || resourceSessionId !== expectedSessionId) throw new Error("Generated resources belong to a different Canvas session.");
+  const resources = body["generatedResources"];
+  if (!Array.isArray(resources) || resources.length > 512) throw new Error("Generated resources are malformed.");
+  const bindings = parseArtifactResourceBindings(resources.map(value => object(value)["binding"]));
+  const generatedResources = resources.map((value, index) => {
+    const resource = object(value)["resource"], binding = bindings[index]!;
+    validateArtifactResourceRef(resource);
+    if (resource.hash !== binding.hash) throw new Error("Generated resource binding does not match its content.");
+    return { resource: structuredClone(resource), binding };
+  });
+  return { resourceSessionId, generatedResources };
+}
+
 async function generateLlmPrototype(
   fetcher: FetchLike,
   intent: string,
@@ -389,8 +409,8 @@ async function generateLlmPrototype(
   onProgress?: (progress: GenerationProgressUpdate) => void,
   onInteraction?: (interaction: GenerationInteraction) => void,
   artifactEdit?: ArtifactEditInput,
-  images?: Pick<EntryRequest, "referenceImages" | "imageReferences" | "purpose">,
-): Promise<Prototype> {
+  images?: Pick<EntryRequest, "referenceImages" | "imageReferences" | "purpose" | "desktopSessionId">,
+): Promise<PrototypeGenerationResult> {
   onProgress?.("structuring");
   let progress: PrototypeGenerationProgress | undefined;
   const response = await fetcher(endpoint, {
@@ -400,6 +420,7 @@ async function generateLlmPrototype(
       intent,
       prototypeId: placeholderId,
       artifactKind,
+      ...(images?.desktopSessionId === undefined ? {} : { desktopSessionId: images.desktopSessionId }),
       ...(images?.purpose === undefined ? {} : { purpose: images.purpose }),
       ...(artifactEdit === undefined ? {} : { artifactEdit }),
       ...(images?.referenceImages?.length ? { referenceImages: images.referenceImages } : {}),
@@ -438,7 +459,7 @@ async function generateLlmPrototype(
     document: document as PrototypeArtifactDocument as unknown as ArtifactDocument,
   }, placement);
   onProgress?.("rendering");
-  return { ...prototype, ...(progress === undefined ? {} : generationProgressFields(progress)) };
+  return { prototype: { ...prototype, ...(progress === undefined ? {} : generationProgressFields(progress)) }, ...desktopGenerationResources(body, images?.desktopSessionId) };
 }
 
 export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}): ProductAdapter {
@@ -460,11 +481,12 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
           ? request.preset
           : undefined);
       if (artifactKind === undefined) return fixture.createWorkspace(request);
-      const prototype = request.referenceScenario !== undefined && (artifactKind === "web" || artifactKind === "mobile")
-        ? prototypeFromRevision({ revisionId: `development:${request.placeholderId}`, revisionNumber: 1, status: "draft", document: createUiReferencePrototype({ scenario: request.referenceScenario, preset: artifactKind, prototypeId: request.placeholderId, now: now() }) as unknown as ArtifactDocument }, { transform: request.anchor })
+      const { prototype, ...resources } = request.referenceScenario !== undefined && (artifactKind === "web" || artifactKind === "mobile")
+        ? { prototype: prototypeFromRevision({ revisionId: `development:${request.placeholderId}`, revisionNumber: 1, status: "draft", document: createUiReferencePrototype({ scenario: request.referenceScenario, preset: artifactKind, prototypeId: request.placeholderId, now: now() }) as unknown as ArtifactDocument }, { transform: request.anchor }) }
         : await generateLlmPrototype(fetcher, request.intent, request.placeholderId, request.anchor, artifactKind, options.connection?.(), endpoint, request.onProgress, request.onInteraction, undefined, request);
       if (request.referenceScenario !== undefined) reportProgress(request, "rendering");
       return {
+        ...resources,
         projectId: `project:${request.placeholderId}`,
         projectName: request.intent.trim().slice(0, 42) || "Untitled project",
         intent: request.intent,
@@ -497,9 +519,11 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
         ...((current.kind === "mobile" || current.kind === "web") && request.scope !== "prototype" ? { pageId: request.pageId ?? current.activePageId } : {}),
         semanticObjectIds: request.scope === "selection" ? request.selectedNodeIds : [],
       }, current.artifactId, requestedKind);
-      const generated = await generateLlmPrototype(fetcher, request.prompt, current?.artifactId ?? request.placeholderId, current === undefined ? request.anchor : { x: current.x, y: current.y }, requestedKind, options.connection?.(), endpoint, request.onProgress, request.onInteraction, artifactEdit, request);
-      if (current === undefined) return { prototype: generated };
+      const result = await generateLlmPrototype(fetcher, request.prompt, current?.artifactId ?? request.placeholderId, current === undefined ? request.anchor : { x: current.x, y: current.y }, requestedKind, options.connection?.(), endpoint, request.onProgress, request.onInteraction, artifactEdit, request);
+      if (current === undefined) return result;
+      const { prototype: generated, ...resources } = result;
       return {
+        ...resources,
         prototype: {
           ...current, ...generated, id: current.id, artifactId: current.artifactId, x: current.x, y: current.y, locked: current.locked,
           artifactRevisionId: current.artifactRevisionId, version: current.version + 1,
@@ -529,15 +553,17 @@ export function createDesktopProductAdapter(bridge: CanvasDesktopBridge): Produc
         const prototypeId = body["prototypeId"];
         const artifactKind = body["artifactKind"];
         const purpose = parseHtmlAppPurpose(body["purpose"]);
+        const sessionId = body["desktopSessionId"];
         if (typeof intent !== "string" || typeof prototypeId !== "string" || typeof artifactKind !== "string") {
           throw new Error("Desktop artifact generation request is invalid.");
         }
+        if (sessionId !== undefined && (typeof sessionId !== "string" || !sessionId.trim() || sessionId.length > 240)) throw new Error("Desktop generation session is invalid.");
         let closed = false;
         const encoder = new TextEncoder();
         return new Response(new ReadableStream<Uint8Array>({
           start(controller) {
             const send = (value: unknown) => { if (!closed) controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`)); };
-            void bridge.models.generatePrototype({ intent, prototypeId, artifactKind, ...(purpose === undefined ? {} : { purpose }), ...(body["referenceImages"] === undefined ? {} : { referenceImages: body["referenceImages"] as EntryRequest["referenceImages"] }), ...(body["imageReferences"] === undefined ? {} : { imageReferences: body["imageReferences"] as EntryRequest["imageReferences"] }), ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(body["artifactEdit"], prototypeId, artifactKind) }) }, (progress) => send({ type: "progress", progress }), (interaction) => send({ type: "interaction", interaction })).then(
+            void bridge.models.generatePrototype({ intent, prototypeId, artifactKind, ...(sessionId === undefined ? {} : { sessionId }), ...(purpose === undefined ? {} : { purpose }), ...(body["referenceImages"] === undefined ? {} : { referenceImages: body["referenceImages"] as EntryRequest["referenceImages"] }), ...(body["imageReferences"] === undefined ? {} : { imageReferences: body["imageReferences"] as EntryRequest["imageReferences"] }), ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(body["artifactEdit"], prototypeId, artifactKind) }) }, (progress) => send({ type: "progress", progress }), (interaction) => send({ type: "interaction", interaction })).then(
               (body) => send({ type: "result", statusCode: 200, body }),
               (error: unknown) => send({ type: "result", statusCode: 502, body: { error: { message: error instanceof Error ? error.message : "Desktop generation failed." } } }),
             ).finally(() => { if (!closed) { closed = true; controller.close(); } });

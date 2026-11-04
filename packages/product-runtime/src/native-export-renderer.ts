@@ -4,7 +4,7 @@ import { NATIVE_RENDER_MAX_BODY_BYTES, parseNativeRenderRequest, parseNativeRend
 import { NATIVE_EXPORT_MAX_OUTPUT_BYTES, type NativeExportJob, type NativeExportResult } from "@societas/editable-artifact-contracts";
 import { effectivePageSize, exportNativePoster, hydratePosterContent } from "@societas/poster-core";
 import { validatePosterFontSources } from "@societas/poster-core/node";
-import { exportNative } from "@societas/scene-core";
+import { exportNative, exportSceneStl } from "@societas/scene-core";
 import { nativeExportHash, type NativeExportSource } from "@societas/persistence-postgres";
 
 export interface NativeExportRenderedFile { result: NativeExportResult; bytes: Uint8Array; contentInspection?: NativeContentInspection }
@@ -54,6 +54,8 @@ function verifyFile(format: NativeExportJob["format"], bytes: Buffer, width?: nu
     if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-" || !bytes.subarray(-32).toString("ascii").trimEnd().endsWith("%%EOF")) fail("Native renderer returned an invalid PDF signature.");
   } else if (format === "glb") {
     if (bytes.length < 20 || bytes.subarray(0, 4).toString("ascii") !== "glTF" || bytes.readUInt32LE(4) !== 2 || bytes.readUInt32LE(8) !== bytes.length) fail("Native renderer returned an invalid GLB header.");
+  } else if (format === "stl") {
+    if (bytes.length < 84 || bytes.length !== 84 + bytes.readUInt32LE(80) * 50) fail("Native renderer returned an invalid binary STL.");
   } else if (format === "svg") {
     const xml = bytes.toString("utf8");
     if (!/^\s*(?:<\?xml[^?]*\?>\s*)?<svg[\s>]/u.test(xml) || !/<\/svg>\s*$/u.test(xml)) fail("Native renderer returned an invalid SVG document.");
@@ -74,7 +76,7 @@ export class HttpNativeExportRenderer implements NativeExportRenderer {
       method: "POST", redirect: "error", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body,
       signal: AbortSignal.any([signal, AbortSignal.timeout(this.options.timeoutMs)]),
     });
-    const raw = await boundedResponse(response, response.ok ? Math.ceil(NATIVE_EXPORT_MAX_OUTPUT_BYTES / 3) * 4 + 16_384 : 16_384);
+    const raw = await boundedResponse(response, response.ok ? Math.ceil(NATIVE_EXPORT_MAX_OUTPUT_BYTES / 3) * 4 + 2 * 1024 * 1024 : 16_384);
     if (!response.ok) {
       const error = raw && typeof raw === "object" && "error" in raw ? raw.error : undefined;
       const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
@@ -99,6 +101,7 @@ export class HttpNativeExportRenderer implements NativeExportRenderer {
     const result: NativeExportResult = { filename: `${job.kind}-${job.exportId}.${job.format === "jpeg" ? "jpg" : job.format}`, mediaType: rendered.mediaType,
       contentHash: rendered.sha256, sizeBytes: bytes.length, rendererVersion: rendered.rendererVersion };
     for (const key of ["fontSetHash", "pageCount", "widthPx", "heightPx"] as const) if (rendered[key] !== undefined) Object.assign(result, { [key]: rendered[key] });
+    if (rendered.report !== undefined) result.report = rendered.report;
     return { result, bytes, ...(rendered.contentInspection === undefined ? {} : { contentInspection: rendered.contentInspection }) };
   }
 }
@@ -109,6 +112,13 @@ export class CompositeNativeExportRenderer implements NativeExportRenderer {
   async render(input: Parameters<NativeExportRenderer["render"]>[0]): Promise<NativeExportRenderedFile> {
     const { job, source, signal } = input;
     signal.throwIfAborted();
+    if (job.kind === "scene" && job.format === "stl" && source.document.kind === "scene") {
+      const exported = exportSceneStl(source.document.content);
+      signal.throwIfAborted();
+      if (!exported.bytes.length || exported.bytes.length > NATIVE_EXPORT_MAX_OUTPUT_BYTES) fail("The STL exceeds its byte budget.");
+      verifyFile("stl", Buffer.from(exported.bytes));
+      return { bytes: exported.bytes, result: { filename: `scene-${job.exportId}.stl`, mediaType: "model/stl", contentHash: digest(exported.bytes), sizeBytes: exported.bytes.length, rendererVersion: "canvas-native-mesh/1", report: exported.report } };
+    }
     if (job.format !== "poster" && job.format !== "scene") {
       if (!this.browser) throw new NativeExportRenderError("artifact_export_unavailable", "The native browser renderer is not configured.");
       return this.browser.render(input);

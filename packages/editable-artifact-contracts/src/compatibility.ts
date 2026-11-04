@@ -52,10 +52,15 @@ export function readArtifactDocument(value: unknown): ArtifactDocumentRead {
 export function validateArtifactClientCapabilities(value: unknown): asserts value is ArtifactClientCapabilities {
   assertJson(value, "capabilities");
   const record = plainRecord(value, "capabilities");
-  if (Object.keys(record).sort().join(",") !== "documentVersions,protocolVersion" || record["protocolVersion"] !== 1) {
+  if (Object.keys(record).some(key => !["documentVersions", "protocolVersion", "sceneContentVersions"].includes(key)) || record["protocolVersion"] !== 1) {
     throw new ArtifactValidationError("capabilities", "requires protocolVersion 1 and documentVersions");
   }
   const versions = plainRecord(record["documentVersions"], "capabilities.documentVersions");
+  const sceneVersions = record["sceneContentVersions"];
+  if (sceneVersions !== undefined && (!Array.isArray(sceneVersions) || sceneVersions.length > 32
+    || sceneVersions.some(version => !Number.isSafeInteger(version) || version < 1) || new Set(sceneVersions).size !== sceneVersions.length)) {
+    throw new ArtifactValidationError("capabilities.sceneContentVersions", "must declare unique positive Scene content versions");
+  }
   for (const [kind, schemas] of Object.entries(versions)) {
     if (!isArtifactKind(kind) || !Array.isArray(schemas) || schemas.length > 32
       || schemas.some(schema => !Number.isSafeInteger(schema) || schema < 1) || new Set(schemas).size !== schemas.length) {
@@ -84,5 +89,8 @@ export function assertArtifactClientCanWrite(capabilities: unknown, documents: r
     const supported = capabilities === undefined ? kind !== "poster" && kind !== "scene"
       : capabilities.documentVersions[kind]?.includes(schemaVersion) === true;
     if (!supported) throw new ArtifactUpgradeRequiredError(kind, schemaVersion);
+    if (result.document.kind === "scene" && !(capabilities?.sceneContentVersions ?? [1]).includes(result.document.content.version)) {
+      throw new ArtifactUpgradeRequiredError("scene-content", result.document.content.version);
+    }
   }
 }

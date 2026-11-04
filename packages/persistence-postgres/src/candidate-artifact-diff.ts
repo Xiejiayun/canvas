@@ -1,5 +1,5 @@
 import type { CandidateRevision } from "@societas/agent-contracts";
-import { validateEditableArtifactDocument, parseNativeArtifactCandidatePayload, validateScopedNativeArtifactEdit, type EditableArtifactDocument } from "@societas/editable-artifact-contracts";
+import { collectArtifactResourceRefs, validateEditableArtifactDocument, parseNativeArtifactCandidatePayload, validateScopedNativeArtifactEdit, type EditableArtifactDocument } from "@societas/editable-artifact-contracts";
 import { pageElementIds } from "@societas/poster-core";
 
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
@@ -185,7 +185,9 @@ export async function loadCandidateArtifactDiffs(
       validateEditableArtifactDocument(proposedDocument);
       if (payload !== undefined) {
         if (baseRevision.document.kind !== "poster" && baseRevision.document.kind !== "scene") throw new Error("Native candidate requires a native base.");
-        validateScopedNativeArtifactEdit(baseRevision.document, payload.document, payload.editScope);
+        // This preview compares authored metadata only. Applying the candidate
+        // separately admits and authorizes every actual resource byte in SQL.
+        validateScopedNativeArtifactEdit(baseRevision.document, payload.document, payload.editScope, { admittedResources: collectArtifactResourceRefs(payload.document).filter(ref => payload.resources.some(binding => binding.hash === ref.hash && binding.source.kind === "upload")) });
       }
       const diff = documentDiff(baseRevision.document, proposedDocument);
       diffs.push({

@@ -2,9 +2,15 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { GEOMETRY_SEGMENTS, type SceneDocument, type SavedView, type Transform, type MaterialPatch } from '@societas/scene-core';
+import { exportGlb } from './glb-export.js';
+import type { MeshExportReport } from '@societas/scene-core';
+import { GEOMETRY_SEGMENTS, evaluateSceneGeometry, resolveNodeGeometry, resolveComponentParts, resolveNodeTransform, previewSelectionTransform, descendantsOf, isNodeLocked, selectedRoots, translatedTransform, transformSchema, validateSchema, validateTransform, valuesEqual, type Geometry, type GeneratedGeometry, type Material, type SceneDocument, type AnySavedView, type Transform, type MaterialPatch, type SceneOperation, type SelectionTransformOperation } from '@societas/scene-core';
 import { ownBuffer } from '@societas/scene-core';
+import { assemblyTransformError } from './assembly-transform.js';
+import { ViewportCamera, type CameraMode, type SceneCamera } from './camera.js';
+import { createStudioEnvironment, DEFAULT_VIEW_LIGHTING, fitSceneShadows, type ViewLightingMode } from './presentation.js';
+import { DEFAULT_SNAP_SETTINGS, collectSnapTargets, excludedSnapNodes, gridDisplayStep, snapTargetVisible, snapTranslation, type SnapResult, type SnapSettings, type SnapTarget } from './snapping.js';
+export { framingDistance, type CameraMode } from './camera.js';
 
 type AssetLease = { gltf: GLTF; release(): void };
 interface Resources { root: THREE.Group; objects: Map<string, THREE.Object3D>; geometries: Set<THREE.BufferGeometry>; materials: Set<THREE.Material>; lights: Set<THREE.Light>; leases: AssetLease[] }
@@ -12,23 +18,19 @@ export interface AnchorRect { top: number; left: number; width: number; height: 
 export type AnchorState = { status: 'visible'; rect: AnchorRect } | { status: 'missing' | 'hidden' | 'offscreen' | 'occluded' | 'unavailable' };
 export const ANCHOR_STATE_LABELS: Record<AnchorState['status'], string> = { visible: '可见', missing: '对象已删除', hidden: '对象已隐藏', offscreen: '对象在视野外', occluded: '对象被遮挡', unavailable: '视口尚未就绪' };
 function objectVisible(object: THREE.Object3D): boolean { let current: THREE.Object3D | null = object; while (current) { if (!current.visible) return false; current = current.parent; } return true; }
-export function framingDistance(bounds: THREE.Box3, camera: THREE.PerspectiveCamera): number {
-  const radius = bounds.getBoundingSphere(new THREE.Sphere()).radius;
-  const vertical = THREE.MathUtils.degToRad(camera.getEffectiveFOV()) / 2, horizontal = Math.atan(Math.tan(vertical) * camera.aspect);
-  // Fit the bounding sphere in both axes, including narrow comment panes.
-  return Math.max(radius / Math.sin(Math.min(vertical, horizontal)) * 1.1, 0.3);
-}
-
 /** Resolves a screen anchor without moving the camera or changing document state. */
 export function projectObjectAnchor(object: THREE.Object3D | undefined, root: THREE.Object3D, camera: THREE.Camera, rect: AnchorRect): AnchorState {
   if (!object) return { status: 'missing' };
   if (!objectVisible(object)) return { status: 'hidden' };
   if (rect.width <= 0 || rect.height <= 0) return { status: 'unavailable' };
+  camera.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(object), center = box.isEmpty() ? object.getWorldPosition(new THREE.Vector3()) : box.getCenter(new THREE.Vector3());
   const projected = center.clone().project(camera);
   if (![projected.x, projected.y, projected.z].every(Number.isFinite) || projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) return { status: 'offscreen' };
-  const origin = camera.getWorldPosition(new THREE.Vector3()), distance = origin.distanceTo(center);
-  const ray = new THREE.Raycaster(origin, center.clone().sub(origin).normalize(), 0, distance);
+  const ray = new THREE.Raycaster();
+  // setFromCamera uses parallel rays in orthographic views, including off-axis anchors.
+  ray.setFromCamera(new THREE.Vector2(projected.x, projected.y), camera);
+  ray.far = ray.ray.origin.distanceTo(center);
   const first = ray.intersectObject(root, true).find(hit => objectVisible(hit.object));
   if (first) {
     let ancestor: THREE.Object3D | null = first.object;
@@ -49,6 +51,27 @@ function disposeGltf(gltf: GLTF): void {
   for (const texture of textures) { texture.dispose(); const image: unknown = texture.image; if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) image.close(); }
 }
 
+/** Decode embedded images through img-src, without fetch in the isolated Host frame. */
+export function createSceneGlbLoader(): GLTFLoader {
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier(url => { if (!url.startsWith('blob:') && !url.startsWith('data:')) throw new Error('GLB 包含外部资源请求'); return url; });
+  return new GLTFLoader(manager).register(parser => {
+    // ImageBitmapLoader uses fetch even for embedded blob URLs. Host deliberately
+    // blocks connect-src, while allowing these images through img-src.
+    parser.textureLoader = new THREE.TextureLoader(manager);
+    return {
+      name: 'SCENE_embedded_texture_loader',
+      loadTexture: async index => {
+        const texture = await parser.loadTexture(index);
+        // GLTFLoader normally turns a failed image into a null map. A successful
+        // Scene load must not silently replace an authored surface with white.
+        if (!texture) throw new Error(`GLB 贴图 ${index + 1} 解码失败；请检查内嵌图片`);
+        return texture;
+      },
+    };
+  });
+}
+
 class AssetPool {
   private entries = new Map<string, { count: number; promise: Promise<GLTF> }>();
   constructor(private read: (hash: string) => Promise<Uint8Array>) {}
@@ -56,9 +79,7 @@ class AssetPool {
     const bytes = await this.read(hash);
     let entry = this.entries.get(hash);
     if (!entry) {
-      const manager = new THREE.LoadingManager();
-      manager.setURLModifier(url => { if (!url.startsWith('blob:') && !url.startsWith('data:')) throw new Error('GLB 包含外部资源请求'); return url; });
-      const loader = new GLTFLoader(manager);
+      const loader = createSceneGlbLoader();
       entry = { count: 0, promise: loader.parseAsync(ownBuffer(bytes), '') };
       this.entries.set(hash, entry);
     }
@@ -114,18 +135,24 @@ export function cloneAssetMesh(source: THREE.Object3D, override: MaterialPatch |
 
 export interface ViewportCallbacks {
   select(id: string | null, additive: boolean): void;
-  transform(id: string, transform: Transform): void;
+  transform(operations: SceneOperation[], baseline: SceneDocument): void;
   error(error: unknown): void;
   ready?(): void;
+  cameraChanged?(mode: CameraMode): void;
   gesture?(active: boolean): void;
+}
+interface TransformGesture {
+  document: SceneDocument; ids: string[]; pivotStart: THREE.Matrix4;
+  worldStart: THREE.Vector3; excluded: Set<string>; snapTargets: SnapTarget[];
+  operations: SelectionTransformOperation[]; error: unknown;
 }
 
 /** Rendering resources are derived; only completed gestures enter the operation engine. */
 export class SceneViewport {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(45, 1, 0.01, 10_000);
-  readonly orbit: OrbitControls;
+  private cameraState = new ViewportCamera();
+  orbit: OrbitControls;
   readonly controls: TransformControls;
   private helpers = new THREE.Group();
   private grid = new THREE.GridHelper(20, 40, '#a6aea3', '#d3d8cf');
@@ -136,9 +163,13 @@ export class SceneViewport {
   private resizeObserver: ResizeObserver;
   private callbacks: ViewportCallbacks;
   private document: SceneDocument | undefined;
+  private renderedDocument: SceneDocument | undefined;
   private selected: string[] = [];
   private editable = true;
   private thumbnail: boolean;
+  private presentation = false;
+  private lightingMode: ViewLightingMode = DEFAULT_VIEW_LIGHTING;
+  private studioEnvironment: THREE.WebGLRenderTarget | undefined;
   private transparent = false;
   private disposed = false;
   private lost = false;
@@ -146,8 +177,16 @@ export class SceneViewport {
   private frame = 0;
   private pointerDown = new THREE.Vector2();
   private dragging = false;
-  private gestureId: string | null = null;
+  private transformPointer = false;
+  private pivot = new THREE.Group();
+  private gesture: TransformGesture | null = null;
+  private previewPending = false;
+  private snapping = { ...DEFAULT_SNAP_SETTINGS };
+  private space: 'local' | 'world' = 'world';
+  private snapHint: HTMLDivElement;
+  private snapMark: HTMLDivElement;
   private initialCamera = true;
+  private restoredView: { source: AnySavedView; observed: AnySavedView } | undefined;
   private drawListeners = new Set<() => void>();
   private loaded: Promise<void> = Promise.resolve();
   private exportLeases = new Map<Resources, number>();
@@ -160,39 +199,79 @@ export class SceneViewport {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    // The same neutral reflection environment is available while editing and in
+    // thumbnails. It is a viewing preference, separate from hiding editor aids.
+    try { this.applyViewLighting(); }
+    catch (error) { this.renderer.dispose(); this.renderer.forceContextLoss(); throw error; }
     this.renderer.domElement.setAttribute('aria-label', '3D 场景视口'); this.renderer.domElement.tabIndex = 0;
     element.appendChild(this.renderer.domElement);
-    this.orbit = new OrbitControls(this.camera, this.renderer.domElement); this.orbit.enableDamping = false; this.orbit.minDistance = 0.05; this.orbit.maxDistance = 2000;
-    this.orbit.addEventListener('change', this.requestRender);
+    this.snapHint = element.ownerDocument.createElement('div'); this.snapHint.setAttribute('role', 'status'); this.snapHint.setAttribute('aria-label', '平移捕捉提示'); this.snapHint.hidden = true;
+    this.snapHint.style.cssText = 'position:absolute;pointer-events:none;z-index:2;max-width:calc(100% - 24px);padding:4px 7px;border:1px solid #24463a;border-radius:4px;background:#fffffff5;color:#24463a;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    this.snapMark = element.ownerDocument.createElement('div'); this.snapMark.setAttribute('aria-hidden', 'true'); this.snapMark.hidden = true;
+    this.snapMark.style.cssText = 'position:absolute;pointer-events:none;z-index:2;width:12px;height:12px;transform:translate(-50%,-50%);border:2px solid #24463a;background:#ffffffb8;border-radius:50%';
+    element.appendChild(this.snapHint); element.appendChild(this.snapMark);
+    this.orbit = this.createOrbit();
     this.controls = new TransformControls(this.camera, this.renderer.domElement);
     this.controls.setSpace('world'); this.controls.addEventListener('change', this.requestRender);
     this.controls.addEventListener('dragging-changed', event => {
       this.dragging = !!event.value; this.callbacks.gesture?.(this.dragging); this.orbit.enabled = !event.value;
-      if (event.value) this.gestureId = this.selected.length === 1 ? this.selected[0]! : null;
-      else if (this.gestureId && this.controls.object) {
-        const object = this.controls.object, id = this.gestureId; this.gestureId = null;
-        const transform: Transform = { position: object.position.toArray(), rotation: object.quaternion.toArray(), scale: object.scale.toArray() };
-        try { this.callbacks.transform(id, transform); } catch (error) { this.callbacks.error(error); const node = this.document?.scene.nodes[id]; if (node) applyTransform(object, node.transform); }
-      }
+      if (event.value && this.document && this.document === this.renderedDocument && this.controls.object) {
+        this.pivot.updateMatrix();
+        const ids = selectedRoots(this.document, this.selected), excluded = excludedSnapNodes(this.document, ids);
+        this.gesture = { document: this.document, ids, pivotStart: this.pivot.matrix.clone(), worldStart: this.controls.object.getWorldPosition(new THREE.Vector3()), excluded, snapTargets: this.snapping.bounds ? collectSnapTargets(this.document, excluded) : [], operations: [], error: null };
+      } else if (!event.value) this.finishTransform();
     });
-    this.helpers.add(this.grid, this.controls.getHelper()); this.grid.position.y = -0.002;
+    this.controls.addEventListener('objectChange', () => { this.previewPending = true; this.requestRender(); });
+    this.helpers.add(this.grid, this.pivot, this.controls.getHelper()); this.grid.position.y = -0.002;
     this.helpers.visible = !thumbnail; this.scene.add(this.helpers, this.ambient);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.addEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.addEventListener('pointercancel', this.onCancelTransform);
+    window.addEventListener('blur', this.onCancelTransform);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
     this.resizeObserver = new ResizeObserver(this.resize); this.resizeObserver.observe(element); this.resize();
   }
-  private onContextLost = (event: Event): void => { event.preventDefault(); this.lost = true; this.callbacks.error(new Error('WebGL 上下文丢失；文档数据已保留，请恢复显卡上下文或重新打开视图')); };
-  private onContextRestored = (): void => { this.lost = false; this.requestRender(); this.callbacks.ready?.(); };
+  get camera(): SceneCamera { return this.cameraState.camera; }
+  get cameraMode(): CameraMode { return this.cameraState.cameraMode; }
+  private createOrbit(): OrbitControls {
+    const orbit = new OrbitControls(this.camera, this.renderer.domElement);
+    orbit.target = this.cameraState.target; orbit.enableDamping = false; orbit.enableRotate = this.cameraMode === 'perspective';
+    orbit.minZoom = 0.001; orbit.maxZoom = 1000;
+    this.updateOrbit(orbit); orbit.addEventListener('change', this.requestRender); return orbit;
+  }
+  private updateOrbit(orbit = this.orbit): void {
+    const distance = this.camera.position.distanceTo(this.cameraState.target);
+    // Mode switches and focus may legitimately move beyond the usual dolly limits.
+    orbit.minDistance = Math.min(0.05, distance); orbit.maxDistance = Math.max(2000, distance); orbit.update();
+  }
+  private replaceOrbit(): void {
+    // OrbitControls caches camera.up at construction; top view requires a fresh basis.
+    this.orbit.removeEventListener('change', this.requestRender); this.orbit.dispose(); this.orbit = this.createOrbit(); this.controls.camera = this.camera;
+  }
+  private onContextLost = (event: Event): void => { event.preventDefault(); this.cancelTransform(); this.lost = true; this.controls.detach(); this.callbacks.error(new Error('WebGL 上下文丢失；文档数据已保留，请恢复显卡上下文或重新打开视图')); };
+  private onContextRestored = (): void => {
+    this.lost = false;
+    try { this.restoreViewLighting(); }
+    catch (error) { this.setSelection(this.selected, this.editable); this.callbacks.error(error); return; }
+    this.setSelection(this.selected, this.editable); this.callbacks.ready?.();
+  };
   private resize = (): void => {
     if (this.disposed) return;
+    this.cancelTransform();
     const width = Math.max(1, this.element.clientWidth), height = Math.max(1, this.element.clientHeight);
-    this.renderer.setSize(width, height); this.camera.aspect = width / height; this.camera.updateProjectionMatrix(); this.requestRender();
+    this.renderer.setSize(width, height); this.cameraState.resize(width / height); this.requestRender();
   };
-  private onPointerDown = (event: PointerEvent): void => { this.pointerDown.set(event.clientX, event.clientY); };
+  private onPointerDown = (event: PointerEvent): void => { this.pointerDown.set(event.clientX, event.clientY); this.transformPointer = this.dragging; };
+  private onPointerMove = (event: PointerEvent): void => {
+    // OrbitControls' fixed 1 mm change threshold misses visible pans at small scales.
+    // The queued draw sees the camera after the controls finish this gesture update.
+    if (event.buttons || event.pointerType === 'touch') this.requestRender();
+  };
   private onPointerUp = (event: PointerEvent): void => {
-    if (event.button !== 0 || this.dragging || this.controls.axis || new THREE.Vector2(event.clientX, event.clientY).distanceTo(this.pointerDown) > 4 || !this.resources) return;
+    if (this.transformPointer) { this.transformPointer = false; return; }
+    if (this.presentation || event.button !== 0 || this.dragging || this.controls.axis || new THREE.Vector2(event.clientX, event.clientY).distanceTo(this.pointerDown) > 4 || !this.resources) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1), this.camera);
     const hit = ray.intersectObject(this.resources.root, true).find(value => this.isObjectVisible(value.object));
@@ -204,15 +283,16 @@ export class SceneViewport {
   onDraw(listener: () => void): () => void { this.drawListeners.add(listener); return () => this.drawListeners.delete(listener); }
   requestRender = (): void => {
     if (this.frame || this.disposed || this.lost) return;
-    this.frame = requestAnimationFrame(() => { this.frame = 0; if (this.disposed || this.lost) return; for (const helper of this.selectionHelpers) helper.update(); this.renderer.render(this.scene, this.camera); for (const listener of this.drawListeners) listener(); });
+    this.frame = requestAnimationFrame(() => { this.frame = 0; if (this.disposed || this.lost) return; if (this.previewPending) this.previewTransform(); for (const helper of this.selectionHelpers) helper.update(); this.renderer.render(this.scene, this.camera); for (const listener of this.drawListeners) listener(); });
   };
   async setDocument(document: SceneDocument): Promise<void> {
     if (this.disposed) throw new Error('Scene 视口已关闭');
+    this.cancelTransform(); this.controls.detach();
     const generation = ++this.generation; this.document = document;
     const task = this.build(document).then(next => {
       if (this.disposed || generation !== this.generation) { releaseSceneResources(next); return; }
       const previous = this.resources; if (previous) this.scene.remove(previous.root);
-      this.resources = next; this.scene.add(next.root); this.setSelection(this.selected, this.editable);
+      this.resources = next; this.renderedDocument = document; this.scene.add(next.root); this.setSelection(this.selected, this.editable);
       if (previous) this.retireResources(previous);
       this.scene.background = this.transparent ? null : new THREE.Color(document.scene.environment.background); this.renderer.toneMappingExposure = document.scene.environment.exposure; this.ambient.intensity = document.scene.environment.ambientIntensity;
       if (this.initialCamera) { const view = document.scene.views['default'] ?? Object.values(document.scene.views)[0]; if (view) this.setCamera(view); this.initialCamera = false; }
@@ -222,8 +302,46 @@ export class SceneViewport {
     try { await task; } catch (error) { if (generation === this.generation && !this.disposed) this.callbacks.error(error); throw error; }
   }
   private async build(document: SceneDocument): Promise<Resources> {
+    // The session keeps the parameter source. Derived dimensions exist only for this build.
+    const evaluation = document.version !== 1 ? evaluateSceneGeometry(document) : undefined;
+    const assembly = evaluation?.assembly;
     const resources: Resources = { root: new THREE.Group(), objects: new Map(), geometries: new Set(), materials: new Set(), lights: new Set(), leases: [] };
     resources.root.name = 'Scene';
+    // Every source geometry is shared by its visible source and all component parts
+    // within this build. The resource Set owns each allocation exactly once.
+    const geometryBySource = new Map<string, THREE.BufferGeometry>();
+    const meshFor = (id: string, shape: Geometry | GeneratedGeometry, source: Material): THREE.Mesh => {
+      let shared = geometryBySource.get(id);
+      if (!shared) {
+        let geometry: THREE.BufferGeometry;
+        switch (shape.type) {
+          case 'mesh': {
+            geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(shape.positions, 3));
+            geometry.setIndex(shape.indices);
+            // glTF has no flatShading flag. Split face vertices so exported
+            // cap/side normals preserve the same sharp edges as the viewport.
+            const indexed = geometry; geometry = indexed.toNonIndexed(); indexed.dispose();
+            geometry.computeVertexNormals();
+            break;
+          }
+          case 'box': geometry = new THREE.BoxGeometry(shape.width, shape.height, shape.depth); break;
+          case 'sphere': geometry = new THREE.SphereGeometry(shape.radius, GEOMETRY_SEGMENTS.sphereWidth, GEOMETRY_SEGMENTS.sphereHeight); break;
+          case 'cylinder': geometry = new THREE.CylinderGeometry(shape.radiusTop, shape.radiusBottom, shape.height, GEOMETRY_SEGMENTS.cylinderRadial); break;
+          case 'plane': geometry = new THREE.PlaneGeometry(shape.width, shape.height); break;
+        }
+        shared = geometry; geometryBySource.set(id, shared); resources.geometries.add(shared);
+      }
+      const material = new THREE.MeshStandardMaterial({ color: source.baseColor, roughness: source.roughness, metalness: source.metalness, side: shape.type === 'plane' ? THREE.DoubleSide : THREE.FrontSide });
+      const zone = document.version === 10 && document.scene.clearanceZones.includes(id);
+      if (zone) { material.wireframe = true; material.depthWrite = false; }
+      resources.materials.add(material);
+      const mesh = new THREE.Mesh(shared, material); mesh.castShadow = mesh.receiveShadow = !zone;
+      // A display-only region must not intercept selection, comment or snap rays.
+      // Its authored children remain pickable; select the region in the object tree.
+      if (zone) mesh.raycast = () => {};
+      return mesh;
+    };
     const assets = new Map<string, { gltf: GLTF; sourceNodes: Set<THREE.Object3D> }>();
     try {
       for (const [id, asset] of Object.entries(document.scene.assets)) {
@@ -234,19 +352,14 @@ export class SceneViewport {
         assets.set(id, { gltf: lease.gltf, sourceNodes });
       }
       for (const [id, node] of Object.entries(document.scene.nodes)) {
-        const object = new THREE.Group(); object.name = node.name; object.userData = { nodeId: id }; object.visible = node.visible; applyTransform(object, node.transform);
-        if (node.kind === 'primitive') {
-          let geometry: THREE.BufferGeometry;
-          switch (node.geometry.type) {
-            case 'box': geometry = new THREE.BoxGeometry(node.geometry.width, node.geometry.height, node.geometry.depth); break;
-            case 'sphere': geometry = new THREE.SphereGeometry(node.geometry.radius, GEOMETRY_SEGMENTS.sphereWidth, GEOMETRY_SEGMENTS.sphereHeight); break;
-            case 'cylinder': geometry = new THREE.CylinderGeometry(node.geometry.radiusTop, node.geometry.radiusBottom, node.geometry.height, GEOMETRY_SEGMENTS.cylinderRadial); break;
-            case 'plane': geometry = new THREE.PlaneGeometry(node.geometry.width, node.geometry.height); break;
+        const object = new THREE.Group(); object.name = node.name; object.userData = { nodeId: id }; object.visible = node.visible; applyTransform(object, resolveNodeTransform(document, id, assembly));
+        if (node.kind === 'primitive' || node.kind === 'parametric-box' || node.kind === 'extrusion' || node.kind === 'revolve' || node.kind === 'boolean') {
+          object.add(meshFor(id, resolveNodeGeometry(document, id, evaluation)!, document.scene.materials[node.materialId]!));
+        } else if (node.kind === 'component-instance') {
+          for (const part of resolveComponentParts(document, id, evaluation)) {
+            const mesh = meshFor(part.sourceId, part.geometry, part.material);
+            applyTransform(mesh, part.transform); object.add(mesh);
           }
-          const source = document.scene.materials[node.materialId]!;
-          const material = new THREE.MeshStandardMaterial({ color: source.baseColor, roughness: source.roughness, metalness: source.metalness, side: node.geometry.type === 'plane' ? THREE.DoubleSide : THREE.FrontSide });
-          resources.geometries.add(geometry); resources.materials.add(material);
-          const mesh = new THREE.Mesh(geometry, material); mesh.castShadow = mesh.receiveShadow = true; object.add(mesh);
         } else if (node.kind === 'light') {
           let light: THREE.Light;
           if (node.light.type === 'point') light = new THREE.PointLight(node.light.color, node.light.intensityCandela, node.light.distance);
@@ -276,36 +389,186 @@ export class SceneViewport {
         resources.objects.set(id, object);
       }
       for (const [id, node] of Object.entries(document.scene.nodes)) (node.parentId ? resources.objects.get(node.parentId)! : resources.root).add(resources.objects.get(id)!);
-      resources.root.updateMatrixWorld(true); return resources;
+      resources.root.updateMatrixWorld(true); fitSceneShadows(resources.root, resources.lights); return resources;
     } catch (error) { releaseSceneResources(resources); throw error; }
   }
   setSelection(ids: string[], editable: boolean): void {
-    this.selected = ids; this.editable = editable; this.controls.detach();
+    this.cancelTransform();
+    this.selected = ids.filter(id => this.document?.scene.nodes[id]); ids = this.selected; this.editable = editable; this.controls.detach();
     for (const helper of this.selectionHelpers) { this.helpers.remove(helper); helper.dispose(); }
     this.selectionHelpers = [];
     for (const id of ids) {
       const object = this.resources?.objects.get(id); if (!object || !this.isObjectVisible(object)) continue;
       const box = new THREE.Box3().setFromObject(object); if (!box.isEmpty()) { const helper = new THREE.BoxHelper(object, '#24463a'); this.selectionHelpers.push(helper); this.helpers.add(helper); }
     }
-    const id = ids.length === 1 ? ids[0] : undefined, node = id ? this.document?.scene.nodes[id] : undefined;
-    if (editable && !this.thumbnail && id && node && !this.locked(id)) { const object = this.resources?.objects.get(id); if (object && this.isObjectVisible(object)) this.controls.attach(object); }
+    if (editable && !this.thumbnail && !this.presentation && !this.lost && ids.length && this.document && this.document === this.renderedDocument) {
+      const roots = selectedRoots(this.document, ids), objects = roots.map(id => this.resources?.objects.get(id));
+      const locked = roots.some(id => !!assemblyTransformError(this.document!, id) || descendantsOf(this.document!, id).some(child => isNodeLocked(this.document!, child)));
+      if (!locked && objects.every(object => object && this.isObjectVisible(object))) {
+        if (ids.length === 1) this.controls.attach(objects[0]!);
+        else {
+          const box = new THREE.Box3();
+          for (const object of objects) {
+            const bounds = new THREE.Box3().setFromObject(object!);
+            if (bounds.isEmpty()) box.expandByPoint(object!.getWorldPosition(new THREE.Vector3())); else box.union(bounds);
+          }
+          box.getCenter(this.pivot.position); this.pivot.quaternion.identity(); this.pivot.scale.set(1, 1, 1); this.pivot.updateMatrixWorld(true);
+          this.controls.attach(this.pivot);
+        }
+      }
+    }
     this.requestRender();
   }
-  private locked(id: string): boolean { let node = this.document?.scene.nodes[id]; while (node) { if (node.locked) return true; node = node.parentId ? this.document?.scene.nodes[node.parentId] : undefined; } return false; }
-  setTool(mode: 'translate' | 'rotate' | 'scale'): void { this.controls.setMode(mode); this.requestRender(); }
+  private previewTransform = (): void => {
+    this.previewPending = false;
+    const gesture = this.gesture, object = this.controls.object;
+    if (!gesture || !object) return;
+    try {
+      if (this.controls.mode === 'translate' && this.snappingActive) {
+        this.resources?.root.updateMatrixWorld(true);
+        const result = snapTranslation(object.getWorldPosition(new THREE.Vector3()), gesture.worldStart, this.snapping, this.controls.axis ?? '', this.camera, this.renderer.domElement.getBoundingClientRect(), gesture.snapTargets,
+          target => !!this.resources && snapTargetVisible(target, this.resources.root, this.camera, gesture.excluded));
+        const delta = result.position.clone().sub(gesture.worldStart);
+        gesture.operations = previewSelectionTransform(gesture.document, gesture.ids, new THREE.Matrix4().makeTranslation(delta).elements);
+        if (object === this.pivot) { this.pivot.position.copy(result.position); this.pivot.updateMatrix(); }
+        this.showSnap(result);
+      } else if (object === this.pivot) {
+        this.pivot.updateMatrix();
+        const delta = this.pivot.matrix.clone().multiply(gesture.pivotStart.clone().invert());
+        gesture.operations = previewSelectionTransform(gesture.document, gesture.ids, delta.elements, { rigidDelta: this.controls.mode === 'rotate' });
+      } else {
+        const transform: Transform = { position: object.position.toArray(), rotation: object.quaternion.toArray(), scale: object.scale.toArray() };
+        validateSchema(transform, transformSchema); validateTransform(transform);
+        gesture.operations = valuesEqual(transform, gesture.document.scene.nodes[gesture.ids[0]!]!.transform) ? [] : [{ type: 'setTransform', id: gesture.ids[0]!, transform }];
+      }
+      gesture.error = null;
+      // Capture raw gizmo coordinates first, then replace the entire previous preview,
+      // including when the new operations are empty after returning to the baseline.
+      this.restoreTransform(gesture);
+      for (const operation of gesture.operations) {
+        const target = this.resources?.objects.get(operation.id);
+        if (target) applyTransform(target, operation.type === 'translate' ? translatedTransform(gesture.document, operation.id, operation.delta, operation.space) : { ...gesture.document.scene.nodes[operation.id]!.transform, ...operation.transform });
+      }
+    } catch (error) { gesture.operations = []; gesture.error = error; this.restoreTransform(gesture); this.showSnap(null); }
+  };
+  private showSnap(result: SnapResult | null): void {
+    this.snapHint.hidden = this.snapMark.hidden = !result?.kind;
+    if (!result?.kind) return;
+    const point = result.position.clone().project(this.camera), width = this.element.clientWidth, height = this.element.clientHeight;
+    const x = (point.x + 1) * width / 2, y = (1 - point.y) * height / 2;
+    this.snapMark.style.left = `${x}px`; this.snapMark.style.top = `${y}px`;
+    const text = result.kind === 'bounds' ? `边界角点 · ${this.document?.scene.nodes[result.target!.nodeId]?.name ?? '基本体'}` : `网格捕捉 · ${Number((this.snapping.step * 1000).toPrecision(8))} mm`;
+    if (this.snapHint.textContent !== text) this.snapHint.textContent = text;
+    // Keep the caption above the comment button/status area, including compact viewports.
+    this.snapHint.style.left = `${Math.max(12, Math.min(x + 14, width - this.snapHint.offsetWidth - 12))}px`;
+    this.snapHint.style.top = `${Math.max(8, Math.min(y + 14, height - 90))}px`;
+  }
+  private restoreTransform(gesture: TransformGesture): void {
+    for (const id of gesture.ids) { const object = this.resources?.objects.get(id); if (object) applyTransform(object, resolveNodeTransform(gesture.document, id)); }
+  }
+  private finishTransform(): void {
+    const gesture = this.gesture; if (!gesture) return;
+    if (this.previewPending) this.previewTransform();
+    this.gesture = null; this.previewPending = false; this.restoreTransform(gesture); this.showSnap(null);
+    try {
+      if (gesture.error) throw gesture.error;
+      if (gesture.operations.length) this.callbacks.transform(gesture.operations, gesture.document);
+    } catch (error) { this.callbacks.error(error); }
+    this.setSelection(this.selected, this.editable);
+  }
+  /** Cancelling never enters the operation journal or leaves a preview in exports. */
+  cancelTransform(): boolean {
+    const gesture = this.gesture; if (!gesture) return false;
+    this.gesture = null; this.previewPending = false; this.restoreTransform(gesture); this.showSnap(null);
+    this.pivot.matrix.copy(gesture.pivotStart); this.pivot.matrix.decompose(this.pivot.position, this.pivot.quaternion, this.pivot.scale);
+    this.controls.dragging = false; this.controls.axis = null; this.dragging = false; this.callbacks.gesture?.(false); this.orbit.enabled = true;
+    this.requestRender(); return true;
+  }
+  private onCancelTransform = (): void => { this.cancelTransform(); };
+  private get snappingActive(): boolean { return this.snapping.grid || this.snapping.bounds || this.snapping.axis !== 'all'; }
+  private configureTransformControls(): void {
+    const translate = this.controls.mode === 'translate';
+    this.controls.setSpace(translate && this.snappingActive ? 'world' : this.space);
+    this.controls.showX = !translate || this.snapping.axis === 'all' || this.snapping.axis === 'x';
+    this.controls.showY = !translate || this.snapping.axis === 'all' || this.snapping.axis === 'y';
+    this.controls.showZ = !translate || this.snapping.axis === 'all' || this.snapping.axis === 'z';
+  }
+  setSnapping(options: SnapSettings): void {
+    const displayStep = gridDisplayStep(options.step);
+    if (!['xz', 'xy', 'yz'].includes(options.plane) || !['all', 'x', 'y', 'z'].includes(options.axis) || typeof options.grid !== 'boolean' || typeof options.bounds !== 'boolean') throw new Error('捕捉设置无效');
+    if ((Object.keys(DEFAULT_SNAP_SETTINGS) as (keyof SnapSettings)[]).every(key => this.snapping[key] === options[key])) return;
+    this.cancelTransform(); this.snapping = { ...options }; this.configureTransformControls();
+    this.helpers.remove(this.grid); this.grid.dispose(); this.grid = new THREE.GridHelper(displayStep * 40, 40, '#a6aea3', '#d3d8cf');
+    const offset = Math.min(0.002, options.step / 20);
+    this.grid.rotation.set(options.plane === 'xy' ? Math.PI / 2 : 0, 0, options.plane === 'yz' ? -Math.PI / 2 : 0);
+    this.grid.position.set(options.plane === 'yz' ? -offset : 0, options.plane === 'xz' ? -offset : 0, options.plane === 'xy' ? -offset : 0);
+    this.helpers.add(this.grid); this.requestRender();
+  }
+  setTool(mode: 'translate' | 'rotate' | 'scale'): void { if (mode !== this.controls.mode) this.cancelTransform(); this.controls.setMode(mode); this.configureTransformControls(); this.requestRender(); }
+  private getStudioEnvironment(): THREE.Texture {
+    this.studioEnvironment ??= createStudioEnvironment(this.renderer);
+    return this.studioEnvironment.texture;
+  }
+  private applyViewLighting(): void {
+    this.scene.environment = this.lightingMode === 'studio' ? this.getStudioEnvironment() : null;
+    this.scene.environmentIntensity = 0.45;
+  }
+  private restoreViewLighting(): void {
+    // Render-target pixels are lost with the context; regenerate the studio
+    // instead of reusing an empty environment texture after recovery.
+    this.studioEnvironment?.dispose(); this.studioEnvironment = undefined; this.scene.environment = null;
+    this.applyViewLighting();
+  }
+  /** Viewing light never changes authored lights, background, exposure or material values. */
+  setLightingMode(mode: ViewLightingMode): void {
+    if (mode !== 'studio' && mode !== 'authored') throw new Error('不支持的观看光照');
+    if (this.disposed || this.lost) throw new Error('WebGL 当前不可用，无法切换观看光照');
+    if (this.lightingMode === mode) return;
+    const environment = mode === 'studio' ? this.getStudioEnvironment() : null;
+    this.lightingMode = mode; this.scene.environment = environment;
+    this.scene.environmentIntensity = 0.45; this.requestRender();
+  }
+  getLightingMode(): ViewLightingMode { return this.lightingMode; }
+  /** Local presentation preference: source materials, lights and saved views stay authored. */
+  setPresentation(enabled: boolean): void {
+    if (this.presentation === enabled) return;
+    if (this.disposed || this.lost) throw new Error('WebGL 当前不可用，无法切换展示模式');
+    this.cancelTransform(); this.presentation = enabled;
+    this.helpers.visible = !enabled && !this.thumbnail; this.controls.enabled = !enabled && !this.thumbnail;
+    this.setSelection(this.selected, this.editable); this.requestRender();
+  }
+  isPresentation(): boolean { return this.presentation; }
   configureThumbnail(background: 'document' | 'transparent', dpr: number): void { this.transparent = background === 'transparent'; this.renderer.setPixelRatio(Math.max(0.5, Math.min(dpr, 2))); this.scene.background = this.transparent ? null : new THREE.Color(this.document?.scene.environment.background ?? '#f5f5f4'); this.resize(); }
-  setSpace(space: 'local' | 'world'): void { this.controls.setSpace(space); }
-  setCamera(view: SavedView): void { this.camera.position.fromArray(view.position); this.camera.fov = view.fovDegrees; this.orbit.target.fromArray(view.target); this.camera.updateProjectionMatrix(); this.orbit.update(); this.requestRender(); }
-  cameraView(name = '保存视角'): SavedView { return { name, projection: 'perspective', position: this.camera.position.toArray(), target: this.orbit.target.toArray(), fovDegrees: this.camera.fov }; }
+  setSpace(space: 'local' | 'world'): void { if (space !== this.space) this.cancelTransform(); this.space = space; this.configureTransformControls(); }
+  setCameraMode(mode: CameraMode): void {
+    if (mode === this.cameraMode) return; this.cancelTransform();
+    this.setSnapping({ ...this.snapping, plane: mode === 'front' ? 'xy' : mode === 'right' ? 'yz' : 'xz' });
+    this.cameraState.setMode(mode); this.replaceOrbit(); this.requestRender(); this.callbacks.cameraChanged?.(mode);
+  }
+  setCamera(view: AnySavedView): void {
+    this.cancelTransform();
+    const mode = view.projection === 'perspective' ? 'perspective' : view.orientation;
+    const changed = this.cameraMode !== mode; this.cameraState.setView(view);
+    if (changed) { this.setSnapping({ ...this.snapping, plane: mode === 'front' ? 'xy' : mode === 'right' ? 'yz' : 'xz' }); this.replaceOrbit(); this.callbacks.cameraChanged?.(mode); } else this.updateOrbit();
+    // OrbitControls can round the pose while synchronizing without user input.
+    // Keep source metadata only while the observed camera remains exactly unchanged.
+    this.restoredView = { source: structuredClone(view), observed: this.cameraState.savedView(view.name, view.projection === 'orthographic') };
+    this.requestRender();
+  }
+  cameraView(name = '保存视角'): AnySavedView {
+    const observed = this.cameraState.savedView(name, this.document?.version === 10);
+    if (this.restoredView && valuesEqual(observed, { ...this.restoredView.observed, name })) return { ...structuredClone(this.restoredView.source), name };
+    this.restoredView = undefined;
+    return observed;
+  }
   focus(ids: string[] = this.selected): boolean {
+    this.cancelTransform();
     if (!this.resources) return false;
     const box = new THREE.Box3();
     const objects = ids.length ? ids.flatMap(id => { const value = this.resources?.objects.get(id); return value && this.isObjectVisible(value) ? [value] : []; }) : [this.resources.root];
     for (const object of objects) box.expandByObject(object);
     if (box.isEmpty()) return false;
-    const center = box.getCenter(new THREE.Vector3());
-    const direction = this.camera.position.clone().sub(this.orbit.target).normalize();
-    this.orbit.target.copy(center); this.camera.position.copy(center).addScaledVector(direction, framingDistance(box, this.camera)); this.orbit.update(); this.requestRender(); return true;
+    this.cameraState.focus(box); this.updateOrbit(); this.requestRender(); return true;
   }
   anchorState(id: string): AnchorState {
     if (this.document && !this.document.scene.nodes[id]) return { status: 'missing' };
@@ -315,30 +578,37 @@ export class SceneViewport {
   }
   anchor(id: string): AnchorRect | null { const result = this.anchorState(id); return result.status === 'visible' ? result.rect : null; }
   async png(): Promise<Uint8Array> {
+    this.cancelTransform();
     await this.loadedCurrent(); const generation = this.generation;
     const helpersVisible = this.helpers.visible; this.helpers.visible = false;
     try { this.renderer.render(this.scene, this.camera); const blob = await new Promise<Blob>((resolve, reject) => this.renderer.domElement.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG 编码失败')), 'image/png')); const bytes = new Uint8Array(await blob.arrayBuffer()); this.assertAvailable(); if (generation !== this.generation) throw new Error('导出期间场景已改变，请重试'); return bytes; }
     finally { this.helpers.visible = helpersVisible; this.requestRender(); }
   }
-  async glb(): Promise<Uint8Array> {
-    await this.loadedCurrent(); const resources = this.resources, generation = this.generation;
-    if (!resources) throw new Error('场景未加载');
-    // The exported clone shares geometry and textures. Hold the original leases
-    // until the asynchronous exporter finishes, including during close/switch.
+  async glb(report?: (value: MeshExportReport) => void): Promise<Uint8Array> {
+    this.cancelTransform();
+    // A newer build can supersede an asset load while export is waiting.
+    // Freeze geometry and helper roles from the same completed document.
+    await this.loadedCurrent();
+    if (!this.resources || !this.renderedDocument || this.document !== this.renderedDocument) throw new Error('场景未完成加载，无法导出 GLB');
+    const resources = this.resources, document = this.renderedDocument, generation = this.generation;
+    // The clone shares material textures and imported geometry. Retain their
+    // owners while the exporter awaits image encoding, even after close/switch.
     this.exportLeases.set(resources, (this.exportLeases.get(resources) ?? 0) + 1);
     try {
-      const output = resources.root.clone(true);
-      output.traverse(object => { object.userData = {}; });
-      const remove: THREE.Object3D[] = []; output.traverse(object => { if (object instanceof THREE.Light || object instanceof THREE.Camera) remove.push(object); }); for (const object of remove) object.removeFromParent();
-      const result = await new GLTFExporter().parseAsync(output, { binary: true, onlyVisible: true, trs: true });
-      this.assertAvailable(); if (generation !== this.generation) throw new Error('导出期间场景已改变，请重试');
-      if (!(result instanceof ArrayBuffer)) throw new Error('GLB 导出器未返回二进制数据');
-      return new Uint8Array(result);
+      const result = await exportGlb(document, resources.root);
+      this.assertAvailable(); if (generation !== this.generation || this.document !== document) throw new Error('导出期间场景已改变，请重试');
+      report?.(result.report); return result.bytes;
     } finally {
       const remaining = this.exportLeases.get(resources)! - 1;
       if (remaining) this.exportLeases.set(resources, remaining);
       else {this.exportLeases.delete(resources); if (this.retiredResources.delete(resources)) releaseSceneResources(resources);}
     }
+  }
+  async glbWithReport(): Promise<{ bytes: Uint8Array; report: MeshExportReport }> {
+    let report: MeshExportReport | undefined;
+    const bytes = await this.glb(value => { report = value; });
+    if (!report) throw new Error('GLB 导出未生成几何检查报告');
+    return { bytes, report };
   }
   private assertAvailable(): void {if (this.disposed || this.lost) throw new Error('WebGL 视口已关闭或上下文不可用');}
   private async loadedCurrent(): Promise<void> {
@@ -353,15 +623,17 @@ export class SceneViewport {
   exportState(): { disposed: boolean; contextLost: boolean; canvasConnected: boolean } {
     return { disposed: this.disposed, contextLost: this.lost, canvasConnected: this.renderer.domElement.isConnected };
   }
-  diagnostics(): Record<string, unknown> { return { renderer: this.renderer.getContext().getParameter(this.renderer.getContext().RENDERER), width: this.element.clientWidth, height: this.element.clientHeight, dpr: this.renderer.getPixelRatio(), triangles: this.renderer.info.render.triangles, calls: this.renderer.info.render.calls, geometries: this.renderer.info.memory.geometries, textures: this.renderer.info.memory.textures }; }
+  diagnostics(): Record<string, unknown> { return { renderer: this.renderer.getContext().getParameter(this.renderer.getContext().RENDERER), width: this.element.clientWidth, height: this.element.clientHeight, dpr: this.renderer.getPixelRatio(), triangles: this.renderer.info.render.triangles, calls: this.renderer.info.render.calls, geometries: this.renderer.info.memory.geometries, textures: this.renderer.info.memory.textures, presentation: this.presentation, lightingMode: this.lightingMode }; }
   dispose(): void {
     if (this.disposed) return;
+    this.cancelTransform();
     this.disposed = true; this.generation++; if (this.frame) cancelAnimationFrame(this.frame); this.resizeObserver.disconnect(); this.orbit.dispose(); this.controls.dispose();
     for (const helper of this.selectionHelpers) helper.dispose(); this.grid.dispose(); if (this.resources) {this.retireResources(this.resources); this.resources = undefined;}
-    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown); this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp); this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost); this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
+    this.scene.environment = null; this.studioEnvironment?.dispose(); this.studioEnvironment = undefined;
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown); this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove); this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp); this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost); this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
+    this.renderer.domElement.removeEventListener('pointercancel', this.onCancelTransform); window.removeEventListener('blur', this.onCancelTransform);
     this.renderer.dispose();
-    // Canvas repeatedly mounts short-lived editors. Release the GPU context now
-    // instead of waiting for browser GC to reclaim detached canvas elements.
-    this.renderer.forceContextLoss(); this.renderer.domElement.remove(); this.drawListeners.clear();
+    // Canvas repeatedly mounts editors; release contexts without waiting for GC.
+    this.renderer.forceContextLoss(); this.renderer.domElement.remove(); this.snapHint.remove(); this.snapMark.remove(); this.drawListeners.clear();
   }
 }

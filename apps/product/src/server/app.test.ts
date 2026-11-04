@@ -1189,6 +1189,27 @@ describe("product server", { timeout: 10_000 }, () => {
       expect(workspace.mock.calls[0]?.[0]).toEqual({ method: "POST", path: url.replace("/api/v1/", "/api/"), body });
     });
 
+    it(`preserves nested Scene capabilities for private drafts and history through ${transport}`, async () => {
+      const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
+      const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService(versioned ? { apiIdentity: identity } : { cookieIdentity: identity }) });
+      servers.push(server);
+      const advanced = { ...capabilities, sceneContentVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] };
+      // Private recovery drafts are cookie-only; the public v1 API exposes
+      // artifact mutations and history, but does not publish draft endpoints.
+      const suffixes = ["/artifact-mutations", "/board-history/undo", "/board-history/redo",
+        ...(versioned ? [] : ["/artifact-drafts/draft-1/checkpoint", "/artifact-drafts/draft-1/discard"])];
+      for (const suffix of suffixes) {
+        const path = `/api/${versioned ? "v1/" : ""}projects/project-1${suffix}`;
+        const body = { artifactCapabilities: advanced };
+        const response = await server.inject({ method: "POST", url: path, headers: { ...credentials, [ARTIFACT_CAPABILITIES_HEADER]: JSON.stringify(advanced) }, payload: body });
+        expect(response.statusCode).toBe(200);
+        expect(workspace.mock.lastCall?.[0]).toEqual({ method: "POST", path: path.replace("/api/v1/", "/api/"), body, artifactCapabilities: advanced });
+        const withoutHeader = await server.inject({ method: "POST", url: path, headers: credentials, payload: body });
+        expect(withoutHeader.statusCode).toBe(200);
+        expect(workspace.mock.lastCall?.[0]).toEqual({ method: "POST", path: path.replace("/api/v1/", "/api/"), body });
+      }
+    });
+
     it(`rejects invalid, duplicate and oversized capability headers before the ${transport} handler`, async () => {
       const workspace = vi.fn<ApiHandler>(async () => ({ statusCode: 200, body: {} }));
       const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }), auth: authService(versioned ? { apiIdentity: identity } : { cookieIdentity: identity }) });

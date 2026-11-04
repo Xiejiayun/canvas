@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyOperations, createAssetImport, createEmptyDocument, encodeDraft, decodeDraft } from "@societas/scene-core";
+import { applyOperations, createAssetImport, createEmptyDocument, createEmptySpaceDocument, encodeDraft, decodeDraft } from "@societas/scene-core";
 import { initialPosterScene, elementBase, materializePosterContent, applyOperations as applyPosterOperations } from "@societas/poster-core";
 import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, SceneArtifactDocument, PosterArtifactDocument } from "@societas/editable-artifact-contracts";
 import { LocalSessionStore } from "./local-session-store.js";
@@ -33,6 +33,17 @@ function fixture() {
 const create = (f: ReturnType<typeof fixture>, document = scene()) => f.mutate({ operation: "create", document, placement: placement(), resources: [] });
 
 describe("desktop native artifact commits", () => {
+  it("preserves advanced Scene source versions and orthographic cameras across SQLite restart", async () => {
+    const f = fixture(), first = await create(f), content = createEmptySpaceDocument();
+    content.scene.parameters["11111111-1111-4111-8111-111111111111"] = { name: "width", expression: [{ type: "literal", value: 40, unit: "mm" }] };
+    content.scene.views["top"] = { name: "Top", projection: "orthographic", orientation: "top", target: [0, 0, 0], distance: 5, verticalSpan: 2 };
+    const upgraded: SceneArtifactDocument = { ...scene(), content };
+    const saved = await f.mutate({ operation: "save", target: target(first), expectedHeadRevisionId: first.revision!.revisionId, document: upgraded, resources: [] });
+    expect(saved.revision!.document).toMatchObject({ kind: "scene", content: upgraded.content });
+    f.reopen();
+    expect(f.store.nativeArtifacts.getRevision({ sessionId: "a", artifactId: "scene-a", revisionId: saved.revision!.revisionId }).revision.document).toEqual(saved.revision!.document);
+    expect(f.store.nativeArtifacts.getRevision({ sessionId: "a", artifactId: "scene-a", revisionId: first.revision!.revisionId }).revision.document).toEqual(first.revision!.document);
+  });
   it("commits an immutable revision, placement, snapshot and blocked outbox together", async () => {
     const f = fixture(), created = await create(f);
     expect(created).toMatchObject({ changed: true, replayed: false, boardRevision: 1, artifact: { kind: "scene" }, revision: { revisionNumber: 1 } });
@@ -202,7 +213,9 @@ describe("desktop native artifact commits", () => {
       resourceOrigins: { image: { kind: "scene-render", source: { artifactId: source.revision!.artifactId, revisionId: source.revision!.revisionId, contentHash: source.revision!.contentHash }, imageHash: resource.hash, viewId: "default", camera: structuredClone(sourceDocument.content.scene.views["default"]!), environment: structuredClone(sourceDocument.content.scene.environment), recipe: { renderer: "canvas-scene/1", width: 64, height: 64, pixelRatio: 1, format: "image/png", helpers: false, transparent: false } } } };
     const foreign = await f.mutate({ operation: "create", document: scene("foreign"), placement: placement(), resources: [] }, "b");
     const invalid = structuredClone(document);
-    invalid.resourceOrigins!["image"]!.camera.fovDegrees = 60;
+    const invalidCamera = invalid.resourceOrigins!["image"]!.camera;
+    if (invalidCamera.projection !== "perspective") throw new Error("The fixture requires a perspective camera");
+    invalidCamera.fovDegrees = 60;
     await expect(f.mutate({ operation: "create", document: invalid, placement: placement("bad"), resources: [{ hash: resource.hash, source: { kind: "upload", uploadId: "render" } }] })).rejects.toThrow(/camera/u);
     invalid.resourceOrigins!["image"] = { ...document.resourceOrigins!["image"]!, source: { artifactId: "foreign", revisionId: foreign.revision!.revisionId, contentHash: foreign.revision!.contentHash } };
     await expect(f.mutate({ operation: "create", document: invalid, placement: placement("bad"), resources: [{ hash: resource.hash, source: { kind: "upload", uploadId: "render" } }] })).rejects.toThrow(/not found/u);

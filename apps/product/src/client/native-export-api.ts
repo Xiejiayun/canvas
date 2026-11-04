@@ -1,4 +1,4 @@
-import { canonicalNativeExportJson, NATIVE_EXPORT_MAX_OUTPUT_BYTES, parseNativeExportSelection, type NativeExportJob, type NativeExportRequest, type NativeExportSelection } from "@societas/editable-artifact-contracts";
+import { canonicalNativeExportJson, NATIVE_EXPORT_MAX_OUTPUT_BYTES, parseNativeExportSelection, parseMeshExportReport, type NativeExportJob, type NativeExportRequest, type NativeExportSelection } from "@societas/editable-artifact-contracts";
 import { ProductApiError } from "./product-adapter";
 
 export interface NativeExportSource { projectId: string; artifactId: string; revisionId: string; kind: "poster" | "scene" }
@@ -26,6 +26,7 @@ export function readNativeExportJob(value: unknown, source: NativeExportSource, 
   if (body["status"] === "succeeded") {
     const result = object(body["result"]);
     if (!["filename", "mediaType", "contentHash", "rendererVersion"].every(field => typeof result[field] === "string" && Boolean(result[field])) || !Number.isSafeInteger(result["sizeBytes"]) || Number(result["sizeBytes"]) < 1 || Number(result["sizeBytes"]) > NATIVE_EXPORT_MAX_OUTPUT_BYTES) throw new Error("导出结果元数据无效。");
+    if (result["report"] !== undefined) parseMeshExportReport(result["report"], actual.format);
   }
   if (body["failure"] !== undefined) {
     const failure = object(body["failure"]);

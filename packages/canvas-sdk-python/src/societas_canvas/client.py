@@ -30,7 +30,7 @@ HttpMethod = Literal["GET", "POST"]
 _TOKEN_PATTERN = re.compile(r"^canvas_pat_[A-Za-z0-9_-]{43}$")
 _TERMINAL_RUN_STATUSES = frozenset(("succeeded", "failed", "cancelled"))
 _EXPORT_FORMATS = frozenset(("svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx"))
-_ARTIFACT_CAPABILITIES = json.dumps({"protocolVersion": 1, "documentVersions": {kind: [1] for kind in ("ui", "html", "diagram", "blank", "poster", "scene")}}, separators=(",", ":"))
+_ARTIFACT_CAPABILITIES = json.dumps({"protocolVersion": 1, "documentVersions": {kind: [1] for kind in ("ui", "html", "diagram", "blank", "poster", "scene")}, "sceneContentVersions": list(range(1, 11))}, separators=(",", ":"))
 _FILENAME_PATTERN = re.compile(r'(?:^|;)\s*filename=(?:"([^"]+)"|([^;]+))', re.IGNORECASE)
 
 

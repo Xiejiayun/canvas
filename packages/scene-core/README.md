@@ -1,7 +1,7 @@
 # @societas/scene-core
 
-Renderer-independent static Scene documents extracted from Scene commit
-`a01b663a4083b8d2de67855de0c3e7cfb3182dc7`. See [SOURCE.md](SOURCE.md) and
+Renderer-independent versioned Scene documents extracted from Scene main at
+`3557e63`. See [SOURCE.md](SOURCE.md) and
 [upstream-source.json](upstream-source.json) for the source and adaptation record.
 
 Package-local `.gitattributes` preserves extracted source, example and fixture
@@ -10,12 +10,25 @@ It disables newline conversion rather than normalizing upstream files. The
 source record retains original hashes; adapted files remain documented in
 `SOURCE.md`, and fixture hashes continue to cover their exact bytes.
 
-The full Scene v1 domain remains intact: stable node identities, a single-parent
-scene tree, local TRS, meter/Y-up coordinates, groups, four primitive types,
-materials, lights, GLB instances/source-node mapping, saved views, environment,
-retired IDs, atomic operations, session history, location resolution and budgets.
-It does not include React, Three.js rendering, UniDocs Host/Operator, model
-providers, CAD, animation, skinning, or arbitrary script execution.
+The Scene v1 domain remains intact: stable identities, a single-parent tree,
+local TRS, meter/Y-up coordinates, primitives, materials, lights, GLB instances,
+saved views, retired IDs, atomic operations, history, location resolution and
+budgets. The versioned domain adds precision transforms, alignment and arrays,
+named parameters (v2), sketches/extrusion (v3), revolve features (v4), constraints
+(v5), bounded Boolean solids (v6), reusable components (v7), prismatic assembly
+(v8), revolute mechanisms and interference analysis (v9), and source-driven
+space layouts with orthographic views and clearance zones (v10). It also
+provides validated STL/GLB export and reusable textured quality-asset recipes.
+Runtime code does not depend on React, DOM, Three.js rendering, UniDocs Host or
+Operator, model providers, animation, skinning, or arbitrary script execution.
+
+Each version retains its own document and operation schemas. Use the matching
+`createEmpty*Document` factory for new source documents and explicit
+`migrateTo*` functions to create copies of older documents. Existing documents
+are never upgraded by loading, editing, encoding or importing. Geometry algorithm
+version 1, source identities, retirement records and resource references survive
+copy migration; unsupported versions reject. `createEmptyDocument()` retains v1.
+`snapshotFromValue` selects the persisted schema for document versions 1–10.
 
 ## Storage and host boundary
 
@@ -67,11 +80,16 @@ Draft ZIP entry timestamps use the fixed local ZIP epoch (1980-01-01), so
 recapturing an unchanged document and pending bytes preserves the exact draft
 bytes. Existing v1 drafts with capture-time timestamps remain readable.
 
-GLB input is the original self-contained static PBR subset: external URIs,
+GLB input remains a self-contained static PBR subset: external URIs,
 extensions (including compression), animation, skinning, morph targets,
 sparse accessors and unsupported geometry/texture layouts are rejected.
-The core parses and verifies GLB; PNG/GLB rendering/export belongs to an editor
-or rendering worker and is not implemented by this package.
+The core parses and verifies GLB, including a cumulative 500-node expansion cap
+across all glTF scenes, even scenes not selected for import. `exportSceneStl`
+and `prepareSceneGlb` evaluate and validate source geometry under explicit export
+budgets. PNG rendering and final GLB serialization belong to the editor/worker.
+`compileQualityAsset` emits bounded self-contained PBR GLB bytes from structured
+rounded-box, sphere, lathe and tube recipes with deterministic textures; its
+input is validated data, never executable code.
 
 ## Validation
 
@@ -82,6 +100,10 @@ pnpm --filter @societas/scene-core typecheck
 pnpm --filter @societas/scene-core test
 ```
 
-The migrated engine, budget, GLB and archive tests retain their behavioral
-assertions. Codec/resource assertions explicitly target the new Canvas format.
+The migrated engine, budget, GLB, archive and versioned geometry tests retain
+their behavioral assertions. Codec/resource assertions explicitly target Canvas
+CBOR and resource descriptors. The 64 earlier schema fingerprints are recorded
+against those reviewed adaptations. Canvas boundary tests round-trip every
+domain version through snapshots, deterministic drafts and portable archives,
+and reject forged resources and unknown algorithm/document versions.
 These are package-level checks, not browser, GPU, Host, AI, or deployment evidence.
