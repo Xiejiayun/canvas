@@ -239,6 +239,24 @@ add native variants to Desktop or generate new image/font/GLB bytes.
 
 ## M4 — Broaden executable tasks and professional handoff
 
+Personal AI List/Table now resolve the current account connection for each block,
+using OpenAI Responses/Chat Completions structured output or an isolated Copilot
+submission tool. Validators preserve supplied table columns and non-empty manual
+cells, bound output size, and reject fabricated source URLs. Personal tables use
+supplied context only; Web search remains explicitly unavailable. Account routes
+do not advertise service models or unsupported image generation. Manual blocks,
+history and cancellation do not require a connected model.
+
+Connection changes and cancellation reject late responses. Personal block output
+commits lock current project editing membership along with their event, projection
+and outbox writes; explicit permission rejection becomes a durable block failure
+without stopping other runs. Controlled HTTP model fixtures and real PostgreSQL
+tests cover two accounts, both OpenAI protocols, durable List→Table output,
+disconnect/replacement, cancellation and competing membership demotion. Copilot
+tests cover isolated structured submission, permissions and cleanup. These checks
+do not establish live model output quality or Copilot entitlement. Full source
+and actual-merge gates plus browser workflow acceptance remain required.
+
 Inventory account/provider support before adding workflow adapters. Expose useful
 task templates and explicit prerequisites. Research/browser/image operations
 need execution, provenance, permission and recovery tests. Office exports need

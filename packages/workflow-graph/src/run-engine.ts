@@ -409,6 +409,16 @@ export class WorkflowRunEngine {
             controller.abort();
             continue;
           }
+          // A trusted store may reject an output when revocable authority changes
+          // after execution. Record that explicit rejection without accepting the output.
+          // Transport, lease and unknown store errors still stop execution for recovery.
+          if (settled.succeeded && error instanceof WorkflowBlockExecutionError) {
+            snapshot = await this.#append(projectId, runId, this.#event({
+              type: "block_failed", blockId: settled.blockId, attemptNumber: settled.attemptNumber,
+              error: executionError(error),
+            }), fence);
+            continue;
+          }
           throw error;
         }
       }

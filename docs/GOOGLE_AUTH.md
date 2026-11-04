@@ -104,14 +104,27 @@ credentials using the authenticated actor, encrypts them with actor/tenant-bound
 associated data, and supplies that actor's token to an isolated Copilot SDK
 session. Another account must connect its own provider before using it.
 
-Interactive canvas generation and editing, plus workflow Diagram/Prototype
-generation, use the requester's account connection. AI List/Table, Research,
-Deep Research, Browser, Image, and folder synthesis do not yet have personal
+Interactive canvas generation and editing, workflow Diagram/Prototype generation,
+and AI List/Table from supplied context use the requester's account connection.
+List/Table support both personal OpenAI protocols and selected GitHub Copilot.
+Connect an account model, supply context, and leave Table Web search disabled;
+personal Table search is currently rejected as `table_web_search_unavailable`.
+No search is performed and generated rows cannot claim source citations.
+Research, Deep Research, Browser, Image, and folder synthesis do not yet have personal
 provider adapters. Signed-in users receive `account_model_not_supported` for
 those AI operations instead of using the server's service credentials. Manual
 List/Table content, existing research data, and normal canvas exports remain
 available. Service automation and local development keep their explicitly
 configured service providers.
+
+Each AI List/Table block resolves the current account connection. Explicit branch
+model choices must still match that connection at execution time; replacing or
+disconnecting a connection rejects its in-flight result. Workflow model choices
+show only the selected personal model. A disconnected account can still read
+history and cancel runs. Before a successful block output is committed, the
+runtime locks and rechecks its creator's project editing permission in the same
+transaction as the output, projection and outbox event. Revocation rejects the
+output while allowing the run to record failure or cancellation.
 
 The Canvas backend receives and can use these credentials to act as the user.
 Encryption protects stored credentials and account isolation prevents accidental

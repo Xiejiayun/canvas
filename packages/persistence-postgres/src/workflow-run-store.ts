@@ -462,6 +462,7 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
   constructor(
     private readonly client: SqlClient,
     private readonly outboxContext?: WorkflowRunOutboxContext,
+    private readonly authorizeBlockOutput?: (tx: SqlExecutor, run: WorkflowRun) => Promise<void>,
   ) {}
 
   async createRun(rawInput: CreateWorkflowRunInput): Promise<WorkflowRunSnapshot> {
@@ -737,6 +738,9 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
           `workflow event cannot be applied: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
+      // Keep revocable authority locked through the event, projection and outbox commit.
+      // Failure/cancellation events remain writable so a revoked run can terminate.
+      if (event.type === "block_succeeded") await this.authorizeBlockOutput?.(tx, stored.run);
       await tx.query(
         `INSERT INTO workflow_run_event
          (project_id, run_id, sequence, event_id, event, event_hash, observed_at)
