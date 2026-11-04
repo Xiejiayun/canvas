@@ -39,6 +39,10 @@
    the reviewed Canvas dialect and resource descriptor adaptations. Upstream
    originals remain identified by their source hashes. Numerical, topology,
    migration, allocation-budget and atomicity assertions are preserved.
+10. Keep upstream `tests/vitest.config.ts`'s two-worker limit for CPU-bound
+    geometry tests. Canvas runs package test commands concurrently through pnpm;
+    bounding this nested pool prevents contention without changing test/hook
+    timeouts, geometry budgets or assertions.
 
 The earlier Canvas archive and legacy tests originated at `a01b663` and remain
 adapted in place. Their resource authorization, archive integrity, canonical
