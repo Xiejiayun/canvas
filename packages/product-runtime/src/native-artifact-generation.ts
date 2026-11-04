@@ -169,7 +169,9 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
     } catch (error) {
       if (input.signal?.aborted || error instanceof GenerationFailure || validationRepairs >= 1) throw error;
       validationRepairs++;
-      correction = `The previous attempt failed validation: ${error instanceof Error ? error.message : "invalid operations"}. Return corrected operations against the supplied pinned document.`;
+      // Invalid operations have not repaired the inspected candidate. Keep the
+      // concrete defect and focused-edit constraints when correcting their shape.
+      correction = `${reviewFailure === undefined ? "" : `${repairPrompt(reviewFailure.stage, reviewFailure.feedback)}\n`}The previous attempt failed validation: ${error instanceof Error ? error.message : "invalid operations"}. Return corrected operations against the supplied pinned document.`;
       progress.steps[0]!.status = "active"; progress.steps[1]!.status = "pending"; publish();
       continue;
     }

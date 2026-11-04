@@ -7,6 +7,7 @@ import { nativeGenerationFixture } from "../../../scripts/test-support/native-ge
 import type { PrototypeGenerationCheckpoint, PrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
 import { GenerationFailure } from "../src/generation-failure.js";
 import type { NativeGenerationReviewer } from "../src/native-generation-review.js";
+import { NativeArtifactEditValidationError } from "../src/native-artifact-edit-provider.js";
 
 const base = { prototypeId: "generated-native", intent: "用户要求", now: "2026-11-02T00:00:00.000Z" };
 test("routes Chinese and English native deliverables without stealing Apps or diagrams", () => {
@@ -212,4 +213,42 @@ test("resume repairs a durable rejection without repeating judgment, but ignores
     await generateNativeArtifact(provider, { ...base, intent: change === "brief" ? "Different brief" : base.intent, kind: "poster", reviewer, resumeCheckpoint: stale });
   }
   assert.equal(edits, 4, "stale rejection must not change the document"); assert.equal(reviews, 7);
+});
+
+for (const stage of ["render", "quality"] as const) test(`${stage} repair keeps inspection feedback after invalid model operations`, async () => {
+  let checkpoint: PrototypeGenerationCheckpoint | undefined, edits = 0, reviews = 0;
+  const feedback = stage === "render" ? "Page 2 footer overflows its text box." : "The floor and sofa are overexposed; reduce lighting without changing their materials.";
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async reviewNative() { throw new Error("unused"); }, async editNative(input) {
+    edits++;
+    if (edits === 1) return nativeGenerationFixture(input);
+    assert.deepEqual(input.document, checkpoint!.nativeDocument, "invalid operations must not replace the durable candidate");
+    assert.ok(input.intent.includes(feedback), "schema repair must retain the actual inspection defect");
+    assert.match(input.intent, /focused repair/);
+    if (edits === 2) throw new NativeArtifactEditValidationError("invalid_operations");
+    assert.match(input.intent, /failed validation.*invalid_operations/);
+    return { document: { ...input.document, name: "Repaired candidate" }, providerId: "fixture", summary: "repaired" };
+  } };
+  const result = await generateNativeArtifact(provider, { ...base, kind: stage === "render" ? "poster" : "scene", onCheckpoint: async value => { checkpoint = value; }, reviewer: { async review() {
+    reviews++;
+    return { approved: reviews > 1, ...(stage === "quality" || reviews > 1 ? { renderApproved: true as const } : {}), qualityApproved: reviews > 1, feedback };
+  } } });
+  assert.equal(edits, 3); assert.equal(reviews, 2);
+  assert.equal(result.document.name, "Repaired candidate");
+  assert.ok(result.progress.steps.every(step => step.status === "complete"));
+  assert.equal(checkpoint!.nativeReviewFailure, undefined);
+});
+
+test("invalid inspection repairs retain the rejection and stop at the existing validation budget", async () => {
+  let checkpoint: PrototypeGenerationCheckpoint | undefined, edits = 0, reviews = 0;
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async reviewNative() { throw new Error("unused"); }, async editNative(input) {
+    edits++;
+    if (edits === 1) return nativeGenerationFixture(input);
+    throw new NativeArtifactEditValidationError("invalid_operations");
+  } };
+  await assert.rejects(generateNativeArtifact(provider, { ...base, kind: "scene", onCheckpoint: async value => { checkpoint = value; }, reviewer: { async review() {
+    reviews++; return { approved: false, renderApproved: true, qualityApproved: false, feedback: "Reduce excessive lighting." };
+  } } }), (error: unknown) => error instanceof NativeArtifactEditValidationError && error.validationCode === "invalid_operations");
+  assert.equal(edits, 3); assert.equal(reviews, 1);
+  assert.equal(checkpoint!.nativeReviewFailure!.feedback, "Reduce excessive lighting.");
+  assert.ok(checkpoint!.nativeDocument); assert.equal(checkpoint!.nativeQualityCheck, undefined);
 });

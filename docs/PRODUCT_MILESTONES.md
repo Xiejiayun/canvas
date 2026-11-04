@@ -163,6 +163,25 @@ film-night unsupported edition/entry-rule case, fresh generation, fictional
 content, source-based variants and explicit corrections. Human acceptance remains
 separate. Complete clean-source and actual-merge local gates remain required.
 
+### Preserve inspection feedback during native operation repair (implementation in validation)
+
+When a render or visual repair produces invalid operations, its bounded validation
+retry retains the specific inspection feedback and focused-edit constraints. The
+durable candidate and rejection remain intact until a valid repair is inspected.
+The existing validation/render/quality budgets and failure behavior are unchanged.
+
+Scene prompts explain directional lux versus point/spot candela, the absence of
+distance attenuation for directional lights, and the built-in product stage's
+lighting/exposure starting values. Overexposure repairs target lighting before
+changing correct materials. These are authoring instructions, not clamps on saved
+documents or a guarantee of generated quality. Quality-object prompts also expose
+the compiler's part, distinct-material and triangle limits, including how material
+overrides count, and instruct the model to split large compositions while retaining
+their required detail. Known geometry and budget failures supply fixed repair
+guidance, including the rounded-box radius/thickness constraint; raw validator
+messages, object names and IDs are not forwarded. Real-model PNG inspection remains
+required, separately from transport and state-machine regression tests.
+
 ## M3 — Complete one valuable creation journey
 
 Initial product hypothesis: product managers and small teams turn requirements

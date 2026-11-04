@@ -1,16 +1,24 @@
 import { applyNativeArtifactEditOperations, parseNativeArtifactEditScope, type NativeArtifactDocument, type NativeArtifactEditScope } from "@societas/editable-artifact-contracts";
+import { SceneError } from "@societas/scene-core";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import { GenerationFailure, type NativeValidationCode } from "./generation-failure.js";
 import { NATIVE_FACTUAL_FIDELITY_INSTRUCTIONS } from "./native-factual-fidelity.js";
 import { sceneModelOperationsPrompt } from "./scene-modeling.js";
-import { hasSceneQualityOperations, prepareSceneModelOperations, sceneQualityOperationsPrompt, type SceneGeneratedResource, type SceneModelOperationInput } from "./scene-quality-generation.js";
+import { hasSceneQualityOperations, prepareSceneModelOperations, SCENE_QUALITY_REPAIR_GUIDANCE, sceneQualityOperationsPrompt, type SceneGeneratedResource, type SceneModelOperationInput } from "./scene-quality-generation.js";
 
 /** Stable reasons, without document content, object IDs, or raw validator text. */
 export class NativeArtifactEditValidationError extends TypeError {
-  constructor(readonly validationCode: NativeValidationCode) {
-    super(`Native edit validation failed: ${validationCode}.`);
+  constructor(readonly validationCode: NativeValidationCode, repairReason?: keyof typeof SCENE_QUALITY_REPAIR_GUIDANCE) {
+    const guidance = repairReason !== undefined && Object.hasOwn(SCENE_QUALITY_REPAIR_GUIDANCE, repairReason) ? SCENE_QUALITY_REPAIR_GUIDANCE[repairReason] : undefined;
+    super(`Native edit validation failed: ${validationCode}.${guidance === undefined ? "" : ` ${guidance}`}`);
     this.name = "NativeArtifactEditValidationError";
   }
+}
+
+function operationValidationError(error: unknown): NativeArtifactEditValidationError {
+  const reason = error instanceof SceneError && Object.hasOwn(SCENE_QUALITY_REPAIR_GUIDANCE, error.code)
+    ? error.code as keyof typeof SCENE_QUALITY_REPAIR_GUIDANCE : undefined;
+  return new NativeArtifactEditValidationError("invalid_operations", reason);
 }
 
 export interface NativeArtifactEditInput {
@@ -67,7 +75,7 @@ export function parseNativeArtifactEditResult(raw: unknown, input: NativeArtifac
   const { operations, summary } = parseEditEnvelope(raw, input);
   let document: NativeArtifactDocument;
   try { document = applyNativeArtifactEditOperations(input.document, operations, input.editScope, input.now); }
-  catch { throw new NativeArtifactEditValidationError("invalid_operations"); }
+  catch (error) { throw operationValidationError(error); }
   return { document, summary, providerId };
 }
 
@@ -89,6 +97,6 @@ export async function prepareNativeArtifactEditResult(raw: unknown, input: Nativ
   } catch (error) {
     input.signal?.throwIfAborted();
     if (error instanceof GenerationFailure) throw error;
-    throw new NativeArtifactEditValidationError("invalid_operations");
+    throw operationValidationError(error);
   }
 }

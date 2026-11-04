@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createEmptyDocument } from "@societas/scene-core";
 import { OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
-import { nativeArtifactEditPrompt, parseNativeArtifactEditResult, type NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
+import { NativeArtifactEditValidationError, nativeArtifactEditPrompt, parseNativeArtifactEditResult, prepareNativeArtifactEditResult, type NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
 import { inspectedHtmlGenerationProvider } from "../src/html-generation-boundary.js";
 const input: NativeArtifactEditInput = { document: { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Scene", createdAt: "2026-10-30T00:00:00.000Z", updatedAt: "2026-10-30T00:00:00.000Z", content: createEmptyDocument() }, editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "Set background to white", now: "2026-10-30T01:00:00.000Z", modelId: "chosen-model" };
 const response = { summary: "Changed the background", operationsJson: JSON.stringify([{ type: "setEnvironment", patch: { background: "#ffffff" } }]) };
@@ -38,4 +38,21 @@ test("native response rejects document replacements and unsupported domain opera
   assert.throws(() => parseNativeArtifactEditResult({ ...response, document: input.document }, input, "fixture"), /envelope/);
   assert.throws(() => parseNativeArtifactEditResult({ ...response, operationsJson: '[{"type":"executeCode","source":"bad"}]' }, input, "fixture"));
   assert.throws(() => nativeArtifactEditPrompt({ ...input, intent: "x".repeat(32_001) }), /32000/);
+});
+
+test("quality compiler failures give bounded repair guidance without exposing authored labels", async () => {
+  const part = { key: "privatePart", name: "Private customer label", geometry: { type: "rounded-box", size: [2.4, 0.12, 1], radius: 0.08 }, material: { preset: "linen" } };
+  for (const [parts, expected] of [
+    [[part], /radius.*min\(size\).*2/],
+    [Array.from({ length: 9 }, (_, index) => ({ ...part, key: `part${index}`, geometry: { ...part.geometry, radius: 0.02 }, material: { preset: "linen", baseColor: `#${index.toString(16).padStart(6, "0")}` } })), /8 distinct.*material/],
+  ] as const) {
+    let uploads = 0;
+    await assert.rejects(prepareNativeArtifactEditResult({ summary: "Create furniture", operationsJson: JSON.stringify([{ type: "createQualityObject", alias: "furniture", name: "Private asset name", parts }]) },
+      { ...input, stageResource: async () => { uploads++; throw new Error("must reject before upload"); } }, "fixture"), (error: unknown) => {
+      assert.ok(error instanceof NativeArtifactEditValidationError); assert.equal(error.validationCode, "invalid_operations");
+      assert.match(error.message, expected); assert.doesNotMatch(error.message, /Private|privatePart|\$\[/);
+      return true;
+    });
+    assert.equal(uploads, 0);
+  }
 });
