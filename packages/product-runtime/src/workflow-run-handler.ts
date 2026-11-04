@@ -26,6 +26,7 @@ export interface WorkflowRunHandlerConfig {
   actorId: string;
   authorizeProject(projectId: string): boolean;
   modelRoutes?: WorkflowModelRoute[];
+  resolveModelRoutes?(): Promise<WorkflowModelRoute[]>;
   capabilities?: {
     imageGeneration: { enabled: boolean; modelId?: string };
   };
@@ -318,12 +319,15 @@ export function createWorkflowRunHandler(
       if (envelope.method !== "GET" || query !== undefined) {
         return rejection(404, "workflow_run_route_not_found", "Workflow Run route was not found.");
       }
+      let models: WorkflowModelRoute[];
+      try { models = config.resolveModelRoutes ? await config.resolveModelRoutes() : config.modelRoutes ?? []; }
+      catch { return rejection(503, "workflow_model_unavailable", "Your account model is unavailable. Check its connection and retry."); }
       return {
         statusCode: 200,
         body: {
           schemaVersion: 2,
           projectId,
-          models: structuredClone(config.modelRoutes ?? []),
+          models: structuredClone(models),
           capabilities: structuredClone(config.capabilities ?? { imageGeneration: { enabled: false } }),
         },
       };
@@ -466,9 +470,13 @@ export function createWorkflowRunHandler(
       if (!graph.blocks.some((block) => block.blockId === input.rootBlockId)) {
         return rejection(404, "workflow_block_not_found", "Rerun root block was not found in the pinned graph.");
       }
-      const route = input.modelId === undefined
-        ? undefined
-        : config.modelRoutes?.find((candidate) => candidate.modelId === input.modelId);
+      let route: WorkflowModelRoute | undefined;
+      if (input.modelId !== undefined) {
+        let models: WorkflowModelRoute[];
+        try { models = config.resolveModelRoutes ? await config.resolveModelRoutes() : config.modelRoutes ?? []; }
+        catch { return rejection(503, "workflow_model_unavailable", "Your account model is unavailable. Check its connection and retry."); }
+        route = models.find((candidate) => candidate.modelId === input.modelId);
+      }
       if (input.modelId !== undefined && route === undefined) {
         return rejection(422, "workflow_model_not_allowed", "The selected model is not enabled for Workflow branches.");
       }

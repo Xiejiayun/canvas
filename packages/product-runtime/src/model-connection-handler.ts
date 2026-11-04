@@ -26,6 +26,7 @@ import type { GitHubCopilotConnectionService } from "./github-copilot-connection
 import type { HtmlAppInspector } from "./html-app-inspector.js";
 import { inspectedHtmlGenerationProvider } from "./html-generation-boundary.js";
 import { parsePrototypeGenerationImages } from "./generation-images.js";
+import { createStructuredWorkflowProviders, OpenAiWorkflowModel, type StructuredWorkflowProviders } from "./workflow-structured-provider.js";
 
 export interface UserModelConnectionStorePort {
   get(tenantId: string, actorId: string): Promise<StoredUserModelConnection | undefined>;
@@ -35,7 +36,7 @@ export interface UserModelConnectionStorePort {
 
 export interface UserModelConnectionServiceOptions {
   htmlAppInspector?: HtmlAppInspector;
-  copilot?: Pick<GitHubCopilotConnectionService, "resolveProvider" | "deactivate">;
+  copilot?: Pick<GitHubCopilotConnectionService, "resolveProvider" | "resolveWorkflowModel" | "deactivate">;
   tenantId: string;
   cipher?: ModelCredentialCipher;
   allowLoopbackHttp: boolean;
@@ -170,6 +171,25 @@ export class UserModelConnectionService {
 
   async delete(actorId: string, expectedVersion: number): Promise<void> {
     await this.#store.delete(this.#tenantId, actorId, expectedVersion);
+  }
+
+  async workflowProvidersFor(actorId: string): Promise<StructuredWorkflowProviders> {
+    const copilot = await this.#copilot?.resolveWorkflowModel(actorId);
+    if (copilot) return createStructuredWorkflowProviders(copilot);
+    const connection = await this.#store.get(this.#tenantId, actorId);
+    if (!connection) throw new Error("Connect an account model before running this workflow.");
+    if (!this.#allowLoopbackHttp) await assertPublicModelEndpoint(connection.baseUrl, this.#resolveHost);
+    const identity = (value: StoredUserModelConnection) => JSON.stringify([value.version, value.protocol, value.baseUrl, value.model, value.timeoutMs, value.createdAt, value.updatedAt, value.verifiedAt, value.credentialEnvelope]);
+    const pinned = identity(connection);
+    const apiKey = this.#decrypt(actorId, connection);
+    return createStructuredWorkflowProviders(new OpenAiWorkflowModel({
+      protocol: connection.protocol, baseUrl: connection.baseUrl, model: connection.model, timeoutMs: connection.timeoutMs,
+      ...(apiKey === undefined ? {} : { apiKey }), fetchImpl: this.#fetch,
+      assertCurrent: async () => {
+        const latest = await this.#store.get(this.#tenantId, actorId);
+        if (!latest || identity(latest) !== pinned || await this.#copilot?.resolveWorkflowModel(actorId)) throw new Error("Your account model connection changed. Retry the workflow with the selected connection.");
+      },
+    }));
   }
 
   providerFor(actorId: string): PrototypeGenerationProvider {

@@ -294,6 +294,57 @@ add native variants to Desktop or generate new image/font/GLB bytes.
 
 ## M4 — Broaden executable tasks and professional handoff
 
+Personal AI List/Table now resolve the current account connection for each block,
+using OpenAI Responses/Chat Completions structured output or an isolated Copilot
+submission tool. Validators preserve supplied table columns and non-empty manual
+cells, bound output size, and reject fabricated source URLs. Personal tables use
+supplied context only; Web search remains explicitly unavailable. Account routes
+do not advertise service models or unsupported image generation. Manual blocks,
+history and cancellation do not require a connected model.
+
+Connection changes and cancellation reject late responses. Personal block output
+commits lock current project editing membership along with their event, projection
+and outbox writes; explicit permission rejection becomes a durable block failure
+without stopping other runs. Controlled HTTP model fixtures and real PostgreSQL
+tests cover two accounts, both OpenAI protocols, durable List→Table output,
+disconnect/replacement, cancellation and competing membership demotion. Copilot
+tests cover isolated structured submission, permissions and cleanup. Actual App
+acceptance traverses the real HTTP/account/runtime/PostgreSQL pipeline, edits a
+List prompt, downloads CSV, reopens persisted output after runtime restart, and
+cancels runs while model discovery and the research-source catalog separately
+return 503. Workflow deep links open the requested workspace. Both optional
+catalogs load independently, so their errors retain graph/history access and
+cancellation; failed catalog choices are cleared and the error stays explicit.
+Run restoration and status updates retain measured graph-node dimensions, so
+local layout does not disappear while durable task state changes.
+Transient run or history reads retain the remembered run and show an explicit
+retry action. New execution and editing wait until the previous run's state is
+known. Only a confirmed missing primary run clears its exact cached identifier;
+a delayed missing response cannot clear a newer run. Restoration is scoped to
+the selected graph, so late history cannot replace another graph's run controls.
+Acceptance additionally injects primary-run and event-history failures, recovers
+through the retry action and reload without model execution, and holds a real
+run response across graph selection. The narrow floating inspector resets its
+inherited grid placement so recovery controls stay visible; acceptance checks
+the retry action inside a 540px viewport and activates it by keyboard. Controlled
+browser acceptance passes; complete source and actual-merge gates remain required.
+Live-update follow-up passes focused validation: temporary status/event read failures keep
+the last received state visible and retry with backoff. Event polling continues
+until it reaches the selected run's known durable sequence, even when a separate
+family read observes completion first. Older selected-run snapshots cannot
+overwrite newer ones. Delayed-update notices belong to the current visit, so a
+fresh read of a completed run does not revive an earlier warning. Branch selection
+uses the scoped history-recovery path, clears the previous events/comparison,
+and retains retry after a failed read. Late selection responses cannot populate
+another branch or graph; selection is locked during an admitted run action.
+Two browser ordering cases, seven history-loader cases, Product types and the
+actual-App HTTP fault scenario pass. The latter reaches the final durable event
+after a temporary live-read failure, using four controlled model calls and no
+uncaught browser errors. Full clean-source and actual-merge gates remain pending.
+This script runs in the standard E2E gate. These checks do not
+establish live model output quality or Copilot entitlement. Full source and
+actual-merge gates remain required.
+
 ### Clear native save and export actions (implementation in validation)
 
 Canvas supplies one visible version-save action for embedded Poster and Scene

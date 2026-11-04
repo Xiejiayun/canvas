@@ -12,6 +12,7 @@ import {
 } from "@societas/workflow-graph";
 
 import { createWorkflowRunHandler } from "../src/index.js";
+import type { WorkflowRunHandlerConfig } from "../src/workflow-run-handler.js";
 
 const NOW = "2026-07-31T13:00:00.000Z";
 
@@ -54,7 +55,7 @@ function output(input: WorkflowBlockExecutionInput): WorkflowPortOutput[] {
   throw new Error("unexpected block");
 }
 
-function setup(document = graph(), authorized = true) {
+function setup(document = graph(), authorized = true, resolveModelRoutes?: WorkflowRunHandlerConfig["resolveModelRoutes"]) {
   const graphReader = {
     async getCurrentGraph(projectId: string, graphId: string) {
       return projectId === document.projectId && graphId === document.graphId
@@ -87,6 +88,7 @@ function setup(document = graph(), authorized = true) {
     projectId: "project-1",
     actorId: "human-1",
     authorizeProject: () => authorized,
+    ...(resolveModelRoutes === undefined ? {} : { resolveModelRoutes }),
     modelRoutes: [
       { providerId: "provider-1", modelId: "model-1", displayName: "Model One" },
       { providerId: "provider-2", modelId: "model-2", displayName: "Model Two" },
@@ -98,6 +100,51 @@ function setup(document = graph(), authorized = true) {
 function snapshot(response: { body: unknown }): WorkflowRunSnapshot {
   return (response.body as { snapshot: WorkflowRunSnapshot }).snapshot;
 }
+
+test("account routes resolve lazily, replace service routes, and do not block disconnected history or cancellation", async () => {
+  let reads = 0;
+  let routes = [{ providerId: "account-model-connection", modelId: "personal-one", displayName: "Personal One" }];
+  const { handle, engine } = setup(graph(), true, async () => { reads += 1; return routes; });
+  const created = await handle({ method: "POST", path: "/api/projects/project-1/workflows/graph-1/runs", body: { idempotencyKey: "base" } });
+  const base = snapshot(created).run.runId;
+  assert.equal(reads, 0);
+  await engine.execute("project-1", base);
+  assert.deepEqual((await handle({ method: "GET", path: "/api/projects/project-1/workflow-models" })).body,
+    { schemaVersion: 2, projectId: "project-1", models: routes, capabilities: { imageGeneration: { enabled: false } } });
+  const path = `/api/projects/project-1/workflow-runs/${encodeURIComponent(base)}`;
+  const branch = (idempotencyKey: string, modelId?: string) => handle({ method: "POST", path: `${path}/rerun`,
+    body: { idempotencyKey, rootBlockId: "input", rerunMode: "local", ...(modelId === undefined ? {} : { modelId }) } });
+  assert.equal((await branch("service-model", "model-1")).statusCode, 422);
+  assert.deepEqual(snapshot(await branch("personal-model", "personal-one")).run.branch?.modelRoute, routes[0]);
+  routes = [];
+  assert.equal((await branch("disconnected-model", "personal-one")).statusCode, 422);
+  const before = reads;
+  assert.equal((await handle({ method: "GET", path })).statusCode, 200);
+  assert.equal((await handle({ method: "GET", path: `${path}/events` })).statusCode, 200);
+  const automatic = snapshot(await branch("current-model"));
+  assert.equal((await handle({ method: "POST", path: `/api/projects/project-1/workflow-runs/${encodeURIComponent(automatic.run.runId)}/cancel`, body: { idempotencyKey: "cancel" } })).statusCode, 200);
+  assert.equal(reads, before);
+  let unauthorizedReads = 0;
+  const denied = setup(graph(), false, async () => { unauthorizedReads += 1; return routes; });
+  assert.equal((await denied.handle({ method: "GET", path: "/api/projects/project-1/workflow-models" })).statusCode, 404);
+  assert.equal(unauthorizedReads, 0);
+});
+
+test("unavailable account routes return an actionable safe failure without disabling history", async () => {
+  const { handle, engine } = setup(graph(), true, async () => { throw new Error("private provider failure"); });
+  const created = await handle({ method: "POST", path: "/api/projects/project-1/workflows/graph-1/runs", body: { idempotencyKey: "base" } });
+  const runId = snapshot(created).run.runId;
+  await engine.execute("project-1", runId);
+  const path = `/api/projects/project-1/workflow-runs/${encodeURIComponent(runId)}`;
+  const models = await handle({ method: "GET", path: "/api/projects/project-1/workflow-models" });
+  const branch = await handle({ method: "POST", path: `${path}/rerun`, body: { idempotencyKey: "branch", rootBlockId: "input", rerunMode: "local", modelId: "personal-model" } });
+  for (const result of [models, branch]) {
+    assert.equal(result.statusCode, 503);
+    assert.equal((result.body as { rejection: { code: string } }).rejection.code, "workflow_model_unavailable");
+    assert.doesNotMatch(JSON.stringify(result.body), /private provider failure/u);
+  }
+  assert.equal((await handle({ method: "GET", path })).statusCode, 200);
+});
 
 test("creates one queued Run pinned to the current graph and replays write-free", async () => {
   const { handle, store } = setup();

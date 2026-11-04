@@ -80,7 +80,7 @@ import {
   type ArtifactReferenceSource,
   type PromptContextProjection,
 } from "@societas/project-context";
-import { WorkflowRunEngine, WorkflowRunWorker, type WorkflowBlockExecutionInput } from "@societas/workflow-graph";
+import { WorkflowBlockExecutionError, WorkflowRunEngine, WorkflowRunWorker, type WorkflowBlockExecutionInput } from "@societas/workflow-graph";
 
 import type { ProductRuntimeConfig } from "./config.js";
 import { PersonalWorkspaceDirectory, type PersonalWorkspaceScope } from "./personal-workspace.js";
@@ -1444,6 +1444,15 @@ export function createPostgresRuntimeComposition(
       const workflowRunStore = new PostgresWorkflowRunStore(resource.sql, {
         tenantId: config.tenantId,
         boardId: config.boardId,
+      }, async (tx, run) => {
+        if (run.createdBy === config.agentActorId || config.devAuthEnabled && config.nodeEnv !== "production") return;
+        try {
+          await authorizeProjectWrite(tx, { tenantId: config.tenantId, projectId: run.projectId, actorId: run.createdBy },
+            { actorId: run.createdBy, email: "", displayName: "", authMethod: "google" }, config.agentActorId);
+        } catch (error) {
+          if (error instanceof PlacementMutationError) throw new WorkflowBlockExecutionError(error.code, error.message, false);
+          throw error;
+        }
       });
       const projectAccess = new ProjectAccessAuthorizer(projectMembershipStore, config, now, false);
       const projectApiTokenHandler = createProjectApiTokenHandler(
@@ -2028,6 +2037,22 @@ export function createPostgresRuntimeComposition(
                 researchProvider,
                 listProvider,
                 tableProvider,
+                ...(serviceRun ? {} : { personalStructuredProviders: async (input: WorkflowBlockExecutionInput) => {
+                  const assertAuthorized = () => resource.sql.transaction(async tx => {
+                    await authorizeNativeWorkflowApply(tx, input, config.projectId, actorId);
+                    await authorizeProjectWrite(tx, { tenantId: config.tenantId, projectId: config.projectId, actorId }, requester!, config.agentActorId);
+                  });
+                  await assertAuthorized();
+                  const providers = await userModelConnections.workflowProvidersFor(actorId);
+                  return {
+                    listProvider: { ...providers.listProvider, async generate(request) {
+                      await assertAuthorized(); const result = await providers.listProvider.generate(request); await assertAuthorized(); return result;
+                    } },
+                    tableProvider: { ...providers.tableProvider, async generate(request) {
+                      await assertAuthorized(); const result = await providers.tableProvider.generate(request); await assertAuthorized(); return result;
+                    } },
+                  };
+                } }),
                 deepResearchProvider,
                 browserProvider,
                 ...(imageProvider === undefined ? {} : { imageProvider }),
@@ -2105,6 +2130,7 @@ export function createPostgresRuntimeComposition(
         if (authorized.status === "denied") return authorized.response;
         const scope = await resolveBoard(raw);
         if (scope === undefined) return boardNotFound();
+        const serviceModelsAvailable = authorized.identity.actorId === config.agentActorId || config.devAuthEnabled && config.nodeEnv !== "production";
         return requiredRuntimeResponse(await createWorkflowRunHandler({
           graphReader: workflowGraphStore,
           runStore: workflowRunStore,
@@ -2115,15 +2141,19 @@ export function createPostgresRuntimeComposition(
           boardId: scope.boardId,
           actorId: authorized.identity.actorId,
           authorizeProject: (projectId) => projectId === config.projectId,
-          modelRoutes: config.enabledModelIds.map((modelId) => ({
+          modelRoutes: serviceModelsAvailable ? config.enabledModelIds.map((modelId) => ({
             providerId: config.providerId,
             modelId,
             displayName: modelId,
-          })),
+          })) : [],
+          ...(serviceModelsAvailable ? {} : { resolveModelRoutes: async () => {
+            const route = await accountModels.resolveRoute(authorized.identity.actorId);
+            return route ? [{ providerId: route.providerId, modelId: route.modelOrAgentId, displayName: route.modelOrAgentId }] : [];
+          } }),
           capabilities: {
             imageGeneration: {
-              enabled: config.imageGenerationEnabled,
-              ...(config.imageModelId === undefined ? {} : { modelId: config.imageModelId }),
+              enabled: serviceModelsAvailable && config.imageGenerationEnabled,
+              ...(!serviceModelsAvailable || config.imageModelId === undefined ? {} : { modelId: config.imageModelId }),
             },
           },
         })(scopedWorkflowRequest(raw, scope.boardId)));

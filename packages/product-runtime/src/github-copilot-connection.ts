@@ -7,6 +7,7 @@ import {
 
 import {
   CopilotPrototypeGenerationProvider,
+  createCopilotWorkflowModel,
   listCopilotModels,
   testCopilotConnection,
   type CopilotConnectionOptions,
@@ -16,6 +17,7 @@ import { ModelCredentialCipher } from "./model-connection.js";
 import type { PrototypeGenerationProvider } from "./prototype-generation-provider.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
 import { inspectedHtmlGenerationProvider } from "./html-generation-boundary.js";
+import type { StructuredWorkflowModel } from "./workflow-structured-provider.js";
 
 export interface GitHubCopilotCredential {
   accessToken: string;
@@ -53,6 +55,7 @@ export interface GitHubCopilotSdkPort {
   listModels(options: CopilotConnectionOptions): Promise<Array<{ id: string; name: string }>>;
   testConnection(options: CopilotPrototypeGenerationProviderOptions): Promise<void>;
   createProvider(options: CopilotPrototypeGenerationProviderOptions): PrototypeGenerationProvider;
+  createWorkflowModel?(options: CopilotPrototypeGenerationProviderOptions): StructuredWorkflowModel;
 }
 
 export interface GitHubCopilotConnectionServiceOptions {
@@ -136,6 +139,7 @@ export class GitHubCopilotConnectionService {
       listModels: listCopilotModels,
       testConnection: testCopilotConnection,
       createProvider: (input) => new CopilotPrototypeGenerationProvider(input),
+      createWorkflowModel: createCopilotWorkflowModel,
     };
   }
 
@@ -270,6 +274,26 @@ export class GitHubCopilotConnectionService {
 
   async deactivate(actorId: string): Promise<void> {
     await this.#store.deactivate(this.#tenantId, actorId);
+  }
+
+  async resolveWorkflowModel(actorId: string): Promise<StructuredWorkflowModel | undefined> {
+    const current = await this.#store.get(this.#tenantId, actorId);
+    if (current?.selected !== true) return undefined;
+    if (!this.#sdk.createWorkflowModel) throw new Error("The selected Copilot integration cannot execute structured workflows.");
+    const assertCurrent = async () => {
+      const latest = await this.#store.get(this.#tenantId, actorId);
+      if (latest?.selected !== true || latest.authorizationId !== current.authorizationId || latest.version !== current.version) throw new Error("GitHub Copilot connection changed. Retry the workflow with the selected model.");
+    };
+    const model = this.#sdk.createWorkflowModel({
+      model: current.model, timeoutMs: current.timeoutMs,
+      tokenProvider: async () => { const token = await this.#token(actorId); await assertCurrent(); return token; },
+    });
+    return { id: model.id, async generate(input) {
+      input.signal.throwIfAborted(); await assertCurrent();
+      const result = await model.generate(input);
+      await assertCurrent(); input.signal.throwIfAborted();
+      return result;
+    } };
   }
 
   async resolveProvider(actorId: string): Promise<PrototypeGenerationProvider | undefined> {

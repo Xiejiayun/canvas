@@ -19,7 +19,7 @@ export interface WorkflowListProvider {
   generate(input: WorkflowListInput): Promise<WorkflowListResult>;
 }
 
-function closedItems(value: unknown, maximum: number): string[] {
+export function parseWorkflowListItems(value: unknown, maximum: number): string[] {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error("Workflow List output must be an object");
   }
@@ -132,7 +132,7 @@ export class AerialWorkflowListProvider implements WorkflowListProvider {
       signal: AbortSignal.any([input.signal, AbortSignal.timeout(this.#timeoutMs)]),
     });
     if (!response.ok) throw new Error(`Aerial Workflow List failed with HTTP ${response.status}`);
-    const items = closedItems(
+    const items = parseWorkflowListItems(
       JSON.parse(outputText(await response.json() as AerialResponse)) as unknown,
       input.maxItems,
     );
