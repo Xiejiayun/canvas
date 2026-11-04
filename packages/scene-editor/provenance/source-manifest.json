@@ -1,7 +1,35 @@
 {
-  "source": "https://github.com/Xiejiayun/scene",
-  "revision": "a01b663a4083b8d2de67855de0c3e7cfb3182dc7",
+  "source": "https://github.com/Digital-Artifact-MoE/scene",
+  "revision": "3557e637b4abb9aefa6cdfc5ba236bf473efe826",
   "files": [
+    {
+      "sourcePath": "packages/view-scene/src/assembly-panel.tsx",
+      "path": "src/assembly-panel.tsx",
+      "originalPath": "provenance/upstream/src/assembly-panel.tsx.source",
+      "sourceSha256": "6b8b88317ee233d24f977a62528806d5d202e8040f93dbb2471cf5a46fe00549",
+      "adaptedSha256": "42420ca0f6f68ec686cb6d16fcad3d1ca3de47573fa7281941c9755ebf294cd9"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/assembly-transform.ts",
+      "path": "src/assembly-transform.ts",
+      "originalPath": "provenance/upstream/src/assembly-transform.ts.source",
+      "sourceSha256": "127e57969aec29c7a9188b22e2a920f1efff117b5ee3ac18b8044220ce1dadb4",
+      "adaptedSha256": "8797bbd886a4e620ff32649428582aa3cb2c9da18309886eb1ca22f8dacedc99"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/boolean-panel.tsx",
+      "path": "src/boolean-panel.tsx",
+      "originalPath": "provenance/upstream/src/boolean-panel.tsx.source",
+      "sourceSha256": "a746dda785b9f1d93a8326df02ccea384e8ba4cf3415bb88c42e61143e44225b",
+      "adaptedSha256": "7658cd587a87869004ad2e2e6162350ec83ef11761d9c4a5064a1c74b0af4afe"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/camera.ts",
+      "path": "src/camera.ts",
+      "originalPath": "provenance/upstream/src/camera.ts.source",
+      "sourceSha256": "bedf253661ca1b041aa162a5bf1eec4bbcbf68811935575de980b51cc7017159",
+      "adaptedSha256": "1764b9c614330c91422033ddab7332df2436ff2e9b2663af3910b6d99dbca811"
+    },
     {
       "sourcePath": "packages/view-scene/src/comment-layer.tsx",
       "path": "src/comment-layer.tsx",
@@ -10,11 +38,81 @@
       "adaptedSha256": "b3b8cbc266e402ed7a7f8f73de1e179b2b673eb2aee301c209478ab524e4330d"
     },
     {
+      "sourcePath": "packages/view-scene/src/component-panel.tsx",
+      "path": "src/component-panel.tsx",
+      "originalPath": "provenance/upstream/src/component-panel.tsx.source",
+      "sourceSha256": "81f088be12169a4c4b8b118d881591834b1243cf170e50398dc3a76d443aedc2",
+      "adaptedSha256": "1e721798dddac6f6b3f85595890a555817dc75ab6c1600a4f7c030af88c65f7e"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/constraint-fields.tsx",
+      "path": "src/constraint-fields.tsx",
+      "originalPath": "provenance/upstream/src/constraint-fields.tsx.source",
+      "sourceSha256": "6dfcee429ff3e789ef0799705e0ca58db3ca0e2c08beb209a922042bfe8c218a",
+      "adaptedSha256": "c02eaa0df7de32251d7b6aa26e3e9ec507e51b08c09883ebe35b4622f4ae4814"
+    },
+    {
       "sourcePath": "packages/view-scene/src/editor.tsx",
       "path": "src/editor.tsx",
       "originalPath": "provenance/upstream/src/editor.tsx.source",
-      "sourceSha256": "e10143423a0c9ea54bf4c5d99f4efe9d263f92b35ce3750bf21fa22734b7378d",
-      "adaptedSha256": "92afa2ce91eb2f168bc5f13e072ece3bfa18fb5d488f47cc969ecf15cc30182a"
+      "sourceSha256": "7498db901c24dbbdc06f2491d7cfb15f8e734313c41feb1dbd6a0447290b633e",
+      "adaptedSha256": "bbc7356ef446f9869317bb14f9761e78bbacca5974037e47249fcded712fa978"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/examples.ts",
+      "path": "src/examples.ts",
+      "originalPath": "provenance/upstream/src/examples.ts.source",
+      "sourceSha256": "2d932ef1b2e5b8941cde27a925771e658c98d262ef617e0b2f829f50ef7aa14c",
+      "adaptedSha256": "25254d0cd168436631dbfaa817422504c3c2c4de34eb2682f1e2eb3001b87e4a"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/export-report.tsx",
+      "path": "src/export-report.tsx",
+      "originalPath": "provenance/upstream/src/export-report.tsx.source",
+      "sourceSha256": "52e920e2d2fc1f2cd12f3775481fbab1d95548a994cb71fe9ff4b6e9c71dcc12",
+      "adaptedSha256": "991e9c4c760816dbe1ea702003f266c57022fc32875457d0dbea326d41c9ca30"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/glb-export.ts",
+      "path": "src/glb-export.ts",
+      "originalPath": "provenance/upstream/src/glb-export.ts.source",
+      "sourceSha256": "4743de59d901651b22033a92c7eca1cd10e3b01bf456e910528833780287ff1b",
+      "adaptedSha256": "b20e5da86ec600ced75f0de3fbbc490ecbd1b67eb7abb0a3fbc4c9673f2fdc97"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/interference-analysis.ts",
+      "path": "src/interference-analysis.ts",
+      "originalPath": "provenance/upstream/src/interference-analysis.ts.source",
+      "sourceSha256": "39ecc023b83aad9fb46d455d94888cbe247fba7a77f0865df988d390d4f5a76c",
+      "adaptedSha256": "39ecc023b83aad9fb46d455d94888cbe247fba7a77f0865df988d390d4f5a76c"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/interference-panel.tsx",
+      "path": "src/interference-panel.tsx",
+      "originalPath": "provenance/upstream/src/interference-panel.tsx.source",
+      "sourceSha256": "ded3c2c1bc4756fb304df8f21003ca4a85b70bdd67eca292d035af42189d2fec",
+      "adaptedSha256": "c5f36d4119a4cd05f7e21e81a668f367efc22328bcf47ba69bd6a213cc7a4b2a"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/layout-panel.tsx",
+      "path": "src/layout-panel.tsx",
+      "originalPath": "provenance/upstream/src/layout-panel.tsx.source",
+      "sourceSha256": "e6768428c96de37ec775624123f8ce0eb55ecbebbb862cc930cedd4896f10d74",
+      "adaptedSha256": "7affbc26013f346782d2bb88de83fae1ae79253e1eb235400e6dfdfee5c54308"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/measurement.ts",
+      "path": "src/measurement.ts",
+      "originalPath": "provenance/upstream/src/measurement.ts.source",
+      "sourceSha256": "1add941672d16bbabb8da35e2656981c063d1796cb24af5711f0a91bb06e7feb",
+      "adaptedSha256": "a86205fca50bc3bd39f37461c0d8978945ec1946104878846ab0b19af4b97461"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/number-field.tsx",
+      "path": "src/number-field.tsx",
+      "originalPath": "provenance/upstream/src/number-field.tsx.source",
+      "sourceSha256": "d86347e7dda9c1f099c507ae01de9c1b9b49cfb08cdc2a1d2b835c4f5be52e76",
+      "adaptedSha256": "d86347e7dda9c1f099c507ae01de9c1b9b49cfb08cdc2a1d2b835c4f5be52e76"
     },
     {
       "sourcePath": "packages/view-scene/src/object-tree.tsx",
@@ -24,25 +122,144 @@
       "adaptedSha256": "08790c1d8ba7914452751886d194c51db15c4e5cd496f8904d43a264dea09ac1"
     },
     {
+      "sourcePath": "packages/view-scene/src/parameters-panel.tsx",
+      "path": "src/parameters-panel.tsx",
+      "originalPath": "provenance/upstream/src/parameters-panel.tsx.source",
+      "sourceSha256": "86e624eba66e0f8cead352b0eb546e7cda8ec06f26ec4362769be286c796fa0e",
+      "adaptedSha256": "571945c1c95eaeb3e47760e8b6cb033def3978d130fb8b3c73509ac06c06b801"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/precision-panel.tsx",
+      "path": "src/precision-panel.tsx",
+      "originalPath": "provenance/upstream/src/precision-panel.tsx.source",
+      "sourceSha256": "6cf21fb8b1be84d9a23043e591c643b300e39b84a756821ae3401c99e472d73d",
+      "adaptedSha256": "7281e8c1afd0270b24a7a69a060d3cd2dd4a083cfafcdbb759bf32d56713f136"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/presentation.ts",
+      "path": "src/presentation.ts",
+      "originalPath": "provenance/upstream/src/presentation.ts.source",
+      "sourceSha256": "8416e9c8c4270d1245986b5ba2166aaa9fbb069f6580ef9ae67fdf2ca9c3a43b",
+      "adaptedSha256": "8416e9c8c4270d1245986b5ba2166aaa9fbb069f6580ef9ae67fdf2ca9c3a43b"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/revolve-panel.tsx",
+      "path": "src/revolve-panel.tsx",
+      "originalPath": "provenance/upstream/src/revolve-panel.tsx.source",
+      "sourceSha256": "781a32e5c1ce659e021f66c689a65ca5256f36e17155eff10023bcd17e475ff9",
+      "adaptedSha256": "5024902c1a3fdc31cb07a010aedd0d848a2b0aa191ab2eb85cd147815ca38b5c"
+    },
+    {
       "sourcePath": "packages/view-scene/src/session.ts",
       "path": "src/session.ts",
       "originalPath": "provenance/upstream/src/session.ts.source",
-      "sourceSha256": "1eec2dce3f369f48f210c710e2a411fa449784f63330ed3b68a9b8b882b98c75",
-      "adaptedSha256": "d77239468d0444f2d558aa5f408510353f6340a41be6bad951a94cd6d17076c1"
+      "sourceSha256": "e7b7f1d6f18abb01b29b4820e27e2776d866a9e21fb37238bb44f0398fb42386",
+      "adaptedSha256": "1085ba84f3cf38ea8064608cc7c4e9d7cd005084c65905711ecf4e5cea8336f4"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/sketch-panel.tsx",
+      "path": "src/sketch-panel.tsx",
+      "originalPath": "provenance/upstream/src/sketch-panel.tsx.source",
+      "sourceSha256": "6e0f82cb7fe89f8fecd6cc5b4c7ffd22f820c0ad806debcd090a632b7d64b212",
+      "adaptedSha256": "ba9adb3e64fa101cb9efe51e8015b275d12d6f45cfa8fd6a7d34ec3883067134"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/snapping.ts",
+      "path": "src/snapping.ts",
+      "originalPath": "provenance/upstream/src/snapping.ts.source",
+      "sourceSha256": "28c01d2289a4e5aeff548c87e1d4195155b3d5f9f97d3a26d3a6daeda0c53399",
+      "adaptedSha256": "3cc78ea9be2cc391b4a42edbd8eb4be7dd4a650616664638afba80e464f0fe12"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/space-analysis.ts",
+      "path": "src/space-analysis.ts",
+      "originalPath": "provenance/upstream/src/space-analysis.ts.source",
+      "sourceSha256": "7dcfabbae22f96249bee7be925212a2d873d787754f180ce4e5486dbf755fe9d",
+      "adaptedSha256": "e6cd966824ba1823299d9e7f969c4f6b0d3c31cef49c6f3d5cb990a6f40ae84e"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/space-panel.tsx",
+      "path": "src/space-panel.tsx",
+      "originalPath": "provenance/upstream/src/space-panel.tsx.source",
+      "sourceSha256": "43cc076436d380df96de532734434d445d980e3f36101a92c8d5d78923727ac1",
+      "adaptedSha256": "3c36baa17dd6a4004c4a9dd992e5ae62d9570bc6d3d2f883edaacb2f3fbe8d20"
     },
     {
       "sourcePath": "packages/view-scene/src/styles.css",
       "path": "src/styles.css",
       "originalPath": "provenance/upstream/src/styles.css.source",
-      "sourceSha256": "03cc530f867e95aba5a721e77c4251a7fa4a467ce0035087480903fe140cc9a5",
-      "adaptedSha256": "21b8a290ed251585b9d69d02704e4e2bb9757061368456e7fc050cea80a90635"
+      "sourceSha256": "3aaf4c02bc899e98e091d02614c1a4596758ce4f86df352082d447a0c074e072",
+      "adaptedSha256": "4e8cf433742b6da00b4416ee59001f4643a5712aefe3f2d99cfab541c3a5c905"
+    },
+    {
+      "sourcePath": "packages/view-scene/src/surface-presets.tsx",
+      "path": "src/surface-presets.tsx",
+      "originalPath": "provenance/upstream/src/surface-presets.tsx.source",
+      "sourceSha256": "59265da2b8d584d5ddaf1cda51e5a3cc9a81b8dc5d5f24ba9a6453a1df7ccaed",
+      "adaptedSha256": "c9558dff448f28a998e580d009bf55557504e5b81dd9566c303ca7e4a9760466"
     },
     {
       "sourcePath": "packages/view-scene/src/viewport.ts",
       "path": "src/viewport.ts",
       "originalPath": "provenance/upstream/src/viewport.ts.source",
-      "sourceSha256": "18af0a601093af2c6cae2c5da77e10238d1b3f7711cd02441d2c6b1872651ecf",
-      "adaptedSha256": "2502b3b17e2eae855592aa849ca9739d0a037639bd100bbfa18853cb9d1a9d77"
+      "sourceSha256": "5e6f8b616f6dc0e2ca6a0b197bddee2193995aae51b6cb988523d4610406a028",
+      "adaptedSha256": "3ea0134b05eb67ffb94ca173f1076cdda9f3e13759d92c340ca8e07ff1587f2b"
+    },
+    {
+      "sourcePath": "tests/view-scene/assembly-fixture.ts",
+      "path": "test/assembly-fixture.ts",
+      "originalPath": "provenance/upstream/test/assembly-fixture.ts.source",
+      "sourceSha256": "e1de2550d121a7aeb006bb7db68ff21a3dabc08d7a1ba8481c064e2e223b3aba",
+      "adaptedSha256": "0ef972ecbae42e92308f4bdea828c6d5ba1ebf326523467bc2b5eef6c6fe2431"
+    },
+    {
+      "sourcePath": "tests/view-scene/assembly-render.test.ts",
+      "path": "test/assembly-render.test.ts",
+      "originalPath": "provenance/upstream/test/assembly-render.test.ts.source",
+      "sourceSha256": "b27d21ae3994076f3e26f7debf56f24c584a586fddceb795e2340f391af1ca92",
+      "adaptedSha256": "0045d35194b8e41816493809a2816df7c9a2e4be26cfd7e8a73f742edb0adcff"
+    },
+    {
+      "sourcePath": "tests/view-scene/camera.test.ts",
+      "path": "test/camera.test.ts",
+      "originalPath": "provenance/upstream/test/camera.test.ts.source",
+      "sourceSha256": "4d6e5fda2799c6ba55ca3de517afe2c00120100b305407333e3d1a9e0fa66ce1",
+      "adaptedSha256": "9bffc1311945cd0528f4683cfae854f1e2cf9587cb8418256f32911cec6d3048"
+    },
+    {
+      "sourcePath": "tests/view-scene/component-snapping.test.ts",
+      "path": "test/component-snapping.test.ts",
+      "originalPath": "provenance/upstream/test/component-snapping.test.ts.source",
+      "sourceSha256": "e8a42507ca994604d163bc033fdcf83c0361442a9e54051e7c2f11c9067cfad2",
+      "adaptedSha256": "5e1ce542fee44edb0e370a53f135c73053390561e8b50f6efac576d177529bf3"
+    },
+    {
+      "sourcePath": "tests/view-scene/examples.test.ts",
+      "path": "test/examples.test.ts",
+      "originalPath": "provenance/upstream/test/examples.test.ts.source",
+      "sourceSha256": "3557c3c9ce6d968eb76339be8e45a1c1fa7fe9cec4b7f0e618c4d5b44fba49ec",
+      "adaptedSha256": "b9d14fcad9545b80df740b6f2fc1d7e4a972692b0e1ee9c71fa567e1f2556c37"
+    },
+    {
+      "sourcePath": "tests/view-scene/glb-export.test.ts",
+      "path": "test/glb-export.test.ts",
+      "originalPath": "provenance/upstream/test/glb-export.test.ts.source",
+      "sourceSha256": "4debe840a714b67fe97dc6a54f6a9e469a7a9b7d52c922f6eaf93b286d0055ec",
+      "adaptedSha256": "022d574f5e589a9d41e7009cf4110bda192b2d426fae17855cb9f959bb941d71"
+    },
+    {
+      "sourcePath": "tests/view-scene/measurement.test.ts",
+      "path": "test/measurement.test.ts",
+      "originalPath": "provenance/upstream/test/measurement.test.ts.source",
+      "sourceSha256": "38a45e00ee576fbda4804d4c1b28bd37d82a24b0d823d14df564d8f5b47272c1",
+      "adaptedSha256": "235d1ab09f9474f858936e4c564dd1fbe00777c92e4037f4f75059c7fba76c9f"
+    },
+    {
+      "sourcePath": "tests/view-scene/mechanism-render.test.ts",
+      "path": "test/mechanism-render.test.ts",
+      "originalPath": "provenance/upstream/test/mechanism-render.test.ts.source",
+      "sourceSha256": "05aeedc42d39db548444cbd35a8f67a83f18ae187e0144b5bb78c3245d3676e3",
+      "adaptedSha256": "e7f59ef57757ae558d2c140a72df87b0143bb41e397d305e8a4d280d247d6436"
     },
     {
       "sourcePath": "tests/view-scene/object-tree.test.ts",
@@ -52,10 +269,45 @@
       "adaptedSha256": "c401e5bea47b7347c4fef1510c782de5b919dd8e8eeb4eaedac39e29ff208965"
     },
     {
+      "sourcePath": "tests/view-scene/presentation.test.ts",
+      "path": "test/presentation.test.ts",
+      "originalPath": "provenance/upstream/test/presentation.test.ts.source",
+      "sourceSha256": "280ad8e4e92d72f019962ad7f12e531a01b6e1a88c5c82b229351399823a3e8a",
+      "adaptedSha256": "ddf13a73b0af500fea5197fc25db3e83bd80e2f4ab667069965de67f0512439c"
+    },
+    {
+      "sourcePath": "tests/view-scene/snapping.test.ts",
+      "path": "test/snapping.test.ts",
+      "originalPath": "provenance/upstream/test/snapping.test.ts.source",
+      "sourceSha256": "a29565d1e49281b338fb9fc91e3a7d2d84221ac929b0a9e3511da5de73599e17",
+      "adaptedSha256": "95b53d629bd984609ef138d799ea39ea0587c29f7d5c6832ffd11a16b4d2f8ee"
+    },
+    {
+      "sourcePath": "tests/view-scene/space-camera.test.ts",
+      "path": "test/space-camera.test.ts",
+      "originalPath": "provenance/upstream/test/space-camera.test.ts.source",
+      "sourceSha256": "b8eaf2312c0469bd638e79d9a47032c09f454649afe3654e413c659fc7b9877a",
+      "adaptedSha256": "1bdd5fab840817c048711dc98b0097d6ec976ef8c200635c3aed48c6a6eab455"
+    },
+    {
+      "sourcePath": "tests/view-scene/space-export.test.ts",
+      "path": "test/space-export.test.ts",
+      "originalPath": "provenance/upstream/test/space-export.test.ts.source",
+      "sourceSha256": "c72d0c80913e1b49aef0493fbd303399323d217e3c9c2502a52776d7186a5fc5",
+      "adaptedSha256": "f0a22855d4e7a80599b98a88e07f853d33727c6368203b1fee25f355fea017b1"
+    },
+    {
+      "sourcePath": "tests/view-scene/surface-presets.test.ts",
+      "path": "test/surface-presets.test.ts",
+      "originalPath": "provenance/upstream/test/surface-presets.test.ts.source",
+      "sourceSha256": "f6467f1b5287d42980ca7f71feab31d6facf9187e0f39cc915447f4c111f02fe",
+      "adaptedSha256": "5057e6233fcaed4b27731519a6ded63d931c456839c098d3963da1b720ae90a8"
+    },
+    {
       "sourcePath": "tests/view-scene/viewport.test.ts",
       "path": "test/viewport.test.ts",
       "originalPath": "provenance/upstream/test/viewport.test.ts.source",
-      "sourceSha256": "96fe436e68e9f20c15a464d8ce6b1854f7c257a4a213af220a01a6ebdbbbc26b",
+      "sourceSha256": "4fb914b7f47939978a53b401eb234a8ea858befff4218e90413aeaec02197448",
       "adaptedSha256": "bdca735102ba7b95cf64d63374416f4503d8d9c194d1f0be31ae1ef30bea0fac"
     },
     {
@@ -85,13 +337,32 @@
       "originalPath": "provenance/upstream/test/fixtures/two-scenes.glb.source",
       "sourceSha256": "f8ebc020bd03691a957fdbbbc5dc9721460c0dc17440173d1a9396fb6f007811",
       "adaptedSha256": "f8ebc020bd03691a957fdbbbc5dc9721460c0dc17440173d1a9396fb6f007811"
+    },
+    {
+      "sourcePath": "packages/doctype-scene/resources/examples/living-room-clay.ts",
+      "path": "resources/examples/living-room-clay.ts",
+      "originalPath": "provenance/upstream/resources/examples/living-room-clay.ts.source",
+      "sourceSha256": "aef5925a2b929923ca2b380a4f20c383a88d2a4bbd855116020965d21e71ea22",
+      "adaptedSha256": "aef5925a2b929923ca2b380a4f20c383a88d2a4bbd855116020965d21e71ea22"
+    },
+    {
+      "sourcePath": "packages/doctype-scene/resources/examples/living-room-sage.ts",
+      "path": "resources/examples/living-room-sage.ts",
+      "originalPath": "provenance/upstream/resources/examples/living-room-sage.ts.source",
+      "sourceSha256": "3be5b5764f394cd2b416b7615a7f23f2ca9db674f09132a58f9db5281adec02c",
+      "adaptedSha256": "3be5b5764f394cd2b416b7615a7f23f2ca9db674f09132a58f9db5281adec02c"
+    },
+    {
+      "sourcePath": "packages/doctype-scene/resources/examples/living-room.ts",
+      "path": "resources/examples/living-room.ts",
+      "originalPath": "provenance/upstream/resources/examples/living-room.ts.source",
+      "sourceSha256": "f0a8a8d3b1d61c86b8999158a06afb89e5a46292abe2b9107c3600036de2c8e5",
+      "adaptedSha256": "f0a8a8d3b1d61c86b8999158a06afb89e5a46292abe2b9107c3600036de2c8e5"
     }
   ],
   "excluded": [
-    "interactive.ts",
-    "thumbnail.ts",
-    "view.ts (UniDocs bootstrap)",
-    "archive.ts (already in scene-core)",
-    "Operator/server/UniDocs protocols"
+    "interactive.ts, thumbnail.ts, view.ts, profile.ts (UniDocs bootstrap and registration; Canvas owns host and version capability negotiation)",
+    "archive.ts (in scene-core)",
+    "Operator transport/runtime (Canvas owns authorized generation; source modeling and quality tools are adapted in product-runtime)"
   ]
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, cloneDocument, createAssetImport, createEmptyDocument, decodeSnapshot, encodeSnapshot, encodeSceneValue, SCENE_SNAPSHOT_FORMAT, inspectGlb, measureScene, nodeBounds, parseGlb, sceneSnapshotSchema, sha256, snapshotFromValue, snapshotToValue, transformMatrix, validateDocument, validateSchema, verifyAssetBytes, verifyDocumentAssets, SceneHistory, type SceneAsset } from '../src/index.js';
+import { applyOperations, cloneDocument, createAssetImport, createEmptyDocument, decodeSnapshot, encodeSnapshot, encodeSceneValue, SCENE_SNAPSHOT_FORMAT, inspectGlb, measureScene, nodeBounds, parseGlb, sceneSnapshotSchema, sha256, snapshotFromValue, snapshotToValue, transformMatrix, validateDocument, validateSchema, verifyAssetBytes, verifyDocumentAssets, SceneHistory, SCENE_LIMITS, type SceneAsset } from '../src/index.js';
 import { validateArtifactResourceRef } from '@societas/blob-store-contracts';
 import { resourceFixture } from './resource-fixture.js';
 import { makeGlb, triangleFixture } from './glb-fixtures.js';
@@ -59,6 +59,25 @@ describe('Self-contained static GLB import', () => {
     const bytes = makeGlb(fixture.json, fixture.binary);
     expect(() => inspectGlb(bytes)).toThrow('Choose sceneIndex'); expect(inspectGlb(bytes, { sceneIndex: 1 }).sceneIndex).toBe(1);
     fixture.json.scene = 1; expect(inspectGlb(makeGlb(fixture.json, fixture.binary)).sceneIndex).toBe(1);
+  });
+  it('bounds all scenes, including empty unselected scenes allocated by the loader', () => {
+    const fixture = triangleFixture();
+    fixture.json.scenes = [{ nodes: [0] }, ...Array.from({ length: SCENE_LIMITS.nodes - 1 }, () => ({}))];
+    expect(inspectGlb(makeGlb(fixture.json, fixture.binary)).nodes).toHaveLength(1);
+    (fixture.json.scenes as unknown[]).push({});
+    expect(() => inspectGlb(makeGlb(fixture.json, fixture.binary))).toThrow('GLB scene count exceeds');
+  });
+  it('counts reused roots and descendants across every scene before importing only the selection', () => {
+    const fixture = triangleFixture(), count = SCENE_LIMITS.nodes / 2;
+    fixture.json.nodes = [{ children: Array.from({ length: count - 1 }, (_, index) => index + 1) }, ...Array.from({ length: count - 1 }, () => ({ mesh: 0 }))];
+    fixture.json.scenes = [{ nodes: [0] }, { nodes: [0] }];
+    const accepted = makeGlb(fixture.json, fixture.binary);
+    expect(inspectGlb(accepted, { sceneIndex: 0 }).nodes).toHaveLength(count);
+    expect(inspectGlb(accepted, { sceneIndex: 1 }).nodes).toHaveLength(count);
+    (fixture.json.scenes as unknown[]).push({ nodes: [1] });
+    const excessive = makeGlb(fixture.json, fixture.binary);
+    expect(() => inspectGlb(excessive, { sceneIndex: 0 })).toThrow('GLB scene node expansion exceeds');
+    expect(() => inspectGlb(excessive, { sceneIndex: 2 })).toThrow('GLB scene node expansion exceeds');
   });
   it.each([
     ['missing root', [{ nodes: [0] }, { nodes: [9] }], [{ mesh: 0 }]],

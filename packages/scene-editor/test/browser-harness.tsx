@@ -13,9 +13,11 @@ const stage: StageSceneResource = async request => {
 const read: ReadSceneResource = async reference => {resourceReads++; if (readsOffline) throw new Error('test read offline'); const bytes = resources.get(reference.hash); if (!bytes) throw new Error('test resource absent'); return bytes.slice();};
 const downloads: Array<Omit<SceneDownload, 'bytes'> & {base64: string}> = [];
 const download = async (file: SceneDownload) => {downloads.push({filename: file.filename, contentType: file.contentType, base64: bytesBase64(new Uint8Array(file.bytes))});};
-window.addEventListener('keydown', event => {if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') boardUndo++;});
+// Model a board-owned undo, like WorkspaceShell's handled shortcut. Suppress the
+// browser's independent text-undo history after the board receives the event.
+window.addEventListener('keydown', event => {if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {boardUndo++; event.preventDefault();}});
 function Host() {
-  const [values, setValues] = useState([{content: createDeskDocument(), revisionId: 'initial-a'}, {content: createEmptyDocument(), revisionId: 'initial-b'}, {content: createEmptyDocument(), revisionId: 'initial-c'}]);
+  const [values, setValues] = useState([{content: createDeskDocument(), revisionId: 'initial-a'}, {content: createEmptyDocument(), revisionId: 'initial-b'}, {content: createEmptyDocument(), revisionId: 'initial-c'}, {content: createEmptyDocument(), revisionId: 'initial-modeling'}, {content: createEmptyDocument(), revisionId: 'initial-roundtrip'}, {content: createEmptyDocument(), revisionId: 'initial-space'}]);
   const [selected, setSelected] = useState(0), [opened, setOpened] = useState(true), [readOnly, setReadOnly] = useState(false), [error, setError] = useState(''), [tick, setTick] = useState(0);
   const ref = useRef<SceneEditorHandle>(null), drafts = useRef<Array<SceneEditorDraft | null>>([null, null, null]);
   const projection = useRef<{content: SceneDocument | null; resourceState: string} | null>(null);
@@ -23,14 +25,17 @@ function Host() {
   Object.assign(window, {sceneBrowserTest: {downloads, boardUndo: () => boardUndo, draft: () => ref.current?.captureDraft(), storedDraft: () => drafts.current[selected],
     value: () => values[selected], values, canClose: () => ref.current?.canClose(), projection: () => projection.current,
     document: async () => {const draft = ref.current?.captureDraft(); return draft ? (await decodeDraft(readEnvelope(draft, draft.placementId))).document : value.content;},
-    export: (format: 'png' | 'glb' | 'scene') => ref.current?.export(format),
+    export: (format: 'png' | 'glb' | 'scene' | 'stl') => ref.current?.export(format),
     setOnline: (value: boolean) => {online = value;}, stagedWrites: () => stagedWrites, setReadsOffline: (value: boolean) => {readsOffline = value;}, resourceReads: () => resourceReads,
     setReadOnly, focusNode: (id: string) => ref.current?.focusNode(id),
   }});
-  const switchTo = async (id: number) => {if (ref.current && !ref.current.canClose()) throw new Error('Finish input first'); await ref.current?.flushDraft(); setSelected(id); setOpened(true);};
+  const switchTo = async (id: number) => {if (ref.current && !ref.current.canClose()) {setError('Finish input first'); return;} await ref.current?.flushDraft(); setError(''); setSelected(id); setOpened(true);};
   return <><nav style={{height: 50, display: 'flex', alignItems: 'center', gap: 20, padding: '0 20px'}}><strong>Canvas test host</strong>
     <button data-testid="placement-0" onClick={() => void switchTo(0)}>Placement A</button><button data-testid="placement-1" onClick={() => void switchTo(1)}>Placement B</button><button data-testid="placement-2" onClick={() => void switchTo(2)}>Placement C</button>
-    <button data-testid="close-editor" onClick={async () => {if (ref.current && !ref.current.canClose()) {setError('Finish input first'); return;} await ref.current?.flushDraft(); setOpened(false);}}>Close</button>
+    <button data-testid="placement-3" onClick={() => void switchTo(3)}>Modeling</button>
+    <button data-testid="placement-4" onClick={() => void switchTo(4)}>Roundtrip</button>
+    <button data-testid="placement-5" onClick={() => void switchTo(5)}>Space</button>
+    <button data-testid="close-editor" onClick={async () => {if (ref.current && !ref.current.canClose()) {setError('Finish input first'); return;} await ref.current?.flushDraft(); setError(''); setOpened(false);}}>Close</button>
     <button data-testid="reopen-editor" onClick={() => setOpened(true)}>Reopen</button><input data-testid="outside-input" placeholder="Board input"/><span data-testid="host-error">{error}</span><span>{tick}</span></nav>
     <div style={{height: 'calc(100vh - 50px)'}}>{opened ? <SceneEditor key={selected} ref={ref} {...value} placementId={`placement-${selected}`} title="Canvas native Scene" readOnly={readOnly}
       initialDraft={drafts.current[selected]} resolveResource={read} stageResource={stage} download={download}

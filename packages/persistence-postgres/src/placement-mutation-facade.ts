@@ -161,6 +161,7 @@ class PlacementMutationEngine {
         if (mutation.operation === "save" && target!.artifactRevisionId !== artifact.currentRevisionId) conflict("historical_pin_requires_fork", "Fork a historical pin before editing its content.");
         if (mutation.operation === "save" && (mutation.document.prototypeId !== artifactId || mutation.document.kind !== artifact.kind)) conflict("artifact_identity_changed", "Saving cannot change artifact identity or kind.");
         const source = mutation.operation === "restore" ? await requireRevision(mutation.sourceRevisionId) : head;
+        await assertWorkspaceArtifactCompatibility(store, board, context.projectId, context.artifactCapabilities, [head.document, source.document]);
         const comparison = mutation.operation === "save" ? { ...mutation.document, createdAt: head.document.createdAt, updatedAt: head.document.updatedAt } : source.document;
         const sameContent = mutation.operation === "restore" ? source.revisionId === head.revisionId : canonical(comparison) === canonical(head.document);
         if (sameContent) {
@@ -187,7 +188,9 @@ class PlacementMutationEngine {
           if ("keepPreviousPlacement" in mutation && mutation.keepPreviousPlacement !== undefined) place(mutation.keepPreviousPlacement, artifact, head);
         }
       } else if (mutation.operation === "pin") {
-        revision = await requireRevision(mutation.revisionId); pin(revision.revisionId);
+        revision = await requireRevision(mutation.revisionId);
+        await assertWorkspaceArtifactCompatibility(store, board, context.projectId, context.artifactCapabilities, [revision.document]);
+        pin(revision.revisionId);
       } else if (mutation.operation === "remove") {
         operations.push({ ...op(), type: "deleteElements", elementIds: [target!.id] });
       } else if (mutation.operation === "update") {

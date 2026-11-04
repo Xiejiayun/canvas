@@ -1,0 +1,776 @@
+diff --git a/src/operations/booleans/intersectGeom3Sub.d.ts b/src/operations/booleans/intersectGeom3Sub.d.ts
+new file mode 100644
+index 0000000..a98e903
+--- /dev/null
++++ b/src/operations/booleans/intersectGeom3Sub.d.ts
+@@ -0,0 +1,3 @@
++import type { NativeGeometry } from '../../utils/sceneBudget'
++declare function operation(left: NativeGeometry, right: NativeGeometry): NativeGeometry
++export = operation
+diff --git a/src/operations/booleans/intersectGeom3Sub.js b/src/operations/booleans/intersectGeom3Sub.js
+index b43dd86..f1f3a7e 100644
+--- a/src/operations/booleans/intersectGeom3Sub.js
++++ b/src/operations/booleans/intersectGeom3Sub.js
+@@ -1,3 +1,4 @@
++const sceneBudget = require('../../utils/sceneBudget')
+ const geom3 = require('../../geometries/geom3')
+ 
+ const mayOverlap = require('./mayOverlap')
+@@ -12,11 +13,11 @@ const { Tree } = require('./trees')
+  */
+ const intersectGeom3Sub = (geometry1, geometry2) => {
+   if (!mayOverlap(geometry1, geometry2)) {
+-    return geom3.create() // empty geometry
++    return sceneBudget.geometry(geom3.create) // empty geometry
+   }
+ 
+-  const a = new Tree(geom3.toPolygons(geometry1))
+-  const b = new Tree(geom3.toPolygons(geometry2))
++  const a = (sceneBudget.charge('nodes'), new Tree(geom3.toPolygons(geometry1)))
++  const b = (sceneBudget.charge('nodes'), new Tree(geom3.toPolygons(geometry2)))
+ 
+   a.invert()
+   b.clipTo(a)
+@@ -27,7 +28,7 @@ const intersectGeom3Sub = (geometry1, geometry2) => {
+   a.invert()
+ 
+   const newpolygons = a.allPolygons()
+-  return geom3.create(newpolygons)
++  return sceneBudget.geometry(geom3.create, newpolygons)
+ }
+ 
+ module.exports = intersectGeom3Sub
+diff --git a/src/operations/booleans/mayOverlap.js b/src/operations/booleans/mayOverlap.js
+index d22bfb4..06d562d 100644
+--- a/src/operations/booleans/mayOverlap.js
++++ b/src/operations/booleans/mayOverlap.js
+@@ -1,3 +1,4 @@
++const sceneBudget = require('../../utils/sceneBudget')
+ const { EPS } = require('../../maths/constants')
+ 
+ const measureBoundingBox = require('../../measurements/measureBoundingBox')
+@@ -10,6 +11,8 @@ const measureBoundingBox = require('../../measurements/measureBoundingBox')
+  * @returns {boolean} true if the geometries overlap
+  */
+ const mayOverlap = (geometry1, geometry2) => {
++  sceneBudget.input(geometry1)
++  sceneBudget.input(geometry2)
+   // FIXME accessing the data structure of the geometry should not be allowed
+   if ((geometry1.polygons.length === 0) || (geometry2.polygons.length === 0)) {
+     return false
+diff --git a/src/operations/booleans/subtractGeom3Sub.d.ts b/src/operations/booleans/subtractGeom3Sub.d.ts
+new file mode 100644
+index 0000000..a98e903
+--- /dev/null
++++ b/src/operations/booleans/subtractGeom3Sub.d.ts
+@@ -0,0 +1,3 @@
++import type { NativeGeometry } from '../../utils/sceneBudget'
++declare function operation(left: NativeGeometry, right: NativeGeometry): NativeGeometry
++export = operation
+diff --git a/src/operations/booleans/subtractGeom3Sub.js b/src/operations/booleans/subtractGeom3Sub.js
+index 62eb4cd..bad0f29 100644
+--- a/src/operations/booleans/subtractGeom3Sub.js
++++ b/src/operations/booleans/subtractGeom3Sub.js
+@@ -1,3 +1,4 @@
++const sceneBudget = require('../../utils/sceneBudget')
+ const geom3 = require('../../geometries/geom3')
+ 
+ const mayOverlap = require('./mayOverlap')
+@@ -15,8 +16,8 @@ const subtractGeom3Sub = (geometry1, geometry2) => {
+     return geom3.clone(geometry1)
+   }
+ 
+-  const a = new Tree(geom3.toPolygons(geometry1))
+-  const b = new Tree(geom3.toPolygons(geometry2))
++  const a = (sceneBudget.charge('nodes'), new Tree(geom3.toPolygons(geometry1)))
++  const b = (sceneBudget.charge('nodes'), new Tree(geom3.toPolygons(geometry2)))
+ 
+   a.invert()
+   a.clipTo(b)
+@@ -25,7 +26,7 @@ const subtractGeom3Sub = (geometry1, geometry2) => {
+   a.invert()
+ 
+   const newpolygons = a.allPolygons()
+-  return geom3.create(newpolygons)
++  return sceneBudget.geometry(geom3.create, newpolygons)
+ }
+ 
+ module.exports = subtractGeom3Sub
+diff --git a/src/operations/booleans/trees/Node.js b/src/operations/booleans/trees/Node.js
+index ffebdcb..3f4c555 100644
+--- a/src/operations/booleans/trees/Node.js
++++ b/src/operations/booleans/trees/Node.js
+@@ -1,3 +1,4 @@
++const sceneBudget = require('../../../utils/sceneBudget')
+ const plane = require('../../../maths/plane')
+ const poly3 = require('../../../geometries/poly3')
+ 
+@@ -18,13 +19,14 @@ class Node {
+ 
+   // Convert solid space to empty space and empty space to solid space.
+   invert () {
+-    const queue = [this]
++    const queue = (sceneBudget.charge('slots', 1), [this])
+     let node
+     for (let i = 0; i < queue.length; i++) {
++      sceneBudget.step()
+       node = queue[i]
+-      if (node.plane) node.plane = plane.flip(plane.create(), node.plane)
+-      if (node.front) queue.push(node.front)
+-      if (node.back) queue.push(node.back)
++      if (node.plane) node.plane = plane.flip(sceneBudget.planeVector(plane.create), node.plane)
++      if (node.front) sceneBudget.push(queue, node.front)
++      if (node.back) sceneBudget.push(queue, node.back)
+       const temp = node.front
+       node.front = node.back
+       node.back = temp
+@@ -39,6 +41,7 @@ class Node {
+     const stack = []
+ 
+     do {
++      sceneBudget.step()
+       node = current.node
+       polygontreenodes = current.polygontreenodes
+ 
+@@ -50,6 +53,7 @@ class Node {
+         const coplanarfrontnodes = alsoRemovecoplanarFront ? backnodes : frontnodes
+         const numpolygontreenodes = polygontreenodes.length
+         for (let i = 0; i < numpolygontreenodes; i++) {
++          sceneBudget.step()
+           const treenode = polygontreenodes[i]
+           if (!treenode.isRemoved()) {
+             // split this polygon tree node using the plane
+@@ -60,15 +64,16 @@ class Node {
+ 
+         if (node.front && (frontnodes.length > 0)) {
+           // add front node for further splitting
+-          stack.push({ node: node.front, polygontreenodes: frontnodes })
++          sceneBudget.push(stack, { node: node.front, polygontreenodes: frontnodes })
+         }
+         const numbacknodes = backnodes.length
+         if (node.back && (numbacknodes > 0)) {
+           // add back node for further splitting
+-          stack.push({ node: node.back, polygontreenodes: backnodes })
++          sceneBudget.push(stack, { node: node.back, polygontreenodes: backnodes })
+         } else {
+           // remove all back nodes from processing
+           for (let i = 0; i < numbacknodes; i++) {
++            sceneBudget.step()
+             backnodes[i].remove()
+           }
+         }
+@@ -83,11 +88,12 @@ class Node {
+     let node = this
+     const stack = []
+     do {
++      sceneBudget.step()
+       if (node.polygontreenodes.length > 0) {
+         tree.rootnode.clipPolygons(node.polygontreenodes, alsoRemovecoplanarFront)
+       }
+-      if (node.front) stack.push(node.front)
+-      if (node.back) stack.push(node.back)
++      if (node.front) sceneBudget.push(stack, node.front)
++      if (node.back) sceneBudget.push(stack, node.back)
+       node = stack.pop()
+     } while (node !== undefined)
+   }
+@@ -96,6 +102,7 @@ class Node {
+     let current = { node: this, polygontreenodes: newpolygontreenodes }
+     const stack = []
+     do {
++      sceneBudget.step()
+       const node = current.node
+       const polygontreenodes = current.polygontreenodes
+ 
+@@ -109,31 +116,32 @@ class Node {
+         // index = polygontreenodes.length >> 1
+         // index = Math.floor(Math.random()*polygontreenodes.length)
+         const bestpoly = polygontreenodes[index].getPolygon()
+-        node.plane = poly3.plane(bestpoly)
++        node.plane = sceneBudget.polygon(poly3.plane, bestpoly, false)
+       }
+       const frontnodes = []
+       const backnodes = []
+       const n = polygontreenodes.length
+       for (let i = 0; i < n; ++i) {
++        sceneBudget.step()
+         polygontreenodes[i].splitByPlane(node.plane, node.polygontreenodes, backnodes, frontnodes, backnodes)
+       }
+ 
+       if (frontnodes.length > 0) {
+-        if (!node.front) node.front = new Node(node)
++        if (!node.front) node.front = (sceneBudget.charge('nodes'), new Node(node))
+ 
+         // unable to split by any of the current nodes
+         const stopCondition = n === frontnodes.length && backnodes.length === 0
+         if (stopCondition) node.front.polygontreenodes = frontnodes
+-        else stack.push({ node: node.front, polygontreenodes: frontnodes })
++        else sceneBudget.push(stack, { node: node.front, polygontreenodes: frontnodes })
+       }
+       if (backnodes.length > 0) {
+-        if (!node.back) node.back = new Node(node)
++        if (!node.back) node.back = (sceneBudget.charge('nodes'), new Node(node))
+ 
+         // unable to split by any of the current nodes
+         const stopCondition = n === backnodes.length && frontnodes.length === 0
+ 
+         if (stopCondition) node.back.polygontreenodes = backnodes
+-        else stack.push({ node: node.back, polygontreenodes: backnodes })
++        else sceneBudget.push(stack, { node: node.back, polygontreenodes: backnodes })
+       }
+ 
+       current = stack.pop()
+diff --git a/src/operations/booleans/trees/PolygonTreeNode.js b/src/operations/booleans/trees/PolygonTreeNode.js
+index def7d2c..524df74 100644
+--- a/src/operations/booleans/trees/PolygonTreeNode.js
++++ b/src/operations/booleans/trees/PolygonTreeNode.js
+@@ -1,3 +1,4 @@
++const sceneBudget = require('../../../utils/sceneBudget')
+ const { EPS } = require('../../../maths/constants')
+ 
+ const vec3 = require('../../../maths/vec3')
+@@ -36,7 +37,7 @@ class PolygonTreeNode {
+       throw new Error('Assertion failed')
+     }
+     const _this = this
+-    polygons.forEach((polygon) => {
++    sceneBudget.forEach(polygons, (polygon) => {
+       _this.addChild(polygon)
+     })
+   }
+@@ -88,24 +89,27 @@ class PolygonTreeNode {
+     if (this.isRootNode() && this.children.length > 0) {
+       const compacted = []
+       for (let i = 0; i < this.children.length; i++) {
+-        if (!this.children[i].removed) compacted.push(this.children[i])
++        sceneBudget.step()
++        if (!this.children[i].removed) sceneBudget.push(compacted, this.children[i])
+       }
+       this.children = compacted
+     }
+ 
+-    let children = [this]
+-    const queue = [children]
++    let children = (sceneBudget.charge('slots', 1), [this])
++    const queue = (sceneBudget.charge('slots', 1), [children])
+     let i, j, l, node
+-    for (i = 0; i < queue.length; ++i) { // queue size can change in loop, don't cache length
++    for (i = 0; i < queue.length; ++i) {
++      sceneBudget.step() // queue size can change in loop, don't cache length
+       children = queue[i]
+-      for (j = 0, l = children.length; j < l; j++) { // ok to cache length
++      for (j = 0, l = children.length; j < l; j++) {
++        sceneBudget.step() // ok to cache length
+         node = children[j]
+         if (node.polygon) {
+           // the polygon hasn't been broken yet. We can ignore the children and return our polygon:
+-          result.push(node.polygon)
++          sceneBudget.push(result, node.polygon)
+         } else {
+           // our polygon has been split up and broken, so gather all subpolygons from the children
+-          if (node.children.length > 0) queue.push(node.children)
++          if (node.children.length > 0) sceneBudget.push(queue, node.children)
+         }
+       }
+     }
+@@ -117,18 +121,20 @@ class PolygonTreeNode {
+   //  and added to both arrays.
+   splitByPlane (plane, coplanarfrontnodes, coplanarbacknodes, frontnodes, backnodes) {
+     if (this.children.length) {
+-      const queue = [this.children]
++      const queue = (sceneBudget.charge('slots', 1), [this.children])
+       let i
+       let j
+       let l
+       let node
+       let nodes
+-      for (i = 0; i < queue.length; i++) { // queue.length can increase, do not cache
++      for (i = 0; i < queue.length; i++) {
++        sceneBudget.step() // queue.length can increase, do not cache
+         nodes = queue[i]
+-        for (j = 0, l = nodes.length; j < l; j++) { // ok to cache length
++        for (j = 0, l = nodes.length; j < l; j++) {
++          sceneBudget.step() // ok to cache length
+           node = nodes[j]
+           if (node.children.length > 0) {
+-            queue.push(node.children)
++            sceneBudget.push(queue, node.children)
+           } else {
+             // no children. Split the polygon:
+             node._splitByPlane(plane, coplanarfrontnodes, coplanarbacknodes, frontnodes, backnodes)
+@@ -144,46 +150,46 @@ class PolygonTreeNode {
+   _splitByPlane (splane, coplanarfrontnodes, coplanarbacknodes, frontnodes, backnodes) {
+     const polygon = this.polygon
+     if (polygon) {
+-      const bound = poly3.measureBoundingSphere(polygon)
++      const bound = sceneBudget.polygon(poly3.measureBoundingSphere, polygon, false)
+       const sphereradius = bound[3] + EPS // ensure radius is LARGER then polygon
+       const spherecenter = bound
+       const d = vec3.dot(splane, spherecenter) - splane[3]
+       if (d > sphereradius) {
+-        frontnodes.push(this)
++        sceneBudget.push(frontnodes, this)
+       } else if (d < -sphereradius) {
+-        backnodes.push(this)
++        sceneBudget.push(backnodes, this)
+       } else {
+         const splitresult = splitPolygonByPlane(splane, polygon)
+         switch (splitresult.type) {
+           case 0:
+             // coplanar front:
+-            coplanarfrontnodes.push(this)
++            sceneBudget.push(coplanarfrontnodes, this)
+             break
+ 
+           case 1:
+             // coplanar back:
+-            coplanarbacknodes.push(this)
++            sceneBudget.push(coplanarbacknodes, this)
+             break
+ 
+           case 2:
+             // front:
+-            frontnodes.push(this)
++            sceneBudget.push(frontnodes, this)
+             break
+ 
+           case 3:
+             // back:
+-            backnodes.push(this)
++            sceneBudget.push(backnodes, this)
+             break
+ 
+           case 4:
+             // spanning:
+             if (splitresult.front) {
+               const frontnode = this.addChild(splitresult.front)
+-              frontnodes.push(frontnode)
++              sceneBudget.push(frontnodes, frontnode)
+             }
+             if (splitresult.back) {
+               const backnode = this.addChild(splitresult.back)
+-              backnodes.push(backnode)
++              sceneBudget.push(backnodes, backnode)
+             }
+             break
+         }
+@@ -197,23 +203,25 @@ class PolygonTreeNode {
+   // a child should be created for every fragment of the split polygon
+   // returns the newly created child
+   addChild (polygon) {
+-    const newchild = new PolygonTreeNode(this, polygon)
+-    this.children.push(newchild)
++    const newchild = (sceneBudget.charge('nodes'), new PolygonTreeNode(this, polygon))
++    sceneBudget.push(this.children, newchild)
+     return newchild
+   }
+ 
+   invertSub () {
+-    let children = [this]
+-    const queue = [children]
++    let children = (sceneBudget.charge('slots', 1), [this])
++    const queue = (sceneBudget.charge('slots', 1), [children])
+     let i, j, l, node
+     for (i = 0; i < queue.length; i++) {
++      sceneBudget.step()
+       children = queue[i]
+       for (j = 0, l = children.length; j < l; j++) {
++        sceneBudget.step()
+         node = children[j]
+         if (node.polygon) {
+-          node.polygon = poly3.invert(node.polygon)
++          node.polygon = sceneBudget.polygon(poly3.invert, node.polygon, true)
+         }
+-        if (node.children.length > 0) queue.push(node.children)
++        if (node.children.length > 0) sceneBudget.push(queue, node.children)
+       }
+     }
+   }
+@@ -222,19 +230,23 @@ class PolygonTreeNode {
+   // remove the polygon from the node, and all parent nodes above it
+   // called to invalidate parents of removed nodes
+   recursivelyInvalidatePolygon () {
+-    this.polygon = null
+-    if (this.parent) {
+-      this.parent.recursivelyInvalidatePolygon()
++    let node = this
++    while (node) {
++      sceneBudget.step()
++      node.polygon = null
++      node = node.parent
+     }
+   }
+ 
+   clear () {
+-    let children = [this]
+-    const queue = [children]
+-    for (let i = 0; i < queue.length; ++i) { // queue size can change in loop, don't cache length
++    let children = (sceneBudget.charge('slots', 1), [this])
++    const queue = (sceneBudget.charge('slots', 1), [children])
++    for (let i = 0; i < queue.length; ++i) {
++      sceneBudget.step() // queue size can change in loop, don't cache length
+       children = queue[i]
+       const l = children.length
+       for (let j = 0; j < l; j++) {
++        sceneBudget.step()
+         const node = children[j]
+         if (node.polygon) {
+           node.polygon = null
+@@ -242,7 +254,7 @@ class PolygonTreeNode {
+         if (node.parent) {
+           node.parent = null
+         }
+-        if (node.children.length > 0) queue.push(node.children)
++        if (node.children.length > 0) sceneBudget.push(queue, node.children)
+         node.children = []
+       }
+     }
+@@ -250,13 +262,15 @@ class PolygonTreeNode {
+ 
+   toString () {
+     let result = ''
+-    let children = [this]
+-    const queue = [children]
++    let children = (sceneBudget.charge('slots', 1), [this])
++    const queue = (sceneBudget.charge('slots', 1), [children])
+     let i, j, l, node
+-    for (i = 0; i < queue.length; ++i) { // queue size can change in loop, don't cache length
++    for (i = 0; i < queue.length; ++i) {
++      sceneBudget.step() // queue size can change in loop, don't cache length
+       children = queue[i]
+       const prefix = ' '.repeat(i)
+-      for (j = 0, l = children.length; j < l; j++) { // ok to cache length
++      for (j = 0, l = children.length; j < l; j++) {
++        sceneBudget.step() // ok to cache length
+         node = children[j]
+         result += `${prefix}PolygonTreeNode (${node.isRootNode()}): ${node.children.length}`
+         if (node.polygon) {
+@@ -264,7 +278,7 @@ class PolygonTreeNode {
+         } else {
+           result += '\n'
+         }
+-        if (node.children.length > 0) queue.push(node.children)
++        if (node.children.length > 0) sceneBudget.push(queue, node.children)
+       }
+     }
+     return result
+diff --git a/src/operations/booleans/trees/Tree.js b/src/operations/booleans/trees/Tree.js
+index 4b08412..c03602c 100644
+--- a/src/operations/booleans/trees/Tree.js
++++ b/src/operations/booleans/trees/Tree.js
+@@ -1,3 +1,4 @@
++const sceneBudget = require('../../../utils/sceneBudget')
+ const Node = require('./Node')
+ const PolygonTreeNode = require('./PolygonTreeNode')
+ 
+@@ -7,8 +8,8 @@ const PolygonTreeNode = require('./PolygonTreeNode')
+ // The actual tree is kept in this.rootnode
+ class Tree {
+   constructor (polygons) {
+-    this.polygonTree = new PolygonTreeNode()
+-    this.rootnode = new Node(null)
++    this.polygonTree = (sceneBudget.charge('nodes'), new PolygonTreeNode())
++    this.rootnode = (sceneBudget.charge('nodes'), new Node(null))
+     if (polygons) this.addPolygons(polygons)
+   }
+ 
+@@ -30,8 +31,9 @@ class Tree {
+   }
+ 
+   addPolygons (polygons) {
+-    const polygontreenodes = new Array(polygons.length)
++    const polygontreenodes = sceneBudget.array(polygons.length)
+     for (let i = 0; i < polygons.length; i++) {
++      sceneBudget.step()
+       polygontreenodes[i] = this.polygonTree.addChild(polygons[i])
+     }
+     this.rootnode.addPolygonTreeNodes(polygontreenodes)
+diff --git a/src/operations/booleans/trees/splitLineSegmentByPlane.js b/src/operations/booleans/trees/splitLineSegmentByPlane.js
+index c6dcfb1..48a72ad 100644
+--- a/src/operations/booleans/trees/splitLineSegmentByPlane.js
++++ b/src/operations/booleans/trees/splitLineSegmentByPlane.js
+@@ -1,11 +1,40 @@
++const sceneBudget = require('../../../utils/sceneBudget')
+ const vec3 = require('../../../maths/vec3')
+ 
+ const splitLineSegmentByPlane = (plane, p1, p2) => {
+-  const direction = vec3.subtract(vec3.create(), p2, p1)
+-  let lambda = (plane[3] - vec3.dot(plane, p1)) / vec3.dot(plane, direction)
+-  if (Number.isNaN(lambda)) lambda = 0
+-  if (lambda > 1) lambda = 1
+-  if (lambda < 0) lambda = 0
++  // Use one arithmetic order for both orientations of a shared edge.
++  // This is an exact endpoint permutation, not coordinate welding or snapping.
++  sceneBudget.step()
++  if (p1[0] > p2[0] || (p1[0] === p2[0] && (p1[1] > p2[1] || (p1[1] === p2[1] && p1[2] > p2[2])))) {
++    const temporary = p1
++    p1 = p2
++    p2 = temporary
++  }
++  const direction = vec3.subtract(sceneBudget.vector(vec3.create), p2, p1)
++  // A coordinate plane already determines one coordinate exactly. Solve that
++  // equation directly; reconstructing it as p1 + lambda * delta can give a
++  // different float for the same plane (for example 57.49999999999999 -> 57.5).
++  // An endpoint already on the plane needs no interpolation. Independent
++  // arithmetic for lambda can otherwise produce 1.0000000000000002 for it.
++  sceneBudget.step(2)
++  const distance1 = vec3.dot(plane, p1) - plane[3]
++  const distance2 = vec3.dot(plane, p2) - plane[3]
++  if (distance1 === 0) return vec3.copy(direction, p1)
++  if (distance2 === 0) return vec3.copy(direction, p2)
++  const axis = plane[1] === 0 && plane[2] === 0 ? 0 : plane[0] === 0 && plane[2] === 0 ? 1 : plane[0] === 0 && plane[1] === 0 ? 2 : -1
++  const rawCoordinate = axis < 0 ? 0 : plane[3] / plane[axis]
++  const coordinate = rawCoordinate === 0 ? 0 : rawCoordinate
++  const lambda = axis < 0 ? (plane[3] - vec3.dot(plane, p1)) / vec3.dot(plane, direction) : (coordinate - p1[axis]) / direction[axis]
++  if (!Number.isFinite(lambda) || lambda < 0 || lambda > 1) sceneBudget.precisionError('Boolean segment intersection cannot be clamped')
++  if (axis >= 0) {
++    for (let component = 0; component < 3; component++) {
++      sceneBudget.step()
++      direction[component] = component === axis ? coordinate : p1[component] + lambda * direction[component]
++    }
++    return direction
++  }
++  if (lambda === 0) return vec3.copy(direction, p1)
++  if (lambda === 1) return vec3.copy(direction, p2)
+ 
+   vec3.scale(direction, direction, lambda)
+   vec3.add(direction, p1, direction)
+diff --git a/src/operations/booleans/trees/splitPolygonByPlane.js b/src/operations/booleans/trees/splitPolygonByPlane.js
+index d8dfb8d..ba65348 100644
+--- a/src/operations/booleans/trees/splitPolygonByPlane.js
++++ b/src/operations/booleans/trees/splitPolygonByPlane.js
+@@ -1,3 +1,4 @@
++const sceneBudget = require('../../../utils/sceneBudget')
+ const { EPS } = require('../../../maths/constants')
+ 
+ const plane = require('../../../maths/plane')
+@@ -7,7 +8,6 @@ const poly3 = require('../../../geometries/poly3')
+ 
+ const splitLineSegmentByPlane = require('./splitLineSegmentByPlane')
+ 
+-const EPS_SQUARED = EPS * EPS
+ 
+ // Remove consecutive duplicate vertices from a polygon vertex list.
+ // Compares last vertex to first to handle wraparound.
+@@ -17,9 +17,10 @@ const removeConsecutiveDuplicates = (vertices) => {
+   const result = []
+   let prevvertex = vertices[vertices.length - 1]
+   for (let i = 0; i < vertices.length; i++) {
++    sceneBudget.step()
+     const vertex = vertices[i]
+-    if (vec3.squaredDistance(vertex, prevvertex) >= EPS_SQUARED) {
+-      result.push(vertex)
++    if (sceneBudget.distinct(vertex, prevvertex)) {
++      sceneBudget.push(result, vertex)
+     }
+     prevvertex = vertex
+   }
+@@ -45,7 +46,7 @@ const splitPolygonByPlane = (splane, polygon) => {
+   // cache in local lets (speedup):
+   const vertices = polygon.vertices
+   const numvertices = vertices.length
+-  const pplane = poly3.plane(polygon)
++  const pplane = sceneBudget.polygon(poly3.plane, polygon, false)
+   if (plane.equals(pplane, splane)) {
+     result.type = 0
+   } else {
+@@ -54,9 +55,10 @@ const splitPolygonByPlane = (splane, polygon) => {
+     const vertexIsBack = []
+     const MINEPS = -EPS
+     for (let i = 0; i < numvertices; i++) {
+-      const t = vec3.dot(splane, vertices[i]) - splane[3]
++      sceneBudget.step()
++      const t = sceneBudget.distance(vec3.dot(splane, vertices[i]) - splane[3], splane, vertices[i])
+       const isback = (t < MINEPS)
+-      vertexIsBack.push(isback)
++      sceneBudget.push(vertexIsBack, isback)
+       if (t > EPS) hasfront = true
+       if (t < MINEPS) hasback = true
+     }
+@@ -75,6 +77,7 @@ const splitPolygonByPlane = (splane, polygon) => {
+       const backvertices = []
+       let isback = vertexIsBack[0]
+       for (let vertexindex = 0; vertexindex < numvertices; vertexindex++) {
++        sceneBudget.step()
+         const vertex = vertices[vertexindex]
+         let nextvertexindex = vertexindex + 1
+         if (nextvertexindex >= numvertices) nextvertexindex = 0
+@@ -82,22 +85,22 @@ const splitPolygonByPlane = (splane, polygon) => {
+         if (isback === nextisback) {
+           // line segment is on one side of the plane:
+           if (isback) {
+-            backvertices.push(vertex)
++            sceneBudget.push(backvertices, vertex)
+           } else {
+-            frontvertices.push(vertex)
++            sceneBudget.push(frontvertices, vertex)
+           }
+         } else {
+           // line segment intersects plane:
+           const nextpoint = vertices[nextvertexindex]
+           const intersectionpoint = splitLineSegmentByPlane(splane, vertex, nextpoint)
+           if (isback) {
+-            backvertices.push(vertex)
+-            backvertices.push(intersectionpoint)
+-            frontvertices.push(intersectionpoint)
++            sceneBudget.push(backvertices, vertex)
++            sceneBudget.push(backvertices, intersectionpoint)
++            sceneBudget.push(frontvertices, intersectionpoint)
+           } else {
+-            frontvertices.push(vertex)
+-            frontvertices.push(intersectionpoint)
+-            backvertices.push(intersectionpoint)
++            sceneBudget.push(frontvertices, vertex)
++            sceneBudget.push(frontvertices, intersectionpoint)
++            sceneBudget.push(backvertices, intersectionpoint)
+           }
+         }
+         isback = nextisback
+@@ -106,13 +109,13 @@ const splitPolygonByPlane = (splane, polygon) => {
+       if (frontvertices.length >= 3) {
+         const frontFiltered = removeConsecutiveDuplicates(frontvertices)
+         if (frontFiltered.length >= 3) {
+-          result.front = poly3.fromPointsAndPlane(frontFiltered, pplane)
++          result.front = sceneBudget.createPolygon(poly3.fromPointsAndPlane, frontFiltered, pplane)
+         }
+       }
+       if (backvertices.length >= 3) {
+         const backFiltered = removeConsecutiveDuplicates(backvertices)
+         if (backFiltered.length >= 3) {
+-          result.back = poly3.fromPointsAndPlane(backFiltered, pplane)
++          result.back = sceneBudget.createPolygon(poly3.fromPointsAndPlane, backFiltered, pplane)
+         }
+       }
+     }
+diff --git a/src/operations/booleans/unionGeom3Sub.d.ts b/src/operations/booleans/unionGeom3Sub.d.ts
+new file mode 100644
+index 0000000..a98e903
+--- /dev/null
++++ b/src/operations/booleans/unionGeom3Sub.d.ts
+@@ -0,0 +1,3 @@
++import type { NativeGeometry } from '../../utils/sceneBudget'
++declare function operation(left: NativeGeometry, right: NativeGeometry): NativeGeometry
++export = operation
+diff --git a/src/operations/booleans/unionGeom3Sub.js b/src/operations/booleans/unionGeom3Sub.js
+index a4026e3..9090bd4 100644
+--- a/src/operations/booleans/unionGeom3Sub.js
++++ b/src/operations/booleans/unionGeom3Sub.js
+@@ -1,3 +1,4 @@
++const sceneBudget = require('../../utils/sceneBudget')
+ const geom3 = require('../../geometries/geom3')
+ 
+ const mayOverlap = require('./mayOverlap')
+@@ -14,8 +15,8 @@ const unionSub = (geometry1, geometry2) => {
+     return unionForNonIntersecting(geometry1, geometry2)
+   }
+ 
+-  const a = new Tree(geom3.toPolygons(geometry1))
+-  const b = new Tree(geom3.toPolygons(geometry2))
++  const a = (sceneBudget.charge('nodes'), new Tree(geom3.toPolygons(geometry1)))
++  const b = (sceneBudget.charge('nodes'), new Tree(geom3.toPolygons(geometry2)))
+ 
+   a.clipTo(b, false)
+   // b.clipTo(a, true); // ERROR: doesn't work
+@@ -24,8 +25,8 @@ const unionSub = (geometry1, geometry2) => {
+   b.clipTo(a)
+   b.invert()
+ 
+-  const newpolygons = a.allPolygons().concat(b.allPolygons())
+-  const result = geom3.create(newpolygons)
++  const newpolygons = sceneBudget.concat(a.allPolygons(), b.allPolygons())
++  const result = sceneBudget.geometry(geom3.create, newpolygons)
+   return result
+ }
+ 
+@@ -33,8 +34,8 @@ const unionSub = (geometry1, geometry2) => {
+ // Do not use if you are not completely sure that the solids do not intersect!
+ const unionForNonIntersecting = (geometry1, geometry2) => {
+   let newpolygons = geom3.toPolygons(geometry1)
+-  newpolygons = newpolygons.concat(geom3.toPolygons(geometry2))
+-  return geom3.create(newpolygons)
++  newpolygons = sceneBudget.concat(newpolygons, geom3.toPolygons(geometry2))
++  return sceneBudget.geometry(geom3.create, newpolygons)
+ }
+ 
+ module.exports = unionSub
+diff --git a/src/utils/sceneBudget.d.ts b/src/utils/sceneBudget.d.ts
+new file mode 100644
+index 0000000..434f026
+--- /dev/null
++++ b/src/utils/sceneBudget.d.ts
+@@ -0,0 +1,9 @@
++export type Counter = 'work' | 'nodes' | 'fragments' | 'vertices' | 'slots'
++export type Counters = Record<Counter, number>
++export interface Budget { limits: Counters; used: Counters }
++export interface NativePolygon { vertices: [number, number, number][] }
++export interface NativeGeometry { polygons: NativePolygon[]; transforms: number[] }
++export function createBudget(limits?: Counters): Budget
++export function withBudget<T>(budget: Budget, callback: () => T): T
++export function charge(kind: Counter, amount?: number): void
++export function step(amount?: number): void
+diff --git a/src/utils/sceneBudget.js b/src/utils/sceneBudget.js
+new file mode 100644
+index 0000000..6812113
+--- /dev/null
++++ b/src/utils/sceneBudget.js
+@@ -0,0 +1,60 @@
++// Scene's synchronous budget extension to @jscad/modeling 2.13.0 (MIT).
++// Every reservation is cumulative and occurs before the corresponding allocation.
++let current = null
++const kinds = ['work', 'nodes', 'fragments', 'vertices', 'slots']
++const defaults = Object.freeze({ work: 2000000, nodes: 100000, fragments: 50000, vertices: 200000, slots: 1000000 })
++const createBudget = (limits = defaults) => {
++  for (const kind of kinds) if (!Number.isSafeInteger(limits[kind]) || limits[kind] < 0) throw new Error('Invalid boolean budget')
++  return { limits: { ...limits }, used: Object.fromEntries(kinds.map(kind => [kind, 0])) }
++}
++const charge = (kind, amount = 1) => {
++  if (!current) throw new Error('Boolean kernel requires a synchronous budget')
++  if (!kinds.includes(kind) || !Number.isSafeInteger(amount) || amount < 0) throw new Error('Invalid boolean charge')
++  const next = current.used[kind] + amount
++  if (!Number.isSafeInteger(next) || next > current.limits[kind]) {
++    const error = new Error('Boolean ' + kind + ' budget exceeded before allocation or work')
++    Object.assign(error, { code: 'budget_exceeded', kind, used: current.used[kind], requested: amount, limit: current.limits[kind] })
++    throw error
++  }
++  current.used[kind] = next
++}
++const step = (amount = 1) => charge('work', amount)
++const withBudget = (budget, callback) => {
++  if (current) throw new Error('Nested boolean budget context is unsupported')
++  for (const kind of kinds) if (!Number.isSafeInteger(budget.limits[kind]) || budget.limits[kind] < 0 || !Number.isSafeInteger(budget.used[kind]) || budget.used[kind] < 0 || budget.used[kind] > budget.limits[kind]) throw new Error('Invalid shared boolean budget')
++  current = budget
++  try { const result = callback(); if (result && typeof result.then === 'function') throw new Error('Asynchronous boolean work is unsupported'); return result } finally { current = null }
++}
++const array = size => { charge('slots', size); return new Array(size) }
++const push = (array, ...items) => { charge('slots', items.length); return array.push(...items) }
++const concat = (array, ...arrays) => { const length = array.length + arrays.reduce((n, other) => n + other.length, 0); charge('slots', length); step(length); return array.concat(...arrays) }
++const slice = (array, start = 0, end = array.length) => { charge('slots', array.length); step(array.length); return array.slice(start, end) }
++const reverse = array => { step(array.length); return array.reverse() }
++const forEach = (array, callback) => array.forEach((value, index) => { step(); callback(value, index, array) })
++const polygon = (fn, value, invert = false) => { step(value.vertices.length * 4); charge('slots', value.vertices.length + 14); if (invert) { charge('fragments'); charge('vertices', value.vertices.length) } return fn(value) }
++const createPolygon = (fn, vertices, plane) => { charge('fragments'); charge('vertices', vertices.length); return fn(vertices, plane) }
++const vector = (fn, ...args) => { charge('vertices'); charge('slots', 3); return fn(...args) }
++const input = geometry => {
++  step(16)
++  charge('slots', 24)
++  for (let i = 0; i < 16; i++) if (geometry.transforms[i] !== Number(i % 5 === 0)) throw new Error('Boolean input transforms must already be applied')
++  step(geometry.polygons.length)
++  for (const polygon of geometry.polygons) { step(polygon.vertices.length * 4); if (polygon.vertices.length < 3 || polygon.vertices.length > 512) throw new Error('Boolean polygon vertex limit exceeded') }
++}
++const precisionError = message => { const error = new Error(message); error.code = 'boolean_precision'; throw error }
++// Kernel coordinates are millimetres. This ULP allowance permits arithmetic noise,
++// not the original 1e-5 mm geometric snapping band.
++const distance = (value, plane, vertex) => {
++  const roundoff = 64 * Number.EPSILON * (Math.abs(plane[0] * vertex[0]) + Math.abs(plane[1] * vertex[1]) + Math.abs(plane[2] * vertex[2]) + Math.abs(plane[3]) + 1)
++  if (!Number.isFinite(value) || roundoff >= 1e-5 / 16 || (Math.abs(value) <= 1e-5 && Math.abs(value) > roundoff)) precisionError('Boolean near-coplanar classification is below the supported separation')
++  return value
++}
++const distinct = (a, b) => {
++  const d2 = (a[0]-b[0])**2 + (a[1]-b[1])**2 + (a[2]-b[2])**2
++  if (d2 >= 1e-10) return true
++  if (a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2]) precisionError('Boolean would discard a nonzero short edge')
++  return false
++}
++const geometry = (fn, polygons) => { charge('slots', 16); return fn(polygons) }
++const planeVector = fn => { charge('slots', 4); return fn() }
++module.exports = { createBudget, withBudget, charge, step, array, push, concat, slice, reverse, forEach, polygon, createPolygon, vector, input, distance, distinct, geometry, planeVector, precisionError }

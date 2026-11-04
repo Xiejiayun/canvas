@@ -17,7 +17,7 @@ const NOW = "2026-07-31T10:00:00.000Z";
 test("native Workflow exports validate fixed document options without extending legacy format options", () => {
   const exportBlock = block("export", "export", 200);
   for (const config of [
-    { format: "glb" }, { format: "scene", nativeOptions: {} }, { format: "poster", nativeOptions: {} },
+    { format: "glb" }, { format: "stl" }, { format: "stl", nativeOptions: {} }, { format: "scene", nativeOptions: {} }, { format: "poster", nativeOptions: {} },
     { format: "png", nativeOptions: { viewId: "saved-view", width: 1600, height: 1200 } },
     { format: "pdf", nativeOptions: { pageIds: ["p2", "p1"], quality: 0.9 } },
   ]) assert.doesNotThrow(() => validateWorkflowGraphDocument(graph({ blocks: [{ ...exportBlock, config } as WorkflowBlock], edges: [] })));
@@ -26,6 +26,11 @@ test("native Workflow exports validate fixed document options without extending 
     { format: "png", nativeOptions: { viewId: "saved-view", width: 9000, height: 1200 } },
     { format: "pdf", nativeOptions: { pageIds: ["p1", "p1"] } },
   ]) assert.throws(() => validateWorkflowGraphDocument(graph({ blocks: [{ ...exportBlock, config } as WorkflowBlock], edges: [] })));
+  for (const nativeOptions of [{ pageId: "page" }, { viewId: "default" }, { unit: "m" }, { upAxis: "Y" }, { url: "https://example.com/mesh.stl" }]) {
+    assert.throws(() => validateWorkflowGraphDocument(graph({ blocks: [{ ...exportBlock, config: { format: "stl", nativeOptions } } as WorkflowBlock], edges: [] })),
+      (error: unknown) => error instanceof WorkflowGraphValidationError && error.path === "$.blocks[0].config.nativeOptions",
+      "STL keeps fixed units/axes and cannot accept view, page or remote-resource options");
+  }
 });
 
 test("native editing pins a target, bounds its selection, and keeps incomplete drafts unexecutable", () => {
@@ -257,7 +262,7 @@ test("Deep Research closes models, search scopes, documents, and bounded loop de
 });
 
 test("Export closes editable PPTX, DOCX, and XLSX alongside rendered PDF, self-contained HTML, React ZIP, and native formats", () => {
-  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx", "jpeg", "poster", "glb", "scene"]);
+  assert.deepEqual(WORKFLOW_EXPORT_FORMATS, ["json", "svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx", "jpeg", "poster", "glb", "stl", "scene"]);
   const exportBlock = block("export", "export", 0);
   assert.ok(exportBlock.kind === "export");
   for (const format of WORKFLOW_EXPORT_FORMATS) {

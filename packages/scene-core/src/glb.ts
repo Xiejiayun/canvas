@@ -1,5 +1,5 @@
-import { matrixTransform } from './math.js';
 import type { ArtifactResourceRef } from '@societas/blob-store-contracts';
+import { matrixTransform } from './math.js';
 import { identityTransform, newId, SCENE_LIMITS, SceneError, type GlbMetadata, type GlbNodeMetadata, type SceneAsset, type SceneDocument, type SceneNode, type SceneOperation, type Transform, type Vec3 } from './types.js';
 import { validateDocument, validateTransform, valuesEqual } from './document.js';
 
@@ -72,6 +72,7 @@ export function inspectGlb(bytes: Uint8Array, options: { sceneIndex?: number } =
   const accessors = list(gltf.accessors ?? [], 'accessors'), bufferViews = list(gltf.bufferViews ?? [], 'bufferViews');
   const buffers = list(gltf.buffers ?? [], 'buffers'), images = list(gltf.images ?? [], 'images'), textures = list(gltf.textures ?? [], 'textures'), materials = list(gltf.materials ?? [], 'materials');
   if (nodes.length > SCENE_LIMITS.nodes || accessors.length > 5000 || bufferViews.length > 5000) reject('GLB structural budget exceeded', 'budget_exceeded');
+  if (scenes.length > SCENE_LIMITS.nodes) reject(`GLB scene count exceeds ${SCENE_LIMITS.nodes}`, 'budget_exceeded');
   if (list(gltf.animations ?? [], 'animations').length || list(gltf.skins ?? [], 'skins').length) reject('Animations and skins are not supported');
   if (buffers.length > 1 || buffers.length === 0 && binary.length) reject('GLB must use a single embedded buffer');
   const bufferLength = buffers.length ? int(record(buffers[0], 'buffer').byteLength, 'buffer.byteLength', 1) : 0;
@@ -203,10 +204,13 @@ export function inspectGlb(bytes: Uint8Array, options: { sceneIndex?: number } =
   };
   nodes.forEach(value => { const n = record(value, 'node'); if (n.skin !== undefined || n.weights !== undefined || n.camera !== undefined) reject('Skinned, morphed and camera nodes are unsupported'); nodeTransform(n); if (n.mesh !== undefined) at(meshes, n.mesh, 'node.mesh'); });
   // GLTFLoader loads every scene before resolving parseAsync, including scenes
-  // not selected for import. Validate each tree while mapping only the selection.
+  // not selected for import. Count repeated trees again: each scene allocates a
+  // group and schedules/traverses its nodes even when node dependencies are cached.
+  let expandedNodes = 0;
   scenes.forEach((value, index) => {
     const scene = record(value, 'scene'), visited = new Set<number>();
     const traverse = (nodeIndex: unknown, parentNodeIndex: number | null): void => {
+      if (++expandedNodes > SCENE_LIMITS.nodes) reject(`GLB scene node expansion exceeds ${SCENE_LIMITS.nodes}`, 'budget_exceeded');
       const i = int(nodeIndex, 'node index'); if (visited.has(i)) reject('GLB scene contains cycles or multiple parents', 'invalid_glb'); visited.add(i);
       const n = at(nodes, i, 'node'), meshIndex = n.mesh === undefined ? undefined : int(n.mesh, 'node.mesh'), meta = meshIndex === undefined ? undefined : meshMetadata[meshIndex];
       if (index === sceneIndex) metadataNodes.push({ nodeIndex: i, parentNodeIndex, name: typeof n.name === 'string' ? n.name.slice(0, 256) : `Node ${i}`, transform: nodeTransform(n), triangleCount: meta?.triangleCount ?? 0, ...(meshIndex === undefined ? {} : { meshIndex }), ...(meta ? { bounds: meta.bounds } : {}) });

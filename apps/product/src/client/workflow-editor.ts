@@ -110,7 +110,7 @@ export interface WorkflowImageView {
 export interface WorkflowDeliverableView {
   artifactId: string;
   revisionId: string;
-  format: "html" | "zip" | "png" | "pdf" | "pptx" | "docx" | "xlsx" | "jpeg" | "svg" | "poster" | "glb" | "scene";
+  format: "html" | "zip" | "png" | "pdf" | "pptx" | "docx" | "xlsx" | "jpeg" | "svg" | "poster" | "glb" | "stl" | "scene";
   previewUrl?: string;
   downloadUrl: string;
   filename: string;
@@ -454,7 +454,7 @@ function protectedDeliverableUrl(value: unknown, extension: "html" | "zip" | "pn
 
 function readNativeWorkflowDeliverable(item: Record<string, unknown>, projectId?: string): WorkflowDeliverableView | undefined {
   const allowed = new Set(["schemaVersion", "artifactId", "revisionId", "format", "exportId", "url", "downloadUrl", "filename", "mediaType", "sizeBytes", "contentHash", "sourceContentHash", "resourceManifestHash", "optionsHash", "rendererVersion", "fontSetHash", "pageCount", "widthPx", "heightPx"]);
-  const formats: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", svg: "image/svg+xml", pdf: "application/pdf", poster: "application/json", glb: "model/gltf-binary", scene: "application/zip" };
+  const formats: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", svg: "image/svg+xml", pdf: "application/pdf", poster: "application/json", glb: "model/gltf-binary", stl: "model/stl", scene: "application/zip" };
   const format = item["format"], downloadUrl = item["downloadUrl"];
   const extension = format === "scene" ? ".scene.zip" : format === "jpeg" ? ".jpg" : `.${String(format)}`;
   if (Object.keys(item).some(key => !allowed.has(key)) || item["schemaVersion"] !== 1 || typeof format !== "string" || !Object.hasOwn(formats, format) || item["mediaType"] !== formats[format]

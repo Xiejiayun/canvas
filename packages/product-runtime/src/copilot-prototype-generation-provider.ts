@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, NativeArtifactEditValidationError, nativeArtifactEditPrompt, parseNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
+import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, NativeArtifactEditValidationError, nativeArtifactEditPrompt, prepareNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
 import { NATIVE_REVIEW_INSTRUCTIONS, NATIVE_REVIEW_SCHEMA, nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -452,18 +452,24 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
     return withCopilot({ ...this.#options, ...(signal === undefined ? {} : { signal }) }, async context => {
       let result: NativeArtifactEditResult | undefined;
       let validationFailure: GenerationFailure | undefined;
+      let resourceFailure: GenerationFailure | undefined;
       let submissions = 0;
       const submit: Tool = { name: "submit_canvas_native_edit", description: "Validate and submit a native domain operation batch.", parameters: NATIVE_EDIT_SCHEMA,
         handler: async raw => {
           context.signal.throwIfAborted();
+          if (resourceFailure !== undefined) return { textResultForLlm: resourceFailure.message, resultType: "failure" };
           submissions += 1;
           try {
             if (result !== undefined) throw new NativeArtifactEditValidationError("duplicate_submission");
-            result = parseNativeArtifactEditResult(raw, { ...input, signal: context.signal }, this.id);
+            result = await prepareNativeArtifactEditResult(raw, { ...input, signal: context.signal }, this.id);
             validationFailure = undefined;
             return { textResultForLlm: "The native operation batch passed document and scope validation.", resultType: "success" };
           } catch (error) {
             context.signal.throwIfAborted();
+            if (error instanceof GenerationFailure && error.code === "generation_native_resource_unavailable") {
+              resourceFailure = error;
+              return { textResultForLlm: error.message, resultType: "failure" };
+            }
             if (!(error instanceof NativeArtifactEditValidationError)) throw error;
             validationFailure = diagnostics.failure("generation_artifact_invalid", "artifact_validation", { operation: "native_validate", attempt: submissions, validationCode: error.validationCode });
             // The SDK turns thrown tool errors into tool failures. Keep a safe
@@ -476,10 +482,12 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         enableSkills: false, enableHostGitOperations: false, enableFileHooks: false,
         systemMessage: { mode: "replace", content: `${NATIVE_EDIT_INSTRUCTIONS}\nSubmit the JSON envelope by calling submit_canvas_native_edit. A text response does not submit an edit. Correct rejected arguments against the same pinned document until the tool accepts one batch.` }, streaming: false });
       await sendCopilotTurn(session, `${prompt}\nSubmit exactly one validated edit with submit_canvas_native_edit.`, context.signal, diagnostics);
+      if (resourceFailure !== undefined) throw resourceFailure;
       // An idle turn may contain only text or a rejected tool call. Give the
       // existing session one repair turn, within the original timeout/signal.
       if (result === undefined) await sendCopilotTurn(session,
         `No validated native edit was submitted. ${validationFailure === undefined ? "A text response does not apply operations." : `The last submission failed validation: ${validationFailure.diagnostic?.validationCode}.`}\nUse the same pinned document, allowed scope and original user request. Call submit_canvas_native_edit with corrected summary and operationsJson arguments. Do not return the batch only as text.`, context.signal, diagnostics);
+      if (resourceFailure !== undefined) throw resourceFailure;
       if (result === undefined) throw validationFailure === undefined
         ? diagnostics.failure("generation_artifact_missing", "artifact_validation", { operation: "native_submit" })
         : diagnostics.failure("generation_artifact_invalid", "artifact_validation", validationFailure.diagnostic);

@@ -1,3 +1,4 @@
 src/** -text
 test/** -text
 provenance/** -text
+resources/** -text

@@ -7,7 +7,7 @@ JsonValue: TypeAlias = None | bool | int | float | str | list["JsonValue"] | dic
 JsonObject: TypeAlias = dict[str, JsonValue]
 
 ArtifactExportFormat: TypeAlias = Literal["svg", "png", "html", "zip", "pdf", "pptx", "docx", "xlsx"]
-NativeExportFormat: TypeAlias = Literal["png", "jpeg", "svg", "pdf", "poster", "glb", "scene"]
+NativeExportFormat: TypeAlias = Literal["png", "jpeg", "svg", "pdf", "poster", "glb", "stl", "scene"]
 
 
 @dataclass(frozen=True, slots=True)

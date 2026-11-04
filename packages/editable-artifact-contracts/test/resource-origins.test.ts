@@ -35,7 +35,7 @@ test("origin admission rejects wrong PNG bindings, unknown recipe fields and ren
 test("source validation rejects substituted revision hashes, cameras, environments and inaccessible sources", async () => {
   for (const edit of [
     (document: PosterArtifactDocument) => { document.resourceOrigins!["render"]!.source.contentHash = "other"; },
-    (document: PosterArtifactDocument) => { document.resourceOrigins!["render"]!.camera.fovDegrees = 60; },
+    (document: PosterArtifactDocument) => { const camera = document.resourceOrigins!["render"]!.camera; assert.equal(camera.projection, "perspective"); camera.fovDegrees = 60; },
     (document: PosterArtifactDocument) => { document.resourceOrigins!["render"]!.environment.exposure = 0.5; },
     (document: PosterArtifactDocument) => { document.resourceOrigins!["render"]!.viewId = "missing"; },
   ]) { const { document, source } = fixture(); edit(document); await assert.rejects(validatePosterResourceOriginSources(document, async () => source)); }

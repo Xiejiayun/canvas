@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@societas/scene-core": "workspace:*",
+    "fflate": "0.8.2",
     "lucide-react": "^1.24.0",
     "three": "0.180.0"
   },

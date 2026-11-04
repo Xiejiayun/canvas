@@ -267,6 +267,9 @@ if (!ownsInstance) {
   ipcMain.handle("models:save-settings", (_event, input: unknown) => modelService().saveSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:test-connection", (_event, input: unknown) => modelService().testConnection(input));
   ipcMain.handle("models:generate-prototype", async (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => {
+    // Generation may stage immutable native resources, so it shares the trusted
+    // application-frame boundary used by the local artifact IPC methods.
+    artifactStorage(event);
     if (requestId !== undefined && (typeof requestId !== "string" || requestId.length > 100)) throw new Error("Generation request id is invalid.");
     const controller = new AbortController();
     const interactionIds = new Set<string>();
@@ -378,7 +381,7 @@ if (!ownsInstance) {
       CANVAS_ACCOUNT_ORIGIN, accountAccessToken, modelSettings, async (url) => { await shell.openExternal(url); },
       fetch, () => accountStore().state().account?.actorId,
     );
-    desktopModels = new DesktopModelService(modelSettings, fetch, accountModels, desktopCopilot, new ElectronHtmlAppInspector());
+    desktopModels = new DesktopModelService(modelSettings, fetch, accountModels, desktopCopilot, new ElectronHtmlAppInspector(), localSessions);
     localSessions.setActiveAccount(desktopAccounts.state().account?.actorId);
     installApplicationMenu();
     installNativeDownloads();

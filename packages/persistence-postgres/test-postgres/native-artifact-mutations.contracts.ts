@@ -56,7 +56,8 @@ export function registerNativeArtifactMutationContracts(harness: PostgresContrac
     const before = await counts(database);
     const wrongHash = structuredClone(request); wrongHash.document.resourceOrigins!.image!.source.contentHash = "different-content";
     await assert.rejects(mutations.mutate(wrongHash, context), { code: "artifact_resource_admission_failed" });
-    const wrongCamera = structuredClone(request); wrongCamera.document.resourceOrigins!.image!.camera.position[0] += 1;
+    const wrongCamera = structuredClone(request), camera = wrongCamera.document.resourceOrigins!.image!.camera;
+    assert.equal(camera.projection, "perspective"); if (camera.projection !== "perspective") throw new Error("Perspective fixture required"); camera.position[0] += 1;
     await assert.rejects(mutations.mutate(wrongCamera, context), { code: "artifact_resource_admission_failed" });
     const missingView = structuredClone(request); missingView.document.resourceOrigins!.image!.viewId = "missing";
     await assert.rejects(mutations.mutate(missingView, context), { code: "artifact_resource_admission_failed" });

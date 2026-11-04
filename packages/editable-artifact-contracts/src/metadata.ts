@@ -14,6 +14,7 @@ export const ARTIFACT_KINDS = Object.freeze(Object.keys(ARTIFACT_METADATA) as Ar
 export const ARTIFACT_CLIENT_CAPABILITIES: ArtifactClientCapabilities = Object.freeze({
   protocolVersion: 1,
   documentVersions: Object.freeze(Object.fromEntries(ARTIFACT_KINDS.map(kind => [kind, Object.freeze([1])]))),
+  sceneContentVersions: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
 });
 
 export function isArtifactKind(value: unknown): value is ArtifactKind {
@@ -35,6 +36,6 @@ export function nativeKindForIntent(intent: string): NativeGenerationKind | unde
   // An App about posters or 3D models is still an App. A 3D-styled poster is a Poster.
   if (/网站|网页|小程序|移动端|仪表盘|\b(?:app|website|webpage|dashboard|ui|interface)\b/i.test(intent)) return undefined;
   if (/海报|招贴|宣传单|\b(?:posters?|flyers?)\b/i.test(intent)) return "poster";
-  if (/3\s*d|三维|立体|\b(?:3-dimensional|three-dimensional|scene|glb|gltf)\b/i.test(intent)) return "scene";
+  if (/3\s*d|三维|立体|参数化(?:建模|模型|实体|零件|支架)|机械(?:装配|模型|零件|机构)|(?:装配|机构|空间)(?:建模|模型)|布尔建模|旋转体|\b(?:3-dimensional|three-dimensional|scene|glb|gltf|cad|stl|parametric\s+(?:model|solid|part|bracket)|mechanical\s+(?:assembly|model|part)|(?:assembly|mechanism)\s+model|(?:extruded|revolved)\s+(?:solid|part)|spatial\s+(?:layout|model)|clearance\s+analysis)\b/i.test(intent)) return "scene";
   return undefined;
 }

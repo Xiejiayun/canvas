@@ -5,3 +5,7 @@ packages:
 # Compiled exports must also reach consumers that use injected workspace copies.
 syncInjectedDepsAfterScripts:
   - build
+
+# Scene's Boolean kernel enforces cumulative work and allocation budgets.
+patchedDependencies:
+  '@jscad/modeling@2.13.0': patches/@jscad__modeling@2.13.0.patch

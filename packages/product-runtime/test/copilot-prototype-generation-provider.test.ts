@@ -112,6 +112,18 @@ function nativeInput(): NativeArtifactEditInput {
     editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "private-user-prompt", now: input.now };
 }
 
+test("Copilot stops resource staging failures without a repair turn or repeated uploads", async () => {
+  const sdk = mockSdk(); let uploads = 0;
+  const submission = { summary: "Create a product", operationsJson: JSON.stringify([{ type: "createQualityObject", alias: "product", name: "Product", parts: [{ key: "body", geometry: { type: "rounded-box", size: [.1, .2, .1], radius: .005 }, material: { preset: "walnut" } }] }]) };
+  sdk.onSend = async () => {
+    await sdk.invoke("submit_canvas_native_edit", submission);
+    await sdk.invoke("submit_canvas_native_edit", submission);
+    return undefined;
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).editNative({ ...nativeInput(), async stageResource() { uploads++; throw new Error("private storage diagnostic"); } }), { code: "generation_native_resource_unavailable" });
+  assert.equal(uploads, 1); assert.equal(sdk.messages.length, 1); await assertCleaned(sdk);
+});
+
 function nativeReviewInput(): NativeArtifactReviewInput {
   return { document: nativeInput().document, intent: "Show the complete room", selection: { kind: "scene", viewId: "default" },
     image: { mediaType: "image/png", base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6lWQAAAAASUVORK5CYII=", width: 1, height: 1 } };

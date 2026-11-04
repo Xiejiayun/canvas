@@ -67,6 +67,7 @@ export interface WorkspaceProductPort extends WorkspaceReadPort {
   readNativeGeneration?(generationId: string, actorId: string): Promise<ArtifactPlacementMutationResult | undefined>;
   commitNativeGeneration?(mutation: Extract<ArtifactPlacementMutation, { operation: "create" }>, capabilities: unknown, fence?: GenerationCommitFence, variant?: PrototypeVariantLineage): Promise<ArtifactPlacementMutationResult>;
   readNativeGenerationResource?(binding: ArtifactResourceBinding): Promise<AuthorizedArtifactResource>;
+  stageNativeGenerationResource?: NativeGenerationInput["stageResource"];
   generationRuns?: GenerationRunStore;
   readGenerationImage?: GenerationImageReader["readGenerationImage"];
   getProjectContextRevision(projectId: ID, revisionId: ID): Promise<ProjectContextRevision | undefined>;
@@ -1074,7 +1075,7 @@ export function createWorkspaceReadHandler(
         await execution.beforeCommit?.();
         execution.signal?.throwIfAborted();
         await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: checkpoint.nativeInput?.now ?? document.createdAt,
-          document, resources: nativeGenerationResources(document, checkpoint.nativeInput?.variantBase), placement: { placementId: ids.elementId, ...input.anchor, ...nativeGenerationSize(document.kind) } }, request.artifactCapabilities, execution.fence,
+          document, resources: nativeGenerationResources(document, checkpoint.nativeInput?.variantBase, checkpoint.nativeInput?.generatedResources), placement: { placementId: ids.elementId, ...input.anchor, ...nativeGenerationSize(document.kind) } }, request.artifactCapabilities, execution.fence,
           checkpoint.nativeInput === undefined ? undefined : nativeGenerationVariant(checkpoint.nativeInput, checkpoint.providerId));
         return nativeReceipt({ ...execution.run!, progress });
       });
@@ -1209,6 +1210,8 @@ export function createWorkspaceReadHandler(
             const base = nativeInput.variantBase;
             const bindings = base === undefined ? [] : nativeGenerationResources(base.document, base);
             const generated = await generateNativeArtifact(generationProvider, { ...nativeInput,
+              ...(products.stageNativeGenerationResource === undefined ? {} : { stageResource: products.stageNativeGenerationResource }),
+              ...(products.readNativeGenerationResource === undefined ? {} : { readResourceBinding: products.readNativeGenerationResource }),
               readResource: async resource => {
                 const binding = bindings.find(item => item.hash === resource.hash);
                 if (binding === undefined || products.readNativeGenerationResource === undefined) throw new Error("The pinned native resource is unavailable.");
@@ -1219,6 +1222,7 @@ export function createWorkspaceReadHandler(
               ...(nativeGenerationReviewer === undefined ? {} : { reviewer: nativeGenerationReviewer }),
               ...(execution.signal === undefined ? {} : { signal: execution.signal }), ...(execution.onProgress === undefined ? {} : { onProgress: execution.onProgress }), ...(onInteraction === undefined ? {} : { onInteraction }) });
             document = generated.document; providerId = generated.providerId; progress = generated.progress;
+            nativeInput = { ...nativeInput, generatedResources: generated.generatedResources };
           } catch (error) {
             if (execution.signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
             const failure = generationFailureDetails(error instanceof GenerationFailure ? error : new GenerationFailure("generation_artifact_invalid"));
@@ -1226,7 +1230,7 @@ export function createWorkspaceReadHandler(
           }
           await execution.beforeCommit?.();
           execution.signal?.throwIfAborted();
-          const saved = await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: nativeInput.now, document, resources: nativeGenerationResources(document, nativeInput.variantBase),
+          const saved = await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: nativeInput.now, document, resources: nativeGenerationResources(document, nativeInput.variantBase, nativeInput.generatedResources),
             placement: { placementId: ids.elementId, ...input.anchor, ...nativeGenerationSize(kind) } }, request.artifactCapabilities, execution.fence, nativeGenerationVariant(nativeInput, providerId));
           if (saved.placement === null || saved.revision === undefined || saved.artifact === undefined) throw new Error("Native generation was not placed.");
           return { statusCode: 201, body: { schemaVersion: 1, boardId: config.boardId, boardRevision: saved.boardRevision, contextRevisionId: snapshot!.document.contextRevisionId,

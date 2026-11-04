@@ -8,7 +8,7 @@ import { exportPosterContent, PosterExportReviewRequiredError, PosterTextExportE
 import { exportSceneContent, SceneExportError } from '@societas/scene-editor';
 import { inspectNativeContent } from './native-content-inspection.js';
 
-export type NativeBrowserResult = { ok: true; base64: string; mediaType: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number; contentInspection?: NativeContentInspection }
+export type NativeBrowserResult = { ok: true; base64: string; mediaType: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number; contentInspection?: NativeContentInspection; report?: import('@societas/editable-artifact-contracts').MeshExportReport }
   | { ok: false; code: string; message: string; details?: unknown };
 const base64 = (bytes: Uint8Array) => { let value = ''; for (let at = 0; at < bytes.length; at += 32768) value += String.fromCharCode(...bytes.subarray(at, at + 32768)); return btoa(value); };
 async function digest(value: unknown): Promise<string> {
@@ -40,12 +40,16 @@ async function render(input: NativeRenderRequest): Promise<NativeBrowserResult> 
       return { ok: true, base64: base64(bytes), ...metadata, ...(contentInspection === undefined ? {} : { contentInspection }), fontSetHash: await digest({ builtinFonts: BUILTIN_FONTS, textRuntime: textRuntime.identity, fontSources: saved.content.scene.schemaVersion === 4 ? saved.content.scene.fontSources : {} }) };
     }
     if (input.kind === 'scene' && saved.kind === 'scene' && input.format !== 'scene') {
-      const result = await exportSceneContent(saved.content, read, input.format === 'png' ? { format: 'png', ...input.options } : { format: 'glb' });
+      const result = await exportSceneContent(saved.content, read, input.format === 'png' ? { format: 'png', ...input.options } : { format: input.format });
       if (result.bytes.length > input.maxOutputBytes) throw new Error('Native export exceeded maxOutputBytes.');
       const { bytes, ...metadata } = result;
       let contentInspection: NativeContentInspection | undefined;
       if (input.inspectContent && input.format === 'png') {
         const empty = structuredClone(saved.content); empty.scene.nodes = {};
+        // Clearing rendered objects must also clear references that become invalid.
+        if ('components' in empty.scene) empty.scene.components = {};
+        if ('componentFrames' in empty.scene) { empty.scene.componentFrames = {}; empty.scene.joints = {}; empty.scene.fixedInstances = []; }
+        if ('clearanceZones' in empty.scene) empty.scene.clearanceZones = [];
         contentInspection = await inspectNativeContent(bytes, (await exportSceneContent(empty, read, { format: 'png', ...input.options })).bytes);
       }
       return { ok: true, base64: base64(bytes), ...metadata, ...(contentInspection === undefined ? {} : { contentInspection }) };

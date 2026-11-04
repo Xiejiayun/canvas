@@ -10,7 +10,7 @@ const bytes = new Uint8Array(readFileSync(new URL('./fixtures/hierarchy-box.glb'
 const context: SceneContext = {placementId: 'placement-a', revisionId: 'revision-a', readOnly: false, title: 'Scene'};
 const sessions: SceneSession[] = [];
 function deferred<T>() {let resolve!: (value: T) => void; const promise = new Promise<T>(done => {resolve = done;}); return {promise, resolve};}
-function fixture(document = createEmptyDocument(), options: {context?: SceneContext; draft?: SceneEditorDraft} = {}) {
+function fixture(document: SceneDocument = createEmptyDocument(), options: {context?: SceneContext; draft?: SceneEditorDraft} = {}) {
   const resources = new Map<string, Uint8Array>();
   const host: SceneEditorHost = {
     resolveResource: vi.fn(async reference => {const result = resources.get(reference.hash); if (!result) throw new Error('test resource offline'); return result.slice();}),
@@ -27,6 +27,39 @@ function rename(session: SceneSession, name: string) {session.apply([{type: 'upd
 afterEach(() => {for (const session of sessions.splice(0)) session.dispose(); vi.useRealTimers(); vi.restoreAllMocks();});
 
 describe('Canvas native Scene session', () => {
+  it('upgrades to complete modeling as an undoable draft and preserves the formal legacy base', async () => {
+    const legacy = createDeskDocument(), {session, host} = fixture(legacy);
+    session.upgradeToLatest(); expect(session.state.document.version).toBe(10); expect(session.profile).toBe('space');
+    expect(session.state.document.scene.nodes).toEqual(legacy.scene.nodes); expect(host.saveContent).not.toHaveBeenCalled();
+    session.undo(); expect(session.state.document).toEqual(legacy); session.redo();
+    const draft = session.captureDraft(), reopened = fixture(legacy, {draft}); await reopened.session.restoreDraft();
+    expect(reopened.session.state.document).toEqual(session.state.document); expect(reopened.session.profile).toBe('space');
+    await reopened.session.save(); expect(reopened.session.state.baseRevisionId).toBe('revision-b');
+    expect(vi.mocked(reopened.host.saveContent).mock.calls[0]![0].version).toBe(10);
+    reopened.session.undo(); expect(reopened.session.state.document).toEqual(legacy);
+  });
+  it('keeps unapplied forms pending after a field blur and refuses object switching', async () => {
+    const {session, host} = fixture(createDeskDocument()), owner = {}, ids = Object.keys(session.state.document.scene.nodes);
+    session.select([ids[0]!]); session.setPendingForm(owner, true); session.pendingInput = true; session.pendingInput = false;
+    expect(session.pendingInput).toBe(true); session.select([ids[1]!]); expect(session.state.selected).toEqual([ids[0]]);
+    await expect(session.save()).rejects.toThrow('完成输入'); expect(() => session.captureDraft()).toThrow('完成输入');
+    expect(host.saveContent).not.toHaveBeenCalled(); session.setPendingForm(owner, false); expect(session.pendingInput).toBe(false);
+    session.select([ids[1]!]); expect(session.state.selected).toEqual([ids[1]]);
+  });
+  it('suspends writes after an unsupported external contract and resumes only on a valid context', () => {
+    const {session} = fixture(createDeskDocument()), original = session.state.document;
+    expect(() => session.acceptExternal({...original, version: 99} as unknown as SceneDocument, context)).toThrow();
+    expect(session.state.readOnly).toBe(true); expect(session.state.document).toBe(original);
+    expect(() => session.upgradeToLatest()).toThrow();
+    session.acceptExternal(original, context); expect(session.state.readOnly).toBe(false); session.upgradeToLatest();
+    expect(session.state.document.version).toBe(10);
+  });
+  it('expires asynchronous recovery when only trusted host context changes', async () => {
+    const {session} = fixture(), gate = deferred<ArrayBuffer>();
+    const loading = session.importFile({name: 'model.glb', size: bytes.length, arrayBuffer: () => gate.promise} as File);
+    session.acceptExternal(session.state.document, {...context, title: 'Updated host'}); gate.resolve(ownBuffer(bytes));
+    await expect(loading).rejects.toThrow('读取期间'); expect(Object.keys(session.state.document.scene.assets)).toHaveLength(0);
+  });
   it('journals an offline GLB without upload and restores original bytes before online CAS', async () => {
     const first = fixture(); await first.session.importFile(file()); await first.session.backup();
     const [projection, meta] = vi.mocked(first.host.saveDraft).mock.calls.at(-1)!;
