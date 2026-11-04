@@ -61,7 +61,8 @@ try {
   await page.getByRole('button', {name: '保存', exact: true}).click(); await page.waitForFunction(() => Object.keys(globalThis.sceneBrowserTest.value().content.scene.assets).length === 1);
   await switchPlacement(0); await page.getByRole('button', {name: '选择 未保存草稿', exact: true}).click();
   assert.equal(await name.inputValue(), '未保存草稿'); await page.getByRole('button', {name: '保存', exact: true}).click();
-  await page.evaluate(() => globalThis.sceneBrowserTest.setReadOnly(true)); await page.waitForFunction(() => globalThis.document.querySelector('.save-button')?.disabled);
+  // A clean document already disables Save; wait for the requested permission state.
+  await page.evaluate(() => globalThis.sceneBrowserTest.setReadOnly(true)); await page.locator('.viewport-badges').getByText(/^只读 · /).waitFor();
   assert.equal(await name.isDisabled(), true); await page.getByTestId('close-editor').click(); await page.locator('.canvas-scene-preview canvas').waitFor(); await page.getByTestId('reopen-editor').click(); await ready();
   assert.equal(await page.getByRole('button', {name: '添加', exact: true}).isDisabled(), true); await page.evaluate(() => globalThis.sceneBrowserTest.setReadOnly(false));
   await page.setViewportSize({width: 540, height: 850}); await page.getByRole('button', {name: '对象', exact: true}).click(); await page.getByRole('button', {name: '选择 未保存草稿', exact: true}).click();

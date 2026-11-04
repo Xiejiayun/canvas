@@ -65,6 +65,18 @@ try {
   check("real preload/main IPC and copied WASM admit an uploaded font; forged metadata rejected");
   await page.reload(); await openScene();
   await expectSaveBadge(false);
+  const reviewPanel = () => page.locator(".native-user-review");
+  await reviewPanel().locator("summary").click();
+  await reviewPanel().getByRole("button", { name: "标记可用", exact: true }).click();
+  await page.waitForFunction(() => window.document.querySelector(".native-user-review summary")?.textContent?.includes("我的验收 · 可用"));
+  const firstDecision = await page.evaluate(async revisionId => {
+    const request = { sessionId: "native-smoke", artifactId: "offline-scene", revisionId };
+    let forgedRejected = false;
+    try { await window.canvasDesktop.artifacts.getUserReview({ ...request, actorId: "cloud-owner" }); } catch { forgedRejected = true; }
+    return { state: await window.canvasDesktop.artifacts.getUserReview(request), forgedRejected };
+  }, created.scene.revision.revisionId);
+  assert.equal(firstDecision.forgedRejected, true); assert.equal(firstDecision.state.latest.decision, "ready"); assert.equal(firstDecision.state.latest.actorId, "desktop:local");
+  await reviewPanel().locator("summary").click();
   await page.getByLabel("导入模型文件", { exact: true }).setInputFiles(join(root, "packages/scene-core/test/fixtures/hierarchy-box.glb"));
   await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "true");
   await expectSaveBadge(true);
@@ -88,6 +100,11 @@ try {
   });
   await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "false");
   await expectSaveBadge(false);
+  await page.waitForFunction(() => window.document.querySelector(".native-user-review summary")?.textContent?.includes("待验收"));
+  await reviewPanel().locator("summary").click();
+  await reviewPanel().getByLabel("验收备注", { exact: true }).fill("Review the imported GLB");
+  await reviewPanel().getByRole("button", { name: "需要修改", exact: true }).click();
+  await page.waitForFunction(() => window.document.querySelector(".native-user-review summary")?.textContent?.includes("需要修改"));
   await page.screenshot({ path: join(output, "reopened-scene-saved-offline.png") });
   check("full process restart restores native GLB draft; editor commits formal revision offline");
   check("workspace badge distinguishes persisted local canvas from restored unsaved editor, then clears after SQLite save");
@@ -131,6 +148,11 @@ try {
   check("Home renders GLB and uploaded-font covers from separate session IPC stores, survives process restart and opens the selected card by keyboard");
   await openScene();
   await expectSaveBadge(false);
+  await page.waitForFunction(() => window.document.querySelector(".native-user-review summary")?.textContent?.includes("需要修改"));
+  const savedReview = await page.evaluate(async revisionId => window.canvasDesktop.artifacts.getUserReview({ sessionId: "native-smoke", artifactId: "offline-scene", revisionId }), persisted.revisions.items[0].revisionId);
+  assert.equal(savedReview.latest.note, "Review the imported GLB");
+  assert.equal(savedReview.latest.actorId, "desktop:local");
+  check("offline personal reviews bind saved revisions, reject forged actors and survive a full restart without cloud identity");
   await page.getByRole("button", { name: "从已保存版本创建海报", exact: true }).click();
   await page.getByRole("dialog", { name: "海报编辑器", exact: true }).waitFor({ timeout: 60000 });
   await page.locator(".canvas-poster-editor").waitFor({ timeout: 60000 });
@@ -146,6 +168,9 @@ try {
   });
   assert.equal(derived.origin.source.artifactId, "offline-scene"); assert.equal(derived.origin.source.revisionId, persisted.revisions.items[0].revisionId);
   assert.equal(derived.origin.imageHash, derived.resource.hash); assert.equal(derived.png.width, 1600); assert.equal(derived.png.height, 1200);
+  await reviewPanel().locator("summary").click();
+  await reviewPanel().getByRole("button", { name: "标记可用", exact: true }).click();
+  await page.waitForFunction(() => window.document.querySelector(".native-user-review summary")?.textContent?.includes("可用"));
   await page.screenshot({ path: join(output, "scene-derived-poster-offline.png") });
   check("native UI renders the saved GLB Scene to a real 1600x1200 PNG, commits Poster and displays immutable source provenance offline");
   await closeWindow(); await launch();
@@ -154,9 +179,11 @@ try {
     await api.artifacts.mutate({ sessionId: "native-smoke", mutation: { operation: "remove", mutationId: "remove-render-source", clientTimestamp: new Date().toISOString(), target: { placementId: scene.id, artifactId: scene.artifactId, revisionId: scene.artifactRevisionId, elementRevision: scene.elementRevision } } });
     const revision = await api.artifacts.getRevision({ sessionId: "native-smoke", artifactId: derived.artifactId, revisionId: derived.revisionId });
     const bytes = await api.artifacts.readResource({ sessionId: "native-smoke", resource: derived.resource, source: { kind: "revision", artifactId: derived.artifactId, revisionId: derived.revisionId } });
-    return { origin: Object.values(revision.revision.document.resourceOrigins)[0], bytes: bytes.length };
+    return { origin: Object.values(revision.revision.document.resourceOrigins)[0], bytes: bytes.length,
+      review: await api.artifacts.getUserReview({ sessionId: "native-smoke", artifactId: derived.artifactId, revisionId: derived.revisionId }) };
   }, derived);
   assert.deepEqual(retained.origin, derived.origin); assert.equal(retained.bytes, derived.png.bytes);
+  assert.equal(retained.review.latest.decision, "ready"); assert.equal(retained.review.latest.actorId, "desktop:local");
   check("derived Poster PNG and exact Scene source metadata survive a full restart and removal of the source placement");
   assert.deepEqual(report.pageErrors, []); assert.deepEqual(report.consoleErrors, []); assert.deepEqual(report.networkRequests, []);
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));

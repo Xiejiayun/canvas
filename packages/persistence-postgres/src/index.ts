@@ -258,3 +258,5 @@ export type {
 export { assertActiveWorkflowRunLease } from "./workflow-run-store.js";
 export { NativeExportStoreError, PostgresNativeExportStore, nativeExportHash } from "./native-export-store.js";
 export type { NativeExportActor, NativeExportAuthorization, NativeExportClaim, NativeExportSource, NativeExportStoreOptions } from "./native-export-store.js";
+export { PostgresNativeUserReviewStore, NativeUserReviewStoreError } from "./native-user-review-store.js";
+export type { NativeUserReviewActor, NativeUserReviewStoreOptions } from "./native-user-review-store.js";

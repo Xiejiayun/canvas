@@ -9,7 +9,7 @@ import type {
 export interface BrowserModelConnectionClient extends ModelConnectionApi {
   configured(): boolean;
   generationConnection(): DesktopModelSettingsDraft;
-  setAccountEnabled(enabled: boolean): void;
+  setAccountEnabled(enabled: boolean, actorId?: string): void;
 }
 
 export async function saveModelConnection(
@@ -52,7 +52,21 @@ function responseError(body: unknown, fallback: string): Error {
 export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fetch, options: { development?: boolean } = {}): BrowserModelConnectionClient {
   let saved: DesktopModelSettingsDraft | undefined;
   let accountEnabled = false;
+  let accountActorId: string | undefined;
+  let accountEpoch = 0;
+  // A read taken before/during a write cannot restore an older cached version.
+  // Write epochs also fence late receipts after a newer dialog saves or removes.
+  let accountMutationEpoch = 0;
   let account: AccountModelSettings | undefined;
+  const changedConnection = () => new Error("The model connection changed while this request was pending. Reopen settings to read its saved state.");
+  const currentAccount = (reading = false) => {
+    const epoch = accountEpoch;
+    const mutationEpoch = accountMutationEpoch;
+    return () => {
+      if (epoch !== accountEpoch) throw new Error("The active account changed. Reopen model settings and try again.");
+      if (reading && mutationEpoch !== accountMutationEpoch) throw changedConnection();
+    };
+  };
   const accountRequest = async (path: string, init?: RequestInit): Promise<Response> => {
     const response = await fetchImpl(path, init);
     if (response.status === 404 && init === undefined) return response;
@@ -76,7 +90,15 @@ export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fet
     };
   };
   return {
-    setAccountEnabled(enabled) { accountEnabled = enabled; if (!enabled) account = undefined; },
+    setAccountEnabled(enabled, actorId) {
+      const nextActorId = enabled ? actorId : undefined;
+      if (accountEnabled !== enabled || accountActorId !== nextActorId) {
+        accountEpoch += 1;
+        account = undefined;
+      }
+      accountEnabled = enabled;
+      accountActorId = nextActorId;
+    },
     configured: () => accountEnabled ? account !== undefined : saved !== undefined && saved.model.trim() !== "" && saved.baseUrl.trim() !== "",
     generationConnection() {
       if (saved === undefined) throw new Error("Configure and save a model connection before generating.");
@@ -84,8 +106,11 @@ export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fet
     },
     async getSettings() {
       if (accountEnabled) {
+        const assertCurrent = currentAccount(true);
         const response = await accountRequest("/api/account/model-connection");
-        account = response.status === 404 ? undefined : (await response.json() as { connection: AccountModelSettings }).connection;
+        const connection = response.status === 404 ? undefined : (await response.json() as { connection: AccountModelSettings }).connection;
+        assertCurrent();
+        account = connection;
         return structuredClone(account ?? EMPTY_SETTINGS);
       }
       if (saved === undefined) return structuredClone(EMPTY_SETTINGS);
@@ -98,6 +123,7 @@ export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fet
       };
     },
     async testConnection(draft) {
+      const assertCurrent = currentAccount(true);
       const connection = resolvedDraft(draft);
       const path = accountEnabled
         ? "/api/account/model-connection/test"
@@ -110,6 +136,7 @@ export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fet
         body: JSON.stringify({ connection }),
       });
       const body = await response.json() as DesktopModelConnectionResult | unknown;
+      assertCurrent();
       if (!response.ok) throw responseError(body, `Model connection test failed (${response.status}).`);
       return body as DesktopModelConnectionResult;
     },
@@ -132,33 +159,43 @@ export function createBrowserModelConnectionClient(fetchImpl: typeof fetch = fet
     },
     async getAccountSettings() {
       if (!accountEnabled) return undefined;
+      const assertCurrent = currentAccount(true);
       const response = await accountRequest("/api/account/model-connection");
-      if (response.status === 404) {
-        account = undefined;
-        return undefined;
-      }
-      account = (await response.json() as { connection: AccountModelSettings }).connection;
+      const connection = response.status === 404 ? undefined : (await response.json() as { connection: AccountModelSettings }).connection;
+      assertCurrent();
+      account = connection;
       return structuredClone(account);
     },
     async saveAccountSettings(draft) {
       if (!accountEnabled) throw new Error("Sign in before saving a model connection to your account.");
+      const assertCurrent = currentAccount();
+      const mutationEpoch = ++accountMutationEpoch;
       const connection = resolvedDraft(draft);
       const response = await accountRequest("/api/account/model-connection", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ expectedVersion: account?.version ?? 0, connection }),
       });
-      account = (await response.json() as { connection: AccountModelSettings }).connection;
+      const savedAccount = (await response.json() as { connection: AccountModelSettings }).connection;
+      assertCurrent();
+      if (mutationEpoch !== accountMutationEpoch) throw changedConnection();
+      account = savedAccount;
+      accountMutationEpoch += 1;
       return structuredClone(account);
     },
     async removeAccountSettings() {
       if (!accountEnabled || account === undefined) return;
+      const assertCurrent = currentAccount();
+      const mutationEpoch = ++accountMutationEpoch;
       await accountRequest("/api/account/model-connection", {
         method: "DELETE",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ expectedVersion: account.version }),
       });
+      assertCurrent();
+      if (mutationEpoch !== accountMutationEpoch) throw changedConnection();
       account = undefined;
+      accountMutationEpoch += 1;
     },
   };
 }

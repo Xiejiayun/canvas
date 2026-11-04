@@ -10,3 +10,4 @@ export * from "./native-artifact-edits.js";
 export { createSourcePolicy } from "./scene-source-policy.js";
 export * from "./resource-origins.js";
 export * from "./native-exports.js";
+export * from "./native-user-review.js";

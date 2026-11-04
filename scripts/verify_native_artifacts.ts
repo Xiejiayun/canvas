@@ -12,7 +12,7 @@ import type { Browser } from "../apps/browser-runner/node_modules/playwright/ind
 import { createProductServer, type ProductApiHandlers } from "../apps/product/src/server/app.js";
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
-import { ARTIFACT_CLIENT_CAPABILITIES, collectArtifactResourceRefs, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type EditableArtifactRevisionRecord, type NativeArtifactDocument } from "../packages/editable-artifact-contracts/src/index.js";
+import { ARTIFACT_CLIENT_CAPABILITIES, collectArtifactResourceRefs, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type EditableArtifactRevisionRecord, type NativeArtifactDocument, type NativeUserReviewState } from "../packages/editable-artifact-contracts/src/index.js";
 import { createDeskDocument, migrateToSpace } from "../packages/scene-core/src/index.js";
 import { enclosureFixture } from "../packages/scene-core/test/doctype-scene/boolean-fixtures.js";
 import { triangleFixture } from "../packages/scene-core/test/glb-fixtures.js";
@@ -144,6 +144,13 @@ async function main() {
     await expectSaveBadge(false);
     await page.screenshot({ path: resolve(output, "01-mixed-canvas.png") });
     await openScene("scene-A");
+    const personalReview = (artifactId: string, revisionId: string) => api<NativeUserReviewState>(`/native-user-reviews?${new URLSearchParams({ artifactId, revisionId })}`);
+    const reviewPanel = () => page.locator(".native-user-review");
+    await reviewPanel().locator("summary").click();
+    await reviewPanel().getByRole("button", { name: "标记可用", exact: true }).click();
+    const initialDecision = await until(() => personalReview(scene.prototypeId, initialRevision.revisionId), value => value.latest?.decision === "ready", "Scene user decision is durably stored");
+    assert.equal(initialDecision.latest!.actorId, owner.actorId); assert.equal(initialDecision.sourceContentHash, initialRevision.contentHash);
+    await reviewPanel().locator("summary").click();
     const triangle = triangleFixture().bytes;
     await page.getByLabel("导入模型文件", { exact: true }).setInputFiles({ name: "triangle.glb", mimeType: "model/gltf-binary", buffer: Buffer.from(triangle) });
     await page.getByRole("button", { name: "选择 Triangle", exact: true }).waitFor();
@@ -157,6 +164,13 @@ async function main() {
     const afterSave = await until(read, value => value.prototypes.find(item => item.elementId === "scene-A")?.revision.revisionId !== initialRevision.revisionId, "Scene A advances");
     await expectSaveBadge(false);
     const saved = afterSave.prototypes.find(item => item.elementId === "scene-A")!.revision;
+    assert.equal((await personalReview(scene.prototypeId, saved.revisionId)).latest, null, "A new saved revision cannot inherit acceptance");
+    await page.locator(`.native-user-review[data-review-revision="${saved.revisionId}"]`).waitFor();
+    await reviewPanel().locator("summary").click();
+    await reviewPanel().getByLabel("验收备注", { exact: true }).fill("Check the imported model placement");
+    await reviewPanel().getByRole("button", { name: "需要修改", exact: true }).click();
+    const savedDecision = await until(() => personalReview(scene.prototypeId, saved.revisionId), value => value.latest?.decision === "needs_changes", "Scene revision-specific change request persists");
+    await reviewPanel().locator("summary").click();
     assert.equal(afterSave.prototypes.length, 4);
     assert.equal(afterSave.prototypes.find(item => item.elementId === "scene-B")!.revision.revisionId, initialRevision.revisionId);
     assert.equal(afterSave.prototypes.filter(item => item.revision.artifactId === scene.prototypeId && item.revision.revisionId === initialRevision.revisionId).length, 2);
@@ -188,6 +202,12 @@ async function main() {
     await page.getByRole("button", { name: "选择 Triangle", exact: true }).waitFor();
     await page.getByRole("button", { name: "选择 Durable scene revision 2", exact: true }).waitFor();
     await expectSaveBadge(false);
+    assert.deepEqual((await personalReview(scene.prototypeId, saved.revisionId)).latest, savedDecision.latest);
+    assert.deepEqual((await personalReview(scene.prototypeId, initialRevision.revisionId)).latest, initialDecision.latest);
+    await reviewPanel().locator("summary").click();
+    await reviewPanel().getByRole("button", { name: "撤回我的验收", exact: true }).click();
+    await until(() => personalReview(scene.prototypeId, saved.revisionId), value => value.latest?.decision === "withdrawn", "User withdraws only their saved revision decision");
+    report.nativeUserReview = { immutableSource: true, newVersionUnreviewed: true, survivedRuntimeAndBrowserRestart: true, withdrawal: true };
     await closeEditor();
     await openScene("scene-B");
     assert.equal(await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).count(), 0);
@@ -214,6 +234,12 @@ async function main() {
     await until(read, value => value.prototypes.find(item => item.elementId === "poster-P")?.revision.revisionId !== posterCreated.revision!.revisionId, "Poster save commits");
     await expectSaveBadge(false);
     await checkpoint("workspace-save-status-follows-drafts-and-durable-revisions");
+    const posterRevision = (await read()).prototypes.find(item => item.elementId === "poster-P")!.revision;
+    await page.locator(`.native-user-review[data-review-revision="${posterRevision.revisionId}"]`).waitFor();
+    await reviewPanel().locator("summary").click();
+    await reviewPanel().getByRole("button", { name: "标记可用", exact: true }).click();
+    await until(() => personalReview(poster.prototypeId, posterRevision.revisionId), value => value.latest?.decision === "ready", "Poster review uses its saved revision");
+    await reviewPanel().locator("summary").click();
     await page.screenshot({ path: resolve(output, "02-poster-editor.png") });
     await closeEditor();
     await page.getByRole("button", { name: "Project resources", exact: true }).first().click();
@@ -599,6 +625,15 @@ async function main() {
     if (modeling.document.kind !== "scene") throw new Error("Scene modeling kind changed");
     assert.equal(modeling.document.content.scene.views["default"]!.projection, "orthographic");
     assert.deepEqual(collectArtifactResourceRefs(modeling.document), collectArtifactResourceRefs(legacyModelingBase.document));
+    const legacyModelingReview = await personalReview(legacyModelingBase.artifactId, legacyModelingBase.revisionId);
+    assert.equal((await personalReview(modeling.artifactId, modeling.revisionId)).latest, null, "The upgraded Scene revision requires its own personal review");
+    await page.locator(`.native-user-review[data-review-revision="${modeling.revisionId}"]`).waitFor();
+    await reviewPanel().locator("summary").click();
+    await reviewPanel().getByRole("button", { name: "标记可用", exact: true }).click();
+    const modelingReview = await until(() => personalReview(modeling.artifactId, modeling.revisionId), value => value.latest?.decision === "ready", "Scene v10 review is durably stored");
+    assert.equal(modelingReview.sourceContentHash, modeling.contentHash);
+    assert.deepEqual(await personalReview(legacyModelingBase.artifactId, legacyModelingBase.revisionId), legacyModelingReview);
+    await until(async () => reviewPanel().locator("summary").innerText(), value => value.includes("可用"), "Scene v10 review readback finishes");
     await closeEditor();
     const legacyCapabilities = { protocolVersion: 1, documentVersions: ARTIFACT_CLIENT_CAPABILITIES.documentVersions };
     const legacyWrite = await fetch(`${backend}/api/projects/${config.projectId}/artifact-mutations?boardId=${config.boardId}`, {
@@ -642,11 +677,13 @@ async function main() {
     assert.deepEqual((await read()).prototypes.find(item => item.elementId === "scene-A")!.revision, modeling);
     assert.equal(await page.getByRole("button", { name: "启用完整建模", exact: true }).count(), 0);
     await page.getByRole("heading", { name: "空间原型", exact: true }).waitFor();
+    assert.deepEqual(await personalReview(modeling.artifactId, modeling.revisionId), modelingReview);
+    await until(async () => reviewPanel().locator("summary").innerText(), value => value.includes("可用"), "Scene v10 review survives runtime restart");
     const historicalModel = await sdk.getResourceRevision(config.projectId, legacyModelingBase.artifactId, legacyModelingBase.revisionId);
     assert.deepEqual((historicalModel["revision"] as unknown as EditableArtifactRevisionRecord).document, legacyModelingBase.document);
     await page.screenshot({ path: resolve(output, "10-complete-scene-modeling.png") }); await closeEditor();
     report.completeSceneModeling = { revisionId: modeling.revisionId, legacyRevisionId: legacyModelingBase.revisionId, legacyWriteDenied: true,
-      restartEquality: true, orthographicCamera: true, uncertifiedStlRejected: true, enclosureRevisionId: enclosure.revision!.revisionId, exports: modelingExports };
+      restartEquality: true, orthographicCamera: true, personalReviewRestartEquality: true, reviewId: modelingReview.latest!.reviewId, uncertifiedStlRejected: true, enclosureRevisionId: enclosure.revision!.revisionId, exports: modelingExports };
     await checkpoint("scene-v10-upgrade-capability-save-exports-and-restart");
     assert.deepEqual(errors, [], "No uncaught browser runtime errors");
     Object.assign(report, { status: "passed", sourceRevision: initialRevision.revisionId, savedRevision: saved.revisionId, resourceHash: resource.hash, historicalForkArtifact: fork.revision.artifactId, derivedPoster: converted.revision.artifactId, derivedSourceRevision: origin.source.revisionId, derivedPngHash: origin.imageHash, aiSceneRevision: aiScene.revisionId, modelHttpCalls: modelHttp.calls.length, sdkRealHttp: true, nativeRunnerRealHttp: true, fixedRevisionCardPreviews: true, exported, finalPlacementCount: (await read()).prototypes.length });
