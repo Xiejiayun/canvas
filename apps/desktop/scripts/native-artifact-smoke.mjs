@@ -8,7 +8,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), output = join(root, "output/desktop-native-artifacts");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), output = resolve(process.env.CANVAS_NATIVE_DESKTOP_OUTPUT ?? join(root, "output/desktop-native-artifacts"));
 const require = createRequire(join(root, "apps/desktop/package.json")), runner = createRequire(join(root, "apps/browser-runner/package.json"));
 const { _electron: electron } = runner("playwright"), { build } = createRequire(require.resolve("tsup"))("esbuild");
 await mkdir(output, { recursive: true });
@@ -91,6 +91,35 @@ try {
   });
   assert.equal(persisted.version, 2); assert.deepEqual(persisted.magic, [103, 108, 84, 70]); assert.equal(persisted.revisions.items.length, 2);
   check("second process restart reads committed GLB bytes and immutable revision history");
+  const coverPoster = await page.evaluate(async ({ coverPoster: fontPoster, uploads }) => {
+    const api = window.canvasDesktop, sessionId = "native-cover-poster";
+    await api.sessions.save({ sessionId, snapshot: { projectId: "native-cover-project", projectName: "Separate uploaded-font poster", intent: "Saved Home cover", prototypes: [], frames: [], conversations: [] } });
+    for (const upload of uploads) await api.artifacts.stageResource({ sessionId, ...upload, bytes: new Uint8Array(upload.bytes) });
+    return api.artifacts.mutate({ sessionId, mutation: { operation: "create", mutationId: "cover-poster", clientTimestamp: new Date().toISOString(), document: fontPoster,
+      placement: { placementId: "cover-poster", x: 0, y: 0, width: 420, height: 300 }, resources: uploads.map(upload => ({ hash: upload.resource.hash, source: { kind: "upload", uploadId: upload.uploadId } })) } });
+  }, fixtures);
+  await page.reload();
+  const waitHomeCover = async (title, revisionId) => {
+    const card = page.locator(`.home-recent-card[title="${title}"]`); await card.scrollIntoViewIfNeeded();
+    await page.waitForFunction(({ title, revisionId }) => {
+      const image = window.document.querySelector(`.home-recent-card[title="${title}"] .recent-card-native-cover img`);
+      return image?.complete && image.naturalWidth > 1 && image.dataset.revisionId === revisionId;
+    }, { title, revisionId }, { timeout: 60000 });
+  };
+  await waitHomeCover("Native artifact smoke", persisted.revisions.items[0].revisionId);
+  await waitHomeCover("Separate uploaded-font poster", coverPoster.revision.revisionId);
+  await page.screenshot({ path: join(output, "native-home-two-session-covers.png") });
+  await closeWindow(); await launch();
+  await waitHomeCover("Native artifact smoke", persisted.revisions.items[0].revisionId);
+  await waitHomeCover("Separate uploaded-font poster", coverPoster.revision.revisionId);
+  const posterCard = page.locator('.home-recent-card[title="Separate uploaded-font poster"]');
+  await posterCard.focus(); await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Open Poster", exact: true }).click();
+  await page.getByRole("dialog", { name: "海报编辑器", exact: true }).waitFor({ timeout: 60000 });
+  await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+  await waitHomeCover("Native artifact smoke", persisted.revisions.items[0].revisionId);
+  check("Home renders GLB and uploaded-font covers from separate session IPC stores, survives process restart and opens the selected card by keyboard");
   await openScene();
   await page.getByRole("button", { name: "从已保存版本创建海报", exact: true }).click();
   await page.getByRole("dialog", { name: "海报编辑器", exact: true }).waitFor({ timeout: 60000 });

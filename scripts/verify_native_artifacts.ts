@@ -538,11 +538,35 @@ async function main() {
         await page.screenshot({ path: resolve(output, `09-${kind}-variant-${index}-reopened.png`) });
         await closeEditor();
       }
+      await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+      const homeCard = page.locator(`.home-recent-card[title="Saved ${kind} variants"]`);
+      const cover = homeCard.locator(".recent-card-native-cover img");
+      await homeCard.scrollIntoViewIfNeeded();
+      await page.waitForFunction(({ title, revisionId }) => {
+        const image = document.querySelector(`.home-recent-card[title="${title}"] .recent-card-native-cover img`);
+        return image instanceof HTMLImageElement && image.complete && image.naturalWidth > 1 && image.dataset.revisionId === revisionId;
+      }, { title: `Saved ${kind} variants`, revisionId: original.revision.revisionId }, { timeout: 60_000 });
+      const homeCoverHash = createHash("sha256").update(await cover.screenshot()).digest("hex");
+      await page.screenshot({ path: resolve(output, `10-${kind}-saved-home-cover.png`) });
+      // A fresh page exercises App's catalog and session loading, not the open Canvas state.
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await cover.waitFor({ timeout: 60_000 });
+      await page.waitForFunction(title => {
+        const image = document.querySelector(`.home-recent-card[title="${title}"] .recent-card-native-cover img`);
+        return image instanceof HTMLImageElement && image.complete && image.naturalWidth > 1;
+      }, `Saved ${kind} variants`);
+      assert.equal(await cover.getAttribute("data-revision-id"), original.revision.revisionId);
+      assert.equal(createHash("sha256").update(await cover.screenshot()).digest("hex"), homeCoverHash, "Reload preserves the actual saved Home cover");
+      await homeCard.focus(); await page.keyboard.press("Enter");
+      if (kind === "poster") await openPoster(original.elementId); else await openScene(original.elementId);
+      assert.equal(new URL(page.url()).searchParams.get("canvasId"), canvasId);
+      await closeEditor();
       assert.equal(modelHttp.calls.length, callsBefore + 2, "Reopening does not generate another variant");
       nativeVariants.push({ kind, canvasId, sourceRevisionId: sourceRevision.revisionId, variants: variants.map(item => ({ artifactId: item.revision.artifactId, revisionId: item.revision.revisionId, lineage: item.revision.variant })), resourceHashes: source.resources.map(item => item.resource.hash) });
       await checkpoint(`${kind}-two-model-variants-preserve-real-resources-and-reopen-after-restart`);
     }
     report.nativeVariants = nativeVariants;
+    report.nativeHomeCovers = { savedResources: true, exactRevision: true, reload: true, keyboardOpen: true };
     assert.deepEqual(errors, [], "No uncaught browser runtime errors");
     Object.assign(report, { status: "passed", sourceRevision: initialRevision.revisionId, savedRevision: saved.revisionId, resourceHash: resource.hash, historicalForkArtifact: fork.revision.artifactId, derivedPoster: converted.revision.artifactId, derivedSourceRevision: origin.source.revisionId, derivedPngHash: origin.imageHash, aiSceneRevision: aiScene.revisionId, modelHttpCalls: modelHttp.calls.length, sdkRealHttp: true, nativeRunnerRealHttp: true, fixedRevisionCardPreviews: true, exported, finalPlacementCount: (await read()).prototypes.length });
     await checkpoint("native-resource-browser-acceptance-passed");
