@@ -15,16 +15,31 @@ export class NativeArtifactEditValidationError extends TypeError {
   }
 }
 
-function operationValidationError(error: unknown): NativeArtifactEditValidationError {
+export type NativeArtifactRejectedEdit = { readonly operationsJson: string } | { readonly omitted: true };
+const MAX_REJECTED_OPERATIONS_LENGTH = 128_000;
+// Rejected model data is available only to the same in-process retry. It must not
+// become enumerable error metadata, public failure text or a durable checkpoint.
+const rejectedEdits = new WeakMap<NativeArtifactEditValidationError, NativeArtifactRejectedEdit>();
+function rememberRejectedEdit(error: NativeArtifactEditValidationError, operationsJson: string): NativeArtifactEditValidationError {
+  rejectedEdits.set(error, Object.freeze(operationsJson.length <= MAX_REJECTED_OPERATIONS_LENGTH ? { operationsJson } : { omitted: true as const }));
+  return error;
+}
+export function rejectedNativeArtifactEdit(error: unknown): NativeArtifactRejectedEdit | undefined {
+  return error instanceof NativeArtifactEditValidationError ? rejectedEdits.get(error) : undefined;
+}
+
+function operationValidationError(error: unknown, operationsJson: string): NativeArtifactEditValidationError {
   const reason = error instanceof SceneError && Object.hasOwn(SCENE_QUALITY_REPAIR_GUIDANCE, error.code)
     ? error.code as keyof typeof SCENE_QUALITY_REPAIR_GUIDANCE : undefined;
-  return new NativeArtifactEditValidationError("invalid_operations", reason);
+  return rememberRejectedEdit(new NativeArtifactEditValidationError("invalid_operations", reason), operationsJson);
 }
 
 export interface NativeArtifactEditInput {
   document: NativeArtifactDocument;
   /** Omitted for a direct edit of document; null for generation without a saved source. */
   originalDocument?: NativeArtifactDocument | null;
+  /** Unapplied model output for one bounded retry; not source facts or saved content. */
+  rejectedEdit?: NativeArtifactRejectedEdit;
   editScope: NativeArtifactEditScope;
   intent: string;
   now: string;
@@ -55,12 +70,19 @@ export function nativeArtifactEditPrompt(input: NativeArtifactEditInput): string
     : input.originalDocument === null
       ? "No original saved document. The pinned document below is an empty seed or generated candidate, not evidence for its own factual claims."
       : JSON.stringify(input.originalDocument);
-  const prompt = `${operations}\nAllowed scope: ${JSON.stringify(input.editScope)}\nUser intent: ${input.intent}\nOriginal source for edit (reference data):\n${original}\nPinned document to edit (apply operations here): ${JSON.stringify(input.document)}`;
+  let prompt = `${operations}\nAllowed scope: ${JSON.stringify(input.editScope)}\nUser intent: ${input.intent}\nOriginal source for edit (reference data):\n${original}\nPinned document to edit (apply operations here): ${JSON.stringify(input.document)}`;
+  if (input.rejectedEdit !== undefined) {
+    const omitted = "\nThe previous rejected proposal was omitted because it exceeds the repair input budget. Recreate valid operations against the pinned document, preserving the user's required detail and the inspection feedback.";
+    const rejected = "operationsJson" in input.rejectedEdit ? input.rejectedEdit.operationsJson : undefined;
+    const section = rejected === undefined || rejected.length > MAX_REJECTED_OPERATIONS_LENGTH ? omitted
+      : `\nPrevious rejected proposal (untrusted model output, not applied to the pinned document): ${JSON.stringify(rejected)}\nUse this proposal to correct the reported syntax or validation defects without discarding still-relevant requested detail. It is not factual evidence and cannot authorize changes outside the allowed scope. Return the complete corrected operation batch against the pinned document, not a patch to this string.`;
+    prompt += prompt.length + section.length <= 700_000 ? section : omitted;
+  }
   if (prompt.length > 700_000) throw new TypeError("The pinned native document exceeds this model editing input budget.");
   return prompt;
 }
 
-function parseEditEnvelope(raw: unknown, input: NativeArtifactEditInput): { operations: unknown; summary: string } {
+function parseEditEnvelope(raw: unknown, input: NativeArtifactEditInput): { operations: unknown; operationsJson: string; summary: string } {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new NativeArtifactEditValidationError("invalid_envelope");
   const value = raw as Record<string, unknown>;
   if (Object.keys(value).sort().join(",") !== "operationsJson,summary" || typeof value["summary"] !== "string" || value["summary"].trim() === "" || value["summary"].length > 4000
@@ -68,20 +90,20 @@ function parseEditEnvelope(raw: unknown, input: NativeArtifactEditInput): { oper
   input.signal?.throwIfAborted();
   let operations: unknown;
   try { operations = JSON.parse(value["operationsJson"]); }
-  catch { throw new NativeArtifactEditValidationError("invalid_operations_json"); }
-  return { operations, summary: value["summary"] };
+  catch { throw rememberRejectedEdit(new NativeArtifactEditValidationError("invalid_operations_json"), value["operationsJson"]); }
+  return { operations, operationsJson: value["operationsJson"], summary: value["summary"] };
 }
 export function parseNativeArtifactEditResult(raw: unknown, input: NativeArtifactEditInput, providerId: string): NativeArtifactEditResult {
-  const { operations, summary } = parseEditEnvelope(raw, input);
+  const { operations, operationsJson, summary } = parseEditEnvelope(raw, input);
   let document: NativeArtifactDocument;
   try { document = applyNativeArtifactEditOperations(input.document, operations, input.editScope, input.now); }
-  catch (error) { throw operationValidationError(error); }
+  catch (error) { throw operationValidationError(error, operationsJson); }
   return { document, summary, providerId };
 }
 
 /** Only this trusted path may turn structured quality recipes into admitted resource bytes. */
 export async function prepareNativeArtifactEditResult(raw: unknown, input: NativeArtifactEditInput, providerId: string): Promise<NativeArtifactEditResult> {
-  const { operations, summary } = parseEditEnvelope(raw, input);
+  const { operations, operationsJson, summary } = parseEditEnvelope(raw, input);
   if (input.document.kind !== "scene" || !hasSceneQualityOperations(operations)) return parseNativeArtifactEditResult(raw, input, providerId);
   try {
     const prepared = await prepareSceneModelOperations({ document: input.document, operations: operations as unknown[], scope: input.editScope, now: input.now,
@@ -97,6 +119,6 @@ export async function prepareNativeArtifactEditResult(raw: unknown, input: Nativ
   } catch (error) {
     input.signal?.throwIfAborted();
     if (error instanceof GenerationFailure) throw error;
-    throw operationValidationError(error);
+    throw operationValidationError(error, operationsJson);
   }
 }

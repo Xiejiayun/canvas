@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { inspect } from "node:util";
 import { createEmptyDocument } from "@societas/scene-core";
 import { OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
-import { NativeArtifactEditValidationError, nativeArtifactEditPrompt, parseNativeArtifactEditResult, prepareNativeArtifactEditResult, type NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
+import { NativeArtifactEditValidationError, nativeArtifactEditPrompt, parseNativeArtifactEditResult, prepareNativeArtifactEditResult, rejectedNativeArtifactEdit, type NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
 import { inspectedHtmlGenerationProvider } from "../src/html-generation-boundary.js";
 const input: NativeArtifactEditInput = { document: { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Scene", createdAt: "2026-10-30T00:00:00.000Z", updatedAt: "2026-10-30T00:00:00.000Z", content: createEmptyDocument() }, editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "Set background to white", now: "2026-10-30T01:00:00.000Z", modelId: "chosen-model" };
 const response = { summary: "Changed the background", operationsJson: JSON.stringify([{ type: "setEnvironment", patch: { background: "#ffffff" } }]) };
@@ -55,4 +56,55 @@ test("quality compiler failures give bounded repair guidance without exposing au
     });
     assert.equal(uploads, 0);
   }
+});
+
+test("rejected proposals remain private retry data and never become error text or saved source", () => {
+  for (const operationsJson of ['[{"privateLabel":"Private rejected value"}', '[{"type":"executeCode","source":"Private rejected value"}]']) {
+    const before = structuredClone(input.document);
+    assert.throws(() => parseNativeArtifactEditResult({ summary: "Rejected", operationsJson }, input, "fixture"), error => {
+      assert.ok(error instanceof NativeArtifactEditValidationError);
+      assert.doesNotMatch(`${error.message}\n${JSON.stringify(error)}\n${inspect(error, { showHidden: true })}`, /Private rejected value/);
+      const rejectedEdit = rejectedNativeArtifactEdit(error);
+      assert.deepEqual(rejectedEdit, { operationsJson }); assert.ok(Object.isFrozen(rejectedEdit));
+      const prompt = nativeArtifactEditPrompt({ ...input, rejectedEdit: rejectedEdit! });
+      assert.ok(prompt.includes(JSON.stringify(operationsJson)));
+      assert.match(prompt, /not factual evidence.*cannot authorize changes outside/);
+      return true;
+    });
+    assert.deepEqual(input.document, before);
+  }
+  assert.equal(rejectedNativeArtifactEdit(new Error("untrusted provider failure")), undefined);
+});
+
+test("oversized rejected proposals are explicitly omitted within the existing complete prompt budget", () => {
+  assert.throws(() => parseNativeArtifactEditResult({ summary: "Rejected", operationsJson: `Private ${"x".repeat(128_000)}` }, input, "fixture"), error => {
+    assert.deepEqual(rejectedNativeArtifactEdit(error), { omitted: true });
+    return true;
+  });
+  const promptSize = nativeArtifactEditPrompt(input).length;
+  const largeInput = { ...input, document: { ...input.document, name: "x".repeat(680_000 - promptSize) }, rejectedEdit: { operationsJson: "Private " + "y".repeat(50_000) } };
+  const prompt = nativeArtifactEditPrompt(largeInput);
+  assert.ok(prompt.length <= 700_000);
+  assert.match(prompt, /previous rejected proposal was omitted.*input budget/);
+  assert.ok(!prompt.includes("Private"));
+  assert.ok(prompt.includes(JSON.stringify(largeInput.document)), "keep the complete pinned document instead of truncating it to fit the rejected proposal");
+});
+
+for (const protocol of ["openai-responses", "openai-chat-completions"] as const) test(`${protocol} transports the failed proposal as bounded reference data on retry`, async () => {
+  const operationsJson = '[{"type":"setEnvironment","patch":{"background":"#ffffff"}}';
+  let calls = 0;
+  const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: "https://model.example/v1", model: "fixture", protocol, timeoutMs: 2000, fetchImpl: (async (_url, init) => {
+    const body = JSON.parse(String(init!.body)); calls++;
+    const prompt = protocol === "openai-responses" ? body.input : body.messages[1].content;
+    assert.ok(prompt.includes(JSON.stringify(input.document)));
+    if (calls === 2) assert.ok(prompt.includes(JSON.stringify(operationsJson)));
+    const text = JSON.stringify(calls === 1 ? { summary: "Invalid syntax", operationsJson } : response);
+    return new Response(JSON.stringify(protocol === "openai-responses" ? { output: [{ content: [{ type: "output_text", text }] }] } : { choices: [{ message: { content: text } }] }), { status: 200 });
+  }) as typeof fetch });
+  let failure: unknown;
+  try { await provider.editNative(input); } catch (error) { failure = error; }
+  assert.ok(failure instanceof NativeArtifactEditValidationError);
+  const result = await provider.editNative({ ...input, rejectedEdit: rejectedNativeArtifactEdit(failure)! });
+  assert.equal(calls, 2); assert.equal(result.document.kind, "scene");
+  assert.equal(result.document.content.scene.environment.background, "#ffffff");
 });

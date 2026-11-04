@@ -7,7 +7,7 @@ import { nativeGenerationFixture } from "../../../scripts/test-support/native-ge
 import type { PrototypeGenerationCheckpoint, PrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
 import { GenerationFailure } from "../src/generation-failure.js";
 import type { NativeGenerationReviewer } from "../src/native-generation-review.js";
-import { NativeArtifactEditValidationError } from "../src/native-artifact-edit-provider.js";
+import { NativeArtifactEditValidationError, nativeArtifactEditPrompt, parseNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
 
 const base = { prototypeId: "generated-native", intent: "用户要求", now: "2026-11-02T00:00:00.000Z" };
 test("routes Chinese and English native deliverables without stealing Apps or diagrams", () => {
@@ -251,4 +251,28 @@ test("invalid inspection repairs retain the rejection and stop at the existing v
   assert.equal(edits, 3); assert.equal(reviews, 1);
   assert.equal(checkpoint!.nativeReviewFailure!.feedback, "Reduce excessive lighting.");
   assert.ok(checkpoint!.nativeDocument); assert.equal(checkpoint!.nativeQualityCheck, undefined);
+});
+
+test("validation retry carries the rejected proposal only until a valid candidate exists", async () => {
+  const rejected = '[{"type":"setEnvironment","patch":{"background":"#abcdef"}}';
+  let edits = 0, reviews = 0;
+  const checkpoints: PrototypeGenerationCheckpoint[] = [];
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async editNative(input) {
+    edits++;
+    if (edits === 1) return parseNativeArtifactEditResult({ summary: "Unapplied proposal", operationsJson: rejected }, input, "fixture");
+    const prompt = nativeArtifactEditPrompt(input);
+    if (edits === 2) {
+      assert.ok(prompt.includes(JSON.stringify(rejected)), "the repair model needs the proposal that failed JSON parsing");
+      assert.match(prompt, /untrusted model output.*not applied/);
+      assert.equal(Object.keys(input.document.kind === "scene" ? input.document.content.scene.nodes : {}).length, 0);
+      return nativeGenerationFixture(input);
+    }
+    assert.ok(!prompt.includes(JSON.stringify(rejected)), "later render repair must not reuse a stale invalid proposal");
+    return { document: input.document, providerId: "fixture", summary: "Repair accepted" };
+  } };
+  await generateNativeArtifact(provider, { ...base, kind: "scene", onCheckpoint: async value => { checkpoints.push(value); }, reviewer: { async review() {
+    return { approved: ++reviews > 1, feedback: "Reframe the current candidate." };
+  } } });
+  assert.equal(edits, 3); assert.equal(reviews, 2);
+  assert.ok(!JSON.stringify(checkpoints).includes("#abcdef"), "rejected operations are neither saved content nor checkpoint metadata");
 });

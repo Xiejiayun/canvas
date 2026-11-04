@@ -170,6 +170,15 @@ retry retains the specific inspection feedback and focused-edit constraints. The
 durable candidate and rejection remain intact until a valid repair is inspected.
 The existing validation/render/quality budgets and failure behavior are unchanged.
 
+A same-process validation retry also receives the unapplied operation proposal,
+including malformed JSON, as explicitly untrusted reference data. This lets the
+model correct its previous attempt instead of reconstructing it from an error
+code alone. The proposal is held outside serializable error metadata, is never
+added to saved documents or checkpoints, and is cleared after a valid candidate.
+Oversized proposals are explicitly omitted within the existing complete prompt
+budget; the pinned document is never truncated to make room. Scope, resource and
+factual-source checks still apply to every corrected batch.
+
 Scene prompts explain directional lux versus point/spot candela, the absence of
 distance attenuation for directional lights, and the built-in product stage's
 lighting/exposure starting values. Overexposure repairs target lighting before
