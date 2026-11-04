@@ -4,6 +4,7 @@ import type { NativeArtifactPort } from "./native-artifact-api";
 import type { NativeDraftScope, NativeDraftStore } from "./native-artifact-drafts";
 import type { ResourceSource } from "./resource-library";
 import type { NativeEditRequest } from "./native-edit-request";
+import { createDesktopNativeUserReviewPort } from "./native-user-review-api";
 
 export interface NativeArtifactWorkspace {
   scope: Omit<NativeDraftScope, "placementId" | "artifactId">;
@@ -16,6 +17,7 @@ export interface NativeArtifactWorkspace {
 }
 export function createDesktopNativeArtifactPort(api: LocalArtifactStorageApi, sessionId: string): NativeArtifactPort {
   return {
+    reviews: createDesktopNativeUserReviewPort(api, sessionId),
     async stage(resource, bytes, uploadId) { await api.stageResource({ sessionId, resource, bytes, uploadId }); },
     async read(resource, source) {
       if (source.kind === "draft") throw new Error("桌面恢复资源来自完整本机草稿，不能读取 Web 私有草稿。");

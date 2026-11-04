@@ -1,5 +1,6 @@
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
 import type { ArtifactResourceBinding, ArtifactPlacementMutation, ArtifactPlacementMutationResult, ArtifactLibraryPage, ArtifactLibraryPageRequest, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead } from "@societas/editable-artifact-contracts";
+import type { NativeUserReviewRequest, NativeUserReviewResult, NativeUserReviewState } from "@societas/editable-artifact-contracts";
 
 /** Issued by native generation in the main process; SQLite rechecks every receipt on save. */
 export interface LocalGeneratedArtifactResources {
@@ -44,6 +45,8 @@ export interface LocalDraftWrite extends LocalDraftTarget {
 }
 
 export interface LocalArtifactStorageApi {
+  getUserReview(input: { sessionId: string; artifactId: string; revisionId: string }): Promise<NativeUserReviewState>;
+  submitUserReview(input: { sessionId: string; request: NativeUserReviewRequest }): Promise<NativeUserReviewResult>;
   mutate(input: { sessionId: string; mutation: ArtifactPlacementMutation }): Promise<ArtifactPlacementMutationResult>;
   list(input: ArtifactLibraryPageRequest & { sessionId: string }): Promise<ArtifactLibraryPage>;
   listRevisions(input: ArtifactLibraryPageRequest & { sessionId: string; artifactId: string }): Promise<ArtifactLibraryRevisionPage>;

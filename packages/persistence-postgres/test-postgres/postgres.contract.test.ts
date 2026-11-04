@@ -41,6 +41,7 @@ import { registerAgentLifecycleContracts } from "./agent-lifecycle.contracts.js"
 import { registerPrototypeArtifactContracts } from "./prototype-artifact.contracts.js";
 import { registerPlacementMutationContracts } from "./placement-mutations.contracts.js";
 import { registerNativeArtifactMutationContracts } from "./native-artifact-mutations.contracts.js";
+import { registerNativeUserReviewContracts } from "./native-user-reviews.contracts.js";
 import { registerA26PersistenceContracts } from "./a26-persistence.contracts.js";
 import { registerWorkflowGraphContracts } from "./workflow-graph.contracts.js";
 import { registerWorkflowRunContracts } from "./workflow-run.contracts.js";
@@ -81,6 +82,7 @@ registerAgentLifecycleContracts(harness);
 registerPrototypeArtifactContracts(harness);
 registerPlacementMutationContracts(harness);
 registerNativeArtifactMutationContracts(harness);
+registerNativeUserReviewContracts(harness);
 registerA26PersistenceContracts(harness);
 registerWorkflowGraphContracts(harness);
 registerWorkflowRunContracts(harness);
@@ -343,7 +345,7 @@ async function migrationLedger(database: TestDatabase): Promise<
   }));
 }
 
-test("[01] fresh migration installs v1 through v43 with required relations", async () => {
+test("[01] fresh migration installs v1 through v44 with required relations", async () => {
   await harness.withDatabase(async (database) => {
     await migratePostgresPersistence(database.client);
     assert.deepEqual(
@@ -392,6 +394,7 @@ test("[01] fresh migration installs v1 through v43 with required relations", asy
         { version: 41, name: "native_artifact_resources_and_private_drafts" },
         { version: 42, name: "native_artifact_document_kinds" },
         { version: 43, name: "durable_native_artifact_exports" },
+        { version: 44, name: "native_personal_review_history" },
       ],
     );
     const requiredRelations = [
@@ -542,7 +545,7 @@ test("[03] v1 to v3 upgrade preserves v1 checksum and applied_at", async () => {
   }, { migrate: false });
 });
 
-test("[04] concurrent migrations to v43 serialize through the advisory lock", async () => {
+test("[04] concurrent migrations to v44 serialize through the advisory lock", async () => {
   for (let iteration = 0; iteration < CONCURRENT_ITERATIONS; iteration += 1) {
     await harness.withDatabase(async (database) => {
       const holder = await database.pool.connect();
@@ -581,7 +584,7 @@ test("[04] concurrent migrations to v43 serialize through the advisory lock", as
       }
       await Promise.all([first, second]);
       if (conditionError !== undefined) throw conditionError;
-      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]);
+      assert.deepEqual((await migrationLedger(database)).map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]);
     }, { migrate: false });
   }
 });

@@ -170,8 +170,10 @@ export async function runModelingChecks(page, output) {
     await button(`选择 ${sketchNode.name}`).click();
     await field('编辑轮廓').selectOption(sketchId);
     await field('轮廓名称').fill('Unapplied sketch after permission change'); await field('轮廓名称').press('Tab');
+    // Pending forms already disable Save, so it cannot signal the read-only transition.
+    assert.equal(await button('保存').isDisabled(), true);
     await page.evaluate(() => globalThis.sceneBrowserTest.setReadOnly(true));
-    await page.waitForFunction(() => globalThis.document.querySelector('.save-button')?.disabled);
+    await page.getByText('场景已变为只读，未应用的表单修改仍保留。', {exact: true}).waitFor();
     assert.equal(await button('创建参数箱体').isDisabled(), true);
     assert.equal(await button('创建布尔结果').isDisabled(), true);
     assert.equal(await button('重新载入轮廓').isDisabled(), true);

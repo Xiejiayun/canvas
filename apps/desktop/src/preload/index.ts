@@ -9,6 +9,8 @@ const closeCoordinator = createCloseCoordinator((channel, requestId, message) =>
 ipcRenderer.on("app:before-close", (_event, requestId: unknown) => { void closeCoordinator.flush(requestId); });
 
 const artifacts = Object.freeze<LocalArtifactStorageApi>({
+  getUserReview: input => ipcRenderer.invoke("artifacts:get-user-review", input),
+  submitUserReview: input => ipcRenderer.invoke("artifacts:submit-user-review", input),
   mutate: input => ipcRenderer.invoke("artifacts:mutate", input),
   list: input => ipcRenderer.invoke("artifacts:list", input),
   listRevisions: input => ipcRenderer.invoke("artifacts:list-revisions", input),
