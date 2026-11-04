@@ -170,7 +170,7 @@ function responseSources(response: AerialResponse): { used: boolean; sources: Wo
   return { used, sources: [...sources.values()] };
 }
 
-function tableResult(
+export function parseWorkflowTableResult(
   payload: unknown,
   input: WorkflowTableInput,
   evidence: { used: boolean; sources: WorkflowTableSource[] },
@@ -245,7 +245,7 @@ function tableResult(
   };
 }
 
-function tableSchema(maxRows: number) {
+export function workflowTableSchema(maxRows: number) {
   return {
     type: "object",
     additionalProperties: false,
@@ -333,7 +333,7 @@ export class AerialWorkflowTableProvider implements WorkflowTableProvider {
           type: "json_schema",
           name: "workflow_table",
           strict: true,
-          schema: tableSchema(input.maxRows),
+          schema: workflowTableSchema(input.maxRows),
         },
       },
       reasoning: { effort: "medium" },
@@ -353,7 +353,7 @@ export class AerialWorkflowTableProvider implements WorkflowTableProvider {
     });
     if (!response.ok) throw new Error(`Aerial Workflow Table failed with HTTP ${response.status}`);
     const payload = await response.json() as AerialResponse;
-    return tableResult(
+    return parseWorkflowTableResult(
       JSON.parse(outputText(payload)) as unknown,
       input,
       responseSources(payload),

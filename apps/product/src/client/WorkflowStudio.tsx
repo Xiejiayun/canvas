@@ -6,6 +6,7 @@ import {
   type CSSProperties,
 } from "react";
 import {
+  applyNodeChanges,
   Background,
   BackgroundVariant,
   Controls,
@@ -14,9 +15,11 @@ import {
   MiniMap,
   Position,
   ReactFlow,
+  useNodesState,
   type Connection,
   type Edge,
   type Node,
+  type NodeChange,
   type NodeProps,
   type ReactFlowInstance,
 } from "@xyflow/react";
@@ -33,6 +36,8 @@ import {
 } from "@societas/workflow-graph/client";
 import { BROWSER_ACTION_TYPES } from "@societas/browser-protocol";
 import { workflowRunStorageKey } from "./workspace-browser-cache";
+import { loadRememberedRun } from "./workflow-run-recovery";
+import { canonicalNodeChanges, preserveNodeMeasurements } from "./react-flow-adapter";
 import {
   AlertTriangle,
   Braces,
@@ -148,36 +153,6 @@ function rememberRun(projectId: string, run: WorkflowRunSnapshot): void {
 
 function forgetRun(projectId: string, graphId: string): void {
   if (typeof window !== "undefined") window.localStorage.removeItem(workflowRunStorageKey(projectId, graphId));
-}
-
-async function loadRememberedRun(
-  api: WorkflowApi,
-  projectId: string,
-  graphId: string,
-): Promise<{
-  run: WorkflowRunSnapshot;
-  events: WorkflowRunEvent[];
-  family: WorkflowRunSnapshot[];
-  comparison?: WorkflowBranchComparison;
-} | undefined> {
-  if (typeof window === "undefined") return undefined;
-  const key = workflowRunStorageKey(projectId, graphId);
-  const runId = window.localStorage.getItem(key);
-  if (runId === null) return undefined;
-  try {
-    const run = await api.getRun(projectId, runId);
-    const baseRunId = run.run.branch?.baseRunId ?? run.run.runId;
-    const [events, base, branches, comparison] = await Promise.all([
-      api.listRunEvents(projectId, runId),
-      baseRunId === run.run.runId ? Promise.resolve(run) : api.getRun(projectId, baseRunId),
-      api.listBranchRuns(projectId, baseRunId),
-      run.run.branch === undefined ? Promise.resolve(undefined) : api.compareRun(projectId, runId),
-    ]);
-    return { run, events, family: [base, ...branches], comparison };
-  } catch (error) {
-    window.localStorage.removeItem(key);
-    throw error;
-  }
 }
 
 function handleOffset(index: number, count: number): CSSProperties {
@@ -548,6 +523,7 @@ function RunPanel({
   models,
   runFamily,
   comparison,
+  recoveryStatus,
   mutationDisabled = false,
   onCancel,
   onRetry,
@@ -565,6 +541,7 @@ function RunPanel({
   models: WorkflowModelRoute[];
   runFamily: WorkflowRunSnapshot[];
   comparison?: WorkflowBranchComparison;
+  recoveryStatus?: "loading" | "failed";
   mutationDisabled?: boolean;
   onCancel(): void;
   onRetry(): void;
@@ -575,8 +552,8 @@ function RunPanel({
   onDecide(decision: "promote" | "discard"): void;
 }) {
   return <section className="workflow-inspector-section run-panel" aria-label="Workflow run status">
-    <header><div><small>Latest run</small><strong>{run?.status ?? "Not started"}</strong></div>{run === undefined ? null : <span>#{run.run.runId.slice(-6)}</span>}</header>
-    {run === undefined ? <p>Save a runnable graph, then start it to see live block status and durable events.</p> : <>
+    <header><div><small>Latest run</small><strong>{run?.status ?? (recoveryStatus === "loading" ? "Loading previous run" : recoveryStatus === "failed" ? "Unconfirmed" : "Not started")}</strong></div>{run === undefined ? null : <span>#{run.run.runId.slice(-6)}</span>}</header>
+    {run === undefined ? <p>{recoveryStatus === undefined ? "Save a runnable graph, then start it to see live block status and durable events." : "The previous run status has not been confirmed."}</p> : <>
       <div className="run-progress"><i style={{ width: `${run.blocks.length === 0 ? 0 : (run.blocks.filter((block) => block.status === "succeeded").length / run.blocks.length) * 100}%` }} /></div>
       <div className="run-counts"><span>{run.blocks.filter((block) => block.status === "succeeded").length}/{run.blocks.length} complete</span><span>{run.highWaterSequence} events</span></div>
       {activeRun(run) ? <button type="button" disabled={mutationDisabled || busy !== undefined} onClick={onCancel}><CircleStop size={13} />Cancel run</button> : null}
@@ -593,7 +570,7 @@ function RunPanel({
         <div><button type="button" disabled={busy !== undefined} onClick={onCompare}><GitCompareArrows size={13} />Compare</button><button type="button" disabled={mutationDisabled || busy !== undefined || run.status !== "succeeded" || comparison?.decision !== undefined} onClick={() => onDecide("promote")}><Check size={13} />Promote</button><button type="button" disabled={mutationDisabled || busy !== undefined || activeRun(run) || comparison?.decision !== undefined} onClick={() => onDecide("discard")}><Trash2 size={13} />Discard</button></div>
       </div>}
     </>}
-    {runFamily.length <= 1 ? null : <div className="workflow-variant-list">{runFamily.map((member) => <button type="button" key={member.run.runId} className={member.run.runId === run?.run.runId ? "active" : ""} onClick={() => onSelectBranch(member)}><span>{member.run.branch?.modelRoute?.displayName ?? member.run.branch?.rerunMode ?? "Base run"}</span><strong>{member.status}</strong><small>#{member.run.runId.slice(-6)}</small></button>)}</div>}
+    {runFamily.length <= 1 ? null : <div className="workflow-variant-list">{runFamily.map((member) => <button type="button" key={member.run.runId} disabled={busy !== undefined} className={member.run.runId === run?.run.runId ? "active" : ""} onClick={() => onSelectBranch(member)}><span>{member.run.branch?.modelRoute?.displayName ?? member.run.branch?.rerunMode ?? "Base run"}</span><strong>{member.status}</strong><small>#{member.run.runId.slice(-6)}</small></button>)}</div>}
     {comparison === undefined ? null : <div className="workflow-comparison"><header><strong>Branch comparison</strong><span>{comparison.decision?.decision ?? `${comparison.blocks.filter((block) => block.outcome === "changed").length} changed`}</span></header>{comparison.blocks.map((block) => <div key={block.blockId}><span>{blockLabels.get(block.blockId) ?? block.blockId}</span><em className={`outcome-${block.outcome}`}>{block.outcome}</em></div>)}</div>}
     {events.length === 0 ? null : <ol className="workflow-events">{events.slice(-12).reverse().map((event) => <li key={event.eventId}><i /><div><strong>{eventLabel(event, blockLabels)}</strong><small>sequence {event.sequence}</small></div></li>)}</ol>}
   </section>;
@@ -792,8 +769,11 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<WorkflowBusy>();
   const [error, setError] = useState<string>();
+  const [modelError, setModelError] = useState<string>();
+  const [researchError, setResearchError] = useState<string>();
   const [run, setRun] = useState<WorkflowRunSnapshot>();
   const [events, setEvents] = useState<WorkflowRunEvent[]>([]);
+  const [runUpdateError, setRunUpdateError] = useState<{ source: object; message: string }>();
   const [models, setModels] = useState<WorkflowModelRoute[]>([]);
   const [imageCapability, setImageCapability] = useState<WorkflowRuntimeConfiguration["capabilities"]["imageGeneration"]>({ enabled: false });
   const [researchSources, setResearchSources] = useState<WorkflowResearchSourceOption[]>([]);
@@ -801,6 +781,13 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   const [comparison, setComparison] = useState<WorkflowBranchComparison>();
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const graphBlockCount = graph?.blocks.length ?? 0;
+  const graphId = graph?.graphId;
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  const [runRecovery, setRunRecovery] = useState<{ source: object; error?: string }>();
+  const recoverySource = useMemo(() => ({ api, projectId, graphId, recoveryAttempt }), [api, projectId, graphId, recoveryAttempt]);
+  const restoringRun = graphId !== undefined && runRecovery?.source !== recoverySource;
+  const recoveryError = runRecovery?.source === recoverySource ? runRecovery.error : undefined;
+  const recoveryBlocked = restoringRun || recoveryError !== undefined;
 
   useEffect(() => {
     if (!dirty) return;
@@ -823,29 +810,33 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
 
   useEffect(() => {
     let disposed = false;
-    void Promise.all([
-      api.listGraphs(projectId),
-      api.listModels(projectId),
-      api.listResearchSources(projectId),
-    ]).then(([loaded, runtimeConfiguration, availableResearchSources]) => {
+    // Optional catalogs must not prevent reading or cancelling an existing run.
+    void api.listModels(projectId).then((configuration) => {
       if (disposed) return;
-      setModels(runtimeConfiguration.models);
-      setImageCapability(runtimeConfiguration.capabilities.imageGeneration);
+      setModels(configuration.models);
+      setImageCapability(configuration.capabilities.imageGeneration);
+      setModelError(undefined);
+    }, (reason: unknown) => {
+      if (disposed) return;
+      setModels([]);
+      setImageCapability({ enabled: false });
+      setModelError(errorMessage(reason));
+    });
+    void api.listResearchSources(projectId).then((availableResearchSources) => {
+      if (disposed) return;
       setResearchSources(availableResearchSources);
+      setResearchError(undefined);
+    }, (reason: unknown) => {
+      if (disposed) return;
+      setResearchSources([]);
+      setResearchError(errorMessage(reason));
+    });
+    void api.listGraphs(projectId).then((loaded) => {
+      if (disposed) return;
       setGraphs(loaded);
       setGraph(loaded[0]);
       setSelectedBlockId(loaded[0]?.blocks[0]?.blockId);
       setError(undefined);
-      const first = loaded[0];
-      if (first !== undefined) {
-        void loadRememberedRun(api, projectId, first.graphId).then((remembered) => {
-          if (disposed || remembered === undefined) return;
-          setRun(remembered.run);
-          setEvents(remembered.events);
-          setRunFamily(remembered.family);
-          setComparison(remembered.comparison);
-        }, () => undefined);
-      }
     }, (reason: unknown) => {
       if (!disposed) setError(errorMessage(reason));
     }).finally(() => {
@@ -853,6 +844,26 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     });
     return () => { disposed = true; };
   }, [api, projectId]);
+
+  useEffect(() => {
+    const { api, projectId, graphId } = recoverySource;
+    if (graphId === undefined) return;
+    let disposed = false;
+    void loadRememberedRun(api, projectId, graphId).then((remembered) => {
+      if (disposed) return;
+      if (remembered !== undefined) {
+        setRun(remembered.run);
+        setEvents(remembered.events);
+        setRunFamily(remembered.family);
+        setComparison(remembered.comparison);
+      }
+      setRunRecovery({ source: recoverySource });
+    }, (reason: unknown) => {
+      if (!disposed) setRunRecovery({ source: recoverySource, error: errorMessage(reason) });
+    });
+    // Switching graphs or branches, or retrying, invalidates earlier history.
+    return () => { disposed = true; };
+  }, [recoverySource]);
 
   useEffect(() => {
     if (flow === undefined || graphBlockCount === 0) return;
@@ -863,12 +874,21 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   }, [flow, graphBlockCount]);
 
   const monitoredRunId = run?.run.runId;
-  const runIsActive = activeRun(run);
+  // Returning to a completed run starts a fresh observation, even if its ID is
+  // unchanged. A warning from the previous visit must not survive fresh history.
+  const runUpdateSource = useMemo(() => ({ api, projectId, monitoredRunId }), [api, projectId, monitoredRunId]);
   const eventCursor = events.at(-1)?.sequence ?? 0;
+  const runEventSequence = run?.highWaterSequence ?? 0;
+  // Family polling can observe completion before the event request finishes.
+  // Keep reading until the selected run's durable event sequence is caught up.
+  const runNeedsUpdates = activeRun(run) || eventCursor < runEventSequence;
+  const visibleRunUpdateError = runUpdateError?.source === runUpdateSource
+    ? runUpdateError.message : undefined;
   useEffect(() => {
-    if (!runIsActive || monitoredRunId === undefined) return;
+    if (!runNeedsUpdates || monitoredRunId === undefined) return;
     let disposed = false;
     let timer: number | undefined;
+    let failures = 0;
     const poll = async (): Promise<void> => {
       try {
         const [nextRun, nextEvents] = await Promise.all([
@@ -876,16 +896,22 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
           api.listRunEvents(projectId, monitoredRunId, eventCursor),
         ]);
         if (disposed) return;
-        setRun(nextRun);
+        setRun((current) => current?.run.runId === nextRun.run.runId && current.highWaterSequence > nextRun.highWaterSequence ? current : nextRun);
         setEvents((current) => [
           ...current,
           ...nextEvents.filter(
             (event) => !current.some((candidate) => candidate.eventId === event.eventId),
           ),
         ]);
-        if (activeRun(nextRun)) timer = window.setTimeout(() => void poll(), 300);
+        failures = 0;
+        setRunUpdateError(undefined);
+        const nextCursor = nextEvents.at(-1)?.sequence ?? eventCursor;
+        if (activeRun(nextRun) || nextCursor < Math.max(nextRun.highWaterSequence, runEventSequence)) timer = window.setTimeout(() => void poll(), 300);
       } catch (reason) {
-        if (!disposed) setError(errorMessage(reason));
+        if (disposed) return;
+        setRunUpdateError({ source: runUpdateSource, message: errorMessage(reason) });
+        // A temporary read failure must not permanently stop live history.
+        timer = window.setTimeout(() => void poll(), Math.min(1_000 * 2 ** failures++, 5_000));
       }
     };
     timer = window.setTimeout(() => void poll(), 100);
@@ -893,7 +919,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       disposed = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [api, eventCursor, monitoredRunId, projectId, runIsActive]);
+  }, [api, eventCursor, monitoredRunId, projectId, runEventSequence, runNeedsUpdates, runUpdateSource]);
 
   useEffect(() => {
     if (!runFamily.some(activeRun)) return;
@@ -902,14 +928,17 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       void Promise.all(runFamily.map((member) => api.getRun(projectId, member.run.runId))).then((latest) => {
         if (disposed) return;
         setRunFamily(latest);
-        setRun((current) => latest.find((candidate) => candidate.run.runId === current?.run.runId) ?? current);
+        setRun((current) => {
+          const candidate = latest.find((member) => member.run.runId === current?.run.runId);
+          return candidate !== undefined && (current === undefined || candidate.highWaterSequence >= current.highWaterSequence) ? candidate : current;
+        });
       }, (reason: unknown) => { if (!disposed) setError(errorMessage(reason)); });
     }, 350);
     return () => { disposed = true; window.clearInterval(timer); };
   }, [api, projectId, runFamily]);
 
   const selectedBlock = graph?.blocks.find((block) => block.blockId === selectedBlockId);
-  const editingDisabled = readOnly || busy !== undefined || activeRun(run);
+  const editingDisabled = readOnly || busy !== undefined || recoveryBlocked || activeRun(run);
   const imageGenerationRequired = graph?.blocks.some((block) => block.kind === "image" && (
     block.config.mode === "generate"
     || block.config.prompt.trim().length > 0
@@ -918,6 +947,8 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   )) ?? false;
   const runIssue = graph === undefined
     ? "Create a workflow first."
+    : recoveryBlocked
+      ? "Load the previous run before starting more work."
     : imageGenerationRequired && !imageCapability.enabled
       ? "Image generation is unavailable. Configure IMAGE_MODEL_ID, or switch Image blocks to Edit with a blank prompt and local-only adjustments."
       : workflowRunIssue(graph);
@@ -1156,15 +1187,22 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     finally { setBusy(undefined); }
   };
 
-  const blockStatuses = new Map(run?.blocks.map((block) => [block.blockId, block.status]) ?? []);
+  const blockStatuses = useMemo(() => new Map(run?.blocks.map((block) => [block.blockId, block.status]) ?? []), [run]);
   const blockLabels = new Map(graph?.blocks.map((block) => [block.blockId, block.label]) ?? []);
-  const nodes: WorkflowFlowNode[] = (graph?.blocks ?? []).map((block) => ({
+  const mappedNodes = useMemo<WorkflowFlowNode[]>(() => (graph?.blocks ?? []).map((block) => ({
     id: block.blockId,
     type: "workflowBlock",
     position: block.position,
     selected: block.blockId === selectedBlockId,
     data: { block, status: blockStatuses.get(block.blockId) ?? "pending" },
-  }));
+  })), [blockStatuses, graph, selectedBlockId]);
+  const [nodes, setNodes] = useNodesState<WorkflowFlowNode>(mappedNodes);
+  const onNodesChange = useCallback((changes: NodeChange<WorkflowFlowNode>[]) => {
+    setNodes((current) => applyNodeChanges(canonicalNodeChanges(changes), current));
+  }, [setNodes]);
+  // Restoring or polling a run must not discard React Flow's measured dimensions.
+  // Keep layout state local; the durable graph still owns block data and position.
+  useEffect(() => setNodes((current) => preserveNodeMeasurements(current, mappedNodes)), [mappedNodes, setNodes]);
   const flowEdges: Edge[] = (graph?.edges ?? []).map((edge) => ({
     id: edge.edgeId,
     source: edge.sourceBlockId,
@@ -1208,16 +1246,6 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         setEvents([]);
         setRunFamily([]);
         setComparison(undefined);
-        if (selected !== undefined) {
-          void loadRememberedRun(api, projectId, selected.graphId).then((remembered) => {
-            if (remembered !== undefined) {
-              setRun(remembered.run);
-              setEvents(remembered.events);
-              setRunFamily(remembered.family);
-              setComparison(remembered.comparison);
-            }
-          }, (reason: unknown) => setError(errorMessage(reason)));
-        }
       }}>{graphs.map((candidate, index) => <option key={candidate.graphId} value={candidate.graphId}>Workflow {index + 1} · v{candidate.version}</option>)}</select></label>
       <div className="workflow-toolbar-actions"><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />New</button><button type="button" disabled={!dirty || editingDisabled} onClick={() => void saveOnly()}><Save size={14} />Save</button><button type="button" aria-expanded={scheduleOpen} disabled={graph === undefined || (busy !== undefined && busy !== "schedule")} onClick={() => setScheduleOpen((current) => !current)}><CalendarClock size={14} />Schedule</button><button className="run" type="button" title={runIssue} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Run</button></div>
     </header>
@@ -1234,6 +1262,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     <section className="workflow-canvas" aria-label="Workflow graph canvas">
       {loading ? <div className="workflow-empty"><LoaderCircle className="spin" size={22} /><strong>Loading workflows</strong></div> : graph === undefined ? <div className="workflow-empty"><GitBranch size={28} /><strong>No workflow yet</strong><p>Create a durable graph with a starter Input block.</p><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />Create workflow</button></div> : <ReactFlow<WorkflowFlowNode, Edge>
         nodes={nodes}
+        onNodesChange={onNodesChange}
         edges={flowEdges}
         nodeTypes={WORKFLOW_NODE_TYPES}
         fitView
@@ -1263,22 +1292,24 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         onConnect={connect}
       ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} /><MiniMap pannable zoomable maskColor="rgb(226 232 240 / 55%)" nodeColor={(node) => blockStatuses.get(node.id) === "succeeded" ? "#34d399" : blockStatuses.get(node.id) === "failed" ? "#f87171" : blockStatuses.get(node.id) === "running" ? "#60a5fa" : "#94a3b8"} /><Controls showInteractive={false} /></ReactFlow>}
       <div className={`workflow-save-state${dirty ? " dirty" : ""}`}><i />{dirty ? "Unsaved changes" : graph === undefined ? "No graph" : `Saved · v${graph.version}`}</div>
-      {error === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error}</span><button type="button" onClick={() => setError(undefined)} aria-label="Dismiss workflow error">×</button></div>}
+      {error === undefined && modelError === undefined && researchError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError ?? researchError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); setResearchError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
     </section>
     <aside className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} aria-label="Workflow inspector">
+      {restoringRun ? <section className="workflow-inspector-section" role="status"><LoaderCircle className="spin" size={14} /><p>Loading previous run…</p></section> : recoveryError === undefined ? null : <section className="workflow-inspector-section workflow-run-recovery" role="alert"><strong>Previous run could not be loaded</strong><p>{recoveryError}</p><p>The saved run is still remembered. Retry to restore its status and controls.</p><button type="button" disabled={busy !== undefined} onClick={() => setRecoveryAttempt(value => value + 1)}><RefreshCcw size={14} />Retry loading run</button></section>}
+      {visibleRunUpdateError === undefined ? null : <section className="workflow-inspector-section" role="alert"><strong>Run updates delayed</strong><p>{visibleRunUpdateError}</p><p>Showing the last received status and events. Retrying automatically.</p></section>}
       {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} onChange={(block) => graph === undefined ? undefined : changeGraph(replaceBlock(graph, block))} onDelete={() => {
         if (graph === undefined) return;
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));
         setSelectedBlockId(undefined);
       }} onExpandList={(target) => void expandList(target)} onUploadImage={(role, file) => void uploadImage(selectedBlock.blockId, role, file)} />}
-      <RunPanel run={run} events={events} blockLabels={blockLabels} busy={busy} mutationDisabled={readOnly} selectedBlockId={selectedBlockId} models={models} runFamily={runFamily} comparison={comparison} onCancel={() => void cancel()} onRetry={() => void retry()} onRerun={(mode) => void rerunBranch(mode)} onVariants={() => void generateModelVariants()} onSelectBranch={(member) => {
-        setRun(member); setComparison(undefined); rememberRun(projectId, member);
-        void Promise.all([
-          api.listRunEvents(projectId, member.run.runId),
-          member.run.branch === undefined ? Promise.resolve(undefined) : api.compareRun(projectId, member.run.runId),
-        ]).then(([nextEvents, nextComparison]) => {
-          setEvents(nextEvents); setComparison(nextComparison);
-        }, (reason: unknown) => setError(errorMessage(reason)));
+      <RunPanel run={run} events={events} blockLabels={blockLabels} busy={busy} recoveryStatus={restoringRun ? "loading" : recoveryError === undefined ? undefined : "failed"} mutationDisabled={readOnly || recoveryBlocked} selectedBlockId={selectedBlockId} models={models} runFamily={runFamily} comparison={comparison} onCancel={() => void cancel()} onRetry={() => void retry()} onRerun={(mode) => void rerunBranch(mode)} onVariants={() => void generateModelVariants()} onSelectBranch={(member) => {
+        rememberRun(projectId, member);
+        setRun(undefined);
+        setEvents([]);
+        setComparison(undefined);
+        // Use the same scoped read and retry path as restored history. Keeping
+        // the family visible lets users choose another branch while it loads.
+        setRecoveryAttempt(value => value + 1);
       }} onCompare={() => void compareBranch()} onDecide={(decision) => void decideBranch(decision)} />
       {graph === undefined || runIssue === undefined ? null : <section className="workflow-inspector-section run-warning"><AlertTriangle size={14} /><div><strong>Run preflight</strong><p>{runIssue}</p></div></section>}
       {run?.status === "succeeded" ? <section className="workflow-inspector-section run-success"><Check size={14} /><div><strong>Run complete</strong><p>All block outputs and events are durable.</p></div></section> : null}

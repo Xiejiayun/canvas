@@ -600,7 +600,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     void adapter.loadWorkspace().then((snapshot) => {
       if (!active || request !== canvasNavigationRequest.current) return;
       dispatch({ type: "sessionLoaded", snapshot });
-      if (usesWebCanvases && new URL(window.location.href).searchParams.get("view") === "canvas") dispatch({ type: "openSession" });
+      if (usesWebCanvases && ["canvas", "workflow"].includes(new URL(window.location.href).searchParams.get("view") ?? "")) dispatch({ type: "openSession" });
     }, (error: unknown) => {
       if (active && request === canvasNavigationRequest.current && usesWebCanvases) setNavigationMessage(error instanceof Error ? error.message : "Canvas could not be opened.");
     });

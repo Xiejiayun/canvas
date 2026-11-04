@@ -47,13 +47,44 @@ class MemoryStore {
   }
 }
 
+test("personal workflows use only the actor's encrypted model and fence removed or replaced connections", async () => {
+  const store = new MemoryStore(), cipher = new ModelCredentialCipher(Buffer.alloc(32, 8));
+  const { modelCredentialAad } = await import("../src/model-connection.js");
+  const seed = (actorId: string, key: string) => {
+    const connection: StoredUserModelConnection = { tenantId: "tenant", actorId, version: 1, protocol: "openai-responses", baseUrl: "http://127.0.0.1:18181/v1", model: `model-${actorId}`, timeoutMs: 5_000, verifiedAt: "2026-11-04T00:00:00Z", createdAt: "2026-11-04T00:00:00Z", updatedAt: "2026-11-04T00:00:00Z" };
+    connection.credentialEnvelope = cipher.encrypt(key, modelCredentialAad({ tenantId: "tenant", actorId, protocol: connection.protocol, baseUrl: connection.baseUrl }));
+    store.values.set(store.key("tenant", actorId), connection);
+  };
+  seed("one", "fixture-key-one"); seed("two", "fixture-key-two");
+  const calls: Array<{ model: string; authorization: string | null }> = [];
+  let replaceDuringResponse = false;
+  const service = new UserModelConnectionService(store, { tenantId: "tenant", cipher, allowLoopbackHttp: true, fetchImpl: async (_url, init) => {
+    calls.push({ model: JSON.parse(String(init?.body)).model, authorization: new Headers(init?.headers).get("authorization") });
+    if (replaceDuringResponse) seed("one", "fixture-key-replaced-during-response");
+    return Response.json({ output: [{ content: [{ type: "output_text", text: '{"items":["Account task"]}' }] }] });
+  } });
+  const request = () => ({ prompt: "Tasks", context: [], maxItems: 3, signal: new AbortController().signal });
+  for (const actor of ["one", "two"]) assert.deepEqual((await (await service.workflowProvidersFor(actor)).listProvider.generate(request())).items, ["Account task"]);
+  assert.deepEqual(calls, [{ model: "model-one", authorization: "Bearer fixture-key-one" }, { model: "model-two", authorization: "Bearer fixture-key-two" }]);
+  await assert.rejects(service.workflowProvidersFor("outsider"), /Connect an account model/);
+  const removed = await service.workflowProvidersFor("one");
+  store.values.delete(store.key("tenant", "one"));
+  await assert.rejects(removed.listProvider.generate(request()), /connection changed/);
+  seed("one", "fixture-key-recreated");
+  await assert.rejects(removed.listProvider.generate(request()), /connection changed/);
+  assert.equal(calls.length, 2, "A cached provider cannot invoke removed or recreated credentials");
+  replaceDuringResponse = true;
+  await assert.rejects((await service.workflowProvidersFor("one")).listProvider.generate(request()), /connection changed/);
+  assert.equal(calls.length, 3, "An old completed response is rejected rather than delivered under the new connection");
+});
+
 test("account native review resolves only the requesting actor and preserves the exact image and cancellation signal", async () => {
   const controller = new AbortController(); let calls = 0;
   const request = { document: emptyNativeGenerationDocument({ kind: "scene", prototypeId: "review", intent: "Room", now: "2026-11-02T00:00:00.000Z" }),
     intent: "Review the entire room", selection: { kind: "scene" as const, viewId: "default" as const }, signal: controller.signal,
     image: { mediaType: "image/png" as const, base64: "controlled image bytes forwarded unchanged", width: 1024, height: 768 } };
   const service = new UserModelConnectionService(new MemoryStore(), { tenantId: "tenant-1", allowLoopbackHttp: true,
-    copilot: { async deactivate() {}, async resolveProvider(actorId) {
+    copilot: { async resolveWorkflowModel() { return undefined; }, async deactivate() {}, async resolveProvider(actorId) {
       if (actorId !== "review-owner") return undefined;
       return { id: "controlled-review", async generate() { throw new Error("unused"); }, async reviewNative(input) { calls++; assert.equal(input, request); return { approved: false, feedback: "The view is clipped." }; } };
     } } });
@@ -177,6 +208,7 @@ test("account generation uses selected Copilot without an OpenAI row and switche
   const service = new UserModelConnectionService(store, {
     tenantId: "tenant-1", allowLoopbackHttp: true, fetchImpl: modelFetch(), htmlAppInspector: htmlInspectorFixture(),
     copilot: {
+      resolveWorkflowModel: async () => undefined,
       resolveProvider: async (actorId) => {
         assert.equal(actorId, identity.actorId);
         return selected ? { id: "github-copilot", generate: async (input) => ({ ...await deterministicPrototypeGenerationProvider.generate(input), providerId: "github-copilot" }) } : undefined;
@@ -200,7 +232,7 @@ test("a failed OpenAI save keeps Copilot selected", async () => {
   const service = new UserModelConnectionService(new MemoryStore(), {
     tenantId: "tenant-1", allowLoopbackHttp: true,
     fetchImpl: async () => new Response("", { status: 401 }),
-    copilot: { resolveProvider: async () => undefined, deactivate: async () => { deactivated = true; } },
+    copilot: { resolveWorkflowModel: async () => undefined, resolveProvider: async () => undefined, deactivate: async () => { deactivated = true; } },
   });
   await assert.rejects(service.save(identity.actorId, 0, { protocol: "openai-responses", baseUrl: "http://127.0.0.1:18181/v1", model: "gpt-test", timeoutMs: 180_000 }), /HTTP 401/u);
   assert.equal(deactivated, false);
@@ -212,7 +244,7 @@ test("account generation accepts canonical local edits without durable Board rec
   if (document.kind !== "ui") throw new Error("UI required");
   document.sourceFiles = [{ path: "src/dashboard.tsx", content: "export const retained = true;" }];
   const observed: unknown[] = [];
-  const service = new UserModelConnectionService(store, { tenantId: "tenant-1", allowLoopbackHttp: false, copilot: { deactivate: async () => {}, resolveProvider: async () => ({ id: "github-copilot", generate: async (input) => { observed.push(input.artifactEdit); return { document, providerId: "github-copilot" }; } }) } });
+  const service = new UserModelConnectionService(store, { tenantId: "tenant-1", allowLoopbackHttp: false, copilot: { resolveWorkflowModel: async () => undefined, deactivate: async () => {}, resolveProvider: async () => ({ id: "github-copilot", generate: async (input) => { observed.push(input.artifactEdit); return { document, providerId: "github-copilot" }; } }) } });
   const handler = createUserModelConnectionHandler(service);
   const pageId = document.pageOrder[0]!;
   const nodeId = Object.keys(document.pages[pageId]!.nodes)[0]!;
@@ -248,6 +280,7 @@ test("account Copilot generation forwards trusted progress, user interactions, a
     htmlAppInspector: htmlInspectorFixture(),
     tenantId: "tenant-1", allowLoopbackHttp: true,
     copilot: {
+      resolveWorkflowModel: async () => undefined,
       deactivate: async () => {},
       resolveProvider: async (actorId) => {
         assert.equal(actorId, identity.actorId);

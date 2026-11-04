@@ -24,6 +24,7 @@ import {
   type WorkflowDeepResearchInput,
 } from "../src/index.js";
 import type { StoredImageArtifactRevision, WriteImageArtifactRevisionInput } from "@societas/persistence-postgres";
+import { createStructuredWorkflowProviders } from "../src/workflow-structured-provider.js";
 
 const NOW = "2026-07-31T13:00:00.000Z";
 
@@ -71,6 +72,42 @@ test("personal workflows cannot invoke service model providers while manual data
       error instanceof WorkflowBlockExecutionError && error.code === "account_model_not_supported" && !error.retryable);
   }
   assert.equal(calls, 0);
+});
+
+test("personal lists and tables resolve the current account without calling service providers", async () => {
+  let selected = "account-one", resolved = 0, generated = 0, serviceCalls = 0;
+  const fail = async (): Promise<never> => { serviceCalls++; throw new Error("Service model must not run"); };
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1", allowServiceModels: false }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    researchProvider: deterministicWorkflowResearchProvider, deepResearchProvider: deterministicWorkflowDeepResearchProvider, browserProvider: deterministicWorkflowBrowserProvider,
+    listProvider: { ...deterministicWorkflowListProvider, generate: fail }, tableProvider: { ...deterministicWorkflowTableProvider, generate: fail },
+    personalStructuredProviders: async () => {
+      resolved++; if (selected === "disconnected") throw new Error("Connect your account");
+      const actor = selected;
+      return createStructuredWorkflowProviders({ id: actor, async generate(input) {
+        generated++; assert.match(input.input, /Pinned requirement/);
+        return input.parse(input.schemaName === "workflow_list_items" ? { items: [`Task for ${actor}`] } : { columns: ["Owner"], rows: [{ values: [actor], sourceUrls: [] }] });
+      } });
+    },
+  });
+  const base = { blockId: "private", label: "Private", position: { x: 0, y: 0 } };
+  const list: WorkflowBlock = { ...base, kind: "list", config: { prompt: "Extract tasks", items: [], maxItems: 3 } };
+  const table: WorkflowBlock = { ...base, kind: "table", config: { prompt: "Owners", columns: ["Owner"], rows: [], maxRows: 3, webSearch: false } };
+  const context: WorkflowPortInput[] = [{ portId: "context", values: [{ kind: "text", value: "Pinned requirement" }] }];
+  const listed = (await executor.executeBlock(executeInput(list, context)))[0]!;
+  assert.equal(listed.context.kind, "item-list"); assert.match(JSON.stringify(listed.context.value), /Task for account-one/);
+  selected = "account-two";
+  const tabulated = (await executor.executeBlock(executeInput(table, context)))[0]!;
+  assert.equal(tabulated.context.kind, "table-data"); assert.match(JSON.stringify(tabulated.context.value), /account-two/);
+  await assert.rejects(executor.executeBlock(executeInput({ ...table, config: { ...table.config, webSearch: true } }, context)), error => error instanceof WorkflowBlockExecutionError && error.code === "table_web_search_unavailable");
+  assert.equal(generated, 2, "An unsupported search never invokes the model");
+  await assert.rejects(executor.executeBlock({ ...executeInput(list, context), modelRoute: { providerId: "service", modelId: "service-model", displayName: "Service" } }), /differs from your selected account provider/);
+  selected = "disconnected";
+  await assert.rejects(executor.executeBlock(executeInput(list, context)), /Connect your account/);
+  const beforeManual = resolved;
+  await executor.executeBlock(executeInput({ ...list, config: { ...list.config, items: ["Manual task"] } }));
+  await executor.executeBlock(executeInput({ ...table, config: { ...table.config, rows: [["Manual owner"]] } }));
+  assert.equal(resolved, beforeManual); assert.equal(serviceCalls, 0);
 });
 
 function executeInput(block: WorkflowBlock, inputs: WorkflowPortInput[] = []): WorkflowBlockExecutionInput {

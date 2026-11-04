@@ -15,6 +15,7 @@ import { addGenerationWarning, generationWarningContext } from "./generation-war
 import { HtmlAppQualityReview, HtmlAppReviewUnavailableError, HTML_VISUAL_REVIEW_GUIDANCE } from "./html-app-quality.js";
 import type { HtmlAppInspector } from "./html-app-inspector.js";
 import { parsePrototypeGenerationImages } from "./generation-images.js";
+import type { StructuredWorkflowModel, StructuredWorkflowRequest } from "./workflow-structured-provider.js";
 import { formatUiUxProMaxContext } from "./ui-ux-pro-max.js";
 import { HTML_APP_DESIGN_SCHEMA, HTML_APP_DESIGN_PLANNING_PROMPT, HTML_APP_REVIEW_GUIDANCE, HTML_APP_PAGE_PLAN_SCHEMA, parseHtmlAppDesignBrief, formatHtmlAppDesignBrief, parseHtmlAppPagePlan, formatHtmlAppPagePlan, assertHtmlAppPagePlan, type HtmlAppDesignBrief, type HtmlAppPlannedPage } from "./html-app-design.js";
 
@@ -399,6 +400,37 @@ function completedShellResult(value: unknown, depth = 0): boolean {
   const result = value as Record<string, unknown>;
   if (result["status"] === "completed" && result["exitCode"] === 0) return true;
   return ["content", "textResultForLlm", "contents", "text"].some((key) => completedShellResult(result[key], depth + 1));
+}
+
+/** Structured workflow tasks use one submission tool and cannot access the host or network. */
+export function createCopilotWorkflowModel(options: CopilotPrototypeGenerationProviderOptions): StructuredWorkflowModel {
+  return {
+    id: "github-copilot",
+    async generate<T>(request: StructuredWorkflowRequest<T>): Promise<T> {
+      const diagnostics = copilotDiagnostics(options.timeoutMs, options.model);
+      if (request.modelId !== undefined && request.modelId !== options.model) throw diagnostics.failure("generation_model_mismatch");
+      request.signal.throwIfAborted();
+      return withCopilot({ ...options, signal: request.signal }, async context => {
+        let accepted = false, result: T | undefined;
+        const submit: Tool = { name: "submit_canvas_workflow_result", description: "Validate and submit the requested structured workflow result.", parameters: request.schema,
+          handler: async raw => {
+            context.signal.throwIfAborted();
+            if (accepted) return { textResultForLlm: "A result has already been accepted.", resultType: "failure" };
+            try { result = request.parse(raw); accepted = true; }
+            catch { return { textResultForLlm: "The result does not match the requested schema, bounds, columns, supplied values or source rules. Correct it and submit again.", resultType: "failure" }; }
+            return { textResultForLlm: "The structured workflow result was accepted.", resultType: "success" };
+          } };
+        const session = await context.createSession({ model: options.model, tools: [submit], availableTools: [submit.name],
+          onPermissionRequest: nativeSubmissionPermission(submit.name, context.signal),
+          enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, streaming: false,
+          systemMessage: { mode: "replace", content: `${request.instructions}\nUse only supplied context. Submit exactly one result with ${submit.name}; a text response is not a submitted result. Correct rejected arguments without inventing evidence.` } });
+        await sendCopilotTurn(session, request.input, context.signal, diagnostics);
+        if (!accepted) await sendCopilotTurn(session, `No valid result was submitted. Use the same prompt and supplied context, and call ${submit.name} with the requested structured fields.`, context.signal, diagnostics);
+        if (!accepted) throw diagnostics.failure("generation_artifact_invalid", "artifact_validation", { operation: "workflow_submit" });
+        return result as T;
+      }, diagnostics);
+    },
+  };
 }
 
 export class CopilotPrototypeGenerationProvider implements PrototypeGenerationProvider {

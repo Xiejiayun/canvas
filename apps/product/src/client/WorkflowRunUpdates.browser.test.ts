@@ -1,0 +1,256 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { expect, it, onTestFinished } from "vitest";
+import { createWorkflowRunEvent, reconstructWorkflowRunSnapshot, type WorkflowGraphDocument, type WorkflowRun, type WorkflowRunEventInput } from "@societas/workflow-graph";
+import type { WorkflowBranchComparison } from "./workflow-api";
+import { workflowRunStorageKey } from "./workspace-browser-cache";
+
+const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
+
+async function openWorkflowFixture(code: string) {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  // Match the styles supplied by the actual App and WorkspaceShell hosts.
+  const fixtureCode = `import '@xyflow/react/dist/style.css';import '/src/client/styles.css';\n${code}`;
+  const cacheRoot = resolve(root, "node_modules/.cache/workflow-run-update-tests");
+  mkdirSync(cacheRoot, { recursive: true });
+  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  onTestFinished(() => {
+    if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory.");
+    rmSync(cacheDir, { recursive: true, force: true });
+  });
+  const vite = await createServer({
+    root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+    // The virtual fixture does not use the on-disk App index. Scan its actual
+    // component dependencies instead of prebundling unrelated editor surfaces.
+    optimizeDeps: { entries: ["src/client/WorkflowStudio.tsx"], include: ["react-dom/client"] },
+    server: { host: "127.0.0.1", port: 0 },
+    plugins: [{ name: "workflow-run-update-test", configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (request.url === "/") {
+          response.setHeader("Content-Type", "text/html");
+          response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;height:100vh"><div id="root" style="height:100%"></div><script type="module" src="/fixture.tsx"></script></body></html>');
+        } else if (request.url === "/fixture.tsx") {
+          void server.transformRequest("/virtual-workflow-updates.tsx").then(result => {
+            response.setHeader("Content-Type", "application/javascript"); response.end(result?.code);
+          }, next);
+        } else next();
+      });
+    }, resolveId(id) { return id === "/virtual-workflow-updates.tsx" ? id : undefined; }, load(id) { return id === "/virtual-workflow-updates.tsx" ? fixtureCode : undefined; } }],
+  });
+  await vite.listen();
+  onTestFinished(() => vite.close());
+  const address = vite.httpServer?.address();
+  if (!address || typeof address === "string") throw new Error("Workflow fixture did not start");
+  const browser = await chromium.launch({ headless: true });
+  onTestFinished(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+  page.setDefaultTimeout(10_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error: Error) => errors.push(error.message));
+  const requests = new Map<string, { startedAt: number; finishedAt?: number; failure?: string }>();
+  page.on("request", (request: { url(): string }) => requests.set(request.url(), { startedAt: Date.now() }));
+  page.on("requestfinished", (request: { url(): string }) => { const entry = requests.get(request.url()); if (entry) entry.finishedAt = Date.now(); });
+  page.on("requestfailed", (request: { url(): string; failure(): { errorText: string } | null }) => { const entry = requests.get(request.url()), failure = request.failure(); if (entry) { entry.finishedAt = Date.now(); if (failure) entry.failure = failure.errorText; } });
+  await page.goto(`http://127.0.0.1:${address.port}`, { waitUntil: "domcontentloaded" }).catch(async (error: unknown) => {
+    const failureDirectory = resolve(root, `../../output/personal-workflow-models/live-run-recovery/startup-${Date.now()}`);
+    mkdirSync(failureDirectory, { recursive: true });
+    writeFileSync(resolve(failureDirectory, "page.html"), await page.content());
+    let screenshotError: string | undefined;
+    try { await page.screenshot({ path: resolve(failureDirectory, "page.png"), timeout: 3_000 }); }
+    catch (reason) { screenshotError = String(reason); }
+    writeFileSync(resolve(failureDirectory, "navigation.json"), JSON.stringify({ error: String(error), errors, requests: [...requests], screenshotError }, null, 2));
+    throw error;
+  });
+  return { page, errors };
+}
+
+it("recovers live workflow events after a temporary read failure and catches up after family completion", async () => {
+  // The actual WorkflowStudio uses a controlled API here. This checks browser
+  // ordering and recovery; the HTTP/PostgreSQL acceptance remains separate.
+  const now = "2026-11-04T00:00:00.000Z";
+  const graph: WorkflowGraphDocument = { projectId: "project", boardId: "board", graphId: "graph", version: 1,
+    blocks: [{ blockId: "input", kind: "input", label: "Brief", position: { x: 0, y: 0 }, config: { text: "Release" } }], edges: [],
+    createdBy: "owner", updatedBy: "owner", createdAt: now, updatedAt: now };
+  const run: WorkflowRun = { projectId: "project", graphId: "graph", runId: "run", graphVersion: 1,
+    policy: { maxParallelism: 1, maxAttemptsPerBlock: 1 }, createdBy: "owner", createdAt: now };
+  const inputs: WorkflowRunEventInput[] = [
+    { type: "run_started", eventId: "event-1", observedAt: now },
+    { type: "block_started", eventId: "event-2", observedAt: now, blockId: "input", attemptNumber: 1 },
+    { type: "block_succeeded", eventId: "event-3", observedAt: now, blockId: "input", attemptNumber: 1, outputs: [{ portId: "value", context: { kind: "text", value: "Release" } }] },
+    { type: "run_succeeded", eventId: "event-4", observedAt: now },
+  ];
+  const events = inputs.map((input, index) => createWorkflowRunEvent(run.runId, index + 1, input));
+  const snapshots = [1, 2, 4].map(sequence => reconstructWorkflowRunSnapshot(run, graph, events.slice(0, sequence)));
+  const code = `import React from'react';import{createRoot}from'react-dom/client';import{WorkflowStudio}from'/src/client/WorkflowStudio.tsx';import{workflowRunStorageKey}from'/src/client/workspace-browser-cache.ts';import'/src/client/workflow.css';
+    const graph=${JSON.stringify(graph)},snapshots=${JSON.stringify(snapshots)},allEvents=${JSON.stringify(events)};
+    let snapshot=snapshots[0],events=allEvents.slice(0,1);
+    const fixture=window.fixture={failEvents:false,failedReads:0,eventReads:0,holdNext:false,held:false,settled:false,release:()=>{},
+      advance(){snapshot=snapshots[1];events=allEvents.slice(0,2);},
+      finish(){snapshot=snapshots[2];events=allEvents;}};
+    const api={async listGraphs(){return[graph,{...graph,graphId:'other-graph'}]},async listModels(){return{models:[],capabilities:{imageGeneration:{enabled:false}}}},async listResearchSources(){return[]},
+      async getRun(){return structuredClone(snapshot)},async listBranchRuns(){return[]},
+      async listRunEvents(projectId,runId,after=0){fixture.eventReads++;if(fixture.failEvents){fixture.failedReads++;throw new Error('Controlled temporary event read failure');}
+        if(fixture.holdNext){fixture.holdNext=false;fixture.held=true;await new Promise(done=>fixture.release=done);fixture.settled=true;}
+        return structuredClone(events.filter(item=>item.sequence>after));}};
+    localStorage.setItem(workflowRunStorageKey('project','graph'),'run');
+    createRoot(document.getElementById('root')).render(<WorkflowStudio projectId="project" api={api}/>);`;
+  const { page, errors } = await openWorkflowFixture(code);
+  const panel = page.getByRole("region", { name: "Workflow run status" });
+  await panel.getByText("run started", { exact: true }).waitFor();
+
+  await page.evaluate("window.fixture.failEvents=true");
+  await page.getByText("Controlled temporary event read failure", { exact: true }).waitFor();
+  expect(await page.evaluate("window.fixture.failedReads")).toBeGreaterThan(0);
+  expect(await panel.getByRole("button", { name: "Cancel run", exact: true }).isEnabled()).toBe(true);
+  const readsAtFailure = await page.evaluate("window.fixture.eventReads");
+  await page.evaluate("window.fixture.failEvents=false");
+  await expect.poll(() => page.evaluate("window.fixture.eventReads"), { timeout: 10_000 }).toBeGreaterThan(readsAtFailure);
+  await expect.poll(() => page.getByText("Controlled temporary event read failure", { exact: true }).count()).toBe(0);
+  await page.evaluate("window.fixture.advance()");
+  await panel.getByText("Brief started", { exact: true }).waitFor();
+  await expect.poll(() => page.getByText("Run updates delayed", { exact: true }).count()).toBe(0);
+  expect(await panel.getByText("sequence 2", { exact: true }).count()).toBe(1);
+
+  // The event read is held while a separate family read sees a terminal snapshot.
+  // Releasing an older response must neither lose the last events nor regress it.
+  await page.evaluate("window.fixture.holdNext=true");
+  await page.waitForFunction("window.fixture.held");
+  await page.evaluate("window.fixture.finish()");
+  await expect.poll(() => panel.locator("header strong").innerText()).toBe("succeeded");
+  await page.evaluate("window.fixture.release()");
+  await page.waitForFunction("window.fixture.settled");
+  await panel.getByText("run succeeded", { exact: true }).waitFor();
+  expect(await panel.locator("header strong").innerText()).toBe("succeeded");
+  expect(await panel.getByText("sequence 4", { exact: true }).count()).toBe(1);
+  expect(await panel.locator(".workflow-events li").count()).toBe(4);
+  const evidence = fileURLToPath(new URL("../../../../output/personal-workflow-models/live-run-recovery/browser", import.meta.url));
+  mkdirSync(evidence, { recursive: true });
+  await page.screenshot({ path: resolve(evidence, "01-complete-events.png") });
+
+  // A held response from the previous graph cannot refill the new graph's panel.
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await panel.getByText("run started", { exact: true }).waitFor();
+  await page.evaluate("window.fixture.holdNext=true");
+  await page.waitForFunction("window.fixture.held");
+  await page.locator('select[name="workflow-graph"]').selectOption("other-graph");
+  await panel.getByText("Not started", { exact: true }).waitFor();
+  await page.evaluate("window.fixture.release()");
+  await page.waitForFunction("window.fixture.settled");
+  expect(await panel.locator("header strong").innerText()).toBe("Not started");
+  expect(await panel.locator(".workflow-events li").count()).toBe(0);
+
+  // A fresh history read can restore a completed run without starting a poll.
+  // A warning from its previous visit must not reappear after that restoration.
+  await page.locator('select[name="workflow-graph"]').selectOption("graph");
+  await panel.getByText("run started", { exact: true }).waitFor();
+  await page.evaluate("window.fixture.failEvents=true");
+  await page.getByText("Run updates delayed", { exact: true }).waitFor();
+  await page.locator('select[name="workflow-graph"]').selectOption("other-graph");
+  await panel.getByText("Not started", { exact: true }).waitFor();
+  await page.evaluate("window.fixture.failEvents=false;window.fixture.advance();window.fixture.finish()");
+  await page.locator('select[name="workflow-graph"]').selectOption("graph");
+  await panel.getByText("run succeeded", { exact: true }).waitFor();
+  expect(await panel.locator("header strong").innerText()).toBe("succeeded");
+  expect(await panel.getByText("sequence 4", { exact: true }).count()).toBe(1);
+  expect(await page.getByText("Run updates delayed", { exact: true }).count()).toBe(0);
+  expect(errors).toEqual([]);
+}, 60_000);
+
+it("keeps selected branch history isolated from late reads and restores a failed selection on retry", async () => {
+  const now = "2026-11-04T00:00:00.000Z";
+  const graph: WorkflowGraphDocument = { projectId: "project", boardId: "board", graphId: "graph", version: 1,
+    blocks: [{ blockId: "input", kind: "input", label: "Brief", position: { x: 0, y: 0 }, config: { text: "Release" } }], edges: [],
+    createdBy: "owner", updatedBy: "owner", createdAt: now, updatedAt: now };
+  const runs = ["base", "branch-a", "branch-b"].map((runId) => {
+    const failed = runId === "branch-a";
+    const branch = runId === "base" ? undefined : { branchId: runId, baseRunId: "base", rootBlockId: "input", rerunMode: "local" as const, reusedBlocks: [],
+      modelRoute: { providerId: "controlled", modelId: runId, displayName: failed ? "Branch A" : "Branch B" } };
+    const run: WorkflowRun = { projectId: "project", graphId: "graph", runId, graphVersion: 1,
+      policy: { maxParallelism: 1, maxAttemptsPerBlock: 1 }, createdBy: "owner", createdAt: now, ...(branch === undefined ? {} : { branch }) };
+    const inputs: WorkflowRunEventInput[] = [
+      { type: "run_started", eventId: `${runId}-1`, observedAt: now },
+      { type: "block_started", eventId: `${runId}-2`, observedAt: now, blockId: "input", attemptNumber: 1 },
+      failed
+        ? { type: "block_failed", eventId: `${runId}-3`, observedAt: now, blockId: "input", attemptNumber: 1, error: { code: "fixture_failure", message: "Controlled branch failure", retryable: false } }
+        : { type: "block_succeeded", eventId: `${runId}-3`, observedAt: now, blockId: "input", attemptNumber: 1, outputs: [{ portId: "value", context: { kind: "text", value: runId } }] },
+      failed
+        ? { type: "run_failed", eventId: `${runId}-4`, observedAt: now, reason: "Controlled branch failure" }
+        : { type: "run_succeeded", eventId: `${runId}-4`, observedAt: now },
+    ];
+    const events = inputs.map((input, index) => createWorkflowRunEvent(runId, index + 1, input));
+    const comparison: WorkflowBranchComparison | undefined = branch === undefined ? undefined : {
+      branchId: branch.branchId, branchRunId: runId, baseRunId: "base", rootBlockId: "input", rerunMode: "local", modelRoute: branch.modelRoute,
+      blocks: [{ blockId: "input", outcome: failed ? "incomplete" : "changed" }],
+    };
+    return { snapshot: reconstructWorkflowRunSnapshot(run, graph, events), events, comparison };
+  });
+  const code = `import React from'react';import{createRoot}from'react-dom/client';import{WorkflowStudio}from'/src/client/WorkflowStudio.tsx';import{workflowRunStorageKey}from'/src/client/workspace-browser-cache.ts';import'/src/client/workflow.css';
+    const graph=${JSON.stringify(graph)},runs=${JSON.stringify(runs)};
+    const find=runId=>{const value=runs.find(item=>item.snapshot.run.runId===runId);if(!value)throw new Error('Unexpected fixture run');return value;};
+    const fixture=window.fixture={holdNext:false,held:false,settled:false,failComparison:false,holdComparison:false,comparisonHeld:false,comparisonSettled:false,release:()=>{},releaseComparison:()=>{}};
+    const api={async listGraphs(){return[graph,{...graph,graphId:'other-graph'}]},async listModels(){return{models:[],capabilities:{imageGeneration:{enabled:false}}}},async listResearchSources(){return[]},
+      async getRun(projectId,runId){return structuredClone(find(runId).snapshot)},async listBranchRuns(){return structuredClone(runs.slice(1).map(item=>item.snapshot))},
+      async listRunEvents(projectId,runId){if(runId==='branch-a'&&fixture.holdNext){fixture.holdNext=false;fixture.held=true;fixture.settled=false;await new Promise(done=>fixture.release=done);fixture.settled=true;}return structuredClone(find(runId).events)},
+      async compareRun(projectId,runId){if(fixture.failComparison)throw new Error('Controlled comparison read failure');if(fixture.holdComparison){fixture.holdComparison=false;fixture.comparisonHeld=true;await new Promise(done=>fixture.releaseComparison=done);fixture.comparisonSettled=true;}return structuredClone(find(runId).comparison)}};
+    localStorage.setItem(workflowRunStorageKey('project','graph'),'base');
+    createRoot(document.getElementById('root')).render(<WorkflowStudio projectId="project" api={api}/>);`;
+  const { page, errors } = await openWorkflowFixture(code);
+  const panel = page.getByRole("region", { name: "Workflow run status" });
+  const branchA = panel.getByRole("button", { name: /^Branch A/ });
+  const branchB = panel.getByRole("button", { name: /^Branch B/ });
+  await panel.getByText("run succeeded", { exact: true }).waitFor();
+  await page.evaluate("window.fixture.holdNext=true");
+  await branchA.click();
+  await page.waitForFunction("window.fixture.held");
+  await branchB.click();
+  await panel.locator(".workflow-branch-summary").getByText("Branch B", { exact: true }).waitFor();
+  await panel.locator(".workflow-comparison").getByText("changed", { exact: true }).waitFor();
+  await page.evaluate("window.fixture.release()");
+  await page.waitForFunction("window.fixture.settled");
+  await page.evaluate("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))");
+  expect(await panel.getByText("run failed", { exact: true }).count()).toBe(0);
+  expect(await panel.getByText("run succeeded", { exact: true }).count()).toBe(1);
+  expect(await panel.locator(".workflow-comparison").getByText("changed", { exact: true }).count()).toBe(1);
+  expect(await page.evaluate((key: string) => localStorage.getItem(key), workflowRunStorageKey("project", "graph"))).toBe("branch-b");
+
+  // Late branch history must also stay out of an entirely different graph.
+  await page.evaluate("window.fixture.holdNext=true;window.fixture.held=false");
+  await branchA.click();
+  await page.waitForFunction("window.fixture.held");
+  expect(await panel.locator(".workflow-events li").count()).toBe(0);
+  expect(await panel.locator(".workflow-comparison").count()).toBe(0);
+  await page.locator('select[name="workflow-graph"]').selectOption("other-graph");
+  await panel.getByText("Not started", { exact: true }).waitFor();
+  await page.evaluate("window.fixture.release()");
+  await page.waitForFunction("window.fixture.settled");
+  await page.evaluate("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))");
+  expect(await panel.locator(".workflow-events li").count()).toBe(0);
+  expect(await panel.locator(".workflow-comparison").count()).toBe(0);
+
+  // Failed selection remains remembered and the existing recovery control retries it.
+  await page.locator('select[name="workflow-graph"]').selectOption("graph");
+  await panel.getByText("run failed", { exact: true }).waitFor();
+  await page.evaluate("window.fixture.failComparison=true");
+  await branchB.click();
+  await page.getByText("Controlled comparison read failure", { exact: true }).waitFor();
+  expect(await panel.locator("header strong").innerText()).toBe("Unconfirmed");
+  expect(await page.getByRole("button", { name: "Run", exact: true }).isEnabled()).toBe(false);
+  await page.evaluate("window.fixture.failComparison=false");
+  await page.getByRole("button", { name: "Retry loading run", exact: true }).click();
+  await panel.getByText("run succeeded", { exact: true }).waitFor();
+  expect(await panel.locator(".workflow-branch-summary").getByText("Branch B", { exact: true }).count()).toBe(1);
+
+  // An admitted action finishes against its selected branch before navigation.
+  await page.evaluate("window.fixture.holdComparison=true");
+  await panel.getByRole("button", { name: "Compare", exact: true }).click();
+  await page.waitForFunction("window.fixture.comparisonHeld");
+  expect(await branchA.isDisabled()).toBe(true);
+  expect(await page.locator('select[name="workflow-graph"]').isDisabled()).toBe(true);
+  await page.evaluate("window.fixture.releaseComparison()");
+  await page.waitForFunction("window.fixture.comparisonSettled");
+  await expect.poll(() => branchA.isDisabled()).toBe(false);
+  expect(errors).toEqual([]);
+}, 60_000);

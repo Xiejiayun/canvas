@@ -8,6 +8,7 @@ import type { CopilotClientOptions, PermissionRequest, SessionConfig, SessionEve
 
 import {
   CopilotPrototypeGenerationProvider,
+  createCopilotWorkflowModel,
   listCopilotModels,
   testCopilotConnection,
   type CopilotSdkClient,
@@ -24,6 +25,7 @@ import type { NativeArtifactReviewInput } from "../src/native-artifact-review-pr
 import { formatUiUxProMaxContext, materializeUiUxProMaxLicense } from "../src/ui-ux-pro-max.js";
 import { generateNativeArtifact } from "../src/native-artifact-generation.js";
 import { nativeGenerationOperations } from "../../../scripts/test-support/native-generation.js";
+import { createStructuredWorkflowProviders } from "../src/workflow-structured-provider.js";
 
 const input: PrototypeGenerationInput = {
   kind: "architecture",
@@ -31,6 +33,60 @@ const input: PrototypeGenerationInput = {
   intent: "Show the browser, server, and database",
   now: "2026-09-13T00:00:00.000Z",
 };
+
+test("Copilot workflow lists submit bounded values in an isolated account session", async () => {
+  const sdk = mockSdk(); sdk.automatePlan = false; sdk.enforcePermissions = true;
+  sdk.onSend = async () => {
+    const permission = sdk.configuration!.onPermissionRequest!;
+    for (const request of [
+      { kind: "url", url: "https://example.com", intention: "Unrequested search" },
+      { kind: "read", path: "private.txt" },
+      { kind: "custom-tool", toolName: "submit_canvas_workflow_result", toolDescription: "Submit", managedApprovalRequired: true },
+    ]) assert.equal((await permission(request as PermissionRequest, { sessionId: sdk.session.sessionId })).kind, "reject");
+    await sdk.invoke("submit_canvas_workflow_result", { items: ["Review keyboard navigation", "Preserve supplied copy"] });
+    return undefined;
+  };
+  const providers = createStructuredWorkflowProviders(createCopilotWorkflowModel(options(sdk)));
+  assert.deepEqual(await providers.listProvider.generate({ prompt: "Prepare release tasks", context: ["Keep existing copy"], maxItems: 3, signal: new AbortController().signal }), {
+    providerId: "github-copilot", mode: "live", items: ["Review keyboard navigation", "Preserve supplied copy"],
+  });
+  assert.deepEqual(sdk.configuration?.availableTools, ["submit_canvas_workflow_result"]);
+  assert.deepEqual(sdk.configuration?.mcpServers, {});
+  assert.equal(sdk.configuration?.enableConfigDiscovery, false);
+  assert.equal(sdk.configuration?.enableSkills, false);
+  assert.match(sdk.messages[0]!.prompt, /Keep existing copy/);
+  assert.equal(sdk.clientOptions?.useLoggedInUser, false);
+  await assertCleaned(sdk);
+});
+
+test("Copilot workflow tables repair rejected citations without accepting text-only answers", async () => {
+  const sdk = mockSdk(); sdk.automatePlan = false;
+  sdk.onSend = async () => {
+    await sdk.invoke("submit_canvas_workflow_result", { columns: ["Task", "Owner"], rows: [{ values: ["Keyboard review", "Lin"], sourceUrls: sdk.messages.length === 1 ? ["https://invented.example"] : [] }] });
+    return assistant('{"columns":["Unsubmitted"],"rows":[]}');
+  };
+  const providers = createStructuredWorkflowProviders(createCopilotWorkflowModel(options(sdk)));
+  const result = await providers.tableProvider.generate({ prompt: "Organize tasks", context: ["Keyboard review belongs to Lin"], columns: ["Task", "Owner"], manualRows: [], maxRows: 3, webSearch: false, signal: new AbortController().signal });
+  assert.deepEqual(result.rows, [{ values: ["Keyboard review", "Lin"], sourceUrls: [] }]);
+  assert.deepEqual(result.sources, []); assert.equal(result.webSearchUsed, false);
+  assert.equal(sdk.messages.length, 2); assert.equal(sdk.calls.filter(call => call === "create").length, 1);
+  await assertCleaned(sdk);
+});
+
+test("Copilot workflow cancellation cleans the session and text-only output never becomes success", async () => {
+  for (const cancel of [false, true]) {
+    const sdk = mockSdk(), controller = new AbortController(); sdk.automatePlan = false;
+    sdk.onSend = async () => { if (cancel) controller.abort(); return assistant('{"items":["Not submitted"]}'); };
+    const providers = createStructuredWorkflowProviders(createCopilotWorkflowModel(options(sdk)));
+    await assert.rejects(providers.listProvider.generate({ prompt: "Tasks", context: [], maxItems: 2, signal: controller.signal }), error => {
+      const details = generationFailureDetails(error);
+      assert.equal(details.code, cancel ? "generation_cancelled" : "generation_artifact_invalid");
+      if (!cancel) assert.equal(details.diagnostic?.operation, "workflow_submit");
+      return true;
+    });
+    await assertCleaned(sdk);
+  }
+});
 
 test("Copilot native edits submit scoped domain operations through the selected account session", async () => {
   const sdk = mockSdk(); sdk.automatePlan = false; sdk.enforcePermissions = true;

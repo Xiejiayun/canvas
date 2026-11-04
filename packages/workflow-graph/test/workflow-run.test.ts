@@ -127,6 +127,42 @@ class FencedMemoryRunStore extends InMemoryWorkflowRunStore implements WorkflowR
   async releaseRun(): Promise<void> {}
 }
 
+test("an explicit output-commit rejection fails the block without committing output or stopping later runs", async () => {
+  const document = graph();
+  class RevocableStore extends InMemoryWorkflowRunStore {
+    revoked = true;
+    override async appendEvent(input: Parameters<InMemoryWorkflowRunStore["appendEvent"]>[0]) {
+      if (this.revoked && input.event.type === "block_succeeded") throw new WorkflowBlockExecutionError("project_write_forbidden", "Edit access was revoked.", false);
+      return super.appendEvent(input);
+    }
+  }
+  const store = new RevocableStore(reader(document));
+  await store.createRun({ run: run(), idempotencyKey: "first" });
+  const runtime = engine(document, store, async input => output(input));
+  const rejected = await runtime.execute("project-1", "run-1");
+  assert.equal(rejected.status, "failed");
+  assert.ok(rejected.blocks[0]!.attempts.every(attempt => attempt.outputs === undefined));
+  assert.equal(rejected.blocks[0]!.attempts.at(-1)!.error!.code, "project_write_forbidden");
+  assert.equal((await store.listRunEvents("project-1", "run-1")).some(event => event.type === "block_succeeded"), false);
+  store.revoked = false;
+  await store.createRun({ run: run({ runId: "run-2" }), idempotencyKey: "second" });
+  assert.equal((await runtime.execute("project-1", "run-2")).status, "succeeded");
+});
+
+test("unknown output-commit errors still stop the engine for recovery", async () => {
+  const document = graph();
+  class UnavailableStore extends InMemoryWorkflowRunStore {
+    override async appendEvent(input: Parameters<InMemoryWorkflowRunStore["appendEvent"]>[0]) {
+      if (input.event.type === "block_succeeded") throw new Error("storage unavailable");
+      return super.appendEvent(input);
+    }
+  }
+  const store = new UnavailableStore(reader(document));
+  await store.createRun({ run: run(), idempotencyKey: "first" });
+  await assert.rejects(engine(document, store, async input => output(input)).execute("project-1", "run-1"), /storage unavailable/u);
+  assert.equal((await store.listRunEvents("project-1", "run-1")).some(event => event.type === "block_failed"), false);
+});
+
 test("editable graphs may be incomplete, but execution preflight requires every required port", () => {
   const incomplete = graph({
     blocks: [block("prototype", "prototype", 0)],

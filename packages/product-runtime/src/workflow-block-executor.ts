@@ -38,6 +38,7 @@ import {
   type WorkflowImageProvider,
 } from "./workflow-image-provider.js";
 import { extractWebPageText } from "./research-url-importer.js";
+import type { StructuredWorkflowProviders } from "./workflow-structured-provider.js";
 
 interface HandlerResponse {
   statusCode: number;
@@ -61,6 +62,7 @@ export interface ProductWorkflowBlockExecutorDeps {
   researchProvider: WorkflowResearchProvider;
   listProvider: WorkflowListProvider;
   tableProvider: WorkflowTableProvider;
+  personalStructuredProviders?(input: WorkflowBlockExecutionInput): Promise<StructuredWorkflowProviders>;
   deepResearchProvider: WorkflowDeepResearchProvider;
   browserProvider: WorkflowBrowserProvider;
   imageProvider?: WorkflowImageProvider;
@@ -1024,14 +1026,14 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       return this.#deps.nativeEdit(input);
     }
     if (this.#config.allowServiceModels === false && (
-      (block.kind === "list" && block.config.items.length === 0)
-      || (block.kind === "table" && (block.config.rows.length === 0 || block.config.webSearch))
+      (block.kind === "list" && block.config.items.length === 0 && this.#deps.personalStructuredProviders === undefined)
+      || (block.kind === "table" && (block.config.rows.length === 0 || block.config.webSearch) && this.#deps.personalStructuredProviders === undefined)
       || block.kind === "research" || block.kind === "deep-research"
       || block.kind === "browser" || block.kind === "image"
     )) {
       throw new WorkflowBlockExecutionError(
         "account_model_not_supported",
-        "This AI block does not yet support personal model connections. Use a Diagram or Prototype block.",
+        "This AI block does not support the configured personal model connection.",
         false,
       );
     }
@@ -1049,7 +1051,9 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
           .join("\n\n")
           .slice(0, 12_000);
         try {
-          const generated = await this.#deps.listProvider.generate({
+          const provider = this.#config.allowServiceModels === false ? (await this.#deps.personalStructuredProviders!(input)).listProvider : this.#deps.listProvider;
+          if (this.#config.allowServiceModels === false && input.modelRoute && input.modelRoute.providerId !== provider.id) throw new Error("The workflow provider differs from your selected account provider.");
+          const generated = await provider.generate({
             prompt: block.config.prompt,
             context: context.length === 0 ? [] : [context],
             maxItems: block.config.maxItems,
@@ -1057,7 +1061,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
             ...(input.modelRoute === undefined ? {} : { modelId: input.modelRoute.modelId }),
           });
           if (
-            generated.providerId !== this.#deps.listProvider.id
+            generated.providerId !== provider.id
             || (generated.mode !== "deterministic" && generated.mode !== "live")
           ) throw new Error("Workflow List provider provenance is invalid");
           providerId = generated.providerId;
@@ -1094,15 +1098,17 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       let rows = manualRows.map((values) => ({ values, sourceUrls: [] as string[] }));
       let sources: WorkflowTableResult["sources"] = [];
       if (manualRows.length === 0 || block.config.webSearch) {
-        if (block.config.webSearch && !this.#deps.tableProvider.supportsWebSearch) {
-          providerFailure(
-            "table_web_search_unavailable",
-            "Workflow Table Web search is unavailable for the configured provider.",
-            false,
-          );
-        }
         try {
-          const generated = closedTableResult(await this.#deps.tableProvider.generate({
+          const provider = this.#config.allowServiceModels === false ? (await this.#deps.personalStructuredProviders!(input)).tableProvider : this.#deps.tableProvider;
+          if (this.#config.allowServiceModels === false && input.modelRoute && input.modelRoute.providerId !== provider.id) throw new Error("The workflow provider differs from your selected account provider.");
+          if (block.config.webSearch && !provider.supportsWebSearch) {
+            providerFailure(
+              "table_web_search_unavailable",
+              "Workflow Table Web search is unavailable for the configured provider.",
+              false,
+            );
+          }
+          const generated = closedTableResult(await provider.generate({
             prompt: block.config.prompt,
             context: boundedTableContext(inputValues(input, "context"), 120_000),
             columns: block.config.columns,
@@ -1112,7 +1118,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
             signal: input.signal,
             ...(input.modelRoute === undefined ? {} : { modelId: input.modelRoute.modelId }),
           }), block.config.columns, block.config.maxRows, block.config.webSearch);
-          if (generated.providerId !== this.#deps.tableProvider.id) {
+          if (generated.providerId !== provider.id) {
             providerFailure("invalid_table_output", "Workflow Table provider provenance is invalid.", false);
           }
           providerId = generated.providerId;

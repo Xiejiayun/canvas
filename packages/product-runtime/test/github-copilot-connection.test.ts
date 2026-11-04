@@ -105,6 +105,26 @@ async function connect(service: GitHubCopilotConnectionService, credential: GitH
   return service.connect("actor-1", { githubUser: { id: "123", login: "owner" }, credential }, version);
 }
 
+test("structured Copilot workflows bind the selected authorization and reject late results after disconnection", async () => {
+  const base = fixture(), tokens: string[] = [];
+  let disconnectDuringRequest = false;
+  const { service } = fixture({ sdk: { ...base.sdk, createWorkflowModel(options) { return { id: "github-copilot", async generate(input) {
+    tokens.push(await options.tokenProvider());
+    if (disconnectDuringRequest) await service.disconnect("actor-1", (await service.status("actor-1")).version);
+    return input.parse({ items: ["Owned task"] });
+  } }; } } });
+  await connect(service); await service.save("actor-1", 1, { model: "model-1", timeoutMs: 60_000 });
+  const { createStructuredWorkflowProviders } = await import("../src/workflow-structured-provider.js");
+  const model = await service.resolveWorkflowModel("actor-1"); assert.ok(model);
+  assert.equal(await service.resolveWorkflowModel("outsider"), undefined);
+  const request = () => ({ prompt: "Tasks", context: [], maxItems: 2, signal: new AbortController().signal });
+  assert.deepEqual((await createStructuredWorkflowProviders(model).listProvider.generate(request())).items, ["Owned task"]);
+  disconnectDuringRequest = true;
+  await assert.rejects(createStructuredWorkflowProviders(model).listProvider.generate(request()), /connection changed/);
+  await assert.rejects(createStructuredWorkflowProviders(model).listProvider.generate(request()), /connection changed/);
+  assert.deepEqual(tokens, ["private-access", "private-access"]);
+});
+
 test("Copilot status is redacted and actor-bound, and selection requires real generation", async () => {
   const { service, store, tokens } = fixture();
   assert.deepEqual(await service.status("actor-1"), { version: 0, authorized: false, selected: false, model: "", timeoutMs: 180_000 });
