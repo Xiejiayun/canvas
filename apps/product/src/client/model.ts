@@ -335,6 +335,7 @@ export function normalizeWorkspaceSnapshot(snapshot: WorkspaceSnapshotInput): Wo
 }
 
 export interface EntryRequest {
+  desktopSessionId?: string;
   artifactKind?: "poster" | "scene";
   purpose?: "design" | "prototype";
   referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[];
@@ -352,6 +353,7 @@ export interface EntryRequest {
 }
 
 export interface GenerationRequest {
+  desktopSessionId?: string;
   purpose?: "design" | "prototype";
   referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[];
   imageReferences?: import("./generation-image-attachments").GenerationImageReference[];

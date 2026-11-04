@@ -6,12 +6,15 @@ import {SceneViewport} from '../src/viewport.js';
 
 function deferred<T>() {let resolve!: (value: T) => void; const promise = new Promise<T>(done => {resolve = done;}); return {promise, resolve};}
 function fixture() {
+  vi.stubGlobal('window', {removeEventListener: vi.fn()});
   const geometry = new THREE.BoxGeometry(), material = new THREE.MeshStandardMaterial(), root = new THREE.Group(); root.add(new THREE.Mesh(geometry, material));
   const geometryDisposed = vi.fn(), materialDisposed = vi.fn(), leaseReleased = vi.fn(); geometry.addEventListener('dispose', geometryDisposed); material.addEventListener('dispose', materialDisposed);
   const resources = {root, objects: new Map(), geometries: new Set([geometry]), materials: new Set([material]), lights: new Set(), leases: [{gltf: {}, release: leaseReleased}]};
   const renderer = {dispose: vi.fn(), forceContextLoss: vi.fn(), render: vi.fn(), domElement: {isConnected: true, removeEventListener: vi.fn(), remove: vi.fn()}};
   const viewport: SceneViewport = Object.create(SceneViewport.prototype) as SceneViewport;
+  const document = createEmptyDocument();
   Object.assign(viewport, {loaded: Promise.resolve(), disposed: false, lost: false, generation: 1, frame: 0,
+    document, renderedDocument: document, scene: new THREE.Scene(), callbacks: {}, snapHint: {remove: vi.fn()}, snapMark: {remove: vi.fn()},
     resources, exportLeases: new Map(), retiredResources: new Set(), renderer, resizeObserver: {disconnect: vi.fn()}, orbit: {dispose: vi.fn()}, controls: {dispose: vi.fn()},
     grid: {dispose: vi.fn()}, selectionHelpers: [], drawListeners: new Set()});
   return {viewport, renderer, geometryDisposed, materialDisposed, leaseReleased};

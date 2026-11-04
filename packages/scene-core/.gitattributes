@@ -17,3 +17,8 @@
 /test/glb-fixtures.ts -text
 /test/glb.test.ts -text
 /test/fixtures/** -text
+
+# Full versioned-domain extraction retains original text bytes.
+/src/** -text
+/test/doctype-scene/** -text
+/LICENSE.earcut -text

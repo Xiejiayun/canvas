@@ -1,3 +1,5 @@
+import type { MeshExportReport } from "@societas/scene-core";
+export type { MeshExportReport } from "@societas/scene-core";
 /** Fixed-revision exports never resolve a mutable head or a local editor draft. */
 export type NativeExportKind = "poster" | "scene";
 export type PosterExportSelection =
@@ -8,7 +10,7 @@ export type PosterExportSelection =
   | { kind: "poster"; format: "poster"; options: Record<string, never> };
 export type SceneExportSelection =
   | { kind: "scene"; format: "png"; options: { viewId: string; width: number; height: number } }
-  | { kind: "scene"; format: "glb" | "scene"; options: Record<string, never> };
+  | { kind: "scene"; format: "glb" | "stl" | "scene"; options: Record<string, never> };
 export type NativeExportSelection = PosterExportSelection | SceneExportSelection;
 export type NativeExportFormat = NativeExportSelection["format"];
 export type NativeExportRequest = { schemaVersion: 1; idempotencyKey: string } & (
@@ -16,7 +18,7 @@ export type NativeExportRequest = { schemaVersion: 1; idempotencyKey: string } &
   | { format: "jpeg"; options: { pageId: string; scale?: number; quality?: number } }
   | { format: "svg"; options: { pageId: string } }
   | { format: "pdf"; options: { pageIds: string[]; quality?: number } }
-  | { format: "poster" | "glb" | "scene"; options: Record<string, never> }
+  | { format: "poster" | "glb" | "stl" | "scene"; options: Record<string, never> }
 );
 export type NormalizedNativeExportRequest = { schemaVersion: 1; idempotencyKey: string } & NativeExportSelection;
 export type NativeExportStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -30,22 +32,23 @@ export interface NativeExportResult {
   pageCount?: number;
   widthPx?: number;
   heightPx?: number;
+  report?: MeshExportReport;
 }
 /** Optional diagnostic data has no document content, identifiers, stack or driver text. */
 export interface NativeSceneExportDiagnostics {
   kind: "scene-export";
   stage: "initialize" | "load" | "ready" | "camera" | "encode";
-  format: "png" | "glb";
+  format: "png" | "glb" | "stl";
   widthPx: number;
   heightPx: number;
   viewport: { disposed: boolean; contextLost: boolean; canvasConnected: boolean } | null;
 }
 /** Omit unrecognized diagnostics while retaining the original failure code/message. */
 export function selectNativeExportDiagnostics(value: unknown, selection: Pick<NativeExportSelection, "kind" | "format">): NativeSceneExportDiagnostics | undefined {
-  if (selection.kind !== "scene" || !["png", "glb"].includes(selection.format) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (selection.kind !== "scene" || !["png", "glb", "stl"].includes(selection.format) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const input = value as Record<string, unknown>;
   const { kind, stage, format, widthPx, heightPx, viewport } = input;
-  if (kind !== "scene-export" || format !== selection.format || (format !== "png" && format !== "glb")
+  if (kind !== "scene-export" || format !== selection.format || (format !== "png" && format !== "glb" && format !== "stl")
     || (stage !== "initialize" && stage !== "load" && stage !== "ready" && stage !== "camera" && stage !== "encode")
     || typeof widthPx !== "number" || !Number.isSafeInteger(widthPx) || widthPx < 1 || widthPx > 2048
     || typeof heightPx !== "number" || !Number.isSafeInteger(heightPx) || heightPx < 1 || heightPx > 2048) return undefined;
@@ -110,6 +113,45 @@ function number(value: unknown, path: string, min: number, max: number, integer 
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isSafeInteger(value))) fail(path, `must be ${integer ? "an integer" : "a number"} between ${min} and ${max}`);
   return value;
 }
+/** Reports cross process and persistence boundaries, so keep their shape and allocations bounded. */
+export function parseMeshExportReport(value: unknown, expectedFormat?: string): MeshExportReport {
+  const input = record(value, "meshReport");
+  closed(input, ["format", "unit", "upAxis", "triangles", "certifiedTriangles", "certifiedMeshes", "bounds", "maxVertexDisplacement", "volumeDelta", "sourceApproximation", "uncertifiedNodes", "limitations", "budget"], "meshReport");
+  const format = input["format"];
+  if ((format !== "stl" && format !== "glb") || expectedFormat !== undefined && format !== expectedFormat
+    || input["unit"] !== (format === "stl" ? "mm" : "m") || input["upAxis"] !== (format === "stl" ? "Z" : "Y")) fail("meshReport", "format, units or axis do not match");
+  const count = (key: string, max: number) => number(input[key], `meshReport.${key}`, 0, max, true);
+  const measure = (value: unknown, path: string) => number(value, path, 0, Number.MAX_VALUE);
+  const vector = (value: unknown, path: string): [number, number, number] => {
+    if (!Array.isArray(value) || value.length !== 3) fail(path, "requires three coordinates");
+    return value.map((item, index) => number(item, `${path}[${index}]`, -Number.MAX_VALUE, Number.MAX_VALUE)) as [number, number, number];
+  };
+  let bounds: MeshExportReport["bounds"] = null;
+  if (input["bounds"] !== null) {
+    const b = record(input["bounds"], "meshReport.bounds"); closed(b, ["min", "max"], "meshReport.bounds");
+    bounds = { min: vector(b["min"], "meshReport.bounds.min"), max: vector(b["max"], "meshReport.bounds.max") };
+    if (bounds.min.some((value, index) => value > bounds!.max[index]!)) fail("meshReport.bounds", "must be ordered");
+  }
+  const approximation = record(input["sourceApproximation"], "meshReport.sourceApproximation");
+  closed(approximation, ["maxChordError", "volumeErrorBound"], "meshReport.sourceApproximation");
+  const budget = record(input["budget"], "meshReport.budget"); closed(budget, ["work", "allocations"], "meshReport.budget");
+  if (!Array.isArray(input["uncertifiedNodes"]) || input["uncertifiedNodes"].length > 500) fail("meshReport.uncertifiedNodes", "exceeds the node budget");
+  const boundedText = (value: unknown, path: string, max: number) => {
+    if (typeof value !== "string" || value.length > max) fail(path, "requires bounded text"); return value;
+  };
+  const uncertifiedNodes = input["uncertifiedNodes"].map((value, index) => {
+    const path = `meshReport.uncertifiedNodes[${index}]`, node = record(value, path); closed(node, ["nodeId", "name", "reason"], path);
+    return { nodeId: identity(node["nodeId"], `${path}.nodeId`), name: boundedText(node["name"], `${path}.name`, 1024), reason: boundedText(node["reason"], `${path}.reason`, 2000) };
+  });
+  if (!Array.isArray(input["limitations"]) || input["limitations"].length > 64) fail("meshReport.limitations", "exceeds the limit");
+  const triangles = count("triangles", 200_000), certifiedTriangles = count("certifiedTriangles", 200_000);
+  if (certifiedTriangles > triangles) fail("meshReport.certifiedTriangles", "exceeds the triangle count");
+  return { format, unit: format === "stl" ? "mm" : "m", upAxis: format === "stl" ? "Z" : "Y", triangles, certifiedTriangles, certifiedMeshes: count("certifiedMeshes", 200_000), bounds,
+    maxVertexDisplacement: measure(input["maxVertexDisplacement"], "meshReport.maxVertexDisplacement"), volumeDelta: measure(input["volumeDelta"], "meshReport.volumeDelta"),
+    sourceApproximation: { maxChordError: approximation["maxChordError"] === null ? null : measure(approximation["maxChordError"], "meshReport.sourceApproximation.maxChordError"), volumeErrorBound: approximation["volumeErrorBound"] === null ? null : measure(approximation["volumeErrorBound"], "meshReport.sourceApproximation.volumeErrorBound") },
+    uncertifiedNodes, limitations: input["limitations"].map((value, index) => boundedText(value, `meshReport.limitations[${index}]`, 2000)),
+    budget: { work: number(budget["work"], "meshReport.budget.work", 0, 40_000_000, true), allocations: number(budget["allocations"], "meshReport.budget.allocations", 0, 16_000_000, true) } };
+}
 /** Defaults are materialized before request hashing, so omitted and explicit defaults replay identically. */
 export function parseNativeExportSelection(value: unknown): NativeExportSelection {
   const input = record(value, "export");
@@ -143,7 +185,7 @@ export function parseNativeExportSelection(value: unknown): NativeExportSelectio
       if (width * height > NATIVE_EXPORT_MAX_PIXELS) fail("export.options", "exceeds the pixel budget");
       return { kind, format, options: { viewId: identity(options["viewId"], "export.options.viewId"), width, height } };
     }
-    if (format === "glb" || format === "scene") { closed(options, [], "export.options"); return { kind, format, options: {} }; }
+    if (format === "glb" || format === "stl" || format === "scene") { closed(options, [], "export.options"); return { kind, format, options: {} }; }
   }
   return fail("export.format", "is unsupported for this document kind");
 }

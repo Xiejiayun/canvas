@@ -120,7 +120,7 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
   }, [job, pending, port, source, receive, recovering, reportFailure]);
   const working = job?.status === "queued" || job?.status === "running";
   const locked = disabled || pending || working || recovering;
-  const formats: NativeExportFormat[] = document.kind === "poster" ? ["png", "jpeg", "svg", "pdf", "poster"] : ["png", "glb", "scene"];
+  const formats: NativeExportFormat[] = document.kind === "poster" ? ["png", "jpeg", "svg", "pdf", "poster"] : ["png", "glb", "stl", "scene"];
   return <section className="native-export-panel" aria-label="固定版本服务端导出" aria-busy={pending || recovering}>
     <div className="native-export-panel__source"><strong>{document.name} · 服务端导出</strong><span data-export-revision={source.revisionId}>已保存版本</span><small>{dirty ? "当前有未保存编辑；此次仅导出上述已保存版本。要包含这些编辑，请先保存版本。" : "从此画布实例引用的已保存版本生成文件。"}</small><details><summary>导出详情</summary><span>资源 {source.artifactId}</span><span>版本 {source.revisionId}</span>{job && <><span>任务 {job.exportId}</span><span>来源校验 {job.sourceContentHash}</span><span>资源校验 {job.resourceManifestHash}</span><span>参数校验 {job.optionsHash}</span></>}</details></div>
     <form onSubmit={event => { event.preventDefault(); create(); }}>
@@ -130,6 +130,7 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
       {document.kind === "poster" && ["png", "jpeg"].includes(format) && <label>倍率<select aria-label="服务端导出倍率" value={scale} disabled={locked} onChange={event => setScale(Number(event.target.value))}><option value={1}>1×</option><option value={2}>2×</option></select></label>}
       {["jpeg", "pdf"].includes(format) && <label>质量<input aria-label="服务端导出质量" type="number" min={10} max={100} value={quality} disabled={locked} onChange={event => setQuality(Number(event.target.value))} />%</label>}
       {document.kind === "scene" && format === "png" && <><label>已保存视角<select aria-label="服务端导出视角" value={viewId} disabled={locked} onChange={event => setViewId(event.target.value)}>{Object.entries(document.content.scene.views).map(([id, view]) => <option key={id} value={id}>{view.name}</option>)}</select></label><label>宽<input aria-label="服务端导出宽度" type="number" min={64} max={2048} value={width} disabled={locked} onChange={event => setWidth(Number(event.target.value))} /></label><label>高<input aria-label="服务端导出高度" type="number" min={64} max={2048} value={height} disabled={locked} onChange={event => setHeight(Number(event.target.value))} /></label></>}
+      {document.kind === "scene" && format === "stl" && <p>STL 使用毫米、Z 轴向上；文件本身不记录单位。仅导出通过网格校验的可见实体，无法完整导出时保留原文档并报告失败。</p>}
       <button type="submit" disabled={locked}>{pending ? "正在请求…" : "导出此已保存版本"}</button>
     </form>
     {restored.notice && <p role="status">{restored.notice}</p>}
@@ -141,6 +142,6 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
       {!missingJob && (job.status === "failed" || job.status === "cancelled") && <button type="button" disabled={disabled || pending || recovering} onClick={() => void run(signal => port.change(source, job, "retry", signal))}>重试此导出</button>}
       {error && <button type="button" disabled={disabled || pending || recovering} onClick={() => void run(signal => port.read(source, job, signal))}>刷新导出状态</button>}
       {!missingJob && job.status === "succeeded" && job.result && <a href={nativeExportDownloadUrl(source.projectId, job.exportId)} download={job.result.filename}>下载 {job.result.filename}</a>}
-    </div></div>}
+    </div>{job.result?.report && <details><summary>网格导出检查</summary><p>{job.result.report.triangles} 个三角面 · {job.result.report.unit} · {job.result.report.upAxis} 轴向上；已校验 {job.result.report.certifiedMeshes} 个网格。</p><p>最大顶点偏差 {job.result.report.maxVertexDisplacement} {job.result.report.unit}；体积偏差 {job.result.report.volumeDelta} {job.result.report.unit}³。</p>{job.result.report.uncertifiedNodes.length > 0 && <ul>{job.result.report.uncertifiedNodes.map(node => <li key={node.nodeId}>{node.name}: {node.reason}</li>)}</ul>}<ul>{job.result.report.limitations.map((limitation, index) => <li key={index}>{limitation}</li>)}</ul></details>}</div>}
   </section>;
 }

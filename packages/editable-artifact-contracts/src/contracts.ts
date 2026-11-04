@@ -34,6 +34,8 @@ export type ArtifactDocumentRead =
 export interface ArtifactClientCapabilities {
   protocolVersion: 1;
   documentVersions: Partial<Record<ArtifactKind, readonly number[]>>;
+  /** Inner Scene content formats; absent means the original version 1 client. */
+  sceneContentVersions?: readonly number[];
 }
 
 export interface ArtifactDefinition<K extends ArtifactKind> {

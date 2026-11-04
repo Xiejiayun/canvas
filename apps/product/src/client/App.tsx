@@ -13,10 +13,10 @@ import { createBoardHistoryApi, type BoardHistoryEntry } from "./board-history";
 import { createDesktopResourceLibraryApi, createResourceLibraryApi, type ResourceAction } from "./resource-library";
 import type { AuthUser } from "./auth-client";
 import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type CreateTaskInput, type DurableTaskAttempt, type LifecycleApi } from "./lifecycle-api";
-import { createRendererSpikeSnapshot, normalizeWorkspaceSnapshot, generationPlaceholderForKind, isHistoricalPrototype, isHtmlPrototype, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type GenerationProgressUpdate, type Prototype, type WorkspaceSnapshot } from "./model";
+import { createRendererSpikeSnapshot, normalizeWorkspaceSnapshot, generationPlaceholderForKind, isHistoricalPrototype, isHtmlPrototype, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type EntryRequest, type GenerationProgressUpdate, type Prototype, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
-import { isCanvasDesktop, type DesktopAccountState, type DesktopSessionSummary } from "./desktop-runtime";
+import { isCanvasDesktop, type CanvasDesktopBridge, type DesktopAccountState, type DesktopSessionSummary } from "./desktop-runtime";
 import { createBrowserModelConnectionClient } from "./model-connection-client";
 import { createGitHubCopilotClient, preserveGitHubCopilotSettingsIntent, readGitHubCopilotCallback, type GitHubCopilotCallback, type GitHubCopilotState } from "./github-copilot-client";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
@@ -61,6 +61,17 @@ interface DesktopSaveCandidate {
   projectId: string;
   serialized: string;
   snapshot: WorkspaceSnapshot;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- this boundary verifies session creation precedes resource-producing generation
+export async function createDesktopNativeWorkspace(bridge: CanvasDesktopBridge, adapter: ProductAdapter, request: EntryRequest, sessionId: string): Promise<WorkspaceSnapshot> {
+  const projectId = `project:${request.placeholderId}`;
+  await bridge.sessions.save({ sessionId, snapshot: { projectId, projectName: request.intent.trim().slice(0, 42) || "Untitled project", intent: request.intent, prototypes: [], conversations: [] } });
+  const { generatedResources, resourceSessionId, ...snapshot } = await adapter.createWorkspace({ ...request, desktopSessionId: sessionId });
+  const prototype = snapshot.prototypes[0];
+  if (snapshot.projectId !== projectId || prototype === undefined || (prototype.kind !== "poster" && prototype.kind !== "scene")) throw new Error("Native generation returned a different Canvas or document type.");
+  const saved = await persistDesktopNativeGeneration(bridge, sessionId, prototype, { generatedResources, resourceSessionId });
+  return { ...snapshot, boardId: saved.boardId, boardRevision: saved.boardRevision, prototypes: [saved.prototype] };
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- acceptance boundary is unit-tested without rendering the app entrypoint
@@ -689,16 +700,13 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     let createdCanvasId: string | undefined;
     const create = async () => {
       if (!usesWebCanvases) {
-        const snapshot = await adapter.createWorkspace(request);
-        const prototype = snapshot.prototypes[0];
-        if (isCanvasDesktop() && prototype !== undefined && (prototype.kind === "poster" || prototype.kind === "scene")) {
+        if (isCanvasDesktop() && nativeKind !== undefined) {
           const sessionId = window.crypto.randomUUID();
-          await window.canvasDesktop!.sessions.save({ sessionId, snapshot: { ...snapshot, prototypes: [] } });
-          const saved = await persistDesktopNativeGeneration(window.canvasDesktop!, sessionId, prototype);
+          const snapshot = await createDesktopNativeWorkspace(window.canvasDesktop!, adapter, request, sessionId);
           if (navigationRequest === canvasNavigationRequest.current) { activeDesktopProjectId.current = snapshot.projectId; setActiveDesktopSessionId(sessionId); }
-          return { ...snapshot, boardId: saved.boardId, boardRevision: saved.boardRevision, prototypes: [saved.prototype] };
+          return snapshot;
         }
-        return snapshot;
+        return adapter.createWorkspace(request);
       }
       const canvas = await canvasSessions.create({ canvasId: window.crypto.randomUUID(), title: intent.trim().slice(0, 42) || "Untitled canvas", intent });
       if (navigationRequest !== canvasNavigationRequest.current) return undefined;
@@ -877,27 +885,43 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       ? preferredAnchor
       : nextAutomaticPrototypeAnchor(state.prototypes, preferredAnchor, presentation.size);
     dispatch({ type: "generationStarted", placeholderId, anchor, label: presentation.label, size: presentation.size });
-    void adapter.generate({
-      prompt,
-      ...(purpose === undefined ? {} : { purpose }),
-      ...(localEdit === undefined ? { artifactKind } : {}),
-      scope: state.promptScope,
-      placeholderId,
-      anchor,
-      ...(selected === undefined ? {} : { currentPrototype: selected }),
-      selectedNodeIds: state.selection.nodeIds,
-      pageId: state.selection.pageId ?? ((selected?.kind === "mobile" || selected?.kind === "web") ? selected.activePageId : undefined),
-      contextRevisionId: state.contextRevisionId,
-      artifactReferences,
-      ...(referenceImages.length === 0 ? {} : { referenceImages, imageReferences: generationImageReferences(referenceImages) }),
-      onProgress: (phase) => { if (navigation === canvasNavigationRequest.current) dispatch({ type: "generationProgressed", placeholderId, phase }); },
-      onInteraction: (interaction) => { if (navigation === canvasNavigationRequest.current) receiveGenerationInteraction(placeholderId, interaction); },
-    }).then(async result => {
+    const generate = async () => {
+      if (isCanvasDesktop() && (artifactKind === "poster" || artifactKind === "scene")) {
+        if (activeDesktopSessionId === undefined || state.projectId === undefined || activeDesktopProjectId.current !== state.projectId) throw new Error("Wait for the Canvas to finish saving before generating native content.");
+        // The autosave effect may not have run for this session yet. Persist the
+        // captured Canvas before the model can stage session-owned resources.
+        const snapshot: WorkspaceSnapshot = {
+          projectId: state.projectId, boardId: state.boardId, boardRevision: state.boardRevision, contextRevisionId: state.contextRevisionId,
+          projectName: state.projectName, intent: state.intent, prototypes: structuredClone(state.prototypes), frames: structuredClone(state.frames), conversations: structuredClone(state.conversations),
+        };
+        const candidate = { sessionId: activeDesktopSessionId, projectId: state.projectId, serialized: JSON.stringify(snapshot), snapshot };
+        latestDesktopSave.current = candidate;
+        await persistDesktopSession(candidate);
+      }
+      return adapter.generate({
+        prompt,
+        ...(isCanvasDesktop() && activeDesktopSessionId !== undefined ? { desktopSessionId: activeDesktopSessionId } : {}),
+        ...(purpose === undefined ? {} : { purpose }),
+        ...(localEdit === undefined ? { artifactKind } : {}),
+        scope: state.promptScope,
+        placeholderId,
+        anchor,
+        ...(selected === undefined ? {} : { currentPrototype: selected }),
+        selectedNodeIds: state.selection.nodeIds,
+        pageId: state.selection.pageId ?? ((selected?.kind === "mobile" || selected?.kind === "web") ? selected.activePageId : undefined),
+        contextRevisionId: state.contextRevisionId,
+        artifactReferences,
+        ...(referenceImages.length === 0 ? {} : { referenceImages, imageReferences: generationImageReferences(referenceImages) }),
+        onProgress: (phase) => { if (navigation === canvasNavigationRequest.current) dispatch({ type: "generationProgressed", placeholderId, phase }); },
+        onInteraction: (interaction) => { if (navigation === canvasNavigationRequest.current) receiveGenerationInteraction(placeholderId, interaction); },
+      });
+    };
+    void generate().then(async generated => {
+      const { generatedResources, resourceSessionId, ...result } = generated;
       if (isCanvasDesktop() && (result.prototype.kind === "poster" || result.prototype.kind === "scene")) {
         if (activeDesktopSessionId === undefined) throw new Error("Wait for the Canvas to finish saving before generating native content.");
-        if (latestDesktopSave.current !== undefined) await persistDesktopSession(latestDesktopSave.current);
         await desktopSaveQueue.current;
-        return persistDesktopNativeGeneration(window.canvasDesktop!, activeDesktopSessionId, result.prototype);
+        return persistDesktopNativeGeneration(window.canvasDesktop!, activeDesktopSessionId, result.prototype, { generatedResources, resourceSessionId });
       }
       return result;
     }).then(

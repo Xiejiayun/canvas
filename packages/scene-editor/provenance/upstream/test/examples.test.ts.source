@@ -1,0 +1,17 @@
+import { readFile } from 'node:fs/promises';
+import { describe, expect, it } from 'vitest';
+import { readLivingRoomExample } from '../../packages/view-scene/src/examples.js';
+import { importNative } from '../../packages/view-scene/src/archive.js';
+
+describe('Bundled living-room examples', () => {
+  it.each([['linen', 'living-room'], ['sage', 'living-room-sage'], ['clay', 'living-room-clay']] as const)('loads the exact validated %s archive without fetch', async (palette, name) => {
+    const bytes = await readLivingRoomExample(palette);
+    const source = await readFile(new URL(`../../packages/doctype-scene/resources/examples/${name}.scene.zip`, import.meta.url));
+    expect(Buffer.from(bytes).equals(source)).toBe(true);
+    const imported = await importNative(bytes);
+    expect(imported.document.version).toBe(1);
+    expect(Object.keys(imported.document.scene.views)).toHaveLength(3);
+    expect(imported.assets.size).toBe(1);
+    expect(Object.values(imported.document.scene.assets)[0]!.blob).toBeNull();
+  });
+});

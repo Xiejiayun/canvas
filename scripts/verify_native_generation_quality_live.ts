@@ -16,6 +16,7 @@ import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProvider } f
 import { CopilotPrototypeGenerationProvider, type CopilotSdkClient } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import { generationFailureDetails } from "../packages/product-runtime/src/generation-failure.js";
 import { NativeArtifactEditValidationError } from "../packages/product-runtime/src/native-artifact-edit-provider.js";
+import type { ArtifactResourceRef } from "../packages/blob-store-contracts/src/index.js";
 
 const root = resolve(process.cwd()), runId = `${new Date().toISOString().replace(/[:.]/gu, "-")}-${randomUUID().slice(0, 8)}`;
 const output = join(root, "output/native-generation-quality-live", runId);
@@ -28,8 +29,9 @@ const scenarios = [
   { id: "film-night", kind: "poster" as const, intent: "设计一张1080×1440的中文社区电影夜海报。主题标题必须是‘周五放映室’，副标题‘把一个晚上留给好电影’，活动信息必须准确包含‘11月13日 周五 19:30’、‘梧桐社区文化中心’、‘免费入场 · 限额60人’。整体要有成熟的电影海报气质、清楚的信息层级和留白，使用原创矢量图形呼应放映主题，文字都必须可编辑。不要使用外部图片、占位文案或二维码。直接完成，不提问题。" },
   { id: "living-room", kind: "scene" as const, intent: "Create an editable 3D concept of a 6m by 5m living room, using meter units. Include a floor, two rear/side walls in a cutaway presentation, a three-seat sofa, a coffee table, an armchair, a rug and a low shelving unit. Arrange a usable seating area with clear circulation and believable relative scale. Use warm neutral materials, a small muted green accent and lighting that makes the geometry easy to distinguish. Save a default perspective view that frames the complete room and furnishings without hiding the seating behind walls. This is a visual concept, not a construction drawing. Use native editable geometry and no external assets. Complete without questions." },
   { id: "floor-plan-300", kind: "scene" as const, intent: "创建一张3D的户型图，300平" },
+  { id: "quality-speaker", kind: "scene" as const, intent: "Create a detailed walnut desktop speaker with a rounded wooden enclosure, recessed fabric grille, metal trim and visible controls. Use the trusted quality-object compiler for real material textures and rounded geometry, then stage the product with an accurately supported floor, three-point lighting and fitted views. This is a static product visualization, not engineering CAD. Use only generated assets and complete without questions." },
 ].filter(scenario => !process.env.CANVAS_NATIVE_QUALITY_SCENARIO || scenario.id === process.env.CANVAS_NATIVE_QUALITY_SCENARIO);
-assert.ok(scenarios.length, "Choose film-night, living-room or floor-plan-300.");
+assert.ok(scenarios.length, "Choose film-night, living-room, floor-plan-300 or quality-speaker.");
 const digest = (bytes: Uint8Array | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
 async function main() {
@@ -99,7 +101,22 @@ async function main() {
       } });
       console.log(`Generate ${scenario.id}`);
       try {
+        // This opt-in local harness stores actual compiler bytes in its run
+        // directory. Production upload authorization is covered by DB contracts.
+        const resources = new Map<string, { resource: ArtifactResourceRef; path: string; uploadId: string }>();
         const result = await generateNativeArtifact(provider, { prototypeId: `live-${scenario.id}-${randomUUID()}`, kind: scenario.kind, intent: scenario.intent, now: new Date().toISOString(), modelId: model,
+          async stageResource(resource, bytes) {
+            assert.equal(digest(bytes), resource.hash); assert.equal(bytes.length, resource.sizeBytes);
+            const path = join(directory, `${resource.hash.slice(7)}.glb`), uploadId = randomUUID();
+            await writeFile(path, bytes); resources.set(resource.hash, { resource, path, uploadId });
+            return { hash: resource.hash, source: { kind: "upload", uploadId } };
+          },
+          async readResourceBinding(binding) {
+            const stored = resources.get(binding.hash); assert.ok(stored);
+            assert.deepEqual(binding.source, { kind: "upload", uploadId: stored.uploadId });
+            const bytes = await readFile(stored.path); assert.equal(digest(bytes), stored.resource.hash);
+            return { resource: stored.resource, bytes };
+          },
           reviewer, signal: AbortSignal.timeout(600_000), onCheckpoint: async checkpoint => { await writeFile(join(directory, "checkpoint.json"), JSON.stringify(checkpoint, null, 2)); } });
         assert.ok(result.progress.steps.every(step => step.status === "complete"), "Every required render and image-review step must complete.");
         assert.ok(Number(report.reviews) > 0);

@@ -1,5 +1,5 @@
 import React, {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
-import {exportNative, ownBuffer, SCENE_LIMITS, type SceneDocument} from '@societas/scene-core';
+import {exportNative, exportSceneStl, ownBuffer, SCENE_LIMITS, type MeshExportReport, type SceneDocument} from '@societas/scene-core';
 import {SceneEditor as Editor} from './editor.js';
 import {SceneSession} from './session.js';
 import {SceneViewport} from './viewport.js';
@@ -25,7 +25,7 @@ export interface SceneEditorProps {
 }
 export interface SceneEditorHandle {
   save(): Promise<void>; flushDraft(): Promise<void>; captureDraft(): SceneEditorDraft | null; canClose(): boolean;
-  export(format: 'png' | 'glb' | 'scene'): Promise<void>;
+  export(format: 'png' | 'glb' | 'stl' | 'scene'): Promise<void>;
   focusNode(nodeId: string): boolean;
 }
 const errorOf = (value: unknown) => value instanceof Error ? value : new Error(String(value));
@@ -38,7 +38,7 @@ async function browserDownload(file: SceneDownload): Promise<void> {
   finally {URL.revokeObjectURL(url);}
 }
 
-interface Loaded {placementId: string; session: SceneSession; host: SceneEditorHost; exportFile(format: string): Promise<void>}
+interface Loaded {placementId: string; session: SceneSession; host: SceneEditorHost; exportFile(format: string): Promise<MeshExportReport | undefined>}
 const SceneSurface = forwardRef<SceneEditorHandle, SceneEditorProps & {thumbnail?: boolean}>(function SceneSurface(props, ref) {
   const currentProps = useRef(props); currentProps.current = props;
   const root = useRef<HTMLDivElement>(null), viewport = useRef<SceneViewport | null>(null), ready = useRef<Loaded | null>(null);
@@ -74,14 +74,19 @@ const SceneSurface = forwardRef<SceneEditorHandle, SceneEditorProps & {thumbnail
       const current: Loaded = {placementId, session, host, exportFile: async format => {
         const capturedSession = current.session, capturedViewport = viewport.current;
         if (closed || capturedSession.pendingInput) throw new Error('请完成输入并保持场景打开，再导出');
-        let bytes: Uint8Array, extension: string, contentType: string;
+        capturedSession.assertSupportedContract();
+        const capturedDocument = capturedSession.state.document, capturedContext = capturedSession.state.contextRevision;
+        let bytes: Uint8Array, extension: string, contentType: string, report: MeshExportReport | undefined;
         if (format === 'scene' || format === 'zip') {bytes = await exportNative(capturedSession.state.document, hash => capturedSession.readAsset(hash)); extension = 'scene.zip'; contentType = 'application/zip';}
         else if (format === 'png') {if (!capturedViewport) throw new Error('WebGL2 不可用，无法导出 PNG'); bytes = await capturedViewport.png(); extension = 'png'; contentType = 'image/png';}
-        else if (format === 'glb') {if (!capturedViewport) throw new Error('模型视口尚未载入'); bytes = await capturedViewport.glb(); extension = 'glb'; contentType = 'model/gltf-binary';}
+        else if (format === 'glb') {if (!capturedViewport) throw new Error('模型视口尚未载入'); ({bytes, report} = await capturedViewport.glbWithReport()); extension = 'glb'; contentType = 'model/gltf-binary';}
+        else if (format === 'stl') {({bytes, report} = exportSceneStl(capturedDocument)); extension = 'stl'; contentType = 'model/stl';}
         else throw new Error(`不支持的导出格式：${format}`);
         if (closed || ready.current !== current) throw new Error('导出期间场景已关闭或切换');
+        if (capturedSession.state.document !== capturedDocument || capturedSession.state.contextRevision !== capturedContext) throw new Error('导出期间场景已变化，请重新导出');
         if (bytes.length > SCENE_LIMITS.downloadBytes) throw new Error('导出产物超过 16 MiB 上限；场景数据已保留');
         await host.download({filename: filename(bound().title ?? 'Scene', extension), contentType, bytes: ownBuffer(bytes)});
+        return report;
       }};
       ready.current = current;
       let selected = '', dirty = session.state.dirty;

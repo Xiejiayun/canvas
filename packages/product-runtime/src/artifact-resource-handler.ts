@@ -1,4 +1,4 @@
-import { ArtifactValidationError, plainRecord, type ArtifactResourceContext } from "@societas/editable-artifact-contracts";
+import { ArtifactUpgradeRequiredError, ArtifactValidationError, plainRecord, type ArtifactResourceContext } from "@societas/editable-artifact-contracts";
 import { BlobStoreValidationError } from "@societas/blob-store-contracts";
 import { A26BlobStoreError, ArtifactLibraryReadError, ArtifactResourceStoreError, PlacementMutationError, type ArtifactResourceActorScope, type PostgresArtifactDraftStore, type PostgresArtifactResourceStore } from "@societas/persistence-postgres";
 
@@ -48,18 +48,19 @@ export function createArtifactResourceHandler(resources: Pick<PostgresArtifactRe
         if (action === "checkpoint" && request["method"] === "POST") {
           const input = plainRecord(request["body"], "draft");
           if (input["draftId"] !== itemId) return rejection(400, "invalid_artifact_draft", "Draft path and checkpoint identity must match.");
-          return { statusCode: 200, body: await drafts.checkpoint(input, actor), headers: { "cache-control": "no-store" } };
+          return { statusCode: 200, body: await drafts.checkpoint(input, actor, request["artifactCapabilities"]), headers: { "cache-control": "no-store" } };
         }
         if (action === "discard" && request["method"] === "POST") {
           const input = plainRecord(request["body"], "discard");
           if (Object.keys(input).sort().join(",") !== "expectedDraftVersion,schemaVersion" || input["schemaVersion"] !== 1 || typeof input["expectedDraftVersion"] !== "number") return rejection(400, "invalid_artifact_draft", "Draft discard requires a checkpoint version.");
-          await drafts.discard(itemId, input["expectedDraftVersion"], actor);
+          await drafts.discard(itemId, input["expectedDraftVersion"], actor, request["artifactCapabilities"]);
           return { statusCode: 200, body: { schemaVersion: 1, draftId: itemId, discarded: true }, headers: { "cache-control": "no-store" } };
         }
         return rejection(405, "method_not_allowed", "Unsupported private draft operation.");
       }
       return rejection(404, "route_not_found", "Artifact resource route was not found.");
     } catch (error) {
+      if (error instanceof ArtifactUpgradeRequiredError) return rejection(409, error.code, error.message);
       if (error instanceof ArtifactValidationError) return rejection(400, "invalid_artifact_resource", error.message);
       if (error instanceof A26BlobStoreError || error instanceof BlobStoreValidationError) return rejection(409, "artifact_resource_integrity", "Resource storage metadata or bytes do not match the authorized resource.");
       if (error instanceof ArtifactResourceStoreError || error instanceof PlacementMutationError || error instanceof ArtifactLibraryReadError) return rejection(error.statusCode, error.code, error.message);

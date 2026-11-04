@@ -1,14 +1,14 @@
-import { validateDocument, verifyAssetBytes, type SceneDocument } from '@societas/scene-core';
+import { exportSceneStl, validateDocument, verifyAssetBytes, type MeshExportReport, type SceneDocument } from '@societas/scene-core';
 import { SceneViewport } from './viewport.js';
 import type { ReadSceneResource } from './host.js';
 
-export interface SceneExportOptions { format: 'png' | 'glb'; width?: number; height?: number; viewId?: string; signal?: AbortSignal }
-export interface SceneExportResult { bytes: Uint8Array; mediaType: 'image/png' | 'model/gltf-binary'; widthPx?: number; heightPx?: number }
+export interface SceneExportOptions { format: 'png' | 'glb' | 'stl'; width?: number; height?: number; viewId?: string; signal?: AbortSignal }
+export interface SceneExportResult { bytes: Uint8Array; mediaType: 'image/png' | 'model/gltf-binary' | 'model/stl'; widthPx?: number; heightPx?: number; report?: MeshExportReport }
 
 export interface SceneExportDiagnostics {
   kind: 'scene-export';
   stage: 'initialize' | 'load' | 'ready' | 'camera' | 'encode';
-  format: 'png' | 'glb';
+  format: 'png' | 'glb' | 'stl';
   widthPx: number;
   heightPx: number;
   viewport: ReturnType<SceneViewport['exportState']> | null;
@@ -27,7 +27,16 @@ export async function exportSceneContent(content: SceneDocument, resolveResource
   const { signal } = options; signal?.throwIfAborted();
   const saved = structuredClone(validateDocument(content));
   const width = options.width ?? 640, height = options.height ?? 480;
-  if (!['png', 'glb'].includes(options.format)) throw new Error('不支持的场景导出格式');
+  if (!['png', 'glb', 'stl'].includes(options.format)) throw new Error('不支持的场景导出格式');
+  if (options.format === 'stl') {
+    try {
+      const result = exportSceneStl(saved); signal?.throwIfAborted();
+      return {...result, mediaType: 'model/stl'};
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new SceneExportError(error, {kind: 'scene-export', stage: 'encode', format: 'stl', widthPx: width, heightPx: height, viewport: null});
+    }
+  }
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 2048 || height > 2048 || width * height > 2048 * 2048) throw new Error('场景渲染尺寸超过 2048×2048 像素预算');
   const viewId = options.viewId ?? 'default';
   if (!Object.hasOwn(saved.scene.views, viewId)) throw new Error('指定的已保存视角不存在');
@@ -50,9 +59,9 @@ export async function exportSceneContent(content: SceneDocument, resolveResource
     if (renderError) throw renderError;
     stage = 'camera'; viewport.setCamera(saved.scene.views[viewId]!);
     stage = 'encode';
-    const bytes = options.format === 'png' ? await viewport.png() : await viewport.glb();
+    const result = options.format === 'png' ? {bytes: await viewport.png()} : await viewport.glbWithReport();
     signal?.throwIfAborted();
-    return { bytes, mediaType: options.format === 'png' ? 'image/png' : 'model/gltf-binary', ...(options.format === 'png' ? { widthPx: width, heightPx: height } : {}) };
+    return { ...result, mediaType: options.format === 'png' ? 'image/png' : 'model/gltf-binary', ...(options.format === 'png' ? { widthPx: width, heightPx: height } : {}) };
   } catch (error) {
     // Cancellation retains its original identity and is classified by the caller.
     if (signal?.aborted) throw error;
