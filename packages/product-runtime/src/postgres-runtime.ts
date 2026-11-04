@@ -2056,7 +2056,17 @@ export function createPostgresRuntimeComposition(
                 deepResearchProvider,
                 browserProvider,
                 ...(imageProvider === undefined ? {} : { imageProvider }),
-                imageAssets: imageArtifactStore,
+                imageAssets: {
+                  getRevision: (projectId, revisionId) => imageArtifactStore.getRevision(projectId, revisionId),
+                  readContent: (projectId, revisionId, reader) => imageArtifactStore.readContent(projectId, revisionId, reader),
+                  writeRevision: (revision, input) => resource.sql.transaction(async tx => {
+                    // Keep the run lease, cancellation, membership and image bytes
+                    // in one transaction. Cached executors receive each current input.
+                    await authorizeNativeWorkflowApply(tx, input, config.projectId, actorId);
+                    if (!serviceRun) await authorizeProjectWrite(tx, { tenantId: config.tenantId, projectId: config.projectId, actorId }, requester!, config.agentActorId);
+                    return new PostgresImageArtifactStore(bindSqlClientToTransaction(tx)).writeRevision(revision);
+                  }),
+                },
               },
             );
             workflowExecutors.set(actorId, executor);

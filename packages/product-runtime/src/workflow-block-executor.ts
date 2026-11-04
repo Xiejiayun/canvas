@@ -69,7 +69,7 @@ export interface ProductWorkflowBlockExecutorDeps {
   imageAssets?: {
     getRevision(projectId: string, revisionId: string): Promise<StoredImageArtifactRevision | undefined>;
     readContent(projectId: string, revisionId: string, actorId: string): Promise<{ record: StoredImageArtifactRevision; bytes: Uint8Array } | undefined>;
-    writeRevision(input: WriteImageArtifactRevisionInput): Promise<StoredImageArtifactRevision>;
+    writeRevision(input: WriteImageArtifactRevisionInput, execution: WorkflowBlockExecutionInput): Promise<StoredImageArtifactRevision>;
   };
 }
 
@@ -754,6 +754,21 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
 
   async #executeImage(input: WorkflowBlockExecutionInput): Promise<WorkflowPortOutput[]> {
     if (input.block.kind !== "image") throw new Error("Image execution requires an Image block");
+    const config = input.block.config;
+    const prompt = [
+      config.prompt,
+      ...inputValues(input, "instructions").map(contextText),
+      config.expand.enabled && config.expand.fillMode === "generate" ? config.expand.prompt : "",
+    ].filter((value) => value.trim().length > 0).join("\n\n").slice(0, 8_000);
+    const useProvider = config.mode === "generate"
+      || prompt.length > 0
+      || (config.expand.enabled && config.expand.fillMode === "generate");
+    // Local recipes do not need an account model. Reject model operations before
+    // recovery too, so a saved result cannot bypass the current provider policy.
+    if (useProvider && this.#config.allowServiceModels === false) {
+      throw new WorkflowBlockExecutionError("account_model_not_supported",
+        "Personal workflows support local image edits only. Use Edit with a blank prompt and local crop, adjustments or expansion.", false);
+    }
     const provider = this.#deps.imageProvider;
     const assets = this.#deps.imageAssets;
     const actorId = this.#config.actorId;
@@ -786,7 +801,6 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         ...(typeof revisedPrompt === "string" ? { revisedPrompt } : {}),
       } as unknown as WorkflowJsonValue);
     }
-    const config = input.block.config;
     const connected = inputValues(input, "image")[0];
     const connectedReference = connected === undefined ? undefined : imageReference(connected);
     if (connectedReference !== undefined && config.sourceRevisionId.length > 0 && connectedReference.revisionId !== config.sourceRevisionId) {
@@ -807,11 +821,6 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       ? undefined
       : await assets.readContent(this.#config.projectId, config.maskRevisionId, actorId);
     if (config.maskRevisionId.length > 0 && mask === undefined) providerFailure("image_mask_not_found", "Image mask revision was not found.", false);
-    const prompt = [
-      config.prompt,
-      ...inputValues(input, "instructions").map(contextText),
-      config.expand.enabled && config.expand.fillMode === "generate" ? config.expand.prompt : "",
-    ].filter((value) => value.trim().length > 0).join("\n\n").slice(0, 8_000);
     if (config.mode === "generate" && prompt.length === 0) providerFailure("image_prompt_required", "Image generation requires a prompt.", false);
     if (mask !== undefined && source !== undefined && (
       mask.record.width !== source.record.width
@@ -830,9 +839,6 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       width: mask.record.width,
       height: mask.record.height,
     };
-    const useProvider = config.mode === "generate"
-      || prompt.length > 0
-      || (config.expand.enabled && config.expand.fillMode === "generate");
     if (useProvider && provider?.mode === "live" && sourceBinary?.mediaType === "image/svg+xml") {
       providerFailure("image_edit_input_unsupported", "Live Image editing requires a PNG, JPEG, or WebP source.", false);
     }
@@ -950,7 +956,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       additionalBlobs: !providerCreatedRaw || rawHash === outputHash
         ? []
         : [{ hash: rawHash, bytes: raw.bytes, mediaType: raw.mediaType }],
-    });
+    }, input);
     return output("image", "image-result", {
       ...imageAssetView(saved),
       providerId,
@@ -1029,7 +1035,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       (block.kind === "list" && block.config.items.length === 0 && this.#deps.personalStructuredProviders === undefined)
       || (block.kind === "table" && (block.config.rows.length === 0 || block.config.webSearch) && this.#deps.personalStructuredProviders === undefined)
       || block.kind === "research" || block.kind === "deep-research"
-      || block.kind === "browser" || block.kind === "image"
+      || block.kind === "browser"
     )) {
       throw new WorkflowBlockExecutionError(
         "account_model_not_supported",

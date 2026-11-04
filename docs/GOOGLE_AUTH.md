@@ -110,12 +110,21 @@ List/Table support both personal OpenAI protocols and selected GitHub Copilot.
 Connect an account model, supply context, and leave Table Web search disabled;
 personal Table search is currently rejected as `table_web_search_unavailable`.
 No search is performed and generated rows cannot claim source citations.
-Research, Deep Research, Browser, Image, and folder synthesis do not yet have personal
+Research, Deep Research, Browser, AI Image operations, and folder synthesis do not yet have personal
 provider adapters. Signed-in users receive `account_model_not_supported` for
 those AI operations instead of using the server's service credentials. Manual
 List/Table content, existing research data, and normal canvas exports remain
 available. Service automation and local development keep their explicitly
 configured service providers.
+
+Personal Image workflows can edit an uploaded source without a model connection.
+Choose **Edit**, leave the prompt blank, then use crop, adjustments or expansion
+with **Extend edge** / **Transparent**. A connected instruction, non-empty prompt,
+Generate mode or generative fill requires an Image provider and remains unavailable
+to personal accounts. Local results retain the original source revision and store
+an SVG recipe result that can be previewed, downloaded and reopened. Each image
+write checks the active run lease, cancellation and current project editing
+membership inside the transaction that commits the revision and its bytes.
 
 Each AI List/Table block resolves the current account connection. Explicit branch
 model choices must still match that connection at execution time; replacing or

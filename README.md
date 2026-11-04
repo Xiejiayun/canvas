@@ -233,8 +233,10 @@ desktop build settings.
 Personal model connections support interactive Canvas generation/editing and
 Workflow Diagram/Prototype blocks, and AI List/Table from supplied context through
 OpenAI Responses, Chat Completions, or selected GitHub Copilot. Personal Table Web
-search, Research, Deep Research, Browser, Image, and folder synthesis remain
-unsupported; manual List/Table editing remains available. See [Google authentication](docs/GOOGLE_AUTH.md)
+search, Research, Deep Research, Browser, AI image operations, and folder synthesis
+remain unsupported. Local Image crop, adjustments and non-generative expansion
+work on uploaded images without a model connection; manual List/Table editing
+remains available. See [Google authentication](docs/GOOGLE_AUTH.md)
 and [GitHub Copilot](docs/GITHUB_COPILOT.md) for account, provider, and OAuth details.
 
 ## Architecture and repository layout
