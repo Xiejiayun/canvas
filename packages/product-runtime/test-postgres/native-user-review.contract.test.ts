@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { Pool } from "pg";
 import { createEmptyDocument } from "@societas/scene-core";
 import { ARTIFACT_CLIENT_CAPABILITIES, type ArtifactPlacementMutationResult, type NativeUserReviewRequest, type NativeUserReviewResult, type NativeUserReviewState } from "@societas/editable-artifact-contracts";
@@ -45,7 +46,34 @@ test("native personal review requires interactive project editors and rechecks r
     const token: ProductRequestIdentity = { ...owner, authMethod: "api_token", apiTokenId: "review-token", apiTokenProjectId: config.projectId, apiTokenScope: "write" };
     assert.deepEqual(value<NativeUserReviewState>(await get(token)).latest, accepted.review);
     assert.equal(value<{ rejection: { code: string } }>(await post(token), 403).rejection.code, "native_review_user_required");
-    await pool.query("UPDATE project_membership SET role='viewer' WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3", [config.tenantId, config.projectId, editor.actorId]);
+    // The outer request can still see the old committed membership. The write
+    // transaction must wait for the real row lock, then reject both new work
+    // and an exact retry after the revocation commits.
+    for (const input of [request, { ...request, mutationId: "revoked-new-decision", expectedReviewId: editorDecision.review.reviewId, decision: "needs_changes", note: "A concurrent edit" }]) {
+      await pool.query("UPDATE project_membership SET role='editor' WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3", [config.tenantId, config.projectId, editor.actorId]);
+      const revocation = await pool.connect();
+      let committed = false, pending: Promise<PromiseSettledResult<Awaited<ReturnType<typeof post>>>[]> | undefined;
+      try {
+        await revocation.query("BEGIN");
+        await revocation.query("UPDATE project_membership SET role='viewer' WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3", [config.tenantId, config.projectId, editor.actorId]);
+        pending = Promise.allSettled([post(editor, input)]);
+        const deadline = Date.now() + 15_000;
+        while (true) {
+          const waiting = await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query=$1", ["SELECT role FROM project_membership WHERE tenant_id = $1 AND project_id = $2 AND actor_id = $3 FOR SHARE"]);
+          if (waiting.rowCount === 1) break;
+          assert.ok(Date.now() < deadline, "review transaction must wait for the revocable membership lock");
+          await delay(20);
+        }
+        await revocation.query("COMMIT"); committed = true;
+        const [result] = await pending;
+        assert.equal(result!.status, "fulfilled");
+        if (result!.status === "fulfilled") value(result!.value, 403);
+      } finally {
+        if (!committed) await revocation.query("ROLLBACK");
+        revocation.release();
+        await pending;
+      }
+    }
     value(await post(editor), 403);
     assert.deepEqual(value<NativeUserReviewState>(await get(editor)).latest, editorDecision.review);
     await pool.query("DELETE FROM project_membership WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3", [config.tenantId, config.projectId, editor.actorId]);
