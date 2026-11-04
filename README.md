@@ -21,10 +21,11 @@ and APIs for workflow and agent integrations.
   geometry, with their native editors, instead of falling back to a diagram.
   Choose Poster or 3D Scene in the output selector to set the type explicitly;
   Auto infers it from the prompt, while the App options select Design or Prototype.
-  Text briefs use built-in fonts, vector artwork and primitive 3D geometry;
+  Text briefs use built-in fonts, vector artwork, parametric 3D sources and
+  verified quality-object meshes;
   attached-image generation is currently rejected explicitly. Add imported media
-  through the native editor. Generated geometry is a design concept, not a CAD
-  or construction document. Empty or wrong-kind results fail validation. Hosted
+  through the native editor. Generated geometry requires human review and is not
+  certified for construction or manufacturing. Empty or wrong-kind results fail validation. Hosted
   generation retains a native checkpoint before checking or saving a candidate.
   With the browser runner configured, Web generation checks actual PNG exports
   for blank output and Poster text overflow/missing glyphs. Repairs receive the
@@ -49,7 +50,16 @@ and APIs for workflow and agent integrations.
   including existing images, uploaded fonts and imported GLBs, and saves an
   independent resource manifest and source/model lineage. Save and close the
   native editor first. Retry or manual takeover retains the same source even
-  if its original head changes; generation cannot invent new resource bytes.
+  if its original head changes. New quality-object assets use trusted recipe
+  compilation, verified GLB bytes and actor-scoped upload receipts; models cannot
+  invent resource references.
+- **Model with Scene.** Enable complete modeling in an existing Scene to use
+  named dimensions, constrained sketches, extrusion/revolve, bounded Boolean
+  solids, reusable components, prismatic/revolute assembly, interference checks,
+  room/workstation layouts and orthographic cameras. Upgrade is undoable and
+  saving preserves the previous revision. Export visual GLB with audit reports,
+  certified closed solids as binary STL, or all editing sources as native ZIP.
+  See [Scene 1.4](docs/SCENE_1_4.md) for compatibility and geometry limits.
 - **Edit the actual artifact.** Change page content and styling visually, edit
   source files, or ask Canvas for a scoped change. Preview interactions in a
   sandbox and select desktop/mobile viewports and device frames.

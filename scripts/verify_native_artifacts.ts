@@ -13,7 +13,8 @@ import { createProductServer, type ProductApiHandlers } from "../apps/product/sr
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
 import { ARTIFACT_CLIENT_CAPABILITIES, collectArtifactResourceRefs, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type EditableArtifactRevisionRecord, type NativeArtifactDocument, type NativeUserReviewState } from "../packages/editable-artifact-contracts/src/index.js";
-import { createDeskDocument } from "../packages/scene-core/src/index.js";
+import { createDeskDocument, migrateToSpace } from "../packages/scene-core/src/index.js";
+import { enclosureFixture } from "../packages/scene-core/test/doctype-scene/boolean-fixtures.js";
 import { triangleFixture } from "../packages/scene-core/test/glb-fixtures.js";
 import { initialPosterScene } from "../packages/poster-core/src/index.js";
 import { startTestPostgres } from "./test-support/postgres.js";
@@ -606,6 +607,84 @@ async function main() {
     }
     report.nativeVariants = nativeVariants;
     report.nativeHomeCovers = { savedResources: true, exactRevision: true, reload: true, keyboardOpen: true };
+
+    // Exercise the new nested Scene contract across the real host, database and
+    // immutable export worker. The separate editor gate covers each modeling tool.
+    await page.goto(url, { waitUntil: "domcontentloaded" }); await openScene("scene-A");
+    const legacyModelingBase = (await read()).prototypes.find(item => item.elementId === "scene-A")!.revision;
+    await page.getByRole("button", { name: "启用完整建模", exact: true }).click();
+    await page.getByLabel("工作视图", { exact: true }).selectOption("top");
+    await page.getByRole("button", { name: "保存当前视角", exact: true }).click();
+    await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).click();
+    const modelingWorkspace = await until(read, value => {
+      const current = value.prototypes.find(item => item.elementId === "scene-A")!.revision;
+      return current.document.kind === "scene" && current.document.content.version === 10;
+    }, "Complete modeling revision persisted");
+    const modeling = modelingWorkspace.prototypes.find(item => item.elementId === "scene-A")!.revision;
+    assert.equal(modeling.document.kind, "scene");
+    if (modeling.document.kind !== "scene") throw new Error("Scene modeling kind changed");
+    assert.equal(modeling.document.content.scene.views["default"]!.projection, "orthographic");
+    assert.deepEqual(collectArtifactResourceRefs(modeling.document), collectArtifactResourceRefs(legacyModelingBase.document));
+    const legacyModelingReview = await personalReview(legacyModelingBase.artifactId, legacyModelingBase.revisionId);
+    assert.equal((await personalReview(modeling.artifactId, modeling.revisionId)).latest, null, "The upgraded Scene revision requires its own personal review");
+    await page.locator(`.native-user-review[data-review-revision="${modeling.revisionId}"]`).waitFor();
+    await reviewPanel().locator("summary").click();
+    await reviewPanel().getByRole("button", { name: "标记可用", exact: true }).click();
+    const modelingReview = await until(() => personalReview(modeling.artifactId, modeling.revisionId), value => value.latest?.decision === "ready", "Scene v10 review is durably stored");
+    assert.equal(modelingReview.sourceContentHash, modeling.contentHash);
+    assert.deepEqual(await personalReview(legacyModelingBase.artifactId, legacyModelingBase.revisionId), legacyModelingReview);
+    await until(async () => reviewPanel().locator("summary").innerText(), value => value.includes("可用"), "Scene v10 review readback finishes");
+    await closeEditor();
+    const legacyCapabilities = { protocolVersion: 1, documentVersions: ARTIFACT_CLIENT_CAPABILITIES.documentVersions };
+    const legacyWrite = await fetch(`${backend}/api/projects/${config.projectId}/artifact-mutations?boardId=${config.boardId}`, {
+      method: "POST", headers: { "content-type": "application/json", "x-canvas-artifact-capabilities": JSON.stringify(legacyCapabilities), origin: backend },
+      body: JSON.stringify({ operation: "create", mutationId: "deny-legacy-client-in-modeling-board", clientTimestamp: now,
+        document: { ...scene, prototypeId: "legacy-client-must-not-create" }, resources: [], placement: { placementId: "legacy-denied", x: 0, y: 0, width: 420, height: 300 } }),
+    });
+    assert.equal(legacyWrite.status, 409); assert.match(JSON.stringify(await legacyWrite.json()), /artifact_client_upgrade_required/);
+    assert.ok(!(await read()).prototypes.some(item => item.elementId === "legacy-denied"));
+    const enclosure = await mutate({ operation: "create", mutationId: "seed-modeling-enclosure", clientTimestamp: now,
+      document: { schemaVersion: 1, kind: "scene", prototypeId: "native-v10-enclosure", name: "Parametric Boolean enclosure", createdAt: now, updatedAt: now,
+        content: migrateToSpace(enclosureFixture(120)) }, resources: [], placement: { placementId: "modeling-enclosure", x: 1800, y: 80, width: 420, height: 300 } });
+    const uncertified = await sdk.createNativeExport(config.projectId, modeling.artifactId, modeling.revisionId,
+      { schemaVersion: 1, idempotencyKey: "modeling-uncertified-stl", format: "stl", options: {} });
+    const rejectedStl = await until(() => sdk.getNativeExport(config.projectId, uncertified.exportId), job => ["succeeded", "failed", "cancelled"].includes(job.status), "Uncertified imported mesh STL rejection", 120_000);
+    assert.equal(rejectedStl.status, "failed"); assert.equal(rejectedStl.result, undefined);
+    const modelingExports = [];
+    for (const format of ["png", "glb", "stl", "scene"] as const) {
+      const request: CanvasNativeExportRequest = format === "png"
+        ? { schemaVersion: 1, idempotencyKey: "modeling-png", format, options: { viewId: "default", width: 640, height: 480 } }
+        : { schemaVersion: 1, idempotencyKey: `modeling-${format}`, format, options: {} };
+      const source = format === "stl" ? enclosure.revision! : modeling;
+      const created = await sdk.createNativeExport(config.projectId, source.artifactId, source.revisionId, request);
+      const complete = await until(() => sdk.getNativeExport(config.projectId, created.exportId), job => ["succeeded", "failed", "cancelled"].includes(job.status), `Modeling ${format}`, 120_000);
+      assert.equal(complete.status, "succeeded", JSON.stringify(complete.failure));
+      const download = await sdk.downloadNativeExport(config.projectId, created.exportId);
+      assert.equal(`sha256:${createHash("sha256").update(download.bytes).digest("hex")}`, complete.result!.contentHash);
+      if (format === "stl" || format === "glb") {
+        assert.equal(complete.result!.report?.format, format); assert.ok(complete.result!.report!.certifiedTriangles > 0);
+        if (format === "stl") {
+          const binary = Buffer.from(download.bytes); assert.equal(binary.length, 84 + 50 * binary.readUInt32LE(80));
+          assert.equal(complete.result!.report!.unit, "mm"); assert.equal(complete.result!.report!.upAxis, "Z");
+        }
+      }
+      await writeFile(resolve(output, `modeling-${complete.result!.filename}`), download.bytes);
+      modelingExports.push({ format, exportId: complete.exportId, contentHash: complete.result!.contentHash, report: complete.result!.report });
+    }
+    await context.close(); await runtime.stop(); runtime = createRuntime(); await runtime.start();
+    context = await browser.newContext({ viewport: { width: 1700, height: 1200 } }); page = await context.newPage(); recordErrors(); page.setDefaultTimeout(30_000);
+    await page.goto(url, { waitUntil: "domcontentloaded" }); await openScene("scene-A");
+    assert.deepEqual((await read()).prototypes.find(item => item.elementId === "scene-A")!.revision, modeling);
+    assert.equal(await page.getByRole("button", { name: "启用完整建模", exact: true }).count(), 0);
+    await page.getByRole("heading", { name: "空间原型", exact: true }).waitFor();
+    assert.deepEqual(await personalReview(modeling.artifactId, modeling.revisionId), modelingReview);
+    await until(async () => reviewPanel().locator("summary").innerText(), value => value.includes("可用"), "Scene v10 review survives runtime restart");
+    const historicalModel = await sdk.getResourceRevision(config.projectId, legacyModelingBase.artifactId, legacyModelingBase.revisionId);
+    assert.deepEqual((historicalModel["revision"] as unknown as EditableArtifactRevisionRecord).document, legacyModelingBase.document);
+    await page.screenshot({ path: resolve(output, "10-complete-scene-modeling.png") }); await closeEditor();
+    report.completeSceneModeling = { revisionId: modeling.revisionId, legacyRevisionId: legacyModelingBase.revisionId, legacyWriteDenied: true,
+      restartEquality: true, orthographicCamera: true, personalReviewRestartEquality: true, reviewId: modelingReview.latest!.reviewId, uncertifiedStlRejected: true, enclosureRevisionId: enclosure.revision!.revisionId, exports: modelingExports };
+    await checkpoint("scene-v10-upgrade-capability-save-exports-and-restart");
     assert.deepEqual(errors, [], "No uncaught browser runtime errors");
     Object.assign(report, { status: "passed", sourceRevision: initialRevision.revisionId, savedRevision: saved.revisionId, resourceHash: resource.hash, historicalForkArtifact: fork.revision.artifactId, derivedPoster: converted.revision.artifactId, derivedSourceRevision: origin.source.revisionId, derivedPngHash: origin.imageHash, aiSceneRevision: aiScene.revisionId, modelHttpCalls: modelHttp.calls.length, sdkRealHttp: true, nativeRunnerRealHttp: true, fixedRevisionCardPreviews: true, exported, finalPlacementCount: (await read()).prototypes.length });
     await checkpoint("native-resource-browser-acceptance-passed");

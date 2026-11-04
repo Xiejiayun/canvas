@@ -1,6 +1,12 @@
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
-import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, ArtifactLibraryPage, ArtifactLibraryPageRequest, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead } from "@societas/editable-artifact-contracts";
+import type { ArtifactResourceBinding, ArtifactPlacementMutation, ArtifactPlacementMutationResult, ArtifactLibraryPage, ArtifactLibraryPageRequest, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead } from "@societas/editable-artifact-contracts";
 import type { NativeUserReviewRequest, NativeUserReviewResult, NativeUserReviewState } from "@societas/editable-artifact-contracts";
+
+/** Issued by native generation in the main process; SQLite rechecks every receipt on save. */
+export interface LocalGeneratedArtifactResources {
+  resourceSessionId?: string;
+  generatedResources?: { resource: ArtifactResourceRef; binding: ArtifactResourceBinding }[];
+}
 
 /** Local IPC carries bytes, never renderer-selected filesystem paths. */
 export type LocalResourceContext =

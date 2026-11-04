@@ -247,7 +247,7 @@ it("loads the selected canvas with durable metadata and rejects another board", 
   const fetcher = vi.fn(async () => response(body));
   const adapter = createHttpProductAdapter({ projectId: "project-1", boardId: "canvas-1", fetch: fetcher });
   expect(await adapter.loadWorkspace()).toMatchObject({ boardId: "canvas-1", projectName: "Saved title", intent: "Saved prompt" });
-  expect(fetcher).toHaveBeenCalledWith("/api/projects/project-1/workspace?boardId=canvas-1", { headers: { "x-canvas-artifact-capabilities": JSON.stringify({ protocolVersion: 1, documentVersions: { ui: [1], html: [1], diagram: [1], blank: [1], poster: [1], scene: [1] } }) } });
+  expect(fetcher).toHaveBeenCalledWith("/api/projects/project-1/workspace?boardId=canvas-1", { headers: { "x-canvas-artifact-capabilities": JSON.stringify({ protocolVersion: 1, documentVersions: { ui: [1], html: [1], diagram: [1], blank: [1], poster: [1], scene: [1] }, sceneContentVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }) } });
   body.canvas.intent = "";
   expect((await adapter.loadWorkspace()).intent).toBe("");
   body.boardId = "another-board";
@@ -819,6 +819,32 @@ describe("HTTP product adapter", () => {
 });
 
 describe("desktop product adapter", () => {
+  it("preserves generated native resource receipts for the requested Canvas session", async () => {
+    const document = emptyNativeGenerationDocument({ kind: "scene", intent: "Scene", prototypeId: "scene", now: "2026-11-04T00:00:00.000Z" });
+    const resource = { kind: "canvas-resource", hash: `sha256:${"a".repeat(64)}`, mediaType: "model/gltf-binary", sizeBytes: 120 };
+    const generatedResources = [{ resource, binding: { hash: resource.hash, source: { kind: "upload", uploadId: "generated-glb" } } }];
+    const generatePrototype = vi.fn(async () => ({ document, providerId: "controlled", resourceSessionId: "local-session", generatedResources }));
+    const adapter = createDesktopProductAdapter({ models: { generatePrototype } } as unknown as CanvasDesktopBridge);
+    const result = await adapter.generate({ desktopSessionId: "local-session", prompt: "Scene", artifactKind: "scene", scope: "canvas", placeholderId: "scene", anchor: { x: 0, y: 0 }, selectedNodeIds: [] });
+    expect(generatePrototype).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "local-session" }), expect.any(Function), expect.any(Function));
+    expect(result).toMatchObject({ resourceSessionId: "local-session", generatedResources, prototype: { kind: "scene" } });
+    expect(result.prototype).not.toHaveProperty("generatedResources");
+  });
+
+  it.each([undefined, "another-session"])("rejects generated resource receipts without the matching request session (%s)", async desktopSessionId => {
+    const document = emptyNativeGenerationDocument({ kind: "scene", intent: "Scene", prototypeId: "scene", now: "2026-11-04T00:00:00.000Z" });
+    const adapter = createDesktopProductAdapter({ models: { generatePrototype: async () => ({ document, providerId: "controlled", resourceSessionId: "local-session", generatedResources: [] }) } } as unknown as CanvasDesktopBridge);
+    await expect(adapter.generate({ desktopSessionId, prompt: "Scene", artifactKind: "scene", scope: "canvas", placeholderId: "scene", anchor: { x: 0, y: 0 }, selectedNodeIds: [] })).rejects.toThrow("different Canvas session");
+  });
+
+  it("rejects a resource receipt bound to a different content hash", async () => {
+    const document = emptyNativeGenerationDocument({ kind: "scene", intent: "Scene", prototypeId: "scene", now: "2026-11-04T00:00:00.000Z" });
+    const resource = { kind: "canvas-resource", hash: `sha256:${"a".repeat(64)}`, mediaType: "model/gltf-binary", sizeBytes: 120 };
+    const generatedResources = [{ resource, binding: { hash: `sha256:${"b".repeat(64)}`, source: { kind: "upload", uploadId: "generated-glb" } } }];
+    const adapter = createDesktopProductAdapter({ models: { generatePrototype: async () => ({ document, providerId: "controlled", resourceSessionId: "local-session", generatedResources }) } } as unknown as CanvasDesktopBridge);
+    await expect(adapter.generate({ desktopSessionId: "local-session", prompt: "Scene", artifactKind: "scene", scope: "canvas", placeholderId: "scene", anchor: { x: 0, y: 0 }, selectedNodeIds: [] })).rejects.toThrow("does not match its content");
+  });
+
   it.each(["prototype", "page", "selection"] as const)("sends canonical %s edits with original IDs and source files through Desktop IPC", async (scope) => {
     const document = generateDemoPrototype({ kind: "web", prototypeId: "local-original", intent: "Build a dashboard", now: "2026-09-13T00:00:00Z" });
     if (document.kind !== "ui") throw new Error("UI fixture required");

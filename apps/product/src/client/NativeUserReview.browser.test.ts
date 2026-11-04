@@ -5,14 +5,17 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
-import { createDeskDocument } from "@societas/scene-core";
+import { createDeskDocument, migrateToSpace } from "@societas/scene-core";
 import { initialPosterScene } from "@societas/poster-core";
 import { parseNativeUserReviewRequest, type NativeArtifactDocument, type NativeUserReview, type NativeUserReviewResult } from "@societas/editable-artifact-contracts";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 it("reviews saved native revisions, fences editor input, retries lost replies and leaves new versions unreviewed", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url)), now = "2026-11-04T00:00:00.000Z";
-  const scene: NativeArtifactDocument = { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Review scene", createdAt: now, updatedAt: now, content: createDeskDocument() };
+  const sceneContent = migrateToSpace(createDeskDocument());
+  const componentSource = Object.keys(sceneContent.scene.nodes).find(id => sceneContent.scene.nodes[id]!.kind === "primitive")!;
+  sceneContent.scene.components["review-component"] = { name: "Review component", nodeIds: [componentSource] };
+  const scene: NativeArtifactDocument = { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Review scene", createdAt: now, updatedAt: now, content: sceneContent };
   const poster: NativeArtifactDocument = { schemaVersion: 1, kind: "poster", prototypeId: "poster", name: "Review poster", createdAt: now, updatedAt: now, content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } };
   const reviews = new Map<string, NativeUserReview>(), receipts = new Map<string, NativeUserReviewResult>();
   const requests: string[] = [], errors: string[] = [];
@@ -67,6 +70,17 @@ it("reviews saved native revisions, fences editor input, retries lost replies an
     await page.goto(`http://127.0.0.1:${address.port}/test`); await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
     const panel = page.locator(".native-user-review"), ready = panel.getByRole("button", { name: "标记可用", exact: true });
     await panel.locator("summary").click(); await expect.poll(() => ready.isEnabled()).toBe(true);
+    // Scene v10 forms can retain unapplied edits after blur without making the
+    // document dirty. Review must respect that pending-input boundary as well.
+    await page.getByLabel("组件定义", { exact: true }).selectOption("review-component");
+    const componentName = page.getByLabel("组件定义名称", { exact: true });
+    await componentName.fill("Unapplied component name"); await panel.locator("summary").focus();
+    await ready.click(); await panel.getByRole("alert").waitFor();
+    expect(await panel.getByRole("alert").innerText()).toContain("请先完成当前编辑并保存");
+    expect(requests).toEqual([]); expect(reviews.size).toBe(0);
+    expect(await componentName.inputValue()).toBe("Unapplied component name");
+    await page.getByRole("button", { name: "重置定义修改", exact: true }).click();
+    expect(await componentName.inputValue()).toBe("Review component");
     await ready.click(); await expect.poll(() => reviews.get("scene:r1")?.decision).toBe("ready");
     await expect.poll(() => panel.locator("summary").innerText()).toContain("可用");
     expect(await panel.getByRole("button", { name: "需要修改", exact: true }).isDisabled()).toBe(true);
@@ -97,6 +111,7 @@ it("reviews saved native revisions, fences editor input, retries lost replies an
     await panel.locator("summary").click();
     blockReply = new Promise(resolve => { unblock = resolve; }); await ready.click();
     await expect.poll(() => reviews.get("scene:r2")?.decision).toBe("ready"); await expect.poll(() => name.isDisabled()).toBe(true);
+    expect(await componentName.isDisabled()).toBe(true);
     unblock!(); blockReply = undefined; await expect.poll(() => ready.isEnabled()).toBe(true);
     await panel.getByRole("button", { name: "撤回我的验收", exact: true }).click(); await expect.poll(() => panel.locator("summary").innerText()).toContain("已撤回");
     await page.screenshot({ path: resolve(output, "scene-reviewed.png") });
@@ -119,7 +134,7 @@ it("reviews saved native revisions, fences editor input, retries lost replies an
     expect(await panel.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.screenshot({ path: resolve(output, "poster-review-narrow.png") });
     expect(errors).toEqual([]);
-    writeFileSync(resolve(output, "result.json"), JSON.stringify({ passed: true, scope: "Actual native editors with controlled HTTP review/save fixtures; server permissions and durability require separate integration coverage", exactRetry: true, uncertainStateVisible: true, staleReadIgnored: true, newRevisionUnreviewed: true, pendingInputFenced: true, errors }, null, 2));
+    writeFileSync(resolve(output, "result.json"), JSON.stringify({ passed: true, scope: "Actual native editors with controlled HTTP review/save fixtures; server permissions and durability require separate integration coverage", exactRetry: true, uncertainStateVisible: true, staleReadIgnored: true, newRevisionUnreviewed: true, pendingInputFenced: true, sceneContentVersion: 10, unappliedComponentFormRejected: true, errors }, null, 2));
   } catch (error) {
     const page = browser?.contexts()[0]?.pages()[0];
     if (page) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure.html"), await page.content()); }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalNativeExportJson, parseNativeExportRequest, parseNativeExportSelection, selectNativeExportDiagnostics } from "../src/native-exports.js";
+import { canonicalNativeExportJson, parseNativeExportRequest, parseNativeExportSelection, selectNativeExportDiagnostics, parseMeshExportReport } from "../src/native-exports.js";
+import { createDeskDocument, exportSceneStl } from "@societas/scene-core";
 
 test("fixed-revision export options normalize defaults without losing PDF page order", () => {
   assert.deepEqual(parseNativeExportRequest({ schemaVersion: 1, idempotencyKey: "export-1", format: "jpeg", options: { pageId: "p1" } }, "poster"),
@@ -46,4 +47,16 @@ test("native failure diagnostics retain only bounded state for the matching expo
   assert.equal(selectNativeExportDiagnostics(undefined, selection), undefined);
   assert.deepEqual(selectNativeExportDiagnostics({ ...diagnostics, stage: "initialize", viewport: null }, selection),
     { ...diagnostics, stage: "initialize", viewport: null });
+});
+test("STL uses fixed saved-version selection and retains the actual mesh audit with bounded units", () => {
+  assert.deepEqual(parseNativeExportRequest({ schemaVersion: 1, idempotencyKey: "stl", format: "stl", options: {} }, "scene"), { schemaVersion: 1, idempotencyKey: "stl", kind: "scene", format: "stl", options: {} });
+  assert.throws(() => parseNativeExportSelection({ kind: "poster", format: "stl", options: {} }));
+  assert.throws(() => parseNativeExportSelection({ kind: "scene", format: "stl", options: { scale: 1000 } }));
+  const content = createDeskDocument();
+  assert.throws(() => exportSceneStl(content), /overlap|touch/);
+  const first = Object.entries(content.scene.nodes).find(([, node]) => node.kind === "primitive")!;
+  content.scene.nodes = { [first[0]]: { ...first[1], parentId: null } };
+  const { report } = exportSceneStl(content);
+  assert.deepEqual(parseMeshExportReport(JSON.parse(JSON.stringify(report)), "stl"), report);
+  for (const patch of [{ format: "glb" }, { unit: "m" }, { upAxis: "Y" }, { certifiedTriangles: report.triangles + 1 }, { maxVertexDisplacement: Infinity }, { budget: { work: 40_000_001, allocations: 0 } }, { uncertifiedNodes: [{ nodeId: "x", name: "x", reason: "x", secret: true }] }]) assert.throws(() => parseMeshExportReport({ ...report, ...patch }, "stl"));
 });

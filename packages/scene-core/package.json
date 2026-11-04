@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Renderer-independent static Scene documents, atomic operations, GLB validation and portable archives.",
+  "description": "Versioned Scene documents, CAD source features, validated atomic operations, GLB assets and portable exports.",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
@@ -17,6 +17,13 @@
     "@societas/blob-store-contracts": "workspace:*",
     "cborg": "6.1.3",
     "fflate": "0.8.2",
-    "gl-matrix": "3.4.4"
+    "gl-matrix": "3.4.4",
+    "@jscad/modeling": "2.13.0",
+    "earcut": "3.0.2"
+  },
+  "devDependencies": {
+    "@types/earcut": "3.0.0",
+    "three": "0.180.0",
+    "@types/three": "0.180.0"
   }
 }

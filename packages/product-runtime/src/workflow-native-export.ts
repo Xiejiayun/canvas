@@ -31,9 +31,10 @@ export async function executeNativeWorkflowExport(input: WorkflowBlockExecutionI
     }
     input.signal.throwIfAborted(); await ports.assertExecution();
     if (job.status !== "succeeded" || !job.result || !job.downloadUrl) throw new WorkflowBlockExecutionError(job.failure?.code ?? "artifact_export_cancelled", job.failure?.message ?? "The native export was cancelled.", false);
+    const { report, ...result } = job.result;
     return [{ portId: "export", context: { kind: "export-artifact", value: { schemaVersion: 1, ...reference, format: job.format, exportId: job.exportId,
       url: job.downloadUrl, downloadUrl: job.downloadUrl, sourceContentHash: job.sourceContentHash, resourceManifestHash: job.resourceManifestHash,
-      optionsHash: job.optionsHash, ...job.result } } }];
+      optionsHash: job.optionsHash, ...result, ...(report === undefined ? {} : { report: { ...report, bounds: report.bounds === null ? null : { ...report.bounds }, uncertifiedNodes: report.uncertifiedNodes.map(node => ({ ...node })), budget: { ...report.budget } } }) } } }];
   } catch (error) {
     await ports.cancelIfWorkflowCancelled(job.exportId);
     throw error;

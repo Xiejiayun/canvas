@@ -16,6 +16,8 @@ Scene-to-Poster conversion commits a real PNG as a Poster resource. The optional
 
 Native changes are **local only until cloud sync transports immutable revisions and bytes**. Their snapshot outbox records carry `requiresNativeArtifactTransport: true`. `pendingSync()` excludes these blocked records; `pendingSync({ includeBlocked: true })` returns them with `blockedReason`, and `pendingSyncCount()` still counts them. This is not a cloud-delivery acknowledgement.
 
+Local model connections can create Scene quality objects with real textured GLB assets. The Canvas session is saved before inference; the main process compiles and stages bytes for that session, and native saving validates its actual upload receipts. Receipts cannot cross sessions and are excluded from workspace snapshots. Account-backed Desktop generation currently accepts native documents without media resources: its remote endpoint does not yet transfer generated asset bytes into local storage. A returned document containing such resources is explicitly rejected; use a local model connection for quality assets or generate them in the web Canvas.
+
 Window close uses one request-id handshake. The preload awaits every registered workspace/editor flusher. A failed or timed-out flush cancels closing and keeps the window available for recovery; a late acknowledgement from a previous attempt cannot close it.
 
 ## Validation
