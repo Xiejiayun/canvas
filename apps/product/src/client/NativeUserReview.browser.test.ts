@@ -5,18 +5,23 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
-import { createDeskDocument, migrateToSpace } from "@societas/scene-core";
+import { createDeskDocument, isComponentSource, migrateToSpace } from "@societas/scene-core";
 import { initialPosterScene } from "@societas/poster-core";
-import { parseNativeUserReviewRequest, type NativeArtifactDocument, type NativeUserReview, type NativeUserReviewResult } from "@societas/editable-artifact-contracts";
+import { parseNativeUserReviewRequest, validateEditableArtifactDocument, type NativeArtifactDocument, type NativeUserReview, type NativeUserReviewResult } from "@societas/editable-artifact-contracts";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 it("reviews saved native revisions, fences editor input, retries lost replies and leaves new versions unreviewed", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url)), now = "2026-11-04T00:00:00.000Z";
   const sceneContent = migrateToSpace(createDeskDocument());
-  const componentSource = Object.keys(sceneContent.scene.nodes).find(id => sceneContent.scene.nodes[id]!.kind === "primitive")!;
-  sceneContent.scene.components["review-component"] = { name: "Review component", nodeIds: [componentSource] };
+  const componentId = randomUUID();
+  const componentSource = Object.entries(sceneContent.scene.nodes).find(([, node]) => isComponentSource(node))?.[0];
+  if (componentSource === undefined) throw new Error("Review fixture requires a valid component source.");
+  sceneContent.scene.components[componentId] = { name: "Review component", nodeIds: [componentSource] };
   const scene: NativeArtifactDocument = { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Review scene", createdAt: now, updatedAt: now, content: sceneContent };
   const poster: NativeArtifactDocument = { schemaVersion: 1, kind: "poster", prototypeId: "poster", name: "Review poster", createdAt: now, updatedAt: now, content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } };
+  // Reject invalid fixture documents before they become an opaque editor timeout.
+  validateEditableArtifactDocument(scene);
+  validateEditableArtifactDocument(poster);
   const reviews = new Map<string, NativeUserReview>(), receipts = new Map<string, NativeUserReviewResult>();
   const requests: string[] = [], errors: string[] = [];
   let blockReply: Promise<void> | undefined, unblock: (() => void) | undefined;
@@ -72,7 +77,7 @@ it("reviews saved native revisions, fences editor input, retries lost replies an
     await panel.locator("summary").click(); await expect.poll(() => ready.isEnabled()).toBe(true);
     // Scene v10 forms can retain unapplied edits after blur without making the
     // document dirty. Review must respect that pending-input boundary as well.
-    await page.getByLabel("组件定义", { exact: true }).selectOption("review-component");
+    await page.getByLabel("组件定义", { exact: true }).selectOption(componentId);
     const componentName = page.getByLabel("组件定义名称", { exact: true });
     await componentName.fill("Unapplied component name"); await panel.locator("summary").focus();
     await ready.click(); await panel.getByRole("alert").waitFor();
