@@ -218,7 +218,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     catch { return readGitHubCopilotCallback(url).callback; }
   });
   const copilotSelected = effectiveAuthUser !== undefined && copilotState?.enabled === true && copilotState.connection.authorized && copilotState.connection.selected && Boolean(copilotState.connection.model?.trim());
-  browserModels.setAccountEnabled(authUser !== undefined);
+  browserModels.setAccountEnabled(authUser !== undefined, authUser?.actorId);
   const modelApi = isCanvasDesktop() ? window.canvasDesktop!.models : browserModels;
   const adapter = useMemo(
     () => injectedAdapter ?? (isCanvasDesktop()
