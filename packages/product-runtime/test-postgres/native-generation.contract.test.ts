@@ -3,13 +3,14 @@ import test from "node:test";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { Pool } from "pg";
-import { ARTIFACT_CLIENT_CAPABILITIES, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import { ARTIFACT_CLIENT_CAPABILITIES, applyNativeArtifactEditOperations, type ArtifactPlacementMutationResult, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { nativeGenerationFixture } from "../../../scripts/test-support/native-generation.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 import { NativeExportRenderError } from "../src/native-export-renderer.js";
 import type { PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
+import { emptyNativeGenerationDocument } from "../src/native-artifact-generation.js";
 
 const owner: ProductRequestIdentity = { actorId: "google:native-generation", email: "native-generation@example.com", displayName: "Native generation", authMethod: "google" };
 
@@ -256,5 +257,65 @@ test("quality rejection persists privately across restart and resume repairs it 
     const completed = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE generation_id=$1", [saved.generation_id])).rows[0].checkpoint;
     assert.equal(completed.nativeReviewFailure, undefined); assert.ok(completed.nativeQualityCheck);
     assert.ok(!JSON.stringify(resumed.body).includes(feedback));
+  } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
+});
+
+test("variant factual source reaches PNG review and survives rejection, source-head changes and PostgreSQL restart", { timeout: 120_000 }, async () => {
+  const postgres = await startTestPostgres();
+  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", ENABLED_MODEL_IDS: "fixture", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
+  const pool = new Pool({ connectionString: postgres.getConnectionUri() });
+  let handler!: ProductRuntimeApiHandler, edits = 0, reviews = 0, recover = false, original!: NativeArtifactDocument;
+  const png = controlledPng(1024, 768), facts = "11月13日 19:30 · 免费入场 · 限额60人", extra = " · 请提前15分钟入场";
+  const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handler = input.workspaceHandler; return { async listen() {}, async close() {} }; } }, {
+    accountModels: {
+      async resolveRoute() { return { providerId: "factual-fixture", modelOrAgentId: "fixture" }; },
+      providerFor() { return { id: "factual-fixture", async generate() { throw new Error("unused"); }, async editNative(input) {
+        edits++; assert.deepEqual(input.originalDocument, original);
+        if (edits > 1) assert.match(input.intent, /unsupported entry rule/);
+        return { document: applyNativeArtifactEditOperations(input.document, [{ type: "updateText", elementId: "headline", text: facts + (recover ? "" : extra) }], input.editScope, input.now), providerId: "factual-fixture", summary: "Controlled factual repair" };
+      }, async reviewNative(input) {
+        reviews++; assert.deepEqual(input.originalDocument, original, "original source must traverse the renderer review boundary");
+        assert.notEqual(input.document.prototypeId, original.prototypeId);
+        assert.equal(JSON.stringify(input.document).includes(extra), !recover);
+        assert.ok(!JSON.stringify(input.originalDocument).includes(extra));
+        return { approved: recover, feedback: recover ? "Controlled repaired facts match the source" : "headline: remove unsupported entry rule" };
+      } }; },
+    },
+    nativeExportRenderer: { async render({ source }) {
+      const saved = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE prototype_id=$1", [source.document.prototypeId])).rows[0].checkpoint;
+      assert.deepEqual(saved.nativeInput.variantBase.document, original); assert.deepEqual(saved.nativeDocument, source.document);
+      return { bytes: png, result: { filename: "controlled.png", mediaType: "image/png", sizeBytes: png.length, contentHash: `sha256:${createHash("sha256").update(png).digest("hex")}`,
+        rendererVersion: "controlled-persistence-fixture", widthPx: 1024, heightPx: 768 }, contentInspection: { visiblePixels: 30000, totalPixels: 1024 * 768 } };
+    } },
+  }));
+  let runtime = createRuntime();
+  const call = (method: string, suffix: string, body?: unknown) => handler({ method, path: `/api/projects/${config.projectId}${suffix}?boardId=${config.boardId}`, ...(body === undefined ? {} : { body }), artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES }, owner);
+  try {
+    await runtime.start(); assert.equal((await call("GET", "/workspace")).statusCode, 200);
+    const now = "2026-11-04T00:00:00.000Z", scope = { scope: "document" as const, pageId: "", objectIds: [] };
+    const seed = nativeGenerationFixture({ document: emptyNativeGenerationDocument({ prototypeId: "factual-source", kind: "poster", intent: "Event", now }), intent: "Event", now, editScope: scope }).document;
+    const document = applyNativeArtifactEditOperations(seed, [{ type: "updateText", elementId: "headline", text: facts }], scope, now);
+    const seededResponse = await call("POST", "/artifact-mutations", { operation: "create", mutationId: "factual-source", clientTimestamp: now, document, resources: [], placement: { placementId: "factual-source-placement", x: 0, y: 0, width: 540, height: 720 } });
+    assert.equal(seededResponse.statusCode, 200, JSON.stringify(seededResponse.body));
+    const seeded = seededResponse.body as ArtifactPlacementMutationResult, revision = seeded.revision!;
+    assert.equal(revision.document.kind, "poster"); original = revision.document as NativeArtifactDocument;
+    const failed = await call("POST", "/generations", { idempotencyKey: "factual-variant", intent: "Create an alternative palette while retaining the event facts", kind: "poster", scope: "prototype", variantBaseRevisionId: revision.revisionId, modelId: "fixture", anchor: { x: 600, y: 0 } });
+    assert.equal(failed.statusCode, 502, JSON.stringify(failed.body)); assert.match(JSON.stringify(failed.body), /generation_native_quality_failed/);
+    const saved = (await pool.query("SELECT generation_id,checkpoint FROM canvas_generation_run WHERE request->>'idempotencyKey'='factual-variant'")).rows[0];
+    assert.equal(edits, 3); assert.equal(reviews, 3); assert.equal(saved.checkpoint.nativeReviewFailure.stage, "quality");
+    // Creation uses the server clock; edit after that saved revision, not the fixed seed timestamp.
+    const advancedAt = new Date(Date.parse(original.updatedAt) + 1).toISOString();
+    const advanced = await call("POST", "/artifact-mutations", { operation: "save", mutationId: "factual-source-advanced", clientTimestamp: advancedAt, expectedHeadRevisionId: revision.revisionId,
+      target: { placementId: seeded.placement!.id, elementRevision: seeded.placement!.elementRevision, artifactId: revision.artifactId, revisionId: revision.revisionId },
+      document: applyNativeArtifactEditOperations(original, [{ type: "updateText", elementId: "headline", text: facts.replace("19:30", "20:00") }], scope, advancedAt), resources: [] });
+    assert.equal(advanced.statusCode, 200, JSON.stringify(advanced.body));
+    await runtime.stop(); recover = true; runtime = createRuntime(); await runtime.start();
+    const resumed = await call("POST", `/generations/${saved.generation_id}/resume`, {});
+    assert.equal(resumed.statusCode, 201, JSON.stringify(resumed.body)); assert.equal(edits, 4); assert.equal(reviews, 4);
+    const committed = (resumed.body as { drafts: { revision: { document: NativeArtifactDocument } }[] }).drafts[0]!.revision.document;
+    assert.ok(JSON.stringify(committed).includes(facts)); assert.ok(!JSON.stringify(committed).includes(extra));
+    const completed = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE generation_id=$1", [saved.generation_id])).rows[0].checkpoint;
+    assert.deepEqual(completed.nativeInput.variantBase.document, original); assert.equal(completed.nativeReviewFailure, undefined);
+    assert.equal(completed.nativeQualityCheck.policy, "native-generation-quality/2");
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });

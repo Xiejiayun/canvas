@@ -2,6 +2,7 @@ import { DIAGRAM_TYPE_LABELS, diagramSvgNodeShape, diagramSvgNodeStyle, generate
 import type { ArtifactReferencePin } from "@societas/project-context";
 import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "./generation-progress";
+import { generationCompletion } from "./generation-completion";
 import { deviceFrameSize } from "./device-frame-geometry";
 import type { ArtifactDocumentRead, PosterArtifactDocument, SceneArtifactDocument } from "@societas/editable-artifact-contracts";
 import { nativeGenerationSize } from "@societas/editable-artifact-contracts/metadata";
@@ -50,14 +51,14 @@ export function generationStatusForPhase(phase: GenerationPhase): { generationLa
 
 export function generationProgressFields(progress: PrototypeGenerationProgress) {
   const active = progress.steps.find((step) => step.status === "active" || step.status === "failed");
-  const manual = progress.warnings?.some(warning => warning.code === "generation_native_manual_takeover");
+  const completion = generationCompletion(progress);
   return {
     generationSteps: structuredClone(progress.steps),
     generationSources: structuredClone(progress.sources),
     ...(progress.warnings === undefined ? {} : { generationWarnings: structuredClone(progress.warnings) }),
     ...(progress.tools === undefined ? {} : { generationTools: structuredClone(progress.tools) }),
     ...(progress.activity === undefined ? {} : { generationActivity: { ...progress.activity } }),
-    generationLabel: manual ? "Saved for manual editing" : active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Analyzing your request" : (progress.warnings?.length ?? 0) > 0 || progress.steps.some((step) => step.status === "skipped") ? "Completed with warnings" : "Completed"),
+    generationLabel: completion.kind === "manual" ? completion.label : active?.label ?? progress.steps.find((step) => step.status === "pending")?.label ?? (progress.steps.length === 0 ? "Analyzing your request" : completion.label),
     generationProgress: progress.steps.length === 0 ? 0 : Math.round(progress.steps.filter((step) => step.status === "complete" || step.status === "skipped").length / progress.steps.length * 100),
   };
 }

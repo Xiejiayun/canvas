@@ -79,8 +79,9 @@ controlled repair and real renderer tests.
 
 ## M2b — Review meaningful native results (mechanism implemented; quality validation pending)
 
-Configured Web generation sends each actual native PNG, its pinned source and
-the original intent/context to the selected OpenAI-compatible or Copilot provider.
+Configured Web generation sends each actual native PNG, its candidate document,
+the original saved source when present and the original intent/context to the
+selected OpenAI-compatible or Copilot provider.
 All Poster pages are reviewed sequentially; Scene uses its saved default view.
 The review considers visible brief matching, readability, occlusion and framing,
 while preserving the user's visual direction. Each complete image has a 12 MiB
@@ -88,7 +89,7 @@ encoded budget; over-budget or unsupported image input cannot become approval.
 
 Basic rendering and model quality review have separate progress and evidence.
 An old render-only receipt cannot certify model review. A successful quality
-receipt binds the document, brief/context and policy. A rendering repair and up
+receipt binds the candidate, original saved source, brief/context and policy. A rendering repair and up
 to two visual repairs have separate budgets and start from the saved candidate.
 The repair receives the full bounded review feedback, including later pages.
 Rejected feedback is checkpointed privately with the document, brief and policy
@@ -127,6 +128,41 @@ read-only tokens, and actual browser/native-editor save and reload. Complete
 source and merged-commit local gates remain required. This does not add desktop
 cloud recovery or certify the rejected draft's quality.
 
+## M2d — Preserve supplied facts (implementation in validation)
+
+Native generation, scoped edits and image review share a factual-fidelity policy.
+An explicit user correction takes precedence; unrelated source facts and exact
+required copy remain intact. Visual invention and creative copy remain allowed.
+Unknown prices, schedules, edition numbers, contact details and operating rules
+must not become asserted facts. Explicit fictional/demo briefs permit invention
+within their stated scope and context.
+
+The reviewer checks every visible factual assertion, including footers and small
+labels. The candidate is labeled as material under review, never corroboration
+for its own additions. Saved-source variants send their immutable original
+document separately to both editing and review; repairs retain that reference
+even when the candidate contains rejected text. Direct local edits use the
+original pinned document. Full text budgets include both documents and reject
+oversized input without silently truncating the source.
+
+Quality policy `native-generation-quality/2` invalidates old approvals. Changing
+the original source also invalidates approval and rejection hashes. Re-review
+starts from the saved candidate; a policy change alone does not regenerate it.
+PostgreSQL recovery retains the pinned original even if its current head changes.
+
+Rendering feedback includes measured horizontal/vertical overflow flags as well
+as required height. This lets repairs target right-aligned negative tracking
+instead of repeatedly shrinking text for a horizontal defect. Focused repairs
+preserve unaffected facts, palette and layout. Render policy
+`native-generation-render/2` remeasures old candidates before reusing diagnostics;
+the actual overflow checks and repair-attempt limits are unchanged.
+
+Transport and state-machine tests establish rule delivery and recovery, not
+universal factual correctness. Live model checks must include the earlier
+film-night unsupported edition/entry-rule case, fresh generation, fictional
+content, source-based variants and explicit corrections. Human acceptance remains
+separate. Complete clean-source and actual-merge local gates remain required.
+
 ## M3 — Complete one valuable creation journey
 
 Initial product hypothesis: product managers and small teams turn requirements
@@ -154,6 +190,28 @@ the actual App workspace/settings entry points. This handles on-demand module
 loading; it neither proves the cause of the earlier intermittent transport
 failure nor certifies the entire creation journey. Complete source and merged
 gates remain required.
+
+### Distinguish ready drafts from generation warnings (implementation in validation)
+
+Native results with all four recorded checks complete and only a human-review
+reminder show **Ready for your review**. The reminder remains visible separately
+from warnings and does not record or imply the user's acceptance. A model-review
+notice without its completed checks cannot claim a passed review.
+
+Progress projections, completed chat history and reloaded work use one terminal
+state rule. Real limitations and skipped work retain warnings; failed and pending
+checks remain stopped or incomplete. Manual takeover stays **Saved for manual
+editing** with its unfinished checks. A cached display label cannot override the
+recorded task outcome.
+
+Acceptance covers missing/failed/skipped/active checks, mixed warnings, manual
+takeover, reducer completion and restored history, plus the actual App's keyboard
+disclosure and narrow-layout/reload behavior with recorded-progress fixtures.
+The native-artifact and recovery acceptance scripts additionally check terminal
+review notices through real HTTP generation, PostgreSQL persistence and browser
+reload, including retained failed checks after manual takeover. Their controlled
+models do not establish live model quality or human acceptance.
+Complete source and actual-merge local gates remain required.
 
 ### Native variants from saved sources (implementation in validation)
 

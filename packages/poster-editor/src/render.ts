@@ -255,7 +255,7 @@ export function browserTextDiagnostics(scene: PosterDraftScene, selectedPageId?:
 export interface RasterExportOptions { quality?: number }
 export class PosterTextExportError extends Error {
   readonly code = 'poster_text_invalid';
-  readonly details: { findings: { code: BrowserTextDiagnostic['code']; pageId: string; elementId: string; requiredHeight?: number }[] };
+  readonly details: { findings: { code: BrowserTextDiagnostic['code']; pageId: string; elementId: string; requiredHeight?: number; horizontal?: boolean; vertical?: boolean }[] };
   constructor(scene: PosterDraftScene, findings: BrowserTextDiagnostic[], layouts: ReadonlyMap<string, TextLayout>) {
     super('存在文字溢出或缺失字形，请调整文本框、字号或字体后再导出');
     this.name = 'PosterTextExportError';
@@ -263,7 +263,7 @@ export class PosterTextExportError extends Error {
     this.details = { findings: findings.slice(0, 32).map(({ code, pageId, elementId }) => {
       const element = scene.elements[elementId];
       return { code, pageId, elementId, ...(code === 'text-overflow' && element.type === 'text'
-        ? { requiredHeight: measurePreparedText(scene, element, layouts.get(elementId)).requiredHeight } : {}) };
+        ? measurePreparedText(scene, element, layouts.get(elementId)) : {}) };
     }) };
   }
 }

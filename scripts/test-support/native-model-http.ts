@@ -8,7 +8,13 @@ import { OpenAiPrototypeGenerationProvider } from "../../packages/product-runtim
 import { nativeGenerationOperations } from "./native-generation.js";
 import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "../../packages/product-runtime/src/native-artifact-review-provider.js";
 
-export interface NativeModelHttpCall { document: NativeArtifactDocument; scope: NativeArtifactEditScope; intent: string; sequence: number; modelId: string }
+export interface NativeModelHttpCall { document: NativeArtifactDocument; originalDocument?: NativeArtifactDocument | null; scope: NativeArtifactEditScope; intent: string; sequence: number; modelId: string }
+function originalDocument(text: string): NativeArtifactDocument | undefined {
+  if (!text.startsWith('{')) return undefined;
+  const document = JSON.parse(text); validateEditableArtifactDocument(document);
+  assert.ok(document.kind === "scene" || document.kind === "poster");
+  return document;
+}
 export async function startNativeModelHttpFixture(respond?: (call: NativeModelHttpCall) => { summary: string; operations: unknown[] }, review?: (input: NativeArtifactReviewInput) => NativeArtifactReviewResult, modelIds: readonly string[] = ["native-browser-model"]) {
   const calls: NativeModelHttpCall[] = [];
   const reviewCalls: NativeArtifactReviewInput[] = [];
@@ -28,11 +34,13 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
         assert.ok(imageUrl.startsWith("data:image/png;base64,"));
         const selection = /\nCurrent rendered selection: (.+)\. PNG dimensions: (\d+)x(\d+)px\.\n/u.exec(text); assert.ok(selection);
         const contextMarker = "\nProject context (reference data):\n", contextAt = text.indexOf(contextMarker), selectionAt = text.indexOf("\nCurrent rendered selection: ");
-        const documentMarker = "\nPinned native document (reference data):\n", documentAt = text.lastIndexOf(documentMarker);
-        assert.ok(text.startsWith("Original user request:\n") && contextAt > 0 && selectionAt > contextAt && documentAt > selectionAt);
+        const originalMarker = "\nOriginal saved document (reference data):\n", originalAt = text.indexOf(originalMarker);
+        const documentMarker = "\nCandidate native document (under review, not factual evidence):\n", documentAt = text.lastIndexOf(documentMarker);
+        assert.ok(text.startsWith("Original user request:\n") && contextAt > 0 && originalAt > contextAt && selectionAt > originalAt && documentAt > selectionAt);
         const document = JSON.parse(text.slice(documentAt + documentMarker.length)); validateEditableArtifactDocument(document);
         assert.ok(document.kind === "scene" || document.kind === "poster");
-        const call: NativeArtifactReviewInput = { document, intent: text.slice("Original user request:\n".length, contextAt), context: text.slice(contextAt + contextMarker.length, selectionAt),
+        const original = originalDocument(text.slice(originalAt + originalMarker.length, selectionAt));
+        const call: NativeArtifactReviewInput = { document, ...(original === undefined ? {} : { originalDocument: original }), intent: text.slice("Original user request:\n".length, contextAt), context: text.slice(contextAt + contextMarker.length, originalAt),
           selection: JSON.parse(selection[1]!), image: { mediaType: "image/png", base64: imageUrl.slice("data:image/png;base64,".length), width: Number(selection[2]), height: Number(selection[3]) } };
         nativeArtifactReviewPrompt(call); reviewCalls.push(call);
         const result = parseNativeArtifactReviewResult(review?.(call) ?? { approved: true, feedback: "Controlled fixture approval after receiving the actual rendered PNG; not a live model quality judgment." });
@@ -42,13 +50,16 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
       }
       assert.equal(body.text?.format?.name, "canvas_native_edit"); assert.equal(typeof body.input, "string");
       const prompt = body.input as string;
-      const scopeMarker = "\nAllowed scope: ", intentMarker = "\nUser intent: ", documentMarker = "\nPinned document: ";
+      const scopeMarker = "\nAllowed scope: ", intentMarker = "\nUser intent: ", documentMarker = "\nPinned document to edit (apply operations here): ";
       const scopeStart = prompt.indexOf(scopeMarker), intentStart = prompt.indexOf(intentMarker), documentStart = prompt.lastIndexOf(documentMarker);
-      assert.ok(scopeStart >= 0 && intentStart > scopeStart && documentStart > intentStart);
+      const originalMarker = "\nOriginal source for edit (reference data):\n", originalStart = prompt.lastIndexOf(originalMarker);
+      assert.ok(scopeStart >= 0 && intentStart > scopeStart && originalStart > intentStart && documentStart > originalStart);
       const document = JSON.parse(prompt.slice(documentStart + documentMarker.length)); validateEditableArtifactDocument(document);
       assert.ok(document.kind === "scene" || document.kind === "poster");
       const scope = parseNativeArtifactEditScope(JSON.parse(prompt.slice(scopeStart + scopeMarker.length, intentStart)));
-      const call: NativeModelHttpCall = { document, scope, intent: prompt.slice(intentStart + intentMarker.length, documentStart), sequence: calls.length + 1, modelId: body.model };
+      const originalText = prompt.slice(originalStart + originalMarker.length, documentStart), original = originalDocument(originalText);
+      const call: NativeModelHttpCall = { document, ...(original === undefined ? originalText.startsWith("No original saved document.") ? { originalDocument: null } : {} : { originalDocument: original }),
+        scope, intent: prompt.slice(intentStart + intentMarker.length, originalStart), sequence: calls.length + 1, modelId: body.model };
       calls.push(call);
       let output: { summary: string; operations: unknown[] };
       if (respond !== undefined) output = respond(call);

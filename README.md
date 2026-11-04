@@ -32,7 +32,10 @@ and APIs for workflow and agent integrations.
   from all failing pages before a rendering repair attempt. OpenAI-compatible and
   Copilot providers also review each actual PNG against the pinned brief, with
   up to two separate visual repair attempts. Resume reuses the saved candidate
-  and matching private rejection feedback. Other runtimes
+  and matching private rejection feedback. Generation, edits and reviews preserve
+  supplied facts unless explicitly corrected; saved-source variants pass the
+  original document separately so a candidate cannot substantiate its own new
+  claims. Explicit fictional/demo content remains supported. Other runtimes
   explicitly mark unavailable checks as skipped; a configured model's failed
   image review retains the draft for retry. Model review still needs human
   acceptance and does not certify factual accuracy or physical dimensions; see the
