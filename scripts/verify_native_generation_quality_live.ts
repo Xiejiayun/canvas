@@ -46,6 +46,9 @@ async function main() {
   const status = (await command("git", ["status", "--porcelain"], { cwd: root, windowsHide: true })).stdout;
   const diff = (await command("git", ["diff", "HEAD", "--", "."], { cwd: root, windowsHide: true, maxBuffer: 8 * 1024 * 1024 })).stdout;
   const source = { head, dirty: Boolean(status.trim()), trackedDiffSha256: digest(diff), status,
+    rendererEntrySha256: digest(await readFile(join(root, "apps/browser-runner/dist/native-renderer/entry.js"))),
+    sceneEditorBundleSha256: digest(await readFile(join(root, "packages/scene-editor/dist/index.js"))),
+    posterEditorBundleSha256: digest(await readFile(join(root, "packages/poster-editor/dist/index.js"))),
     reviewModuleSha256: digest(await readFile(join(root, "packages/product-runtime/src/native-artifact-review-provider.ts"))),
     harnessSha256: digest(await readFile(join(root, "scripts/verify_native_generation_quality_live.ts"))) };
   await writeFile(join(output, "source.json"), JSON.stringify(source, null, 2));

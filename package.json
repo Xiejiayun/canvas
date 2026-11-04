@@ -25,6 +25,7 @@
     "start": "pnpm --filter @societas/product start",
     "test": "pnpm artifacts:prepare && pnpm test:version && pnpm test:azure && pnpm test:ci && pnpm test:docs && pnpm test:artifacts && pnpm test:performance && pnpm --recursive --if-present run test",
     "test:artifacts": "tsx --test scripts/test-support/native-model-http.test.ts",
+    "test:native-quality:live": "pnpm artifacts:prepare && pnpm --filter @societas/browser-runner --fail-if-no-match build && tsx scripts/verify_native_generation_quality_live.ts",
     "test:azure": "node --test scripts/test/verify_azure_deployment.test.mjs scripts/test/validate_azure_inputs.test.mjs scripts/test/canvas_generation_drain.test.mjs",
     "test:ci": "node --test scripts/test/ci_pipeline.test.mjs scripts/test/canvas_deployment.test.mjs scripts/test/local_ci.test.mjs scripts/test/local_postgres.test.mjs scripts/test/local_release.test.mjs scripts/test/local_vm_verification.test.mjs",
     "test:docs": "node scripts/check_documentation_links.mjs && node --test scripts/test/documentation_links.test.mjs",
