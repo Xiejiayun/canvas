@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { createEmptyDocument } from "@societas/scene-core";
+import { generateDemoHtmlPrototype } from "@societas/prototype-artifacts";
 import { ARTIFACT_CLIENT_CAPABILITIES, admitNativeArtifactResources, type NativeUserReviewRequest } from "@societas/editable-artifact-contracts";
-import { createPgSqlClient, PostgresArtifactMutationFacade, PostgresNativeUserReviewStore, placementContentHash } from "../src/index.js";
+import { createPgSqlClient, migratePostgresPersistence, PostgresArtifactMutationFacade, PostgresAppUserReviewStore, PostgresNativeUserReviewStore, PostgresPrototypeArtifactStore, placementContentHash } from "../src/index.js";
 import { boardDocument } from "./fixtures.js";
 import type { PostgresContractHarness, TestDatabase } from "./harness.js";
 
@@ -23,6 +24,48 @@ async function seed(database: TestDatabase) {
   return { mutations, created, request, store: new PostgresNativeUserReviewStore(database.client, options) };
 }
 export function registerNativeUserReviewContracts(harness: PostgresContractHarness): void {
+  test("[NUR04] additive App review migration preserves native decisions and isolates saved App versions", async () => harness.withDatabase(async database => {
+    const native = await seed(database);
+    const nativeDecision = await native.store.submit(native.request, actor);
+    // Reconstruct the exact pre-v45 boundary in this isolated test database.
+    // Version45 only broadens this constraint; the existing rows/FKs stay intact.
+    await database.client.transaction(async tx => {
+      await tx.query("ALTER TABLE native_user_review DROP CONSTRAINT native_user_review_kind_check");
+      await tx.query("ALTER TABLE native_user_review ADD CONSTRAINT native_user_review_kind_check CHECK (kind IN ('poster','scene'))");
+      await tx.query("DELETE FROM schema_migrations WHERE version=45");
+    });
+    const document = generateDemoHtmlPrototype({ kind: "web", prototypeId: "review-app", intent: "Review a booking journey", now });
+    const artifact = { artifactId: document.prototypeId, projectId: actor.projectId, kind: "html" as const, currentRevisionId: "app-r1", createdBy: actor.actorId, createdAt: now };
+    const revision = { artifactId: artifact.artifactId, projectId: actor.projectId, revisionId: "app-r1", revisionNumber: 1, status: "draft" as const, document, contentHash: placementContentHash(document), createdBy: actor.actorId, createdAt: now };
+    const artifacts = new PostgresPrototypeArtifactStore(database.client);
+    await artifacts.saveArtifactRevision(artifact, revision);
+    const request = { ...native.request, mutationId: "app-decision", artifactId: artifact.artifactId, revisionId: revision.revisionId, sourceContentHash: revision.contentHash };
+    const apps = new PostgresAppUserReviewStore(database.client, options);
+    await assert.rejects(apps.submit(request, actor), { code: "23514" });
+    assert.equal((await apps.get(request.artifactId, request.revisionId, actor)).latest, null);
+    await migratePostgresPersistence(database.client);
+    await migratePostgresPersistence(database.client);
+    assert.deepEqual(await native.store.submit(native.request, actor), { ...nativeDecision, replayed: true });
+    const pool = database.createPool();
+    try {
+      const reopened = new PostgresAppUserReviewStore(createPgSqlClient(pool), options);
+      const [first, repeated] = await Promise.all([apps.submit(request, actor), reopened.submit(request, actor)]);
+      assert.deepEqual(first.review, repeated.review); assert.notEqual(first.replayed, repeated.replayed);
+      assert.equal(first.review.kind, "html");
+      await assert.rejects(native.store.get(request.artifactId, request.revisionId, actor), { code: "native_review_source_unsupported" });
+      await assert.rejects(apps.get(native.request.artifactId, native.request.revisionId, actor), { code: "native_review_source_unsupported" });
+      const changed = { ...document, name: "Revised booking" };
+      await artifacts.saveArtifactRevision({ ...artifact, currentRevisionId: "app-r2" }, { ...revision, revisionId: "app-r2", revisionNumber: 2, parentRevisionId: "app-r1", document: changed, contentHash: placementContentHash(changed) }, "app-r1");
+      assert.equal((await reopened.get(request.artifactId, "app-r2", actor)).latest, null);
+      assert.deepEqual((await reopened.get(request.artifactId, "app-r1", actor)).latest, first.review);
+      assert.equal((await reopened.get(request.artifactId, "app-r1", { ...actor, actorId: "another" })).latest, null);
+      const withdrawn = await apps.submit({ ...request, mutationId: "app-withdrawal", expectedReviewId: first.review.reviewId, decision: "withdrawn" }, actor);
+      assert.deepEqual((await reopened.get(request.artifactId, "app-r1", actor)).latest, withdrawn.review);
+      await database.client.query("UPDATE native_user_review SET kind='poster' WHERE artifact_id=$1", [request.artifactId]);
+      await assert.rejects(apps.get(request.artifactId, "app-r1", actor), { code: "native_review_corrupt" });
+      assert.deepEqual((await native.store.get(native.request.artifactId, native.request.revisionId, actor)).latest, nativeDecision.review);
+    } finally { await pool.end(); }
+  }));
   test("[NUR01] personal reviews retain immutable history through retry, new revision and connection restart", async () => harness.withDatabase(async database => {
     const { store, request, mutations, created } = await seed(database);
     const boardBefore = await database.boardAdapter.getLatestBoardSnapshot(context.boardId);

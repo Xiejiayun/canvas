@@ -200,6 +200,34 @@ interaction, real App/HTTP persistence, and offline Electron/main/preload checks
 Clean-source and actual-merge gates are required before completion. Implementation
 tests do not establish human adoption or the quality of generated results.
 
+### Review saved HTML App versions (implementation in validation)
+
+Web version history adds a personal decision for the selected immutable HTML App
+revision, next to its preview and exports. The decision binds the account,
+project, artifact, revision and canonical content hash. New versions begin
+unreviewed; changing the selected version or account starts a fresh review form.
+A submitted decision can still finish for its original version after navigation.
+
+The App route shares the existing append-only decision, exact-retry and current
+permission checks while keeping separate App and native source-kind allowlists.
+An additive PostgreSQL migration retains existing native decisions and source
+foreign keys. Review records do not modify authored content, model checks or
+team release permissions. Desktop App snapshots do not yet provide this immutable
+version-history contract; this feature is Web-only.
+
+Focused contract and real PostgreSQL checks cover migration preservation,
+concurrent exact retries, account isolation, restart and revoked permissions.
+Browser regression operates the selected version's preview, checks export targets,
+delays reads and writes across version/account switches, and submits by keyboard
+at 390px. The actual App/HTTP/PostgreSQL acceptance downloads and reopens HTML,
+saves a new unreviewed source version, preserves old previews/exports, switches
+accounts and withdraws a decision after runtime/browser restart. Authored HTML
+and account identities are controlled fixtures; no model inference is claimed.
+The panel reminds users to inspect the selected version's Preview because the
+canvas may still show a different version. The acceptance script is included in
+`test:e2e`. Complete source and actual-merge gates remain required. These checks
+do not establish live-model quality or real-user acceptance.
+
 ### Keep model connection attempts with their initiating account and dialog (implementation in validation)
 
 The browser model client invalidates its cached account connection on an actor

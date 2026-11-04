@@ -2319,6 +2319,16 @@ const MIGRATIONS: readonly Migration[] = [
        )`,
     ],
   },
+  {
+    version: 45,
+    name: "saved_app_personal_reviews",
+    statements: [
+      // Retain every existing decision, foreign key and replay identity.
+      // Route-specific stores still restrict native and App source kinds.
+      `ALTER TABLE native_user_review DROP CONSTRAINT native_user_review_kind_check`,
+      `ALTER TABLE native_user_review ADD CONSTRAINT native_user_review_kind_check CHECK (kind IN ('poster','scene','html'))`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

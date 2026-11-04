@@ -465,6 +465,15 @@ const routeCases = [
     body: { schemaVersion: 1, artifactId: "poster", revisionId: "r1", sourceContentHash: "a".repeat(64), mutationId: "review", expectedReviewId: null, decision: "ready", note: "" },
   },
   {
+    name: "App personal review read", handler: "workspace", method: "GET",
+    url: "/api/projects/project-1/app-user-reviews?artifactId=app&revisionId=r1",
+  },
+  {
+    name: "App personal review submit", handler: "workspace", method: "POST",
+    url: "/api/projects/project-1/app-user-reviews",
+    body: { schemaVersion: 1, artifactId: "app", revisionId: "r1", sourceContentHash: "a".repeat(64), mutationId: "review", expectedReviewId: null, decision: "ready", note: "" },
+  },
+  {
     name: "board history",
     handler: "workspace",
     method: "GET",

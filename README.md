@@ -66,6 +66,10 @@ and APIs for workflow and agent integrations.
 - **Work across a canvas.** Keep Apps and diagrams together, organize recent
   canvases, compare drafts, and use Undo/Redo and Keep/history where supported
   by the runtime.
+  In signed-in Web, HTML App version history also keeps your personal usable /
+  needs-changes decision for the selected saved version. New revisions start
+  unreviewed; other editors keep their own decisions. Preview the selected version
+  before reviewing, since the canvas may show a different one.
 - **Connect workflows.** Build graphs of input, source, list/table, generation,
   review, and export blocks. Supported server workflows also have scheduling
   and signed webhooks.
