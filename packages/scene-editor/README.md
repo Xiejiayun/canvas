@@ -29,6 +29,11 @@ Optional props: `initialDraft`, `title`, `readOnly`, `active`, `download`,
 and `onError`. Comment markers carry exact `revisionId` and stable `nodeId`;
 markers from other revisions are not projected onto the current scene.
 
+Set `showSaveAction={false}` when the host supplies the version-save button.
+Ctrl+S and the ref's `save()` remain available through the same authorized port.
+Native **导出当前内容** exports the open scene and pending imported assets without
+creating a saved version. Canvas's **导出已保存版本** uses its pinned revision.
+
 The ref exposes `save()`, `flushDraft()`, synchronous `captureDraft()`,
 `canClose()`, `export('png'|'glb'|'scene')` and `focusNode(nodeId)`. Before closing
 or switching, respect `canClose()` and await `flushDraft()`. Uncommitted field,

@@ -1,12 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
-import { createDeskDocument } from "@societas/scene-core";
-import { initialPosterScene } from "@societas/poster-core";
+import { createDeskDocument, importNative } from "@societas/scene-core";
+import { importNativePoster, initialPosterScene } from "@societas/poster-core";
 import { collectArtifactResourceRefs, parseArtifactPlacementMutation, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
 import { triangleFixture } from "../../../../packages/scene-core/test/glb-fixtures";
@@ -16,6 +16,8 @@ const createdAt = "2026-10-30T00:00:00.000Z";
 
 it("mounts one native editor, preserves scoped opaque recovery, and commits only its placement through HTTP", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
+  const actionRoot = resolve(root, "../../output/native-editor-actions/browser"); mkdirSync(actionRoot, { recursive: true });
+  const actionOutput = mkdtempSync(resolve(actionRoot, "run-"));
   const document: NativeArtifactDocument = { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Native scene", createdAt, updatedAt: createdAt, content: createDeskDocument() };
   const poster: NativeArtifactDocument = { schemaVersion: 1, kind: "poster", prototypeId: "poster", name: "Native poster", createdAt, updatedAt: createdAt, content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } };
   const documents = new Map<string, NativeArtifactDocument>([["scene:r1", document], ["poster:r1", poster]]);
@@ -35,7 +37,10 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     return React.createElement(WorkspaceShell,{key:state.sessionId+':'+mount,state,operator:initialOperatorState,nativeArtifacts,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{read:true,edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/native-host-tests"); mkdirSync(cacheRoot, { recursive: true }); const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
   onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "native-host-test", resolveId(id) { if (id === "virtual:native-host-test") return "\0native-host-test"; }, load(id) { if (id === "\0native-host-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
+  // Observe the real host's callback so a delayed notification can be replayed
+  // after close/reopen without replacing its editor, session or persistence code.
+  const observedHost = `import React,{useEffect}from'react';import{NativeArtifactHost as Host}from'/src/client/NativeArtifactHost.tsx';window.nativeDirtyCallbacks=[];export function NativeArtifactHost(props){useEffect(()=>{if(props.onDirtyChange)window.nativeDirtyCallbacks.push(props.onDirtyChange);},[props.onDirtyChange]);return React.createElement(Host,props);}`;
+  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "native-host-test", enforce: "pre", resolveId(id) { if (id === "./NativeArtifactHost") return "\0observed-native-host"; if (id === "virtual:native-host-test") return "\0native-host-test"; }, load(id) { if (id === "\0observed-native-host") return observedHost; if (id === "\0native-host-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
     const url = new URL(request.url ?? "/", "http://test");
     if (url.pathname === "/test") { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Native host</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:native-host-test"></script></body></html>')); return; }
     if (!url.pathname.startsWith("/api/")) return next();
@@ -88,11 +93,15 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
     await page.locator('[data-prototype="A"] .native-artifact-card__snapshot').waitFor({ timeout: 60000 });
     await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').waitFor();
+    const saveBadge = page.locator(".sync-badge");
+    await expect.poll(() => saveBadge.innerText()).toBe("Canvas saved");
     const r1Preview = await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').getAttribute("src");
     expect(await page.locator('[data-prototype="A"] .native-artifact-card__snapshot').getAttribute("src")).toBe(r1Preview);
     await page.locator('[data-prototype="A"]').getByRole("button", { name: "Open Scene" }).click();
     await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
     expect(await page.locator('[data-testid="scene-editor"]').count()).toBe(1);
+    expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(1);
+    expect(await page.locator(".canvas-scene-editor .save-button").count()).toBe(0);
     await page.getByLabel("导入模型文件", { exact: true }).setInputFiles({ name: "triangle.glb", mimeType: "model/gltf-binary", buffer: Buffer.from(triangleFixture().bytes) });
     await page.getByRole("button", { name: "选择 Triangle", exact: true }).waitFor();
     const nodeId = Object.entries(document.content.scene.nodes).find(([, node]) => node.kind === "primitive")![0];
@@ -100,6 +109,25 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await page.getByRole("button", { name: `选择 ${originalName}`, exact: true }).click();
     const name = page.getByLabel("对象名称", { exact: true });
     await name.fill("Native host saved name"); await page.getByRole("button", { name: "聚焦选中 F" }).click();
+    await page.getByRole("button", { name: "导出当前内容", exact: true }).click();
+    const sceneDownload = page.waitForEvent("download");
+    await page.getByRole("button", { name: "原生 ZIP · 完整场景", exact: true }).click();
+    const scenePath = resolve(actionOutput, "current.scene.zip"); await (await sceneDownload).saveAs(scenePath);
+    const exportedScene = await importNative(readFileSync(scenePath));
+    expect(exportedScene.document.scene.nodes[nodeId]?.name).toBe("Native host saved name");
+    expect(exportedScene.assets.size).toBe(1); expect(writes).toHaveLength(0);
+    expect(document.content.scene.nodes[nodeId]?.name).toBe(originalName);
+    await page.screenshot({ path: resolve(actionOutput, "01-scene-draft.png") });
+    await expect.poll(() => saveBadge.innerText()).toContain("Editor unsaved");
+    expect(await saveBadge.innerText()).toContain("Canvas saved");
+    for (const [status, label] of [["error", "Canvas save failed"], ["offline", "Canvas offline"], ["saving", "Saving canvas…"], ["local", "Canvas unsaved"]] as const) {
+      await page.evaluate((status: string) => (window as unknown as { dispatch(action: unknown): void }).dispatch({ type: "setSyncStatus", status }), status);
+      await expect.poll(() => saveBadge.innerText()).toContain(label);
+      expect(await saveBadge.innerText()).toContain("Editor unsaved");
+      expect(await saveBadge.getAttribute("class")).toContain(status);
+      if (status === "offline") await page.screenshot({ path: resolve(actionOutput, "05-offline-with-draft.png") });
+    }
+    await page.evaluate("window.dispatch({type:'setSyncStatus',status:'saved'})");
     await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
     await page.locator('[data-export-revision="r1"]').waitFor();
     expect(await page.getByText("当前有未保存编辑；此次仅导出上述已保存版本。", { exact: false }).count()).toBe(1);
@@ -111,26 +139,68 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await page.locator('[data-export-revision="r2"]').waitFor();
     await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
     expect(placements[1]?.artifactRevisionId).toBe("r1"); expect(placements.at(-1)?.artifactRevisionId).toBe("r1");
+    await expect.poll(() => saveBadge.innerText()).toBe("Canvas saved");
     await name.fill("Recovered local edit"); await page.getByRole("button", { name: "聚焦选中 F" }).click();
     await page.getByRole("button", { name: "关闭", exact: true }).click();
     await page.locator('[data-prototype="A"] .native-artifact-card__snapshot[data-revision-id="r2"]').waitFor();
+    await page.evaluate("window.nativeDirtyCallbacks[0](true); new Promise(requestAnimationFrame)");
+    await expect.poll(() => saveBadge.innerText()).toBe("Canvas saved");
     expect(await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').getAttribute("src")).toBe(r1Preview);
     await page.locator('[data-prototype="A"]').getByRole("button", { name: "Open Scene" }).click();
     await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
     await page.getByRole("button", { name: "选择 Recovered local edit", exact: true }).click();
     expect(await name.inputValue()).toBe("Recovered local edit");
+    await expect.poll(() => saveBadge.innerText()).toContain("Editor unsaved");
+    expect(await page.evaluate("window.nativeDirtyCallbacks.length")).toBe(2);
+    await page.evaluate("window.nativeDirtyCallbacks[0](false); new Promise(requestAnimationFrame)");
+    expect(await saveBadge.innerText()).toContain("Editor unsaved");
     await page.locator(".canvas-scene-editor").focus(); await page.keyboard.press("Control+z"); expect(await name.inputValue()).toBe("Native host saved name");
     expect(await page.evaluate("window.currentState.past.length")).toBe(0);
     await page.getByRole("button", { name: "关闭", exact: true }).click();
     expect(await page.evaluate("window.currentState.viewport")).toEqual({ x: 90, y: 100, zoom: .9 });
     await page.locator('[data-prototype="B"]').getByRole("button", { name: "Open Scene" }).click(); await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
     expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(0);
+    await page.evaluate("window.nativeDirtyCallbacks[1](true); new Promise(requestAnimationFrame)");
+    await expect.poll(() => saveBadge.innerText()).toBe("Canvas saved");
     expect(await page.getByRole("button", { name: "保存并生成候选", exact: true }).isDisabled()).toBe(true);
     await page.getByRole("button", { name: `选择 ${originalName}`, exact: true }).click(); expect(await name.isDisabled()).toBe(true);
     await page.getByRole("button", { name: "关闭", exact: true }).click();
     await page.locator('[data-prototype="P"]').getByRole("button", { name: "Open Poster" }).click(); await page.getByTestId("poster-editor").waitFor({ timeout: 60000 });
+    expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(1);
+    expect(await page.getByRole("button", { name: "导出当前内容", exact: true }).count()).toBe(1);
     await page.getByLabel("页面名称", { exact: true }).fill("Host poster page"); await page.locator(".canvas-poster-editor").focus();
-    await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).click(); await expect.poll(() => placements[2]?.artifactRevisionId).toBe("r2");
+    await page.getByLabel("导出格式", { exact: true }).selectOption("poster");
+    const writesBeforeExport = writes.length, posterDownload = page.waitForEvent("download");
+    await page.getByRole("button", { name: "导出当前内容", exact: true }).click();
+    const posterPath = resolve(actionOutput, "current.poster"); await (await posterDownload).saveAs(posterPath);
+    const exportedPoster = await importNativePoster(readFileSync(posterPath));
+    expect(exportedPoster.scene.pages["page-1"]?.name).toBe("Host poster page");
+    expect(poster.content.scene.pages["page-1"]?.name).not.toBe("Host poster page");
+    expect(writes).toHaveLength(writesBeforeExport);
+    await expect.poll(() => page.getByRole("button", { name: "导出当前内容", exact: true }).isEnabled()).toBe(true);
+    await expect.poll(() => saveBadge.innerText()).toContain("Editor unsaved");
+    await page.screenshot({ path: resolve(actionOutput, "02-poster-draft.png") });
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const badgeBounds = await saveBadge.boundingBox(), navBounds = await page.getByRole("navigation", { name: "Workspace navigation", exact: true }).boundingBox();
+    expect(badgeBounds).not.toBeNull(); expect(navBounds).not.toBeNull();
+    expect(badgeBounds!.x + badgeBounds!.width).toBeLessThanOrEqual(navBounds!.x);
+    await page.screenshot({ path: resolve(actionOutput, "06-draft-768px.png") });
+    await page.setViewportSize({ width: 1600, height: 1100 });
+    await page.locator(".canvas-poster-editor").focus(); await page.keyboard.press("Control+s");
+    await expect.poll(() => placements[2]?.artifactRevisionId).toBe("r2");
+    await expect.poll(() => page.getByTestId("poster-editor").getAttribute("data-dirty")).toBe("false");
+    await expect.poll(() => page.locator(".native-artifact-host__toolbar > div > span").textContent()).toContain("已保存版本");
+    await expect.poll(() => saveBadge.innerText()).toBe("Canvas saved");
+    await page.screenshot({ path: resolve(actionOutput, "03-poster-saved.png") });
+    await page.setViewportSize({ width: 540, height: 850 });
+    for (const label of ["保存版本", "导出已保存版本", "导出当前内容"]) {
+      const bounds = await page.getByRole("button", { name: label, exact: true }).boundingBox();
+      expect(bounds).not.toBeNull();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0); expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(540);
+      expect(bounds!.y).toBeGreaterThanOrEqual(0); expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(850);
+    }
+    await page.screenshot({ path: resolve(actionOutput, "04-poster-compact.png") });
+    await page.setViewportSize({ width: 1600, height: 1100 });
     const output = resolve(root, "../../output/native-host"); mkdirSync(output, { recursive: true }); await page.screenshot({ path: resolve(output, "poster-host.png") });
     await page.getByRole("button", { name: "关闭", exact: true }).click();
     await page.evaluate(async () => {
@@ -149,6 +219,8 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     const readsBeforeCachedReopen = resourceReads.length;
     await page.route("**/artifact-resources/**", (route: { abort(): Promise<void> }) => route.abort());
     await page.evaluate("window.remount()");
+    await page.evaluate("window.nativeDirtyCallbacks.forEach(report=>report(true)); new Promise(requestAnimationFrame)");
+    await expect.poll(() => saveBadge.innerText()).toBe("Canvas saved");
     for (const id of ["A", "B", "P"]) await page.locator(`[data-prototype="${id}"] .native-artifact-card__snapshot`).waitFor();
     expect(await page.evaluate("window.currentState.prototypes.length")).toBe(4);
     const cachedR1 = await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').getAttribute("src");

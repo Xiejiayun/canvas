@@ -21,6 +21,8 @@ export interface PosterEditorProps {
   readOnly?: boolean;
   /** Only the focused placement receives editing commands. Defaults to true. */
   active?: boolean;
+  /** False when the host supplies Save; keyboard and ref saves remain available. */
+  showSaveAction?: boolean;
   initialDraft?: PosterEditorDraft | null;
   resolveResource: ReadPosterResource;
   stageResource: StorePosterResource;
@@ -166,7 +168,7 @@ export const PosterEditor = forwardRef<PosterEditorHandle, PosterEditorProps>(fu
     onPointerDown={event => { if (!(event.target instanceof HTMLElement && event.target.closest('input,textarea,select,button,[contenteditable=true]'))) root.current?.focus({preventScroll: true}); event.stopPropagation(); }}
     onKeyDown={event => { if (props.active !== false) event.stopPropagation(); }} onWheel={event => event.stopPropagation()}>
     {error && <div role="alert" className="poster-host-error">{error}</div>}
-    {visible ? <Editor session={visible.session} host={visible.host} exportSignal={visible.signal} title={props.title ?? '海报'} active={props.active}
+    {visible ? <Editor session={visible.session} host={visible.host} exportSignal={visible.signal} title={props.title ?? '海报'} active={props.active} showSaveAction={props.showSaveAction}
       onSelectionChange={props.onSelectionChange} onComment={props.onComment ? async (layerIds, requestedPage) => {
         const session = visible.session, pageId = requestedPage ?? session.scene.pageOrder[0];
         const saved = await session.prepareForAgent();
