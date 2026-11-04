@@ -262,6 +262,17 @@ catalogs load independently, so their errors retain graph/history access and
 cancellation; failed catalog choices are cleared and the error stays explicit.
 Run restoration and status updates retain measured graph-node dimensions, so
 local layout does not disappear while durable task state changes.
+Transient run or history reads retain the remembered run and show an explicit
+retry action. New execution and editing wait until the previous run's state is
+known. Only a confirmed missing primary run clears its exact cached identifier;
+a delayed missing response cannot clear a newer run. Restoration is scoped to
+the selected graph, so late history cannot replace another graph's run controls.
+Acceptance additionally injects primary-run and event-history failures, recovers
+through the retry action and reload without model execution, and holds a real
+run response across graph selection. The narrow floating inspector resets its
+inherited grid placement so recovery controls stay visible; acceptance checks
+the retry action inside a 540px viewport and activates it by keyboard. Controlled
+browser acceptance passes; complete source and actual-merge gates remain required.
 This script runs in the standard E2E gate. These checks do not
 establish live model output quality or Copilot entitlement. Full source and
 actual-merge gates remain required.

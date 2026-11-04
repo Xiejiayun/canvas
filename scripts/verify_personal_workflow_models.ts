@@ -1,6 +1,6 @@
 /** Real App -> HTTP -> encrypted account connection -> model HTTP -> PostgreSQL.
  * Google identity and model responses are controlled loopback fixtures. The
- * catalog faults below are explicit; graph/run/account APIs remain real.
+ * catalog/history faults below are explicit; all successful API responses remain real.
  */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -16,6 +16,7 @@ import { createProductServer, type ProductApiHandlers } from "../apps/product/sr
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
 import type { WorkflowRunSnapshot } from "../packages/workflow-graph/src/index.js";
+import { workflowRunStorageKey } from "../apps/product/src/client/workspace-browser-cache.js";
 import { startTestPostgres } from "./test-support/postgres.js";
 
 const root = resolve(process.cwd());
@@ -62,6 +63,8 @@ async function main() {
   const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake",
     MODEL_CONNECTION_ENCRYPTION_KEY_FILE: keyFile, WORKER_IDLE_BACKOFF_MS: "30", RELAY_POLL_MS: "30", WORKFLOW_SCHEDULE_POLL_MS: "50" });
   let backend = "", port = 0, modelDiscoveryUnavailable = false, researchCatalogUnavailable = false;
+  let historyReadUnavailable: "run" | "events" | undefined;
+  let heldHistory: ReturnType<typeof latch> | undefined;
   let vite: ViteDevServer | undefined, browser: Browser | undefined;
   const unavailable = async () => { throw new Error("Live OAuth is outside this loopback acceptance."); };
   const auth: ProductAuthService = { publicConfig: () => ({ googleEnabled: false, developmentAuth: true, accessRestricted: true }),
@@ -76,6 +79,11 @@ async function main() {
       }, workflowGraph: input.workflowGraphHandler,
       workflowRun: async (raw, ...args) => {
         const request = raw as { method: string; path: string };
+        const path = request.path.split("?", 1)[0]!;
+        if (request.method === "GET" && (historyReadUnavailable === "run" && /\/workflow-runs\/[^/]+$/u.test(path)
+          || historyReadUnavailable === "events" && /\/workflow-runs\/[^/]+\/events$/u.test(path))) {
+          return { statusCode: 503, body: { rejection: { code: "workflow_history_unavailable", message: "Saved run history is temporarily unavailable." } } };
+        }
         if (modelDiscoveryUnavailable && request.method === "GET" && request.path.split("?", 1)[0]!.endsWith("/workflow-models")) return { statusCode: 503, body: { rejection: { code: "workflow_model_unavailable", message: "Your account model is unavailable. Check its connection and retry." } } };
         return input.workflowRunHandler(raw, ...args);
       }, workflowSchedule: input.workflowScheduleHandler, agentLifecycle: input.handler, candidateApply: input.candidateHandler,
@@ -84,7 +92,7 @@ async function main() {
     return { async listen() { backend = await server.listen({ host: "127.0.0.1", port }); port = Number(new URL(backend).port); }, close: () => server.close() };
   } }));
   let runtime = createRuntime();
-  const report: Record<string, unknown> = { status: "running", authentication: "controlled Google identity", model: "controlled loopback Responses HTTP", accountConnection: "real encrypted storage and credential resolution", persistence: "isolated PostgreSQL 16", faultInjection: "workflow-models and research-sources each return 503 in separate cancellation recovery cases" };
+  const report: Record<string, unknown> = { status: "running", authentication: "controlled Google identity", model: "controlled loopback Responses HTTP", accountConnection: "real encrypted storage and credential resolution", persistence: "isolated PostgreSQL 16", faultInjection: "model/research catalogs and primary run/event history return 503 in separate recovery cases; one real run response is held across graph selection" };
   const checkpoint = async (stage: string) => { Object.assign(report, { stage, checkpointAt: new Date().toISOString() }); await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2)); console.log(`Personal workflows: ${stage}`); };
   async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${backend}${path}`, { method, headers: { "content-type": "application/json", origin: backend }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -160,6 +168,35 @@ async function main() {
     assert.equal(modelRequests.length, 2, "Reopening loads persisted outputs without model execution.");
     await checkpoint("restart-restores-account-graph-and-run");
 
+    for (const history of ["run", "events"] as const) {
+      historyReadUnavailable = history;
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.getByText("Previous run could not be loaded", { exact: true }).waitFor();
+      await page.getByText("Saved run history is temporarily unavailable.", { exact: true }).waitFor();
+      await page.getByRole("region", { name: "Workflow run status" }).getByText("Unconfirmed", { exact: true }).waitFor();
+      await page.locator('.react-flow__node[data-id="table"]').waitFor();
+      assert.equal(await page.evaluate(key => window.localStorage.getItem(key), workflowRunStorageKey(access.projectId, graph.graph.graphId)), runId);
+      assert.equal(await page.locator(".workflow-toolbar").getByRole("button", { name: "Run", exact: true }).isDisabled(), true);
+      await page.screenshot({ path: resolve(output, `04-${history}-history-recovery.png`) });
+      historyReadUnavailable = undefined;
+      if (history === "run") {
+        await page.setViewportSize({ width: 540, height: 900 });
+        const retry = page.getByRole("button", { name: "Retry loading run", exact: true });
+        await retry.scrollIntoViewIfNeeded();
+        const bounds = await retry.boundingBox();
+        assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 540 && bounds.y + bounds.height <= 900,
+          "The recovery action must stay inside the narrow viewport.");
+        await page.screenshot({ path: resolve(output, "04-run-history-recovery-narrow.png") });
+        await retry.focus(); await page.keyboard.press("Enter");
+      } else await page.reload({ waitUntil: "domcontentloaded" });
+      await page.getByText("Run complete", { exact: true }).waitFor();
+      await page.setViewportSize({ width: 1700, height: 1100 });
+      await page.locator('.react-flow__node[data-id="table"]').click();
+      await page.locator(".workflow-table-output").getByText(releaseTask, { exact: true }).waitFor();
+      assert.equal(modelRequests.length, 2, "History recovery must not start another generation.");
+      await checkpoint(`${history}-history-failure-retains-run-and-recovers`);
+    }
+
     const cancelRunIds: string[] = [];
     for (const catalog of ["model", "research"] as const) {
       holdList = latch();
@@ -197,6 +234,33 @@ async function main() {
     const failed = await api<{ snapshot: WorkflowRunSnapshot }>("GET", `${project}/workflow-runs/${encodeURIComponent(failedRunId)}`);
     assert.equal(failed.snapshot.status, "failed");
     assert.equal(modelRequests.length, 4, "Disconnected users must never fall back to service models.");
+    const otherGraph = await api<{ graph: { graphId: string } }>("POST", `${project}/workflows`, { idempotencyKey: "history-isolation-workflow",
+      blocks: [{ blockId: "other-input", kind: "input", label: "Separate brief", position: { x: 0, y: 0 }, config: { text: "A different workflow" } }], edges: [] });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const graphChoice = page.locator('select[name="workflow-graph"]');
+    await graphChoice.selectOption(otherGraph.graph.graphId);
+    await page.getByRole("region", { name: "Workflow run status" }).getByText("Not started", { exact: true }).waitFor();
+    let historyStarted = false, historyFinished = false; heldHistory = latch();
+    const failedRunPath = `${project}/workflow-runs/${encodeURIComponent(failedRunId)}`;
+    await page.route(url => url.pathname === failedRunPath, async route => {
+      const response = await route.fetch(); historyStarted = true; await heldHistory!.promise;
+      await route.fulfill({ response }); historyFinished = true;
+    }, { times: 1 });
+    await graphChoice.selectOption(graph.graph.graphId);
+    await until(async () => historyStarted, "The old graph's run read was not held");
+    const lateHistoryReads = Promise.all(["events", "branches"].map(suffix => page.waitForResponse(response =>
+      response.request().method() === "GET" && new URL(response.url()).pathname === `${failedRunPath}/${suffix}`)));
+    await graphChoice.selectOption(otherGraph.graph.graphId); heldHistory.release();
+    await until(async () => historyFinished, "The old graph's run response was not released");
+    await Promise.all((await lateHistoryReads).map(response => response.finished()));
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    assert.equal(await graphChoice.inputValue(), otherGraph.graph.graphId);
+    assert.equal(await page.getByRole("region", { name: "Workflow run status" }).getByText("Not started", { exact: true }).isVisible(), true);
+    assert.equal(await page.getByRole("button", { name: "Retry as new run", exact: true }).count(), 0);
+    await graphChoice.selectOption(graph.graph.graphId);
+    await page.getByRole("region", { name: "Workflow run status" }).getByText("failed", { exact: true }).waitFor();
+    assert.equal(modelRequests.length, 4);
+    await checkpoint("late-history-response-cannot-replace-selected-graph");
     assert.deepEqual(errors, []); assert.deepEqual(modelErrors, []);
     Object.assign(report, { status: "passed", runId, cancelRunIds, failedRunId, modelRequestCount: modelRequests.length, csv: "release-owners.csv", liveInferenceVerified: false });
     await checkpoint("personal-workflow-browser-acceptance-passed");
@@ -210,7 +274,7 @@ async function main() {
             const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
             return { width: rect.width, height: rect.height, x: rect.x, y: rect.y, visibility: style.visibility, display: style.display, transform: style.transform, inlineStyle: element.getAttribute("style") };
           };
-          return { canvas: geometry(document.querySelector(".workflow-canvas")), viewport: geometry(document.querySelector(".workflow-canvas .react-flow__viewport")), nodes: [...document.querySelectorAll(".workflow-canvas .react-flow__node")].map(node => ({ id: node.getAttribute("data-id"), ...geometry(node) })) };
+          return { canvas: geometry(document.querySelector(".workflow-canvas")), viewport: geometry(document.querySelector(".workflow-canvas .react-flow__viewport")), nodes: [...document.querySelectorAll(".workflow-canvas .react-flow__node")].map(node => ({ id: node.getAttribute("data-id"), ...geometry(node) })), rememberedRuns: Object.fromEntries(Object.keys(localStorage).filter(key => key.startsWith("canvas.workflow.lastRun.")).map(key => [key, localStorage.getItem(key)])), runPanel: document.querySelector(".run-panel")?.textContent };
         })()`);
       } catch (diagnosticError) { report.workflowDiagnosticError = String(diagnosticError); }
     }
@@ -218,7 +282,7 @@ async function main() {
     if (browser) for (const context of browser.contexts()) for (const page of context.pages()) await page.screenshot({ path: resolve(output, "failure.png") }).catch(() => undefined);
     throw error;
   } finally {
-    holdList?.release(); await browser?.close(); await vite?.close(); await runtime.stop();
+    holdList?.release(); heldHistory?.release(); await browser?.close(); await vite?.close(); await runtime.stop();
     modelServer.closeAllConnections(); await new Promise<void>((done, reject) => modelServer.close(error => error ? reject(error) : done()));
     await postgres.stop();
     await rm(secrets, { recursive: true, force: true });
