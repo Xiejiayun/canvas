@@ -310,7 +310,9 @@ PostgreSQL checks pass for disconnected accounts, source lineage, restart,
 revocation, cancellation and membership locking through image commit. Actual
 App/HTTP/PostgreSQL acceptance passes for UI upload, crop, keyboard adjustment,
 local expansion, preview, download/reopen, restart and keyboard download at
-540px. Full source/merge gates remain required. Controlled identity and raster
+540px. Source-edit nodes list the configured edits without displaying unused
+generation size, quality or format as output specifications. Full source/merge
+gates remain required. Controlled identity and raster
 fixtures do not establish live OAuth or generated image quality.
 
 Personal AI List/Table now resolve the current account connection for each block,

@@ -100,6 +100,7 @@ async function main() {
     const result = () => inspector().locator(".workflow-image-result"); await result().waitFor(); await result().scrollIntoViewIfNeeded();
     await until(() => result().locator("img").evaluate(element => (element as HTMLImageElement).naturalWidth), value => value === 200, "Saved image preview did not load");
     assert.equal(await result().locator(".workflow-image-preview span").innerText(), "Local Edit");
+    assert.equal(await page.locator('.react-flow__node[data-id="local-image"] article > p').innerText(), "Edit source · Crop · Adjust · Expand");
     await page.screenshot({ path: resolve(output, "01-local-image-complete.png") });
     const downloaded = page.waitForEvent("download"); await result().getByRole("link", { name: "Download", exact: true }).click();
     const download = await downloaded, file = resolve(output, "local-reference.svg"); await download.saveAs(file);
