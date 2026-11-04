@@ -9,3 +9,4 @@ export * from "./artifact-resources.js";
 export * from "./native-artifact-edits.js";
 export * from "./resource-origins.js";
 export * from "./native-exports.js";
+export * from "./native-user-review.js";

@@ -41,6 +41,7 @@ import { registerAgentLifecycleContracts } from "./agent-lifecycle.contracts.js"
 import { registerPrototypeArtifactContracts } from "./prototype-artifact.contracts.js";
 import { registerPlacementMutationContracts } from "./placement-mutations.contracts.js";
 import { registerNativeArtifactMutationContracts } from "./native-artifact-mutations.contracts.js";
+import { registerNativeUserReviewContracts } from "./native-user-reviews.contracts.js";
 import { registerA26PersistenceContracts } from "./a26-persistence.contracts.js";
 import { registerWorkflowGraphContracts } from "./workflow-graph.contracts.js";
 import { registerWorkflowRunContracts } from "./workflow-run.contracts.js";
@@ -81,6 +82,7 @@ registerAgentLifecycleContracts(harness);
 registerPrototypeArtifactContracts(harness);
 registerPlacementMutationContracts(harness);
 registerNativeArtifactMutationContracts(harness);
+registerNativeUserReviewContracts(harness);
 registerA26PersistenceContracts(harness);
 registerWorkflowGraphContracts(harness);
 registerWorkflowRunContracts(harness);
@@ -392,6 +394,7 @@ test("[01] fresh migration installs v1 through v43 with required relations", asy
         { version: 41, name: "native_artifact_resources_and_private_drafts" },
         { version: 42, name: "native_artifact_document_kinds" },
         { version: 43, name: "durable_native_artifact_exports" },
+        { version: 44, name: "native_personal_review_history" },
       ],
     );
     const requiredRelations = [

@@ -2293,6 +2293,32 @@ const MIGRATIONS: readonly Migration[] = [
          WHERE status IN ('queued', 'running')`,
     ],
   },
+  {
+    version: 44,
+    name: "native_personal_review_history",
+    statements: [
+      `CREATE UNIQUE INDEX prototype_artifact_revision_review_source ON prototype_artifact_revision (project_id, artifact_id, revision_id)`,
+      `CREATE TABLE native_user_review (
+         tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+         review_id TEXT NOT NULL, artifact_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+         source_content_hash TEXT NOT NULL CHECK (source_content_hash ~ '^[a-f0-9]{64}$'),
+         kind TEXT NOT NULL CHECK (kind IN ('poster','scene')), actor_display_name TEXT NOT NULL,
+         previous_review_id TEXT, decision TEXT NOT NULL CHECK (decision IN ('ready','needs_changes','withdrawn')),
+         note TEXT NOT NULL CHECK (length(note) <= 2000), review_sequence BIGINT NOT NULL CHECK (review_sequence > 0),
+         mutation_id TEXT NOT NULL, request_hash TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+         PRIMARY KEY (tenant_id, project_id, actor_id, review_id),
+         UNIQUE (tenant_id, project_id, actor_id, mutation_id),
+         UNIQUE (tenant_id, project_id, actor_id, artifact_id, revision_id, review_sequence),
+         UNIQUE (tenant_id, project_id, actor_id, artifact_id, revision_id, review_id),
+         FOREIGN KEY (project_id, artifact_id, revision_id) REFERENCES prototype_artifact_revision (project_id, artifact_id, revision_id),
+         FOREIGN KEY (tenant_id, project_id, actor_id, artifact_id, revision_id, previous_review_id)
+           REFERENCES native_user_review (tenant_id, project_id, actor_id, artifact_id, revision_id, review_id),
+         CHECK ((review_sequence = 1) = (previous_review_id IS NULL)),
+         CHECK (decision <> 'needs_changes' OR length(btrim(note)) > 0)
+       )`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

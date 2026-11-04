@@ -9,6 +9,7 @@ import { NativeArtifactSession, StaleNativeSessionError, type NativeCheckpointCo
 import type { ResourceSource } from "./resource-library";
 import type { NativeEditRequest } from "./native-edit-request";
 import { NativeArtifactExportPanel } from "./NativeArtifactExportPanel";
+import { NativeUserReviewPanel } from "./NativeUserReviewPanel";
 import "./native-artifact-host.css";
 
 const PosterEditor = recoverableLazy(async () => ({ default: (await import("@societas/poster-editor")).PosterEditor }), { title: "海报编辑器" });
@@ -46,6 +47,7 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
   const [error, setError] = useState("");
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [converting, setConverting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [aiGoal, setAiGoal] = useState("");
@@ -133,6 +135,17 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
   const document = props.document;
   const exportSource = useMemo(() => ({ projectId: props.scope.projectId, artifactId: props.target.artifactId, revisionId: props.target.revisionId, kind: props.document.kind }), [props.scope.projectId, props.target.artifactId, props.target.revisionId, props.document.kind]);
   const readOnly = props.readOnly === true || session?.historical === true;
+  const withSavedVersion = async (operation: () => Promise<void>) => {
+    const handle = editorHandle(), revisionId = props.target.revisionId;
+    if (busy || dirty || props.readOnly || !session || session.recoveryConflict || !handle || !handle.canClose()) throw new Error("请先完成当前编辑并保存，再记录验收。");
+    setBusy(true); setReviewing(true);
+    try {
+      await handle.flushDraft();
+      if (latest.current.scope.actorId !== props.scope.actorId || latest.current.target.revisionId !== revisionId || latest.current.readOnly || !handle.canClose()
+        || checkpointState.current?.revisionId !== revisionId || checkpointState.current.dirty || session.currentRevisionId !== revisionId) throw new Error("当前画面仍有未保存的修改或版本已切换，请保存后重新验收。");
+      await operation();
+    } finally { setReviewing(false); setBusy(false); }
+  };
   const effectiveAiScope = aiScope ?? (editorSelection.objectIds.length > 0 ? "selection" : "document");
   const submitNativeEdit = async () => {
     const handle = editorHandle();
@@ -174,6 +187,8 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
       {window.canvasDesktop === undefined && props.readOnly !== true && <button type="button" disabled={busy} aria-expanded={exportOpen} onClick={() => setExportOpen(value => !value)}>导出已保存版本</button>}
       <button type="button" disabled={busy} onClick={() => void close()}>关闭</button>
     </header>
+    {props.port.reviews && <NativeUserReviewPanel key={props.target.revisionId} artifactId={props.target.artifactId} revisionId={props.target.revisionId} port={props.port.reviews}
+      local={window.canvasDesktop !== undefined} disabled={busy || !session || session.recoveryConflict} dirty={dirty} readOnly={props.readOnly === true} withSavedVersion={withSavedVersion} />}
     {window.canvasDesktop === undefined && props.readOnly !== true && <div hidden={!exportOpen} className="native-artifact-host__export"><NativeArtifactExportPanel actorId={props.scope.actorId} source={exportSource} document={document} dirty={dirty} disabled={busy} /></div>}
     {props.onNativeEdit !== undefined && props.readOnly !== true && <form className="native-artifact-host__ai" onSubmit={event => { event.preventDefault(); void submitNativeEdit(); }}>
       <label>AI 编辑范围<select aria-label="AI 编辑范围" value={effectiveAiScope} disabled={busy || readOnly} onChange={event => setAiScope(event.target.value as NativeEditRequest["scope"])}><option value="document">整个文档</option>{document.kind === "poster" && <option value="page">当前页面</option>}<option value="selection" disabled={editorSelection.objectIds.length === 0}>当前选区 ({editorSelection.objectIds.length})</option></select></label>
@@ -187,10 +202,10 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
       <h2>本机草稿基于另一个版本</h2><p>草稿基准：{session.recoveryRecord?.baseRevisionId}</p><p>当前版本：{props.target.revisionId}</p><p>原始恢复包仍保留。请先返回对应版本恢复，或明确删除本机草稿后编辑当前版本。</p>
       <button type="button" disabled={busy} onClick={() => { setBusy(true); void session.discardRecovery().then(() => refresh(value => value + 1)).catch(fail).finally(() => setBusy(false)); }}>删除本机草稿并打开当前版本</button>
     </div> : session === null ? <div className="native-artifact-host__loading">{error ? "原草稿已保留，编辑器未打开。" : "正在打开编辑器和本机恢复点…"}</div> : <Suspense fallback={<div className="native-artifact-host__loading">正在载入编辑器…</div>}>
-      {document.kind === "poster" ? <PosterEditor key={`${props.target.placementId}:${session.generationId}`} ref={posterHandle} content={document.content} revisionId={props.target.revisionId} placementId={props.target.placementId} title={document.name} active readOnly={readOnly} onSelectionChange={posterSelection}
+      {document.kind === "poster" ? <PosterEditor key={`${props.target.placementId}:${session.generationId}`} ref={posterHandle} content={document.content} revisionId={props.target.revisionId} placementId={props.target.placementId} title={document.name} active readOnly={readOnly || reviewing} onSelectionChange={posterSelection}
         initialDraft={session.initialDraft as PosterEditorDraft | undefined} resolveResource={reference => session.read(reference)} stageResource={request => session.stage({ kind: "canvas-resource", hash: `sha256:${request.sha256}`, mediaType: request.resource.metadata.mediaType, sizeBytes: request.bytes.length }, request.bytes)}
         onSave={(content, context) => session.save(content, context, savePrevious.current)} onDraftChange={checkpoint} onDirtyChange={dirtyChanged} onError={fail} />
-        : <SceneEditor key={`${props.target.placementId}:${session.generationId}`} ref={sceneHandle} content={document.content} revisionId={props.target.revisionId} placementId={props.target.placementId} title={document.name} active readOnly={readOnly} onSelectionChange={sceneSelection}
+        : <SceneEditor key={`${props.target.placementId}:${session.generationId}`} ref={sceneHandle} content={document.content} revisionId={props.target.revisionId} placementId={props.target.placementId} title={document.name} active readOnly={readOnly || reviewing} onSelectionChange={sceneSelection}
           initialDraft={session.initialDraft as SceneEditorDraft | undefined} resolveResource={reference => session.read(reference)} stageResource={request => session.stage({ kind: "canvas-resource", hash: `sha256:${request.sha256}`, mediaType: request.asset.contentType, sizeBytes: request.bytes.length }, request.bytes)}
           onSave={(content, context) => session.save(content, context, savePrevious.current)} onDraftChange={checkpoint} onDirtyChange={dirtyChanged} onError={fail} />}
     </Suspense>}

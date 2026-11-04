@@ -263,6 +263,8 @@ if (!ownsInstance) {
   ipcMain.handle("artifacts:list", (event, input: unknown) => { artifactStorage(event); return localSessions!.nativeArtifacts.list(artifactIpcInput<Parameters<LocalNativeArtifacts["list"]>[0]>(input)); });
   ipcMain.handle("artifacts:list-revisions", (event, input: unknown) => { artifactStorage(event); return localSessions!.nativeArtifacts.listRevisions(artifactIpcInput<Parameters<LocalNativeArtifacts["listRevisions"]>[0]>(input)); });
   ipcMain.handle("artifacts:get-revision", (event, input: unknown) => { artifactStorage(event); return localSessions!.nativeArtifacts.getRevision(artifactIpcInput<Parameters<LocalNativeArtifacts["getRevision"]>[0]>(input)); });
+  ipcMain.handle("artifacts:get-user-review", (event, input: unknown) => { artifactStorage(event); return localSessions!.nativeUserReviews.get(input); });
+  ipcMain.handle("artifacts:submit-user-review", (event, input: unknown) => { artifactStorage(event); return localSessions!.nativeUserReviews.submit(input); });
   ipcMain.handle("models:get-settings", () => modelService().getSettings());
   ipcMain.handle("models:save-settings", (_event, input: unknown) => modelService().saveSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:test-connection", (_event, input: unknown) => modelService().testConnection(input));

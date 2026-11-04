@@ -1,5 +1,6 @@
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
 import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, ArtifactLibraryPage, ArtifactLibraryPageRequest, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead } from "@societas/editable-artifact-contracts";
+import type { NativeUserReviewRequest, NativeUserReviewResult, NativeUserReviewState } from "@societas/editable-artifact-contracts";
 
 /** Local IPC carries bytes, never renderer-selected filesystem paths. */
 export type LocalResourceContext =
@@ -38,6 +39,8 @@ export interface LocalDraftWrite extends LocalDraftTarget {
 }
 
 export interface LocalArtifactStorageApi {
+  getUserReview(input: { sessionId: string; artifactId: string; revisionId: string }): Promise<NativeUserReviewState>;
+  submitUserReview(input: { sessionId: string; request: NativeUserReviewRequest }): Promise<NativeUserReviewResult>;
   mutate(input: { sessionId: string; mutation: ArtifactPlacementMutation }): Promise<ArtifactPlacementMutationResult>;
   list(input: ArtifactLibraryPageRequest & { sessionId: string }): Promise<ArtifactLibraryPage>;
   listRevisions(input: ArtifactLibraryPageRequest & { sessionId: string; artifactId: string }): Promise<ArtifactLibraryRevisionPage>;
