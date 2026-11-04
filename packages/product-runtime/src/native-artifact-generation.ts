@@ -92,7 +92,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
   let renderCheck = resumed?.nativeRenderCheck;
   let qualityCheck = resumed?.nativeQualityCheck;
   let reviewFailure = resumed?.nativeReviewFailure;
-  const briefHash = nativeExportHash({ intent: input.intent, context: input.promptContext ?? null });
+  const briefHash = nativeExportHash({ intent: input.intent, context: input.promptContext ?? null, originalDocument: base?.document ?? null });
   if (reviewFailure !== undefined && (document === undefined || reviewFailure.sourceContentHash !== nativeExportHash(document)
     || reviewFailure.briefHash !== briefHash || reviewFailure.policy !== (reviewFailure.stage === "quality" ? NATIVE_GENERATION_QUALITY_POLICY : NATIVE_GENERATION_RENDER_POLICY))) reviewFailure = undefined;
   const wantsQualityReview = provider.reviewNative !== undefined;
@@ -117,14 +117,14 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
   // same bounded budget, and reuses a matching rejection instead of rejudging it.
   let validationRepairs = 0, renderRepairs = 0, qualityRepairs = 0;
   const repairPrompt = (stage: "render" | "quality", feedback: string) =>
-    `The saved candidate failed ${stage === "quality" ? "screenshot-informed visual and brief-matching review" : "basic rendering checks"}: ${feedback.slice(0, 8000)}\nRepair every reported page in the supplied document while preserving valid content and the user's brief. Do not claim human acceptance or physical/factual accuracy has been certified.`;
+    `The saved candidate failed ${stage === "quality" ? "screenshot-informed visual and brief-matching review" : "basic rendering checks"}: ${feedback.slice(0, 8000)}\nThis is a focused repair of the existing candidate, not another alternative. Repair every reported page while preserving correct facts, unaffected layout, palette, artwork and resource bindings. The original generation request does not require restyling an already-created candidate. Do not claim human acceptance or physical/factual accuracy has been certified.`;
   let correction = reviewFailure === undefined ? "" : repairPrompt(reviewFailure.stage, reviewFailure.feedback);
   if (reviewFailure?.stage === "render") renderRepairs++;
   if (reviewFailure?.stage === "quality") qualityRepairs++;
   for (;;) {
     input.signal?.throwIfAborted();
     if (document === undefined || correction !== "") try {
-      const result = await provider.editNative({ document: structuredClone(document ?? seed), editScope: { scope: "document", pageId: "", objectIds: [] }, now: input.now,
+      const result = await provider.editNative({ document: structuredClone(document ?? seed), originalDocument: base === undefined ? null : structuredClone(base.document), editScope: { scope: "document", pageId: "", objectIds: [] }, now: input.now,
         intent: `${input.intent}\n\n${base === undefined ? (input.kind === "scene" ? SCENE_GUIDANCE : POSTER_GUIDANCE) : "Create an alternative of the supplied saved native document. It already has a new independent identity. Preserve its content, pages, layers, imported assets and fonts unless the user's request requires changing them. Apply edits to this document; do not rebuild it from an empty template. You may reuse its existing resource references, but must not invent or replace their bytes or metadata. Keep a useful saved view and readable composition."}\n${input.promptContext?.text ?? ""}\n${correction}`,
         ...(input.modelId === undefined ? {} : { modelId: input.modelId }), ...(input.signal === undefined ? {} : { signal: input.signal }), ...(input.onInteraction === undefined ? {} : { onInteraction: input.onInteraction }) });
       input.signal?.throwIfAborted();
@@ -159,6 +159,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
       try {
         review = await input.reviewer.review(structuredClone(document!), input.signal, provider.reviewNative === undefined ? undefined : {
           intent: input.intent, review: provider.reviewNative.bind(provider),
+          ...(base === undefined ? {} : { originalDocument: structuredClone(base.document) }),
           ...(input.promptContext === undefined ? {} : { context: input.promptContext.text }), ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           onReviewStart: () => { progress.steps[3]!.status = "active"; publish(); },
         }, input.readResource);

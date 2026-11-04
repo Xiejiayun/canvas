@@ -13,10 +13,26 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     assert.equal(String(url), `https://model.example/v1/${protocol === "openai-responses" ? "responses" : "chat/completions"}`);
     assert.equal((init!.headers as Record<string, string>)["authorization"], "Bearer fixture-key");
     const body = JSON.parse(String(init!.body)); assert.equal(body.model, "chosen-model"); assert.match(JSON.stringify(body), /Pinned document/);
+    const instructions = protocol === "openai-responses" ? body.instructions : body.messages[0].content;
+    const prompt = protocol === "openai-responses" ? body.input : body.messages[1].content;
+    assert.match(instructions, /A generated or rejected candidate cannot corroborate its own claims/);
+    assert.match(instructions, /fictional, sample or demo/);
+    assert.ok(prompt.includes(JSON.stringify(originalDocument)));
     return new Response(JSON.stringify(protocol === "openai-responses" ? { output: [{ content: [{ type: "output_text", text: JSON.stringify(response) }] }] } : { choices: [{ message: { content: JSON.stringify(response) } }] }), { status: 200 });
   }) as typeof fetch });
-  const edited = await inspectedHtmlGenerationProvider(provider, undefined).editNative!(input);
+  const originalDocument = { ...input.document, name: "Original saved facts" };
+  const edited = await inspectedHtmlGenerationProvider(provider, undefined).editNative!({ ...input, originalDocument });
   assert.equal(called, 1); assert.equal(edited.document.kind, "scene"); assert.equal(edited.document.content.scene.environment.background, "#ffffff"); assert.equal(edited.providerId, protocol);
+});
+
+test("direct edits, generation seeds and repairs use distinct factual sources within the complete input budget", () => {
+  assert.match(nativeArtifactEditPrompt(input), /original source for this direct user edit/);
+  assert.match(nativeArtifactEditPrompt({ ...input, originalDocument: null }), /No original saved document/);
+  const originalDocument = { ...input.document, name: "Original saved facts" };
+  const prompt = nativeArtifactEditPrompt({ ...input, originalDocument });
+  assert.ok(prompt.includes(JSON.stringify(originalDocument)));
+  assert.ok(prompt.includes(JSON.stringify(input.document)));
+  assert.throws(() => nativeArtifactEditPrompt({ ...input, originalDocument: { ...originalDocument, name: "x".repeat(700_000) } }), /input budget/);
 });
 test("native response rejects document replacements and unsupported domain operations", () => {
   assert.throws(() => parseNativeArtifactEditResult({ ...response, document: input.document }, input, "fixture"), /envelope/);
