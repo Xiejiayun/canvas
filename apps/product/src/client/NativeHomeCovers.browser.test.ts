@@ -20,7 +20,7 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
   const code = `import React,{useCallback,useMemo,useReducer,useState}from'react';import{createRoot}from'react-dom/client';
     import{HomePage}from'/src/client/HomePage.tsx';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';
     import{prototypeFromRevisionResponse}from'/src/client/product-adapter.ts';import{createDiagramPrototype}from'/src/client/model.ts';
-    import{createHomeNativeThumbnailResolver}from'/src/client/native-home-preview.ts';import{nativeThumbnailKey}from'/src/client/native-thumbnail-cache.ts';import'/src/client/styles.css';
+    import{createHomeNativeThumbnailResolver}from'/src/client/native-home-preview.ts';import{createNativeThumbnailStore,nativeThumbnailKey}from'/src/client/native-thumbnail-cache.ts';import'/src/client/styles.css';
     const fixtures=${JSON.stringify(payload)},revisedPoster=${JSON.stringify(revisedPoster)},now='2026-11-04T00:00:00.000Z';
     const documents=Object.fromEntries(fixtures.map(item=>[item.document.kind,item.document])),resources=new Map(fixtures.flatMap(item=>item.resources.map(resource=>[resource.resource.hash,resource])));
     const prototype=(kind,revision=1,hidden=false)=>prototypeFromRevisionResponse({revisionId:kind+(hidden?'-hidden':'')+'-r'+revision,revisionNumber:revision,status:'kept',document:{...(kind==='poster'&&revision===2?revisedPoster:documents[kind]),prototypeId:documents[kind].prototypeId+(hidden?'-hidden':'')}});
@@ -34,7 +34,8 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
       window.changeIdentity=(actor,project)=>setIdentity({actor,project});
       window.poisonSceneCache=()=>new Promise((resolve,reject)=>{const request=indexedDB.open('canvas-native-thumbnails',1);request.onerror=()=>reject(request.error);request.onsuccess=()=>{const db=request.result,tx=db.transaction('previews','readwrite');tx.objectStore('previews').put({key:nativeThumbnailKey({actorId:'actor-a',projectId:'home-project'},prototype('scene')),blob:new Blob([new Uint8Array([137,80,78,71,13,10,26,10,0])],{type:'image/png'}),createdAt:Date.now()});tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error)}});
       return React.createElement(HomePage,{state:{...state,projectId:identity.project},dispatch,sessions:recent,loadSessionPreview:snapshot,nativeThumbnailSource,authUser:{actorId:identity.actor,email:'fixture@example.invalid',displayName:'Cover review',authMethod:'development'},onCreate:event=>event.preventDefault(),onOpenSession:id=>window.opened.push(id)})}
-    createRoot(document.getElementById('root')).render(React.createElement(Test));`;
+    window.disposeOpeningCache=async()=>{const store=createNativeThumbnailStore(),reading=store.read('pending').then(()=>false,()=>true);store.dispose();const rejected=await reading;return{rejected,closedReadRejected:await store.read('closed').then(()=>false,()=>true)}};
+    const homeRoot=createRoot(document.getElementById('root'));window.unmountHome=()=>homeRoot.unmount();homeRoot.render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/native-home-covers"); mkdirSync(cacheRoot, { recursive: true });
   const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
   if (dirname(cacheDir) !== cacheRoot) throw new Error("Home cover cache escaped cleanup directory");
@@ -102,6 +103,13 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
     await noCache.locator(".recent-card-native-cover img").first().waitFor({ timeout: 60_000 });
     await noCache.getByText("下次打开将重新生成预览", { exact: true }).first().waitFor();
     await noCache.screenshot({ path: resolve(output, "04-cache-unavailable.png") }); await noCache.close();
+    await page.evaluate("window.unmountHome()");
+    const deleteCache = () => page.evaluate(`new Promise(resolve=>{const request=indexedDB.deleteDatabase('canvas-native-thumbnails');request.onsuccess=()=>resolve('deleted');request.onblocked=()=>resolve('blocked');request.onerror=()=>resolve(request.error?.name??'error')})`);
+    const cacheDeletion = await deleteCache();
+    writeFileSync(resolve(output, "cache-lifetime.json"), JSON.stringify({ afterHomeUnmount: cacheDeletion }, null, 2));
+    expect(cacheDeletion).toBe("deleted");
+    expect(await page.evaluate("window.disposeOpeningCache()")).toEqual({ rejected: true, closedReadRejected: true });
+    expect(await deleteCache()).toBe("deleted");
     expect(errors).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ passed: true, scope: "Actual native Poster/Scene PNG rendering and IndexedDB with saved document/resource fixtures; no server authorization, desktop IPC or model quality claim", resourceTypes: fixtures.flatMap(fixture => fixture.resources.map(item => item.resource.mediaType)), keyboardOpen: true, keyboardRetry: true, reloadedFromCache: true, corruptCacheRecovered: true, actorProjectIsolation: true, narrowWidth: 390, errors }, null, 2));
   } finally {

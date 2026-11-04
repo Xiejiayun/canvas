@@ -37,6 +37,8 @@ its temporary native renderer, and caches disposable PNGs by actor, project,
 desktop session and immutable artifact revision. Each desktop card reads its own
 session's resources; Web reads retain project/revision authorization. No editor
 or permanent WebGL surface lives inside the Home card.
+Unmounting also closes the queue's IndexedDB connection, including one that
+finishes opening after disposal; previously saved PNGs remain available.
 
 Unreadable resources and damaged images show an unavailable preview with a
 keyboard-accessible retry outside the card button. Retry renders from the saved

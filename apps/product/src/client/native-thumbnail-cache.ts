@@ -3,7 +3,7 @@ import type { NativeArtifactPort } from "./native-artifact-api";
 import type { NativeDraftScope } from "./native-artifact-drafts";
 
 export type NativeThumbnailScope = Pick<NativeDraftScope, "actorId" | "projectId" | "desktopSessionId">;
-export interface NativeThumbnailStore { read(key: string): Promise<Blob | undefined>; write(key: string, value: Blob): Promise<void> }
+export interface NativeThumbnailStore { read(key: string): Promise<Blob | undefined>; write(key: string, value: Blob): Promise<void>; dispose(): void }
 export interface NativeThumbnailState { status: "idle" | "loading" | "queued" | "rendering" | "ready" | "error"; url?: string; message?: string; cacheWarning?: string }
 export const EMPTY_NATIVE_THUMBNAIL: NativeThumbnailState = Object.freeze({ status: "idle" });
 const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
@@ -16,13 +16,21 @@ function verifyPng(blob: Blob): void { if (blob.type !== "image/png" || blob.siz
 /** Local previews are disposable derived data. Original documents and resources live elsewhere. */
 export function createNativeThumbnailStore(): NativeThumbnailStore {
   let connection: Promise<IDBDatabase> | undefined;
-  const open = () => connection ??= new Promise<IDBDatabase>((resolve, reject) => {
+  let database: IDBDatabase | undefined, disposed = false;
+  const closed = () => new Error("预览缓存已关闭。");
+  const open = () => disposed ? Promise.reject(closed()) : connection ??= new Promise<IDBDatabase>((resolve, reject) => {
     if (globalThis.indexedDB === undefined) { reject(new Error("本机预览缓存不可用。")); return; }
     const request = indexedDB.open("canvas-native-thumbnails", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("previews", { keyPath: "key" });
-    request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error ?? new Error("无法打开本机预览缓存。"));
+    request.onsuccess = () => {
+      // Opening is asynchronous: a Home card may have unmounted before it finishes.
+      if (disposed) { request.result.close(); reject(closed()); return; }
+      database = request.result; resolve(database);
+    };
+    request.onerror = () => reject(request.error ?? new Error("无法打开本机预览缓存。"));
   });
   return {
+    dispose() { disposed = true; database?.close(); database = undefined; },
     async read(key) {
       const database = await open();
       return new Promise((resolve, reject) => {
@@ -67,6 +75,7 @@ export class NativeThumbnailQueue {
   private enabled = true;
   private disposed = false;
   private owners = 0;
+  /** Each queue owns its store; disposal closes its connection without deleting cached PNGs. */
   constructor(readonly scope: NativeThumbnailScope, private readonly port: NativeArtifactPort, private readonly store: NativeThumbnailStore = createNativeThumbnailStore(), private readonly renderer: NativeSnapshotRenderer = renderNativeSnapshot) {}
   key(prototype: NativePrototype): string | undefined { return nativeThumbnailKey(this.scope, prototype); }
   get(key: string): NativeThumbnailState { return this.states.get(key) ?? EMPTY_NATIVE_THUMBNAIL; }
@@ -120,5 +129,5 @@ export class NativeThumbnailQueue {
       else this.set(key, { status: "error", message: reason instanceof Error ? reason.message : String(reason) });
     }).finally(() => { this.active = undefined; this.drain(); });
   }
-  dispose(): void { this.disposed = true; this.active?.abort(); for (const state of this.states.values()) if (state.url) URL.revokeObjectURL(state.url); this.listeners.clear(); this.queued.clear(); }
+  dispose(): void { if (this.disposed) return; this.disposed = true; this.active?.abort(); for (const state of this.states.values()) if (state.url) URL.revokeObjectURL(state.url); this.listeners.clear(); this.queued.clear(); this.store.dispose(); }
 }

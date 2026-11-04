@@ -15,10 +15,19 @@ function native(revisionId = "r1", placementId = "A"): NativePrototype {
 }
 function memory() {
   const blobs = new Map<string, Blob>();
-  const store: NativeThumbnailStore = { read: vi.fn(async key => blobs.get(key)), write: vi.fn(async (key, blob) => { blobs.set(key, blob); }) };
+  const store: NativeThumbnailStore = { read: vi.fn(async key => blobs.get(key)), write: vi.fn(async (key, blob) => { blobs.set(key, blob); }), dispose: vi.fn() };
   return { blobs, store };
 }
 describe("immutable native thumbnail cache", () => {
+  it("releases its owned store once and ignores a late cache response after disposal", async () => {
+    let finish!: (value: Blob | undefined) => void;
+    const { store } = memory(), render = vi.fn(async () => png);
+    store.read = vi.fn(() => new Promise<Blob | undefined>(resolve => { finish = resolve; }));
+    const queue = new NativeThumbnailQueue(scope, port, store, render);
+    queue.request(native()); queue.dispose(); queue.dispose(); finish(undefined);
+    await Promise.resolve(); await Promise.resolve();
+    expect(store.dispose).toHaveBeenCalledOnce(); expect(render).not.toHaveBeenCalled(); expect(store.write).not.toHaveBeenCalled();
+  });
   it("rebuilds an unreadable cached image from the saved source when explicitly retried", async () => {
     const { store, blobs } = memory(), render = vi.fn(async () => png), queue = new NativeThumbnailQueue(scope, port, store, render);
     blobs.set(nativeThumbnailKey(scope, native())!, new Blob([png], { type: "image/png" }));
@@ -69,7 +78,7 @@ describe("immutable native thumbnail cache", () => {
     } finally { queue.dispose(); }
   });
   it("retains a visible cache warning and refuses invalid renderer output", async () => {
-    const store: NativeThumbnailStore = { read: async () => { throw new Error("Storage unavailable"); }, write: async () => { throw new Error("Storage full"); } };
+    const store: NativeThumbnailStore = { read: async () => { throw new Error("Storage unavailable"); }, write: async () => { throw new Error("Storage full"); }, dispose: vi.fn() };
     const queue = new NativeThumbnailQueue(scope, port, store, async () => png);
     const invalid = new NativeThumbnailQueue(scope, port, memory().store, async () => new Uint8Array([1, 2, 3]));
     try {
