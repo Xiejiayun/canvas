@@ -297,6 +297,9 @@
 .codex-progress .generation-warnings strong, .codex-progress .generation-warnings li { color: #92400e; }
 .generation-warnings ul { margin: 6px 0 0; padding-left: 16px; }
 .codex-progress .generation-warnings li { display: list-item; overflow-wrap: anywhere; }
+.generation-review-notice { margin-top: 12px; padding: 10px; border: 1px solid #d4ddd3; border-radius: 8px; background: #f5f8f4; color: #314235; }
+.codex-progress .generation-review-notice strong { color: inherit; }
+.generation-review-notice p { margin: 6px 0 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .codex-progress > p { margin: 11px 0 0 23px; color: #64748b; font-size: 9.5px; }
 .generation-sources { margin-top: 12px; border-top: 1px solid #e2e8f0; padding-top: 10px; }
 .generation-sources ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }

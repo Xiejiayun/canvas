@@ -402,6 +402,13 @@ async function main() {
     assert.equal(await page.locator(".native-artifact-card canvas").count(), 0, "Inactive cards must show saved bitmaps rather than retain live canvases");
     await checkpoint("real-fixed-revision-card-previews-loaded");
     await page.screenshot({ path: resolve(output, "05-ai-and-versioned-resources.png") });
+    const assertNativeReviewPresentation = async () => {
+      const completed = page.locator(".canvas-assistant .assistant-review").last();
+      await completed.locator("summary").getByText("Ready for your review", { exact: true }).waitFor({ timeout: 60_000 });
+      assert.equal(await completed.getByRole("status", { name: "Generation warnings", exact: true }).count(), 0);
+      assert.equal(await completed.locator(".codex-progress > ol > li.complete").count(), 4);
+      assert.match(await completed.getByRole("status", { name: "Review before use", exact: true }).innerText(), /Your final acceptance is still needed/);
+    };
     for (const { kind, choice, prompt } of [
       { kind: "scene", choice: "auto", prompt: "创建一张3D的户型图，200平" },
       { kind: "poster", choice: "auto", prompt: "创建一张秋日艺术展海报" },
@@ -421,7 +428,11 @@ async function main() {
       const generated = await until(read, value => value.prototypes.some(item => !before.has(item.elementId)), `chat generates ${kind}`);
       const added = generated.prototypes.find(item => !before.has(item.elementId))!;
       assert.equal(added.revision.document.kind, kind, "Chat must preserve the requested native artifact type");
+      await assertNativeReviewPresentation();
       await page.reload({ waitUntil: "domcontentloaded" });
+      await assertNativeReviewPresentation();
+      await page.locator(".canvas-assistant .assistant-review").last().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: resolve(output, `06-chat-reviewed-${kind}-${choice}.png`) });
       if (kind === "scene") {
         await openScene(added.elementId);
         await page.getByRole("button", { name: "选择 200m² floor", exact: true }).waitFor();
@@ -434,6 +445,7 @@ async function main() {
       await closeEditor();
       await checkpoint(`chat-generated-${kind}-${choice}-persisted-and-reopened`);
     }
+    report.nativeReviewPresentation = "Four native chat generations show ready-for-review with a separate human acceptance notice before and after HTTP reload; no model quality or user acceptance claim";
     await checkpoint("chat-generates-native-scene-and-poster-through-real-http-and-reload");
     for (const kind of ["scene", "poster"] as const) {
       await page.getByRole("button", { name: "Back to sessions", exact: true }).click();

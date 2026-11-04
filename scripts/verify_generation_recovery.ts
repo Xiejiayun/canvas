@@ -223,6 +223,13 @@ async function acceptance() {
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(savedUrl);
       await page.getByText("Saved for manual editing", { exact: true }).first().waitFor({ timeout: 30_000 });
+      const manualHistory = page.locator(".canvas-assistant .assistant-review").filter({ has: page.getByText("Saved for manual editing", { exact: true }) }).last();
+      assert.equal(await manualHistory.locator(".generation-review-notice").count(), 0, "Manual takeover must not claim a passed native review");
+      assert.ok(await manualHistory.locator(".codex-progress li.failed").count() > 0, "The failed native check remains visible after the fresh browser load");
+      assert.match(await manualHistory.getByRole("status", { name: "Generation warnings", exact: true }).innerText(), /Unfinished checks have not been completed/);
+      const stateScreenshot = `06-manual-${kind}-review-state.png`; nativeScreenshots.push(stateScreenshot);
+      await manualHistory.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: resolve(output, stateScreenshot) });
       await page.getByRole("button", { name: kind === "poster" ? "Open Poster" : "Open Scene", exact: true }).click();
       await page.getByTestId(`${kind}-editor`).waitFor({ timeout: 60_000 });
       if (kind === "scene") await page.getByRole("button", { name: `选择 ${name}`, exact: true }).click();
