@@ -253,9 +253,14 @@ and outbox writes; explicit permission rejection becomes a durable block failure
 without stopping other runs. Controlled HTTP model fixtures and real PostgreSQL
 tests cover two accounts, both OpenAI protocols, durable List→Table output,
 disconnect/replacement, cancellation and competing membership demotion. Copilot
-tests cover isolated structured submission, permissions and cleanup. These checks
-do not establish live model output quality or Copilot entitlement. Full source
-and actual-merge gates plus browser workflow acceptance remain required.
+tests cover isolated structured submission, permissions and cleanup. Actual App
+acceptance traverses the real HTTP/account/runtime/PostgreSQL pipeline, edits a
+List prompt, downloads CSV, reopens persisted output after runtime restart, and
+cancels a run while model discovery explicitly returns 503. Workflow deep links
+open the requested workspace, and model discovery errors no longer prevent graph
+or history loading. This script runs in the standard E2E gate. These checks do not
+establish live model output quality or Copilot entitlement. Full source and
+actual-merge gates remain required.
 
 Inventory account/provider support before adding workflow adapters. Expose useful
 task templates and explicit prerequisites. Research/browser/image operations

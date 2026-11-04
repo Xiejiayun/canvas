@@ -121,7 +121,8 @@ Each AI List/Table block resolves the current account connection. Explicit branc
 model choices must still match that connection at execution time; replacing or
 disconnecting a connection rejects its in-flight result. Workflow model choices
 show only the selected personal model. A disconnected account can still read
-history and cancel runs. Before a successful block output is committed, the
+history and cancel runs. Model-discovery failures appear as an explicit error
+without preventing the graph or prior runs from opening. Before a successful block output is committed, the
 runtime locks and rechecks its creator's project editing permission in the same
 transaction as the output, projection and outbox event. Revocation rejects the
 output while allowing the run to record failure or cancellation.

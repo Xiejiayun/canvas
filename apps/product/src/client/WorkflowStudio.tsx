@@ -792,6 +792,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<WorkflowBusy>();
   const [error, setError] = useState<string>();
+  const [modelError, setModelError] = useState<string>();
   const [run, setRun] = useState<WorkflowRunSnapshot>();
   const [events, setEvents] = useState<WorkflowRunEvent[]>([]);
   const [models, setModels] = useState<WorkflowModelRoute[]>([]);
@@ -823,14 +824,23 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
 
   useEffect(() => {
     let disposed = false;
+    // Model discovery must not prevent reading or cancelling an existing run.
+    void api.listModels(projectId).then((configuration) => {
+      if (disposed) return;
+      setModels(configuration.models);
+      setImageCapability(configuration.capabilities.imageGeneration);
+      setModelError(undefined);
+    }, (reason: unknown) => {
+      if (disposed) return;
+      setModels([]);
+      setImageCapability({ enabled: false });
+      setModelError(errorMessage(reason));
+    });
     void Promise.all([
       api.listGraphs(projectId),
-      api.listModels(projectId),
       api.listResearchSources(projectId),
-    ]).then(([loaded, runtimeConfiguration, availableResearchSources]) => {
+    ]).then(([loaded, availableResearchSources]) => {
       if (disposed) return;
-      setModels(runtimeConfiguration.models);
-      setImageCapability(runtimeConfiguration.capabilities.imageGeneration);
       setResearchSources(availableResearchSources);
       setGraphs(loaded);
       setGraph(loaded[0]);
@@ -1263,7 +1273,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         onConnect={connect}
       ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} /><MiniMap pannable zoomable maskColor="rgb(226 232 240 / 55%)" nodeColor={(node) => blockStatuses.get(node.id) === "succeeded" ? "#34d399" : blockStatuses.get(node.id) === "failed" ? "#f87171" : blockStatuses.get(node.id) === "running" ? "#60a5fa" : "#94a3b8"} /><Controls showInteractive={false} /></ReactFlow>}
       <div className={`workflow-save-state${dirty ? " dirty" : ""}`}><i />{dirty ? "Unsaved changes" : graph === undefined ? "No graph" : `Saved · v${graph.version}`}</div>
-      {error === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error}</span><button type="button" onClick={() => setError(undefined)} aria-label="Dismiss workflow error">×</button></div>}
+      {error === undefined && modelError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
     </section>
     <aside className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} aria-label="Workflow inspector">
       {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} onChange={(block) => graph === undefined ? undefined : changeGraph(replaceBlock(graph, block))} onDelete={() => {
