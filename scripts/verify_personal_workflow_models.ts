@@ -92,7 +92,7 @@ async function main() {
     return { async listen() { backend = await server.listen({ host: "127.0.0.1", port }); port = Number(new URL(backend).port); }, close: () => server.close() };
   } }));
   let runtime = createRuntime();
-  const report: Record<string, unknown> = { status: "running", authentication: "controlled Google identity", model: "controlled loopback Responses HTTP", accountConnection: "real encrypted storage and credential resolution", persistence: "isolated PostgreSQL 16", faultInjection: "model/research catalogs and primary run/event history return 503 in separate recovery cases; one real run response is held across graph selection" };
+  const report: Record<string, unknown> = { status: "running", authentication: "controlled Google identity", model: "controlled loopback Responses HTTP", accountConnection: "real encrypted storage and credential resolution", persistence: "isolated PostgreSQL 16", faultInjection: "model/research catalogs and primary run/event history return 503 in separate recovery cases, including active event polling; one real run response is held across graph selection" };
   const checkpoint = async (stage: string) => { Object.assign(report, { stage, checkpointAt: new Date().toISOString() }); await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2)); console.log(`Personal workflows: ${stage}`); };
   async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${backend}${path}`, { method, headers: { "content-type": "application/json", origin: backend }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -142,10 +142,20 @@ async function main() {
     assert.equal(await page.locator('select[name="workflow-graph"]').inputValue(), graph.graph.graphId);
     await page.locator('.react-flow__node[data-id="list"]').click();
     await page.getByRole("textbox", { name: /generation prompt/iu }).fill("Extract only release tasks explicitly present in context");
+    holdList = latch();
     const runId = await runFromPage();
+    await until(async () => modelRequests.length === 1, "The first List request reaches the controlled model.");
+    historyReadUnavailable = "events";
+    await page.getByText("Run updates delayed", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Cancel run", exact: true }).isEnabled(), true);
+    historyReadUnavailable = undefined;
+    await page.getByText("Run updates delayed", { exact: true }).waitFor({ state: "hidden" });
+    holdList.release(); holdList = undefined;
     await page.getByText("Run complete", { exact: true }).waitFor();
     const durable = await api<{ snapshot: WorkflowRunSnapshot }>("GET", `${project}/workflow-runs/${encodeURIComponent(runId)}`);
     assert.equal(durable.snapshot.status, "succeeded");
+    await page.getByRole("region", { name: "Workflow run status" }).getByText(`sequence ${durable.snapshot.highWaterSequence}`, { exact: true }).waitFor();
+    await checkpoint("active-event-history-recovers-through-final-sequence");
     assert.equal(modelRequests.length, 2);
     assert.match(modelRequests[0]!.input, /Extract only release tasks explicitly present in context/u);
     assert.ok(modelRequests[1]!.input.includes(releaseTask) && modelRequests[1]!.input.includes(taskOwner));

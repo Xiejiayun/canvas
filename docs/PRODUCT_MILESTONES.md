@@ -273,6 +273,19 @@ run response across graph selection. The narrow floating inspector resets its
 inherited grid placement so recovery controls stay visible; acceptance checks
 the retry action inside a 540px viewport and activates it by keyboard. Controlled
 browser acceptance passes; complete source and actual-merge gates remain required.
+Live-update follow-up passes focused validation: temporary status/event read failures keep
+the last received state visible and retry with backoff. Event polling continues
+until it reaches the selected run's known durable sequence, even when a separate
+family read observes completion first. Older selected-run snapshots cannot
+overwrite newer ones. Delayed-update notices belong to the current visit, so a
+fresh read of a completed run does not revive an earlier warning. Branch selection
+uses the scoped history-recovery path, clears the previous events/comparison,
+and retains retry after a failed read. Late selection responses cannot populate
+another branch or graph; selection is locked during an admitted run action.
+Two browser ordering cases, seven history-loader cases, Product types and the
+actual-App HTTP fault scenario pass. The latter reaches the final durable event
+after a temporary live-read failure, using four controlled model calls and no
+uncaught browser errors. Full clean-source and actual-merge gates remain pending.
 This script runs in the standard E2E gate. These checks do not
 establish live model output quality or Copilot entitlement. Full source and
 actual-merge gates remain required.
