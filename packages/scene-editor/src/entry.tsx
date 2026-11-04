@@ -10,6 +10,8 @@ import './canvas-host.css';
 export interface SceneEditorProps {
   content: SceneDocument; revisionId: string; placementId: string; title?: string; readOnly?: boolean; active?: boolean;
   initialDraft?: SceneEditorDraft | null;
+  /** False when the host supplies Save; keyboard and ref saves remain available. */
+  showSaveAction?: boolean;
   resolveResource: ReadSceneResource; stageResource: StageSceneResource;
   onSave(content: SceneDocument, context: SceneChangeContext): Promise<{revisionId: string}>;
   onDraftChange(content: SceneDocument | null, context: SceneDraftContext): Promise<void> | void;
@@ -110,7 +112,7 @@ const SceneSurface = forwardRef<SceneEditorHandle, SceneEditorProps & {thumbnail
     onBlurCapture={() => {if (visible) visible.session.pendingInput = false;}}
     onKeyDown={event => {if (!props.thumbnail && props.active !== false) event.stopPropagation();}} onWheel={event => event.stopPropagation()}>
     {error && <div role="alert" className="scene-host-error">{error}</div>}
-    {visible ? <Editor session={visible.session} markers={props.markers ?? []} viewportReady={value => {viewport.current = value;}} exportFile={visible.exportFile}
+    {visible ? <Editor session={visible.session} markers={props.markers ?? []} viewportReady={value => {viewport.current = value;}} exportFile={visible.exportFile} showSaveAction={props.showSaveAction}
       comment={props.onComment ? async () => {const session = visible.session, ids = [...session.state.selected]; await session.save(); await props.onComment?.({nodeIds: ids, revisionId: session.state.baseRevisionId});} : undefined}/>
       : !error && <div role="status">正在载入 Scene…</div>}
   </div>;

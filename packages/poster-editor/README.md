@@ -29,6 +29,12 @@ does not create another React root or use the UniDocs View/Host runtime.
 - Optional `download`, `onSelectionChange`, `onDirtyChange`, `onComment` and
   `onError` integrate Canvas's download, selection and status surfaces.
 
+Set `showSaveAction={false}` when the host supplies the version-save button.
+This only removes the duplicate toolbar action; Ctrl+S and the ref's `save()`
+still use the same authorized save port. Native **导出当前内容** exports the
+editor's current content, including unsaved changes, without saving a version.
+Canvas's separate **导出已保存版本** action exports its pinned saved revision.
+
 The React ref exposes `save`, `flushDraft`, synchronous `captureDraft`, and
 `canClose`. Before switching or closing, the host must respect `canClose()` and
 await `flushDraft()`. IME/rich-text/path transactions must finish or be explicitly

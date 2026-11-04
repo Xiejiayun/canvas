@@ -34,7 +34,7 @@ async function openExample(page: Page, scenario: "Service booking" | "Work items
   url.searchParams.set("editorFixturePreset", preset.toLowerCase());
   await page.goto(url.href);
   await page.locator(".prototype-frame.kept,.prototype-frame.draft").waitFor(); await page.getByRole("button", { name: "Preview", exact: true }).waitFor();
-  assert.match(await page.locator(".sync-badge").innerText(), /^local$/i);
+  assert.equal(await page.locator(".sync-badge").innerText(), "Canvas unsaved");
   assert.equal(await page.getByRole("dialog", { name: /Model/ }).count(), 0);
 }
 async function selectObject(page: Page, title: string): Promise<void> {
@@ -116,7 +116,7 @@ createRoot(document.getElementById("root")!).render(<App initialSnapshot={snapsh
       assert.equal(await page.getByRole("textbox", { name: "Primary task", exact: true }).inputValue(), "Find a session, choose a time, and confirm a booking."); await capture(page, "design-review-before-edit");
       await selectObject(page, "Make room for a quieter hour."); await page.getByRole("textbox", { name: "Text", exact: true }).fill("A calmer hour, designed around you.");
       await selectObject(page, "Full name"); await page.getByRole("textbox", { name: "Field label", exact: true }).fill("Your full name"); await capture(page, "field-label-edited");
-      assert.match(await page.locator(".sync-badge").innerText(), /^local$/i);
+      assert.equal(await page.locator(".sync-badge").innerText(), "Canvas unsaved");
       await page.getByRole("button", { name: "Close design review", exact: true }).click(); await page.getByRole("button", { name: "Preview", exact: true }).click();
       const frame = page.frameLocator("dialog.preview-dialog iframe"); await frame.getByRole("heading", { name: "A calmer hour, designed around you.", exact: true }).waitFor();
       await frame.getByRole("combobox", { name: "Review screen", exact: true }).selectOption({ label: "Contact details" }); await frame.getByLabel("Your full name (required)", { exact: true }).waitFor();

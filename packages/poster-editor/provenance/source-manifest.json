@@ -132,7 +132,7 @@
       "path": "src/editor.tsx",
       "sourceSha256": "e5812b75c622c6cb690b3d47e8b1bb2539ad4f0d782d84c6529308b206cfa33c",
       "originalPath": "provenance/upstream/src/editor.tsx.source",
-      "adaptedSha256": "37e24374a300db477d612cccb924fd20b16bb458484945832c420fdaf9d09d1d"
+      "adaptedSha256": "b9d2a36408d9c203827c4c0aae264a8899b8ee0223206f1e526bc697fcf08d6b"
     },
     {
       "sourcePath": "packages/view-poster/src/export-options.ts",

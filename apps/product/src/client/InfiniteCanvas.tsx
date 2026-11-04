@@ -546,38 +546,40 @@ export function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, 
       lastFittedPrototypeId.current = undefined;
       return;
     }
-    const focused = mappedNodes.find((node) => node.id === state.focusedPrototypeId);
+    // Fit only nodes already passed to React Flow. mappedNodes is one render
+    // ahead of its controlled node list and can queue a fit for a missing id.
+    const focused = nodes.find((node) => node.id === state.focusedPrototypeId);
     if (!shouldFitFocusedPrototype(lastFittedPrototypeId.current, state.focusedPrototypeId, focused !== undefined) || focused === undefined || flow.current === undefined) return;
     lastFittedPrototypeId.current = focused.id;
     if (isPrototypeFlowNode(focused)) void fitPrototype(focused, { padding: 0.18, maxZoom: 0.9 });
-  }, [fitPrototype, mappedNodes, state.focusedPrototypeId]);
+  }, [fitPrototype, nodes, state.focusedPrototypeId]);
   useEffect(() => {
     const generationId = state.busyGenerationIds.at(-1);
     if (generationId === undefined) {
       lastFittedGenerationId.current = undefined;
       return;
     }
-    const generating = mappedNodes.find((node) => node.id === generationId);
+    const generating = nodes.find((node) => node.id === generationId);
     if (generating === undefined || !isPrototypeFlowNode(generating) || flow.current === undefined) return;
     // Reveal the planned row once; page completions and tool updates keep the user's view.
     const fitId = `${generationId}:${generating.data.prototype.generationPages?.length ? "pages" : "placeholder"}`;
     if (lastFittedGenerationId.current === fitId) return;
     lastFittedGenerationId.current = fitId;
     void flow.current.fitView({ nodes: [generating], padding: 0.22, maxZoom: 1 });
-  }, [mappedNodes, state.busyGenerationIds]);
+  }, [nodes, state.busyGenerationIds]);
   useEffect(() => {
     if (flow.current === undefined || state.selection.prototypeId === undefined) return;
-    const selected = mappedNodes.find((node) => node.id === state.selection.prototypeId);
+    const selected = nodes.find((node) => node.id === state.selection.prototypeId);
     if (selected === undefined || !isPrototypeFlowNode(selected) || !isLegacyPrototype(selected.data.prototype)) return;
     if (!consumeCompletedPrototypeFit(lastResolvedPrototypeId, selected.data.prototype, state.busyGenerationIds.length > 0)) return;
     void fitPrototype(selected, { padding: 0.12, maxZoom: 1 });
-  }, [fitPrototype, mappedNodes, state.busyGenerationIds, state.selection.prototypeId]);
+  }, [fitPrototype, nodes, state.busyGenerationIds, state.selection.prototypeId]);
 
   useEffect(() => {
     if (navigationTarget === undefined || flow.current === undefined) return;
-    const target = consumeCanvasNavigationTarget(lastNavigationRequest, navigationTarget, mappedNodes);
+    const target = consumeCanvasNavigationTarget(lastNavigationRequest, navigationTarget, nodes);
     if (target !== undefined) void flow.current.fitView({ nodes: [target], padding: target.type === "frame" ? 0.12 : 0.2, maxZoom: target.type === "frame" ? 0.85 : 1 });
-  }, [mappedNodes, navigationTarget]);
+  }, [nodes, navigationTarget]);
 
   return <section className={`infinite-canvas${commentPlacementActive ? " placing-comment" : ""}`} aria-label="Infinite prototype canvas" onDragOver={(event) => {
     if (!readOnly && onDropResource !== undefined && event.dataTransfer.types.includes(RESOURCE_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; }
