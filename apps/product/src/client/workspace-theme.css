@@ -5,9 +5,12 @@
 .canvas-skill-shell > .workspace-topbar { border-color: var(--ui-line); background: var(--ui-bg); backdrop-filter: none; }
 .canvas-skill-shell .session-meta h1 { color: var(--ui-ink); font-weight: 650; }
 .canvas-skill-shell .workspace-symbol { background: var(--ui-accent); }
-.canvas-skill-shell .sync-badge { border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-muted); font-size: 11px; font-weight: 500; text-transform: none; }
+.canvas-skill-shell .sync-badge { flex-shrink: 0; border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-muted); font-size: 11px; font-weight: 500; text-transform: none; }
+.canvas-skill-shell .sync-badge > span { line-height: 1.35; }
+.canvas-skill-shell .editor-draft-status { display: block; font-weight: 600; }
 .canvas-skill-shell .sync-badge.local { border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-muted); }
 .canvas-skill-shell .sync-badge.local i { background: #6e8975; }
+.canvas-skill-shell .sync-badge.offline i { background: #c18a27; }
 .canvas-skill-shell .workspace-topnav { border-color: var(--ui-line); }
 .canvas-skill-shell .workspace-topnav > button, .canvas-skill-shell .workspace-more-menu > summary { color: var(--ui-muted); }
 .canvas-skill-shell .workspace-topnav > button:hover:not(:disabled), .canvas-skill-shell .workspace-more-menu > summary:hover { border-color: var(--ui-line); background: var(--ui-panel); color: var(--ui-ink); }

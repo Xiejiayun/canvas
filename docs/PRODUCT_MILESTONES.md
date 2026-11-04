@@ -226,6 +226,15 @@ rebuilt offline Electron/SQLite acceptance also pass with controlled account/mod
 fixtures. These checks do not establish live inference or human acceptance;
 full source and merge gates remain required.
 
+The workspace badge names canvas persistence separately from open App, Poster
+and Scene edits. **Editor unsaved** can coexist with **Canvas saved**, **Canvas
+save failed** or **Canvas offline**; it does not imply cloud synchronization.
+Saving or resetting the editor clears its draft indication only. Closing an
+editor hides its indication while retaining the existing local recovery flow.
+Native notifications belong to the current editor session, including when the
+same placement is reopened; delayed callbacks cannot relabel a newer editor.
+Compact screens retain the editor's existing in-body save status.
+
 Inventory account/provider support before adding workflow adapters. Expose useful
 task templates and explicit prerequisites. Research/browser/image operations
 need execution, provenance, permission and recovery tests. Office exports need
