@@ -122,7 +122,7 @@ async function main() {
     const selector = from === "history" ? ".session-card" : ".home-recent-card";
     await browser!.evaluate(`([...document.querySelectorAll(${JSON.stringify(selector)})].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(canvas.title)})).click()`);
     await waitFor(`document.querySelectorAll('.prototype-frame:not(.generating)').length === 1 && new URL(location.href).searchParams.get('canvasId') === ${JSON.stringify(canvas.canvasId)}`);
-    await waitFor("document.querySelector('.sync-badge')?.textContent === 'saved'");
+    await waitFor("document.querySelector('.sync-badge')?.textContent === 'Canvas saved'");
     const saved = await workspace(canvas.canvasId);
     assert.equal(saved.boardId, canvas.canvasId);
     assert.equal(saved.prototypes.length, 1, "Every canvas must contain only its own generated surface.");
@@ -247,7 +247,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
           await screenshot("02-pending-reopened-same-placeholder.png");
         }
         gate.release();
-        await waitFor("document.querySelectorAll('.prototype-frame:not(.generating):not(.failed)').length === 1 && document.querySelector('.sync-badge')?.textContent === 'saved'", 120_000);
+        await waitFor("document.querySelectorAll('.prototype-frame:not(.generating):not(.failed)').length === 1 && document.querySelector('.sync-badge')?.textContent === 'Canvas saved'", 120_000);
         assert.equal(gate.continued, true);
         const generated = await workspace(canvasId);
         assert.equal(generated.prototypes.length, 1);
@@ -258,7 +258,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
           await checkpoint("pending-generation-survives-home-and-same-card-reopen");
         }
       }
-      await waitFor("document.querySelectorAll('.prototype-frame:not(.generating):not(.failed)').length === 1 && document.querySelector('.sync-badge')?.textContent === 'saved'", 120_000);
+      await waitFor("document.querySelectorAll('.prototype-frame:not(.generating):not(.failed)').length === 1 && document.querySelector('.sync-badge')?.textContent === 'Canvas saved'", 120_000);
       const canvasId = await browser.evaluate<string>("new URL(location.href).searchParams.get('canvasId')");
       assert.ok(canvasId && canvasId !== config.boardId && !createdIds.includes(canvasId), "Each homepage creation needs a distinct durable Canvas id.");
       createdIds.push(canvasId);
@@ -298,7 +298,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     await browser.evaluate(`(() => {const node=document.querySelector(${JSON.stringify(editableSelector)});node.focus();const range=document.createRange();range.selectNodeContents(node);const selection=getSelection();selection.removeAllRanges();selection.addRange(range)})()`);
     await browser.send("Input.insertText", { text: editedText }, screenshotSession);
     await browser.evaluate("document.activeElement.blur()");
-    await waitFor("document.querySelector('.sync-badge')?.textContent === 'saved'");
+    await waitFor("document.querySelector('.sync-badge')?.textContent === 'Canvas saved'");
     const artifactId = beforeEdit.prototypes[0]!.revision.artifactId;
     const deadline = Date.now() + 30_000;
     let savedDocument: UiPrototypeDocument | undefined;
@@ -349,7 +349,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     assert.equal(failedCanvas.prototypeCount, 0);
     const readsBeforeReopen = workspaceReads.get(failedCanvasId) ?? 0;
     await browser.evaluate(`([...document.querySelectorAll('.session-card')].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(failedCanvas.title)})).click()`);
-    await waitFor(`document.querySelector('[aria-label="Back to sessions"]') !== null && document.querySelectorAll('.prototype-frame').length === 0 && document.querySelector('.sync-badge')?.textContent === 'saved' && new URL(location.href).searchParams.get('canvasId') === ${JSON.stringify(failedCanvasId)}`);
+    await waitFor(`document.querySelector('[aria-label="Back to sessions"]') !== null && document.querySelectorAll('.prototype-frame').length === 0 && document.querySelector('.sync-badge')?.textContent === 'Canvas saved' && new URL(location.href).searchParams.get('canvasId') === ${JSON.stringify(failedCanvasId)}`);
     assert.ok((workspaceReads.get(failedCanvasId) ?? 0) > readsBeforeReopen, "Reopening the failed initial generation must read the saved empty Board through HTTP.");
     await screenshot("10-failed-canvas-reopened-empty.png");
     await home(5);
