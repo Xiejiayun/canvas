@@ -171,6 +171,35 @@ reference input → alternatives → selection → local revision → review →
 handoff. Make capabilities, account requirements, language and errors consistent.
 Do not present every experimental output as equally mature.
 
+### Personal native version review (implementation in validation)
+
+Web and offline Desktop expose a personal decision for a saved Poster or Scene:
+ready, needs changes with a reason, or withdrawn. Each record binds the user,
+artifact, immutable revision and saved content hash. New revisions start without
+a decision. Old decisions remain stored, and exact retries do not duplicate them.
+The record does not change artifact contents, model checks or publication rights.
+
+The editor requires a clean saved checkpoint and blocks editing during submission.
+The client preserves the exact request after an uncertain response and refreshes
+the current personal decision after a replay. Unconfirmed submissions and conflicts
+are labeled explicitly; an earlier decision is shown only as the last read state.
+Web writes require an interactive
+project editor, with permission rechecked inside the database transaction.
+API/service identities cannot submit human decisions.
+
+Desktop records stay on the device and use a local reviewer namespace. Signing
+in selects a distinct local identity; it never reassigns earlier offline decisions
+or asserts that they were made by a verified Google account. Switching accounts
+cannot read or change the other local reviewer's decisions. Records do not enter
+snapshot-only cloud synchronization. PostgreSQL migration 44 and Desktop schema 5
+are additive; no production migration has been run for this milestone.
+
+Acceptance requires contract and real PostgreSQL concurrency/restart/rollback/
+permission coverage, Desktop migration/restart/account isolation, actual editor
+interaction, real App/HTTP persistence, and offline Electron/main/preload checks.
+Clean-source and actual-merge gates are required before completion. Implementation
+tests do not establish human adoption or the quality of generated results.
+
 ### Keep model connection attempts with their initiating account and dialog (implementation in validation)
 
 The browser model client invalidates its cached account connection on an actor

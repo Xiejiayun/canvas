@@ -2,7 +2,10 @@ import { validateArtifactResourceRef, type ArtifactResourceRef } from "@societas
 import { ARTIFACT_RESOURCE_MAX_BYTES, ARTIFACT_RESOURCE_MEDIA_TYPES, parseArtifactPlacementMutation, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceContext } from "@societas/editable-artifact-contracts";
 import { ProductApiError } from "./product-adapter";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
+import type { NativeUserReviewPort } from "@societas/editable-artifact-contracts";
+import { createNativeUserReviewHttpPort } from "./native-user-review-api";
 export interface NativeArtifactPort {
+  reviews?: NativeUserReviewPort;
   stage(resource: ArtifactResourceRef, bytes: Uint8Array, uploadId: string): Promise<void>;
   read(resource: ArtifactResourceRef, source: ArtifactResourceContext): Promise<Uint8Array>;
   mutate(mutation: ArtifactPlacementMutation): Promise<ArtifactPlacementMutationResult>;
@@ -30,6 +33,7 @@ export function createNativeArtifactHttpPort(projectId: string, boardId: string,
     throw new ProductApiError(typeof error["message"] === "string" ? error["message"] : `原生资源请求失败 (${response.status})。`, response.status, typeof error["code"] === "string" ? error["code"] : "native_artifact_request_failed");
   };
   return {
+    reviews: createNativeUserReviewHttpPort(projectId, fetcher),
     async stage(resource, bytes, uploadId) {
       await verifyNativeResource(resource, bytes);
       const response = await checked(await fetcher(`${base}/artifact-resource-uploads`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ schemaVersion: 1, uploadId, resource, dataBase64: base64(bytes) }) }));

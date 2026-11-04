@@ -4,11 +4,12 @@ import { dirname, join } from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { LocalArtifactResources } from "./local-artifact-resources.js";
 import { LocalNativeArtifacts } from "./local-native-artifacts.js";
+import { LocalNativeUserReviews } from "./local-native-user-reviews.js";
 import type { PosterContentAdmission } from "@societas/poster-core";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024;
 
 export interface WorkspaceSnapshotRecord {
@@ -108,6 +109,7 @@ export class LocalSessionStore {
   readonly #database: DatabaseSyncType;
   readonly artifacts: LocalArtifactResources;
   readonly nativeArtifacts: LocalNativeArtifacts;
+  readonly nativeUserReviews: LocalNativeUserReviews;
   #activeAccountId: string | undefined;
 
   constructor(databasePath: string, resourceDirectory?: string, posterAdmission?: PosterContentAdmission) {
@@ -116,6 +118,7 @@ export class LocalSessionStore {
     this.#migrate();
     this.artifacts = new LocalArtifactResources(this.#database, resourceDirectory ?? (databasePath === ":memory:" ? undefined : join(dirname(databasePath), "artifact-resources")));
     this.nativeArtifacts = new LocalNativeArtifacts(this.#database, this.artifacts, (sessionId, snapshot) => { this.#saveInTransaction({ sessionId, snapshot }); }, posterAdmission);
+    this.nativeUserReviews = new LocalNativeUserReviews(this.#database, this.nativeArtifacts, () => this.#activeAccountId);
   }
 
   #migrate(): void {
@@ -174,6 +177,16 @@ export class LocalSessionStore {
       try {
         LocalNativeArtifacts.migrate(this.#database);
         this.#database.exec("PRAGMA user_version = 4; COMMIT;");
+      } catch (error) {
+        this.#database.exec("ROLLBACK");
+        throw error;
+      }
+    }
+    if (version < 5) {
+      this.#database.exec("BEGIN IMMEDIATE");
+      try {
+        LocalNativeUserReviews.migrate(this.#database);
+        this.#database.exec("PRAGMA user_version = 5; COMMIT;");
       } catch (error) {
         this.#database.exec("ROLLBACK");
         throw error;
