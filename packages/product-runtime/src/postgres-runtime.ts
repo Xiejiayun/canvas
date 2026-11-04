@@ -104,8 +104,9 @@ import { createPlacementMutationHandler, isPlacementMutationRequest } from "./pl
 import { createArtifactMutationHandler, isArtifactMutationRequest } from "./artifact-mutation-handler.js";
 import { artifactLibraryRejection, createArtifactLibraryHandler, isArtifactLibraryRequest } from "./artifact-library-handler.js";
 import { authorizeArtifactLibraryRead } from "./artifact-library-authorization.js";
-import { PostgresNativeUserReviewStore } from "@societas/persistence-postgres";
+import { PostgresAppUserReviewStore, PostgresNativeUserReviewStore } from "@societas/persistence-postgres";
 import { createNativeUserReviewHandler, isNativeUserReviewRequest } from "./native-user-review-handler.js";
+import { createAppUserReviewHandler, isAppUserReviewRequest } from "./app-user-review-handler.js";
 import { admitNativeArtifactResources, ArtifactValidationError, parseNativeArtifactEditScope, validateScopedNativeArtifactEdit, type NativeArtifactCandidatePayload } from "@societas/editable-artifact-contracts";
 import { validatePosterFontSources } from "@societas/poster-core/node";
 import { createArtifactResourceHandler, isArtifactResourceRequest } from "./artifact-resource-handler.js";
@@ -1784,6 +1785,16 @@ export function createPostgresRuntimeComposition(
         }
         if (isCanvasCollectionRequest(raw)) return canvasCollection(authorized.identity.actorId)(raw);
         if (isNativeExportRequest(raw)) return createNativeExportHandler(nativeExports, nativeExportActor(authorized.identity))(raw);
+        if (isAppUserReviewRequest(raw)) {
+          const identity = authorized.identity;
+          return createAppUserReviewHandler(new PostgresAppUserReviewStore(resource.sql, {
+            async authorize(tx, actor, mode) {
+              if (mode === "write") await authorizeProjectWrite(tx, actor, identity, config.agentActorId);
+              else await authorizeArtifactLibraryRead(tx, actor, identity, config.agentActorId);
+            },
+          }), { tenantId: config.tenantId, projectId: config.projectId, actorId: identity.actorId, displayName: identity.displayName,
+            interactive: identity.authMethod === "google" || identity.authMethod === "development" && config.devAuthEnabled && config.nodeEnv !== "production" })(raw);
+        }
         if (isNativeUserReviewRequest(raw)) {
           const identity = authorized.identity;
           return createNativeUserReviewHandler(new PostgresNativeUserReviewStore(resource.sql, {
