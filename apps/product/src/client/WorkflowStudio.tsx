@@ -6,6 +6,7 @@ import {
   type CSSProperties,
 } from "react";
 import {
+  applyNodeChanges,
   Background,
   BackgroundVariant,
   Controls,
@@ -14,9 +15,11 @@ import {
   MiniMap,
   Position,
   ReactFlow,
+  useNodesState,
   type Connection,
   type Edge,
   type Node,
+  type NodeChange,
   type NodeProps,
   type ReactFlowInstance,
 } from "@xyflow/react";
@@ -33,6 +36,7 @@ import {
 } from "@societas/workflow-graph/client";
 import { BROWSER_ACTION_TYPES } from "@societas/browser-protocol";
 import { workflowRunStorageKey } from "./workspace-browser-cache";
+import { canonicalNodeChanges, preserveNodeMeasurements } from "./react-flow-adapter";
 import {
   AlertTriangle,
   Braces,
@@ -793,6 +797,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   const [busy, setBusy] = useState<WorkflowBusy>();
   const [error, setError] = useState<string>();
   const [modelError, setModelError] = useState<string>();
+  const [researchError, setResearchError] = useState<string>();
   const [run, setRun] = useState<WorkflowRunSnapshot>();
   const [events, setEvents] = useState<WorkflowRunEvent[]>([]);
   const [models, setModels] = useState<WorkflowModelRoute[]>([]);
@@ -824,7 +829,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
 
   useEffect(() => {
     let disposed = false;
-    // Model discovery must not prevent reading or cancelling an existing run.
+    // Optional catalogs must not prevent reading or cancelling an existing run.
     void api.listModels(projectId).then((configuration) => {
       if (disposed) return;
       setModels(configuration.models);
@@ -836,12 +841,17 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       setImageCapability({ enabled: false });
       setModelError(errorMessage(reason));
     });
-    void Promise.all([
-      api.listGraphs(projectId),
-      api.listResearchSources(projectId),
-    ]).then(([loaded, availableResearchSources]) => {
+    void api.listResearchSources(projectId).then((availableResearchSources) => {
       if (disposed) return;
       setResearchSources(availableResearchSources);
+      setResearchError(undefined);
+    }, (reason: unknown) => {
+      if (disposed) return;
+      setResearchSources([]);
+      setResearchError(errorMessage(reason));
+    });
+    void api.listGraphs(projectId).then((loaded) => {
+      if (disposed) return;
       setGraphs(loaded);
       setGraph(loaded[0]);
       setSelectedBlockId(loaded[0]?.blocks[0]?.blockId);
@@ -1166,15 +1176,22 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     finally { setBusy(undefined); }
   };
 
-  const blockStatuses = new Map(run?.blocks.map((block) => [block.blockId, block.status]) ?? []);
+  const blockStatuses = useMemo(() => new Map(run?.blocks.map((block) => [block.blockId, block.status]) ?? []), [run]);
   const blockLabels = new Map(graph?.blocks.map((block) => [block.blockId, block.label]) ?? []);
-  const nodes: WorkflowFlowNode[] = (graph?.blocks ?? []).map((block) => ({
+  const mappedNodes = useMemo<WorkflowFlowNode[]>(() => (graph?.blocks ?? []).map((block) => ({
     id: block.blockId,
     type: "workflowBlock",
     position: block.position,
     selected: block.blockId === selectedBlockId,
     data: { block, status: blockStatuses.get(block.blockId) ?? "pending" },
-  }));
+  })), [blockStatuses, graph, selectedBlockId]);
+  const [nodes, setNodes] = useNodesState<WorkflowFlowNode>(mappedNodes);
+  const onNodesChange = useCallback((changes: NodeChange<WorkflowFlowNode>[]) => {
+    setNodes((current) => applyNodeChanges(canonicalNodeChanges(changes), current));
+  }, [setNodes]);
+  // Restoring or polling a run must not discard React Flow's measured dimensions.
+  // Keep layout state local; the durable graph still owns block data and position.
+  useEffect(() => setNodes((current) => preserveNodeMeasurements(current, mappedNodes)), [mappedNodes, setNodes]);
   const flowEdges: Edge[] = (graph?.edges ?? []).map((edge) => ({
     id: edge.edgeId,
     source: edge.sourceBlockId,
@@ -1244,6 +1261,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     <section className="workflow-canvas" aria-label="Workflow graph canvas">
       {loading ? <div className="workflow-empty"><LoaderCircle className="spin" size={22} /><strong>Loading workflows</strong></div> : graph === undefined ? <div className="workflow-empty"><GitBranch size={28} /><strong>No workflow yet</strong><p>Create a durable graph with a starter Input block.</p><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />Create workflow</button></div> : <ReactFlow<WorkflowFlowNode, Edge>
         nodes={nodes}
+        onNodesChange={onNodesChange}
         edges={flowEdges}
         nodeTypes={WORKFLOW_NODE_TYPES}
         fitView
@@ -1273,7 +1291,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         onConnect={connect}
       ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} /><MiniMap pannable zoomable maskColor="rgb(226 232 240 / 55%)" nodeColor={(node) => blockStatuses.get(node.id) === "succeeded" ? "#34d399" : blockStatuses.get(node.id) === "failed" ? "#f87171" : blockStatuses.get(node.id) === "running" ? "#60a5fa" : "#94a3b8"} /><Controls showInteractive={false} /></ReactFlow>}
       <div className={`workflow-save-state${dirty ? " dirty" : ""}`}><i />{dirty ? "Unsaved changes" : graph === undefined ? "No graph" : `Saved · v${graph.version}`}</div>
-      {error === undefined && modelError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
+      {error === undefined && modelError === undefined && researchError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError ?? researchError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); setResearchError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
     </section>
     <aside className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} aria-label="Workflow inspector">
       {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} onChange={(block) => graph === undefined ? undefined : changeGraph(replaceBlock(graph, block))} onDelete={() => {

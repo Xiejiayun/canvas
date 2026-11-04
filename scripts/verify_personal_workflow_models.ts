@@ -1,6 +1,6 @@
 /** Real App -> HTTP -> encrypted account connection -> model HTTP -> PostgreSQL.
- * Google identity and model responses are controlled loopback fixtures. The one
- * model-discovery fault below is explicit; graph/run/account APIs remain real.
+ * Google identity and model responses are controlled loopback fixtures. The
+ * catalog faults below are explicit; graph/run/account APIs remain real.
  */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -61,7 +61,7 @@ async function main() {
   const modelAddress = modelServer.address(); assert.ok(modelAddress && typeof modelAddress !== "string");
   const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake",
     MODEL_CONNECTION_ENCRYPTION_KEY_FILE: keyFile, WORKER_IDLE_BACKOFF_MS: "30", RELAY_POLL_MS: "30", WORKFLOW_SCHEDULE_POLL_MS: "50" });
-  let backend = "", port = 0, modelDiscoveryUnavailable = false;
+  let backend = "", port = 0, modelDiscoveryUnavailable = false, researchCatalogUnavailable = false;
   let vite: ViteDevServer | undefined, browser: Browser | undefined;
   const unavailable = async () => { throw new Error("Live OAuth is outside this loopback acceptance."); };
   const auth: ProductAuthService = { publicConfig: () => ({ googleEnabled: false, developmentAuth: true, accessRestricted: true }),
@@ -69,7 +69,11 @@ async function main() {
     beginGoogleLogin: unavailable, completeGoogleLogin: unavailable, logout: async () => "", clearStateCookie: () => "" };
   const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) {
     const absent = async () => ({ statusCode: 404, body: {} });
-    const handlers: ProductApiHandlers = { workspace: input.workspaceHandler, workflowGraph: input.workflowGraphHandler,
+    const handlers: ProductApiHandlers = { workspace: async (raw, ...args) => {
+        const request = raw as { method: string; path: string };
+        if (researchCatalogUnavailable && request.method === "GET" && request.path.split("?", 1)[0]!.endsWith("/research-sources")) return { statusCode: 503, body: { rejection: { code: "research_sources_unavailable", message: "Research sources are unavailable. Reload the workflow to retry." } } };
+        return input.workspaceHandler(raw, ...args);
+      }, workflowGraph: input.workflowGraphHandler,
       workflowRun: async (raw, ...args) => {
         const request = raw as { method: string; path: string };
         if (modelDiscoveryUnavailable && request.method === "GET" && request.path.split("?", 1)[0]!.endsWith("/workflow-models")) return { statusCode: 503, body: { rejection: { code: "workflow_model_unavailable", message: "Your account model is unavailable. Check its connection and retry." } } };
@@ -80,7 +84,7 @@ async function main() {
     return { async listen() { backend = await server.listen({ host: "127.0.0.1", port }); port = Number(new URL(backend).port); }, close: () => server.close() };
   } }));
   let runtime = createRuntime();
-  const report: Record<string, unknown> = { status: "running", authentication: "controlled Google identity", model: "controlled loopback Responses HTTP", accountConnection: "real encrypted storage and credential resolution", persistence: "isolated PostgreSQL 16", faultInjection: "workflow-models returns 503 only during cancellation recovery" };
+  const report: Record<string, unknown> = { status: "running", authentication: "controlled Google identity", model: "controlled loopback Responses HTTP", accountConnection: "real encrypted storage and credential resolution", persistence: "isolated PostgreSQL 16", faultInjection: "workflow-models and research-sources each return 503 in separate cancellation recovery cases" };
   const checkpoint = async (stage: string) => { Object.assign(report, { stage, checkpointAt: new Date().toISOString() }); await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2)); console.log(`Personal workflows: ${stage}`); };
   async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${backend}${path}`, { method, headers: { "content-type": "application/json", origin: backend }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -150,27 +154,40 @@ async function main() {
     await page.close(); await runtime.stop(); runtime = createRuntime(); await runtime.start();
     page = await context.newPage(); watch(); await open();
     await page.getByText("Run complete", { exact: true }).waitFor();
+    await checkpoint("restart-awaiting-table-node");
     await page.locator('.react-flow__node[data-id="table"]').click();
     await page.locator(".workflow-table-output").getByText(releaseTask, { exact: true }).waitFor();
     assert.equal(modelRequests.length, 2, "Reopening loads persisted outputs without model execution.");
     await checkpoint("restart-restores-account-graph-and-run");
 
-    holdList = latch();
-    const cancelRunId = await runFromPage();
-    await until(async () => modelRequests.length === 3, "List request did not start");
-    modelDiscoveryUnavailable = true;
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page.getByText("Your account model is unavailable. Check its connection and retry.", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Cancel run", exact: true }).click();
-    holdList.release(); holdList = undefined;
-    await page.getByRole("region", { name: "Workflow run status" }).getByText("cancelled", { exact: true }).waitFor();
-    const cancelled = await api<{ snapshot: WorkflowRunSnapshot }>("GET", `${project}/workflow-runs/${encodeURIComponent(cancelRunId)}`);
-    assert.equal(cancelled.snapshot.status, "cancelled");
-    assert.ok(cancelled.snapshot.blocks.find(block => block.blockId === "list")!.attempts.every(attempt => attempt.outputs === undefined));
-    await page.screenshot({ path: resolve(output, "02-discovery-error-still-allows-cancel.png") });
-    await checkpoint("model-discovery-failure-keeps-history-and-cancel");
+    const cancelRunIds: string[] = [];
+    for (const catalog of ["model", "research"] as const) {
+      holdList = latch();
+      const cancelRunId = await runFromPage(); cancelRunIds.push(cancelRunId);
+      await until(async () => modelRequests.length === 2 + cancelRunIds.length, "List request did not start");
+      modelDiscoveryUnavailable = catalog === "model";
+      researchCatalogUnavailable = catalog === "research";
+      await checkpoint(`${catalog}-catalog-failure-awaiting-history`);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const failureMessage = catalog === "model" ? "Your account model is unavailable. Check its connection and retry." : "Research sources are unavailable. Reload the workflow to retry.";
+      await page.getByText(failureMessage, { exact: true }).waitFor();
+      await page.locator('.react-flow__node[data-id="list"]').waitFor();
+      assert.equal(await page.locator('select[name="workflow-graph"]').inputValue(), graph.graph.graphId);
+      await page.getByRole("button", { name: "Cancel run", exact: true }).click();
+      holdList.release(); holdList = undefined;
+      await page.getByRole("region", { name: "Workflow run status" }).getByText("cancelled", { exact: true }).waitFor();
+      await page.locator('.react-flow__node[data-id="list"]').waitFor();
+      await page.locator('.react-flow__node[data-id="table"]').waitFor();
+      const cancelled = await api<{ snapshot: WorkflowRunSnapshot }>("GET", `${project}/workflow-runs/${encodeURIComponent(cancelRunId)}`);
+      assert.equal(cancelled.snapshot.status, "cancelled");
+      assert.ok(cancelled.snapshot.blocks.find(block => block.blockId === "list")!.attempts.every(attempt => attempt.outputs === undefined));
+      await page.screenshot({ path: resolve(output, catalog === "model" ? "02-discovery-error-still-allows-cancel.png" : "03-research-error-still-allows-cancel.png") });
+      await checkpoint(`${catalog}-catalog-failure-keeps-history-and-cancel`);
+      modelDiscoveryUnavailable = false; researchCatalogUnavailable = false;
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.getByRole("region", { name: "Workflow run status" }).getByText("cancelled", { exact: true }).waitFor();
+    }
 
-    modelDiscoveryUnavailable = false;
     await api("DELETE", "/api/account/model-connection", { expectedVersion: 1 });
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByRole("region", { name: "Workflow run status" }).getByText("cancelled", { exact: true }).waitFor();
@@ -179,12 +196,24 @@ async function main() {
     await page.getByRole("region", { name: "Workflow run status" }).getByText("failed", { exact: true }).waitFor();
     const failed = await api<{ snapshot: WorkflowRunSnapshot }>("GET", `${project}/workflow-runs/${encodeURIComponent(failedRunId)}`);
     assert.equal(failed.snapshot.status, "failed");
-    assert.equal(modelRequests.length, 3, "Disconnected users must never fall back to service models.");
+    assert.equal(modelRequests.length, 4, "Disconnected users must never fall back to service models.");
     assert.deepEqual(errors, []); assert.deepEqual(modelErrors, []);
-    Object.assign(report, { status: "passed", runId, cancelRunId, failedRunId, modelRequestCount: modelRequests.length, csv: "release-owners.csv", liveInferenceVerified: false });
+    Object.assign(report, { status: "passed", runId, cancelRunIds, failedRunId, modelRequestCount: modelRequests.length, csv: "release-owners.csv", liveInferenceVerified: false });
     await checkpoint("personal-workflow-browser-acceptance-passed");
   } catch (error) {
     Object.assign(report, { status: "failed", error: error instanceof Error ? error.stack : String(error) });
+    if (browser) for (const context of browser.contexts()) for (const page of context.pages()) {
+      try {
+        report.workflowFailureState = await page.evaluate(`(() => {
+          const geometry = (element) => {
+            if (!element) return null;
+            const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
+            return { width: rect.width, height: rect.height, x: rect.x, y: rect.y, visibility: style.visibility, display: style.display, transform: style.transform, inlineStyle: element.getAttribute("style") };
+          };
+          return { canvas: geometry(document.querySelector(".workflow-canvas")), viewport: geometry(document.querySelector(".workflow-canvas .react-flow__viewport")), nodes: [...document.querySelectorAll(".workflow-canvas .react-flow__node")].map(node => ({ id: node.getAttribute("data-id"), ...geometry(node) })) };
+        })()`);
+      } catch (diagnosticError) { report.workflowDiagnosticError = String(diagnosticError); }
+    }
     await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2));
     if (browser) for (const context of browser.contexts()) for (const page of context.pages()) await page.screenshot({ path: resolve(output, "failure.png") }).catch(() => undefined);
     throw error;

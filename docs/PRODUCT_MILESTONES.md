@@ -256,9 +256,13 @@ disconnect/replacement, cancellation and competing membership demotion. Copilot
 tests cover isolated structured submission, permissions and cleanup. Actual App
 acceptance traverses the real HTTP/account/runtime/PostgreSQL pipeline, edits a
 List prompt, downloads CSV, reopens persisted output after runtime restart, and
-cancels a run while model discovery explicitly returns 503. Workflow deep links
-open the requested workspace, and model discovery errors no longer prevent graph
-or history loading. This script runs in the standard E2E gate. These checks do not
+cancels runs while model discovery and the research-source catalog separately
+return 503. Workflow deep links open the requested workspace. Both optional
+catalogs load independently, so their errors retain graph/history access and
+cancellation; failed catalog choices are cleared and the error stays explicit.
+Run restoration and status updates retain measured graph-node dimensions, so
+local layout does not disappear while durable task state changes.
+This script runs in the standard E2E gate. These checks do not
 establish live model output quality or Copilot entitlement. Full source and
 actual-merge gates remain required.
 
