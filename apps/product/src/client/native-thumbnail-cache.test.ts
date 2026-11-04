@@ -15,10 +15,42 @@ function native(revisionId = "r1", placementId = "A"): NativePrototype {
 }
 function memory() {
   const blobs = new Map<string, Blob>();
-  const store: NativeThumbnailStore = { read: vi.fn(async key => blobs.get(key)), write: vi.fn(async (key, blob) => { blobs.set(key, blob); }) };
+  const store: NativeThumbnailStore = { read: vi.fn(async key => blobs.get(key)), write: vi.fn(async (key, blob) => { blobs.set(key, blob); }), dispose: vi.fn() };
   return { blobs, store };
 }
 describe("immutable native thumbnail cache", () => {
+  it("releases its owned store once and ignores a late cache response after disposal", async () => {
+    let finish!: (value: Blob | undefined) => void;
+    const { store } = memory(), render = vi.fn(async () => png);
+    store.read = vi.fn(() => new Promise<Blob | undefined>(resolve => { finish = resolve; }));
+    const queue = new NativeThumbnailQueue(scope, port, store, render);
+    queue.request(native()); queue.dispose(); queue.dispose(); finish(undefined);
+    await Promise.resolve(); await Promise.resolve();
+    expect(store.dispose).toHaveBeenCalledOnce(); expect(render).not.toHaveBeenCalled(); expect(store.write).not.toHaveBeenCalled();
+  });
+  it("rebuilds an unreadable cached image from the saved source when explicitly retried", async () => {
+    const { store, blobs } = memory(), render = vi.fn(async () => png), queue = new NativeThumbnailQueue(scope, port, store, render);
+    blobs.set(nativeThumbnailKey(scope, native())!, new Blob([png], { type: "image/png" }));
+    try {
+      queue.request(native()); await vi.waitFor(() => expect(queue.get(queue.key(native())!).status).toBe("ready"));
+      expect(render).not.toHaveBeenCalled();
+      queue.rejectImage(native()); expect(queue.get(queue.key(native())!).status).toBe("error");
+      expect(queue.get(queue.key(native())!).url).toBeUndefined();
+      queue.retry(native()); await vi.waitFor(() => expect(queue.get(queue.key(native())!).status).toBe("ready"));
+      expect(render).toHaveBeenCalledOnce(); expect(store.read).toHaveBeenCalledOnce(); expect(store.write).toHaveBeenCalledOnce();
+    } finally { queue.dispose(); }
+  });
+  it("serializes renders across two different desktop session queues", async () => {
+    let active = 0, maximum = 0;
+    const render = vi.fn(async () => { active++; maximum = Math.max(maximum, active); await new Promise(resolve => setTimeout(resolve, 10)); active--; return png; });
+    const first = new NativeThumbnailQueue({ ...scope, desktopSessionId: "first" }, port, memory().store, render);
+    const second = new NativeThumbnailQueue({ ...scope, desktopSessionId: "second" }, port, memory().store, render);
+    try {
+      first.request(native()); second.request(native());
+      await vi.waitFor(() => { expect(first.get(first.key(native())!).status).toBe("ready"); expect(second.get(second.key(native())!).status).toBe("ready"); });
+      expect(render).toHaveBeenCalledTimes(2); expect(maximum).toBe(1);
+    } finally { first.dispose(); second.dispose(); }
+  });
   it("shares only the same resource revision and keeps earlier previews after saving a new revision", async () => {
     const { store, blobs } = memory(), render = vi.fn(async () => png), queue = new NativeThumbnailQueue(scope, port, store, render);
     try {
@@ -46,7 +78,7 @@ describe("immutable native thumbnail cache", () => {
     } finally { queue.dispose(); }
   });
   it("retains a visible cache warning and refuses invalid renderer output", async () => {
-    const store: NativeThumbnailStore = { read: async () => { throw new Error("Storage unavailable"); }, write: async () => { throw new Error("Storage full"); } };
+    const store: NativeThumbnailStore = { read: async () => { throw new Error("Storage unavailable"); }, write: async () => { throw new Error("Storage full"); }, dispose: vi.fn() };
     const queue = new NativeThumbnailQueue(scope, port, store, async () => png);
     const invalid = new NativeThumbnailQueue(scope, port, memory().store, async () => new Uint8Array([1, 2, 3]));
     try {

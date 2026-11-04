@@ -6,7 +6,9 @@ import { htmlDesignPages } from "./html-design-pages";
 import { htmlAppFrameState } from "./html-app-frame-state";
 import { prototypeDocumentForContext } from "./product-adapter";
 import { prototypePreviewHtml } from "./preview-html";
-import type { Prototype, Size, WorkspaceSnapshot } from "./model";
+import { isNativePrototype, type Prototype, type Size, type WorkspaceSnapshot } from "./model";
+import type { HomeNativeThumbnailResolver, HomePreviewIdentity } from "./native-home-preview";
+import { NativeCanvasThumbnail, type NativePreviewRetryListener } from "./NativeCanvasThumbnail";
 import "./canvas-thumbnail.css";
 
 interface ThumbnailPage extends Size {
@@ -17,8 +19,7 @@ interface ThumbnailPage extends Size {
   channel?: string;
 }
 
-function previewPages(prototypes: Prototype[], channel: string, prototypeKind?: Prototype["kind"]): ThumbnailPage[] {
-  const prototype = prototypes.find((item) => (prototypeKind === undefined || item.kind === prototypeKind) && (item.status === "draft" || item.status === "kept") && (item.kind !== "blank" || item.nodes.length > 0));
+function previewPages(prototype: Prototype | undefined, channel: string): ThumbnailPage[] {
   if (prototype === undefined) return [];
   if (prototype.kind === "diagram") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagramToSvg(prototype))}` }];
   if (prototype.kind === "blank") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, html: prototypePreviewHtml(prototype) }];
@@ -41,12 +42,15 @@ function previewPages(prototypes: Prototype[], channel: string, prototypeKind?: 
 }
 
 /** A read-only cover, using the same source and renderers as the open Canvas. */
-export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKind, prototypes, loadSessionPreview, locale = "en", activityLabel }: {
+export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKind, prototypes, workspaceIdentity, nativeThumbnailSource, onNativePreviewRetry, loadSessionPreview, locale = "en", activityLabel }: {
   sessionId: string;
   title: string;
   prototypeCount: number;
   prototypeKind?: Prototype["kind"];
   prototypes?: Prototype[];
+  workspaceIdentity?: HomePreviewIdentity;
+  nativeThumbnailSource?: HomeNativeThumbnailResolver;
+  onNativePreviewRetry?: NativePreviewRetryListener;
   locale?: "en" | "zh";
   activityLabel?: string;
   loadSessionPreview?(sessionId: string): Promise<WorkspaceSnapshot | undefined>;
@@ -57,7 +61,7 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
   const [failedPages, setFailedPages] = useState<ThumbnailPage[]>();
   const [visible, setVisible] = useState(false);
   const [available, setAvailable] = useState<Size>({ width: 300, height: 212 });
-  const [loaded, setLoaded] = useState<{ prototypes?: Prototype[]; failed?: boolean }>();
+  const [loaded, setLoaded] = useState<{ snapshot?: WorkspaceSnapshot; failed?: boolean }>();
   useEffect(() => {
     const element = container.current;
     if (element === null) return;
@@ -75,18 +79,22 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
     if (!visible || prototypes !== undefined || prototypeCount === 0 || loadSessionPreview === undefined) return;
     let cancelled = false;
     void loadSessionPreview(sessionId).then((snapshot) => {
-      if (!cancelled) setLoaded(snapshot === undefined ? { failed: true } : { prototypes: snapshot.prototypes });
+      if (!cancelled) setLoaded(snapshot === undefined ? { failed: true } : { snapshot });
     }, () => { if (!cancelled) setLoaded({ failed: true }); });
     return () => { cancelled = true; };
   }, [visible, sessionId, prototypeCount, prototypes, loadSessionPreview]);
-  const content = prototypes ?? loaded?.prototypes;
+  const content = prototypes ?? loaded?.snapshot?.prototypes;
+  const identity = prototypes === undefined ? loaded?.snapshot : workspaceIdentity;
+  const selected = content?.find(item => (prototypeKind === undefined || item.kind === prototypeKind) && (item.status === "draft" || item.status === "kept") && (item.kind !== "blank" || item.nodes.length > 0));
+  const nativeSource = useMemo(() => !visible || !isNativePrototype(selected) || selected.artifactRevisionId === undefined || identity === undefined
+    ? undefined : nativeThumbnailSource?.(sessionId, identity), [visible, selected, identity, nativeThumbnailSource, sessionId]);
   const preview = useMemo(() => {
     if (!visible || content === undefined) return { pages: [] };
-    try { return { pages: previewPages(content, channel, prototypeKind) }; }
+    try { return { pages: previewPages(selected, channel) }; }
     catch { return { pages: [], failed: true }; }
-  }, [visible, content, channel, prototypeKind]);
+  }, [visible, content, channel, selected]);
   const { pages } = preview;
-  const nativeKind = content?.find(item => (prototypeKind === undefined || item.kind === prototypeKind) && (item.status === "draft" || item.status === "kept") && (item.kind === "poster" || item.kind === "scene"))?.kind;
+  const nativeKind = isNativePrototype(selected) ? selected.kind : undefined;
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       for (const page of pages) {
@@ -115,8 +123,9 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
     ? { unavailable: "预览暂不可用", empty: "尚未生成 · 继续创作", loading: "正在加载预览…", pending: "预览准备中", activity: `${activityLabel} · 打开查看`, native: `${nativeKind === "poster" ? "海报" : "3D 场景"} · 打开查看` }
     : { unavailable: "Preview unavailable", empty: "Empty canvas", loading: "Loading preview…", pending: "No preview yet", activity: `${activityLabel} · Open to review`, native: `${nativeKind === "poster" ? "Poster" : "3D scene"} · Open to view` };
   const StatusIcon = status === "unavailable" ? ImageOff : status === "loading" ? LoaderCircle : status === "empty" ? PenLine : LayoutDashboard;
-  return <span ref={container} className={`recent-card-preview recent-card-preview-${pages[0]?.kind ?? "empty"}`} aria-hidden="true">
-    {pages.length === 0 || failedPages === pages ? <span className={`recent-card-preview-status recent-card-preview-status-${status}`}><StatusIcon size={24} /><span>{messages[status]}</span></span>
+  return <span ref={container} className={`recent-card-preview recent-card-preview-${nativeKind ?? pages[0]?.kind ?? "empty"}`} aria-hidden="true">
+    {nativeSource !== undefined && isNativePrototype(selected) ? <NativeCanvasThumbnail key={selected.artifactRevisionId} sessionId={sessionId} prototype={selected} source={nativeSource} locale={locale} onRetryAvailable={onNativePreviewRetry} />
+      : pages.length === 0 || failedPages === pages ? <span className={`recent-card-preview-status recent-card-preview-status-${status}`}><StatusIcon size={24} /><span>{messages[status]}</span></span>
       : <span className="recent-card-preview-fit" inert style={{ width: width * scale, height: height * scale }}>
         <span className="recent-card-preview-pages" style={{ width, height, transform: `scale(${scale})` }}>
           {pages.map((page, index) => <span className="recent-card-preview-page" key={page.id} style={{ width: page.width, height: page.height, left: index * stackOffset, top: index * stackOffset / 2, zIndex: pages.length - index }}>
