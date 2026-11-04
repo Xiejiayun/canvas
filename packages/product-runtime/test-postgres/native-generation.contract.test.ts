@@ -303,9 +303,11 @@ test("variant factual source reaches PNG review and survives rejection, source-h
     assert.equal(failed.statusCode, 502, JSON.stringify(failed.body)); assert.match(JSON.stringify(failed.body), /generation_native_quality_failed/);
     const saved = (await pool.query("SELECT generation_id,checkpoint FROM canvas_generation_run WHERE request->>'idempotencyKey'='factual-variant'")).rows[0];
     assert.equal(edits, 3); assert.equal(reviews, 3); assert.equal(saved.checkpoint.nativeReviewFailure.stage, "quality");
-    const advanced = await call("POST", "/artifact-mutations", { operation: "save", mutationId: "factual-source-advanced", clientTimestamp: now, expectedHeadRevisionId: revision.revisionId,
+    // Creation uses the server clock; edit after that saved revision, not the fixed seed timestamp.
+    const advancedAt = new Date(Date.parse(original.updatedAt) + 1).toISOString();
+    const advanced = await call("POST", "/artifact-mutations", { operation: "save", mutationId: "factual-source-advanced", clientTimestamp: advancedAt, expectedHeadRevisionId: revision.revisionId,
       target: { placementId: seeded.placement!.id, elementRevision: seeded.placement!.elementRevision, artifactId: revision.artifactId, revisionId: revision.revisionId },
-      document: applyNativeArtifactEditOperations(original, [{ type: "updateText", elementId: "headline", text: facts.replace("19:30", "20:00") }], scope, now), resources: [] });
+      document: applyNativeArtifactEditOperations(original, [{ type: "updateText", elementId: "headline", text: facts.replace("19:30", "20:00") }], scope, advancedAt), resources: [] });
     assert.equal(advanced.statusCode, 200, JSON.stringify(advanced.body));
     await runtime.stop(); recover = true; runtime = createRuntime(); await runtime.start();
     const resumed = await call("POST", `/generations/${saved.generation_id}/resume`, {});
