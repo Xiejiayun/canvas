@@ -176,17 +176,20 @@ Do not present every experimental output as equally mature.
 The browser model client invalidates its cached account connection on an actor
 change, including direct account switches and sign-out/sign-in cycles. An older
 read, probe, save or removal cannot repopulate or clear the next account's cache,
-return its settings as current, or continue a provider switch after saving.
+return its settings as current, or invoke its client provider-switch callback.
 Repeated renders of the same account retain active requests and connection state.
 Within one account, late reads, probes and mutation receipts also cannot restore
 an older cached connection over a newer save or removal.
-Server authentication and optimistic version checks remain the write boundary.
+Server authentication, a fresh connection probe on save and optimistic version
+checks remain the write boundary.
 
 Each opening of model settings has a fresh draft and verification state. Loading,
 testing and saving lock the editable connection fields. Closing remains available;
 late results cannot overwrite a reopened draft, notify its parent of a save, or
-start a delayed Copilot deactivation. A submitted save may still commit, which the
-dialog explains; reopening reads persisted settings rather than claiming cancellation.
+start a delayed client-side Copilot deactivation. A submitted account save may
+still commit and update that account's selected provider on the server. The dialog
+explains that submitted changes may continue; reopening reads persisted settings
+rather than claiming cancellation.
 
 Acceptance covers reordered account reads/writes and a local HTTP/browser scenario
 with held probes and saves, close/reopen, exact-input locking, changed-draft
