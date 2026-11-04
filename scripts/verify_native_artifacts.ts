@@ -134,9 +134,13 @@ async function main() {
       await page.locator(`[data-prototype="${placement}"]`).getByRole("button", { name: "Open Poster", exact: true }).click();
       await page.getByTestId("poster-editor").waitFor({ timeout: 60_000 });
     };
-    const closeEditor = async () => { await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "关闭", exact: true }).click(); await page.locator(".native-artifact-host").waitFor({ state: "detached" }); };
+    const expectSaveBadge = async (dirty: boolean) => {
+      await page.waitForFunction(expected => window.document.querySelector(".sync-badge")?.textContent === expected, dirty ? "Canvas savedEditor unsaved" : "Canvas saved");
+    };
+    const closeEditor = async () => { await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "关闭", exact: true }).click(); await page.locator(".native-artifact-host").waitFor({ state: "detached" }); await expectSaveBadge(false); };
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await page.locator('[data-prototype="scene-A"]').waitFor({ timeout: 120_000 });
+    await expectSaveBadge(false);
     await page.screenshot({ path: resolve(output, "01-mixed-canvas.png") });
     await openScene("scene-A");
     const triangle = triangleFixture().bytes;
@@ -146,8 +150,11 @@ async function main() {
     await page.getByRole("button", { name: `选择 ${originalName}`, exact: true }).click();
     await page.getByLabel("对象名称", { exact: true }).fill("Durable scene revision 2");
     await page.getByRole("button", { name: "聚焦选中 F", exact: true }).click();
+    await expectSaveBadge(true);
+    await page.screenshot({ path: resolve(output, "01b-unsaved-scene-status.png") });
     await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存并保留旧版", exact: true }).click();
     const afterSave = await until(read, value => value.prototypes.find(item => item.elementId === "scene-A")?.revision.revisionId !== initialRevision.revisionId, "Scene A advances");
+    await expectSaveBadge(false);
     const saved = afterSave.prototypes.find(item => item.elementId === "scene-A")!.revision;
     assert.equal(afterSave.prototypes.length, 4);
     assert.equal(afterSave.prototypes.find(item => item.elementId === "scene-B")!.revision.revisionId, initialRevision.revisionId);
@@ -166,6 +173,7 @@ async function main() {
     await openScene("scene-A");
     await page.getByRole("button", { name: "选择 Recovered unsaved scene", exact: true }).click();
     assert.equal(await page.getByLabel("对象名称", { exact: true }).inputValue(), "Recovered unsaved scene");
+    await expectSaveBadge(true);
     assert.equal((await read()).prototypes.find(item => item.elementId === "scene-A")!.revision.revisionId, saved.revisionId);
     await closeEditor();
     await checkpoint("opaque-local-recovery-survives-browser-reload");
@@ -178,6 +186,7 @@ async function main() {
     await openScene("scene-A");
     await page.getByRole("button", { name: "选择 Triangle", exact: true }).waitFor();
     await page.getByRole("button", { name: "选择 Durable scene revision 2", exact: true }).waitFor();
+    await expectSaveBadge(false);
     await closeEditor();
     await openScene("scene-B");
     assert.equal(await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).count(), 0);
@@ -199,8 +208,11 @@ async function main() {
     assert.equal(await page.getByTestId("scene-editor").count(), 0);
     await page.getByLabel("页面名称", { exact: true }).fill("Durable Poster page");
     await page.locator(".canvas-poster-editor").focus();
+    await expectSaveBadge(true);
     await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).click();
     await until(read, value => value.prototypes.find(item => item.elementId === "poster-P")?.revision.revisionId !== posterCreated.revision!.revisionId, "Poster save commits");
+    await expectSaveBadge(false);
+    await checkpoint("workspace-save-status-follows-drafts-and-durable-revisions");
     await page.screenshot({ path: resolve(output, "02-poster-editor.png") });
     await closeEditor();
     await page.getByRole("button", { name: "Project resources", exact: true }).first().click();
@@ -223,6 +235,7 @@ async function main() {
     await page.getByRole("button", { name: "聚焦选中 F", exact: true }).click();
     await page.getByRole("button", { name: "从已保存版本创建海报", exact: true }).click();
     await page.getByTestId("poster-editor").waitFor({ timeout: 60_000 });
+    await expectSaveBadge(false);
     await page.getByText("场景来源 · 固定版本", { exact: true }).click();
     await page.locator(`[data-source-revision="${saved.revisionId}"]`).waitFor();
     const convertedWorkspace = await until(read, value => value.prototypes.length === 6, "Scene-derived Poster is placed");

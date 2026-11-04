@@ -14,7 +14,7 @@
       "path": "src/editor.tsx",
       "originalPath": "provenance/upstream/src/editor.tsx.source",
       "sourceSha256": "e10143423a0c9ea54bf4c5d99f4efe9d263f92b35ce3750bf21fa22734b7378d",
-      "adaptedSha256": "36a4efcd88dbacc10874c88936c7fb52c5389df7db11016424de3b80dcb86578"
+      "adaptedSha256": "92afa2ce91eb2f168bc5f13e072ece3bfa18fb5d488f47cc969ecf15cc30182a"
     },
     {
       "sourcePath": "packages/view-scene/src/object-tree.tsx",

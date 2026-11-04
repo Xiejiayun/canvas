@@ -98,13 +98,21 @@ test('real encode-stage GL loss recovers once through authenticated HTTP from th
   const input = nativeRequest(fixture.document, selection, fixture.resources);
   const first = await h.http(input); assert.equal(first.status, 200);
   const baseline = await first.json();
+  // A real baseline may itself recover from a driver context loss. Measure the
+  // injected failure separately so its two-attempt limit remains exact.
+  const before = { ...h.counts(), inputs: h.inputs.length, warnings: h.warnings.length };
+  assert.ok(before.opened === 1 || before.opened === 2, 'baseline has at most one recovery');
+  assert.equal(before.closed, before.opened);
+  assert.equal(before.losses, 0);
+  assert.equal(before.warnings, before.opened - 1);
+  assert.deepEqual(h.inputs, Array.from({ length: before.opened }, () => input));
   h.faults.push('loss', undefined);
   const recovered = await h.http(input); assert.equal(recovered.status, 200);
   assert.deepEqual(await recovered.json(), baseline, 'recovery preserves bytes, metadata and fixed-source hashes');
-  assert.deepEqual(h.inputs, [input, input, input], 'both attempts receive identical document, options and actual GLB bytes');
-  assert.deepEqual(h.counts(), { opened: 3, closed: 3, losses: 1 });
-  assert.equal(h.warnings.length, 1);
-  const warning = JSON.parse(h.warnings[0]!);
+  assert.deepEqual(h.inputs.slice(before.inputs), [input, input], 'both attempts receive identical document, options and actual GLB bytes');
+  assert.deepEqual(h.counts(), { opened: before.opened + 2, closed: before.closed + 2, losses: 1 });
+  assert.equal(h.warnings.length, before.warnings + 1);
+  const warning = JSON.parse(h.warnings[before.warnings]!);
   assert.deepEqual(Object.keys(warning).sort(), ['diagnostics', 'event', 'failedAttempt', 'maximumAttempts', 'renderId']);
   assert.equal(warning.event, 'native_scene_png_context_loss_recovery');
   assert.equal(warning.renderId, input.renderId); assert.equal(warning.failedAttempt, 1); assert.equal(warning.maximumAttempts, 2);
