@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent } from "react";
-import { ArrowRight, ArrowUpRight, House, ImagePlus, Layers, LayoutGrid, LoaderCircle, LogOut, Menu, PanelsTopLeft, Plus, Search, Settings2, Smartphone, Star, Trash2, Workflow, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, House, ImagePlus, Layers, LayoutGrid, LoaderCircle, LogOut, Menu, PanelsTopLeft, Plus, RefreshCw, Search, Settings2, Smartphone, Star, Trash2, Workflow, X } from "lucide-react";
 import { version as canvasVersion } from "../../../../package.json";
 import type { AuthUser } from "./auth-client";
 import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { CanvasThumbnail } from "./CanvasThumbnail";
+import type { HomeNativeThumbnailResolver } from "./native-home-preview";
+import type { NativePreviewRetryListener } from "./NativeCanvasThumbnail";
 import { CanvasDeleteDialog } from "./CanvasDeleteDialog";
 import { GenerationImageAttachments, type GenerationImageAttachmentsProps } from "./GenerationImageAttachments";
 import { GenerationOutputControl, type GenerationOutputChoice } from "./GenerationPurposeControl";
@@ -31,6 +33,7 @@ export interface HomePageProps {
   sessionsMessage?: string;
   onReloadSessions?(): void;
   loadSessionPreview?(sessionId: string): Promise<WorkspaceSnapshot | undefined>;
+  nativeThumbnailSource?: HomeNativeThumbnailResolver;
   openingSession?: boolean;
   images?: GenerationImageAttachment[];
   onImagesChange?(images: GenerationImageAttachment[]): void;
@@ -58,7 +61,7 @@ export function HomePage(props: HomePageProps) {
   return <HomeScreen key={scope} {...props} preferenceScope={scope} />;
 }
 
-function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession, authUser, onSignOut, sessions, activeSessionId, onNewSession, onOpenSettings, modelConfigured, onConnectGoogle, sessionsLoading = false, sessionsMessage, onReloadSessions, loadSessionPreview, openingSession = false, images = [], onImagesChange, onImagesBusyChange, imageUpload, imagesBusy = false, purpose = "auto", onPurposeChange, preferenceScope }: HomePageProps & { preferenceScope: string }) {
+function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession, authUser, onSignOut, sessions, activeSessionId, onNewSession, onOpenSettings, modelConfigured, onConnectGoogle, sessionsLoading = false, sessionsMessage, onReloadSessions, loadSessionPreview, nativeThumbnailSource, openingSession = false, images = [], onImagesChange, onImagesBusyChange, imageUpload, imagesBusy = false, purpose = "auto", onPurposeChange, preferenceScope }: HomePageProps & { preferenceScope: string }) {
   const [view, setView] = useState<LibraryView>("home");
   const [category, setCategory] = useState<HomeCategory>("all");
   const [query, setQuery] = useState("");
@@ -68,6 +71,15 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession,
   const [deleteTarget, setDeleteTarget] = useState<HomeSession>();
   const [metadata, setMetadata] = useState<Record<string, ReturnType<typeof canvasCategoryCounts> | null>>({});
   const [previewAttempts, setPreviewAttempts] = useState<Record<string, number>>({});
+  const [nativePreviewRetries, setNativePreviewRetries] = useState<Record<string, () => void>>({});
+  const onNativePreviewRetry = useCallback<NativePreviewRetryListener>((sessionId, retry) => {
+    setNativePreviewRetries(previous => {
+      if (previous[sessionId] === retry) return previous;
+      const next = { ...previous };
+      if (retry === undefined) delete next[sessionId]; else next[sessionId] = retry;
+      return next;
+    });
+  }, []);
   const previewRequests = useRef(new Map<string, Promise<WorkspaceSnapshot | undefined>>());
   const mounted = useRef(true);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -202,7 +214,7 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession,
           const matchingCount = category !== "all" && knownCategories.length > 1 ? categoryCounts?.[category] : undefined;
           const kindLabel = matchingCount !== undefined ? `含 ${matchingCount} 个${category === "app" ? " App" : categoryLabels[category]}` : knownCategories.length === 1 ? categoryLabels[knownCategories[0]!] : knownCategories.length > 1 ? "混合内容" : undefined;
           const activityLabel = canvasActivityLabel(session.generationActivity);
-          return <article className="home-project" key={session.sessionId}><button className="home-recent-card" type="button" title={session.title} disabled={openingSession} onClick={() => onOpenSession(session.sessionId)}><CanvasThumbnail key={`${previewKey(session)}:${previewAttempts[previewKey(session)] ?? 0}`} sessionId={session.sessionId} title={session.title} prototypeCount={session.prototypeCount} activityLabel={activityLabel} prototypeKind={category === "all" ? undefined : category === "app" ? "mobile" : category} locale="zh" prototypes={currentPreviewReady && session.prototypeCount === state.prototypes.length && session.sessionId === currentSessionId ? state.prototypes : undefined} loadSessionPreview={loadSessionPreview === undefined ? undefined : loadPreview} /><span className="recent-card-copy"><strong>{compactCanvasTitle(session.title)}</strong><span className="recent-card-meta">{kindLabel === undefined ? null : <><span>{kindLabel}</span><span aria-hidden="true">·</span></>}<span>{session.prototypeCount === 0 ? activityLabel === undefined ? "尚未生成" : "暂无成品" : `${matchingCount === undefined ? "" : "共 "}${session.prototypeCount} 个作品`}</span>{canvasUpdatedLabel(session.updatedAt) === "" ? null : <><span aria-hidden="true">·</span><time dateTime={session.updatedAt}>{canvasUpdatedLabel(session.updatedAt)}</time></>}</span>{activityLabel === undefined ? null : <span className="recent-card-activity">{activityLabel}</span>}</span></button><div className="home-project-actions"><button type="button" className="home-favorite" aria-pressed={favorites.includes(session.sessionId)} aria-label={`${favorites.includes(session.sessionId) ? "取消收藏" : "收藏"} ${compactCanvasTitle(session.title)}`} onClick={() => toggleFavorite(session.sessionId)}><Star size={16} aria-hidden="true" /></button>{onDeleteSession === undefined ? null : <button type="button" className="home-delete" aria-label={`删除 ${compactCanvasTitle(session.title)}`} title="删除画布" disabled={openingSession} onClick={() => setDeleteTarget(session)}><Trash2 size={16} aria-hidden="true" /></button>}</div></article>;
+          return <article className="home-project" key={session.sessionId}><button className="home-recent-card" type="button" title={session.title} disabled={openingSession} onClick={() => onOpenSession(session.sessionId)}><CanvasThumbnail key={`${previewKey(session)}:${previewAttempts[previewKey(session)] ?? 0}`} sessionId={session.sessionId} title={session.title} prototypeCount={session.prototypeCount} activityLabel={activityLabel} prototypeKind={category === "all" ? undefined : category === "app" ? "mobile" : category} locale="zh" nativeThumbnailSource={nativeThumbnailSource} onNativePreviewRetry={onNativePreviewRetry} workspaceIdentity={state.projectId === undefined ? undefined : { projectId: state.projectId, boardId: state.boardId }} prototypes={currentPreviewReady && session.prototypeCount === state.prototypes.length && session.sessionId === currentSessionId ? state.prototypes : undefined} loadSessionPreview={loadSessionPreview === undefined ? undefined : loadPreview} /><span className="recent-card-copy"><strong>{compactCanvasTitle(session.title)}</strong><span className="recent-card-meta">{kindLabel === undefined ? null : <><span>{kindLabel}</span><span aria-hidden="true">·</span></>}<span>{session.prototypeCount === 0 ? activityLabel === undefined ? "尚未生成" : "暂无成品" : `${matchingCount === undefined ? "" : "共 "}${session.prototypeCount} 个作品`}</span>{canvasUpdatedLabel(session.updatedAt) === "" ? null : <><span aria-hidden="true">·</span><time dateTime={session.updatedAt}>{canvasUpdatedLabel(session.updatedAt)}</time></>}</span>{activityLabel === undefined ? null : <span className="recent-card-activity">{activityLabel}</span>}</span></button>{nativePreviewRetries[session.sessionId] === undefined ? null : <button type="button" className="home-preview-retry" aria-label={`重新生成预览 ${compactCanvasTitle(session.title)}`} onClick={nativePreviewRetries[session.sessionId]}><RefreshCw size={14} aria-hidden="true" />重新生成预览</button>}<div className="home-project-actions"><button type="button" className="home-favorite" aria-pressed={favorites.includes(session.sessionId)} aria-label={`${favorites.includes(session.sessionId) ? "取消收藏" : "收藏"} ${compactCanvasTitle(session.title)}`} onClick={() => toggleFavorite(session.sessionId)}><Star size={16} aria-hidden="true" /></button>{onDeleteSession === undefined ? null : <button type="button" className="home-delete" aria-label={`删除 ${compactCanvasTitle(session.title)}`} title="删除画布" disabled={openingSession} onClick={() => setDeleteTarget(session)}><Trash2 size={16} aria-hidden="true" /></button>}</div></article>;
         })}</div> : sessionsLoading || loadingCategories || sessionsMessage !== undefined ? null : <div className="home-empty"><span className="home-empty-icon">{normalizedQuery ? <Search size={27} /> : view === "favorites" ? <Star size={27} /> : <ImagePlus size={27} />}</span><h3>{normalizedQuery ? "没有找到匹配的画布" : view === "favorites" ? "把常用画布放在手边" : availableSessions.length > 0 ? "这个类型下还没有作品" : "第一个想法，从这里开始"}</h3><p>{normalizedQuery ? "试试其他关键词，或查看全部画布。" : view === "favorites" ? "点击画布旁的星标，下次更快找到它。" : availableSessions.length > 0 ? "切换其他类型，继续发现你的作品。" : "描述你想创作的内容，生成的作品会保存在这里。"}</p><button type="button" onClick={() => availableSessions.length > 0 ? navigate("all") : focusComposer()}>{availableSessions.length > 0 ? "查看全部画布" : "开始一个想法"}<ArrowRight size={15} aria-hidden="true" /></button></div>}
       </section>
       <footer className="home-footer"><span>每个想法，都可以继续生长。</span><span>Canvas v{canvasVersion}</span></footer>

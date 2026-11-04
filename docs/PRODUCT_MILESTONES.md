@@ -21,9 +21,37 @@ receipt establishes the exact verified commit; this document is not a CI receipt
 - Acceptance: real PostgreSQL, server crash/restart, homepage discovery, reopening,
   checkpoint resume, unchanged saved page bytes, one final artifact, clean reload,
   account/project isolation, browser layout and required local CI.
-- Desktop SQLite recovery and cloud continuity need separate acceptance. Native
-  library covers currently identify the artifact and open it; rendered native
-  covers are a follow-up, not a claim of this milestone.
+- Desktop SQLite recovery and cloud continuity need separate acceptance. This
+  milestone covers discovery; native rendered covers are tracked separately below.
+
+### Recognizable native Home covers (implementation in validation)
+
+Home renders the first eligible saved Poster or Scene with the same native PNG
+renderer as Canvas, including uploaded fonts/images and imported GLBs. Category
+filtering, the fallback label and the rendered cover select the same artifact.
+Returning users can recognize and reopen saved work without first opening its
+editor. A successful older cover does not hide failed or interrupted generation.
+
+Visible cards load previews lazily. Rendering is globally serialized, releases
+its temporary native renderer, and caches disposable PNGs by actor, project,
+desktop session and immutable artifact revision. Each desktop card reads its own
+session's resources; Web reads retain project/revision authorization. No editor
+or permanent WebGL surface lives inside the Home card.
+Unmounting also closes the queue's IndexedDB connection, including one that
+finishes opening after disposal; previously saved PNGs remain available.
+
+Unreadable resources and damaged images show an unavailable preview with a
+keyboard-accessible retry outside the card button. Retry renders from the saved
+source instead of rereading a damaged cached image. Unavailable local caching
+still permits a real preview and explains that it will be recreated next time.
+
+Acceptance covers actual native rendering, visible-only resource reads, revision
+changes, mixed-category selection, keyboard open/retry, corrupted and unavailable
+cache paths, account/project isolation and narrow layouts. Real App/HTTP/
+PostgreSQL and offline Electron/preload/SQLite checks cover saved resources,
+navigation and restart. Controlled documents establish fidelity to saved content,
+not generated design quality or human acceptance. Clean-source and actual-merge
+local gates remain required; this does not add cross-device preview sync.
 
 ## M2a — Check native rendering and retain rejected work (implemented)
 
