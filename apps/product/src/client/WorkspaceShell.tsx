@@ -36,12 +36,13 @@ import type { GenerationImageAttachment } from "./generation-image-attachments";
 import { DiagramRevisionDownload } from "./DiagramRevisionDownload";
 import { GenerationInteractionCard, type PendingGenerationInteraction } from "./GenerationInteractionCard";
 import { GenerationActivity } from "./GenerationActivity";
+import { generationCompletion, type GenerationCompletionKind } from "./generation-completion";
 import { nextClientId } from "./client-id";
 import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
 import { isCanvasDesktop } from "./desktop-runtime";
 import { InfiniteCanvas } from "./InfiniteCanvas";
 import { CanvasBrandIcon } from "./CanvasBrandIcon";
-import { isNativePrototype, isHistoricalPrototype, isHtmlPrototype, prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type PromptScope, type Prototype, type UiNode } from "./model";
+import { isNativePrototype, isHistoricalPrototype, isHtmlPrototype, prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type ConversationEntry, type PromptScope, type Prototype, type UiNode } from "./model";
 import { NativeArtifactHost } from "./NativeArtifactHost";
 import { NativeArtifactPreview } from "./NativeArtifactPreview";
 import { NativeArtifactThumbnails } from "./NativeArtifactThumbnails";
@@ -338,28 +339,41 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   </form>;
 }
 
+function GenerationCompletionIcon({ kind }: { kind: GenerationCompletionKind }) {
+  if (kind === "review") return <UserRound size={14} />;
+  if (kind === "complete") return <Check size={14} />;
+  if (kind === "stopped") return <X size={14} />;
+  if (kind === "incomplete") return <Circle size={14} />;
+  return <TriangleAlert size={14} />;
+}
+
+function GenerationCompletionSummary({ progress }: { progress: ConversationEntry["generationProgress"] }) {
+  const completion = generationCompletion({ steps: progress?.steps ?? [], warnings: progress?.warnings });
+  return <><GenerationCompletionIcon kind={completion.kind} />{completion.label}</>;
+}
+
 function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationWarnings" | "generationLabel" | "generationTools" | "generationActivity" | "generationStartedAt" | "generationUpdatedAt" | "generationRecovery"> }) {
   const steps = prototype.generationSteps ?? [];
   const completed = steps.filter((step) => step.status === "complete").length;
   const skipped = steps.filter((step) => step.status === "skipped").length;
-  const warnings = prototype.generationWarnings ?? [];
-  const hasWarnings = warnings.length > 0 || skipped > 0;
-  const manual = warnings.some(warning => warning.code === "generation_native_manual_takeover");
+  const completion = generationCompletion({ steps, warnings: prototype.generationWarnings });
+  const { warnings } = completion;
   const working = prototype.status === "generating";
   const checking = !working && prototype.generationRecovery?.status === "running";
-  const failed = !checking && (prototype.status === "failed" || prototype.status === "interrupted");
-  const statusLabel = checking ? "Checking generation" : failed ? "Generation stopped" : working ? "Working" : manual ? "Saved for manual editing" : hasWarnings ? "Completed with warnings" : "Completed";
-  const label = prototype.generationLabel ?? (working && steps.length === 0 ? "Analyzing your request" : undefined);
+  const failed = !checking && (prototype.status === "failed" || prototype.status === "interrupted" || !working && completion.kind === "stopped");
+  const statusLabel = checking ? "Checking generation" : failed ? "Generation stopped" : working ? "Working" : completion.label;
+  const label = working || checking || failed ? prototype.generationLabel ?? (working && steps.length === 0 ? "Analyzing your request" : undefined) : undefined;
   const showLabel = Boolean(label) && label !== statusLabel && !steps.some((step) => step.label === label);
   if (steps.length === 0 && !showLabel && warnings.length === 0 && (prototype.generationTools?.length ?? 0) === 0 && (prototype.generationSources?.length ?? 0) === 0) return null;
   return <section className={`codex-progress${failed ? " failed" : working ? " running" : ""}`} aria-live="polite">
-    {steps.length === 0 && warnings.length === 0 ? null : <header><span className="codex-progress-mark" aria-hidden="true">{checking ? <History size={14} /> : failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : hasWarnings ? <TriangleAlert size={14} /> : <Check size={14} />}</span><div><strong>{statusLabel}</strong>{steps.length === 0 ? null : <small>{completed} of {steps.length} steps complete{skipped === 0 ? null : ` · ${skipped} skipped`}</small>}</div></header>}
+    {steps.length === 0 && warnings.length === 0 ? null : <header><span className="codex-progress-mark" aria-hidden="true">{checking ? <History size={14} /> : failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : <GenerationCompletionIcon kind={completion.kind} />}</span><div><strong>{statusLabel}</strong>{steps.length === 0 ? null : <small>{completed} of {steps.length} steps complete{skipped === 0 ? null : ` · ${skipped} skipped`}</small>}</div></header>}
     {steps.length === 0 ? null : <ol>{steps.map((step) => <li key={step.id} className={step.status === "active" && !working ? "pending" : step.status}>
       <span aria-hidden="true">{step.status === "complete" ? <Check size={13} /> : step.status === "skipped" ? <Minus size={13} /> : step.status === "active" && working ? <LoaderCircle size={13} /> : step.status === "failed" ? <X size={13} /> : <Circle size={10} />}</span>
       <span>{step.label}{step.status === "skipped" ? <small className="generation-step-skipped">Skipped</small> : null}</span>
     </li>)}</ol>}
     {showLabel ? <p>{label}</p> : null}
     {warnings.length === 0 ? null : <div className="generation-warnings" role="status" aria-label="Generation warnings"><strong>Generation warnings</strong><ul>{warnings.map((warning, index) => <li key={`${warning.code}:${warning.stepId ?? "run"}:${index}`}>{warning.message}</li>)}</ul></div>}
+    {!completion.reviewRequired ? null : <div className="generation-review-notice" role="status" aria-label="Review before use"><strong>Review before use</strong><p>AI image review passed. Check the content and layout before using this draft. Your final acceptance is still needed; factual accuracy and physical dimensions are not certified.</p></div>}
     <GenerationActivity prototype={prototype} />
     {(prototype.generationTools?.length ?? 0) === 0 ? null : <details className="generation-tools"><summary>Recent tool activity</summary><ul>{prototype.generationTools!.slice(-12).map((tool) => <li key={tool.id} className={tool.status}><span>{tool.label}</span><small>{tool.status}</small></li>)}</ul></details>}
     {(prototype.generationSources?.length ?? 0) === 0 ? null : <div className="generation-sources"><strong>Sources</strong><ul>{prototype.generationSources!.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul></div>}
@@ -519,7 +533,7 @@ export function CanvasAssistant({ generationImageUpload, generationInteractions 
         <div className="assistant-day"><time dateTime={activityAt} title={activityDate === undefined ? undefined : UI_DATE_TIME_FORMATTER.format(activityDate)}>{activityDay}</time></div>
         {messages.map((message) => message.role === "user"
           ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
-          : <details className="assistant-review" key={message.id} open><summary><span>{message.role === "system" ? <><TriangleAlert size={14} />Needs attention</> : (message.generationProgress?.warnings?.length ?? 0) > 0 || message.generationProgress?.steps.some((step) => step.status === "skipped") ? <><TriangleAlert size={14} />{message.generationProgress?.warnings?.some(warning => warning.code === "generation_native_manual_takeover") ? "Saved for manual editing" : "Completed with warnings"}</> : <><Check size={14} />Completed</>}</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools, generationWarnings: message.generationProgress.warnings }} />}</details>)}
+          : <details className="assistant-review" key={message.id} open><summary><span>{message.role === "system" ? <><TriangleAlert size={14} />Needs attention</> : <GenerationCompletionSummary progress={message.generationProgress} />}</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools, generationWarnings: message.generationProgress.warnings }} />}</details>)}
         {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? "Generation stopped" : "Working"}</span><span>{(activeGeneration.generationSteps?.length ?? 0) > 0 ? `${activeGeneration.generationSteps!.length} steps` : null}<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
         {recoveredGenerations.map((prototype) => <details className="assistant-review" key={prototype.id} open>
           <summary><span><History size={14} />{prototype.generationRecovery!.status === "running" ? "Generation in progress" : prototype.generationRecovery!.status === "failed" ? "Generation failed" : "Generation interrupted"}</span><ChevronDown size={13} /></summary>

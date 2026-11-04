@@ -163,6 +163,28 @@ loading; it neither proves the cause of the earlier intermittent transport
 failure nor certifies the entire creation journey. Complete source and merged
 gates remain required.
 
+### Distinguish ready drafts from generation warnings (implementation in validation)
+
+Native results with all four recorded checks complete and only a human-review
+reminder show **Ready for your review**. The reminder remains visible separately
+from warnings and does not record or imply the user's acceptance. A model-review
+notice without its completed checks cannot claim a passed review.
+
+Progress projections, completed chat history and reloaded work use one terminal
+state rule. Real limitations and skipped work retain warnings; failed and pending
+checks remain stopped or incomplete. Manual takeover stays **Saved for manual
+editing** with its unfinished checks. A cached display label cannot override the
+recorded task outcome.
+
+Acceptance covers missing/failed/skipped/active checks, mixed warnings, manual
+takeover, reducer completion and restored history, plus the actual App's keyboard
+disclosure and narrow-layout/reload behavior with recorded-progress fixtures.
+The native-artifact and recovery acceptance scripts additionally check terminal
+review notices through real HTTP generation, PostgreSQL persistence and browser
+reload, including retained failed checks after manual takeover. Their controlled
+models do not establish live model quality or human acceptance.
+Complete source and actual-merge local gates remain required.
+
 ### Native variants from saved sources (implementation in validation)
 
 Web **2 variants** starts Poster and Scene alternatives from the selected saved
