@@ -301,9 +301,11 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
     setPrompt((value) => value.replace(/@[^@\s]*$/u, `@${prototype.title} `));
     inputRef.current?.focus();
   };
+  // Enter and native form submission must honor the same readiness as the button.
+  const submitDisabled = readOnly || imagesBusy || prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (readOnly || imagesBusy || prompt.trim() === "") return;
+    if (submitDisabled) return;
     onPrompt({ prompt: prompt.trim(), artifactReferences: resolvedReferences, ...(artifactKind === undefined ? {} : { artifactKind }), ...(purpose === "auto" ? {} : { purpose }), ...(images.length === 0 ? {} : { referenceImages: images }) });
     setImages([]);
     setPrompt("");
@@ -313,8 +315,12 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   };
   return <form className="canvas-chatbox" onSubmit={submit}>
     <div className="chatbox-input">
-      <textarea ref={inputRef} name="canvas-prompt" autoComplete="off" rows={3} value={prompt} readOnly={readOnly} onFocus={() => { if (optionsRef.current !== null) optionsRef.current.open = false; }} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) event.currentTarget.form?.requestSubmit(); }} placeholder={readOnly ? "This workspace role has read-only access…" : "Ask Canvas to create or change something…"} aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
-      <button type="submit" className="prompt-submit" disabled={readOnly || imagesBusy || prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive} aria-label="Send prompt" title="Send prompt · Enter"><ArrowUpRight size={16} /></button>
+      <textarea ref={inputRef} name="canvas-prompt" autoComplete="off" rows={3} value={prompt} readOnly={readOnly} onFocus={() => { if (optionsRef.current !== null) optionsRef.current.open = false; }} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => {
+        if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        event.preventDefault();
+        if (!submitDisabled) event.currentTarget.form?.requestSubmit();
+      }} placeholder={readOnly ? "This workspace role has read-only access…" : "Ask Canvas to create or change something…"} aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
+      <button type="submit" className="prompt-submit" disabled={submitDisabled} aria-label="Send prompt" title="Send prompt · Enter"><ArrowUpRight size={16} /></button>
       {suggestions.length === 0 ? null : <div className="reference-suggestions" role="listbox" aria-label="Reference an artifact">{suggestions.map((prototype) => <button type="button" role="option" key={prototype.boardElementId} onClick={() => addReference(prototype)}><strong>@{prototype.title}</strong><small>{prototype.kind} · revision {prototype.artifactRevisionId}</small></button>)}</div>}
     </div>
     {resolvedReferences.length === 0 ? null : <div className="reference-pins" aria-label="Pinned artifact references">{resolvedReferences.map((reference) => <span key={reference.boardElementId}>@{reference.label}<button type="button" aria-label={`Remove ${reference.label}`} onClick={() => setReferences((current) => current.filter((item) => item.boardElementId !== reference.boardElementId))}><X size={11} /></button></span>)}</div>}

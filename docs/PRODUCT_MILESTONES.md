@@ -5,6 +5,24 @@ source does not establish that it is deployed or that users accept its results.
 Each milestone must pass the local CI gate and be reviewed before its PR is
 merged to `main`. Production publication is a separate operation.
 
+## Preserve chat input until an intentional, available submission (implementation in validation)
+
+Canvas chat keeps text while Enter confirms input-method composition, including
+the browser key-code 229 compatibility path. Ordinary Enter submits once without
+adding a stray newline; Shift+Enter inserts a newline.
+
+The form and keyboard use the same readiness conditions as the send button.
+Generation, pending saves, an in-flight save, unavailable project context, sync
+errors and active agent work cannot bypass that boundary or clear the draft.
+Existing read-only, upload and empty-input guards remain part of the same check.
+
+Acceptance includes actual React/browser composition events and native form
+submission, plus the real App and controlled HTTP generation boundary: confirming
+composition sends no request, a second prompt stays intact during a held first
+generation, and normal generation and scoped editing still work after it completes.
+Synthetic browser events do not establish acceptance with every operating-system
+input method. Complete clean-source and actual-merge CI remain required.
+
 ## M1 — Discover and continue unfinished Web tasks (implemented)
 
 Source implementation and focused acceptance are complete. The PR's local CI
