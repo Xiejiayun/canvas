@@ -52,7 +52,7 @@ return state;}
 window.submissions=[];
 function Fixture(){const[state,setState]=useState(()=>stateFor('missing-prototype')),inputRef=useRef(null);window.setScenario=name=>setState(stateFor(name));
 return React.createElement('main',{className:'canvas-skill-shell assistant-open',style:{width:'100%',maxWidth:400,height:'100dvh'}},React.createElement(CanvasAssistant,{state,operator:initialOperatorState,
-workspaceAccess:{role:'owner',capabilities:{edit:true}},dispatch:action=>setState(current=>workspaceReducer(current,action)),onPrompt:value=>window.submissions.push(value),
+workspaceAccess:{role:'owner',capabilities:{edit:true}},dispatch:action=>setState(current=>workspaceReducer(current,action)),onPrompt:value=>{window.submissions.push(value);return {retained:true};},
 onGenerateVariants:()=>{},onPreviewCandidate:()=>{},onApplyCandidate:()=>{},onRetryAgentTask:()=>{},onCancelAgentTask:()=>{},onInspectAgentArtifact:()=>{},inputRef}));}
 createRoot(document.getElementById('root')).render(React.createElement(Fixture));`;
   const vite = await createServer({ root: product, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },

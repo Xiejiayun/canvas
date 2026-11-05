@@ -3,6 +3,7 @@ import { createGenerationFetch } from "@societas/product-runtime/generation-fetc
 import type { ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { PrototypeGenerationImage } from "@societas/product-runtime/generation-images";
 import type { ModelSettingsDraft, PublicModelSettings } from "./model-settings.js";
+import type { AccountGenerationBinding } from "@societas/product-runtime";
 import { parseGenerationProgress, readGenerationResponse, type PrototypeGenerationProgress } from "../../../product/src/client/generation-progress.js";
 import { normalizeCanvasAccountOrigin } from "./desktop-account-config.js";
 export { normalizeCanvasAccountOrigin } from "./desktop-account-config.js";
@@ -14,6 +15,7 @@ export interface AccountModelSettings extends PublicModelSettings {
 }
 
 export interface AccountPrototypeInput {
+  expectedConnection?: AccountGenerationBinding;
   purpose?: "design" | "prototype";
   referenceImages?: PrototypeGenerationImage[];
   intent: string;
@@ -67,6 +69,10 @@ export class AccountModelClient {
 
   #assertActor(actorId: string | undefined): void {
     if (this.#currentActor() !== actorId) throw new CanvasAccountChangedError();
+  }
+
+  generationIdentity(): { origin: string; actorId: string | undefined } {
+    return { origin: this.#origin, actorId: this.#currentActor() };
   }
 
   #cachedConnection(): AccountModelSettings | undefined {

@@ -34,6 +34,33 @@ export interface UserModelConnectionStorePort {
   delete(tenantId: string, actorId: string, expectedVersion: number): Promise<void>;
 }
 
+/** Non-secret identity of the model selected when a Desktop request was retained. */
+export type AccountGenerationBinding = {
+  source: "github-copilot"; version: number; model: string; timeoutMs: number; updatedAt: string;
+} | {
+  source: "openai"; version: number; model: string; timeoutMs: number; updatedAt: string;
+  protocol: "openai-chat-completions" | "openai-responses"; baseUrl: string;
+};
+
+export function parseAccountGenerationBinding(raw: unknown): AccountGenerationBinding {
+  const value = closedBody(raw, ["source", "version", "model", "timeoutMs", "updatedAt", "protocol", "baseUrl"]);
+  if ((value["source"] !== "openai" && value["source"] !== "github-copilot") || !Number.isSafeInteger(value["version"]) || Number(value["version"]) < 1
+    || typeof value["model"] !== "string" || !value["model"].trim() || value["model"].length > 160
+    || !Number.isSafeInteger(value["timeoutMs"]) || Number(value["timeoutMs"]) < 5000 || Number(value["timeoutMs"]) > 300000
+    || typeof value["updatedAt"] !== "string" || !Number.isFinite(Date.parse(value["updatedAt"]))) throw new TypeError("The retained account model identity is invalid.");
+  if (value["source"] === "openai") {
+    // This identity does not grant endpoint access. providerFor applies the
+    // runtime's endpoint policy to the actual saved connection before use.
+    let connection;
+    try {
+      connection = normalizeModelConnectionDraft({ protocol: value["protocol"], baseUrl: value["baseUrl"], model: value["model"], timeoutMs: value["timeoutMs"] }, { requireModel: true, allowLoopbackHttp: true });
+    } catch { throw new TypeError("The retained account model identity is invalid."); }
+    return { source: "openai", version: Number(value["version"]), model: connection.model, timeoutMs: connection.timeoutMs, protocol: connection.protocol, baseUrl: connection.baseUrl, updatedAt: value["updatedAt"] };
+  }
+  if (value["protocol"] !== undefined || value["baseUrl"] !== undefined) throw new TypeError("Copilot model identity cannot contain an OpenAI endpoint.");
+  return { source: "github-copilot", version: Number(value["version"]), model: value["model"], timeoutMs: Number(value["timeoutMs"]), updatedAt: value["updatedAt"] };
+}
+
 export interface UserModelConnectionServiceOptions {
   htmlAppInspector?: HtmlAppInspector;
   copilot?: Pick<GitHubCopilotConnectionService, "resolveProvider" | "resolveWorkflowModel" | "deactivate">;
@@ -192,12 +219,17 @@ export class UserModelConnectionService {
     }));
   }
 
-  providerFor(actorId: string): PrototypeGenerationProvider {
+  providerFor(actorId: string, expected?: AccountGenerationBinding): PrototypeGenerationProvider {
     const resolve = async (): Promise<PrototypeGenerationProvider> => {
-      const copilot = await this.#copilot?.resolveProvider(actorId);
-      if (copilot !== undefined) return copilot;
+      const copilot = await this.#copilot?.resolveProvider(actorId, expected?.source === "github-copilot" ? expected : undefined);
+      if (copilot !== undefined) {
+        if (expected?.source === "openai") throw new Error("The original account model selection changed.");
+        return copilot;
+      }
+      if (expected?.source === "github-copilot") throw new Error("The original Copilot model is no longer selected.");
       const connection = await this.#store.get(this.#tenantId, actorId);
       if (connection === undefined) throw new Error("Model connection is required.");
+      if (expected !== undefined && (connection.version !== expected.version || connection.model !== expected.model || connection.timeoutMs !== expected.timeoutMs || connection.updatedAt !== expected.updatedAt || connection.baseUrl !== expected.baseUrl || connection.protocol !== expected.protocol)) throw new Error("The original account model connection changed.");
       if (!this.#allowLoopbackHttp) await assertPublicModelEndpoint(connection.baseUrl, this.#resolveHost);
       const apiKey = this.#decrypt(actorId, connection);
       return new OpenAiPrototypeGenerationProvider({
@@ -223,7 +255,8 @@ export class UserModelConnectionService {
   }
 
   async generate(actorId: string, raw: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: GenerationInteractionHandler) {
-    const input = closedBody(raw, ["intent", "prototypeId", "artifactKind", "purpose", "artifactEdit", "referenceImages"]);
+    const input = closedBody(raw, ["intent", "prototypeId", "artifactKind", "purpose", "artifactEdit", "referenceImages", "expectedConnection"]);
+    const expected = input["expectedConnection"] === undefined ? undefined : parseAccountGenerationBinding(input["expectedConnection"]);
     const purpose = parseHtmlAppPurpose(input["purpose"]);
     const intent = input["intent"];
     const prototypeId = input["prototypeId"];
@@ -245,7 +278,7 @@ export class UserModelConnectionService {
       ...(onProgress === undefined ? {} : { onProgress }),
       ...(onInteraction === undefined ? {} : { onInteraction }),
     };
-    try { return await generateRequestedArtifact(this.providerFor(actorId), generationInput); }
+    try { return await generateRequestedArtifact(this.providerFor(actorId, expected), generationInput); }
     catch (error) { throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_provider_failed"); }
   }
 }

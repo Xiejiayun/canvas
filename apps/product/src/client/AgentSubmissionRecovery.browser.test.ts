@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+import { createServer } from "vite";
+import type { CreateTaskInput, DurableTaskAttempt } from "./lifecycle-api";
+import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
+
+const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
+const now = "2026-11-06T00:00:00.000Z";
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+interface AgentHarnessWindow extends Window {
+  renderAccess(edit?: boolean, actorId?: string): void;
+  restoreSubmissionStorage?: () => void;
+}
+
+it("recovers the original App Agent task across storage faults, lost receipts, reload and access changes", async () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url)), repository = resolve(root, "../..");
+  const output = resolve(repository, "output/submission-recovery/agent-browser"); mkdirSync(output, { recursive: true });
+  const cacheRoot = resolve(root, "node_modules/.cache/agent-recovery-tests"); mkdirSync(cacheRoot, { recursive: true });
+  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  const user = { actorId: "agent-owner", email: "agent@example.invalid", displayName: "Agent recovery", authMethod: "development" };
+  const access = { projectId: "project-agent", actor: user, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
+  const context = { id: "context-original", projectId: access.projectId, revisionNumber: 1, projectGoals: [], targetAudiences: [], brandVoice: [], semanticRationale: [], forbiddenPatterns: [], createdBy: user.actorId, createdAt: now,
+    accessibilityPolicy: { minimumContrastRatio: 4.5, requireKeyboardNavigation: true, respectReducedMotion: true, minimumTargetSizePx: 44, requireAltText: true } };
+  const canvases = ["board-original", "board-other"].map(canvasId => ({ canvasId, projectId: access.projectId, title: canvasId, intent: canvasId, prototypeCount: 1, createdAt: now, updatedAt: now }));
+  const revision = { revisionId: "revision-original", revisionNumber: 1, status: "draft", document: { schemaVersion: 1, kind: "diagram", prototypeId: "original-diagram", name: "原作品", diagramType: "architecture",
+    nodeOrder: ["client"], nodes: { client: { id: "client", type: "service", label: "Client", x: 40, y: 40, width: 160, height: 80 } }, edgeOrder: [], edges: {}, createdAt: now, updatedAt: now } };
+  const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
+    const root=createRoot(document.getElementById('root'));window.renderAccess=(edit=true,actorId=${JSON.stringify(user.actorId)})=>flushSync(()=>root.render(React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId},capabilities:{...${JSON.stringify(access.capabilities)},edit}}})));window.renderAccess();`;
+  const creates: CreateTaskInput[] = [], tasks = new Map<string, DurableTaskAttempt>(), observed: string[] = [], failures: string[] = [];
+  let lostReceipt = true, failEvents = true, failCandidates = false, uploads = 0;
+  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+    plugins: [{ name: "agent-recovery-test", resolveId(id) { if (id === "virtual:agent-recovery") return "\0agent-recovery"; }, load(id) { if (id === "\0agent-recovery") return fixture; }, configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        const url = new URL(request.url ?? "/", "http://127.0.0.1"), path = url.pathname;
+        if (path === "/test") { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:agent-recovery"></script></body></html>')); return; }
+        if (!path.startsWith("/api/")) return next();
+        response.setHeader("content-type", "application/json");
+        const json = (body: unknown) => response.end(JSON.stringify(body));
+        try {
+          if (path === "/api/account/model-connection") { json({ connection: { protocol: "openai-responses", baseUrl: "http://127.0.0.1/controlled", model: "fixture", timeoutMs: 180000, hasApiKey: false, version: 1, verifiedAt: now, updatedAt: now } }); return; }
+          if (path === "/api/account/generation-interactions") { json({ interactions: [] }); return; }
+          if (path.endsWith("/context")) { json({ context }); return; }
+          if (path.endsWith("/canvases") && request.method === "GET") { json({ canvases }); return; }
+          if (path.endsWith("/workspace")) { const boardId = url.searchParams.get("boardId") ?? "board-original"; json({ boardId, board: { boardRevision: 7, contextRevisionId: context.id }, canvas: canvases.find(canvas => canvas.canvasId === boardId), prototypes: [{ elementId: "element-original", transform: { x: 42, y: 84 }, width: 600, height: 300, revision }] }); return; }
+          if (request.method === "POST" && (path.endsWith("/agent-tasks") || path.endsWith("/image-assets/uploads"))) {
+            let source = ""; for await (const chunk of request) source += chunk.toString();
+            const body = JSON.parse(source) as CreateTaskInput;
+            if (path.endsWith("/image-assets/uploads")) {
+              uploads++; json({ schemaVersion: 1, artifactId: `image-${uploads}`, revisionId: `image-revision-${uploads}`, revisionNumber: 1,
+                contentUrl: `/api/projects/project-agent/image-assets/image-revision-${uploads}/content`, mediaType: "image/png", width: 1, height: 1, sizeBytes: Buffer.from(png, "base64").length,
+                contentHash: `sha256:${"a".repeat(64)}`, recipe: { kind: "image", schemaVersion: 1, sourceBlobId: `sha256:${"a".repeat(64)}`, steps: [] }, provenance: { schemaVersion: 1, source: "upload" }, createdAt: now }); return;
+            }
+            // Controlled HTTP protocol fixture. Real database idempotency and
+            // provider invocation counts are verified by the separate real harness.
+            creates.push(body);
+            let receipt = tasks.get(body.idempotencyKey);
+            if (receipt === undefined) {
+              const id = `task-${tasks.size + 1}`;
+              receipt = { task: { task: { id, actorId: "agent", requestedByActorId: user.actorId, projectId: access.projectId, boardId: path.split("/")[3]!, capability: body.capability, structuredIntent: body.structuredIntent, selectionProjection: body.selectionProjection, contextRevisionId: body.contextRevisionId, baseBoardRevision: body.baseBoardRevision, visibility: body.visibility, status: "ready", createdAt: now }, version: 1, currentAttemptNumber: 1, queuedAt: now, updatedAt: now },
+                attempt: { attempt: { id: `attempt-${id}`, taskId: id, attemptNumber: 1, providerId: "fixture", modelOrAgentId: "fixture", capabilityContractVersion: "v1", status: "succeeded", inputProjectionHash: "fixture" }, leaseVersion: 1, queuedAt: now } };
+              tasks.set(body.idempotencyKey, receipt);
+            }
+            if (lostReceipt) { lostReceipt = false; response.statusCode = 201; response.end('{"taskAttempt":'); } else json({ taskAttempt: receipt });
+            return;
+          }
+          if (path.includes("/agent-tasks/") && request.method === "GET") {
+            const taskId = path.split("/")[5]!;
+            const taskAttempt = [...tasks.values()].find(value => value.task.task.id === taskId); assert.ok(taskAttempt, `Unknown task ${taskId}`);
+            if (path.endsWith("/events")) {
+              if (failEvents) { failEvents = false; response.statusCode = 503; json({ rejection: { code: "monitor_unavailable", message: "Controlled event read failure" } }); } else json({ events: [], nextAfterSequence: null }); return;
+            }
+            if (path.endsWith("/orchestration-runs")) { json({ runs: [] }); return; }
+            if (path.endsWith("/candidate-sets")) {
+              if (failCandidates) { failCandidates = false; response.statusCode = 503; json({ rejection: { code: "candidate_unavailable", message: "Controlled saved result read failure" } }); return; }
+              json({ candidateSets: [{ id: `candidate-${taskId}`, taskId, baseSnapshotId: "base", baseBoardSequence: 7, visibility: "private", completeness: "complete", previewModeHint: "overlay", state: "ready", revisionIds: ["candidate-revision"] }] }); return;
+            }
+            observed.push(taskId); json({ taskAttempt }); return;
+          }
+          response.statusCode = 404; json({ rejection: { code: "fixture_endpoint_unused", message: "Outside this controlled browser fixture." } });
+        } catch (error) { failures.push(String(error)); response.statusCode = 500; json({ rejection: { code: "fixture_error", message: String(error) } }); }
+      });
+    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+  await vite.listen(); const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ headless: true, ...(process.env["BROWSER_EXECUTABLE_PATH"] ? { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] } : {}) });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+  try {
+    await page.goto(`http://127.0.0.1:${address.port}/test?canvasId=board-original&view=canvas`);
+    const prompt = page.locator('textarea[name="canvas-prompt"]'), send = page.getByRole("button", { name: "Send prompt", exact: true });
+    await prompt.waitFor();
+    await page.getByLabel("Generation options", { exact: true }).click();
+    await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("prototype");
+    await prompt.fill("@"); await page.getByRole("option").first().click();
+    const original = "只修改原作品，保留原版本、参考图片与要求。";
+    await prompt.fill(original);
+    await page.locator('.generation-image-attachments input[type="file"]').setInputFiles({ name: "original.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    const originalImage = page.getByRole("button", { name: "Remove image original.png", exact: true }); await originalImage.waitFor();
+    await page.evaluate(() => {
+      const add = IDBObjectStore.prototype.add;
+      (window as unknown as AgentHarnessWindow).restoreSubmissionStorage = () => { IDBObjectStore.prototype.add = add; };
+      IDBObjectStore.prototype.add = function () { throw new DOMException("Controlled Agent storage full", "QuotaExceededError"); };
+    });
+    await send.click(); await page.getByText("Controlled Agent storage full", { exact: true }).waitFor();
+    expect(creates).toEqual([]); expect(await prompt.inputValue()).toBe(original); expect(await originalImage.isVisible()).toBe(true);
+    await page.screenshot({ path: resolve(output, "01-storage-full.png") });
+    await page.evaluate(() => { (window as unknown as AgentHarnessWindow).restoreSubmissionStorage!(); });
+    await send.click(); await prompt.press("Enter");
+    const recovery = page.getByRole("region", { name: "保留的提交", exact: true });
+    const retained = recovery.getByRole("article", { name: `保留的提交：${original}`, exact: true });
+    const retry = retained.getByRole("button", { name: "继续原提交", exact: true });
+    await expect.poll(async () => await retry.isEnabled()).toBe(true);
+    expect(creates.length).toBe(1); expect(await prompt.inputValue()).toBe("");
+    expect(await retained.getByRole("img", { name: "original.png", exact: true }).isVisible()).toBe(true);
+    expect(await retained.getByRole("list", { name: "原提交的作品引用" }).innerText()).toContain("revision-original");
+    expect(await retained.getByLabel("原任务目标", { exact: true }).innerText()).toBe("原目标：原作品 · 原范围：作品 · 原版本：revision-original");
+    const newer = "新的独立草稿，继续原任务时不能清除。"; await prompt.fill(newer);
+    await page.locator('.generation-image-attachments input[type="file"]').setInputFiles({ name: "newer.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await page.getByRole("button", { name: "Remove image newer.png", exact: true }).waitFor();
+    await retry.click(); await retained.getByText("Controlled event read failure", { exact: true }).waitFor();
+    const view = retained.getByRole("button", { name: "查看原任务", exact: true }); await expect.poll(async () => await view.isEnabled()).toBe(true);
+    expect(creates.length).toBe(2); expect(creates[1]).toEqual(creates[0]); expect(tasks.size).toBe(1);
+    expect(creates[0]).toMatchObject({ contextRevisionId: "context-original", baseBoardRevision: 7, structuredIntent: { goal: original, artifactReferences: [{ label: "原作品", boardElementId: "element-original", artifactRevisionId: "revision-original" }], imageReferences: [{ revisionId: "image-revision-1", name: "original.png", role: "reference" }] }, selectionProjection: { selectedArtifactRevisionId: "revision-original" } });
+    expect(await prompt.inputValue()).toBe(newer); expect(await page.getByRole("button", { name: "Remove image newer.png", exact: true }).isVisible()).toBe(true);
+    await page.screenshot({ path: resolve(output, "02-confirmed-monitor-failed.png") });
+    context.id = "context-newer";
+    revision.document.name = "后来重命名的作品";
+    await page.reload(); await view.waitFor(); await prompt.fill(newer);
+    expect(await retained.getByLabel("原任务目标", { exact: true }).innerText()).toBe("原目标：原作品 · 原范围：作品 · 原版本：revision-original");
+    await view.click(); const completion = page.getByText("Canvas Agent prepared 1 reviewable Candidate.", { exact: true }); await completion.waitFor();
+    await expect.poll(async () => await view.isEnabled()).toBe(true);
+    failCandidates = true; await view.click(); await retained.getByText("Controlled saved result read failure", { exact: true }).waitFor();
+    await expect.poll(async () => await view.isEnabled()).toBe(true);
+    await view.click(); await expect.poll(async () => await view.isEnabled()).toBe(true);
+    expect(await completion.count()).toBe(1); expect(creates.length).toBe(2); expect(await prompt.inputValue()).toBe(newer);
+    await page.screenshot({ path: resolve(output, "03-reloaded-result.png") });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.keyboard.press("Control+k"); await view.waitFor();
+    await view.focus(); await page.keyboard.press("Enter"); await expect.poll(async () => await view.isEnabled()).toBe(true);
+    const bounds = await view.boundingBox(); assert.ok(bounds);
+    expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+    expect(bounds.y).toBeGreaterThanOrEqual(0); expect(bounds.y + bounds.height).toBeLessThanOrEqual(844);
+    expect(await prompt.isVisible()).toBe(true); expect(await prompt.inputValue()).toBe(newer); expect(await completion.count()).toBe(1); expect(creates.length).toBe(2);
+    await page.screenshot({ path: resolve(output, "03b-narrow-keyboard-recovery.png") });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    // Same-account membership changes must take effect without remounting App.
+    await page.evaluate(() => { (window as unknown as AgentHarnessWindow).renderAccess(false); });
+    await expect.poll(async () => await view.isDisabled()).toBe(true); expect(await send.isDisabled()).toBe(true);
+    const observationCount = observed.length; await view.evaluate((button: HTMLButtonElement) => button.click());
+    expect(observed.length).toBe(observationCount); expect(await prompt.inputValue()).toBe(newer);
+    await page.evaluate(() => { (window as unknown as AgentHarnessWindow).renderAccess(); });
+    await expect.poll(async () => await view.isEnabled()).toBe(true);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    await page.locator("button.home-recent-card").filter({ hasText: "board-other" }).click(); await prompt.waitFor();
+    expect(await recovery.count()).toBe(0); expect(creates.length).toBe(2);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    await page.locator("button.home-recent-card").filter({ hasText: "board-original" }).click(); await view.waitFor();
+    await page.evaluate(() => { (window as unknown as AgentHarnessWindow).renderAccess(true, "another-owner"); });
+    await prompt.waitFor(); await expect.poll(async () => await recovery.count()).toBe(0);
+    expect(creates.length).toBe(2);
+    await page.evaluate(() => { (window as unknown as AgentHarnessWindow).renderAccess(); }); await view.waitFor();
+    // Revoke editing during the actual IndexedDB insertion, before its durable
+    // preparation promise resolves. The draft must remain and no POST may run.
+    await page.getByLabel("Generation options", { exact: true }).click();
+    await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("prototype");
+    const revokedDraft = "准备完成前撤销权限，保留这份输入。"; await prompt.fill(revokedDraft);
+    await page.evaluate(() => {
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function (value, key) {
+        IDBObjectStore.prototype.add = add;
+        const request = key === undefined ? add.call(this, value) : add.call(this, value, key);
+        (window as unknown as AgentHarnessWindow).renderAccess(false);
+        return request;
+      };
+    });
+    await send.click(); await page.getByText("请返回原账户与画布，并确认仍有编辑权限。原任务请求保留在本机。", { exact: true }).waitFor();
+    const revoked = recovery.getByRole("article", { name: `保留的提交：${revokedDraft}`, exact: true }); await revoked.waitFor();
+    expect(creates.length).toBe(2); expect(await prompt.inputValue()).toBe(revokedDraft);
+    expect(await revoked.getByRole("button", { name: "继续原提交", exact: true }).isDisabled()).toBe(true);
+    await page.screenshot({ path: resolve(output, "04-permission-changed-during-retention.png") });
+    const records: SubmissionRecoveryRecord[] = await page.evaluate(async () => {
+      const opening = indexedDB.open("canvas-submission-recovery", 1);
+      const db = await new Promise<IDBDatabase>((done, fail) => { opening.onsuccess = () => done(opening.result); opening.onerror = () => fail(opening.error); });
+      const request = db.transaction("submissions").objectStore("submissions").getAll();
+      const stored = await new Promise<Array<{ value: SubmissionRecoveryRecord }>>((done, fail) => { request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error); }); db.close(); return stored.map(item => item.value);
+    });
+    expect(records.find(record => record.id === creates[0]!.idempotencyKey)).toMatchObject({ request: { input: creates[0] }, checkpoint: { phase: "completed", taskId: "task-1" }, draft: { images: [{ base64: png }] } });
+    expect(records.find(record => record.draft.prompt === revokedDraft)?.checkpoint.phase).toBe("prepared");
+    expect(errors).toEqual([]); expect(failures).toEqual([]);
+    writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App and Chromium/IndexedDB, controlled HTTP fixture; no database/provider execution claim", creates, observed, uploads, records, errors, failures }, null, 2));
+  } catch (error) {
+    await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error;
+  } finally { await browser.close(); await vite.close(); assert.equal(dirname(cacheDir), cacheRoot); rmSync(cacheDir, { recursive: true }); }
+}, 120_000);

@@ -14,6 +14,25 @@ it("passes the optional purpose through preload without adding an Auto field", a
   expect(inputs[0]).not.toHaveProperty("purpose");
 });
 
+it("uses a fresh progress route for each activation of the same retained submission", async () => {
+  const events = new EventEmitter();
+  const calls: Array<{ channel: string; input: unknown; requestId: unknown }> = [];
+  const progress = { steps: [{ id: "build", label: "Build", status: "active" }], sources: [] };
+  const ipc = Object.assign(events, { invoke: async (channel: string, input: unknown, requestId: unknown) => {
+    calls.push({ channel, input, requestId });
+    events.emit("models:generation-progress", {}, { requestId, progress });
+    return { status: "unconfirmed", message: "Retained" };
+  } });
+  const input = { sessionId: "original-session", submissionId: "durable-submission" }, updates = vi.fn();
+  for (let index = 0; index < 2; index++) await expect(generatePrototypeWithProgress(ipc, input, updates, undefined, "models:resume-generation")).resolves.toMatchObject({ status: "unconfirmed" });
+  expect(calls.map(call => ({ channel: call.channel, input: call.input }))).toEqual(Array(2).fill({ channel: "models:resume-generation", input }));
+  expect(calls[0]!.requestId).not.toBe(calls[1]!.requestId);
+  expect(calls.every(call => call.requestId !== input.submissionId)).toBe(true);
+  expect(updates).toHaveBeenCalledTimes(2);
+  expect(events.listenerCount("models:generation-progress")).toBe(0);
+  expect(events.listenerCount("models:generation-interaction")).toBe(0);
+});
+
 describe("desktop generation progress IPC", () => {
   it("passes skipped steps and warnings to the renderer with a successful final result", async () => {
     const events = new EventEmitter();

@@ -5,11 +5,14 @@ import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { LocalArtifactResources } from "./local-artifact-resources.js";
 import { LocalNativeArtifacts } from "./local-native-artifacts.js";
 import { LocalNativeUserReviews } from "./local-native-user-reviews.js";
+import { DesktopGenerationJournal, desktopGenerationActorId, type DesktopGenerationRecord, type DesktopGenerationScope } from "./desktop-generation-journal.js";
 import type { PosterContentAdmission } from "@societas/poster-core";
+import type { ArtifactPlacementMutation } from "@societas/editable-artifact-contracts";
+import { mergeLocalSnapshots } from "../shared/local-snapshot-merge.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 7;
 const MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024;
 
 export interface WorkspaceSnapshotRecord {
@@ -25,6 +28,16 @@ export interface WorkspaceSnapshotRecord {
 export interface SaveLocalSessionInput {
   sessionId: string;
   snapshot: WorkspaceSnapshotRecord;
+  expectedAccountId?: string | null;
+  /** 0 creates only; a positive revision rejects stale whole-snapshot saves. */
+  expectedLocalRevision?: number;
+}
+
+export interface DeliverLocalGenerationInput {
+  scope: DesktopGenerationScope;
+  submissionId: string;
+  expectedAccountId: string | null;
+  expectedLocalRevision: number;
 }
 
 export interface LocalSessionSummary {
@@ -110,12 +123,14 @@ export class LocalSessionStore {
   readonly artifacts: LocalArtifactResources;
   readonly nativeArtifacts: LocalNativeArtifacts;
   readonly nativeUserReviews: LocalNativeUserReviews;
+  readonly generationJournal: DesktopGenerationJournal;
   #activeAccountId: string | undefined;
 
   constructor(databasePath: string, resourceDirectory?: string, posterAdmission?: PosterContentAdmission) {
     this.#database = new DatabaseSync(databasePath);
     this.#database.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-    this.#migrate();
+    try { this.#migrate(); } catch (error) { this.#database.close(); throw error; }
+    this.generationJournal = new DesktopGenerationJournal(this.#database);
     this.artifacts = new LocalArtifactResources(this.#database, resourceDirectory ?? (databasePath === ":memory:" ? undefined : join(dirname(databasePath), "artifact-resources")));
     this.nativeArtifacts = new LocalNativeArtifacts(this.#database, this.artifacts, (sessionId, snapshot) => { this.#saveInTransaction({ sessionId, snapshot }); }, posterAdmission);
     this.nativeUserReviews = new LocalNativeUserReviews(this.#database, this.nativeArtifacts, () => this.#activeAccountId);
@@ -192,6 +207,26 @@ export class LocalSessionStore {
         throw error;
       }
     }
+    if (version < 6) {
+      this.#database.exec("BEGIN IMMEDIATE");
+      try {
+        DesktopGenerationJournal.migrate(this.#database);
+        this.#database.exec("PRAGMA user_version = 6; COMMIT;");
+      } catch (error) {
+        this.#database.exec("ROLLBACK");
+        throw error;
+      }
+    }
+    if (version < 7) {
+      this.#database.exec("BEGIN IMMEDIATE");
+      try {
+        DesktopGenerationJournal.migrateDelivery(this.#database);
+        this.#database.exec("PRAGMA user_version = 7; COMMIT;");
+      } catch (error) {
+        this.#database.exec("ROLLBACK");
+        throw error;
+      }
+    }
   }
 
   setActiveAccount(accountId: string | undefined): void {
@@ -253,14 +288,87 @@ export class LocalSessionStore {
     } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
   }
 
+  saveChanges(input: { sessionId: string; baseSnapshot: WorkspaceSnapshotRecord; snapshot: WorkspaceSnapshotRecord; expectedAccountId: string | null }): LocalSessionRecord {
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      if (input.expectedAccountId !== (this.#activeAccountId ?? null)) throw new Error("The Canvas account changed before saving its local changes.");
+      const current = this.read(input.sessionId);
+      if (current === undefined || this.#activeAccountId !== undefined && current.accountId !== this.#activeAccountId) throw new Error("The original Canvas is unavailable for this account.");
+      const snapshot = mergeLocalSnapshots(validSnapshot(input.baseSnapshot), validSnapshot(input.snapshot), current.snapshot);
+      if (JSON.stringify(snapshot) !== JSON.stringify(current.snapshot)) this.#saveInTransaction({ sessionId: current.sessionId, snapshot, expectedAccountId: input.expectedAccountId, expectedLocalRevision: current.localRevision });
+      const saved = this.read(current.sessionId)!;
+      this.#database.exec("COMMIT");
+      return saved;
+    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+  }
+
+  /** The main-process merger runs synchronously against the current saved Canvas. */
+  deliverGeneration(input: DeliverLocalGenerationInput, merge: (snapshot: WorkspaceSnapshotRecord, generation: DesktopGenerationRecord) => WorkspaceSnapshotRecord): { session: LocalSessionRecord; replayed: boolean } {
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const { session, generation } = this.#checkGenerationDelivery(input);
+      // Read the current Canvas on repeat, even when the user later edited or
+      // removed the delivered artifact. Never resurrect it from an old receipt.
+      if (generation.delivery !== undefined) {
+        this.#database.exec("COMMIT");
+        return { session, replayed: true };
+      }
+      const delivered = this.#commitGenerationDelivery(input, session, generation, merge);
+      this.#database.exec("COMMIT");
+      return { session: delivered, replayed: false };
+    } catch (error) { this.#database.exec("ROLLBACK"); throw error; }
+  }
+
+  #checkGenerationDelivery(input: DeliverLocalGenerationInput) {
+    if (input.expectedAccountId !== (this.#activeAccountId ?? null) || input.scope.actorId !== desktopGenerationActorId(this.#activeAccountId)) throw new Error("The original generation account changed before delivery.");
+    const session = this.read(input.scope.sessionId);
+    if (session === undefined || session.projectId !== input.scope.projectId || this.#activeAccountId !== undefined && session.accountId !== this.#activeAccountId) throw new Error("The original Canvas is unavailable for this account.");
+    const generation = this.generationJournal.read(input.scope, input.submissionId);
+    if (generation?.state !== "completed") throw new Error("Only a saved completed generation can be delivered.");
+    if (generation.delivery === undefined && (!Number.isSafeInteger(input.expectedLocalRevision) || input.expectedLocalRevision < 1 || input.expectedLocalRevision !== session.localRevision)) throw new Error("The local Canvas changed. Reload its saved state before delivering the retained result.");
+    return { session, generation };
+  }
+
+  #commitGenerationDelivery(input: DeliverLocalGenerationInput, session: LocalSessionRecord, generation: DesktopGenerationRecord, merge: (snapshot: WorkspaceSnapshotRecord, generation: DesktopGenerationRecord) => WorkspaceSnapshotRecord): LocalSessionRecord {
+    const snapshot = merge(structuredClone(session.snapshot), structuredClone(generation));
+    const saved = this.#saveInTransaction({ sessionId: session.sessionId, snapshot, expectedAccountId: input.expectedAccountId, expectedLocalRevision: session.localRevision });
+    this.generationJournal.markDelivered(input.scope, input.submissionId, saved.localRevision);
+    return this.read(session.sessionId)!;
+  }
+
+  /** Resource admission may await; receipt, native mutation and snapshot commit share one later transaction. */
+  async deliverNativeGeneration(input: DeliverLocalGenerationInput, mutation: ArtifactPlacementMutation, prepareSnapshot: (snapshot: WorkspaceSnapshotRecord) => WorkspaceSnapshotRecord, merge: (snapshot: WorkspaceSnapshotRecord, generation: DesktopGenerationRecord) => WorkspaceSnapshotRecord): Promise<{ session: LocalSessionRecord; replayed: boolean }> {
+    let original = this.#checkGenerationDelivery(input);
+    if (original.generation.delivery !== undefined) return { session: original.session, replayed: true };
+    await this.nativeArtifacts.mutate({ sessionId: input.scope.sessionId, mutation }, {
+      beforeWrite: () => {
+        original = this.#checkGenerationDelivery(input);
+        if (original.generation.delivery !== undefined) return;
+        const snapshot = prepareSnapshot(structuredClone(original.session.snapshot));
+        if (JSON.stringify(snapshot) !== JSON.stringify(original.session.snapshot)) this.#saveInTransaction({ sessionId: original.session.sessionId, snapshot, expectedAccountId: input.expectedAccountId, expectedLocalRevision: original.session.localRevision });
+      },
+      afterWrite: () => {
+        if (original.generation.delivery !== undefined) return;
+        // Native mutation may itself advance the session revision. This read is
+        // under the same write lock, never permission to save a stale renderer snapshot.
+        this.#commitGenerationDelivery(input, this.read(input.scope.sessionId)!, original.generation, merge);
+      },
+    });
+    const current = this.#checkGenerationDelivery(input);
+    return { session: current.session, replayed: original.generation.delivery !== undefined };
+  }
+
   #saveInTransaction(input: SaveLocalSessionInput): LocalSessionSummary {
     if (!this.#database.isTransaction) throw new Error("Session snapshot requires a transaction.");
+    if (Object.hasOwn(input, "expectedAccountId") && input.expectedAccountId !== (this.#activeAccountId ?? null)) throw new Error("The Canvas account changed before the local session could be saved.");
     const sessionId = boundedString(input.sessionId, "Session id", 160);
     const incoming = validSnapshot(input.snapshot);
     const existing = this.#database.prepare(
       "SELECT local_revision, created_at, account_id, archived_at, project_id FROM desktop_session WHERE session_id = ?",
     ).get(sessionId) as { local_revision: number; created_at: string; account_id: string | null; archived_at: string | null; project_id: string } | undefined;
     if (existing?.archived_at != null) throw new Error("This local canvas has been deleted.");
+    if (Object.hasOwn(input, "expectedLocalRevision") && (!Number.isSafeInteger(input.expectedLocalRevision) || input.expectedLocalRevision! < 0 || input.expectedLocalRevision !== (existing?.local_revision ?? 0))) throw new Error("The local Canvas changed. Reload its saved state before saving these changes.");
+    if (input.expectedAccountId != null && existing?.account_id != null && existing.account_id !== input.expectedAccountId) throw new Error("This local Canvas belongs to another account.");
     if (existing !== undefined && existing.project_id !== incoming.projectId) throw new Error("A local canvas cannot change its project identity.");
     const snapshot = this.nativeArtifacts.projectSnapshot(sessionId, incoming);
     const snapshotJson = JSON.stringify(snapshot);

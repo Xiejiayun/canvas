@@ -155,9 +155,12 @@ it("keeps a rejected App edit intact until the user explicitly switches to creat
     expect(generationRequests).toEqual([]); expect(taskRequests).toEqual([]);
     await send.click(); await expect.poll(() => generationRequests.length).toBe(1);
     expect(generationRequests[0]).toMatchObject({ intent: draft, imageReferences: [{ name: "reference.png", role: "reference" }] });
-    expect(await prompt.inputValue()).toBe(""); expect(await image.count()).toBe(0); expect(taskRequests).toEqual([]);
+    // This injected adapter has no durable preparation receipt. Keep the draft
+    // until its controlled generation result acknowledges retention.
+    expect(await prompt.inputValue()).toBe(draft); expect(await image.count()).toBe(1); expect(taskRequests).toEqual([]);
     releaseFirstGeneration();
     await page.getByText("Created Architecture 2 as an editable Draft.", { exact: true }).waitFor();
+    expect(await prompt.inputValue()).toBe(""); expect(await image.count()).toBe(0);
     expect(generationRequests).toHaveLength(1); expect(taskRequests).toEqual([]); expect(errors).toEqual([]);
     await page.screenshot({ path: resolve(output, "explicit-creation.png") });
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", sourceHashes, sourceIntegration: true,

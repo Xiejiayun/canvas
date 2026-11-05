@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 
 export type ModelProtocol = "openai-chat-completions" | "openai-responses";
 
@@ -85,6 +86,7 @@ export class ModelSettingsStore {
   readonly #settingsPath: string;
   readonly #credentialPath: string;
   readonly #accountSourcePath: string;
+  readonly #generationRevisionPath: string;
   readonly #cipher: CredentialCipher;
 
   constructor(directory: string, cipher: CredentialCipher) {
@@ -92,6 +94,7 @@ export class ModelSettingsStore {
     this.#settingsPath = join(directory, "model-settings.json");
     this.#credentialPath = join(directory, "model-credential.bin");
     this.#accountSourcePath = join(directory, "model-account-source");
+    this.#generationRevisionPath = join(directory, "model-generation-revision");
     this.#cipher = cipher;
   }
 
@@ -99,6 +102,23 @@ export class ModelSettingsStore {
     const temporary = `${path}.tmp`;
     writeFileSync(temporary, value, { mode: 0o600 });
     renameSync(temporary, path);
+  }
+
+  /** Opaque non-secret revision; a credential replacement also invalidates it. */
+  generationRevision(): string {
+    if (!existsSync(this.#generationRevisionPath)) {
+      try { writeFileSync(this.#generationRevisionPath, `${randomUUID()}\n`, { mode: 0o600, flag: "wx" }); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    }
+    const revision = readFileSync(this.#generationRevisionPath, "utf8").trim();
+    if (!/^[a-f0-9-]{36}$/u.test(revision)) throw new Error("The saved model connection revision is damaged.");
+    return revision;
+  }
+
+  #invalidateGeneration(): void {
+    // Invalidate before either file changes: interruption between credential and
+    // settings writes must not let a retained request use replacement credentials.
+    this.#writeAtomic(this.#generationRevisionPath, `${randomUUID()}\n`);
   }
 
   #credentialFor(baseUrl: string): string | undefined {
@@ -134,10 +154,15 @@ export class ModelSettingsStore {
       throw new Error("Choose either replacing or clearing the API key.");
     }
     if (apiKey !== undefined && typeof apiKey !== "string") throw new Error("Model API key must be a string.");
+    let encrypted: Buffer | undefined;
     if (typeof apiKey === "string" && apiKey.trim() !== "") {
       if (apiKey.length > 8_192) throw new Error("Model API key is too long.");
       if (!this.#cipher.isAvailable()) throw new Error("Operating-system credential encryption is unavailable.");
-      this.#writeAtomic(this.#credentialPath, this.#cipher.encrypt(JSON.stringify({ baseUrl: settings.baseUrl, apiKey: apiKey.trim() })));
+      encrypted = this.#cipher.encrypt(JSON.stringify({ baseUrl: settings.baseUrl, apiKey: apiKey.trim() }));
+    }
+    this.#invalidateGeneration();
+    if (encrypted !== undefined) {
+      this.#writeAtomic(this.#credentialPath, encrypted);
     } else if (clearApiKey) {
       rmSync(this.#credentialPath, { force: true });
     } else if (settings.baseUrl !== previousBaseUrl) {
@@ -157,6 +182,9 @@ export class ModelSettingsStore {
   }
 
   setAccountSource(enabled: boolean, provider?: "github-copilot"): void {
+    const previous = this.usesAccountSource() ? readFileSync(this.#accountSourcePath, "utf8").trim() : undefined;
+    if (previous === (enabled ? provider ?? "account" : undefined)) return;
+    this.#invalidateGeneration();
     if (enabled) this.#writeAtomic(this.#accountSourcePath, `${provider ?? "account"}\n`);
     else rmSync(this.#accountSourcePath, { force: true });
   }

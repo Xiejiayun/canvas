@@ -1,0 +1,148 @@
+/** Web Home orchestration: canvas admission and generation are separate checkpoints. */
+import { isDiagramType } from "../../../../packages/prototype-artifacts/src/index.js";
+import { generationImageBytes, generationImageReferences, type GenerationImageAttachment } from "./generation-image-attachments.js";
+import type { GenerationRequest } from "./model.js";
+import type { PrototypeGenerationResult } from "./product-adapter.js";
+import type { CanvasSession } from "./canvas-sessions.js";
+import { submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope, type SubmissionRecoveryStore } from "./submission-recovery-store.js";
+
+type HomeGeneration = Omit<GenerationRequest, "onProgress" | "onInteraction"> & { contextRevisionId: string; artifactKind: NonNullable<GenerationRequest["artifactKind"]>; scope: "canvas" };
+export interface HomeSubmissionRequest { canvas: { canvasId: string; title: string; intent: string }; generation: HomeGeneration }
+const object = (raw: unknown): Record<string, unknown> => {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("原创建请求格式无效；输入仍保留。");
+  return raw as Record<string, unknown>;
+};
+const text = (raw: unknown, maximum = 500): string => {
+  if (typeof raw !== "string" || !raw.trim() || raw.length > maximum) throw new Error("原创建请求缺少有效身份或内容；输入仍保留。");
+  return raw;
+};
+const fields = (raw: Record<string, unknown>, allowed: string[]) => {
+  if (Object.keys(raw).some(key => !allowed.includes(key))) throw new Error("原创建请求包含不支持的字段；原记录没有改变。");
+};
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// The browser checks retained data correspondence. Authoritative uploaded pixel
+// validation remains on the server; never bundle its Node image decoder here.
+function images(raw: unknown): GenerationImageAttachment[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > 4) throw new Error("原图片列表无效。");
+  let total = 0;
+  const result = raw.map(value => {
+    const image = object(value); fields(image, ["revisionId", "name", "role", "mediaType", "base64", "width", "height"]);
+    const revisionId = text(image.revisionId, 320), name = text(image.name, 240);
+    if (image.role !== "reference" && image.role !== "asset" || image.mediaType !== "image/png" && image.mediaType !== "image/jpeg" && image.mediaType !== "image/webp" || typeof image.base64 !== "string" || !image.base64 || image.base64.length > 2_796_204 || image.base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(image.base64) || !Number.isSafeInteger(image.width) || Number(image.width) < 1 || !Number.isSafeInteger(image.height) || Number(image.height) < 1) throw new Error("原图片数据格式无效。");
+    if (btoa(atob(image.base64)) !== image.base64) throw new Error("原图片编码无效。");
+    const parsed: GenerationImageAttachment = { revisionId, name, role: image.role, mediaType: image.mediaType, base64: image.base64, width: Number(image.width), height: Number(image.height) };
+    const bytes = generationImageBytes(parsed); total += bytes;
+    if (bytes > 2 * 1024 * 1024 || total > 6 * 1024 * 1024) throw new Error("原图片超过保留限制。");
+    return parsed;
+  });
+  if (new Set(result.map(image => image.revisionId)).size !== result.length) throw new Error("原图片引用重复。");
+  return result;
+}
+function imageReferences(raw: unknown) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > 4) throw new Error("原图片引用列表无效。");
+  return raw.map(value => {
+    const reference = object(value); fields(reference, ["revisionId", "name", "role"]);
+    if (reference.role !== "reference" && reference.role !== "asset") throw new Error("原图片引用用途无效。");
+    return { revisionId: text(reference.revisionId, 320), name: text(reference.name, 240), role: reference.role };
+  });
+}
+function input(scope: SubmissionRecoveryScope, raw: unknown, draft: SubmissionRecoveryDraft): HomeSubmissionRequest {
+  submissionRecoveryScopeKey(scope);
+  if (scope.boardId !== undefined) throw new Error("首页创建记录不能归属于另一已有画布。");
+  const request = object(raw), canvas = object(request.canvas), generation = object(request.generation);
+  fields(request, ["canvas", "generation"]); fields(canvas, ["canvasId", "title", "intent"]);
+  fields(generation, ["prompt", "artifactKind", "scope", "placeholderId", "anchor", "selectedNodeIds", "contextRevisionId", "artifactReferences", "imageReferences", "referenceImages", "purpose"]);
+  const canvasId = text(canvas.canvasId), title = text(canvas.title), intent = text(canvas.intent, 20_000);
+  text(generation.placeholderId); text(generation.contextRevisionId);
+  if (generation.prompt !== intent || draft.prompt !== intent || generation.scope !== "canvas") throw new Error("首页草稿与原始需求或范围不一致。");
+  const kind = generation.artifactKind;
+  if (kind !== "web" && kind !== "mobile" && kind !== "diagram" && kind !== "poster" && kind !== "scene" && !isDiagramType(kind)) throw new Error("原创建请求的作品类型无效。");
+  const anchor = object(generation.anchor); fields(anchor, ["x", "y"]);
+  if (typeof anchor.x !== "number" || !Number.isFinite(anchor.x) || typeof anchor.y !== "number" || !Number.isFinite(anchor.y)) throw new Error("原创建请求的位置无效。");
+  if (!Array.isArray(generation.selectedNodeIds) || generation.selectedNodeIds.length !== 0 || draft.artifactReferences.length !== 0 || generation.artifactReferences !== undefined && (!Array.isArray(generation.artifactReferences) || generation.artifactReferences.length !== 0)) throw new Error("首页创建请求不能混入另一个画布的选择或引用。");
+  if (generation.purpose !== undefined && generation.purpose !== "design" && generation.purpose !== "prototype") throw new Error("原创建请求的生成用途无效。");
+  const originals = images(generation.referenceImages), references = imageReferences(generation.imageReferences);
+  if (!equal(originals, images(draft.images)) || !equal(references, generationImageReferences(originals))) throw new Error("原图片或已上传引用不一致；没有重新上传或更改原请求。");
+  // Keep the caller's exact serialized field presence/order. The existing Web
+  // adapter builds the same transport body on every explicit replay.
+  return JSON.parse(JSON.stringify({ canvas: { canvasId, title, intent }, generation })) as HomeSubmissionRequest;
+}
+export async function prepareHomeSubmission(store: SubmissionRecoveryStore, scope: SubmissionRecoveryScope, request: HomeSubmissionRequest, draft: SubmissionRecoveryDraft, options?: { allowUnreadableHomeRecords?: boolean }) {
+  const frozen = input(scope, request, draft);
+  return store.prepare({ id: frozen.generation.placeholderId, scope, entry: "home", request: { canvas: frozen.canvas, generation: frozen.generation }, draft }, options);
+}
+export function readHomeSubmissionRequest(record: SubmissionRecoveryRecord): HomeSubmissionRequest {
+  if (record.entry !== "home") throw new Error("这不是首页创建请求。");
+  const request = input(record.scope, record.request, record.draft);
+  if (record.id !== request.generation.placeholderId) throw new Error("原创建请求身份不一致。");
+  return request;
+}
+export interface HomeSubmissionRecoveryPorts {
+  /** Check the current Web actor/project and editing permission before every call. */
+  authorize(scope: SubmissionRecoveryScope): void;
+  createCanvas(input: HomeSubmissionRequest["canvas"]): Promise<CanvasSession>;
+  canvasReady?(canvasId: string, record: SubmissionRecoveryRecord): void;
+  /** Use createHttpProductAdapter({projectId, boardId: canvasId}).generate(frozen). */
+  generate(canvasId: string, frozen: HomeGeneration): Promise<PrototypeGenerationResult>;
+}
+export interface HomeSubmissionRecoveryOutcome { record: SubmissionRecoveryRecord; result?: PrototypeGenerationResult; error?: string }
+export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, ports: HomeSubmissionRecoveryPorts) {
+  const running = new Map<string, Promise<HomeSubmissionRecoveryOutcome>>();
+  const receivedCanvas = new Map<string, string>();
+  const run = async (scope: SubmissionRecoveryScope, id: string, key: string): Promise<HomeSubmissionRecoveryOutcome> => {
+    ports.authorize(scope);
+    let record = await store.read(scope, id);
+    if (record === undefined || record.entry !== "home") throw new Error("找不到当前账户与项目的原创建请求。");
+    const request = input(scope, record.request, record.draft);
+    if (record.id !== request.generation.placeholderId || record.checkpoint.canvasId !== undefined && record.checkpoint.canvasId !== request.canvas.canvasId) throw new Error("原创建请求或画布回执身份不一致；没有发送请求。");
+    if (record.checkpoint.phase === "completed") return { record };
+    let canvasId = record.checkpoint.canvasId ?? receivedCanvas.get(key);
+    if (canvasId === undefined) {
+      ports.authorize(scope);
+      record = await store.advance(scope, id, record.revision, { ...record.checkpoint, phase: "sending" });
+      try {
+        ports.authorize(scope);
+        const canvas = await ports.createCanvas(structuredClone(request.canvas));
+        if (canvas.canvasId !== request.canvas.canvasId || canvas.projectId !== scope.projectId) throw new Error("创建回执属于另一画布或项目；原结果仍未确认。");
+        canvasId = canvas.canvasId; receivedCanvas.set(key, canvasId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "无法确认画布是否已创建。";
+        record = await store.advance(scope, id, record.revision, { ...record.checkpoint, phase: "unconfirmed", message });
+        ports.authorize(scope);
+        return { record, error: message };
+      }
+    }
+    // Persist the first receipt before generation. A later failure or restart
+    // cannot fall back to creating a different canvas for the original draft.
+    record = await store.advance(scope, id, record.revision, { ...record.checkpoint, canvasId, phase: "sending", message: undefined });
+    receivedCanvas.delete(key);
+    ports.authorize(scope);
+    ports.canvasReady?.(canvasId, record);
+    let result: PrototypeGenerationResult;
+    try {
+      ports.authorize(scope);
+      result = await ports.generate(canvasId, structuredClone(request.generation));
+      if (result.boardId !== canvasId || result.contextRevisionId !== request.generation.contextRevisionId || result.prototype.generationId === undefined || !Number.isSafeInteger(result.boardRevision)) throw new Error("生成回执与原画布或上下文不一致；原结果仍未确认。");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "画布已创建，但无法确认原生成结果。";
+      record = await store.advance(scope, id, record.revision, { ...record.checkpoint, phase: "unconfirmed", message });
+      ports.authorize(scope);
+      return { record, error: message };
+    }
+    record = await store.advance(scope, id, record.revision, { ...record.checkpoint, generationId: result.prototype.generationId, phase: "completed", message: undefined });
+    ports.authorize(scope);
+    return { record, result };
+  };
+  return {
+    resume(scope: SubmissionRecoveryScope, id: string): Promise<HomeSubmissionRecoveryOutcome> {
+      try { ports.authorize(scope); } catch (error) { return Promise.reject(error); }
+      const key = JSON.stringify([submissionRecoveryScopeKey(scope), text(id)]), previous = running.get(key);
+      if (previous !== undefined) return previous;
+      const operation = run({ ...scope }, id, key); running.set(key, operation);
+      void operation.finally(() => { if (running.get(key) === operation) running.delete(key); }).catch(() => undefined);
+      return operation;
+    },
+  };
+}

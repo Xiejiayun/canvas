@@ -105,6 +105,26 @@ async function connect(service: GitHubCopilotConnectionService, credential: GitH
   return service.connect("actor-1", { githubUser: { id: "123", login: "owner" }, credential }, version);
 }
 
+test("retained Copilot generation rejects changes before obtaining a model token", async () => {
+  const { service, tokens } = fixture();
+  const connected = await connect(service);
+  const saved = await service.save("actor-1", connected.version, { model: "model-1", timeoutMs: 90_000 });
+  const expected = { version: saved.version, model: saved.model!, timeoutMs: saved.timeoutMs, updatedAt: saved.updatedAt! };
+  const before = tokens.length;
+  for (const changes of [{ version: saved.version + 1 }, { model: "model-2" }, { timeoutMs: 60_000 }, { updatedAt: FUTURE }]) {
+    await assert.rejects(service.resolveProvider("actor-1", { ...expected, ...changes }), /original.*connection changed/);
+  }
+  assert.equal(tokens.length, before);
+  const provider = await service.resolveProvider("actor-1", expected);
+  assert.ok(provider);
+  await provider.generate({ kind: "diagram", prototypeId: "pinned", intent: "Flow", now: NOW });
+  assert.equal(tokens.length, before + 1);
+  await service.save("actor-1", saved.version, { model: "model-1", timeoutMs: 60_000 });
+  const afterSave = tokens.length;
+  await assert.rejects(provider.generate({ kind: "diagram", prototypeId: "pinned", intent: "Flow", now: NOW }), /connection changed/);
+  assert.equal(tokens.length, afterSave);
+});
+
 test("structured Copilot workflows bind the selected authorization and reject late results after disconnection", async () => {
   const base = fixture(), tokens: string[] = [];
   let disconnectDuringRequest = false;

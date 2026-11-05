@@ -14,6 +14,18 @@ function deferred<T>() {
 }
 
 describe("AccountModelClient", () => {
+  it("transports a retained non-secret model identity unchanged", async () => {
+    const expectedConnection = { source: "openai" as const, ...DRAFT, version: 7, updatedAt: CONNECTION.updatedAt };
+    const input = { ...GENERATION, expectedConnection };
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      expect(JSON.parse(String(init?.body))).toEqual(input);
+      return Response.json({ document: { kind: "ui" }, providerId: "account-model-connection" });
+    });
+    const client = new AccountModelClient("https://canvas.example.com", async () => "account-token", fetcher, () => "actor");
+    await client.generatePrototype(input);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("preserves skipped search and warnings across streamed and terminal account results", async () => {
     const progress = { steps: [{ id: "search", label: "Search references", status: "skipped" }, { id: "build", label: "Build the draft", status: "complete" }], sources: [], warnings: [{ code: "generation_web_search_incomplete", message: "Web search did not complete. Online information could not be verified.", stepId: "search" }] };
     const body = { document: { kind: "ui" }, providerId: "account-model-connection", progress };

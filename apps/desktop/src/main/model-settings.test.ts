@@ -21,6 +21,29 @@ function store(): { directory: string; value: ModelSettingsStore } {
 afterEach(() => directories.splice(0).forEach((directory) => rmSync(directory, { force: true, recursive: true })));
 
 describe("ModelSettingsStore", () => {
+  it("retains a non-secret revision across restart and invalidates credential and source changes", () => {
+    const { directory, value } = store();
+    const draft = { protocol: "openai-responses", baseUrl: "https://models.example.com/v1", model: "model", timeoutMs: 30_000 };
+    value.save({ ...draft, apiKey: "original-fixture-secret" });
+    const original = value.generationRevision();
+    expect(new ModelSettingsStore(directory, cipher).generationRevision()).toBe(original);
+    expect(original).not.toContain("fixture");
+    value.save({ ...draft, apiKey: "replacement-fixture-secret" });
+    const replaced = value.generationRevision();
+    expect(replaced).not.toBe(original);
+    value.setAccountSource(true);
+    const account = value.generationRevision();
+    expect(account).not.toBe(replaced);
+    value.setAccountSource(true);
+    expect(value.generationRevision()).toBe(account);
+    value.setAccountSource(true, "github-copilot");
+    const copilot = value.generationRevision();
+    expect(copilot).not.toBe(account);
+    value.setAccountSource(false);
+    expect(value.generationRevision()).not.toBe(copilot);
+    expect(value.resolve().apiKey).toBe("replacement-fixture-secret");
+  });
+
   it("defaults to an unconfigured provider-neutral connection", () => {
     expect(store().value.get()).toEqual({
       protocol: "openai-responses",

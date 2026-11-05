@@ -96,7 +96,7 @@ describe("personal native review on the local device", () => {
   it("upgrades a version-4 database without rewriting saved native content", async () => {
     const f = await fixture(), before = f.store.read("a"); f.store.close();
     const db = new DatabaseSync(f.path);
-    try { db.exec("DROP TABLE desktop_native_user_review; PRAGMA user_version=4;"); } finally { db.close(); }
+    try { db.exec("DROP TABLE desktop_generation_receipt; DROP TABLE desktop_native_user_review; PRAGMA user_version=4;"); } finally { db.close(); }
     f.holder.store = new LocalSessionStore(f.path);
     expect(f.store.read("a")).toEqual(before); expect(f.read().latest).toBeNull(); expect(f.submit().review.decision).toBe("ready");
   });

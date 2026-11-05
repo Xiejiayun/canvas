@@ -52,6 +52,11 @@ export class DesktopCopilotService implements GitHubCopilotApi {
     return { ...state, connection: { ...state.connection, selected: useAccount && state.connection.selected } };
   }
 
+  /** Generation preparation reads selection without changing local preferences. */
+  readGenerationConnection(): Promise<GitHubCopilotState> {
+    return this.#forCurrentAccount(() => this.#client.getConnection());
+  }
+
   async startAuthorization(): Promise<void> {
     // The browser signs into Canvas itself; no credential or authorization code appears in this URL.
     await this.openExternal(`${this.#origin}/?copilotSettings=1`);
