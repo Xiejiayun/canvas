@@ -224,7 +224,9 @@ camera, followed by separate real-model review and fresh-generation validation.
 Requested recesses and openings require real empty space and surface depth, not
 smaller plates stacked on solid boxes. Quality-object instructions describe an
 open shell and inset surfaces; the reviewer checks visible depth relationships
-instead of trusting object names such as "recessed". This follows a recorded
+and cross-checks modeled mesh bounds with current node/ancestor transforms,
+instead of trusting object names such as "recessed". Bounds alone do not prove
+an opening, and modeled coordinates do not certify physical dimensions. This follows a recorded
 speaker whose protruding grille was incorrectly approved. Policy version 3
 rechecks cached version 2 approvals against the saved candidate. These instructions
 do not establish geometric correctness by themselves: retain the false-positive
