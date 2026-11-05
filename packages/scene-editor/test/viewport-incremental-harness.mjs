@@ -116,7 +116,13 @@ globalThis.sceneViewportProbe = async rawBytes => {
     doc=applyOperations(doc,[{type:'duplicate',ids:[imported.instanceId]}]).document;
     validateDocument(doc);await viewport.setDocument(doc);await viewport.ready();
     const assetResources=viewport.resources, assetReads=reads;
-    const meshNode=Object.entries(doc.scene.nodes).find(([key,node])=>node.kind==='asset-node' && node.instanceId===imported.instanceId && assetResources.objects.get(key).children.length);
+    const meshNodeIndices=new Set(doc.scene.assets[imported.assetId].metadata.nodes.filter(node=>node.meshIndex!==undefined).map(node=>node.nodeIndex));
+    // A meshless source parent also has rendered children. Put it first so this
+    // regression cannot accidentally pass because random UUID order picked the mesh.
+    const instanceNodes=Object.entries(doc.scene.nodes).filter(([,node])=>node.kind==='asset-node' && node.instanceId===imported.instanceId)
+      .sort(([,a],[,b])=>Number(meshNodeIndices.has(a.sourceNodeIndex))-Number(meshNodeIndices.has(b.sourceNodeIndex)));
+    assert(instanceNodes[0] && !meshNodeIndices.has(instanceNodes[0][1].sourceNodeIndex) && assetResources.objects.get(instanceNodes[0][0]).children.length,'Fixture must expose a meshless parent before mesh nodes');
+    const meshNode=instanceNodes.find(([,node])=>meshNodeIndices.has(node.sourceNodeIndex));
     assert(meshNode,'Fixture has no mesh node');
     const meshes=resources=>{const found=[];resources.root.traverse(object=>{if(object.isMesh)found.push(object);});return found;};
     const nodeMesh=(resources,key)=>{let mesh;resources.objects.get(key).traverse(object=>{if(object.isMesh)mesh=object;});return mesh;};
@@ -128,7 +134,10 @@ globalThis.sceneViewportProbe = async rawBytes => {
     check('GLB instance TRS/rename retains loaded asset meshes without another asset read');
     const before=cloneDocument(doc);doc=cloneDocument(doc);doc.scene.nodes[meshNode[0]].materialOverride={baseColor:'#ef4444'};await viewport.setDocument(doc);
     const updated=nodeMesh(viewport.resources,meshNode[0]), untouched=nodeMesh(viewport.resources,otherNode[0]);
-    assert(viewport.resources!==assetResources && updated.material.color.getHexString()==='ef4444' && untouched.material.color.getHexString()===otherColour && updated.material!==untouched.material,'Material fallback leaked an override to the other instance');
+    assert(viewport.resources!==assetResources,'Asset material override did not rebuild render resources');
+    assert(updated.material.color.getHexString()==='ef4444',`Asset mesh override did not apply: ${updated.material.color.getHexString()}`);
+    assert(untouched.material.color.getHexString()===otherColour,`Asset material override changed the other instance: ${untouched.material.color.getHexString()} instead of ${otherColour}`);
+    assert(updated.material!==untouched.material,'Asset instances share a mutable material after an override');
     assert(valuesEqual(before.scene.nodes[meshNode[0]].materialOverride,undefined),'Original asset node was mutated');
     check('Asset material overrides rebuild isolated materials and leave the other instance unchanged');
     assert(errors.length===0 && commits.length===0,'Unexpected viewport error or commit');

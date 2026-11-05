@@ -378,7 +378,7 @@
       "path": "test/viewport-incremental-harness.mjs",
       "originalPath": "provenance/upstream/test/viewport-incremental-probe.mjs.source",
       "sourceSha256": "ecb181333f9ee16f28ec843f5c2b8a270226e6afc5905556a9a107496a77453e",
-      "adaptedSha256": "b0bd1e19cf725b4f19938e05a15f323e92c5d19f0ee1b82b3fdbb4a414baf460"
+      "adaptedSha256": "c7e2846633d2e21274ab5963d971c16bcfdbbca0355c30aa18325465eddf5397"
     }
   ],
   "excluded": [
