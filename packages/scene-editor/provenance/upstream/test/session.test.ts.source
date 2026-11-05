@@ -1,0 +1,410 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { zipSync, unzipSync } from 'fflate';
+import type { HostImplementation } from '@unidocs/view-client';
+import type { ViewContext, ViewDraft } from '@unidocs/protocol-platform';
+import { createSBlob } from '@unidocs/svalue-codec';
+import { createDeskDocument, createEmptyDocument, createAssetImport, cloneDocument, snapshotFromSValue, applyOperations, type SceneOperation } from '@unidocs/doctype-scene';
+import { SceneSession } from '../../packages/view-scene/src/session.js';
+import { decodeDraft, encodeDraft, exportNative, ownBuffer } from '../../packages/view-scene/src/archive.js';
+
+const context = (versionIdx = 0, readOnly = false): ViewContext => ({ contextId: 'test-view', document: { documentId: 'test-document', name: 'Scene boundary test', documentType: 'test-type', currentVersionIdx: versionIdx, createdAt: '2026-10-23T00:00:00Z' }, viewVersion: { versionIdx, parentVersionIdx: versionIdx ? versionIdx - 1 : null, documentContractIdx: 0, authorAgentId: 'test', submissionId: 'submission', addressedComments: [], createdAt: '2026-10-23T00:00:00Z' }, viewBundleId: 'bundle', readOnly });
+
+/** Unit-test Host only. Real UniDocs integration is exercised separately by E2E. */
+function testHost(): HostImplementation {
+  const unsupported = async (): Promise<never> => { throw new Error('Unexpected Host method in this unit test'); };
+  return { readBlob: unsupported, storeBlob: vi.fn(unsupported), commitVersion: vi.fn(async () => ({ versionIdx: 1 })), listThreads: unsupported, getThread: unsupported, createThread: unsupported, appendComment: unsupported, composeComment: unsupported, selectThread: unsupported, loadDraft: async () => null, listDrafts: async () => [], saveDraft: vi.fn(async request => ({ ...request, updatedAt: '2026-10-23T00:00:00Z' })), download: unsupported };
+}
+const sessions: SceneSession[] = [];
+function session(host = testHost(), readOnly = false): SceneSession { const result = new SceneSession(host, context(0, readOnly), { kind: 'interactive' }, createDeskDocument()); sessions.push(result); return result; }
+afterEach(() => { sessions.splice(0).forEach(value => value.dispose()); });
+const lamp = '10000000-0000-4000-8000-000000000005';
+
+describe('Scene editor session boundaries', () => {
+  it('keeps stable node identities through edit, undo, redo and a real SValue commit request', async () => {
+    const host = testHost(), current = session(host), original = cloneDocument(current.state.document);
+    current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]);
+    expect(current.state.dirty).toBe(true); current.undo(); expect(current.state.document).toEqual(original); expect(current.state.dirty).toBe(false);
+    current.redo(); const edited = cloneDocument(current.state.document); await current.save();
+    const request = vi.mocked(host.commitVersion).mock.calls[0]![0];
+    expect(request.baseVersionIdx).toBe(0); expect(snapshotFromSValue(request.snapshot)).toEqual(edited);
+    expect(current.state.baseVersionIdx).toBe(1); expect(current.state.dirty).toBe(false);
+    current.undo(); expect(current.state.document).toEqual(original); expect(current.state.dirty).toBe(true);
+  });
+  it('retains immutable undo and redo snapshots when saving has no asset references to promote', async () => {
+    const host = testHost(), current = session(host), original = current.state.document;
+    current.apply([{ type: 'translate', id: lamp, delta: [0.1, 0, 0], space: 'world' }]);
+    current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]);
+    const future = current.state.document;
+    current.undo(); await current.save();
+    expect(host.storeBlob).not.toHaveBeenCalled();
+    current.undo(); expect(current.state.document).toBe(original);
+    current.redo(); expect(current.state.dirty).toBe(false);
+    current.redo(); expect(current.state.document).toBe(future); expect(current.state.dirty).toBe(true);
+  });
+  it('preserves the complete draft after a commit conflict and does not retry', async () => {
+    const host = testHost(); vi.mocked(host.commitVersion).mockRejectedValue(new Error('version_conflict: base version changed'));
+    const current = session(host); current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]);
+    const edited = cloneDocument(current.state.document);
+    await expect(current.save()).rejects.toThrow('version_conflict'); await current.backup();
+    expect(host.commitVersion).toHaveBeenCalledTimes(1); expect(current.state.document).toEqual(edited); expect(current.state.dirty).toBe(true); expect(current.state.baseVersionIdx).toBe(0);
+    expect(current.state.status).toContain('版本冲突');
+    const draft = vi.mocked(host.saveDraft).mock.calls.at(-1)![0]; expect((await decodeDraft(new Uint8Array(draft.bytes))).document).toEqual(edited);
+  });
+  it('refuses external adoption with dirty content, then explicitly replays validated operations', () => {
+    const current = session(); current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]);
+    const remote = applyOperations(createDeskDocument(), [{ type: 'setEnvironment', patch: { exposure: 1.5 } }]).document;
+    expect(current.acceptExternal(remote, context(1))).toBe(false); expect(current.state.baseVersionIdx).toBe(0);
+    current.rebase(); expect(current.state.baseVersionIdx).toBe(1); expect(current.state.document.scene.environment.exposure).toBe(1.5); expect(current.state.document.scene.nodes[lamp]!.transform.position[0]).toBeCloseTo(remote.scene.nodes[lamp]!.transform.position[0] + 0.2); expect(current.state.dirty).toBe(true);
+  });
+  it('preserves the entire draft when later edits do not represent an earlier replacement', () => {
+    const current = session(), replacement = cloneDocument(current.state.document);
+    replacement.scene.environment.exposure = 1.9;
+    current.replace(replacement);
+    current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]);
+    current.acceptExternal(createDeskDocument(), context(1));
+    const before = current.state;
+    expect(() => current.rebase()).toThrow('完整重放');
+    expect(current.state).toBe(before);
+    expect(current.state.document.scene.environment.exposure).toBe(1.9);
+  });
+  it('preserves edits made after undoing a saved operation instead of silently replaying a partial journal', async () => {
+    const current = session();
+    current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]);
+    await current.save();
+    const saved = cloneDocument(current.state.document);
+    current.undo();
+    current.apply([{ type: 'translate', id: lamp, delta: [0.3, 0, 0], space: 'world' }]);
+    current.acceptExternal(saved, context(2));
+    const before = current.state;
+    expect(() => current.rebase()).toThrow('完整重放');
+    expect(current.state).toBe(before);
+  });
+  it.each([
+    { type: 'duplicate', ids: [lamp] },
+    { type: 'group', ids: [lamp], name: 'Local group' },
+    { type: 'setMaterial', ids: [lamp], patch: { baseColor: '#123456' } },
+  ] satisfies SceneOperation[])('refuses replay that would replace generated identities for $type', operation => {
+    const current = session(); current.apply([operation]);
+    current.acceptExternal(createDeskDocument(), context(1));
+    const before = current.state;
+    expect(() => current.rebase()).toThrow('完整重放');
+    expect(current.state).toBe(before);
+  });
+  it('keeps a duplicated object and later edits when the replayed journal cannot resolve its generated ID', () => {
+    const current = session(), previousIds = new Set(Object.keys(current.state.document.scene.nodes));
+    current.apply([{ type: 'duplicate', ids: [lamp] }]);
+    const duplicateId = Object.keys(current.state.document.scene.nodes).find(id => !previousIds.has(id))!;
+    current.apply([{ type: 'translate', id: duplicateId, delta: [0.2, 0, 0], space: 'world' }]);
+    current.acceptExternal(createDeskDocument(), context(1));
+    const before = current.state;
+    expect(() => current.rebase()).toThrow('完整重放');
+    expect(current.state).toBe(before);
+  });
+  it('still replays an explicit group identity after undo removes a later unsaved operation', () => {
+    const current = session(), groupId = '00000000-0000-4000-8000-000000000099';
+    current.apply([{ type: 'group', ids: [lamp], id: groupId, name: 'Stable group' }]);
+    current.apply([{ type: 'translate', id: groupId, delta: [0.2, 0, 0], space: 'world' }]);
+    current.undo();
+    const local = cloneDocument(current.state.document);
+    const remote = applyOperations(createDeskDocument(), [{ type: 'setEnvironment', patch: { exposure: 1.5 } }]).document;
+    current.acceptExternal(remote, context(1)); current.rebase();
+    expect(current.state.baseVersionIdx).toBe(1);
+    expect(current.state.document.scene.nodes).toEqual(local.scene.nodes);
+    expect(current.state.document.scene.environment.exposure).toBe(1.5);
+    expect(current.state.dirty).toBe(true);
+  });
+  it('retains the local draft when a complete journal is invalid on the remote version', () => {
+    const current = session();
+    current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]);
+    const remote = applyOperations(createDeskDocument(), [{ type: 'delete', ids: [lamp] }]).document;
+    current.acceptExternal(remote, context(1));
+    const before = current.state;
+    expect(() => current.rebase()).toThrow('does not exist');
+    expect(current.state).toBe(before);
+  });
+  it('rejects read-only edits and writes independently of disabled controls', async () => {
+    const host = testHost(), current = session(host, true);
+    expect(() => current.apply([{ type: 'delete', ids: [lamp] }])).toThrow('只读'); await expect(current.save()).rejects.toThrow('只读');
+    expect(host.commitVersion).not.toHaveBeenCalled(); expect(host.storeBlob).not.toHaveBeenCalled();
+  });
+  it('does not restore a draft from another version over the current document', async () => {
+    const firstHost = testHost(), first = session(firstHost); first.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]); await first.backup();
+    const data = vi.mocked(firstHost.saveDraft).mock.calls.at(-1)![0]; const draft: ViewDraft = { ...data, baseVersionIdx: 8, updatedAt: '2026-10-23T00:00:00Z' };
+    const host: HostImplementation = { ...testHost(), loadDraft: async () => draft }; const current = session(host); await current.findDraft();
+    await expect(current.restoreDraft()).rejects.toThrow('其他版本'); expect(current.state.dirty).toBe(false); expect(current.state.document).toEqual(createDeskDocument());
+  });
+  it.each(['edit', 'adopt', 'conflict'] as const)('preserves %s received while a native import is being verified', async change => {
+    const bytes = await exportNative(createDeskDocument(), async () => { throw new Error('Fixture has no assets'); });
+    const file = new File([ownBuffer(bytes)], 'scene.zip');
+    // A resolved read lets this test interleave precisely at importNative's await.
+    vi.spyOn(file, 'arrayBuffer').mockResolvedValue(ownBuffer(bytes));
+    const current = new SceneSession(testHost(), context(), { kind: 'interactive' }, createEmptyDocument()); sessions.push(current);
+    if (change === 'conflict') current.apply([{ type: 'setEnvironment', patch: { exposure: 1.1 } }]);
+    const pending = current.importFile(file);
+    await Promise.resolve();
+    if (change === 'edit') current.template();
+    else current.acceptExternal(createDeskDocument(), context(1));
+    const before = current.state;
+    await expect(pending).rejects.toThrow('读取期间场景已发生变化');
+    expect(current.state).toBe(before);
+  });
+  it('does not replace edits made while the native archive file is still being read', async () => {
+    const bytes = await exportNative(createDeskDocument(), async () => { throw new Error('Fixture has no assets'); });
+    const file = new File([ownBuffer(bytes)], 'scene.zip');
+    let finishRead!: (bytes: ArrayBuffer) => void;
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(new Promise(resolve => { finishRead = resolve; }));
+    const current = new SceneSession(testHost(), context(), { kind: 'interactive' }, createEmptyDocument()); sessions.push(current);
+    const pending = current.importFile(file);
+    current.apply([{ type: 'setEnvironment', patch: { exposure: 1.7 } }]);
+    const before = current.state;
+    finishRead(ownBuffer(bytes));
+    await expect(pending).rejects.toThrow('读取期间场景已发生变化');
+    expect(current.state).toBe(before);
+  });
+  it('still imports a native archive into an unchanged empty scene', async () => {
+    const document = createDeskDocument(), bytes = await exportNative(document, async () => { throw new Error('Fixture has no assets'); });
+    const current = new SceneSession(testHost(), context(), { kind: 'interactive' }, createEmptyDocument()); sessions.push(current);
+    await current.importFile(new File([ownBuffer(bytes)], 'scene.zip'));
+    expect(current.state.document).toEqual(document); expect(current.state.dirty).toBe(true);
+  });
+  it.each(['archive', 'palette'] as const)('loads an asset template from %s with fresh identities and retains undo and reload', async kind => {
+    const content = new Uint8Array(readFileSync(new URL('../fixtures/hierarchy-box.glb', import.meta.url)));
+    const imported = await createAssetImport(content, 'furniture.glb');
+    const source = applyOperations(createDeskDocument(), [imported.operation]).document;
+    const bytes = await exportNative(source, async () => content);
+    const read = async () => kind === 'archive' ? bytes : { archive: bytes, sceneJson: unzipSync(bytes)['scene.json']! };
+    const current = new SceneSession(testHost(), context(), { kind: 'interactive' }, createEmptyDocument()); sessions.push(current);
+    await current.templateFromArchive(read);
+    const first = cloneDocument(current.state.document), ids = Object.keys(first.scene.nodes);
+    expect(ids.some(id => source.scene.nodes[id])).toBe(false);
+    expect(Object.keys(first.scene.materials).some(id => source.scene.materials[id])).toBe(false);
+    for (const asset of Object.values(first.scene.assets)) {
+      expect(asset.blob).toBeNull(); expect(await current.readAsset(asset.sha256)).toEqual(content);
+    }
+    for (const node of Object.values(first.scene.nodes)) {
+      if (node.kind === 'asset-node') expect(first.scene.nodes[node.instanceId]?.kind).toBe('asset-instance');
+      if (node.kind === 'asset-instance') expect(first.scene.assets[node.assetId]).toBeDefined();
+    }
+    current.undo(); expect(Object.keys(current.state.document.scene.nodes)).toHaveLength(0);
+    current.redo(); expect(current.state.document).toEqual(first);
+    current.apply([{ type: 'delete', ids: ids.filter(id => !first.scene.nodes[id]!.parentId) }]);
+    await current.templateFromArchive(read);
+    expect(Object.keys(current.state.document.scene.nodes).some(id => ids.includes(id))).toBe(false);
+    expect(current.state.document.scene.retiredNodeIds).toEqual(expect.arrayContaining(ids));
+  });
+  it.each(['edit', 'context', 'readOnly', 'disposed'] as const)('preserves %s received while a template is downloading', async change => {
+    const bytes = await exportNative(createDeskDocument(), async () => { throw new Error('No assets'); });
+    const current = new SceneSession(testHost(), context(), { kind: 'interactive' }, createEmptyDocument()); sessions.push(current);
+    let release!: (bytes: Uint8Array) => void;
+    const pending = current.templateFromArchive(() => new Promise(resolve => { release = resolve; }));
+    if (change === 'edit') current.apply([{ type: 'setEnvironment', patch: { exposure: 1.4 } }]);
+    else if (change === 'disposed') current.dispose();
+    else current.observeContext(context(0, change === 'readOnly'));
+    const before = current.state; release(bytes);
+    await expect(pending).rejects.toThrow(); expect(current.state).toBe(before);
+  });
+  it('does not fetch a template for occupied or read-only documents and preserves download failures', async () => {
+    const read = vi.fn(async (): Promise<Uint8Array> => { throw new Error('Example download failed'); });
+    await expect(session().templateFromArchive(read)).rejects.toThrow('空白');
+    await expect(session(testHost(), true).templateFromArchive(read)).rejects.toThrow('只读');
+    expect(read).not.toHaveBeenCalled();
+    const current = new SceneSession(testHost(), context(), { kind: 'interactive' }, createEmptyDocument()); sessions.push(current);
+    const before = current.state;
+    await expect(current.templateFromArchive(read)).rejects.toThrow('Example download failed');
+    expect(current.state).toBe(before);
+  });
+  it.each(['edit', 'adopt', 'conflict', 'readOnly', 'saving', 'disposed', 'dismissed'] as const)('preserves %s received while a draft is being decoded', async change => {
+    const draft: ViewDraft = { baseVersionIdx: 0, format: 'scene-draft/v1', bytes: ownBuffer(encodeDraft(createDeskDocument(), new Map())), state: { dirty: true }, updatedAt: '2026-10-26T00:00:00Z' };
+    const host = { ...testHost(), loadDraft: async () => draft };
+    const current = new SceneSession(host, context(), { kind: 'interactive' }, createEmptyDocument()); sessions.push(current);
+    await current.findDraft();
+    if (change === 'conflict' || change === 'saving') current.apply([{ type: 'setEnvironment', patch: { exposure: 1.1 } }]);
+    const pending = current.restoreDraft();
+    let save: Promise<void> | undefined, releaseSave!: () => void;
+    if (change === 'edit') current.template();
+    else if (change === 'disposed') current.dispose();
+    else if (change === 'dismissed') current.dismissDraft();
+    else if (change === 'saving') {
+      vi.mocked(host.commitVersion).mockImplementationOnce(async () => { await new Promise<void>(resolve => { releaseSave = resolve; }); return { versionIdx: 1 }; });
+      save = current.save();
+    }
+    else current.acceptExternal(createDeskDocument(), context(change === 'readOnly' ? 0 : 1, change === 'readOnly'));
+    const before = current.state;
+    await expect(pending).rejects.toThrow(change === 'adopt' ? '其他版本' : ['readOnly', 'saving', 'disposed'].includes(change) ? '只读' : change === 'dismissed' ? '待恢复草稿已变更' : '读取期间场景已发生变化');
+    expect(current.state).toBe(before); expect(current.state.draft).toBe(change === 'dismissed' ? null : draft);
+    if (save) { releaseSave(); await save; }
+  });
+  it('retains complete state when an atomic operation batch fails', () => {
+    const current = session(), before = current.state;
+    expect(() => current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }, { type: 'delete', ids: ['00000000-0000-4000-8000-000000000099'] }])).toThrow();
+    expect(current.state).toBe(before);
+  });
+  it('keeps retired identities when a deleted scene is replaced by a fresh template', () => {
+    const current = session(), oldIds = Object.keys(current.state.document.scene.nodes);
+    current.apply([{ type: 'delete', ids: oldIds.filter(id => current.state.document.scene.nodes[id]!.parentId === null) }]);
+    current.template();
+    expect(Object.keys(current.state.document.scene.nodes)).toHaveLength(9);
+    expect(Object.keys(current.state.document.scene.nodes).some(id => oldIds.includes(id))).toBe(false);
+    expect(current.state.document.scene.retiredNodeIds).toEqual(expect.arrayContaining(oldIds));
+  });
+  it('refuses a replacement that revives a retired identity outside Undo', () => {
+    const current = session(); current.apply([{ type: 'delete', ids: [lamp] }]);
+    expect(() => current.replace(createDeskDocument())).toThrow('已删除对象');
+    expect(current.state.document.scene.nodes[lamp]).toBeUndefined();
+  });
+  it('serializes backups so a dirty draft cannot finish after a clean committed backup', async () => {
+    let releaseFirst!: () => void;
+    const firstPending = new Promise<void>(resolve => { releaseFirst = resolve; });
+    const saveDraft = vi.fn<HostImplementation['saveDraft']>(async request => {
+      if (saveDraft.mock.calls.length === 1) await firstPending;
+      return { ...request, updatedAt: '2026-10-23T00:00:00Z' };
+    });
+    const host: HostImplementation = { ...testHost(), saveDraft }, current = session(host);
+    current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]);
+    const first = current.backup(); await Promise.resolve();
+    const commit = current.save(); await Promise.resolve(); await Promise.resolve();
+    expect(saveDraft).toHaveBeenCalledTimes(1); releaseFirst(); await first; await commit;
+    const latest = saveDraft.mock.calls.at(-1)![0];
+    expect(latest.baseVersionIdx).toBe(1); expect(latest.state).toEqual({ dirty: false });
+  });
+  it('updates the content permission when the same version becomes read-only', () => {
+    const current = session(); current.acceptExternal(createDeskDocument(), context(0, true));
+    expect(() => current.apply([{ type: 'delete', ids: [lamp] }])).toThrow('只读');
+  });
+  it('promotes local assets using the Host CAS identity, independently of raw file SHA-256', async () => {
+    const bytes = new Uint8Array(readFileSync(new URL('../fixtures/hierarchy-box.glb', import.meta.url)));
+    const casHash = 'a'.repeat(64);
+    const storeBlob = vi.fn<HostImplementation['storeBlob']>(async request => ({ blobHash: casHash, size: request.bytes.byteLength, contentType: request.contentType }));
+    const readBlob = vi.fn<HostImplementation['readBlob']>(async () => ({ bytes: Uint8Array.from(bytes).buffer, complete: true, contentType: 'model/gltf-binary' }));
+    const host: HostImplementation = { ...testHost(), storeBlob, readBlob }, current = session(host);
+    await current.importFile(new File([Uint8Array.from(bytes).buffer], 'fixture.glb'));
+    const localAsset = Object.values(current.state.document.scene.assets)[0]!;
+    expect(localAsset.blob).toBeNull(); expect(localAsset.sha256).not.toBe(casHash);
+    await current.save();
+    const request = vi.mocked(host.commitVersion).mock.calls[0]![0], persisted = snapshotFromSValue(request.snapshot);
+    expect(Object.values(persisted.scene.assets)[0]!.blob?.hash).toBe(casHash);
+    expect(Object.values(current.state.document.scene.assets)[0]!.blob?.hash).toBe(casHash);
+    expect(current.state.dirty).toBe(false);
+    const reopened = new SceneSession(host, context(1), { kind: 'interactive' }, persisted); sessions.push(reopened);
+    expect(await reopened.readAsset(localAsset.sha256)).toEqual(bytes);
+    expect(readBlob.mock.calls[0]![0].blob.blobHash).toBe(casHash);
+  });
+  it('promotes only affected history snapshots and preserves asset references through undo and redo', async () => {
+    const bytes = new Uint8Array(readFileSync(new URL('../fixtures/hierarchy-box.glb', import.meta.url)));
+    const host = testHost(), casHash = 'c'.repeat(64);
+    vi.mocked(host.storeBlob).mockImplementation(async request => ({ blobHash: casHash, size: request.bytes.byteLength, contentType: request.contentType }));
+    const current = session(host), original = current.state.document;
+    await current.importFile(new File([ownBuffer(bytes)], 'fixture.glb'));
+    const imported = current.state.document;
+    current.apply([{ type: 'translate', id: lamp, delta: [0.1, 0, 0], space: 'world' }]);
+    current.apply([{ type: 'translate', id: lamp, delta: [0.2, 0, 0], space: 'world' }]);
+    const future = current.state.document;
+    current.undo(); await current.save();
+    expect(host.storeBlob).toHaveBeenCalledTimes(1);
+    expect(Object.values(imported.scene.assets)[0]!.blob).toBeNull();
+    expect(Object.values(future.scene.assets)[0]!.blob).toBeNull();
+    current.undo();
+    expect(current.state.document).not.toBe(imported);
+    expect(Object.values(current.state.document.scene.assets)[0]!.blob?.hash).toBe(casHash);
+    current.undo(); expect(current.state.document).toBe(original);
+    current.redo(); current.redo(); current.redo();
+    expect(current.state.document.scene.nodes).toEqual(future.scene.nodes);
+    expect(Object.values(current.state.document.scene.assets)[0]!.blob?.hash).toBe(casHash);
+  });
+  it('retains uncommitted model bytes after upload succeeds but the version commit fails', async () => {
+    const bytes = new Uint8Array(readFileSync(new URL('../fixtures/hierarchy-box.glb', import.meta.url)));
+    const host = testHost();
+    vi.mocked(host.storeBlob).mockImplementation(async request => ({ blobHash: 'b'.repeat(64), size: request.bytes.byteLength, contentType: request.contentType }));
+    vi.mocked(host.commitVersion).mockRejectedValueOnce(new Error('version_conflict: base version changed'));
+    const current = session(host);
+    await current.importFile(new File([Uint8Array.from(bytes).buffer], 'fixture.glb'));
+    const localAsset = Object.values(current.state.document.scene.assets)[0]!;
+    await expect(current.save()).rejects.toThrow('version_conflict');
+    await current.backup();
+    expect(Object.values(current.state.document.scene.assets)[0]!.blob).toBeNull();
+    const draft = vi.mocked(host.saveDraft).mock.calls.at(-1)![0];
+    const recovered = await decodeDraft(new Uint8Array(draft.bytes));
+    expect(recovered.assets.get(localAsset.sha256)).toEqual(bytes);
+    expect(Object.values(recovered.document.scene.assets)[0]!.blob).toBeNull();
+    expect(current.state.baseVersionIdx).toBe(0);
+    expect(current.state.dirty).toBe(true);
+    expect(host.commitVersion).toHaveBeenCalledTimes(1);
+  });
+  it('restores missing-file draft identities and permits only the matching original file to recover them', async () => {
+    const bytes = new Uint8Array(readFileSync(new URL('../fixtures/hierarchy-box.glb', import.meta.url)));
+    const host = testHost(), original = session(host);
+    await original.importFile(new File([Uint8Array.from(bytes).buffer], 'fixture.glb')); await original.backup();
+    const draft = vi.mocked(host.saveDraft).mock.calls.at(-1)![0];
+    const asset = Object.values(original.state.document.scene.assets)[0]!;
+    const entries = unzipSync(new Uint8Array(draft.bytes)); delete entries[`assets/${asset.sha256}.glb`];
+    const recoveryHost: HostImplementation = { ...host, loadDraft: async () => ({ ...draft, bytes: Uint8Array.from(zipSync(entries)).buffer, updatedAt: '2026-10-23T00:00:00Z' }) };
+    const reopened = new SceneSession(recoveryHost, context(0), { kind: 'interactive' }, createEmptyDocument()); sessions.push(reopened);
+    await reopened.findDraft(); await reopened.restoreDraft();
+    expect(reopened.state.document.scene.nodes).toEqual(original.state.document.scene.nodes);
+    expect(reopened.state.error).toContain('模型文件缺失');
+    await expect(reopened.save()).rejects.toThrow('字节缺失'); expect(host.commitVersion).not.toHaveBeenCalled();
+    await expect(reopened.recoverAsset(new File(['wrong'], 'fixture.glb'))).rejects.toThrow('哈希');
+    await reopened.recoverAsset(new File([Uint8Array.from(bytes).buffer], 'renamed.glb'));
+    expect(await reopened.readAsset(asset.sha256)).toEqual(bytes);
+    vi.mocked(host.storeBlob).mockImplementation(async request => ({ blobHash: 'c'.repeat(64), size: request.bytes.byteLength, contentType: request.contentType }));
+    await reopened.save(); expect(host.commitVersion).toHaveBeenCalledTimes(1);
+    expect(reopened.state.dirty).toBe(false);
+  });
+  describe.each(['file read', 'asset verification'] as const)('asset recovery during %s', phase => {
+    it.each(['edit', 'adopt', 'conflict', 'readOnly', 'saving', 'disposed'] as const)('rejects a stale result after %s without caching its bytes', async change => {
+      const bytes = new Uint8Array(readFileSync(new URL('../fixtures/hierarchy-box.glb', import.meta.url)));
+      const imported = await createAssetImport(bytes, 'fixture.glb');
+      const document = applyOperations(createEmptyDocument(), [imported.operation]).document;
+      // A committed reference lets the save case reach an in-flight Host commit.
+      if (change === 'saving') document.scene.assets[imported.assetId]!.blob = createSBlob('a'.repeat(64));
+      const host = testHost(), current = new SceneSession(host, context(), { kind: 'interactive' }, document); sessions.push(current);
+      if (change === 'conflict' || change === 'saving') current.apply([{ type: 'setEnvironment', patch: { exposure: 1.1 } }]);
+      const file = new File([ownBuffer(bytes)], 'fixture.glb');
+      let release!: () => void, entered!: () => void, finishSave!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; }), started = new Promise<void>(resolve => { entered = resolve; });
+      const nativeDigest = crypto.subtle.digest.bind(crypto.subtle);
+      let digestCalls = 0;
+      const digestSpy = phase === 'asset verification' ? vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
+        if (++digestCalls === 2) { entered(); await held; }
+        return nativeDigest(...args);
+      }) : undefined;
+      if (phase === 'file read') vi.spyOn(file, 'arrayBuffer').mockImplementation(async () => { entered(); await held; return ownBuffer(bytes); });
+      const pending = current.recoverAsset(file);
+      let save: Promise<void> | undefined;
+      try {
+        await started;
+        if (change === 'edit') current.apply([{ type: 'setEnvironment', patch: { exposure: 1.7 } }]);
+        else if (change === 'disposed') current.dispose();
+        else if (change === 'saving') {
+          vi.mocked(host.commitVersion).mockImplementationOnce(async () => { await new Promise<void>(resolve => { finishSave = resolve; }); return { versionIdx: 1 }; });
+          save = current.save();
+        } else current.acceptExternal(cloneDocument(document), context(change === 'readOnly' ? 0 : 1, change === 'readOnly'));
+        const before = current.state;
+        release();
+        await expect(pending).rejects.toThrow(['readOnly', 'saving', 'disposed'].includes(change) ? '只读' : '读取期间场景已发生变化');
+        expect(current.state).toBe(before);
+        // A stale completion must not make the formerly missing bytes readable.
+        await expect(current.readAsset(imported.operation.asset.sha256)).rejects.toThrow(change === 'saving' ? 'Unexpected Host method' : '字节缺失');
+        expect(host.storeBlob).not.toHaveBeenCalled();
+        expect(host.commitVersion).toHaveBeenCalledTimes(change === 'saving' ? 1 : 0);
+      } finally {
+        release(); digestSpy?.mockRestore();
+        if (save) { finishSave(); await save; }
+      }
+    });
+  });
+  it('allows changing only the selection while the original asset file is being recovered', async () => {
+    const bytes = new Uint8Array(readFileSync(new URL('../fixtures/hierarchy-box.glb', import.meta.url))), imported = await createAssetImport(bytes, 'fixture.glb');
+    const document = applyOperations(createEmptyDocument(), [imported.operation]).document;
+    const current = new SceneSession(testHost(), context(), { kind: 'interactive' }, document); sessions.push(current);
+    const file = new File([ownBuffer(bytes)], 'fixture.glb');
+    let release!: (bytes: ArrayBuffer) => void;
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(new Promise(resolve => { release = resolve; }));
+    const pending = current.recoverAsset(file);
+    current.select([imported.instanceId]); release(ownBuffer(bytes));
+    await pending;
+    expect(current.state.selected).toEqual([imported.instanceId]);
+    expect(await current.readAsset(imported.operation.asset.sha256)).toEqual(bytes);
+  });
+});

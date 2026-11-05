@@ -1,5 +1,5 @@
 import { SCENE_LIMITS } from '@unidocs/doctype-scene';
-import { unzipSync, zipSync } from 'fflate';
+import type { NativeArchiveSource } from './archive.js';
 
 export const LIVING_ROOM_PALETTES = { linen: '亚麻与胡桃木', sage: '鼠尾草绿', clay: '温暖赤陶' } as const;
 export type LivingRoomPalette = keyof typeof LIVING_ROOM_PALETTES;
@@ -13,17 +13,15 @@ const archives = typeof __SCENE_PROFILE__ === 'undefined' || __SCENE_PROFILE__ =
 } : null;
 
 /** Host CSP allows bundled scripts but forbids fetch, including same-origin ZIPs. */
-export async function readLivingRoomExample(palette: LivingRoomPalette = 'linen'): Promise<Uint8Array> {
+export async function readLivingRoomExample(palette: LivingRoomPalette = 'linen'): Promise<NativeArchiveSource> {
   if (!archives) throw new Error('日光客厅需要普通 Scene 类型');
   const decode = (base64: string) => {
     if (base64.length > Math.ceil(SCENE_LIMITS.downloadBytes / 3) * 4) throw new Error('日光客厅样例包超过大小上限');
     return Uint8Array.from(atob(base64), character => character.charCodeAt(0));
   };
-  const base = decode((await archives.linen()).default);
-  if (palette === 'linen') return base;
+  const archive = decode((await archives.linen()).default);
+  if (palette === 'linen') return { archive };
   // Palette documents share the same model bytes. Shipping the GLB once keeps
   // the View bundle within the Host's 8 MiB archive budget.
-  const files = unzipSync(base);
-  files['scene.json'] = decode((await archives[palette]()).default);
-  return zipSync(Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, [bytes, { mtime: new Date('2026-11-04T00:00:00Z') }]])), { level: 6 });
+  return { archive, sceneJson: decode((await archives[palette]()).default) };
 }

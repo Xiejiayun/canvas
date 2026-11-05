@@ -1,9 +1,10 @@
 # Scene integration in Canvas 1.4
 
-Source: [Scene main at 3557e637](https://github.com/Digital-Artifact-MoE/scene/commit/3557e637b4abb9aefa6cdfc5ba236bf473efe826).
+Core and editor source: [Scene main at 20d8a24](https://github.com/Digital-Artifact-MoE/scene/commit/20d8a24eeac48a7d2f9a28627c393299b907ce29).
 The core and editor source records retain exact upstream hashes. Canvas keeps its
 own resource authorization, revision CAS, drafts, model providers and deployment.
-The trusted product-stage geometry compiler also adapts the pinned upstream
+The trusted product-stage geometry compiler retains the unchanged source at
+`3557e637b4abb9aefa6cdfc5ba236bf473efe826` and adapts upstream
 `packages/scene-operator/src/product-stage.ts` (SHA-256
 `93e68c71fcb568d4205f76f99ccdddcd9545eeaefde0252f4847cd33b97a3491`) and
 `product-support.ts` (`e3002af0a6b0d62d0a10f8f9c13663639335cf20e2d44c793b36c77e4adb49bd`).
@@ -29,6 +30,32 @@ The feature set has the same conservative geometry/precision/work limits as the
 pinned upstream. It is not a general CAD kernel, physics engine, or manufacturing
 certification. Boolean ambiguity, unsupported topology and exhausted budgets
 reject atomically, retaining the current document.
+
+## Editing performance update
+
+The upstream update reduces repeated work when refining a scene. Numeric
+selection moves, alignment and arrays prepare operations for one atomic session
+application. Public compile APIs and saved changes still perform full validation;
+renderer preview data cannot authorize a commit. Assembly gestures reuse the
+evaluation for their exact baseline and restore captured local poses on cancel.
+Matching extrusions share mesh construction within one evaluation while each
+instance still counts against the geometry budget.
+
+The viewport retains Three objects, geometry and materials for name/lock edits.
+Legacy v1 scenes also retain them for transform and visibility edits. Source,
+material and derived-geometry changes still rebuild; this is deliberately more
+conservative for CAD and assembly documents. Living-room palette imports reuse
+the original archive with replacement scene JSON, avoiding recompression, and
+saving avoids copying unchanged history snapshots.
+Archive integrity, resource authorization, draft recovery and save CAS remain
+enforced by the Canvas adapters.
+
+These are editing responsiveness improvements, not a change to geometric
+precision, tessellation or the supported v1–v10 formats. The upstream performance
+report describes its own machine and component probes; its timing results are
+not Canvas production measurements. Canvas regression checks cover retained
+resources and unchanged edit/save/export behavior, with local CI evidence
+recorded on the integration PR.
 
 ## Persistence, clients and export
 

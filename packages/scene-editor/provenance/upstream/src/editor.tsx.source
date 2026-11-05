@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Box, Circle, Cylinder, Layers, Lightbulb, Plus, Move, Rotate3D, Scaling, Undo2, Redo2, Copy, Trash2, Focus, Save, Download, Upload, MessageSquare, ChevronDown, PanelLeftClose, PanelRightClose } from 'lucide-react';
 import { Euler, Quaternion } from 'three';
-import { compileSelectionTranslation, resolveComponentParts, resolveNodeTransform, identityTransform, newId, type Geometry, type SceneDocument, type SceneNode, type Vec3, type MaterialPatch } from '@unidocs/doctype-scene';
+import { previewSelectionTranslation, resolveComponentParts, resolveNodeTransform, identityTransform, newId, type Geometry, type SceneDocument, type SceneNode, type Vec3, type MaterialPatch } from '@unidocs/doctype-scene';
 import type { ViewSetMarkersRequest } from '@unidocs/protocol-platform';
 import { SceneSession } from './session.js';
 import { SceneViewport, type CameraMode } from './viewport.js';
@@ -44,7 +44,7 @@ function SelectionTranslation({ session }: { session: SceneSession }) {
   const [delta, setDelta] = useState<Vec3>([0, 0, 0]);
   const selected = session.state.selected;
   useEffect(() => setDelta([0, 0, 0]), [session, selected]);
-  return <section><h3>整体变换</h3><VectorFields label="批量位移（米）" value={delta} onCommit={setDelta}/><button onClick={() => safe(session, () => { session.apply(compileSelectionTranslation(session.state.document, session.state.selected, delta)); setDelta([0, 0, 0]); })}>应用位移</button><p className="muted">按世界坐标整体移动；旋转和缩放以选中对象的共同边界中心为基准。父子同时选中时只变换一次，Escape 取消拖动。</p></section>;
+  return <section><h3>整体变换</h3><VectorFields label="批量位移（米）" value={delta} onCommit={setDelta}/><button onClick={() => safe(session, () => { session.apply(previewSelectionTranslation(session.state.document, session.state.selected, delta)); setDelta([0, 0, 0]); })}>应用位移</button><p className="muted">按世界坐标整体移动；旋转和缩放以选中对象的共同边界中心为基准。父子同时选中时只变换一次，Escape 取消拖动。</p></section>;
 }
 
 function Properties({ session }: { session: SceneSession }) {

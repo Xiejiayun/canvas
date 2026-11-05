@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import {
-  applyOperations, compileSelectionTransform, createEmptyComponentDocument, encodeSnapshot, identityTransform, migrateToAssembly, previewSelectionTransform,
+  applyOperations, compileSelectionTransform, createEmptyAssemblyDocument, createEmptyComponentDocument, createEmptyMechanismDocument, createEmptySpaceDocument, encodeSnapshot, identityTransform, migrateToAssembly, previewSelectionTransform, previewSelectionTranslation,
   SceneError, validateDocument, worldMatrix, type AssemblyDocument, type SceneOperation, type Transform, type Vec3,
 } from '@societas/scene-core';
 import { aid, assemblyFixture, assemblyIds as ids, assemblyJoint } from './assembly-fixtures.js';
+import * as assembly from '../../src/assembly.js';
 
 const parentA = aid(700), parentB = aid(701), grouped = aid(702);
 const rotation = (axis: Vec3, angle: number): Transform['rotation'] => new Quaternion().setFromAxisAngle(new Vector3(...axis).normalize(), angle).toArray();
@@ -27,6 +28,46 @@ function expectCode(action: () => unknown, code: string): void {
 }
 
 describe('assembly editing retains rigid precision', () => {
+  it.each([createEmptyAssemblyDocument, createEmptyMechanismDocument, createEmptySpaceDocument])('shares one assembly solve across a selection preview while preserving world-space results %#', create => {
+    const document = create();
+    const parents = [parentA, parentB];
+    for (const [index, id] of parents.entries()) document.scene.nodes[id] = { kind: 'group', name: 'Parent', parentId: null, order: index, visible: true, locked: false, transform: { position: [index, 0.2, -0.3], rotation: rotation([1, 2, 3], index ? -0.4 : 0.7), scale: [1, 1, 1] } };
+    const selected = Array.from({ length: 12 }, (_, index) => aid(800 + index));
+    for (const [index, id] of selected.entries()) document.scene.nodes[id] = { kind: 'group', name: 'Free part', parentId: parents[index % 2]!, order: index, visible: true, locked: false, transform: { ...identityTransform(), position: [index * 0.1, 0.02, -0.03] } };
+    validateDocument(document);
+    const source = encodeSnapshot(document), delta = new Matrix4().makeRotationY(0.35), displacement: Vec3 = [0.1, -0.2, 0.3];
+    const pose = (id: string): Matrix4 => {
+      const local = (nodeId: string): Matrix4 => { const transform = document.scene.nodes[nodeId]!.transform; return new Matrix4().compose(new Vector3(...transform.position), new Quaternion(...transform.rotation), new Vector3(...transform.scale)); };
+      return local(document.scene.nodes[id]!.parentId!).multiply(local(id));
+    };
+    for (const kind of ['translation', 'rotation'] as const) {
+      const solve = vi.spyOn(assembly, 'evaluateAssembly');
+      let operations: SceneOperation[];
+      try {
+        operations = kind === 'translation' ? previewSelectionTranslation(document, selected, displacement) : previewSelectionTransform(document, selected, delta.elements, { rigidDelta: true });
+        expect(solve).toHaveBeenCalledTimes(1);
+      } finally { solve.mockRestore(); }
+      const derived = assembly.evaluateAssembly(document), reuse = vi.spyOn(assembly, 'evaluateAssembly');
+      try {
+        const preview = kind === 'translation' ? previewSelectionTranslation(document, selected, displacement, { assembly: derived }) : previewSelectionTransform(document, selected, delta.elements, { rigidDelta: true, assembly: derived });
+        expect(preview).toEqual(operations); expect(reuse).not.toHaveBeenCalled();
+      } finally { reuse.mockRestore(); }
+      const moved = applyOperations(document, operations).document;
+      for (const id of selected) closeMatrix(worldMatrix(moved, id), pose(id).premultiply(kind === 'translation' ? new Matrix4().makeTranslation(...displacement) : delta).elements);
+    }
+    expect(encodeSnapshot(document)).toEqual(source);
+  });
+
+  it('does not trust renderer assembly data when publicly compiling a transform', () => {
+    const document = createEmptyAssemblyDocument();
+    document.scene.nodes[parentA] = { kind: 'group', name: 'Free root', parentId: null, order: 0, visible: true, locked: false, transform: identityTransform() };
+    const stale = assembly.evaluateAssembly(document);
+    document.scene.nodes[parentA]!.transform.position = [2, 0, 0];
+    const delta = new Matrix4().makeRotationY(0.35), expected = previewSelectionTransform(document, [parentA], delta.elements, { rigidDelta: true });
+    const previewOptions = { rigidDelta: true, assembly: stale };
+    expect(compileSelectionTransform(document, [parentA], delta.elements, previewOptions)).toEqual(expected);
+  });
+
   it('reparents repeatedly through differently rotated groups, groups and then binds the mechanism', () => {
     let document = fixture();
     document.scene.nodes[ids.rail]!.transform.rotation = rotation([2, -1, 3], 1.1);

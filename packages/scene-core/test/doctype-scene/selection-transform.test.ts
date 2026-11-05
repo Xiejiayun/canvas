@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import {
   applyOperations, compileSelectionTransform, compileSelectionTranslation, createEmptyDocument, encodeSnapshot,
-  identityTransform, previewSelectionTransform, SceneError, SceneHistory, selectedRoots, validateDocument, worldMatrix,
+  identityTransform, previewSelectionTransform, previewSelectionTranslation, SceneError, SceneHistory, selectedRoots, validateDocument, worldMatrix,
   type SceneDocument, type SceneNode, type Transform, type Vec3,
 } from '@societas/scene-core';
 
@@ -93,6 +93,7 @@ describe('Compiled world selection transforms', () => {
     document.scene.nodes[childA]!.transform.rotation[3] += 1e-7;
     const before = encodeSnapshot(document), delta: Vec3 = [0.000123456789, -0.000987654321, 0.000314159265];
     const operations = compileSelectionTranslation(document, [childA, grandchild, childB], delta);
+    expect(previewSelectionTranslation(document, [childA, grandchild, childB], delta)).toEqual(operations);
     expect(previewSelectionTransform(document, [childA, grandchild, childB], new Matrix4().makeTranslation(...delta).elements)).toEqual(operations);
     expect(operations.map(operation => operation.type)).toEqual(['translate', 'translate']);
     expect(operations.map(operation => operation.id)).toEqual([childA, childB]);
@@ -131,11 +132,21 @@ describe('Compiled world selection transforms', () => {
 });
 
 describe('Atomic selection transform rejection', () => {
+  it('rebuilds subtree lock checks for each preview without retaining a mutable document cache', () => {
+    const document = fixture(), delta: Vec3 = [1, 0, 0];
+    expect(previewSelectionTranslation(document, [parentA], delta)).toHaveLength(1);
+    document.scene.nodes[grandchild]!.locked = true;
+    expectCode(() => previewSelectionTranslation(document, [parentA], delta), 'node_locked');
+    document.scene.nodes[grandchild]!.locked = false;
+    expect(previewSelectionTranslation(document, [parentA], delta)).toHaveLength(1);
+  });
   it.each([['selected root', childA], ['ancestor', parentA], ['descendant', grandchild]] as const)('rejects a locked %s before returning any operations, including identity', (_, locked) => {
     const document = fixture(); document.scene.nodes[locked]!.locked = true; const before = encodeSnapshot(document);
     for (const compile of [
       () => compileSelectionTranslation(document, [childB, childA], [1, 0, 0]),
       () => compileSelectionTranslation(document, [childB, childA], [0, 0, 0]),
+      () => previewSelectionTranslation(document, [childB, childA], [1, 0, 0]),
+      () => previewSelectionTranslation(document, [childB, childA], [0, 0, 0]),
       () => compileSelectionTransform(document, [childB, childA], new Matrix4().makeRotationY(0.2).elements),
       () => compileSelectionTransform(document, [childB, childA], new Matrix4().elements),
       () => previewSelectionTransform(document, [childB, childA], new Matrix4().makeRotationY(0.2).elements),
@@ -147,6 +158,7 @@ describe('Atomic selection transform rejection', () => {
   it('rejects any missing selection before returning the valid members', () => {
     const document = fixture(), before = encodeSnapshot(document);
     expectCode(() => compileSelectionTranslation(document, [childA, missing], [1, 0, 0]), 'missing_node');
+    expectCode(() => previewSelectionTranslation(document, [childA, missing], [1, 0, 0]), 'missing_node');
     for (const compile of matrixCompilers) expectCode(() => compile(document, [childA, missing], new Matrix4().makeRotationZ(0.2).elements), 'missing_node');
     expect(encodeSnapshot(document)).toEqual(before);
   });
@@ -186,6 +198,7 @@ describe('Atomic selection transform rejection', () => {
     validateDocument(document); const before = encodeSnapshot(document), delta = new Matrix4().makeTranslation(1, 0, 0).elements;
     for (const compile of matrixCompilers) expectCode(() => compile(document, [parentB, parentA], delta), 'unsupported_transform');
     expectCode(() => compileSelectionTranslation(document, [parentB, parentA], [1, 0, 0]), 'unsupported_transform');
+    expectCode(() => previewSelectionTranslation(document, [parentB, parentA], [1, 0, 0]), 'unsupported_transform');
     expect(encodeSnapshot(document)).toEqual(before);
   });
   it('rejects non-finite local results from a finite but overflowing parent hierarchy', () => {
@@ -201,6 +214,7 @@ describe('Atomic selection transform rejection', () => {
   ])('rejects invalid world displacement $name', ({ delta }) => {
     const document = fixture(), before = encodeSnapshot(document);
     expectCode(() => compileSelectionTranslation(document, [parentA], delta as Vec3), 'unsupported_transform');
+    expectCode(() => previewSelectionTranslation(document, [parentA], delta as Vec3), 'unsupported_transform');
     expect(encodeSnapshot(document)).toEqual(before);
   });
 });
