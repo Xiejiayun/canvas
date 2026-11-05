@@ -31,6 +31,8 @@ it("submits an edit against the new board revision immediately after generating 
   const generated = diagramRevision(2);
   const generationRequests: Record<string, unknown>[] = [];
   const taskRequests: Record<string, unknown>[] = [];
+  let releaseFirstGeneration!: () => void;
+  const firstGenerationHeld = new Promise<void>(resolve => { releaseFirstGeneration = resolve; });
   const context = {
     id: "context-1", projectId: "project-1", revisionNumber: 1,
     projectGoals: ["Create editable architecture diagrams"], targetAudiences: ["Engineers"], brandVoice: ["Clear"], semanticRationale: [],
@@ -77,6 +79,7 @@ it("submits an edit against the new board revision immediately after generating 
             const body = JSON.parse(source) as Record<string, unknown>;
             if (path.endsWith("/generations")) {
               generationRequests.push(body);
+              if (generationRequests.length === 1) await firstGenerationHeld;
               response.end(JSON.stringify({
                 boardId: "board-1", boardRevision: 2, contextRevisionId: "context-1",
                 drafts: [{ generationId: "generation-2", revision: generated, placement: { elementId: "element-2", transform: body["anchor"], width: 600, height: 300 } }],
@@ -122,9 +125,29 @@ it("submits an edit against the new board revision immediately after generating 
     await page.getByRole("button", { name: /Context preview/ }).click();
     await page.getByText("Create editable architecture diagrams", { exact: false }).waitFor();
     await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("canvas");
+    const composingDraft = "中文输入法仍在确认这段要求";
+    await prompt.fill(composingDraft);
+    for (const event of [{ key: "Enter", code: "Enter", isComposing: true }, { key: "Enter", code: "Enter", keyCode: 229 }]) {
+      await prompt.dispatchEvent("keydown", event);
+      expect(await prompt.inputValue()).toBe(composingDraft);
+      expect(generationRequests).toHaveLength(0); expect(taskRequests).toHaveLength(0);
+    }
+    await prompt.press("Shift+Enter"); expect(await prompt.inputValue()).toBe(`${composingDraft}\n`);
+    expect(generationRequests).toHaveLength(0);
     await prompt.fill("Create a second architecture diagram");
     await page.getByRole("button", { name: "Send prompt", exact: true }).click();
+    await expect.poll(() => generationRequests.length).toBe(1);
+    expect(await page.getByRole("button", { name: "Send prompt", exact: true }).isDisabled()).toBe(true);
+    const waitingDraft = "Keep this next request until generation completes";
+    await prompt.fill(waitingDraft); await prompt.press("Enter");
+    await composer.evaluate((element: HTMLFormElement) => element.requestSubmit());
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect(generationRequests).toHaveLength(1); expect(taskRequests).toHaveLength(0);
+    expect(await prompt.inputValue()).toBe(waitingDraft);
+    await assistant.screenshot({ path: resolve(output, "busy-draft-retained.png") });
+    releaseFirstGeneration();
     await page.getByText("Created Architecture 2 as an editable Draft.", { exact: true }).waitFor();
+    expect(await prompt.inputValue()).toBe(waitingDraft);
     expect(generationRequests).toHaveLength(1);
     // React Flow reconciles mapped nodes in an effect after the chat message renders.
     await expect.poll(() => page.locator('.react-flow__node[data-id="element-2"]').count(), { timeout: 5_000 }).toBe(1).catch(async (error: unknown) => {
@@ -195,5 +218,5 @@ it("submits an edit against the new board revision immediately after generating 
     expect(await options.innerText()).toBe("Prototype · Design");
     expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();
     expect(errors).toEqual([]);
-  } finally { await browser.close(); await vite.close(); }
+  } finally { releaseFirstGeneration(); await browser.close(); await vite.close(); }
 }, 60_000);
