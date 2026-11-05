@@ -195,6 +195,15 @@ guidance, including the rounded-box radius/thickness constraint; raw validator
 messages, object names and IDs are not forwarded. Real-model PNG inspection remains
 required, separately from transport and state-machine regression tests.
 
+Newly compiled wood assets use periodic anisotropic grain with subtle normal
+relief, instead of a dominant evenly repeated stripe. Woven assets preserve
+thread/interstice albedo contrast under mip filtering so fitted product views
+retain the material detail. Existing immutable GLBs are not regenerated or
+reinterpreted. Regression checks detect the observed stripe-frequency and
+minified-contrast failures; they do not certify natural appearance. A controlled
+texture-only render retains the exact geometry, UVs, PBR factors, lights and
+camera, followed by separate real-model review and fresh-generation validation.
+
 ## M3 — Complete one valuable creation journey
 
 Initial product hypothesis: product managers and small teams turn requirements

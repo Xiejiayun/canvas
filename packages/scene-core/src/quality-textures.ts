@@ -24,15 +24,31 @@ function noise(x: number, y: number): number {
   let value = Math.imul((x + SIZE) % SIZE + 137, 374761393) ^ Math.imul((y + SIZE) % SIZE + 97, 668265263);
   value = Math.imul(value ^ value >>> 13, 1274126177); return ((value ^ value >>> 16) >>> 0) / 4294967296;
 }
+// Periodic, anisotropic value noise keeps grain continuous across repeats without
+// concentrating the surface into one evenly spaced, corrugated stripe pattern.
+function valueNoise(u: number, v: number, columns: number, rows: number): number {
+  const x = u * columns, y = v * rows, ix = Math.floor(x), iy = Math.floor(y);
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  const fx = smooth(x - ix), fy = smooth(y - iy);
+  const sample = (a: number, b: number) => noise((a % columns + columns) % columns, (b % rows + rows) % rows);
+  const a = sample(ix, iy) * (1 - fx) + sample(ix + 1, iy) * fx;
+  const b = sample(ix, iy + 1) * (1 - fx) + sample(ix + 1, iy + 1) * fx;
+  return a * (1 - fy) + b * fy;
+}
 function height(kind: SurfaceTexture, x: number, y: number): number {
   const u = (x + SIZE) % SIZE / SIZE, v = (y + SIZE) % SIZE / SIZE;
   if (kind === 'wood') {
-    const warp = 0.3 * Math.sin(TAU * v) + 0.1 * Math.sin(TAU * 4 * v);
-    return 0.5 + Math.sin(TAU * (14 * u + warp)) * 0.17 + Math.sin(TAU * (61 * u + warp * 2)) * 0.035 + (noise(x, y) - 0.5) * 0.025;
+    const across = u + (valueNoise(u, v, 4, 4) - 0.5) * 0.035;
+    return 0.5 + (valueNoise(across, v, 16, 2) - 0.5) * 0.12
+      + (valueNoise(across, v, 64, 4) - 0.5) * 0.4
+      + (valueNoise(across, v, 128, 8) - 0.5) * 0.12;
   }
   if (kind === 'weave') {
-    const warp = Math.cos(TAU * 32 * u), weft = Math.cos(TAU * 32 * v), over = (Math.floor(u * 32) + Math.floor(v * 32)) % 2;
-    return 0.5 + (over ? warp * 0.16 + weft * 0.07 : warp * 0.07 + weft * 0.16) + (noise(x, y) - 0.5) * 0.04;
+    // Alternate crossing threads and interstices. Albedo contrast must survive
+    // mip filtering; normal-map detail alone disappears in fitted product views.
+    const warp = Math.sin(Math.PI * (u * 16 % 1)), weft = Math.sin(Math.PI * (v * 16 % 1));
+    const over = (Math.floor(u * 16) + Math.floor(v * 16)) % 2;
+    return 0.12 + Math.max(over ? warp : weft, (over ? weft : warp) * 0.55) * 0.83 + (noise(x, y) - 0.5) * 0.025;
   }
   // Repeating irregular pores, with no baked directional light or object-specific artwork.
   const low = Math.sin(TAU * (19 * u + 0.3 * Math.sin(TAU * 7 * v))) * Math.sin(TAU * (21 * v + 0.2 * Math.sin(TAU * 5 * u)));
@@ -44,9 +60,11 @@ const byte = (value: number): number => Math.max(0, Math.min(255, Math.round(val
 export function qualityTextures(kind: SurfaceTexture): QualityTextureSet {
   const color = new Uint8Array(SIZE * SIZE * 4), normal = new Uint8Array(color.length), roughness = new Uint8Array(color.length);
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-    const offset = (y * SIZE + x) * 4, surface = height(kind, x, y), value = byte(244 + (surface - 0.5) * (kind === 'wood' ? 54 : 36));
+    const offset = (y * SIZE + x) * 4, surface = height(kind, x, y), value = byte(kind === 'weave' ? 80 + surface * 175 : kind === 'wood' ? 233 + (surface - 0.5) * 140 : 244 + (surface - 0.5) * 36);
     color[offset] = color[offset + 1] = color[offset + 2] = value; color[offset + 3] = 255;
-    const strength = kind === 'weave' ? 0.75 : kind === 'leather' ? 0.7 : 0.4;
+    // Finished wood has subtle relief; its visible grain primarily comes from
+    // albedo, rather than broad normal-map ripples in the reflected highlights.
+    const strength = kind === 'weave' ? 0.75 : kind === 'leather' ? 0.7 : 0.08;
     const dx = (height(kind, x + 1, y) - height(kind, x - 1, y)) * strength, dy = (height(kind, x, y + 1) - height(kind, x, y - 1)) * strength, magnitude = Math.hypot(dx, dy, 1);
     normal[offset] = byte(128 - dx / magnitude * 127); normal[offset + 1] = byte(128 - dy / magnitude * 127); normal[offset + 2] = byte(128 + 1 / magnitude * 127); normal[offset + 3] = 255;
     // glTF multiplies G roughness by the authored factor; B=255 retains metalness.
