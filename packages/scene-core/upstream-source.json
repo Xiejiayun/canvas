@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/Digital-Artifact-MoE/scene",
-  "commit": "3557e637b4abb9aefa6cdfc5ba236bf473efe826",
+  "commit": "20d8a24eeac48a7d2f9a28627c393299b907ce29",
   "runtimeWorkingTreeChanges": false,
   "files": [
     {
@@ -113,9 +113,9 @@
     },
     {
       "path": "packages/doctype-scene/src/layout.ts",
-      "sha256": "2c5a5c38c35a67441f4aca70e7d0e5033a1a231efca15703326f908f5ae71708",
+      "sha256": "714bb97f65417640cb7934feaed5b30ed43ff4bfaa8903b0f8b97b84c259615e",
       "target": "src/layout.ts",
-      "adaptedSha256": "2c5a5c38c35a67441f4aca70e7d0e5033a1a231efca15703326f908f5ae71708"
+      "adaptedSha256": "714bb97f65417640cb7934feaed5b30ed43ff4bfaa8903b0f8b97b84c259615e"
     },
     {
       "path": "packages/doctype-scene/src/location.ts",
@@ -125,9 +125,9 @@
     },
     {
       "path": "packages/doctype-scene/src/math.ts",
-      "sha256": "75d2ffa9944d015f38b6685b9ac91c53ac9107197934a351fbf11c901d801d2d",
+      "sha256": "27c51771a65ee5c064b8d50d26c68adacbad8a0cded0c74ecf748d43fde97cc2",
       "target": "src/math.ts",
-      "adaptedSha256": "75d2ffa9944d015f38b6685b9ac91c53ac9107197934a351fbf11c901d801d2d"
+      "adaptedSha256": "27c51771a65ee5c064b8d50d26c68adacbad8a0cded0c74ecf748d43fde97cc2"
     },
     {
       "path": "packages/doctype-scene/src/mesh-export-audit.ts",
@@ -209,9 +209,9 @@
     },
     {
       "path": "packages/doctype-scene/src/selection-transform.ts",
-      "sha256": "6c5c4b30c163276b76060d452e859cdb9afcc52561f89a3e5d33864e90f4d17d",
+      "sha256": "62cfaac481a233b79106a5a533236206057b1cdec59d27b625a317d8ce5b0d28",
       "target": "src/selection-transform.ts",
-      "adaptedSha256": "cca90d12ab892efe24c26b249b446164bc030ad387f88564c01ded4511b29b2a"
+      "adaptedSha256": "d2480e8b4a227f8a7a462c8e9a84362af3de609b1441dda1521551e44c7a0407"
     },
     {
       "path": "packages/doctype-scene/src/sketch-curves.ts",
@@ -221,9 +221,9 @@
     },
     {
       "path": "packages/doctype-scene/src/sketches.ts",
-      "sha256": "fe09441ea7b9ad7410f11b6e5cf47087369d044490c6c71f526746341155d38a",
+      "sha256": "03978905648b90b9a2972dd6e644af0acde4e5ca653bac4e4d64fb242b082060",
       "target": "src/sketches.ts",
-      "adaptedSha256": "dc04dbc742390a17af380a81edb13b8199dda922a1d9ad14c7970fd8c5241ee1"
+      "adaptedSha256": "15f271eaa1884290ecd3eb31e1301e67988631b04a55e716725f83aadb48ef87"
     },
     {
       "path": "packages/doctype-scene/src/space-validation.ts",
@@ -275,9 +275,9 @@
     },
     {
       "path": "tests/doctype-scene/assembly-transform.test.ts",
-      "sha256": "4eaabd2c63c9382a67641f6ac6ee181349b2c4efbdb9579594ed5917e3ab5d81",
+      "sha256": "3278f61d78739ff14a984faae7a8159e2d138bc3af04db266f1481f7eb30ac05",
       "target": "test/doctype-scene/assembly-transform.test.ts",
-      "adaptedSha256": "5bf5b9eb65b63216d381f4fb7526ff3da8c28ac1781ab9f23e52a84dc5680315"
+      "adaptedSha256": "6a7d583ff2b866cf2363280500429ae9247ea4088fad912cfced42f55550ca91"
     },
     {
       "path": "tests/doctype-scene/assembly.test.ts",
@@ -346,6 +346,12 @@
       "adaptedSha256": "8a4a4a01f334855168d477251b5d3f969f210ca3374ea954c79e8fed6d0c6222"
     },
     {
+      "path": "tests/doctype-scene/extrusion-sharing.test.ts",
+      "target": "test/doctype-scene/extrusion-sharing.test.ts",
+      "sha256": "20d37170712b1bf7cdd69231f56de4948192dba15855e2bd95dee4a8044c9652",
+      "adaptedSha256": "f75bcd56276bf1bb903ef67552efbec06b3a25006151acb104896d41632d6c32"
+    },
+    {
       "path": "tests/doctype-scene/glb-certificate-review.test.ts",
       "sha256": "b3ff5e20a6733ab36cab517f5eaf7ce88737ad5f5888f64568577aa7e458e7ef",
       "target": "test/doctype-scene/glb-certificate-review.test.ts",
@@ -365,9 +371,9 @@
     },
     {
       "path": "tests/doctype-scene/layout.test.ts",
-      "sha256": "eb81b442fdc7e625fa4654b060a0877e912cfa6d5f4c768948c9400969bfeca7",
+      "sha256": "638838a71f8d334109e66382fec30af01a438f6a60b791b03c6c19bd91c571c6",
       "target": "test/doctype-scene/layout.test.ts",
-      "adaptedSha256": "934b07acf2c1920e881e4e8b772b8c4e7f6edbfe75e41870f5c129ae3d4d926a"
+      "adaptedSha256": "0b7826a2894ddc7231f5944ae9ac2fe5a3ae028545295d978a9b7e661a8ed1fc"
     },
     {
       "path": "tests/doctype-scene/mechanism-fixtures.ts",
@@ -419,9 +425,9 @@
     },
     {
       "path": "tests/doctype-scene/selection-transform.test.ts",
-      "sha256": "db058362d295db67739ebd958a7b47605aa17808eef3f469bddefdca2cd48cd8",
+      "sha256": "d7a436c8bb5792575a417ee879f2ccdb433bba3e59a3ce32e17f8fe67c3bf323",
       "target": "test/doctype-scene/selection-transform.test.ts",
-      "adaptedSha256": "cb1a56b8a0c8f39d07822503065799701347c89a15984332f259031948e4b2c5"
+      "adaptedSha256": "0a20874a9f33a7a174b767783a0c3dfb1836f58336526761d6641077fa5b6560"
     },
     {
       "path": "tests/doctype-scene/sketch-contact.test.ts",
@@ -461,9 +467,9 @@
     },
     {
       "path": "tests/doctype-scene/transform-batch.test.ts",
-      "sha256": "258351b560b67a1a94b493a2d45f2acf8aaa7d5c6546aacddf78539d0bccc0c1",
+      "sha256": "dc5c85483b6ed5b5d2c429b17d8cb74bb524e1bddea6f97ae4058bcdcdd00a6d",
       "target": "test/doctype-scene/transform-batch.test.ts",
-      "adaptedSha256": "eddce3a4c0286cbb9ae8b589eb63bf9f1dbbc8a2fb6193d3242632c3377d31cf"
+      "adaptedSha256": "c6ae51bd7f72d468b2269a41d02cd90cfd3f2136c36d24abc9a587cbb7b59240"
     },
     {
       "path": "tests/scene-operator/assembly-fixture.ts",
@@ -479,9 +485,9 @@
     },
     {
       "path": "packages/view-scene/src/archive.ts",
-      "sha256": "0959e203cd99d157f3ca0c27db591098cca67151b4435fa45c7020fb9875c4c9",
+      "sha256": "96e4f0dc0f57572759b10113f8ad5b5dc76a6cb3fe6d01cc4ad46ad62f3ee251",
       "target": "src/archive.ts",
-      "adaptedSha256": "d65467542d4f3e5b0ed4f05cbcfda52c661ff0b07cf6188fc4510ccf7f868750"
+      "adaptedSha256": "5de131436ef60aa02256987f865e3fd172ec4ffaecad2111d27632f1da9e4491"
     },
     {
       "path": "packages/doctype-scene/resources/examples/desk.scene.json",
@@ -521,9 +527,9 @@
     },
     {
       "path": "tests/view-scene/archive.test.ts",
-      "sha256": "c023aa4fd63ddaa22f9e35be1f16deb0d175fb201d902069313284bfcb74503d",
+      "sha256": "1e7900d4bda079ebd01ebef6cd7be7f959089e69b8dae65849bac287d9739641",
       "target": "test/archive.test.ts",
-      "adaptedSha256": "f2b38d6834cc75b8a7f1af98073ec81fc93b47e4105de3ba2682cfc4185df011"
+      "adaptedSha256": "7363bc8aaea4fe5bf79b7a60af4154c85627e4518430b9ebc629a2dd2c55ea3a"
     },
     {
       "path": "tests/fixtures/triangle.glb",

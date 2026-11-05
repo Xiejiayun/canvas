@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { exportGlb } from './glb-export.js';
-import type { MeshExportReport } from '@societas/scene-core';
+import type { AssemblyEvaluation, MeshExportReport } from '@societas/scene-core';
 import { GEOMETRY_SEGMENTS, evaluateSceneGeometry, resolveNodeGeometry, resolveComponentParts, resolveNodeTransform, previewSelectionTransform, descendantsOf, isNodeLocked, selectedRoots, translatedTransform, transformSchema, validateSchema, validateTransform, valuesEqual, type Geometry, type GeneratedGeometry, type Material, type SceneDocument, type AnySavedView, type Transform, type MaterialPatch, type SceneOperation, type SelectionTransformOperation } from '@societas/scene-core';
 import { ownBuffer } from '@societas/scene-core';
 import { assemblyTransformError } from './assembly-transform.js';
@@ -13,7 +13,7 @@ import { DEFAULT_SNAP_SETTINGS, collectSnapTargets, excludedSnapNodes, gridDispl
 export { framingDistance, type CameraMode } from './camera.js';
 
 type AssetLease = { gltf: GLTF; release(): void };
-interface Resources { root: THREE.Group; objects: Map<string, THREE.Object3D>; geometries: Set<THREE.BufferGeometry>; materials: Set<THREE.Material>; lights: Set<THREE.Light>; leases: AssetLease[] }
+interface Resources { root: THREE.Group; objects: Map<string, THREE.Object3D>; geometries: Set<THREE.BufferGeometry>; materials: Set<THREE.Material>; lights: Set<THREE.Light>; leases: AssetLease[]; assembly?: AssemblyEvaluation }
 export interface AnchorRect { top: number; left: number; width: number; height: number }
 export type AnchorState = { status: 'visible'; rect: AnchorRect } | { status: 'missing' | 'hidden' | 'offscreen' | 'occluded' | 'unavailable' };
 export const ANCHOR_STATE_LABELS: Record<AnchorState['status'], string> = { visible: '可见', missing: '对象已删除', hidden: '对象已隐藏', offscreen: '对象在视野外', occluded: '对象被遮挡', unavailable: '视口尚未就绪' };
@@ -102,6 +102,21 @@ export function releaseSceneResources(resources: Resources): void {
   resources.root.clear();
 }
 function applyTransform(object: THREE.Object3D, transform: Transform): void { object.position.fromArray(transform.position); object.quaternion.fromArray(transform.rotation); object.scale.fromArray(transform.scale); }
+/** Keep a value snapshot: callers can mutate a document without replacing its identity. */
+function rebuildKey(document: SceneDocument): string {
+  const nodes = Object.fromEntries(Object.entries(document.scene.nodes).map(([id, node]) => {
+    const source: Partial<typeof node> = { ...node };
+    delete source.name; delete source.locked;
+    // Later formats may derive geometry and other instances from a source pose or
+    // visibility. Only legacy nodes have independent authored TRS/visibility.
+    if (document.version === 1) { delete source.transform; delete source.visible; }
+    return [id, source];
+  }));
+  // CBOR cloning can reorder object keys, so insertion order is not a change.
+  return JSON.stringify({ ...document, scene: { ...document.scene, nodes } }, (_key, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : value);
+}
 function overrideMaterial(source: THREE.Material, override: MaterialPatch | undefined): THREE.Material {
   const material = source.clone();
   if (material instanceof THREE.MeshStandardMaterial && override) {
@@ -143,6 +158,8 @@ export interface ViewportCallbacks {
 }
 interface TransformGesture {
   document: SceneDocument; ids: string[]; pivotStart: THREE.Matrix4;
+  localStart: Map<string, Transform>;
+  assembly?: AssemblyEvaluation;
   worldStart: THREE.Vector3; excluded: Set<string>; snapTargets: SnapTarget[];
   operations: SelectionTransformOperation[]; error: unknown;
 }
@@ -164,6 +181,7 @@ export class SceneViewport {
   private callbacks: ViewportCallbacks;
   private document: SceneDocument | undefined;
   private renderedDocument: SceneDocument | undefined;
+  private renderedRebuildKey: string | undefined;
   private selected: string[] = [];
   private editable = true;
   private thumbnail: boolean;
@@ -218,7 +236,12 @@ export class SceneViewport {
       if (event.value && this.document && this.document === this.renderedDocument && this.controls.object) {
         this.pivot.updateMatrix();
         const ids = selectedRoots(this.document, this.selected), excluded = excludedSnapNodes(this.document, ids);
-        this.gesture = { document: this.document, ids, pivotStart: this.pivot.matrix.clone(), worldStart: this.controls.object.getWorldPosition(new THREE.Vector3()), excluded, snapTargets: this.snapping.bounds ? collectSnapTargets(this.document, excluded) : [], operations: [], error: null };
+        const localStart = new Map<string, Transform>();
+        for (const id of ids) {
+          const object = this.resources!.objects.get(id)!;
+          localStart.set(id, { position: object.position.toArray(), rotation: object.quaternion.toArray(), scale: object.scale.toArray() });
+        }
+        this.gesture = { document: this.document, ids, localStart, assembly: this.resources?.assembly, pivotStart: this.pivot.matrix.clone(), worldStart: this.controls.object.getWorldPosition(new THREE.Vector3()), excluded, snapTargets: this.snapping.bounds ? collectSnapTargets(this.document, excluded) : [], operations: [], error: null };
       } else if (!event.value) this.finishTransform();
     });
     this.controls.addEventListener('objectChange', () => { this.previewPending = true; this.requestRender(); });
@@ -289,9 +312,25 @@ export class SceneViewport {
     if (this.disposed) throw new Error('Scene 视口已关闭');
     this.cancelTransform(); this.controls.detach();
     const generation = ++this.generation; this.document = document;
+    const key = rebuildKey(document);
+    if (this.resources && key === this.renderedRebuildKey) {
+      for (const [id, node] of Object.entries(document.scene.nodes)) {
+        const object = this.resources.objects.get(id)!;
+        object.name = node.name;
+        if (document.version === 1) { object.visible = node.visible; applyTransform(object, node.transform); }
+      }
+      this.resources.root.updateMatrixWorld(true);
+      if (document.version === 1) fitSceneShadows(this.resources.root, this.resources.lights);
+      this.renderedDocument = document; this.loaded = Promise.resolve();
+      this.setSelection(this.selected, this.editable); this.callbacks.ready?.();
+      return;
+    }
     const task = this.build(document).then(next => {
       if (this.disposed || generation !== this.generation) { releaseSceneResources(next); return; }
       const previous = this.resources; if (previous) this.scene.remove(previous.root);
+      // Asset loading yields to callers. An in-place edit during that await can
+      // change the built geometry; never label it with the earlier source key.
+      this.renderedRebuildKey = rebuildKey(document) === key ? key : undefined;
       this.resources = next; this.renderedDocument = document; this.scene.add(next.root); this.setSelection(this.selected, this.editable);
       if (previous) this.retireResources(previous);
       this.scene.background = this.transparent ? null : new THREE.Color(document.scene.environment.background); this.renderer.toneMappingExposure = document.scene.environment.exposure; this.ambient.intensity = document.scene.environment.ambientIntensity;
@@ -305,7 +344,7 @@ export class SceneViewport {
     // The session keeps the parameter source. Derived dimensions exist only for this build.
     const evaluation = document.version !== 1 ? evaluateSceneGeometry(document) : undefined;
     const assembly = evaluation?.assembly;
-    const resources: Resources = { root: new THREE.Group(), objects: new Map(), geometries: new Set(), materials: new Set(), lights: new Set(), leases: [] };
+    const resources: Resources = { root: new THREE.Group(), objects: new Map(), geometries: new Set(), materials: new Set(), lights: new Set(), leases: [], assembly };
     resources.root.name = 'Scene';
     // Every source geometry is shared by its visible source and all component parts
     // within this build. The resource Set owns each allocation exactly once.
@@ -429,13 +468,13 @@ export class SceneViewport {
         const result = snapTranslation(object.getWorldPosition(new THREE.Vector3()), gesture.worldStart, this.snapping, this.controls.axis ?? '', this.camera, this.renderer.domElement.getBoundingClientRect(), gesture.snapTargets,
           target => !!this.resources && snapTargetVisible(target, this.resources.root, this.camera, gesture.excluded));
         const delta = result.position.clone().sub(gesture.worldStart);
-        gesture.operations = previewSelectionTransform(gesture.document, gesture.ids, new THREE.Matrix4().makeTranslation(delta).elements);
+        gesture.operations = previewSelectionTransform(gesture.document, gesture.ids, new THREE.Matrix4().makeTranslation(delta).elements, { assembly: gesture.assembly });
         if (object === this.pivot) { this.pivot.position.copy(result.position); this.pivot.updateMatrix(); }
         this.showSnap(result);
       } else if (object === this.pivot) {
         this.pivot.updateMatrix();
         const delta = this.pivot.matrix.clone().multiply(gesture.pivotStart.clone().invert());
-        gesture.operations = previewSelectionTransform(gesture.document, gesture.ids, delta.elements, { rigidDelta: this.controls.mode === 'rotate' });
+        gesture.operations = previewSelectionTransform(gesture.document, gesture.ids, delta.elements, { rigidDelta: this.controls.mode === 'rotate', assembly: gesture.assembly });
       } else {
         const transform: Transform = { position: object.position.toArray(), rotation: object.quaternion.toArray(), scale: object.scale.toArray() };
         validateSchema(transform, transformSchema); validateTransform(transform);
@@ -447,7 +486,7 @@ export class SceneViewport {
       this.restoreTransform(gesture);
       for (const operation of gesture.operations) {
         const target = this.resources?.objects.get(operation.id);
-        if (target) applyTransform(target, operation.type === 'translate' ? translatedTransform(gesture.document, operation.id, operation.delta, operation.space) : { ...gesture.document.scene.nodes[operation.id]!.transform, ...operation.transform });
+        if (target) applyTransform(target, operation.type === 'translate' ? translatedTransform(gesture.document, operation.id, operation.delta, operation.space, gesture.assembly) : { ...gesture.document.scene.nodes[operation.id]!.transform, ...operation.transform });
       }
     } catch (error) { gesture.operations = []; gesture.error = error; this.restoreTransform(gesture); this.showSnap(null); }
   };
@@ -464,7 +503,9 @@ export class SceneViewport {
     this.snapHint.style.top = `${Math.max(8, Math.min(y + 14, height - 90))}px`;
   }
   private restoreTransform(gesture: TransformGesture): void {
-    for (const id of gesture.ids) { const object = this.resources?.objects.get(id); if (object) applyTransform(object, resolveNodeTransform(gesture.document, id)); }
+    // Rendered local poses already contain the assembly solution for this
+    // immutable gesture baseline. Never solve the document again per object/frame.
+    for (const [id, transform] of gesture.localStart) { const object = this.resources?.objects.get(id); if (object) applyTransform(object, transform); }
   }
   private finishTransform(): void {
     const gesture = this.gesture; if (!gesture) return;

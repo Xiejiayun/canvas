@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {unzipSync} from 'fflate';
 import {applyOperations, cloneDocument, createAssetImport, createDeskDocument, createEmptyDocument, decodeDraft, exportNative, importNative, ownBuffer, SCENE_LIMITS, type SceneDocument} from '@societas/scene-core';
 import {SceneSession} from '../src/session.js';
 import {bytesBase64, readEnvelope} from '../src/draft-envelope.js';
@@ -27,6 +28,51 @@ function rename(session: SceneSession, name: string) {session.apply([{type: 'upd
 afterEach(() => {for (const session of sessions.splice(0)) session.dispose(); vi.useRealTimers(); vi.restoreAllMocks();});
 
 describe('Canvas native Scene session', () => {
+  it('retains immutable undo and redo snapshots when saving has no asset references to promote', async () => {
+    const {session, host} = fixture(createDeskDocument()), original = session.state.document;
+    rename(session, 'First edit'); rename(session, 'Future edit'); const future = session.state.document;
+    session.undo(); await session.save(); expect(host.stageResource).not.toHaveBeenCalled();
+    session.undo(); expect(session.state.document).toBe(original);
+    session.redo(); expect(session.state.dirty).toBe(false);
+    session.redo(); expect(session.state.document).toBe(future); expect(session.state.dirty).toBe(true);
+  });
+  it('promotes only affected history snapshots and preserves asset references through undo and redo', async () => {
+    const {session, host} = fixture(createDeskDocument()), original = session.state.document;
+    await session.importFile(file()); const imported = session.state.document;
+    rename(session, 'First edit'); rename(session, 'Future edit'); const future = session.state.document;
+    session.undo(); await session.save(); expect(host.stageResource).toHaveBeenCalledOnce();
+    const asset = Object.values(imported.scene.assets)[0]!;
+    expect(asset.blob).toBeNull(); expect(Object.values(future.scene.assets)[0]!.blob).toBeNull();
+    session.undo(); expect(session.state.document).not.toBe(imported);
+    expect(Object.values(session.state.document.scene.assets)[0]!.blob?.hash).toBe(`sha256:${asset.sha256}`);
+    session.undo(); expect(session.state.document).toBe(original);
+    session.redo(); session.redo(); expect(session.state.dirty).toBe(false); session.redo();
+    expect(session.state.document.scene.nodes).toEqual(future.scene.nodes);
+    expect(Object.values(session.state.document.scene.assets)[0]!.blob?.hash).toBe(`sha256:${asset.sha256}`);
+    expect(await session.readAsset(asset.sha256)).toEqual(bytes);
+  });
+  it.each(['archive', 'palette'] as const)('loads an asset template from %s with fresh identities and retains undo and reload', async kind => {
+    const imported = await createAssetImport(bytes, 'furniture.glb');
+    const source = applyOperations(createDeskDocument(), [imported.operation]).document;
+    const archive = await exportNative(source, async () => bytes);
+    const read = async () => kind === 'archive' ? archive : {archive, sceneJson: unzipSync(archive)['scene.json']!};
+    const {session} = fixture(); await session.templateFromArchive(read);
+    const first = session.state.document, ids = Object.keys(first.scene.nodes);
+    expect(ids.some(id => source.scene.nodes[id])).toBe(false);
+    expect(Object.keys(first.scene.materials).some(id => source.scene.materials[id])).toBe(false);
+    expect(Object.keys(first.scene.assets).some(id => source.scene.assets[id])).toBe(false);
+    for (const node of Object.values(first.scene.nodes)) {
+      if (node.parentId) expect(first.scene.nodes[node.parentId]).toBeDefined();
+      if (node.kind === 'asset-node') expect(first.scene.nodes[node.instanceId]?.kind).toBe('asset-instance');
+    }
+    expect(await session.readAsset(imported.operation.asset.sha256)).toEqual(bytes);
+    session.undo(); expect(Object.keys(session.state.document.scene.nodes)).toHaveLength(0);
+    session.redo(); expect(session.state.document).toBe(first);
+    session.apply([{type: 'delete', ids: ids.filter(id => !first.scene.nodes[id]!.parentId)}]);
+    await session.templateFromArchive(read);
+    expect(Object.keys(session.state.document.scene.nodes).some(id => ids.includes(id))).toBe(false);
+    expect(session.state.document.scene.retiredNodeIds).toEqual(expect.arrayContaining(ids));
+  });
   it('upgrades to complete modeling as an undoable draft and preserves the formal legacy base', async () => {
     const legacy = createDeskDocument(), {session, host} = fixture(legacy);
     session.upgradeToLatest(); expect(session.state.document.version).toBe(10); expect(session.profile).toBe('space');

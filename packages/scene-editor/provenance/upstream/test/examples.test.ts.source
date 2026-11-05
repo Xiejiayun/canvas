@@ -4,11 +4,16 @@ import { readLivingRoomExample } from '../../packages/view-scene/src/examples.js
 import { importNative } from '../../packages/view-scene/src/archive.js';
 
 describe('Bundled living-room examples', () => {
-  it.each([['linen', 'living-room'], ['sage', 'living-room-sage'], ['clay', 'living-room-clay']] as const)('loads the exact validated %s archive without fetch', async (palette, name) => {
-    const bytes = await readLivingRoomExample(palette);
+  it.each([['linen', 'living-room'], ['sage', 'living-room-sage'], ['clay', 'living-room-clay']] as const)('loads the exact validated %s scene and assets from the shared archive', async (palette, name) => {
+    const example = await readLivingRoomExample(palette);
     const source = await readFile(new URL(`../../packages/doctype-scene/resources/examples/${name}.scene.zip`, import.meta.url));
-    expect(Buffer.from(bytes).equals(source)).toBe(true);
-    const imported = await importNative(bytes);
+    const shared = await readFile(new URL('../../packages/doctype-scene/resources/examples/living-room.scene.zip', import.meta.url));
+    expect(Buffer.from(example.archive).equals(shared)).toBe(true);
+    const imported = await importNative(example);
+    const expected = await importNative(source);
+    expect(imported.document).toEqual(expected.document);
+    expect([...imported.assets.keys()]).toEqual([...expected.assets.keys()]);
+    for (const [hash, bytes] of imported.assets) expect(Buffer.from(bytes).equals(expected.assets.get(hash)!)).toBe(true);
     expect(imported.document.version).toBe(1);
     expect(Object.keys(imported.document.scene.views)).toHaveLength(3);
     expect(imported.assets.size).toBe(1);

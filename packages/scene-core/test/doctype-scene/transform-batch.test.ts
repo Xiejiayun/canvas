@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { encodeSceneValue } from '../../src/codec.js';
 import {
-  applyOperations, compileSelectionTransform, createEmptyDocument, encodeSnapshot, identityTransform, previewSelectionTransform, SCENE_LIMITS, validateDocument, worldMatrix,
+  applyOperations, compileSelectionTransform, compileSelectionTranslation, createEmptyDocument, encodeSnapshot, identityTransform, previewSelectionTransform, previewSelectionTranslation, SCENE_LIMITS, validateDocument, worldMatrix,
   type SceneDocument, type SceneNode, type SceneOperation, type Vec3,
 } from '@societas/scene-core';
 
@@ -111,8 +111,10 @@ describe('Transform-only atomic batch validation', () => {
     const document = budgetFixture(), before = encodeSnapshot(document);
     const delta = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 256, 0, 0, 1];
     const preview = previewSelectionTransform(document, [parent], delta);
+    expect(previewSelectionTranslation(document, [parent], [256, 0, 0])).toEqual(preview);
     expect(preview).toEqual([{ type: 'translate', id: parent, delta: [256, 0, 0], space: 'world' }]);
     expect(() => compileSelectionTransform(document, [parent], delta)).toThrow('snapshotBytes');
+    expect(() => compileSelectionTranslation(document, [parent], [256, 0, 0])).toThrow('snapshotBytes');
     expect(() => applyOperations(document, preview)).toThrow('snapshotBytes');
     expect(encodeSnapshot(document)).toEqual(before);
   }, 15_000);

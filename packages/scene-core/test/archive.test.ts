@@ -177,4 +177,16 @@ describe('portable Scene packages', () => {
     expect((await importNative(archive)).document).toEqual(expected);
     expect(document.scene.nodes[imported.instanceId]!.name).toBe('renamed after export started');
   });
+  it('checks replacement scene JSON against the archive manifest and verified asset metadata', async () => {
+    const bytes = triangleGlb(), imported = await createAssetImport(bytes, 'triangle.glb');
+    const document = applyOperations(createEmptyDocument(), [imported.operation]).document;
+    const archive = await exportNative(document, async () => bytes), files = unzipSync(archive);
+    const source = JSON.parse(new TextDecoder().decode(files['scene.json']!));
+    source.scene.assets[imported.assetId].metadata.nodes[0].name = 'forged source name';
+    await expect(importNative({ archive, sceneJson: strToU8(JSON.stringify(source)) })).rejects.toThrow('metadata');
+    source.scene.assets[imported.assetId].sha256 = 'f'.repeat(64);
+    await expect(importNative({ archive, sceneJson: strToU8(JSON.stringify(source)) })).rejects.toThrow('哈希');
+    await expect(importNative({ archive, sceneJson: new Uint8Array(8 * 1024 * 1024 + 1) })).rejects.toThrow('结构超出预算');
+    expect((await importNative(archive)).document).toEqual(document);
+  });
 });

@@ -1,19 +1,28 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { unzipSync } from 'fflate';
 import { readLivingRoomExample } from '../src/examples.js';
-import { importNative } from '@societas/scene-core';
+import { importNative, type SceneDocument } from '@societas/scene-core';
 
 const hashes = {
-  "living-room": "aeaf93a2e7059ab9dccd265a94d3c68954bf38b5d35292de7565ef9d41d5d564",
-  "living-room-sage": "ab5acba6ade8ee2eee8c7d7f88bdf0298eef9df808c199c124d326fd04769f37",
-  "living-room-clay": "b9fb38d29d20647795ee72d7f580c584927e39f6bc4b9bd52da3f4e11de217cd"
+  "living-room": "bcf14b265ab582431873c03d53abb159bf4e15affd577c641d61922845e6d2f6",
+  "living-room-sage": "ea5634cbdd9575afb20c5a33a05488eaec208319ba7c53429f5b0ff24ca1c211",
+  "living-room-clay": "8da3e77da57c124428484b1301c24ca030da3674ecdd9eee9e60395427512fe7"
 };
 
 describe('Bundled living-room examples', () => {
-  it.each([['linen', 'living-room'], ['sage', 'living-room-sage'], ['clay', 'living-room-clay']] as const)('loads the exact validated %s archive without fetch', async (palette, name) => {
-    const bytes = await readLivingRoomExample(palette);
-    expect(createHash('sha256').update(bytes).digest('hex')).toBe(hashes[name]);
-    const imported = await importNative(bytes);
+  it.each([['linen', 'living-room'], ['sage', 'living-room-sage'], ['clay', 'living-room-clay']] as const)('loads the exact validated %s scene and assets from the shared archive', async (palette, name) => {
+    const example = await readLivingRoomExample(palette);
+    expect(createHash('sha256').update(example.archive).digest('hex')).toBe('aeaf93a2e7059ab9dccd265a94d3c68954bf38b5d35292de7565ef9d41d5d564');
+    const sceneJson = example.sceneJson ?? unzipSync(example.archive)['scene.json']!;
+    // Digests are from the three scene.json entries in the pinned upstream ZIPs.
+    expect(createHash('sha256').update(sceneJson).digest('hex')).toBe(hashes[name]);
+    const imported = await importNative(example), shared = await importNative(example.archive);
+    const expected = JSON.parse(new TextDecoder().decode(sceneJson)) as SceneDocument;
+    for (const asset of Object.values(expected.scene.assets)) asset.blob = null;
+    expect(imported.document).toEqual(expected);
+    expect([...imported.assets.keys()]).toEqual([...shared.assets.keys()]);
+    for (const [hash, bytes] of imported.assets) expect(Buffer.from(bytes).equals(shared.assets.get(hash)!)).toBe(true);
     expect(imported.document.version).toBe(1);
     expect(Object.keys(imported.document.scene.views)).toHaveLength(3);
     expect(imported.assets.size).toBe(1);
