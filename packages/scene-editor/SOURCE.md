@@ -1,7 +1,7 @@
 # Scene editor provenance
 
 Source: [Digital-Artifact-MoE/scene](https://github.com/Digital-Artifact-MoE/scene), commit
-`3557e637b4abb9aefa6cdfc5ba236bf473efe826`. Extraction reads pinned Git objects;
+`20d8a24eeac48a7d2f9a28627c393299b907ce29`. Extraction reads pinned Git objects;
 the source checkout was clean and is not modified by the integration.
 
 `provenance/source-manifest.json` records original and reviewed adapted SHA-256
@@ -26,6 +26,16 @@ UniDocs profile/type registration restriction is replaced by Canvas's nested
 Scene version capability negotiation. Pending multi-field forms remain guarded
 across blur and object selection. Existing draft recovery, save acknowledgement,
 read-only and asynchronous import/export guards remain part of the adapter.
+
+The performance update reuses compatible viewport resources and the solved assembly
+pose during gestures, applies preview operations through the validated session, and
+preserves immutable history snapshots when saving does not promote asset references.
+Palette examples reuse one archive with independently validated scene JSON. The
+browser gate includes real WebGL resource identity, stale asset builds, material
+isolation, GLB export and assembly preview/cancel checks; these are correctness and
+lifecycle assertions, not a timing or hardware GPU performance claim.
+Canvas also invalidates the reuse key if a caller mutates a document during an
+asynchronous asset build, so a later document cannot reuse mislabeled geometry.
 
 Canvas disposal also explicitly loses the viewport's WebGL context after releasing
 renderer resources. The Product lifecycle regression measures twenty real editor

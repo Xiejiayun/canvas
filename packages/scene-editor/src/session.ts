@@ -4,7 +4,7 @@ import {
   decodeDraft, encodeDraft, importNative, digest, ownBuffer,
   migrateLegacyToPrototype, migrateToSketch, migrateToRevolve, migrateToConstraint, migrateToBoolean,
   migrateToComponent, migrateToAssembly, migrateToMechanism, migrateToSpace,
-  type SceneDocument, type SceneOperation,
+  type SceneDocument, type SceneOperation, type NativeArchiveSource,
 } from '@societas/scene-core';
 import type {SceneContext, SceneEditorDraft, SceneEditorHost, SceneResourceRef} from './host.js';
 import {bytesBase64, readEnvelope} from './draft-envelope.js';
@@ -175,13 +175,12 @@ export class SceneSession {
     desk.scene.nodes = Object.fromEntries(Object.entries(desk.scene.nodes).map(([id, node]) => [identities.get(id)!, { ...node, parentId: node.parentId ? identities.get(node.parentId)! : null }]));
     this.replace(this.profile === 'space' ? migrateToSpace(desk) : this.profile === 'mechanism' ? migrateToMechanism(desk) : this.profile === 'assembly' ? migrateToAssembly(desk) : this.profile === 'component' ? migrateToComponent(desk) : this.profile === 'boolean' ? migrateToBoolean(desk) : this.profile === 'constraint' ? migrateToConstraint(desk) : this.profile === 'revolve' ? migrateToRevolve(desk) : this.profile === 'sketch' ? migrateToSketch(desk) : this.profile === 'prototype' ? migrateLegacyToPrototype(desk) : desk);
   }
-  async templateFromArchive(read: () => Promise<Uint8Array>): Promise<void> {
+  async templateFromArchive(read: () => Promise<Uint8Array | NativeArchiveSource>): Promise<void> {
     this.editable();
     if (this.state.document.version !== 1 || Object.keys(this.state.document.scene.nodes).length) throw new Error('日光客厅请载入到空白 Scene 文档');
     const start = this.state;
-    const bytes = await read();
-    if (bytes.length > SCENE_LIMITS.downloadBytes) throw new Error('样例包超过 16 MiB 上限');
-    const result = await importNative(bytes), document = result.document;
+    const source = await read();
+    const result = await importNative(source), document = result.document;
     if (document.version !== 1) throw new Error('不支持的场景样例版本');
     // A template creates new objects. Remap every reference, including GLB
     // instance identities, so reloading it cannot revive retired comment targets.
@@ -271,7 +270,18 @@ export class SceneSession {
       if (typeof committed.revisionId !== 'string' || !committed.revisionId) throw new Error('宿主返回了无效版本标识');
       committedRevision = committed.revisionId; this.saved = cloneDocument(captured); this.journal = [];
       const promoteReferences = (document: SceneDocument): SceneDocument => {
-        const next = cloneDocument(document); for (const asset of Object.values(next.scene.assets)) {const ref = uploaded.get(asset.sha256); if (ref) asset.blob = {...ref};} return next;
+        if (!uploaded.size) return document;
+        let next: SceneDocument | undefined;
+        for (const [id, asset] of Object.entries(document.scene.assets)) {
+          const ref = uploaded.get(asset.sha256);
+          if (ref && asset.blob?.hash !== ref.hash) {
+            // History snapshots are immutable. Copy only entries that actually
+            // acquire a committed CAS reference, retaining all other snapshots.
+            next ??= cloneDocument(document);
+            next.scene.assets[id]!.blob = {...ref};
+          }
+        }
+        return next ?? document;
       };
       this.undoStack = this.undoStack.map(entry => ({document: promoteReferences(entry.document), journal: []}));
       this.redoStack = this.redoStack.map(entry => ({document: promoteReferences(entry.document), journal: []}));

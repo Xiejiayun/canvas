@@ -5,7 +5,7 @@ import { encodeSceneValue } from '../../src/codec.js';
 import {
   applyOperations, cloneDocument, compileAlignment, compileArray, compileDistribution, createAssetImport, createEmptyDocument,
   encodeSnapshot, identityTransform, measureScene, SceneError, SceneHistory, SCENE_LIMITS, sceneSnapshotSchema,
-  validateDocument, validateOperations, verifyDocumentAssets,
+  previewAlignment, previewArray, previewDistribution, validateDocument, validateOperations, verifyDocumentAssets,
   type ArrayOptions, type Axis, type SceneDocument, type SceneNode, type Transform, type Vec3,
 } from '@societas/scene-core';
 import { triangleFixture } from '../glb-fixtures.js';
@@ -56,7 +56,9 @@ describe('World-axis alignment and clear-gap distribution', () => {
   it.each(['min', 'center', 'max'] as const)('aligns %s to the first selected root without moving that reference or unrelated axes', anchor => {
     const document = fixture(), before = encodeSnapshot(document), history = new SceneHistory(document);
     const coordinate = (nodeId: string): number => { const bounds = worldBounds(document, nodeId); return anchor === 'center' ? (bounds.min[0] + bounds.max[0]) / 2 : bounds[anchor][0]; };
-    history.apply(compileAlignment(document, [c, a, b], 0, anchor));
+    const operations = previewAlignment(document, [c, a, b], 0, anchor);
+    expect(operations).toEqual(compileAlignment(document, [c, a, b], 0, anchor));
+    history.apply(operations);
     expect(history.current.scene.nodes[c]).toEqual(document.scene.nodes[c]);
     for (const nodeId of [a, b]) {
       expect(history.current.scene.nodes[nodeId]!.transform.position[0]).toBeCloseTo(document.scene.nodes[nodeId]!.transform.position[0] + coordinate(c) - coordinate(nodeId), 10);
@@ -74,7 +76,9 @@ describe('World-axis alignment and clear-gap distribution', () => {
   });
   it.each([0, 0.125, 3])('distributes unequal widths with a clear gap of %s, in world-bound order', gap => {
     const document = fixture(), before = encodeSnapshot(document);
-    const result = applyOperations(document, compileDistribution(document, [a, c, b], 0, gap)).document;
+    const operations = previewDistribution(document, [a, c, b], 0, gap);
+    expect(operations).toEqual(compileDistribution(document, [a, c, b], 0, gap));
+    const result = applyOperations(document, operations).document;
     expect(result.scene.nodes[b]).toEqual(document.scene.nodes[b]);
     expect(worldBounds(result, c).min[0] - worldBounds(result, b).max[0]).toBeCloseTo(gap, 10);
     expect(worldBounds(result, a).min[0] - worldBounds(result, c).max[0]).toBeCloseTo(gap, 10);
@@ -112,6 +116,7 @@ describe('Atomic two-dimensional arrays', () => {
   it('copies original roots into every non-source cell, retains relative positions, and undoes as one batch', () => {
     const document = transformedFixture(), before = encodeSnapshot(document), history = new SceneHistory(document);
     const options: ArrayOptions = { axes: [0, 2], counts: [3, 2], spacing: [4, 7] }, operations = compileArray(document, [a, b, a], options);
+    expect(previewArray(document, [a, b, a], options)).toEqual(operations);
     expect(operations).toHaveLength(5);
     expect(operations.map(operation => operation.type === 'duplicate' ? operation.worldOffset : null)).toEqual([[4, 0, 0], [8, 0, 0], [0, 0, 7], [4, 0, 7], [8, 0, 7]]);
     history.apply(operations);
@@ -179,11 +184,26 @@ describe('Atomic two-dimensional arrays', () => {
 });
 
 describe('Layout rejection preserves the whole input', () => {
+  it('prepares operations without allocating trial identities and still rejects a newly locked target at commit', () => {
+    const document = fixture(), before = encodeSnapshot(document), random = vi.spyOn(crypto, 'randomUUID');
+    let operations: ReturnType<typeof previewArray>;
+    try {
+      operations = previewArray(document, [a], { axes: [0, 1], counts: [2, 2], spacing: [1, 1] });
+      expect(operations).toHaveLength(3); expect(random).not.toHaveBeenCalled();
+    } finally { random.mockRestore(); }
+    expect(encodeSnapshot(document)).toEqual(before);
+    expectCode(() => applyOperations(document, operations, { readOnly: true }), 'read_only');
+    document.scene.nodes[a]!.locked = true;
+    const locked = encodeSnapshot(document);
+    expectCode(() => applyOperations(document, operations), 'node_locked');
+    expect(encodeSnapshot(document)).toEqual(locked);
+  });
   it.each(['reference', 'target', 'ancestor', 'descendant'] as const)('rejects a locked %s, including commands that would otherwise be no-ops', locked => {
     const document = fixture(); document.scene.nodes[parent] = group('Parent'); document.scene.nodes[b]!.parentId = parent; document.scene.nodes[child] = group('Child', b);
     document.scene.nodes[{ reference: a, target: b, ancestor: parent, descendant: child }[locked]]!.locked = true;
     const before = encodeSnapshot(document);
     for (const command of [() => compileAlignment(document, [a, b], 0, 'center'), () => compileDistribution(document, [a, b], 0, 1), () => compileArray(document, [a, b], { axes: [0, 1], counts: [1, 1], spacing: [0, 0] })]) expectCode(command, 'node_locked');
+    for (const command of [() => previewAlignment(document, [a, b], 0, 'center'), () => previewDistribution(document, [a, b], 0, 1), () => previewArray(document, [a, b], { axes: [0, 1], counts: [1, 1], spacing: [0, 0] })]) expectCode(command, 'node_locked');
     expect(encodeSnapshot(document)).toEqual(before);
   });
   it('rejects any missing selection or boundless selected root rather than partially laying out other members', () => {
@@ -236,6 +256,9 @@ describe('Layout rejection preserves the whole input', () => {
     }
     expect(size()).toBe(SCENE_LIMITS.snapshotBytes - 1); validateDocument(document); const before = encodeSnapshot(document);
     expect(() => compileArray(document, [a], { axes: [0, 1], counts: [2, 1], spacing: [1, 0] })).toThrow('snapshotBytes'); expect(encodeSnapshot(document)).toEqual(before);
+    const preview = previewArray(document, [a], { axes: [0, 1], counts: [2, 1], spacing: [1, 0] });
+    expect(preview).toHaveLength(1);
+    expect(() => applyOperations(document, preview)).toThrow('snapshotBytes'); expect(encodeSnapshot(document)).toEqual(before);
     expect(JSON.stringify(sceneSnapshotSchema)).not.toContain('worldOffset');
   }, 15_000);
 });

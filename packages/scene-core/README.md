@@ -1,7 +1,7 @@
 # @societas/scene-core
 
 Renderer-independent versioned Scene documents extracted from Scene main at
-`3557e63`. See [SOURCE.md](SOURCE.md) and
+`20d8a24`. See [SOURCE.md](SOURCE.md) and
 [upstream-source.json](upstream-source.json) for the source and adaptation record.
 
 Package-local `.gitattributes` preserves extracted source, example and fixture

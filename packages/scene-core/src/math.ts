@@ -72,9 +72,9 @@ function rigidParentChain(doc: SceneDocument, id: string | null): boolean {
 }
 
 /** scaleSourceId is supplied only for reparenting or a verified rigid world delta. */
-export function localForParent(doc: SceneDocument, world: mat4, parentId: string | null, scaleSourceId?: string): Transform {
+export function localForParent(doc: SceneDocument, world: mat4, parentId: string | null, scaleSourceId?: string, assembly?: AssemblyEvaluation): Transform {
   if (doc.version === 8 || doc.version === 9 || doc.version === 10) {
-    const inverse = parentId === null ? null : mat4.invert(new Float64Array(16) as unknown as mat4, worldMatrix(doc, parentId));
+    const inverse = parentId === null ? null : mat4.invert(new Float64Array(16) as unknown as mat4, worldMatrix(doc, parentId, assembly));
     if (parentId !== null && !inverse) throw new SceneError('unsupported_transform', 'Parent matrix is singular');
     const local = inverse ? mat4.multiply(new Float64Array(16) as unknown as mat4, inverse, world) : world;
     const source = scaleSourceId === undefined ? undefined : doc.scene.nodes[scaleSourceId];
@@ -88,13 +88,13 @@ export function localForParent(doc: SceneDocument, world: mat4, parentId: string
   if (!inverse) throw new SceneError('unsupported_transform', 'Parent matrix is singular');
   return matrixTransform(mat4.multiply(mat4.create(), inverse, world));
 }
-export function translatedTransform(doc: SceneDocument, id: string, delta: Vec3, space: 'world' | 'local'): Transform {
+export function translatedTransform(doc: SceneDocument, id: string, delta: Vec3, space: 'world' | 'local', assembly?: AssemblyEvaluation): Transform {
   const node = doc.scene.nodes[id]!;
-  const current = resolveNodeTransform(doc, id);
+  const current = resolveNodeTransform(doc, id, assembly);
   if (delta.every(value => value === 0)) return current;
   let localDelta = delta;
   if (space === 'world' && node.parentId !== null) {
-    const inverse = mat4.invert((doc.version === 8 || doc.version === 9 || doc.version === 10) ? new Float64Array(16) as unknown as mat4 : mat4.create(), worldMatrix(doc, node.parentId));
+    const inverse = mat4.invert((doc.version === 8 || doc.version === 9 || doc.version === 10) ? new Float64Array(16) as unknown as mat4 : mat4.create(), worldMatrix(doc, node.parentId, assembly));
     if (!inverse) throw new SceneError('unsupported_transform', 'Parent matrix is singular');
     // A displacement uses only the inverse linear part. Translation does not
     // change local rotation or scale, and need not round-trip either through Float32.

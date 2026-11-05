@@ -1,11 +1,11 @@
 # Source and adaptation record
 
 - Source repository: [Digital-Artifact-MoE/scene](https://github.com/Digital-Artifact-MoE/scene),
-  the pinned commit recorded in `upstream-source.json` (main at `3557e63`).
+  the pinned commit recorded in `upstream-source.json` (main at `20d8a24`).
 - Source package: `packages/doctype-scene` (`0.1.0`, private).
 - Additional source: `packages/view-scene/src/archive.ts` and the matching
   engine, budget, GLB, archive tests and generated fixtures.
-- The source working tree was clean. Extraction reads pinned Git objects and
+- Extraction reads pinned Git objects and
   includes the complete v1–v10 core and its runtime-independent domain tests.
   The source repository working tree was not modified.
 - Original file SHA-256 values are recorded in `upstream-source.json` so a
@@ -43,6 +43,17 @@
     geometry tests. Canvas runs package test commands concurrently through pnpm;
     bounding this nested pool prevents contention without changing test/hook
     timeouts, geometry budgets or assertions.
+11. Sync the upstream editing-performance changes without changing document
+    schemas or tessellation: previews reuse one assembly evaluation and index
+    descendant locks once; extrusion consumers share equal source/height meshes
+    within one evaluation. Public compilation and persisted operations still
+    perform authoritative validation, including per-consumer geometry budgets.
+    Compile options omit an unset `rigidDelta` for Canvas consumers using
+    `exactOptionalPropertyTypes`, while never forwarding renderer assembly data.
+12. Shared example archives may supply replacement scene JSON. This input still
+    passes the existing structure, manifest, hash and asset-metadata checks;
+    imported assets remain pending destination-host authorization. Preserve
+    Canvas's captured-document export behavior during asynchronous host reads.
 
 The earlier Canvas archive and legacy tests originated at `a01b663` and remain
 adapted in place. Their resource authorization, archive integrity, canonical

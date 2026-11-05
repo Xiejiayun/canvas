@@ -13,7 +13,6 @@ export interface ArrayOptions { axes: [Axis, Axis]; counts: [number, number]; sp
 function invalid(message: string): never { throw new SceneError('invalid_layout', message); }
 function axis(value: Axis): void { if (value !== 0 && value !== 1 && value !== 2) invalid('Layout axis must be X, Y or Z'); }
 function selection(document: SceneDocument, ids: readonly string[]): string[] {
-  validateDocument(document);
   const roots = selectedRoots(document, ids);
   roots.forEach(id => assertEditable(document, id));
   return roots;
@@ -34,18 +33,30 @@ function validated(document: SceneDocument, operations: SceneOperation[]): Scene
   return applyOperations(document, operations).changed ? operations : [];
 }
 
-/** Align world geometry bounds to the first selected root, which stays fixed. */
-export function compileAlignment(document: SceneDocument, ids: readonly string[], dimension: Axis, anchor: AlignmentAnchor): SceneOperation[] {
+/**
+ * Prepare alignment from a validated UI baseline without a trial application.
+ * The first root stays fixed. Persist only through applyOperations/session.apply.
+ */
+export function previewAlignment(document: SceneDocument, ids: readonly string[], dimension: Axis, anchor: AlignmentAnchor): SceneOperation[] {
   axis(dimension);
   if (!['min', 'center', 'max'].includes(anchor)) invalid('Alignment anchor must be min, center or max');
   const roots = selection(document, ids), evaluation = document.version === 1 ? undefined : evaluateSceneGeometry(document), entries = roots.map(id => ({ id, bounds: bounds(document, id, evaluation) }));
   const coordinate = (value: ReturnType<typeof bounds>): number => anchor === 'center' ? value.min[dimension] / 2 + value.max[dimension] / 2 : value[anchor][dimension];
   const reference = entries[0];
-  return validated(document, !reference ? [] : entries.slice(1).flatMap(entry => translate(entry.id, dimension, coordinate(reference.bounds) - coordinate(entry.bounds))));
+  return !reference ? [] : entries.slice(1).flatMap(entry => translate(entry.id, dimension, coordinate(reference.bounds) - coordinate(entry.bounds)));
 }
 
-/** Place successive world AABBs with a nonnegative clear gap; keep the first fixed. */
-export function compileDistribution(document: SceneDocument, ids: readonly string[], dimension: Axis, gap: number): SceneOperation[] {
+/** Fully validate the baseline and proposed alignment before returning operations. */
+export function compileAlignment(document: SceneDocument, ids: readonly string[], dimension: Axis, anchor: AlignmentAnchor): SceneOperation[] {
+  validateDocument(document);
+  return validated(document, previewAlignment(document, ids, dimension, anchor));
+}
+
+/**
+ * Prepare clear-gap distribution from a validated UI baseline; keep the first
+ * world AABB fixed. Persist only through applyOperations/session.apply.
+ */
+export function previewDistribution(document: SceneDocument, ids: readonly string[], dimension: Axis, gap: number): SceneOperation[] {
   axis(dimension);
   if (!Number.isFinite(gap) || gap < 0) invalid('Distribution gap must be a finite nonnegative distance');
   const roots = selection(document, ids), evaluation = document.version === 1 ? undefined : evaluateSceneGeometry(document);
@@ -58,7 +69,13 @@ export function compileDistribution(document: SceneDocument, ids: readonly strin
     operations.push(...translate(entry.id, dimension, distance));
     end = entry.bounds.max[dimension] + distance;
   }
-  return validated(document, operations);
+  return operations;
+}
+
+/** Fully validate the baseline and proposed distribution before returning operations. */
+export function compileDistribution(document: SceneDocument, ids: readonly string[], dimension: Axis, gap: number): SceneOperation[] {
+  validateDocument(document);
+  return validated(document, previewDistribution(document, ids, dimension, gap));
 }
 
 function arrayBudget(document: SceneDocument, roots: string[], copies: number): void {
@@ -114,8 +131,12 @@ function arrayBudget(document: SceneDocument, roots: string[], copies: number): 
   exceed('shadowLights', budget.shadowLights + shadowLights * copies);
 }
 
-/** Counts include the source cell; spacing is world-axis step size in metres. */
-export function compileArray(document: SceneDocument, ids: readonly string[], options: ArrayOptions): SceneOperation[] {
+/**
+ * Prepare an array from a validated UI baseline. Counts include the source cell;
+ * spacing is world-axis metres. Allocation estimates are checked here, but the
+ * authoritative snapshot/transform checks still require applyOperations/session.apply.
+ */
+export function previewArray(document: SceneDocument, ids: readonly string[], options: ArrayOptions): SceneOperation[] {
   if (!options || !Array.isArray(options.axes) || options.axes.length !== 2 || !Array.isArray(options.counts) || options.counts.length !== 2 || !Array.isArray(options.spacing) || options.spacing.length !== 2) invalid('Array requires two axes, counts and spacing values');
   Array.from(options.axes).forEach(axis);
   if (options.axes[0] === options.axes[1]) invalid('Array axes must be different');
@@ -134,5 +155,11 @@ export function compileArray(document: SceneDocument, ids: readonly string[], op
     worldOffset[options.axes[0]] = first * options.spacing[0]; worldOffset[options.axes[1]] = second * options.spacing[1];
     operations.push({ type: 'duplicate', ids: [...roots], worldOffset });
   }
-  return validated(document, operations);
+  return operations;
+}
+
+/** Fully validate the baseline and trial array before returning operations. */
+export function compileArray(document: SceneDocument, ids: readonly string[], options: ArrayOptions): SceneOperation[] {
+  validateDocument(document);
+  return validated(document, previewArray(document, ids, options));
 }

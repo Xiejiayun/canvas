@@ -33,6 +33,8 @@ function unpack(bytes: Uint8Array, maxBytes: number): Record<string, Uint8Array>
 }
 
 interface Manifest { format: 'scene-package' | 'canvas-scene-draft'; version: 1; assets: { assetId: string; file: string; sha256: string; byteLength: number }[] }
+/** Bundled palette variants reuse one archive and supply only their scene JSON. */
+export interface NativeArchiveSource { archive: Uint8Array; sceneJson?: Uint8Array }
 type PortableAsset = Omit<SceneAsset, 'blob'> & { blob: { file: string } | null };
 type PortableDocument = Omit<SceneDocument, 'scene'> & { scene: Omit<SceneDocument['scene'], 'assets'> & { assets: Record<string, PortableAsset> } };
 
@@ -60,9 +62,13 @@ export async function exportNative(doc: SceneDocument, read: (hash: string) => P
   return result;
 }
 
-export async function importNative(bytes: Uint8Array): Promise<{ document: SceneDocument; assets: Map<string, Uint8Array> }> {
+export async function importNative(source: Uint8Array | NativeArchiveSource): Promise<{ document: SceneDocument; assets: Map<string, Uint8Array> }> {
+  const bytes = source instanceof Uint8Array ? source : source.archive;
   const files = unpack(bytes, SCENE_LIMITS.assetBytes + packageJsonBytes + manifestBytes);
   if (!files['manifest.json'] || !files['scene.json']) throw new Error('项目包缺少 manifest.json 或 scene.json');
+  // The replacement follows the same size, manifest, hash and metadata checks
+  // as an archived scene; it never grants trust to the shared asset bytes.
+  if (!(source instanceof Uint8Array) && source.sceneJson) files['scene.json'] = source.sceneJson;
   checkPackageStructure(files['scene.json'], files['manifest.json']);
   const manifest = JSON.parse(strFromU8(files['manifest.json'])) as Manifest;
   if (manifest.format !== 'scene-package' || manifest.version !== 1 || !Array.isArray(manifest.assets)) throw new Error('不支持的项目包格式');
