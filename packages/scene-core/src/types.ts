@@ -199,6 +199,12 @@ export class SceneError extends Error {
     super(`${path}: ${message}`); this.name = 'SceneError';
   }
 }
+/** Machine-readable scene-wide budget identity, without parsing diagnostic text. */
+export class SceneBudgetError extends SceneError {
+  constructor(public readonly budgetKey: keyof SceneBudget, measured: number) {
+    super('budget_exceeded', `${budgetKey}: ${measured} exceeds ${SCENE_LIMITS[budgetKey]}`);
+  }
+}
 export const SCENE_LIMITS = Object.freeze({ nodes: 500, triangles: 200_000, assetBytes: 12 * 1024 * 1024, glbBytes: 8 * 1024 * 1024, textureDimension: 2048, textureBytes: 64 * 1024 * 1024, lights: 4, shadowLights: 1, snapshotBytes: 1024 * 1024, downloadBytes: 16 * 1024 * 1024, draftBytes: 8 * 1024 * 1024, operations: 500 });
 /** Fixed tessellation is part of format version 1, shared by budgets and renderer. */
 export const GEOMETRY_SEGMENTS = Object.freeze({ sphereWidth: 32, sphereHeight: 16, cylinderRadial: 32 });

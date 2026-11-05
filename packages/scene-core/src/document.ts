@@ -4,7 +4,7 @@ import { sceneDocumentSchema, sceneSnapshotSchema, prototypeSnapshotSchema, sket
 import { componentTriangleCount } from './components.js';
 import { evaluateSceneGeometry, type SceneGeometryEvaluation } from './sketches.js';
 import type { BooleanBudget } from './boolean-kernel.js';
-import { GEOMETRY_SEGMENTS, SCENE_LIMITS, SceneError, type Geometry, type SceneDocument, type PrototypeDocument, type SketchDocument, type RevolveDocument, type ConstraintDocument, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type LegacySceneDocument, type SceneBudget, type SceneNode, type Transform } from './types.js';
+import { GEOMETRY_SEGMENTS, SCENE_LIMITS, SceneBudgetError, SceneError, type Geometry, type SceneDocument, type PrototypeDocument, type SketchDocument, type RevolveDocument, type ConstraintDocument, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type LegacySceneDocument, type SceneBudget, type SceneNode, type Transform } from './types.js';
 
 export function createEmptyDocument(): SceneDocument {
   return { format: 'scene-document', version: 1, scene: { unit: 'meter', upAxis: 'Y', nodes: {}, materials: {}, assets: {}, views: { default: { name: '默认视角', projection: 'perspective', position: [2.2, 1.6, 2.3], target: [0, 0.6, 0], fovDegrees: 45 } }, environment: { background: '#F5F5F4', ambientIntensity: 0.4, exposure: 1 }, retiredNodeIds: [] } };
@@ -232,7 +232,7 @@ export function validateDocumentGeometry(value: unknown, booleanBudget?: Boolean
   }
   for (const view of Object.values(doc.scene.views)) if (view.projection === 'perspective' && view.position.every((n, i) => n === view.target[i])) throw new SceneError('invalid_camera', 'Camera position and target must differ');
   const budget = measureSceneWithEvaluation(doc, evaluation);
-  for (const key of ['nodes', 'triangles', 'assetBytes', 'textureBytes', 'lights', 'shadowLights', 'snapshotBytes'] as const) if (budget[key] > SCENE_LIMITS[key]) throw new SceneError('budget_exceeded', `${key}: ${budget[key]} exceeds ${SCENE_LIMITS[key]}`);
+  for (const key of ['nodes', 'triangles', 'assetBytes', 'textureBytes', 'lights', 'shadowLights', 'snapshotBytes'] as const) if (budget[key] > SCENE_LIMITS[key]) throw new SceneBudgetError(key, budget[key]);
   return { document: doc, ...(evaluation === undefined ? {} : { evaluation }) };
 }
 export function snapshotToValue(doc: SceneDocument): SceneDocument {

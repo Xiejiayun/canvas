@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inspect } from "node:util";
-import { createEmptyDocument } from "@societas/scene-core";
+import { createEmptyDocument, identityTransform, type SceneOperation } from "@societas/scene-core";
 import { OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
 import { NativeArtifactEditValidationError, nativeArtifactEditPrompt, parseNativeArtifactEditResult, prepareNativeArtifactEditResult, rejectedNativeArtifactEdit, type NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
 import { inspectedHtmlGenerationProvider } from "../src/html-generation-boundary.js";
@@ -56,6 +56,50 @@ test("quality compiler failures give bounded repair guidance without exposing au
     });
     assert.equal(uploads, 0);
   }
+});
+
+for (const castShadow of [false, true]) test(`light budget repair identifies the actual constraint (shadows=${castShadow})`, async () => {
+  const lights: SceneOperation[] = Array.from({ length: castShadow ? 2 : 5 }, (_, index) => ({
+    type: "createNode", id: `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`,
+    node: { kind: "light", name: "Private light label", parentId: null, order: index, visible: true, locked: false, transform: identityTransform(),
+      light: { type: "directional", color: "#ffffff", intensityCandela: 1, distance: 0, castShadow } },
+  }));
+  const quality = { type: "createQualityObject", alias: "body", name: "Private product label", parts: [
+    { key: "body", geometry: { type: "rounded-box", size: [1, 1, 1], radius: 0.02 }, material: { preset: "plastic" } },
+  ] };
+  const before = structuredClone(input.document);
+  for (const withQuality of [false, true]) {
+    let uploads = 0;
+    const request = { ...input, stageResource: async (resource: { hash: string }) => {
+      uploads++; return { hash: resource.hash, source: { kind: "upload" as const, uploadId: "fixture-upload" } };
+    } };
+    const batch = [...(withQuality ? [quality] : []), ...lights];
+    await assert.rejects(prepareNativeArtifactEditResult({ summary: "Lights", operationsJson: JSON.stringify(batch) }, request, "fixture"), error => {
+      assert.ok(error instanceof NativeArtifactEditValidationError);
+      assert.match(error.message, /at most 4 visible lights and 1 shadow-casting light/);
+      assert.match(error.message, /castShadow:false/);
+      assert.doesNotMatch(error.message, /Private|triangle|distinct.*material|\$\[/);
+      assert.deepEqual(rejectedNativeArtifactEdit(error), { operationsJson: JSON.stringify(batch) });
+      return true;
+    });
+    assert.equal(uploads, 0); assert.deepEqual(input.document, before);
+    // Keep the fill light when only its shadow is over budget; otherwise remove
+    // just the surplus light. Neither repair changes the product recipe.
+    const correctedLights = castShadow ? structuredClone(lights) : lights.slice(0, -1);
+    if (castShadow) {
+      const fill = correctedLights[1]!;
+      assert.equal(fill.type, "createNode"); assert.equal(fill.node.kind, "light");
+      fill.node.light.castShadow = false;
+    }
+    const repaired = await prepareNativeArtifactEditResult({ summary: "Lights", operationsJson: JSON.stringify([...(withQuality ? [quality] : []), ...correctedLights]) }, request, "fixture");
+    assert.equal(repaired.document.kind, "scene");
+    for (const light of correctedLights) {
+      assert.equal(light.type, "createNode");
+      assert.deepEqual(repaired.document.content.scene.nodes[light.id], light.node);
+    }
+    assert.equal(uploads, withQuality ? 1 : 0);
+  }
+  assert.match(nativeArtifactEditPrompt(input), /at most 4 visible lights and 1 shadow-casting light/);
 });
 
 test("rejected proposals remain private retry data and never become error text or saved source", () => {

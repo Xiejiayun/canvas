@@ -1,5 +1,5 @@
 import { applyNativeArtifactEditOperations, parseNativeArtifactEditScope, type NativeArtifactDocument, type NativeArtifactEditScope } from "@societas/editable-artifact-contracts";
-import { SceneError } from "@societas/scene-core";
+import { SceneBudgetError, SceneError } from "@societas/scene-core";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import { GenerationFailure, type NativeValidationCode } from "./generation-failure.js";
 import { NATIVE_FACTUAL_FIDELITY_INSTRUCTIONS } from "./native-factual-fidelity.js";
@@ -29,8 +29,10 @@ export function rejectedNativeArtifactEdit(error: unknown): NativeArtifactReject
 }
 
 function operationValidationError(error: unknown, operationsJson: string): NativeArtifactEditValidationError {
-  const reason = error instanceof SceneError && Object.hasOwn(SCENE_QUALITY_REPAIR_GUIDANCE, error.code)
-    ? error.code as keyof typeof SCENE_QUALITY_REPAIR_GUIDANCE : undefined;
+  const reason = error instanceof SceneBudgetError && (error.budgetKey === "lights" || error.budgetKey === "shadowLights")
+    ? "lighting_budget_exceeded"
+    : error instanceof SceneError && Object.hasOwn(SCENE_QUALITY_REPAIR_GUIDANCE, error.code)
+      ? error.code as keyof typeof SCENE_QUALITY_REPAIR_GUIDANCE : undefined;
   return rememberRejectedEdit(new NativeArtifactEditValidationError("invalid_operations", reason), operationsJson);
 }
 

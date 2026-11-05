@@ -195,6 +195,12 @@ guidance, including the rounded-box radius/thickness constraint; raw validator
 messages, object names and IDs are not forwarded. Real-model PNG inspection remains
 required, separately from transport and state-machine regression tests.
 
+Scene-wide lighting failures retain a typed budget identity and return specific
+guidance for the four-light/one-shadow limit, instead of asking the model to split
+geometry or simplify materials. Creation prompts include that same limit. The
+engine still rejects excess lights atomically before staging generated resources;
+the limits, document format and validation retry budget are unchanged.
+
 Newly compiled wood assets use periodic anisotropic grain with subtle normal
 relief, instead of a dominant evenly repeated stripe. Woven assets preserve
 thread/interstice albedo contrast under mip filtering so fitted product views

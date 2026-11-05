@@ -1,4 +1,5 @@
 import { validateArtifactResourceRef, type ArtifactResourceRef } from '@societas/blob-store-contracts';
+import { SCENE_LIGHT_BUDGET_GUIDANCE } from './scene-modeling.js';
 import {
   applyOperations, APPEARANCE_PRESETS, cloneDocument, compileQualityAsset, createAssetImport, descendantsOf,
   objectSchema, QUALITY_ASSET_LIMITS, QUALITY_OBJECT_SCHEMA, qualityTriangleBudget, SCENE_LIMITS, SceneError, validateSchema, vec3Schema,
@@ -52,6 +53,7 @@ const sphereTriangles = qualityTriangleBudget({ type: 'sphere', radius: 1 });
 const trianglePlanningGuidance = `A rounded-box reserves ${roundedBoxTriangles} triangles and a sphere reserves ${sphereTriangles}; smaller dimensions or radii do not reduce these allocations. An object made only of rounded boxes therefore allows at most ${Math.min(QUALITY_ASSET_LIMITS.parts, Math.floor(QUALITY_ASSET_LIMITS.triangles / roundedBoxTriangles))} rounded-box parts, fewer when mixed with more expensive shapes. The whole scene also has limits of ${SCENE_LIMITS.triangles} triangles, ${SCENE_LIMITS.nodes} nodes and ${SCENE_LIMITS.assetBytes} asset bytes; splitting objects does not reset those totals. Plan a room as separate furniture items or small coherent groups, tally each object's material variants and triangle allocations before emitting it, and keep source-driven architecture editable.`;
 /** Fixed model-facing hints; never interpolate validator paths or authored values. */
 export const SCENE_QUALITY_REPAIR_GUIDANCE = {
+  lighting_budget_exceeded: SCENE_LIGHT_BUDGET_GUIDANCE,
   budget_exceeded: `Respect scene and batch limits. Each compiled quality object allows at most ${QUALITY_ASSET_LIMITS.parts} parts, ${QUALITY_ASSET_LIMITS.materials} distinct resolved materials and ${QUALITY_ASSET_LIMITS.triangles} triangles. Different color/roughness/metalness overrides of one preset count as different materials. ${trianglePlanningGuidance} Split large compositions into multiple named quality objects within these per-object limits, keeping the requested detail instead of omitting furnishings or replacing them with plain boxes solely to fit one asset.`,
   invalid_quality_geometry: 'Check the quality shape dimensions and cross-field constraints. For rounded-box size [x,y,z] in metres, radius must satisfy max(0.000001, max(size) * 0.00001) <= radius <= min(size) / 2. A thin tabletop or panel therefore needs a radius no greater than half its thickness. Preserve the requested dimensions and correct the radius. Lathe contours must be simple closed profiles without repeated closing points or crossings; tube paths need distinct spaced points and non-overlapping ends.',
 } as const;
