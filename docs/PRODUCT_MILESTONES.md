@@ -233,6 +233,25 @@ do not establish geometric correctness by themselves: retain the false-positive
 PNG and GLB, re-review it with the real model, and inspect fresh generation and
 surface bounds before accepting the change.
 
+Native Scene edit prompts also receive bounded appearance facts extracted from
+the pinned and original GLBs through the host's authorized resource reader.
+Resource hashes, lengths, media types and imported metadata are verified before
+the model sees base color factors, sRGB equivalents, roughness, metalness,
+texture-presence flags and each mesh primitive's material assignment. Existing
+node/component material overrides remain authoritative. Missing readers and
+omitted records are explicit unknowns; failed reads stop inference. Cancellation
+does not wait indefinitely for an unresponsive resource reader.
+
+These facts describe base material factors, not rendered pixel colors or an
+inferred texture preset. Edits should retain immutable resources when their
+appearance cannot be reproduced; explicit recoloring remains supported within
+the selected scope. OpenAI Responses/Chat and Copilot tests cover transport,
+scoped recoloring, integrity failures and cancellation. Real PostgreSQL checks
+cover generated-resource repair and source-version variants, including restart
+and immutable resource retention. Real-model repeated-edit and rendered review
+remain required; this mechanism alone does not establish that color drift is
+eliminated or certify the quality of arbitrary imported textures.
+
 ## M3 — Complete one valuable creation journey
 
 Initial product hypothesis: product managers and small teams turn requirements

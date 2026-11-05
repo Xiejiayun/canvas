@@ -6,20 +6,29 @@ import { ARTIFACT_CLIENT_CAPABILITIES, collectArtifactResourceRefs, type NativeA
 import { identityTransform, inspectGlb } from "@societas/scene-core";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
-import { nativeArtifactEditPrompt, prepareNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
+import { nativeArtifactEditModelPrompt, nativeArtifactEditPrompt, prepareNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
 
 const owner: ProductRequestIdentity = { actorId: "google:quality-generation", email: "quality-generation@example.com", displayName: "Quality generation", authMethod: "google" };
 function value<T>(response: { statusCode: number; body: unknown }, status = 200): T { assert.equal(response.statusCode, status, JSON.stringify(response.body)); return response.body as T; }
-for (const repair of [false, true]) test(`${repair ? "sparsely repaired" : "generated"} quality GLB survives private checkpoint restart, actual byte admission and saved revision adoption`, { timeout: 120_000 }, async () => {
+for (const mode of ["generated", "operation-repaired", "appearance-repaired"] as const) test(`${mode} quality GLB survives private checkpoint restart, actual byte admission and saved revision adoption`, { timeout: 120_000 }, async () => {
+  const repair = mode === "operation-repaired", appearanceRepair = mode === "appearance-repaired";
   const postgres = await startTestPostgres(), pool = new Pool({ connectionString: postgres.getConnectionUri() });
   const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
   let handler!: ProductRuntimeApiHandler, calls = 0, outage = true, renderedBytes: Uint8Array | undefined;
-  const expectedCalls = repair ? 2 : 1;
+  const expectedCalls = repair || appearanceRepair ? 2 : 1;
   const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handler = input.workspaceHandler; return { async listen() {}, async close() {} }; } }, {
     accountModels: {
       async resolveRoute() { return { providerId: "quality-fixture", modelOrAgentId: "quality-model" }; },
       providerFor() { return { id: "quality-fixture", async generate() { throw new Error("unused"); }, async editNative(input) {
         calls++;
+        if (appearanceRepair && calls === 2) {
+          const prompt = await nativeArtifactEditModelPrompt(input);
+          assert.match(prompt, /"status":"verified"/);
+          assert.match(prompt, /"textures":\{"baseColor":true/);
+          assert.match(prompt, /focused repair of the existing candidate/);
+          assert.equal(input.originalDocument, null);
+          return prepareNativeArtifactEditResult({ summary: "Adjusted light while retaining the admitted walnut asset", operationsJson: '[{"type":"setEnvironment","patch":{"exposure":2}}]' }, input, "quality-fixture");
+        }
         const fill = { type: "createNode", id: "00000000-0000-4000-8000-000000000001", node: { kind: "light", name: "Repair fixture fill", parentId: null, order: 0, visible: true, locked: false, transform: identityTransform(),
           light: { type: "directional", color: "#ffffff", intensityCandela: .45, distance: 0, castShadow: calls === 1 } } };
         const batch = [
@@ -43,8 +52,9 @@ for (const repair of [false, true]) test(`${repair ? "sparsely repaired" : "gene
       const saved = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE prototype_id=$1", [source.document.prototypeId])).rows[0];
       assert.deepEqual(saved.checkpoint.nativeDocument, source.document);
       assert.equal(saved.checkpoint.nativeInput.generatedResources[0].binding.hash, actual.resource.hash);
-      if (outage) throw new Error("Controlled renderer outage after actual resource admission");
-      return { bytes: new Uint8Array(), result: { filename: "controlled.png", mediaType: "image/png", sizeBytes: 0, contentHash: "fixture", rendererVersion: "controlled", widthPx: 1024, heightPx: 768 }, contentInspection: { visiblePixels: 30000, totalPixels: 1024 * 768 } };
+      const requestAppearanceRepair = appearanceRepair && calls === 1;
+      if (outage && !requestAppearanceRepair) throw new Error("Controlled renderer outage after actual resource admission");
+      return { bytes: new Uint8Array(), result: { filename: "controlled.png", mediaType: "image/png", sizeBytes: 0, contentHash: "fixture", rendererVersion: "controlled", widthPx: 1024, heightPx: 768 }, contentInspection: { visiblePixels: requestAppearanceRepair ? 0 : 30000, totalPixels: 1024 * 768 } };
     } },
   }));
   let runtime = createRuntime();

@@ -7,6 +7,7 @@ import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { nativeVariantSource } from "../../../scripts/test-support/native-variant-source.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 import type { NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
+import { nativeSceneAppearanceContext } from "../src/native-scene-appearance-context.js";
 import { NativeExportRenderError } from "../src/native-export-renderer.js";
 
 const owner: ProductRequestIdentity = { actorId: "google:native-variants", email: "native-variants@example.invalid", displayName: "Native variants", authMethod: "google" };
@@ -25,6 +26,11 @@ for (const kind of ["poster", "scene"] as const) test(`${kind} saved-source vari
     accountModels: { async resolveRoute() { return { providerId: "variant-provider", modelOrAgentId: "variant-one" }; }, providerFor() { return {
       id: "variant-provider", async generate() { throw new Error("must use native operations"); }, async editNative(input) {
         calls.push(input);
+        if (kind === "scene") {
+          const appearance = JSON.parse(await nativeSceneAppearanceContext(input));
+          assert.equal(appearance.omittedAssets, 0);
+          assert.deepEqual(appearance.assets.map((asset: { role: string; status: string }) => [asset.role, asset.status]), [["pinned", "verified"], ["original", "verified"]]);
+        }
         return { document: { ...input.document, name: `Alternative ${input.modelId}` }, providerId: "variant-provider", summary: "Controlled name change preserving native source" };
       },
     }; } },

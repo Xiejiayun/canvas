@@ -26,6 +26,7 @@ import { formatUiUxProMaxContext, materializeUiUxProMaxLicense } from "../src/ui
 import { generateNativeArtifact } from "../src/native-artifact-generation.js";
 import { nativeGenerationOperations } from "../../../scripts/test-support/native-generation.js";
 import { createStructuredWorkflowProviders } from "../src/workflow-structured-provider.js";
+import { sceneAppearanceFixture } from "./fixtures/native-scene-appearance.js";
 
 const input: PrototypeGenerationInput = {
   kind: "architecture",
@@ -131,6 +132,30 @@ test("Copilot validates indexed operation repair in the same pinned submission s
   assert.equal(result.document.content.scene.environment.exposure, 1.2);
   assert.equal(sdk.messages.length, 2); assert.equal(sdk.calls.filter(call => call === "create").length, 1);
   await assertCleaned(sdk);
+});
+
+test("Copilot reads verified embedded appearance before the native submission session", async () => {
+  const fixture = await sceneAppearanceFixture(), sdk = mockSdk();
+  let reads = 0;
+  sdk.onSend = async prompt => {
+    assert.equal(reads, 1); assert.match(prompt, /"baseColorSrgb":"#303332"/);
+    assert.match(prompt, /"primitiveMaterials":\[0,1\]/);
+    await sdk.invoke("submit_canvas_native_edit", { summary: "Changed exposure", operationsJson: '[{"type":"setEnvironment","patch":{"exposure":2}}]' });
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).editNative({ ...fixture.input, readResource: async () => { reads++; return fixture.bytes; } });
+  assert.equal(result.document.kind, "scene"); assert.equal(result.document.content.scene.environment.exposure, 2);
+  assert.deepEqual(result.document.content.scene.assets, fixture.document.content.scene.assets);
+  await assertCleaned(sdk);
+});
+
+test("Copilot appearance-read failures stop before inference and clean up its owned runtime", async () => {
+  const fixture = await sceneAppearanceFixture(), sdk = mockSdk();
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).editNative({ ...fixture.input,
+    readResource: async () => { throw new Error("Private storage failure"); },
+  }), { code: "generation_native_resource_unavailable" });
+  assert.equal(sdk.messages.length, 0); assert.equal(sdk.calls.includes("create"), false);
+  await assertCleaned(sdk, false);
 });
 
 test("Copilot stops resource staging failures without a repair turn or repeated uploads", async () => {
