@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, IntentEntry, artifactRevisionCandidateTargets, prototypeEditSelection, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, scopedPromptTargetError, shouldWarnBeforeWorkspaceUnload } from "./App";
+import { App, IntentEntry, artifactRevisionCandidateTargets, prototypeEditSelection, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, shouldWarnBeforeWorkspaceUnload } from "./App";
 import { AccessRequestScreen, WorkspaceAccessGate } from "./WorkspaceAccessGate";
 import type { AuthUser } from "./auth-client";
 import type { WorkspaceAccess } from "./workspace-access";
@@ -11,7 +11,7 @@ import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult
 import { createDiagramPrototype, createPlaceholder, createRendererSpikeSnapshot, createWebPrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
 import { ShareLinksDrawer, SharedLinkPage } from "./share-links";
-import { createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
+import { scopedPromptTargetError, createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
 const NOW = "2026-07-31T08:00:00.000Z";
 

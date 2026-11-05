@@ -13,7 +13,7 @@ import { createBoardHistoryApi, type BoardHistoryEntry } from "./board-history";
 import { createDesktopResourceLibraryApi, createResourceLibraryApi, type ResourceAction } from "./resource-library";
 import type { AuthUser } from "./auth-client";
 import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type CreateTaskInput, type DurableTaskAttempt, type LifecycleApi } from "./lifecycle-api";
-import { createRendererSpikeSnapshot, normalizeWorkspaceSnapshot, generationPlaceholderForKind, isHistoricalPrototype, isHtmlPrototype, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type EntryRequest, type GenerationProgressUpdate, type Prototype, type WorkspaceSnapshot } from "./model";
+import { createRendererSpikeSnapshot, normalizeWorkspaceSnapshot, generationPlaceholderForKind, isHtmlPrototype, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type EntryRequest, type GenerationProgressUpdate, type Prototype, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
 import { isCanvasDesktop, type CanvasDesktopBridge, type DesktopAccountState, type DesktopSessionSummary } from "./desktop-runtime";
@@ -21,7 +21,7 @@ import { createBrowserModelConnectionClient } from "./model-connection-client";
 import { createGitHubCopilotClient, preserveGitHubCopilotSettingsIntent, readGitHubCopilotCallback, type GitHubCopilotCallback, type GitHubCopilotState } from "./github-copilot-client";
 import type { ProjectMemoryDraft, ProjectMemoryStatus, PromptSubmission, WorkspaceView } from "./WorkspaceShell";
 import { createWorkflowApi, type WorkflowApi } from "./workflow-api";
-import { canReloadFailedInitialGeneration, createInitialWorkspaceState, currentPrototype, nextAutomaticPrototypeAnchor, prototypeMutationTarget, workspaceReducer, type WorkspaceState } from "./workspace-state";
+import { canReloadFailedInitialGeneration, createInitialWorkspaceState, currentPrototype, scopedPromptTargetError, nextAutomaticPrototypeAnchor, prototypeMutationTarget, workspaceReducer, type WorkspaceState } from "./workspace-state";
 import { loadWorkspaceAccess, type WorkspaceAccess } from "./workspace-access";
 import { clearWorkspaceBrowserCache } from "./workspace-browser-cache";
 import type { GenerationOutputChoice } from "./GenerationPurposeControl";
@@ -117,32 +117,6 @@ export function recommendedPreset(intent: string): EntryPreset | undefined {
   if (/\bapp\b/.test(normalized)) return "mobile";
   if (/网页|网站|页面|界面|设计稿|原型|落地页|仪表盘|\bui\b|\bscreens?\b|\bwireframes?\b|\bmockups?\b|page design/u.test(normalized)) return "web";
   if (intent.includes("图")) return "custom";
-  return undefined;
-}
-
-// eslint-disable-next-line react-refresh/only-export-components -- edit targets are checked before either local or queued generation
-export function scopedPromptTargetError(state: WorkspaceState): string | undefined {
-  if (state.promptScope !== "prototype" && state.promptScope !== "page" && state.promptScope !== "selection") return undefined;
-  const selected = currentPrototype(state);
-  if (selected === undefined) return "Select an artifact before asking Canvas to edit it.";
-  if (selected.status !== "draft" && selected.status !== "kept") return "Wait for the selected artifact to finish generating before editing it.";
-  if (isHistoricalPrototype(selected)) return "Fork this historical revision from Project resources before editing it.";
-  if (selected.kind === "poster" || selected.kind === "scene") return "Open this document's native editor to choose its page or objects for AI editing.";
-  if (selected.kind === "unsupported") return "This document requires a compatible editor before it can be changed.";
-  if (state.promptScope === "prototype") return undefined;
-  if (isHtmlPrototype(selected)) return "Choose the whole App scope to edit HTML source.";
-  const page = selected.kind === "mobile" || selected.kind === "web"
-    ? selected.pages.find((candidate) => candidate.id === (state.selection.pageId ?? selected.activePageId))
-    : undefined;
-  if (state.promptScope === "page" || selected.kind === "mobile" || selected.kind === "web") {
-    if (page === undefined) return "Select an existing page before asking Canvas to edit it.";
-  }
-  if (state.promptScope === "selection") {
-    const nodes = page?.nodes ?? (selected.kind === "diagram" || selected.kind === "blank" ? selected.nodes : []);
-    if (state.selection.nodeIds.length === 0 || state.selection.nodeIds.some((id) => !nodes.some((node) => node.id === id))) {
-      return "Select existing objects before asking Canvas to edit the selection.";
-    }
-  }
   return undefined;
 }
 

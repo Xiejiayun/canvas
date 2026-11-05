@@ -9,6 +9,7 @@ import {
   mergeGenerationPages,
   normalizeWorkspaceSnapshot,
   isHtmlPrototype,
+  isHistoricalPrototype,
   isLegacyPrototype,
   prototypeSize,
   type CanvasTool,
@@ -1245,6 +1246,32 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 
 export function currentPrototype(state: WorkspaceState): Prototype | undefined {
   return selectedPrototype(state);
+}
+
+// Keep composer readiness and submission admission on the same edit-target rules.
+export function scopedPromptTargetError(state: WorkspaceState): string | undefined {
+  if (state.promptScope !== "prototype" && state.promptScope !== "page" && state.promptScope !== "selection") return undefined;
+  const selected = currentPrototype(state);
+  if (selected === undefined) return "Select an artifact to edit, or choose Canvas to create something new.";
+  if (selected.status !== "draft" && selected.status !== "kept") return "Wait for the selected artifact to finish generating before editing it.";
+  if (isHistoricalPrototype(selected)) return "Fork this historical revision from Project resources before editing it.";
+  if (selected.kind === "poster" || selected.kind === "scene") return "Open this document's native editor to choose its page or objects for AI editing.";
+  if (selected.kind === "unsupported") return "This document requires a compatible editor before it can be changed.";
+  if (state.promptScope === "prototype") return undefined;
+  if (isHtmlPrototype(selected)) return "Choose Prototype (whole App scope) to edit HTML source.";
+  const page = selected.kind === "mobile" || selected.kind === "web"
+    ? selected.pages.find((candidate) => candidate.id === (state.selection.pageId ?? selected.activePageId))
+    : undefined;
+  if (state.promptScope === "page" || selected.kind === "mobile" || selected.kind === "web") {
+    if (page === undefined) return "Select an existing page before asking Canvas to edit it.";
+  }
+  if (state.promptScope === "selection") {
+    const nodes = page?.nodes ?? (selected.kind === "diagram" || selected.kind === "blank" ? selected.nodes : []);
+    if (state.selection.nodeIds.length === 0 || state.selection.nodeIds.some((id) => !nodes.some((node) => node.id === id))) {
+      return "Select existing objects before asking Canvas to edit the selection.";
+    }
+  }
+  return undefined;
 }
 
 export function currentPage(state: WorkspaceState) {
