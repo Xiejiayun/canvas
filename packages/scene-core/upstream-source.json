@@ -211,7 +211,7 @@
       "path": "packages/doctype-scene/src/selection-transform.ts",
       "sha256": "62cfaac481a233b79106a5a533236206057b1cdec59d27b625a317d8ce5b0d28",
       "target": "src/selection-transform.ts",
-      "adaptedSha256": "5c86c1a250bbe9018a98172d00721b9b7808b581ed54e9ffd7cd0598e591b7aa"
+      "adaptedSha256": "d2480e8b4a227f8a7a462c8e9a84362af3de609b1441dda1521551e44c7a0407"
     },
     {
       "path": "packages/doctype-scene/src/sketch-curves.ts",

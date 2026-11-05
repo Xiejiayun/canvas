@@ -48,6 +48,8 @@
     descendant locks once; extrusion consumers share equal source/height meshes
     within one evaluation. Public compilation and persisted operations still
     perform authoritative validation, including per-consumer geometry budgets.
+    Compile options omit an unset `rigidDelta` for Canvas consumers using
+    `exactOptionalPropertyTypes`, while never forwarding renderer assembly data.
 12. Shared example archives may supply replacement scene JSON. This input still
     passes the existing structure, manifest, hash and asset-metadata checks;
     imported assets remain pending destination-host authorization. Preserve

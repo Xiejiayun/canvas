@@ -129,5 +129,5 @@ export function previewSelectionTransform(document: SceneDocument, ids: readonly
 export function compileSelectionTransform(document: SceneDocument, ids: readonly string[], deltaMatrix: ArrayLike<number>, options: SelectionTransformOptions = {}): SelectionTransformOperation[] {
   // Public compilation derives its own transforms even if a structurally wider
   // options object came from a renderer that has cached preview data.
-  return validated(document, previewSelectionTransform(document, ids, deltaMatrix, { rigidDelta: options.rigidDelta }));
+  return validated(document, previewSelectionTransform(document, ids, deltaMatrix, options.rigidDelta === undefined ? {} : { rigidDelta: options.rigidDelta }));
 }
