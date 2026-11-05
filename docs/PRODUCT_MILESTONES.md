@@ -260,6 +260,32 @@ reference input → alternatives → selection → local revision → review →
 handoff. Make capabilities, account requirements, language and errors consistent.
 Do not present every experimental output as equally mature.
 
+### Try an authored interactive example before model setup (implementation in validation)
+
+Home offers a clearly labeled running-App example without requiring a model
+connection. It uses fictional data and demonstrates frontend interaction only:
+changing a weekly goal and starting/ending a demonstration run. It does not
+create an account artifact, record exercise or imply backend functionality.
+Closing resets the example; the original requirement and reference images stay
+in the composer. Empty workspaces show a prominent entry, while returning users
+get a compact entry that preserves the six-card desktop overview.
+
+The lazy native dialog uses the existing opaque HTML sandbox and recoverable
+module loading. Modal hosts can opt into Escape forwarding; consumed or
+scripted keys do not trigger it, and both sandbox boundaries retain their
+window/channel checks. Default previews and standalone exports do not forward
+Escape. A download contains the original authored HTML and remains interactive
+offline. Load, preview and download failures remain visible and dismissible.
+
+Acceptance covers keyboard entry/exit, native modal background isolation, focus
+return, prompt/image preservation, narrow layouts, preview reload, late module
+completion and offline export. Real App/HTTP/PostgreSQL and rebuilt offline
+Electron checks must confirm unchanged saved works and the original model
+requirement for real creation. Clean-source and actual-merge CI remain required.
+This example demonstrates the supported output type; it does not establish
+generated quality, improved activation or user acceptance.
+
+
 ### Personal native version review (implementation in validation)
 
 Web and offline Desktop expose a personal decision for a saved Poster or Scene:

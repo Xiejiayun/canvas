@@ -13,7 +13,10 @@ import type { GenerationImageAttachment } from "./generation-image-attachments";
 import { canvasActivityLabel, canvasCategoryCounts, canvasUpdatedLabel, compactCanvasTitle, readCanvasFavorites, writeCanvasFavorites, type HomeCategory, type HomeSession } from "./home-library";
 import type { WorkspaceSnapshot } from "./model";
 import type { WorkspaceState, workspaceReducer } from "./workspace-state";
+import { recoverableLazy } from "./recoverable-lazy";
 import "./home.css";
+
+const FirstUseExampleDialog = recoverableLazy(() => import("./FirstUseExampleDialog").then(module => ({ default: module.FirstUseExampleDialog })), { title: "交互示例", modal: true, onDismiss: props => props.onClose() });
 
 export interface HomePageProps {
   state: WorkspaceState;
@@ -62,6 +65,9 @@ export function HomePage(props: HomePageProps) {
 }
 
 function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession, authUser, onSignOut, sessions, activeSessionId, onNewSession, onOpenSettings, modelConfigured, onConnectGoogle, sessionsLoading = false, sessionsMessage, onReloadSessions, loadSessionPreview, nativeThumbnailSource, openingSession = false, images = [], onImagesChange, onImagesBusyChange, imageUpload, imagesBusy = false, purpose = "auto", onPurposeChange, preferenceScope }: HomePageProps & { preferenceScope: string }) {
+  const [exampleOpen, setExampleOpen] = useState(false);
+  const exampleButton = useRef<HTMLButtonElement>(null);
+  const exampleFocus = useRef<"opener" | "composer" | undefined>(undefined);
   const [view, setView] = useState<LibraryView>("home");
   const [category, setCategory] = useState<HomeCategory>("all");
   const [query, setQuery] = useState("");
@@ -86,6 +92,14 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession,
   const main = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (exampleOpen || exampleFocus.current === undefined) return;
+    // Native dialog cleanup can run after a requestAnimationFrame callback.
+    // Restore focus only after React has closed the dismissed modal.
+    const target = exampleFocus.current === "composer" ? composer.current : exampleButton.current;
+    exampleFocus.current = undefined;
+    target?.focus();
+  }, [exampleOpen]);
   const hasSession = state.prototypes.length > 0;
   const currentSessionId = activeSessionId ?? state.boardId ?? state.projectId;
   // A catalog refresh can observe completion before the open workspace does.
@@ -160,6 +174,7 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession,
     setFavorites(next);
     if (!writeCanvasFavorites(preferenceScope, next)) setNotice("当前浏览器无法保存收藏，本次使用仍可用。");
   };
+  const closeExample = (returnToComposer = false) => { exampleFocus.current = returnToComposer ? "composer" : "opener"; setExampleOpen(false); };
   const submit = (event: FormEvent<HTMLFormElement>) => { if (openingSession || imagesBusy || !state.intent.trim()) { event.preventDefault(); return; } onCreate(event); };
 
   return <div className={`home-shell${menuOpen ? " home-menu-open" : ""}`}>
@@ -199,6 +214,7 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession,
           </div>
         </form>
         <div className="prompt-examples" aria-label="创作灵感">{examples.map(({ label, icon: Icon, prompt }) => <button type="button" key={label} disabled={openingSession} onClick={() => { dispatch({ type: "setIntent", value: prompt }); composer.current?.focus(); }}><Icon size={14} aria-hidden="true" />{label}</button>)}</div>
+        <button ref={exampleButton} type="button" className={`home-example-entry${availableSessions.length > 0 ? " home-example-compact" : ""}`} disabled={openingSession} onClick={() => setExampleOpen(true)}><Smartphone size={22} aria-hidden="true" /><span><strong>先试试交互示例</strong><small>无需连接模型 · 体验跑步 App 原型</small></span><ArrowUpRight size={18} aria-hidden="true" /></button>
       </section>}
       <section className="home-recent" aria-labelledby="home-recent-title">
         <header><div><h2 id="home-recent-title">{normalizedQuery ? "搜索结果" : view === "home" ? "最近的画布" : viewLabels[view]}</h2><span className="home-catalog-count">{availableSessions.length}</span></div>{view !== "home" ? null : <button type="button" className="home-view-all" onClick={() => navigate("all")}>查看全部<ArrowRight size={15} aria-hidden="true" /></button>}</header>
@@ -228,6 +244,7 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession,
       setNotice("画布已删除。");
       window.requestAnimationFrame(() => main.current?.querySelector<HTMLButtonElement>(".home-recent-card, .home-empty button")?.focus());
     }} />}
+    {exampleOpen ? <FirstUseExampleDialog onClose={() => closeExample()} onReturn={() => closeExample(true)} /> : null}
     {notice === undefined ? null : <div className="home-notice" role="status">{notice}</div>}
   </div>;
 }

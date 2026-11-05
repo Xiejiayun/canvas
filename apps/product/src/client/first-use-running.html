@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>小步 · 跑步原型示例</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#f7f8f2;color:#25382b;font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;line-height:1.55}button,input{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #437d46;outline-offset:4px}button{touch-action:manipulation}.app{max-width:480px;margin:auto;padding:26px 24px 24px}header{display:flex;align-items:center;justify-content:space-between;margin-bottom:32px}.brand{display:flex;align-items:center;gap:9px;font-size:19px;font-weight:750}.mark{width:26px;height:26px;display:grid;place-items:center;background:#284b37;color:#f5f8ee;border-radius:9px;font-size:19px}.demo{border:1px solid #ccd4c5;border-radius:20px;padding:4px 10px;font-size:11px;color:#51634e}.eyebrow{font-size:11px;letter-spacing:2px;color:#67745e;font-weight:700;margin:0 0 8px}h1{font-size:33px;letter-spacing:-1.6px;line-height:1.25;margin:0 0 12px;font-weight:750}.intro{font-size:13px;color:#65715f;margin:0 0 24px}.weekly{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:24px;border-radius:23px;background:#dfe9d5;position:relative;overflow:hidden}.weekly-label{font-size:12px;color:#485d40}.distance{white-space:nowrap;margin:6px 0 3px;font-size:43px;line-height:1.1;letter-spacing:-2px;font-weight:650}.distance small{font-size:13px;letter-spacing:0;font-weight:450;margin-left:4px}.weekly-note{font-size:11px;color:#526849}.ring{--progress:64%;width:92px;height:92px;flex-shrink:0;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#4b703d var(--progress),#c5d6b7 0);transform:rotate(-90deg)}.ring span{display:grid;place-items:center;width:77px;height:77px;border-radius:50%;background:#dfe9d5;transform:rotate(90deg);font-size:19px;font-weight:650}.section-title{display:flex;justify-content:space-between;align-items:center;margin:26px 0 12px}.section-title h2{margin:0;font-size:15px}.text-button{border:0;background:none;color:#4b6842;font-size:12px;padding:6px 0;text-decoration:underline;text-underline-offset:3px}.today{padding:18px;border:1px solid #dde1d4;border-radius:18px;background:#fffef8}.today-top{display:flex;align-items:center;justify-content:space-between}.today h3{margin:0;font-size:16px}.today p{font-size:12px;color:#6b7564;margin:5px 0 16px}.tag{padding:4px 8px;border-radius:6px;font-size:10px;background:#f0e9ce;color:#756332}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.metrics div+div{border-left:1px solid #e6e8df;padding-left:13px}.metrics small{display:block;font-size:10px;color:#788171}.metrics strong{display:block;font-size:15px;font-weight:600;margin-top:3px}.primary{border:0;border-radius:14px;background:#294c37;color:white;padding:15px 20px;display:flex;justify-content:space-between;align-items:center;width:100%;margin-top:20px;font-size:14px;font-weight:600}.primary span{font-size:20px;line-height:1}.status{font-size:12px;color:#42663f;min-height:19px;margin:9px 0 0}.bottom-nav{display:flex;border-top:1px solid #e0e4d8;margin-top:20px;padding-top:16px;gap:10px}.bottom-nav button{flex:1;background:none;border:0;border-radius:12px;color:#7a8272;padding:10px;font-size:12px}.bottom-nav button[aria-current=page]{background:#e8eddf;color:#334d2d;font-weight:700}.footnote{font-size:10px;color:#77806e;line-height:1.6;text-align:center;margin:16px 0 0}.goal-box{padding:24px;background:#fffef8;border:1px solid #dde1d4;border-radius:22px}.goal-box label{font-size:13px;display:block;margin-bottom:14px}.goal-value{font-size:48px;line-height:1.2;font-weight:650;letter-spacing:-2px}.goal-value small{font-size:14px;letter-spacing:0;font-weight:450}.range-labels{display:flex;justify-content:space-between;color:#77816c;font-size:11px;margin-top:8px}input[type=range]{width:100%;margin:24px 0 0;accent-color:#4b703d;min-height:24px}.plan-note{padding:16px 18px;font-size:12px;line-height:1.8;background:#edf0e3;border-radius:15px;margin-top:16px;color:#58694b}[hidden]{display:none!important}@media(max-width:350px){.app{padding:20px 17px}.weekly{padding:20px}.ring{width:80px;height:80px}.ring span{width:66px;height:66px}h1{font-size:30px}.metrics div+div{padding-left:9px}.metrics strong{font-size:12px;white-space:nowrap}}@media(max-width:300px){.weekly{padding:16px;gap:8px}.distance{font-size:34px}.ring{width:64px;height:64px}.ring span{width:52px;height:52px;font-size:16px}}@media(prefers-reduced-motion:no-preference){button{transition:background .15s,filter .15s}button:hover{filter:brightness(.95)}}
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header><div class="brand"><span class="mark" aria-hidden="true">↗</span>小步<span style="font-size:10px;letter-spacing:2px;margin-left:3px;color:#7d8773">PACE</span></div><span class="demo">交互示例</span></header>
+    <section id="today-view" aria-labelledby="today-heading">
+      <p class="eyebrow">A LITTLE EVERY DAY</p><h1 id="today-heading" tabindex="-1">找到自己的节奏。</h1><p class="intro">不必跑得很快，每一步都算数。</p>
+      <div class="weekly"><div><div class="weekly-label">本周已跑</div><div class="distance">12.8<small>公里</small></div><div class="weekly-note">距离 <span id="weekly-goal">20</span> 公里目标又近了一步</div></div><div class="ring" id="goal-progress" role="progressbar" aria-label="本周目标进度" aria-valuemin="0" aria-valuemax="20" aria-valuenow="12.8"><span id="progress-label">64%</span></div></div>
+      <div class="section-title"><h2>今天，轻松开始</h2><button class="text-button" type="button" data-view="plan">调整目标</button></div>
+      <article class="today"><div class="today-top"><h3>公园轻松跑</h3><span class="tag">轻松强度</span></div><p>沿着绿意，给自己一段放松的时间。</p><div class="metrics"><div><small>计划距离</small><strong>3.0 公里</strong></div><div><small>预计用时</small><strong>约 25 分钟</strong></div><div><small>建议配速</small><strong>自由节奏</strong></div></div></article>
+      <button class="primary" id="run-button" type="button"><span id="run-label" style="font-size:14px">体验开始跑步</span><span aria-hidden="true">→</span></button><p class="status" id="run-status" role="status"></p>
+    </section>
+    <section id="plan-view" aria-labelledby="plan-heading" hidden>
+      <p class="eyebrow">YOUR OWN PACE</p><h1 id="plan-heading" tabindex="-1">让目标刚刚好。</h1><p class="intro">试着调整目标，再回到首页查看变化。</p>
+      <form id="goal-form"><div class="goal-box"><label for="goal">每周距离目标</label><div class="goal-value"><output for="goal" id="goal-number">20</output> <small>公里</small></div><input id="goal" name="goal" type="range" min="15" max="40" step="5" value="20"><div class="range-labels"><span>15 公里</span><span>40 公里</span></div></div><div class="plan-note">这是交互原型中的示例计划。目标仅在当前体验中生效，不是个人训练建议。</div><button class="primary" type="submit">应用目标<span aria-hidden="true">→</span></button></form>
+    </section>
+    <nav class="bottom-nav" aria-label="示例页面"><button type="button" data-view="today" aria-current="page">今日跑步</button><button type="button" data-view="plan">我的目标</button></nav>
+    <p class="footnote">虚构数据 · 不使用定位或账号 · 刷新后重置</p>
+  </main>
+  <script>
+    const views = { today: document.getElementById('today-view'), plan: document.getElementById('plan-view') };
+    function showView(name) {
+      for (const [key, section] of Object.entries(views)) section.hidden = key !== name;
+      for (const button of document.querySelectorAll('.bottom-nav button')) {
+        if (button.dataset.view === name) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+      }
+      document.getElementById(name + '-heading').focus();
+    }
+    document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
+    const goal = document.getElementById('goal');
+    goal.addEventListener('input', () => { document.getElementById('goal-number').value = goal.value; });
+    document.getElementById('goal-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const progress = Math.round(12.8 / Number(goal.value) * 100);
+      document.getElementById('weekly-goal').textContent = goal.value;
+      document.getElementById('progress-label').textContent = progress + '%';
+      document.getElementById('goal-progress').style.setProperty('--progress', progress + '%');
+      document.getElementById('goal-progress').setAttribute('aria-valuemax', goal.value);
+      showView('today');
+      document.getElementById('run-status').textContent = '本次体验的目标已调整为每周 ' + goal.value + ' 公里。';
+    });
+    let running = false;
+    document.getElementById('run-button').addEventListener('click', () => {
+      running = !running;
+      document.getElementById('run-label').textContent = running ? '结束本次体验' : '体验开始跑步';
+      document.getElementById('run-status').textContent = running ? '正在演示跑步状态。没有启动真实运动记录。' : '体验已结束，没有保存运动记录。';
+    });
+  </script>
+</body>
+</html>

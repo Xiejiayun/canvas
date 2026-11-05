@@ -5,7 +5,7 @@ import { htmlAppFrameState, type HtmlAppFrameState } from "./html-app-frame-stat
 import { HtmlAppEditingContext, htmlAppSourceKey } from "./html-app-editing";
 import "./html-app.css";
 
-export function HtmlAppFrame({ document, title, className = "", style, tabIndex, children, editPrototypeId }: {
+export function HtmlAppFrame({ document, title, className = "", style, tabIndex, children, editPrototypeId, onEscape }: {
   document: HtmlPrototypeDocument;
   title: string;
   className?: string;
@@ -13,15 +13,18 @@ export function HtmlAppFrame({ document, title, className = "", style, tabIndex,
   tabIndex?: number;
   children?: ReactNode;
   editPrototypeId?: string;
+  /** Opt-in modal dismissal from an unconsumed Escape inside the sandbox. */
+  onEscape?(): void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const editing = useContext(HtmlAppEditingContext);
   const [channel, setChannel] = useState(() => globalThis.crypto.randomUUID());
   const [received, setReceived] = useState<{ source: string; generation: number; state: HtmlAppFrameState }>();
+  const forwardEscape = onEscape !== undefined;
   const prepared = useMemo(() => {
-    try { return { html: renderHtmlPrototypeHtml(document, { runtimeChannel: channel, ...(editPrototypeId === undefined ? {} : { liveContentEditor: true }) }) }; }
+    try { return { html: renderHtmlPrototypeHtml(document, { runtimeChannel: channel, forwardEscape, ...(editPrototypeId === undefined ? {} : { liveContentEditor: true }) }) }; }
     catch (error) { return { error: error instanceof Error ? error.message : "This App source could not be prepared." }; }
-  }, [document, channel, editPrototypeId]);
+  }, [document, channel, editPrototypeId, forwardEscape]);
   // Content controls already patched the running page. Acknowledging that exact
   // saved source must not replace its iframe and reset the App's runtime state.
   const [rendered, setRendered] = useState<{ prepared: string | undefined; source: string | undefined; channel: string; generation: number; acceptedSource?: string }>({ prepared: prepared.html, source: prepared.html, channel, generation: 0 });
@@ -38,13 +41,14 @@ export function HtmlAppFrame({ document, title, className = "", style, tabIndex,
   useEffect(() => {
     if (source === undefined) return;
     const receive = (event: MessageEvent) => {
+      if (onEscape !== undefined && frame.current?.contentWindow != null && event.source === frame.current.contentWindow && event.data?.type === "canvas-html-escape" && event.data.channel === channel) { onEscape(); return; }
       const next = htmlAppFrameState(event, frame.current?.contentWindow ?? null, channel);
       if (next !== undefined) setReceived({ source, generation, state: next });
     };
     window.addEventListener("message", receive);
     frame.current?.contentWindow?.postMessage({ type: "canvas-html-request-state", channel }, "*");
     return () => window.removeEventListener("message", receive);
-  }, [source, channel, generation]);
+  }, [source, channel, generation, onEscape]);
   const register = editing?.register, receive = editing?.receive;
   const editEnabled = editPrototypeId !== undefined && editing?.prototypeId === editPrototypeId;
   useEffect(() => {
