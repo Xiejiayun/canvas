@@ -145,7 +145,7 @@ even when the candidate contains rejected text. Direct local edits use the
 original pinned document. Full text budgets include both documents and reject
 oversized input without silently truncating the source.
 
-Quality policy `native-generation-quality/2` invalidates old approvals. Changing
+Quality policy `native-generation-quality/3` invalidates old approvals. Changing
 the original source also invalidates approval and rejection hashes. Re-review
 starts from the saved candidate; a policy change alone does not regenerate it.
 PostgreSQL recovery retains the pinned original even if its current head changes.
@@ -162,6 +162,95 @@ universal factual correctness. Live model checks must include the earlier
 film-night unsupported edition/entry-rule case, fresh generation, fictional
 content, source-based variants and explicit corrections. Human acceptance remains
 separate. Complete clean-source and actual-merge local gates remain required.
+
+### Preserve inspection feedback during native operation repair (implementation in validation)
+
+When a render or visual repair produces invalid operations, its bounded validation
+retry retains the specific inspection feedback and focused-edit constraints. The
+durable candidate and rejection remain intact until a valid repair is inspected.
+The existing validation/render/quality budgets and failure behavior are unchanged.
+
+A same-process validation retry also receives the unapplied operation proposal,
+including malformed JSON, as explicitly untrusted reference data. This lets the
+model correct its previous attempt instead of reconstructing it from an error
+code alone. The proposal is held outside serializable error metadata, is never
+added to saved documents or checkpoints, and is cleared after a valid candidate.
+Oversized proposals are explicitly omitted within the existing complete prompt
+budget; the pinned document is never truncated to make room. Scope, resource and
+factual-source checks still apply to every corrected batch.
+
+For a retained, parseable operation array that fits beside the complete pinned
+source, validation repair requires indexed replacements. The model supplies only
+the original slots that need correction, and the host preserves all other
+operations exactly. Replacements can remove or split an invalid operation; unique
+ordered indices, the final operation count and serialized size remain bounded.
+The host validates and authorizes the reconstructed complete batch before any
+resource upload. Malformed JSON and omitted proposals retain complete-batch
+correction. This does not make the rejected proposal a factual source or widen
+the allowed edit scope. Real-model repair must still be inspected for unnecessarily
+changed slots and visual regressions.
+
+Scene prompts explain directional lux versus point/spot candela, the absence of
+distance attenuation for directional lights, and the built-in product stage's
+lighting/exposure starting values. Overexposure repairs target lighting before
+changing correct materials. These are authoring instructions, not clamps on saved
+documents or a guarantee of generated quality. Quality-object prompts also expose
+the compiler's part, distinct-material and triangle limits, including how material
+overrides count, and instruct the model to split large compositions while retaining
+their required detail. Triangle planning uses the compiler's actual allocation
+calculation: 2,028 per rounded box and 3,968 per sphere; the per-object triangle
+limit allows 24 rounded boxes even though the part limit is 32. Whole-scene
+triangle, node and asset-byte limits still apply across the split objects.
+Known geometry and budget failures supply fixed repair
+guidance, including the rounded-box radius/thickness constraint; raw validator
+messages, object names and IDs are not forwarded. Real-model PNG inspection remains
+required, separately from transport and state-machine regression tests.
+
+Scene-wide lighting failures retain a typed budget identity and return specific
+guidance for the four-light/one-shadow limit, instead of asking the model to split
+geometry or simplify materials. Creation prompts include that same limit. The
+engine still rejects excess lights atomically before staging generated resources;
+the limits, document format and validation retry budget are unchanged.
+
+Newly compiled wood assets use periodic anisotropic grain with subtle normal
+relief, instead of a dominant evenly repeated stripe. Woven assets preserve
+thread/interstice albedo contrast under mip filtering so fitted product views
+retain the material detail. Existing immutable GLBs are not regenerated or
+reinterpreted. Regression checks detect the observed stripe-frequency and
+minified-contrast failures; they do not certify natural appearance. A controlled
+texture-only render retains the exact geometry, UVs, PBR factors, lights and
+camera, followed by separate real-model review and fresh-generation validation.
+
+Requested recesses and openings require real empty space and surface depth, not
+smaller plates stacked on solid boxes. Quality-object instructions describe an
+open shell and inset surfaces; the reviewer checks visible depth relationships
+and cross-checks modeled mesh bounds with current node/ancestor transforms,
+instead of trusting object names such as "recessed". Bounds alone do not prove
+an opening, and modeled coordinates do not certify physical dimensions. This follows a recorded
+speaker whose protruding grille was incorrectly approved. Policy version 3
+rechecks cached version 2 approvals against the saved candidate. These instructions
+do not establish geometric correctness by themselves: retain the false-positive
+PNG and GLB, re-review it with the real model, and inspect fresh generation and
+surface bounds before accepting the change.
+
+Native Scene edit prompts also receive bounded appearance facts extracted from
+the pinned and original GLBs through the host's authorized resource reader.
+Resource hashes, lengths, media types and imported metadata are verified before
+the model sees base color factors, sRGB equivalents, roughness, metalness,
+texture-presence flags and each mesh primitive's material assignment. Existing
+node/component material overrides remain authoritative. Missing readers and
+omitted records are explicit unknowns; failed reads stop inference. Cancellation
+does not wait indefinitely for an unresponsive resource reader.
+
+These facts describe base material factors, not rendered pixel colors or an
+inferred texture preset. Edits should retain immutable resources when their
+appearance cannot be reproduced; explicit recoloring remains supported within
+the selected scope. OpenAI Responses/Chat and Copilot tests cover transport,
+scoped recoloring, integrity failures and cancellation. Real PostgreSQL checks
+cover generated-resource repair and source-version variants, including restart
+and immutable resource retention. Real-model repeated-edit and rendered review
+remain required; this mechanism alone does not establish that color drift is
+eliminated or certify the quality of arbitrary imported textures.
 
 ## M3 — Complete one valuable creation journey
 

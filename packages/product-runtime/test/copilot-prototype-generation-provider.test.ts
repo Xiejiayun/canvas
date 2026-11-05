@@ -26,6 +26,7 @@ import { formatUiUxProMaxContext, materializeUiUxProMaxLicense } from "../src/ui
 import { generateNativeArtifact } from "../src/native-artifact-generation.js";
 import { nativeGenerationOperations } from "../../../scripts/test-support/native-generation.js";
 import { createStructuredWorkflowProviders } from "../src/workflow-structured-provider.js";
+import { sceneAppearanceFixture } from "./fixtures/native-scene-appearance.js";
 
 const input: PrototypeGenerationInput = {
   kind: "architecture",
@@ -112,9 +113,56 @@ function nativeInput(): NativeArtifactEditInput {
     editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "private-user-prompt", now: input.now };
 }
 
+test("Copilot validates indexed operation repair in the same pinned submission session", async () => {
+  const sdk = mockSdk(); sdk.automatePlan = false; sdk.enforcePermissions = true;
+  const request = { ...nativeInput(), rejectedEdit: { operationsJson: JSON.stringify([
+    { type: "setEnvironment", patch: { background: "#abcdef" } }, { type: "setEnvironment", patch: { exposure: -1 } },
+  ]) } };
+  sdk.onSend = async () => {
+    const raw = sdk.messages.length === 1 ? [{ type: "setEnvironment", patch: { exposure: 1.2 } }]
+      : { replaceRejectedOperations: [{ index: 1, operations: [{ type: "setEnvironment", patch: { exposure: 1.2 } }] }] };
+    const result = await sdk.invoke("submit_canvas_native_edit", { summary: "Correct exposure", operationsJson: JSON.stringify(raw) });
+    assert.equal((result as { resultType: string }).resultType, sdk.messages.length === 1 ? "failure" : "success");
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).editNative(request);
+  assert.match(sdk.messages[0]!.prompt, /Operation replacement mode is required/);
+  assert.match(sdk.configuration?.systemMessage?.content ?? "", /replaceRejectedOperations/);
+  assert.equal(result.document.kind, "scene"); assert.equal(result.document.content.scene.environment.background, "#abcdef");
+  assert.equal(result.document.content.scene.environment.exposure, 1.2);
+  assert.equal(sdk.messages.length, 2); assert.equal(sdk.calls.filter(call => call === "create").length, 1);
+  await assertCleaned(sdk);
+});
+
+test("Copilot reads verified embedded appearance before the native submission session", async () => {
+  const fixture = await sceneAppearanceFixture(), sdk = mockSdk();
+  let reads = 0;
+  sdk.onSend = async prompt => {
+    assert.equal(reads, 1); assert.match(prompt, /"baseColorSrgb":"#303332"/);
+    assert.match(prompt, /"primitiveMaterials":\[0,1\]/);
+    await sdk.invoke("submit_canvas_native_edit", { summary: "Changed exposure", operationsJson: '[{"type":"setEnvironment","patch":{"exposure":2}}]' });
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).editNative({ ...fixture.input, readResource: async () => { reads++; return fixture.bytes; } });
+  assert.equal(result.document.kind, "scene"); assert.equal(result.document.content.scene.environment.exposure, 2);
+  assert.deepEqual(result.document.content.scene.assets, fixture.document.content.scene.assets);
+  await assertCleaned(sdk);
+});
+
+test("Copilot appearance-read failures stop before inference and clean up its owned runtime", async () => {
+  const fixture = await sceneAppearanceFixture(), sdk = mockSdk();
+  await assert.rejects(new CopilotPrototypeGenerationProvider(options(sdk)).editNative({ ...fixture.input,
+    readResource: async () => { throw new Error("Private storage failure"); },
+  }), { code: "generation_native_resource_unavailable" });
+  assert.equal(sdk.messages.length, 0); assert.equal(sdk.calls.includes("create"), false);
+  await assertCleaned(sdk, false);
+});
+
 test("Copilot stops resource staging failures without a repair turn or repeated uploads", async () => {
   const sdk = mockSdk(); let uploads = 0;
-  const submission = { summary: "Create a product", operationsJson: JSON.stringify([{ type: "createQualityObject", alias: "product", name: "Product", parts: [{ key: "body", geometry: { type: "rounded-box", size: [.1, .2, .1], radius: .005 }, material: { preset: "walnut" } }] }]) };
+  // Exercise actual GLB admission without spending this storage-failure test's
+  // model deadline on procedural textures (covered by quality/persistence tests).
+  const submission = { summary: "Create a product", operationsJson: JSON.stringify([{ type: "createQualityObject", alias: "product", name: "Product", parts: [{ key: "body", geometry: { type: "rounded-box", size: [.1, .2, .1], radius: .005 }, material: { preset: "plastic" } }] }]) };
   sdk.onSend = async () => {
     await sdk.invoke("submit_canvas_native_edit", submission);
     await sdk.invoke("submit_canvas_native_edit", submission);

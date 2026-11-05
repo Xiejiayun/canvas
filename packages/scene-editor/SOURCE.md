@@ -36,6 +36,9 @@ isolation, GLB export and assembly preview/cancel checks; these are correctness 
 lifecycle assertions, not a timing or hardware GPU performance claim.
 Canvas also invalidates the reuse key if a caller mutates a document during an
 asynchronous asset build, so a later document cannot reuse mislabeled geometry.
+The material-isolation browser regression selects mesh-bearing asset nodes from
+their source metadata. Its fixture orders the non-mesh parent first, preventing
+random imported identifiers from selecting a group instead of the intended mesh.
 
 Canvas disposal also explicitly loses the viewport's WebGL context after releasing
 renderer resources. The Product lifecycle regression measures twenty real editor

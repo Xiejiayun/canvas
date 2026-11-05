@@ -164,8 +164,12 @@ export async function runModelingChecks(page, output) {
     // v10, so a version-only wait can succeed before the new editor is bound.
     await page.waitForFunction(() => globalThis.sceneBrowserTest.value().revisionId === globalThis.sceneBrowserTest.values[4].revisionId
       && globalThis.sceneBrowserTest.draft()?.placementId === 'placement-4');
+    assert.equal(await page.getByTestId('scene-editor').getAttribute('data-dirty'), 'false');
     await field('导入模型文件').setInputFiles(resolve(output, 'modeling.scene.zip'));
-    await page.waitForFunction(async () => (await globalThis.sceneBrowserTest.document()).version === 10);
+    // waitForFunction treats an async predicate's Promise as truthy before its
+    // decoded value resolves. Wait for the import's synchronous UI state, then
+    // compare the entire decoded document below.
+    await page.waitForFunction(() => globalThis.document.querySelector('[data-testid="scene-editor"]')?.getAttribute('data-dirty') === 'true');
     assert.deepEqual(await document(), saved);
     await button('保存').click(); await page.waitForFunction(() => globalThis.sceneBrowserTest.value().content.version === 10);
   });

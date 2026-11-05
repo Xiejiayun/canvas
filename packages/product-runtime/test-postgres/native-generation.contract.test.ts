@@ -11,6 +11,7 @@ import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRun
 import { NativeExportRenderError } from "../src/native-export-renderer.js";
 import type { PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 import { emptyNativeGenerationDocument } from "../src/native-artifact-generation.js";
+import { NATIVE_GENERATION_QUALITY_POLICY } from "../src/native-generation-review.js";
 
 const owner: ProductRequestIdentity = { actorId: "google:native-generation", email: "native-generation@example.com", displayName: "Native generation", authMethod: "google" };
 
@@ -316,6 +317,6 @@ test("variant factual source reaches PNG review and survives rejection, source-h
     assert.ok(JSON.stringify(committed).includes(facts)); assert.ok(!JSON.stringify(committed).includes(extra));
     const completed = (await pool.query("SELECT checkpoint FROM canvas_generation_run WHERE generation_id=$1", [saved.generation_id])).rows[0].checkpoint;
     assert.deepEqual(completed.nativeInput.variantBase.document, original); assert.equal(completed.nativeReviewFailure, undefined);
-    assert.equal(completed.nativeQualityCheck.policy, "native-generation-quality/2");
+    assert.equal(completed.nativeQualityCheck.policy, NATIVE_GENERATION_QUALITY_POLICY);
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });

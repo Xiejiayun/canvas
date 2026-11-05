@@ -94,7 +94,8 @@ test("restart commands capture and compare a real HTTP fixture and reject change
   const context = restartContext(env);
   t.after(() => rm(context.directory, { recursive: true, force: true }));
   const execute = promisify(execFile);
-  const run = (script: string) => execute(process.execPath, ["--experimental-transform-types", fileURLToPath(new URL(script, import.meta.url))], { env, windowsHide: true });
+  // Use the workspace TypeScript runtime; Node 26 removed the transform-types flag.
+  const run = (script: string) => execute(process.execPath, ["--import", import.meta.resolve("tsx"), fileURLToPath(new URL(script, import.meta.url))], { env, windowsHide: true });
   await assert.rejects(run("./freeze-restart-baseline.ts"), /selected kept diagram/);
   status = "kept";
   await run("./freeze-restart-baseline.ts");

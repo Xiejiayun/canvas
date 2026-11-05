@@ -42,6 +42,13 @@ async function openWorkflowFixture(code: string) {
   });
   await vite.listen();
   onTestFinished(() => vite.close());
+  // Finish the fixture's static dependency crawl during setup. A listening Vite
+  // port alone does not mean its cold module graph is ready for UI interactions.
+  await vite.transformRequest("/virtual-workflow-updates.tsx");
+  await vite.waitForRequestsIdle();
+  const optimizer = vite.environments["client"]!.depsOptimizer;
+  await optimizer?.scanProcessing;
+  await Promise.all(optimizer?.metadata.depInfoList.map(dependency => dependency.processing) ?? []);
   const address = vite.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Workflow fixture did not start");
   const browser = await chromium.launch({ headless: true });

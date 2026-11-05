@@ -54,7 +54,9 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
       const scopeStart = prompt.indexOf(scopeMarker), intentStart = prompt.indexOf(intentMarker), documentStart = prompt.lastIndexOf(documentMarker);
       const originalMarker = "\nOriginal source for edit (reference data):\n", originalStart = prompt.lastIndexOf(originalMarker);
       assert.ok(scopeStart >= 0 && intentStart > scopeStart && originalStart > intentStart && documentStart > originalStart);
-      const document = JSON.parse(prompt.slice(documentStart + documentMarker.length)); validateEditableArtifactDocument(document);
+      // The pinned document is one JSON-encoded line. The production provider
+      // may append bounded reference sections, such as verified GLB appearance.
+      const document = JSON.parse(prompt.slice(documentStart + documentMarker.length).split("\n", 1)[0]!); validateEditableArtifactDocument(document);
       assert.ok(document.kind === "scene" || document.kind === "poster");
       const scope = parseNativeArtifactEditScope(JSON.parse(prompt.slice(scopeStart + scopeMarker.length, intentStart)));
       const originalText = prompt.slice(originalStart + originalMarker.length, documentStart), original = originalDocument(originalText);

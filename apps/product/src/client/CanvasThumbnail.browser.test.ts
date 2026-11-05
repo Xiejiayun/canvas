@@ -68,12 +68,22 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
     rmSync(cacheDir, { recursive: true, force: true });
   });
   const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+    optimizeDeps: { entries: ["src/client/App.tsx"], include: ["react-dom/client"] },
     plugins: [{ name: "canvas-thumbnail-test", resolveId(id) { if (id === "virtual:thumbnail-test") return "\0thumbnail-test"; }, load(id) { if (id === "\0thumbnail-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
         response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Canvas thumbnails</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:thumbnail-test"></script></body></html>'));
       }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
   await vite.listen();
+  // The virtual entry is absent from index.html. Prepare its static imports
+  // before navigation so the browser timeout measures a ready fixture.
+  try {
+    await vite.transformRequest("virtual:thumbnail-test");
+    await vite.waitForRequestsIdle();
+    const optimizer = vite.environments["client"]!.depsOptimizer;
+    await optimizer?.scanProcessing;
+    await Promise.all(optimizer?.metadata.depInfoList.map(dependency => dependency.processing) ?? []);
+  } catch (error) { await vite.close(); throw error; }
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
