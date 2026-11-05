@@ -11,3 +11,5 @@ export { createSourcePolicy } from "./scene-source-policy.js";
 export * from "./resource-origins.js";
 export * from "./native-exports.js";
 export * from "./native-user-review.js";
+export * from "./saved-user-review.js";
+export * from "./app-user-review.js";

@@ -70,6 +70,17 @@ Preview and the standalone HTML download use the same source preparation. The or
 
 Additional requested textual deliverables remain separate from the canonical App files. Old versions keep their source, and Restore creates a new revision containing the exact historical document.
 
+In signed-in Web, select a saved HTML App in **Version history** to record your
+personal decision: **标记可用**, **需要修改** with a note, or **撤回我的验收**.
+The decision belongs to your account and that exact saved version; its Preview
+and downloads use the same source. Saving changes or restoring a version creates
+a new revision that starts unreviewed. Other editors keep their own decisions.
+Project editing permission is required to submit, including when retrying an
+uncertain response. A submitted decision may finish for its original version
+after switching versions or closing history. Reopen that version to read it.
+These records do not approve model checks or grant team publication permission.
+Desktop App snapshots do not yet support this immutable version review.
+
 ## Runtime boundary
 
 Authored JavaScript runs in an opaque-origin iframe using `sandbox="allow-scripts allow-forms"`, with no same-origin, popup or top-navigation permission. Form events can run local JavaScript; CSP `form-action 'none'` prevents network submissions. The App cannot inspect the Canvas document or reuse the Canvas login state. The standalone HTML contains the same isolation wrapper. Network access is disabled; local `fetch` reads declared files. This delivers an interactive front-end App, without claiming to connect a backend or perform real business writes.
@@ -83,12 +94,21 @@ The App source runs directly as HTML/CSS/JavaScript. React/JSX components such a
 ```powershell
 pnpm verify
 pnpm test:postgres
+pnpm exec tsx scripts/verify_app_user_reviews.ts
 pnpm exec tsx scripts/verify_html_apps.ts
 pnpm exec tsx scripts/verify_html_app_quality_live.ts
 pnpm --filter @societas/desktop test:html-inspector
 ```
 
 `verify_html_apps.ts` is opt-in: it uses the current authorized GitHub credential in process memory to run real Copilot generation and editing, launches isolated PostgreSQL and real product/browser services, and writes evidence under `output/html-apps/product/`. Google identity and selected-model metadata are explicitly local fixtures. It checks source editing, queued AI Preview/Apply, save/reload, reopened HTML/ZIP interactions at desktop/mobile widths, PNG/PDF, process restart and history restoration. Inspect `result.json` and the screenshots; the existence of the script is not a passing acceptance result.
+
+`verify_app_user_reviews.ts` is included in `test:e2e`. It exercises the real App,
+HTTP routes and isolated PostgreSQL with controlled owner/editor identities and
+authored HTML. It opens saved-version previews and downloaded HTML, saves source
+changes as a new unreviewed version, switches accounts, restarts the runtime and
+browser, and withdraws a decision without changing the saved source. Evidence is
+written to `output/app-saved-review/real-app/` (or `CANVAS_APP_REVIEW_OUTPUT`). It
+does not establish OAuth, live model quality or real-user adoption.
 
 `verify_html_app_quality_live.ts` generates distinct bookshop, booking and habit-recording briefs, records exact inspection source and screenshots, and checks primary interactions at 1280/390/320 pixels. Set `CANVAS_QUALITY_SCENARIO` to `fieldnotes`, `morrow` or `huanhuan` to run one case. `test:html-inspector` runs the actual Electron inspection window on the supported desktop host. `verify_reference_app_design_live.ts` additionally accepts `CANVAS_DESIGN_REFERENCE` and locally prepared photo assets for reference-driven visual acceptance; these user-supplied artifacts remain under ignored `output/`.
 

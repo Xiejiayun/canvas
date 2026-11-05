@@ -260,3 +260,5 @@ export { NativeExportStoreError, PostgresNativeExportStore, nativeExportHash } f
 export type { NativeExportActor, NativeExportAuthorization, NativeExportClaim, NativeExportSource, NativeExportStoreOptions } from "./native-export-store.js";
 export { PostgresNativeUserReviewStore, NativeUserReviewStoreError } from "./native-user-review-store.js";
 export type { NativeUserReviewActor, NativeUserReviewStoreOptions } from "./native-user-review-store.js";
+export { PostgresAppUserReviewStore, AppUserReviewStoreError } from "./app-user-review-store.js";
+export type { AppUserReviewActor, AppUserReviewStoreOptions } from "./app-user-review-store.js";

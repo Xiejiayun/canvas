@@ -987,6 +987,8 @@ function registerApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, a
   registerGetRoute(app, "/api/projects/:projectId/artifact-drafts/:draftId", handlers.workspace, auth);
   registerGetRoute(app, "/api/projects/:projectId/native-user-reviews", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/native-user-reviews", handlers.workspace, auth);
+  registerGetRoute(app, "/api/projects/:projectId/app-user-reviews", handlers.workspace, auth);
+  registerPostRoute(app, "/api/projects/:projectId/app-user-reviews", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/artifact-drafts/:draftId/checkpoint", handlers.workspace, auth, APP_SOURCE_BODY_LIMIT);
   registerPostRoute(app, "/api/projects/:projectId/artifact-drafts/:draftId/discard", handlers.workspace, auth);
   registerPostRoute(app, "/api/projects/:projectId/board-history/undo", handlers.workspace, auth);

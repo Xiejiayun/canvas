@@ -1,103 +1,29 @@
-import { ArtifactValidationError, plainRecord } from "./registry.js";
+import { ArtifactValidationError } from "./registry.js";
+import {
+  parseSavedUserReview, parseSavedUserReviewState, parseSavedUserReviewResult,
+  type SavedUserReview, type SavedUserReviewState, type SavedUserReviewResult,
+  type SavedUserReviewRequest,
+} from "./saved-user-review.js";
 
-export type NativeUserReviewDecision = "ready" | "needs_changes" | "withdrawn";
-export interface NativeUserReviewRequest {
-  schemaVersion: 1;
-  mutationId: string;
-  artifactId: string;
-  revisionId: string;
-  sourceContentHash: string;
-  expectedReviewId: string | null;
-  decision: NativeUserReviewDecision;
-  note: string;
-}
-/** A user's explicit decision about one immutable revision, independent of AI checks. */
-export interface NativeUserReview {
-  schemaVersion: 1;
-  reviewId: string;
-  projectId: string;
-  artifactId: string;
-  revisionId: string;
-  sourceContentHash: string;
-  kind: "poster" | "scene";
-  actorId: string;
-  actorDisplayName: string;
-  previousReviewId: string | null;
-  decision: NativeUserReviewDecision;
-  note: string;
-  createdAt: string;
-}
-export interface NativeUserReviewState {
-  schemaVersion: 1;
-  artifactId: string;
-  revisionId: string;
-  sourceContentHash: string;
-  latest: NativeUserReview | null;
-}
-export interface NativeUserReviewResult { schemaVersion: 1; review: NativeUserReview; replayed: boolean }
+export { savedUserReviewId as nativeUserReviewId, parseSavedUserReviewRequest as parseNativeUserReviewRequest } from "./saved-user-review.js";
+export type { SavedUserReviewDecision as NativeUserReviewDecision, SavedUserReviewRequest as NativeUserReviewRequest } from "./saved-user-review.js";
+export type NativeUserReview = Omit<SavedUserReview, "kind"> & { kind: "poster" | "scene" };
+export type NativeUserReviewState = Omit<SavedUserReviewState, "latest"> & { latest: NativeUserReview | null };
+export type NativeUserReviewResult = Omit<SavedUserReviewResult, "review"> & { review: NativeUserReview };
 export interface NativeUserReviewPort {
   get(artifactId: string, revisionId: string): Promise<NativeUserReviewState>;
-  submit(request: NativeUserReviewRequest): Promise<NativeUserReviewResult>;
-}
-
-function fail(path: string, message: string): never { throw new ArtifactValidationError(path, message); }
-function closed(value: unknown, path: string, keys: readonly string[]): Record<string, unknown> {
-  const record = plainRecord(value, path);
-  if (Object.keys(record).length !== keys.length || keys.some(key => !Object.hasOwn(record, key))) fail(path, "has missing or unexpected fields");
-  return record;
-}
-function hasControls(value: string, multiline = false): boolean {
-  return [...value].some(character => { const code = character.charCodeAt(0); return code === 127 || code < 32 && !(multiline && [9, 10, 13].includes(code)); });
-}
-export function nativeUserReviewId(value: unknown, path: string): string {
-  if (typeof value !== "string" || !value.trim() || value.length > 240 || hasControls(value)) fail(path, "requires a non-empty identifier of at most 240 characters without control characters");
-  return value;
-}
-function contentHash(value: unknown): string {
-  if (typeof value !== "string" || !/^[a-f0-9]{64}$/u.test(value)) fail("review.sourceContentHash", "requires the saved revision's SHA-256");
-  return value;
-}
-function decision(value: unknown): NativeUserReviewDecision {
-  if (value !== "ready" && value !== "needs_changes" && value !== "withdrawn") fail("review.decision", "is unsupported");
-  return value;
-}
-function note(value: unknown, selected: NativeUserReviewDecision): string {
-  if (typeof value !== "string" || value.length > 2000 || hasControls(value, true)) fail("review.note", "requires at most 2000 characters of text");
-  if (selected === "needs_changes" && !value.trim()) fail("review.note", "explain what needs to change");
-  return value;
-}
-function previousId(value: unknown): string | null { return value === null ? null : nativeUserReviewId(value, "review.previousReviewId"); }
-export function parseNativeUserReviewRequest(value: unknown): NativeUserReviewRequest {
-  const input = closed(value, "review", ["schemaVersion", "mutationId", "artifactId", "revisionId", "sourceContentHash", "expectedReviewId", "decision", "note"]);
-  if (input["schemaVersion"] !== 1) fail("review.schemaVersion", "is unsupported");
-  const selected = decision(input["decision"]);
-  return { schemaVersion: 1, mutationId: nativeUserReviewId(input["mutationId"], "review.mutationId"),
-    artifactId: nativeUserReviewId(input["artifactId"], "review.artifactId"), revisionId: nativeUserReviewId(input["revisionId"], "review.revisionId"),
-    sourceContentHash: contentHash(input["sourceContentHash"]), expectedReviewId: previousId(input["expectedReviewId"]), decision: selected, note: note(input["note"], selected) };
+  submit(request: SavedUserReviewRequest): Promise<NativeUserReviewResult>;
 }
 export function parseNativeUserReview(value: unknown): NativeUserReview {
-  const input = closed(value, "review", ["schemaVersion", "reviewId", "projectId", "artifactId", "revisionId", "sourceContentHash", "kind", "actorId", "actorDisplayName", "previousReviewId", "decision", "note", "createdAt"]);
-  if (input["schemaVersion"] !== 1 || input["kind"] !== "poster" && input["kind"] !== "scene") fail("review", "requires a supported native review");
-  const createdAt = input["createdAt"];
-  if (typeof createdAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(createdAt) || !Number.isFinite(Date.parse(createdAt)) || new Date(createdAt).toISOString() !== createdAt) fail("review.createdAt", "requires a canonical UTC timestamp");
-  const name = input["actorDisplayName"];
-  if (typeof name !== "string" || !name.trim() || name.length > 320 || hasControls(name)) fail("review.actorDisplayName", "requires a bounded reviewer name");
-  const selected = decision(input["decision"]);
-  return { schemaVersion: 1, reviewId: nativeUserReviewId(input["reviewId"], "review.reviewId"), projectId: nativeUserReviewId(input["projectId"], "review.projectId"),
-    artifactId: nativeUserReviewId(input["artifactId"], "review.artifactId"), revisionId: nativeUserReviewId(input["revisionId"], "review.revisionId"), sourceContentHash: contentHash(input["sourceContentHash"]),
-    kind: input["kind"], actorId: nativeUserReviewId(input["actorId"], "review.actorId"), actorDisplayName: name, previousReviewId: previousId(input["previousReviewId"]),
-    decision: selected, note: note(input["note"], selected), createdAt };
+  const review = parseSavedUserReview(value);
+  if (review.kind !== "poster" && review.kind !== "scene") throw new ArtifactValidationError("review.kind", "requires a saved Poster or Scene review");
+  return { ...review, kind: review.kind };
 }
 export function parseNativeUserReviewState(value: unknown): NativeUserReviewState {
-  const input = closed(value, "reviewState", ["schemaVersion", "artifactId", "revisionId", "sourceContentHash", "latest"]);
-  if (input["schemaVersion"] !== 1) fail("reviewState.schemaVersion", "is unsupported");
-  const artifactId = nativeUserReviewId(input["artifactId"], "reviewState.artifactId"), revisionId = nativeUserReviewId(input["revisionId"], "reviewState.revisionId"), sourceContentHash = contentHash(input["sourceContentHash"]);
-  const latest = input["latest"] === null ? null : parseNativeUserReview(input["latest"]);
-  if (latest !== null && (latest.artifactId !== artifactId || latest.revisionId !== revisionId || latest.sourceContentHash !== sourceContentHash)) fail("reviewState.latest", "does not belong to the requested saved revision");
-  return { schemaVersion: 1, artifactId, revisionId, sourceContentHash, latest };
+  const state = parseSavedUserReviewState(value);
+  return { ...state, latest: state.latest === null ? null : parseNativeUserReview(state.latest) };
 }
 export function parseNativeUserReviewResult(value: unknown): NativeUserReviewResult {
-  const input = closed(value, "reviewResult", ["schemaVersion", "review", "replayed"]);
-  if (input["schemaVersion"] !== 1 || typeof input["replayed"] !== "boolean") fail("reviewResult", "requires a valid review receipt");
-  return { schemaVersion: 1, review: parseNativeUserReview(input["review"]), replayed: input["replayed"] };
+  const result = parseSavedUserReviewResult(value);
+  return { ...result, review: parseNativeUserReview(result.review) };
 }

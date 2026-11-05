@@ -1,13 +1,4 @@
 .native-artifact-host { position: absolute; inset: 12px; z-index: 80; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; color: #172033; background: #f7f8fb; border: 1px solid #d6dae4; border-radius: 14px; box-shadow: 0 16px 70px #16203633; }
-.native-user-review { flex: none; max-height: 35%; overflow: auto; padding: 8px 12px; background: #fff; border-bottom: 1px solid #d6dae4; font-size: 13px; }
-.native-user-review summary { cursor: pointer; }
-.native-user-review__body { display: grid; gap: 8px; padding-top: 8px; }
-.native-user-review__body p { margin: 0; overflow-wrap: anywhere; }
-.native-user-review__body label { display: grid; gap: 4px; }
-.native-user-review textarea { width: 100%; min-height: 56px; resize: vertical; color: inherit; border: 1px solid #c9d0dc; border-radius: 6px; padding: 6px; }
-.native-user-review__actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.native-user-review button { padding: 7px 10px; border: 1px solid #c9d0dc; border-radius: 7px; color: inherit; background: #fff; }
-.native-user-review button:disabled { opacity: .5; }
 .native-artifact-host__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: #fff; border-bottom: 1px solid #d6dae4; }
 .native-artifact-host__toolbar > div { flex: 1; min-width: 140px; display: flex; flex-direction: column; gap: 3px; }
 .native-artifact-host__toolbar span { color: #69758b; font-size: 11px; }
