@@ -187,7 +187,7 @@ try {
   assert.deepEqual(await application.evaluate(() => globalThis.recoveryQuestionFixture.responses), [{ kind: "answer", answer: "Product managers", wasFreeform: true }]);
   await page.locator('[data-prototype="artifact-question"].failed').waitFor();
   await page.locator('textarea[name="canvas-prompt"]').fill("Next request after interrupted recovery");
-  await page.waitForFunction(() => document.querySelector('[aria-label="Send prompt"]')?.disabled === false);
+  await page.waitForFunction(() => window.document.querySelector('[aria-label="Send prompt"]')?.disabled === false);
   const stopped = await page.evaluate(() => window.canvasDesktop.sessions.read("original"));
   // Pending cards belong to the retained journal, not saved artifact snapshots.
   assert.equal(stopped.snapshot.prototypes.some(item => item.id === "artifact-question"), false);
