@@ -93,13 +93,16 @@ try {
   assert.equal(await page.getByRole("button", { name: "载入桌面样例", exact: true }).count(), 0);
   await expectSaveBadge(true);
   await page.getByRole("button", { name: "保存版本", exact: true }).click();
-  await page.waitForFunction(async () => {
-    const record = await window.canvasDesktop.sessions.read("native-smoke");
-    const scene = record.snapshot.prototypes.find(value => value.id === "scene-placement");
-    return scene?.version === 2 && Object.keys(scene.document.content.scene.assets).length === 1;
-  });
   await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "false");
   await expectSaveBadge(false);
+  // Poll synchronous UI completion, then await the persisted record explicitly.
+  // An async waitForFunction predicate can return a truthy Promise before saving.
+  const savedScene = await page.evaluate(async () => {
+    const record = await window.canvasDesktop.sessions.read("native-smoke");
+    return record.snapshot.prototypes.find(value => value.id === "scene-placement");
+  });
+  assert.equal(savedScene?.version, 2);
+  assert.equal(Object.keys(savedScene.document.content.scene.assets).length, 1);
   await page.waitForFunction(() => window.document.querySelector(".native-user-review summary")?.textContent?.includes("待验收"));
   await reviewPanel().locator("summary").click();
   await reviewPanel().getByLabel("验收备注", { exact: true }).fill("Review the imported GLB");
