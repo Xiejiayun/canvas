@@ -37,6 +37,7 @@ export interface SketchEvaluation {
   area: number; analyticArea: number; areaErrorBound: number; maxChordError: number;
 }
 export interface SceneGeometryEvaluation<Mesh extends GeneratedGeometry = GeneratedGeometry> {
+  /** Derived meshes can share storage within one evaluation; consumers must not mutate them. */
   parameters: Record<string, number>; geometries: Record<string, BoxGeometry | Mesh>;
   /** Local volume; components sum transformed parts (overlaps are counted per part), before instance TRS. */
   volumes: Record<string, number>;
@@ -252,8 +253,16 @@ export function evaluateSceneGeometry(document: PrototypeDocument | SketchDocume
     solvedSketches[id] = solved.sketch; result.constraintDiagnostics![id] = solved.diagnostics;
   }
   const evaluated = new Map(Object.entries(solvedSketches).sort(([a], [b]) => a.localeCompare(b)).map(([id, sketch]) => [id, evaluateSketch(sketch, result.parameters)]));
+  // Source/height determine the local mesh; node TRS and materials do not.
+  // Allocation budgets above still count every consumer, including hidden ones.
+  // Keep this cache local: callers may mutate source objects between evaluations.
+  const extruded = new Map<string, Map<number, MeshGeometry>>();
   for (const [id, node] of extrusions) {
-    const mesh = extrudeSketch(solvedSketches[node.sketchId]!, evaluated.get(node.sketchId)!, evaluateLengthExpression(node.height, result.parameters, `$.scene.nodes.${id}.height`));
+    const height = evaluateLengthExpression(node.height, result.parameters, `$.scene.nodes.${id}.height`);
+    let heights = extruded.get(node.sketchId);
+    if (!heights) { heights = new Map(); extruded.set(node.sketchId, heights); }
+    let mesh = heights.get(height);
+    if (!mesh) { mesh = extrudeSketch(solvedSketches[node.sketchId]!, evaluated.get(node.sketchId)!, height); heights.set(height, mesh); }
     result.geometries[id] = mesh; result.volumes[id] = mesh.volume;
   }
   for (const [id, node] of revolves) {

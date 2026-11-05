@@ -159,7 +159,12 @@ export async function runModelingChecks(page, output) {
     await page.getByTestId('close-editor').click(); await page.locator('.canvas-scene-preview canvas').waitFor();
     await page.getByTestId('reopen-editor').click(); await page.locator('.canvas-scene-editor:not(.canvas-scene-preview) canvas').waitFor();
     assert.deepEqual(await document(), saved);
-    await page.getByTestId('placement-4').click(); await field('导入模型文件').setInputFiles(resolve(output, 'modeling.scene.zip'));
+    await page.getByTestId('placement-4').click();
+    // Switching first awaits draft persistence. The previous placement is already
+    // v10, so a version-only wait can succeed before the new editor is bound.
+    await page.waitForFunction(() => globalThis.sceneBrowserTest.value().revisionId === globalThis.sceneBrowserTest.values[4].revisionId
+      && globalThis.sceneBrowserTest.draft()?.placementId === 'placement-4');
+    await field('导入模型文件').setInputFiles(resolve(output, 'modeling.scene.zip'));
     await page.waitForFunction(async () => (await globalThis.sceneBrowserTest.document()).version === 10);
     assert.deepEqual(await document(), saved);
     await button('保存').click(); await page.waitForFunction(() => globalThis.sceneBrowserTest.value().content.version === 10);

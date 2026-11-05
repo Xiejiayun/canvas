@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/Digital-Artifact-MoE/scene",
-  "revision": "3557e637b4abb9aefa6cdfc5ba236bf473efe826",
+  "revision": "20d8a24eeac48a7d2f9a28627c393299b907ce29",
   "files": [
     {
       "sourcePath": "packages/view-scene/src/assembly-panel.tsx",
@@ -55,15 +55,15 @@
       "sourcePath": "packages/view-scene/src/editor.tsx",
       "path": "src/editor.tsx",
       "originalPath": "provenance/upstream/src/editor.tsx.source",
-      "sourceSha256": "7498db901c24dbbdc06f2491d7cfb15f8e734313c41feb1dbd6a0447290b633e",
-      "adaptedSha256": "bbc7356ef446f9869317bb14f9761e78bbacca5974037e47249fcded712fa978"
+      "sourceSha256": "89cc761f348a2c940a9b4f93cff454efe97f6d4b3bca7ff4b4a9d667fc3e4729",
+      "adaptedSha256": "c5184104a33321e4fae884c790431c9101ecc31f4af9e45ebf55dc878ef3a889"
     },
     {
       "sourcePath": "packages/view-scene/src/examples.ts",
       "path": "src/examples.ts",
       "originalPath": "provenance/upstream/src/examples.ts.source",
-      "sourceSha256": "2d932ef1b2e5b8941cde27a925771e658c98d262ef617e0b2f829f50ef7aa14c",
-      "adaptedSha256": "25254d0cd168436631dbfaa817422504c3c2c4de34eb2682f1e2eb3001b87e4a"
+      "sourceSha256": "ad494e05d4251fba6c5cba17cd7f394aab7336b5820b0b81eb473e50197a3e1b",
+      "adaptedSha256": "93aca9f576ed8f34a0836fd395ebbf9ac1edacb3456a2296639649e5f2628562"
     },
     {
       "sourcePath": "packages/view-scene/src/export-report.tsx",
@@ -97,8 +97,8 @@
       "sourcePath": "packages/view-scene/src/layout-panel.tsx",
       "path": "src/layout-panel.tsx",
       "originalPath": "provenance/upstream/src/layout-panel.tsx.source",
-      "sourceSha256": "e6768428c96de37ec775624123f8ce0eb55ecbebbb862cc930cedd4896f10d74",
-      "adaptedSha256": "7affbc26013f346782d2bb88de83fae1ae79253e1eb235400e6dfdfee5c54308"
+      "sourceSha256": "e319407e429a258331d76bcd4da88eb7a058e7af8ffd62e47dfa45901d6f6fd9",
+      "adaptedSha256": "a59374b21cc70d9c160739d610e5b280d0e71631ac40563cf8ba0b2903bd9023"
     },
     {
       "sourcePath": "packages/view-scene/src/measurement.ts",
@@ -153,8 +153,8 @@
       "sourcePath": "packages/view-scene/src/session.ts",
       "path": "src/session.ts",
       "originalPath": "provenance/upstream/src/session.ts.source",
-      "sourceSha256": "e7b7f1d6f18abb01b29b4820e27e2776d866a9e21fb37238bb44f0398fb42386",
-      "adaptedSha256": "1085ba84f3cf38ea8064608cc7c4e9d7cd005084c65905711ecf4e5cea8336f4"
+      "sourceSha256": "8ff425f5e156d6ba8dd66ef595b5ec5e18ec132f7524dc24674b5790f509ac7f",
+      "adaptedSha256": "3de7c721dc99d59a3aa4215ca71235675420ce27dd8a924390d1ef6dab34bb52"
     },
     {
       "sourcePath": "packages/view-scene/src/sketch-panel.tsx",
@@ -202,8 +202,8 @@
       "sourcePath": "packages/view-scene/src/viewport.ts",
       "path": "src/viewport.ts",
       "originalPath": "provenance/upstream/src/viewport.ts.source",
-      "sourceSha256": "5e6f8b616f6dc0e2ca6a0b197bddee2193995aae51b6cb988523d4610406a028",
-      "adaptedSha256": "3ea0134b05eb67ffb94ca173f1076cdda9f3e13759d92c340ca8e07ff1587f2b"
+      "sourceSha256": "572e21a52c5f5905e71d411eacdb0fe1c7484dba51f56d613c2aacbffed993c7",
+      "adaptedSha256": "4d27ebed149b63d9087484fe63b496825c5bbf367115c9868562c3bbf98c0949"
     },
     {
       "sourcePath": "tests/view-scene/assembly-fixture.ts",
@@ -237,8 +237,8 @@
       "sourcePath": "tests/view-scene/examples.test.ts",
       "path": "test/examples.test.ts",
       "originalPath": "provenance/upstream/test/examples.test.ts.source",
-      "sourceSha256": "3557c3c9ce6d968eb76339be8e45a1c1fa7fe9cec4b7f0e618c4d5b44fba49ec",
-      "adaptedSha256": "b9d14fcad9545b80df740b6f2fc1d7e4a972692b0e1ee9c71fa567e1f2556c37"
+      "sourceSha256": "9f72fac61799c031a513f2e97ea6d3938e2c05b7997110dd1dfa8c1b73e78342",
+      "adaptedSha256": "6673e597fb68d77f9437627f9acf6ce629b1f4bfe66e0b62a3f98741f6a52cd7"
     },
     {
       "sourcePath": "tests/view-scene/glb-export.test.ts",
@@ -358,6 +358,27 @@
       "originalPath": "provenance/upstream/resources/examples/living-room.ts.source",
       "sourceSha256": "f0a8a8d3b1d61c86b8999158a06afb89e5a46292abe2b9107c3600036de2c8e5",
       "adaptedSha256": "f0a8a8d3b1d61c86b8999158a06afb89e5a46292abe2b9107c3600036de2c8e5"
+    },
+    {
+      "sourcePath": "tests/view-scene/viewport-updates.test.ts",
+      "path": "test/viewport-updates.test.ts",
+      "originalPath": "provenance/upstream/test/viewport-updates.test.ts.source",
+      "sourceSha256": "9b1c996d7bcb0e370a76460f2ec4dd4a37bbd6ed42c52059f56f1242398e08d2",
+      "adaptedSha256": "14f919ffed1aefb71c6ed7377960e4c841068a5cd39167d7ce33c45cf6ee3fab"
+    },
+    {
+      "sourcePath": "tests/view-scene/session.test.ts",
+      "path": "test/canvas-session.test.ts",
+      "originalPath": "provenance/upstream/test/session.test.ts.source",
+      "sourceSha256": "3b46eecf87bdfe8fafb6659a43fecb1192effee3b97ec54bec3d794e1a41d8fa",
+      "adaptedSha256": "7d9f6ef00a5094f86677aab2b0ee175df21d3505ba3e0671a72bdcb719815ddb"
+    },
+    {
+      "sourcePath": "tests/e2e/viewport-incremental-probe.mjs",
+      "path": "test/viewport-incremental-harness.mjs",
+      "originalPath": "provenance/upstream/test/viewport-incremental-probe.mjs.source",
+      "sourceSha256": "ecb181333f9ee16f28ec843f5c2b8a270226e6afc5905556a9a107496a77453e",
+      "adaptedSha256": "b0bd1e19cf725b4f19938e05a15f323e92c5d19f0ee1b82b3fdbb4a414baf460"
     }
   ],
   "excluded": [

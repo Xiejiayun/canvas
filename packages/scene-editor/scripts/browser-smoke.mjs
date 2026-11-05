@@ -5,6 +5,7 @@ import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 import {runModelingChecks} from './browser-modeling.mjs';
+import {runViewportChecks} from './browser-viewport.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), workspace = resolve(root, '../..');
 const require = createRequire(import.meta.url), {chromium} = require('playwright');
 assert.equal(require('playwright/package.json').version, '1.61.1');
@@ -71,8 +72,9 @@ try {
   for (let i = 0; i < 4; i++) await switchPlacement(i % 2);
   await page.screenshot({path: resolve(output, 'editor-after-roundtrip.png')});
   const modelingChecks = await runModelingChecks(page, output);
+  const viewportChecks = await runViewportChecks(browser, 'http://127.0.0.1:4183', output);
   assert.deepEqual(errors, []); assert.equal(await page.getByTestId('host-error').textContent(), '');
-  await writeFile(resolve(output, 'report.json'), JSON.stringify({browser: await browser.version(), playwright: '1.61.1', errors, files: (await page.evaluate(() => globalThis.sceneBrowserTest.downloads)).map(({base64, ...file}) => ({...file, bytes: Buffer.from(base64, 'base64').length})), checks: ['real WebGL2 scene','Chinese fields and IME guard','property persistence/CAS','undo ownership','placement isolation','offline pending GLB recovery','PNG/GLB/native ZIP export and native reimport','read-only preview close/reopen','compact side panels','rapid placement switching', ...modelingChecks]}, null, 2));
+  await writeFile(resolve(output, 'report.json'), JSON.stringify({browser: await browser.version(), playwright: '1.61.1', errors, files: (await page.evaluate(() => globalThis.sceneBrowserTest.downloads)).map(({base64, ...file}) => ({...file, bytes: Buffer.from(base64, 'base64').length})), checks: ['real WebGL2 scene','Chinese fields and IME guard','property persistence/CAS','undo ownership','placement isolation','offline pending GLB recovery','PNG/GLB/native ZIP export and native reimport','read-only preview close/reopen','compact side panels','rapid placement switching', ...modelingChecks, ...viewportChecks]}, null, 2));
   console.log(`Scene native browser smoke passed; ${downloads.length} exports; no console/page errors`);
 } catch (error) {await page.screenshot({path: resolve(output, 'failure.png')}); console.error('Browser errors:', errors); throw error;}
 finally {await browser.close(); await server.close();}

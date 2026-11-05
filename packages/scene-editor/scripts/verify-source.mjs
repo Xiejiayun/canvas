@@ -7,7 +7,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const path = value => {const absolute = resolve(root, value); assert.ok(absolute.startsWith(root + sep)); return absolute;};
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const manifest = JSON.parse(readFileSync(path('provenance/source-manifest.json')));
-assert.equal(manifest.revision, '3557e637b4abb9aefa6cdfc5ba236bf473efe826');
+assert.equal(manifest.revision, '20d8a24eeac48a7d2f9a28627c393299b907ce29');
 for (const file of manifest.files) {
   assert.equal(hash(readFileSync(path(file.originalPath))), file.sourceSha256, `Original source changed: ${file.originalPath}`);
   assert.equal(hash(readFileSync(path(file.path))), file.adaptedSha256, `Reviewed adaptation changed: ${file.path}`);

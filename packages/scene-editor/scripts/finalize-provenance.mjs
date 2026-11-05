@@ -9,7 +9,7 @@ if (!source || process.argv[3] !== '--record-reviewed-adaptations') throw new Er
 const path = value => {const absolute = resolve(root, value); assert.ok(absolute.startsWith(root + sep)); return absolute;};
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const manifestPath = path('provenance/source-manifest.json'), manifest = JSON.parse(readFileSync(manifestPath));
-assert.equal(manifest.revision, '3557e637b4abb9aefa6cdfc5ba236bf473efe826');
+assert.equal(manifest.revision, '20d8a24eeac48a7d2f9a28627c393299b907ce29');
 for (const file of manifest.files) {
   const bytes = execFileSync('git', ['-C', source, 'show', `${manifest.revision}:${file.sourcePath}`], {maxBuffer: 8 * 1024 * 1024});
   assert.equal(hash(bytes), file.sourceSha256, `Pinned original differs: ${file.sourcePath}`);

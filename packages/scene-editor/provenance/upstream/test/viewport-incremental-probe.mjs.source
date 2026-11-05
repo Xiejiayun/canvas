@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright';
+
+// Real Edge/Three resources and TransformControls events, not a Host/pointer E2E.
+assert(process.argv.length === 2 || process.argv.length === 4 && process.argv[2] === '--output', 'Expected optional --output DIR');
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const output = resolve(process.argv[3] ?? join(root, 'output/viewport-incremental-probe', new Date().toISOString().replace(/[:.]/g, '-') + '-' + process.pid));
+const code = `
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { SceneViewport } from './packages/view-scene/src/viewport.ts';
+import { createEmptyDocument, createAssetImport, applyOperations, cloneDocument, identityTransform, validateDocument, valuesEqual } from '@unidocs/doctype-scene';
+import { assemblyFixture, assemblyIds } from './tests/view-scene/assembly-fixture.ts';
+window.probe = async rawBytes => {
+  const checks = [], errors = [], commits = [], id = n => '10000000-0000-4000-8000-' + String(n).padStart(12, '0');
+  const assert = (condition, message) => { if (!condition) throw Error(message); };
+  const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const check = name => checks.push(name), close = (a,b) => Math.abs(a-b) < 1e-8;
+  let reads = 0;
+  const viewport = new SceneViewport(document.querySelector('#viewport'), async () => { reads++; return new Uint8Array(rawBytes); }, {
+    select() {}, error(error) { errors.push(String(error)); }, transform(operations) { commits.push(operations); }
+  });
+  try {
+    let doc = createEmptyDocument();
+    doc.scene.materials[id(9)] = { name:'Shared',type:'standard',baseColor:'#4488cc',roughness:.5,metalness:0 };
+    doc.scene.nodes[id(1)] = {kind:'group',name:'Parent',parentId:null,order:0,visible:true,locked:false,transform:identityTransform()};
+    for (const n of [2,3]) doc.scene.nodes[id(n)] = {kind:'primitive',name:'Box '+n,parentId:id(1),order:n,visible:true,locked:false,transform:{...identityTransform(),position:[n*2,0,0]},geometry:{type:'box',width:1,height:1,depth:1},materialId:id(9)};
+    doc.scene.nodes[id(4)] = {kind:'light',name:'Sun',parentId:null,order:4,visible:true,locked:false,transform:{...identityTransform(),position:[2,5,3]},light:{type:'directional',color:'#ffffff',intensityCandela:2,distance:0,castShadow:true}};
+    validateDocument(doc); await viewport.setDocument(doc); viewport.focus(); await viewport.ready(); await frame();
+    const initial = viewport.resources, light = [...initial.lights][0], shadow = light.shadow.map;
+    assert(shadow, 'Directional shadow was not allocated');
+    let geometryDisposals = 0, shadowDisposals = 0;
+    for(const geometry of initial.geometries) geometry.addEventListener('dispose',()=>geometryDisposals++);
+    shadow.addEventListener('dispose',()=>shadowDisposals++);
+    viewport.setSelection([id(2)],true);
+    doc = cloneDocument(doc); doc.scene.nodes[id(2)].name='Renamed'; doc.scene.nodes[id(2)].locked=true;
+    await viewport.setDocument(doc); await viewport.ready();
+    assert(viewport.resources===initial && initial.objects.get(id(2)).name==='Renamed' && !viewport.controls.object, 'Metadata update rebuilt resources or retained locked controls');
+    check('Legacy rename/lock retain every render resource and immediately detach locked controls');
+    doc=cloneDocument(doc);doc.scene.nodes[id(2)].locked=false;doc.scene.nodes[id(1)].transform.position=[10,2,3];doc.scene.nodes[id(1)].transform.scale=[2,1,1];doc.scene.nodes[id(3)].visible=false;
+    await viewport.setDocument(doc);await viewport.ready();
+    const child=initial.objects.get(id(2)), bounds=new THREE.Box3().setFromObject(child);
+    assert(viewport.resources===initial && close(bounds.min.x,17) && close(bounds.max.x,19) && !initial.objects.get(id(3)).visible && viewport.controls.object===child,'Legacy TRS/visibility or controls stale');
+    assert(light.shadow.map===shadow && geometryDisposals===0 && shadowDisposals===0,'Incremental edit replaced geometry or shadow target');
+    const shadowBounds=bounds.clone().applyMatrix4(light.shadow.camera.matrixWorldInverse);
+    assert(shadowBounds.min.x>=light.shadow.camera.left-1e-8 && shadowBounds.max.x<=light.shadow.camera.right+1e-8,'Moved caster escaped fitted shadow camera');
+    check('Ancestor TRS and visibility update world bounds and shadow fitting without reallocating resources');
+    const bytes=await viewport.glb(), exported=await new GLTFLoader().parseAsync(bytes.slice().buffer,'');
+    const exportedNode=exported.scene.getObjectByName('Renamed');
+    assert(exportedNode && close(new THREE.Box3().setFromObject(exported.scene).max.x,19),'GLB export omitted the incremental pose/name or included hidden geometry');
+    exported.scene.traverse(object=>{if(object.isMesh){object.geometry.dispose();for(const material of Array.isArray(object.material)?object.material:[object.material])material.dispose();}});
+    check('Actual GLB export/loader preserves renamed moved geometry and excludes hidden objects');
+    doc=cloneDocument(doc);doc.scene.nodes[id(2)].geometry.width=2;
+    await viewport.setDocument(doc);await viewport.ready();
+    assert(viewport.resources!==initial && geometryDisposals===2 && shadowDisposals===1,'Geometry fallback did not release each original resource once');
+    check('Geometry changes rebuild and release old geometries/shadow exactly once');
+
+    doc=assemblyFixture(.04);
+    const freeIds=Array.from({length:20},(_,i)=>id(100+i));
+    freeIds.forEach((value,i)=>doc.scene.nodes[value]={kind:'group',name:'Free '+i,parentId:null,order:100+i,visible:true,locked:false,transform:{...identityTransform(),position:[i*.01,.1,0]}});
+    validateDocument(doc);await viewport.setDocument(doc);viewport.setSelection(freeIds,true);await viewport.ready();await frame();
+    const assemblyResources=viewport.resources, solved=assemblyResources.assembly;
+    assert(solved && close(assemblyResources.objects.get(assemblyIds.second).position.x,.04),'Assembly build did not retain its solved pose');
+    let frameReads=0;const frames=doc.scene.componentFrames;
+    Object.defineProperty(doc.scene,'componentFrames',{enumerable:true,configurable:true,get(){frameReads++;return frames;}});
+    viewport.controls.axis='X';viewport.controls.dragging=true;
+    viewport.controls.object.position.x+=.125;viewport.controls.dispatchEvent({type:'objectChange'});await frame();
+    assert(freeIds.every((value,i)=>close(assemblyResources.objects.get(value).position.x,i*.01+.125)),'Assembly multi-preview did not apply every displacement');
+    viewport.cancelTransform();
+    assert(frameReads===0 && freeIds.every((value,i)=>close(assemblyResources.objects.get(value).position.x,i*.01)) && commits.length===0,'Gesture re-read full assembly source or failed to restore baseline');
+    Object.defineProperty(doc.scene,'componentFrames',{enumerable:true,configurable:true,writable:true,value:frames});
+    check('20-object assembly preview and cancel reuse the build solution without reading assembly frames or committing');
+    doc=cloneDocument(doc);doc.scene.nodes[assemblyIds.second].name='Follower';await viewport.setDocument(doc);
+    assert(viewport.resources===assemblyResources && viewport.resources.assembly===solved,'Assembly metadata discarded its compatible solution');
+    doc=cloneDocument(doc);doc.scene.joints[assemblyIds.joint].q=.02;await viewport.setDocument(doc);
+    assert(viewport.resources!==assemblyResources && viewport.resources.assembly!==solved && close(viewport.resources.objects.get(assemblyIds.second).position.x,.02),'Changed joint reused an obsolete assembly solution');
+    check('Assembly metadata reuses resources while a changed joint replaces the solution and rendered pose');
+
+    const imported=await createAssetImport(new Uint8Array(rawBytes),'Real asset');
+    doc=applyOperations(createEmptyDocument(),[imported.operation]).document;
+    doc=applyOperations(doc,[{type:'duplicate',ids:[imported.instanceId]}]).document;
+    validateDocument(doc);await viewport.setDocument(doc);await viewport.ready();
+    const assetResources=viewport.resources, assetReads=reads;
+    const meshNode=Object.entries(doc.scene.nodes).find(([key,node])=>node.kind==='asset-node' && node.instanceId===imported.instanceId && assetResources.objects.get(key).children.length);
+    assert(meshNode,'Fixture has no mesh node');
+    const meshes=resources=>{const found=[];resources.root.traverse(object=>{if(object.isMesh)found.push(object);});return found;};
+    const nodeMesh=(resources,key)=>{let mesh;resources.objects.get(key).traverse(object=>{if(object.isMesh)mesh=object;});return mesh;};
+    const otherNode=Object.entries(doc.scene.nodes).find(([key,node])=>node.kind==='asset-node' && node.instanceId!==imported.instanceId && node.sourceNodeIndex===meshNode[1].sourceNodeIndex);
+    assert(otherNode,'Fixture has no second instance mesh');
+    const originals=meshes(assetResources), otherColour=nodeMesh(assetResources,otherNode[0]).material.color.getHexString();
+    doc=cloneDocument(doc);doc.scene.nodes[imported.instanceId].transform.position=[3,0,0];doc.scene.nodes[meshNode[0]].name='Asset renamed';await viewport.setDocument(doc);
+    assert(viewport.resources===assetResources && reads===assetReads && meshes(viewport.resources).every((mesh,i)=>mesh===originals[i]),'Asset TRS/rename reloaded or cloned existing resources');
+    check('GLB instance TRS/rename retains loaded asset meshes without another asset read');
+    const before=cloneDocument(doc);doc=cloneDocument(doc);doc.scene.nodes[meshNode[0]].materialOverride={baseColor:'#ef4444'};await viewport.setDocument(doc);
+    const updated=nodeMesh(viewport.resources,meshNode[0]), untouched=nodeMesh(viewport.resources,otherNode[0]);
+    assert(viewport.resources!==assetResources && updated.material.color.getHexString()==='ef4444' && untouched.material.color.getHexString()===otherColour && updated.material!==untouched.material,'Material fallback leaked an override to the other instance');
+    assert(valuesEqual(before.scene.nodes[meshNode[0]].materialOverride,undefined),'Original asset node was mutated');
+    check('Asset material overrides rebuild isolated materials and leave the other instance unchanged');
+    assert(errors.length===0 && commits.length===0,'Unexpected viewport error or commit');
+    return {checks,errors,assetReads:reads,assemblyFrameReadsDuringPreview:frameReads};
+  } finally {viewport.dispose();}
+};
+`;
+await mkdir(output, { recursive: true });
+const bundle = await build({ stdin: { contents: code, resolveDir: root, sourcefile: 'viewport-incremental-probe.ts' }, bundle: true, platform: 'browser', format: 'iife', conditions: ['scene-source'], write: false });
+const report = { status: 'running', startedAt: new Date().toISOString(), node: process.version, bundleSha256: createHash('sha256').update(bundle.outputFiles[0].contents).digest('hex'), limitations: ['Real Edge/Three component with local fixture assets; no Host, model, or actual pointer gesture.', 'Checks resource identity, rendering state, exports, and event-driven preview behavior; not a performance or hardware GPU claim.'] };
+const server = createServer((request, response) => {
+  response.setHeader('content-type', request.url === '/probe.js' ? 'text/javascript' : 'text/html');
+  response.end(request.url === '/probe.js' ? bundle.outputFiles[0].text : '<div id="viewport" style="width:800px;height:600px"></div><script src="/probe.js"></script>');
+});
+let browser;
+try {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, headless: true, args: ['--enable-unsafe-swiftshader'] });
+  report.browserVersion = browser.version();
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 1 });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const rawBytes = [...await readFile(join(root, 'tests/fixtures/hierarchy-box.glb'))];
+  const result = await page.evaluate(bytes => window.probe(bytes), rawBytes);
+  Object.assign(report, result);
+  assert.equal(result.checks.length, 8); assert.deepEqual(result.errors, []);
+  Object.assign(report, { status: 'passed', ...result }); console.log(JSON.stringify(result, null, 2));
+} catch (error) {
+  Object.assign(report, { status: 'failed', error: error instanceof Error ? error.stack : String(error) }); throw error;
+} finally {
+  report.finishedAt = new Date().toISOString(); await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+  await browser?.close(); await new Promise(resolve => server.close(resolve));
+}
