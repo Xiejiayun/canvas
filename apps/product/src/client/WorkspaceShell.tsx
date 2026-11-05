@@ -1,6 +1,6 @@
 import { getDeviceFrame, renderUiPrototypeHtml } from "@societas/prototype-artifacts";
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, Minus, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, TriangleAlert, Type, Undo2, UserRound, X } from "lucide-react";
 import {
@@ -63,7 +63,7 @@ import { useProjectPresence } from "./use-project-presence";
 import { WorkflowStudio } from "./WorkflowStudio";
 import { workflowNativeTargets } from "./workflow-native-targets";
 import type { WorkflowApi } from "./workflow-api";
-import { currentPrototype, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
+import { currentPrototype, scopedPromptTargetError, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
 import { variantGenerationUnavailableReason } from "./variant-generation";
 import {
   changeWorkspaceMemberRole,
@@ -241,6 +241,8 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   const [references, setReferences] = useState<ArtifactReferencePin[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const optionsRef = useRef<HTMLDetailsElement>(null);
+  const targetErrorId = useId();
+  const targetError = scopedPromptTargetError(state);
   useEffect(() => {
     const closeOptions = (event: PointerEvent) => {
       const options = optionsRef.current;
@@ -302,7 +304,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
     inputRef.current?.focus();
   };
   // Enter and native form submission must honor the same readiness as the button.
-  const submitDisabled = readOnly || imagesBusy || prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive;
+  const submitDisabled = targetError !== undefined || readOnly || imagesBusy || prompt.trim() === "" || !contextReady || state.busyGenerationIds.length > 0 || state.pendingSavePrototypeIds.length > 0 || state.saveInFlight !== undefined || state.syncStatus === "error" || agentActive;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (submitDisabled) return;
@@ -319,10 +321,11 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
         if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         event.preventDefault();
         if (!submitDisabled) event.currentTarget.form?.requestSubmit();
-      }} placeholder={readOnly ? "This workspace role has read-only access…" : "Ask Canvas to create or change something…"} aria-label={`Ask Canvas · ${scopeLabel(state)}`} />
-      <button type="submit" className="prompt-submit" disabled={submitDisabled} aria-label="Send prompt" title="Send prompt · Enter"><ArrowUpRight size={16} /></button>
+      }} placeholder={readOnly ? "This workspace role has read-only access…" : "Ask Canvas to create or change something…"} aria-label={`Ask Canvas · ${scopeLabel(state)}`} aria-describedby={targetError === undefined ? undefined : targetErrorId} />
+      <button type="submit" className="prompt-submit" disabled={submitDisabled} aria-label="Send prompt" title="Send prompt · Enter" aria-describedby={targetError === undefined ? undefined : targetErrorId}><ArrowUpRight size={16} /></button>
       {suggestions.length === 0 ? null : <div className="reference-suggestions" role="listbox" aria-label="Reference an artifact">{suggestions.map((prototype) => <button type="button" role="option" key={prototype.boardElementId} onClick={() => addReference(prototype)}><strong>@{prototype.title}</strong><small>{prototype.kind} · revision {prototype.artifactRevisionId}</small></button>)}</div>}
     </div>
+    {targetError === undefined ? null : <p id={targetErrorId} className="chatbox-target-message" role="status">{targetError}</p>}
     {resolvedReferences.length === 0 ? null : <div className="reference-pins" aria-label="Pinned artifact references">{resolvedReferences.map((reference) => <span key={reference.boardElementId}>@{reference.label}<button type="button" aria-label={`Remove ${reference.label}`} onClick={() => setReferences((current) => current.filter((item) => item.boardElementId !== reference.boardElementId))}><X size={11} /></button></span>)}</div>}
     <footer className="chatbox-toolbar">
       <GenerationImageAttachments compact images={images} onChange={setImages} onBusyChange={setImagesBusy} upload={generationImageUpload} disabled={readOnly || agentActive || state.busyGenerationIds.length > 0} pasteTargetRef={inputRef} />

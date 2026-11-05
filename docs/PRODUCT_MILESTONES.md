@@ -23,6 +23,22 @@ generation, and normal generation and scoped editing still work after it complet
 Synthetic browser events do not establish acceptance with every operating-system
 input method. Complete clean-source and actual-merge CI remain required.
 
+### Preserve requirements when an edit target is unavailable (implementation in validation)
+
+The chat composer and App submission guard share the same edit-target validation.
+Missing artifacts, stale pages or objects, generating or historical versions,
+and documents requiring another editor make Send unavailable before submission.
+The reason stays visible beside the input even with Options closed and is linked
+to the input and Send control for assistive technology. Enter and native form
+submission retain the text, images and artifact references. Choosing a valid
+target or an explicit creation scope keeps the draft available for intentional
+submission; an invalid edit never silently becomes new artifact creation.
+
+Browser acceptance must cover rejected-target input retention and recovery with
+actual composer events, plus the actual App/HTTP boundary. Complete clean-source
+and actual-merge gates remain required. These checks do not establish live model
+output quality or physical-device assistive technology behavior.
+
 ## M1 — Discover and continue unfinished Web tasks (implemented)
 
 Source implementation and focused acceptance are complete. The PR's local CI

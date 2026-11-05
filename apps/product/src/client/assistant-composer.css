@@ -26,6 +26,8 @@
 .canvas-skill-shell .chatbox-options-panel .context-preview > button span, .canvas-skill-shell .chatbox-options-panel .context-preview > button strong { font-size: 11px; font-weight: 500; }
 .canvas-skill-shell .chatbox-options-panel .chatbox-shortcut { margin: 0; color: var(--ui-muted, #68716b); font-size: 11px; text-align: center; }
 
+.canvas-skill-shell .chatbox-target-message { margin: 0; color: var(--ui-ink, #202722); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+
 @media (max-width: 720px) {
   .canvas-skill-shell .chatbox-options-panel .generation-purpose select, .canvas-skill-shell .chatbox-target select { font-size: 16px; }
 }
