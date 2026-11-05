@@ -15,7 +15,7 @@ import { RenderedNativeGenerationReviewer } from "../packages/product-runtime/sr
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProvider } from "../packages/product-runtime/src/prototype-generation-provider.js";
 import { CopilotPrototypeGenerationProvider, type CopilotSdkClient } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import { generationFailureDetails } from "../packages/product-runtime/src/generation-failure.js";
-import { NativeArtifactEditValidationError } from "../packages/product-runtime/src/native-artifact-edit-provider.js";
+import { NativeArtifactEditValidationError, rejectedNativeArtifactEdit } from "../packages/product-runtime/src/native-artifact-edit-provider.js";
 import type { ArtifactResourceRef } from "../packages/blob-store-contracts/src/index.js";
 
 const root = resolve(process.cwd()), runId = `${new Date().toISOString().replace(/[:.]/gu, "-")}-${randomUUID().slice(0, 8)}`;
@@ -85,7 +85,23 @@ async function main() {
           } })
         : new OpenAiPrototypeGenerationProvider({ baseUrl: process.env.CANVAS_NATIVE_MODEL_URL ?? "http://127.0.0.1:18181/v1", apiKeyFile: keyFile!, model, protocol: "openai-responses", timeoutMs: 600_000 });
       const provider: PrototypeGenerationProvider = { id: upstream.id, generate: upstream.generate.bind(upstream),
-        async editNative(input) { report.edits = Number(report.edits) + 1; await save(); return upstream.editNative(input); },
+        async editNative(input) {
+          const index = Number(report.edits) + 1; report.edits = index; await save();
+          try { return await upstream.editNative(input); }
+          catch (error) {
+            if (error instanceof NativeArtifactEditValidationError) {
+              // These opt-in synthetic briefs contain no customer input. Keep the
+              // rejected batch with its pinned source for exact local replay,
+              // without serializing provider settings, callbacks or credentials.
+              await writeFile(join(directory, `edit-${index}-rejected.json`), JSON.stringify({
+                validationCode: error.validationCode, feedback: error.message,
+                rejectedEdit: rejectedNativeArtifactEdit(error), document: input.document,
+                editScope: input.editScope, now: input.now,
+              }, null, 2));
+            }
+            throw error;
+          }
+        },
         async reviewNative(input) {
           const index = Number(report.reviews) + 1; report.reviews = index; await save();
           const evidence = { selection: input.selection, width: input.image.width, height: input.image.height, imageSha256: digest(Buffer.from(input.image.base64, "base64")), documentSha256: digest(JSON.stringify(input.document)) };
