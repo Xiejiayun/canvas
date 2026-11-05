@@ -39,6 +39,16 @@ actual composer events, plus the actual App/HTTP boundary. Complete clean-source
 and actual-merge gates remain required. These checks do not establish live model
 output quality or physical-device assistive technology behavior.
 
+### Keep newly queued tasks eligible for a later poll (implementation in validation)
+
+An Agent task committed after the worker samples its poll time remains queued
+until a poll at or after its queue timestamp. This prevents an ordinary enqueue
+race from stopping the worker with a backwards-time transition rejection. Lease
+expiry, concurrent claim locks and state-machine time validation remain intact.
+PostgreSQL regression checks cover creation and later queueing across that
+boundary, unchanged state during deferral, and exactly one subsequent claim.
+Complete clean-source and actual-merge gates remain required.
+
 ## M1 — Discover and continue unfinished Web tasks (implemented)
 
 Source implementation and focused acceptance are complete. The PR's local CI
