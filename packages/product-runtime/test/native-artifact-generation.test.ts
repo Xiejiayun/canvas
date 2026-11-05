@@ -135,7 +135,9 @@ test("quality repair preserves the candidate and cached approval binds both docu
   assert.equal(reviews, 3, "a basic render receipt is not a quality review");
   await generateNativeArtifact(provider, { ...base, intent: "A different event date is required", kind: "poster", reviewer, resumeCheckpoint: checkpoint! });
   assert.equal(reviews, 4, "a changed brief must be reviewed again");
-  const stalePolicy = structuredClone(checkpoint!); stalePolicy.nativeQualityCheck!.policy = "obsolete";
+  // The preceding policy could approve a protruding grille as recessed. Its
+  // cached approval must be reviewed again without regenerating the candidate.
+  const stalePolicy = structuredClone(checkpoint!); stalePolicy.nativeQualityCheck!.policy = "native-generation-quality/2";
   await generateNativeArtifact(provider, { ...base, kind: "poster", reviewer, resumeCheckpoint: stalePolicy });
   assert.equal(reviews, 5); assert.equal(calls, 2, "review retry must not regenerate an existing candidate");
 });

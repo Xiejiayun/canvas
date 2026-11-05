@@ -145,7 +145,7 @@ even when the candidate contains rejected text. Direct local edits use the
 original pinned document. Full text budgets include both documents and reject
 oversized input without silently truncating the source.
 
-Quality policy `native-generation-quality/2` invalidates old approvals. Changing
+Quality policy `native-generation-quality/3` invalidates old approvals. Changing
 the original source also invalidates approval and rejection hashes. Re-review
 starts from the saved candidate; a policy change alone does not regenerate it.
 PostgreSQL recovery retains the pinned original even if its current head changes.
@@ -220,6 +220,16 @@ reinterpreted. Regression checks detect the observed stripe-frequency and
 minified-contrast failures; they do not certify natural appearance. A controlled
 texture-only render retains the exact geometry, UVs, PBR factors, lights and
 camera, followed by separate real-model review and fresh-generation validation.
+
+Requested recesses and openings require real empty space and surface depth, not
+smaller plates stacked on solid boxes. Quality-object instructions describe an
+open shell and inset surfaces; the reviewer checks visible depth relationships
+instead of trusting object names such as "recessed". This follows a recorded
+speaker whose protruding grille was incorrectly approved. Policy version 3
+rechecks cached version 2 approvals against the saved candidate. These instructions
+do not establish geometric correctness by themselves: retain the false-positive
+PNG and GLB, re-review it with the real model, and inspect fresh generation and
+surface bounds before accepting the change.
 
 ## M3 — Complete one valuable creation journey
 
