@@ -38,6 +38,7 @@ const check = message => { report.checks.push(message); console.log(`PASS ${mess
 async function launch() {
   application = await electron.launch({ executablePath: require("electron"), args: [join(root, "apps/desktop/dist/main/index.js"), `--user-data-dir=${userData}`], env, timeout: 60000 });
   page = await application.firstWindow({ timeout: 60000 });
+  page.setDefaultTimeout(30000);
   page.on("pageerror", error => report.pageErrors.push(error.stack ?? error.message));
   await page.waitForFunction(() => window.canvasDesktop?.models.retainedGeneration?.deliver !== undefined);
   await page.getByRole("textbox", { name: "Creation prompt", exact: true }).waitFor();
@@ -146,6 +147,53 @@ try {
   assert.deepEqual(reopened.snapshot, afterNewAttempt.snapshot);
   assert.equal(report.modelCalls, beforeRecoveryCalls + 2);
   check("delivered records stay resolved across a full Electron restart; narrow recovery remains keyboard accessible and no request repeats");
+
+  // Controlled question IPC isolates the App/preload interaction lifecycle from
+  // Copilot entitlement. Earlier checks exercise the real generation controller.
+  await page.evaluate(async () => window.canvasDesktop.models.retainedGeneration.prepare({
+    submissionId: "question", expectedAccountId: null,
+    generation: { sessionId: "original", prototypeId: "artifact-question", artifactKind: "diagram", intent: "Resume with a question" },
+    presentation: { surface: "home", request: { desktopSessionId: "original", placeholderId: "artifact-question", intent: "Resume with a question", anchor: { x: 1800, y: 45 } } },
+  }));
+  await application.evaluate(({ ipcMain }) => {
+    const fixture = { responses: [], finish: undefined };
+    globalThis.recoveryQuestionFixture = fixture;
+    ipcMain.removeHandler("models:resume-generation");
+    ipcMain.removeHandler("models:respond-generation-interaction");
+    ipcMain.handle("models:resume-generation", (event, input, requestId, supportsInteraction) => {
+      if (input.submissionId !== "question" || supportsInteraction !== true) throw new Error("Unexpected controlled question request");
+      return new Promise(resolve => {
+        fixture.finish = resolve;
+        event.senderFrame.send("models:generation-interaction", { requestId, interaction: { id: "recovery-question", kind: "question", question: "Which audience should this original request serve?", allowFreeform: true } });
+      });
+    });
+    ipcMain.handle("models:respond-generation-interaction", (_event, id, response) => {
+      if (id !== "recovery-question") throw new Error("Unexpected controlled question response");
+      fixture.responses.push(response);
+      fixture.finish({ status: "unconfirmed", message: "Controlled recovery stopped after the answer; original request retained." });
+    });
+  });
+  await page.getByRole("button", { name: "刷新本机记录", exact: true }).click();
+  await recordCard("Resume with a question").getByRole("button", { name: "继续原提交", exact: true }).click();
+  await page.getByRole("button", { name: "Ask Canvas", exact: true }).click();
+  const question = page.getByRole("region", { name: "Question from Canvas", exact: true });
+  await question.waitFor();
+  await question.getByRole("textbox", { name: "Your answer", exact: true }).fill("Product managers");
+  assert.deepEqual(await application.evaluate(() => globalThis.recoveryQuestionFixture.responses), []);
+  await page.screenshot({ path: join(output, "05-recovery-question.png") });
+  await question.getByRole("button", { name: "Send answer", exact: true }).click();
+  await question.waitFor({ state: "detached" });
+  await page.getByText("Controlled recovery stopped after the answer; original request retained.", { exact: true }).waitFor();
+  assert.deepEqual(await application.evaluate(() => globalThis.recoveryQuestionFixture.responses), [{ kind: "answer", answer: "Product managers", wasFreeform: true }]);
+  await page.locator('[data-prototype="artifact-question"].failed').waitFor();
+  await page.locator('textarea[name="canvas-prompt"]').fill("Next request after interrupted recovery");
+  await page.waitForFunction(() => document.querySelector('[aria-label="Send prompt"]')?.disabled === false);
+  const stopped = await page.evaluate(() => window.canvasDesktop.sessions.read("original"));
+  // Pending cards belong to the retained journal, not saved artifact snapshots.
+  assert.equal(stopped.snapshot.prototypes.some(item => item.id === "artifact-question"), false);
+  assert.equal(stopped.snapshot.prototypes.filter(item => item.generationId !== undefined).length, 3);
+  assert.equal(report.modelCalls, beforeRecoveryCalls + 2);
+  check("controlled IPC question survives recovered execution until the user's answer; stopped recovery releases the busy placeholder and retains existing results");
   assert.deepEqual(report.pageErrors, []);
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));
 } catch (error) {

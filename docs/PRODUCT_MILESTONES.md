@@ -31,6 +31,9 @@ and process restart, and rebuilt Electron/preload/main/SQLite with controlled
 HTTP models. The desktop E2E checks keyboard recovery, a 540px viewport,
 independent retries with the current model, preserved unsent text, disjoint
 changes and another full restart. It is included in the standard E2E command.
+Recovered execution also owns its progress and question lifecycle. A controlled
+Electron IPC question verifies that the actual App waits for the user's answer
+and releases its busy state if recovery stops; this is not live Copilot evidence.
 Full clean-source and actual-merge local CI remain required. Desktop Home
 same-content deduplication, native-editor submission retention across reload,
 and cross-device recovery remain separate work. These checks establish recovery

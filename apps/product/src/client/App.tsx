@@ -1840,6 +1840,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     desktopRecoveryLock.current = true;
     setDesktopRecoveryBusy(original.id);
     const accountId = currentDesktopActor.current;
+    let runningPlaceholderId: string | undefined;
     let navigation = canvasNavigationRequest.current;
     const currentVisit = () => navigation === canvasNavigationRequest.current && accountId === currentDesktopActor.current;
     const report = (text: string) => { if (currentVisit()) setDesktopRecoveryMessage({ accountId, text }); };
@@ -1885,8 +1886,12 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         } else openSavedSession(originalSession);
         await new Promise<void>(resolve => afterNextPaint(resolve));
         if (!currentVisit()) return;
-        const presentation = record.input["presentation"] as { request?: { placeholderId?: string } } | undefined;
+        const presentation = record.input["presentation"] as { request?: { placeholderId?: string; anchor?: { x: number; y: number } } } | undefined;
         const placeholderId = presentation?.request?.placeholderId ?? record.id;
+        // Recovered execution owns the same progress and question lifecycle as
+        // a fresh submission. Otherwise the ended-task effect cancels its questions.
+        runningPlaceholderId = placeholderId;
+        dispatch({ type: "generationStarted", placeholderId, anchor: presentation?.request?.anchor ?? { x: 0, y: 0 }, label: "正在继续原提交", retainedSubmission: true });
         const outcome = await recovery.resume({ sessionId: record.scope.sessionId, submissionId: record.id },
           phase => { if (currentVisit()) dispatch({ type: "generationProgressed", placeholderId, phase }); },
           interaction => { if (currentVisit()) receiveGenerationInteraction(placeholderId, interaction); });
@@ -1912,6 +1917,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         navigation = invalidateCanvasNavigation();
         openSavedSession(delivered.session);
       }
+      runningPlaceholderId = undefined;
       const sessions = await desktop.sessions.list();
       if (!currentVisit()) return;
       setDesktopSessions(sessions);
@@ -1919,6 +1925,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     } catch (error) {
       report(error instanceof Error ? error.message : "原提交暂时无法恢复，记录仍保留。");
     } finally {
+      if (runningPlaceholderId !== undefined && currentVisit()) dispatch({ type: "generationFailed", placeholderId: runningPlaceholderId, message: "原提交已停止。原输入和已生成结果仍保留，可在提交记录中继续处理。" });
       desktopRecoveryLock.current = false;
       setDesktopRecoveryBusy(undefined);
       refreshDesktopRecovery();
