@@ -3,26 +3,36 @@ import test from "node:test";
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
 import { ARTIFACT_CLIENT_CAPABILITIES, collectArtifactResourceRefs, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
-import { inspectGlb } from "@societas/scene-core";
+import { identityTransform, inspectGlb } from "@societas/scene-core";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
-import { prepareNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
+import { nativeArtifactEditPrompt, prepareNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
 
 const owner: ProductRequestIdentity = { actorId: "google:quality-generation", email: "quality-generation@example.com", displayName: "Quality generation", authMethod: "google" };
 function value<T>(response: { statusCode: number; body: unknown }, status = 200): T { assert.equal(response.statusCode, status, JSON.stringify(response.body)); return response.body as T; }
-test("generated quality GLB survives private checkpoint restart, actual byte admission and saved revision adoption", { timeout: 120_000 }, async () => {
+for (const repair of [false, true]) test(`${repair ? "sparsely repaired" : "generated"} quality GLB survives private checkpoint restart, actual byte admission and saved revision adoption`, { timeout: 120_000 }, async () => {
   const postgres = await startTestPostgres(), pool = new Pool({ connectionString: postgres.getConnectionUri() });
   const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
   let handler!: ProductRuntimeApiHandler, calls = 0, outage = true, renderedBytes: Uint8Array | undefined;
+  const expectedCalls = repair ? 2 : 1;
   const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handler = input.workspaceHandler; return { async listen() {}, async close() {} }; } }, {
     accountModels: {
       async resolveRoute() { return { providerId: "quality-fixture", modelOrAgentId: "quality-model" }; },
       providerFor() { return { id: "quality-fixture", async generate() { throw new Error("unused"); }, async editNative(input) {
         calls++;
-        return prepareNativeArtifactEditResult({ summary: "Created a textured walnut speaker", operationsJson: JSON.stringify([
+        const fill = { type: "createNode", id: "00000000-0000-4000-8000-000000000001", node: { kind: "light", name: "Repair fixture fill", parentId: null, order: 0, visible: true, locked: false, transform: identityTransform(),
+          light: { type: "directional", color: "#ffffff", intensityCandela: .45, distance: 0, castShadow: calls === 1 } } };
+        const batch = [
           { type: "createQualityObject", alias: "speaker", name: "Speaker", parts: [{ key: "body", geometry: { type: "rounded-box", size: [.12, .2, .08], radius: .006 }, material: { preset: "walnut" } }] },
           { type: "createProductStage", objectIds: ["$speaker"] },
-        ]) }, input, "quality-fixture");
+          ...(repair ? [fill] : []),
+        ];
+        if (repair && calls === 2) {
+          assert.match(nativeArtifactEditPrompt(input), /Operation replacement mode is required/);
+          assert.equal((await pool.query("SELECT count(*)::int AS count FROM artifact_resource_upload")).rows[0].count, 0, "rejected batch cannot stage assets");
+        }
+        return prepareNativeArtifactEditResult({ summary: "Created a textured walnut speaker", operationsJson: JSON.stringify(repair && calls === 2
+          ? { replaceRejectedOperations: [{ index: 2, operations: [fill] }] } : batch) }, input, "quality-fixture");
       } }; },
     },
     nativeExportRenderer: { async render({ source }) {
@@ -43,7 +53,8 @@ test("generated quality GLB survives private checkpoint restart, actual byte adm
     await runtime.start(); value(await call("GET", "/workspace"));
     value(await call("POST", "/generations", { idempotencyKey: "quality-recovery", intent: "Create a walnut speaker", kind: "scene", scope: "project", anchor: { x: 0, y: 0 }, artifactReferences: [] }), 502);
     const stored = (await pool.query("SELECT generation_id,status,checkpoint FROM canvas_generation_run WHERE request->>'idempotencyKey'='quality-recovery'")).rows[0];
-    assert.equal(stored.status, "failed"); assert.equal(calls, 1);
+    assert.equal(stored.status, "failed"); assert.equal(calls, expectedCalls);
+    assert.doesNotMatch(JSON.stringify(stored.checkpoint), /rejectedEdit|replaceRejectedOperations/);
     const receipt = stored.checkpoint.nativeInput.generatedResources[0];
     assert.equal(receipt.binding.source.kind, "upload"); assert.equal(receipt.resource.hash, receipt.binding.hash);
     const upload = (await pool.query("SELECT actor_id,content_hash FROM artifact_resource_upload WHERE upload_id=$1", [receipt.binding.source.uploadId])).rows[0];
@@ -52,7 +63,7 @@ test("generated quality GLB survives private checkpoint restart, actual byte adm
     assert.equal(JSON.stringify(workspace).includes(receipt.binding.source.uploadId), false, "private resource contexts must not leak into workspace summaries");
     await runtime.stop(); runtime = createRuntime(); outage = false; await runtime.start();
     const created = value<{ drafts: { revision: { revisionId: string; document: NativeArtifactDocument } }[] }>(await call("POST", `/generations/${stored.generation_id}/resume`, {}), 201);
-    assert.equal(calls, 1, "saved quality assets do not require re-inference or re-upload");
+    assert.equal(calls, expectedCalls, "saved quality assets do not require re-inference or re-upload");
     const revision = created.drafts[0]!.revision, ref = collectArtifactResourceRefs(revision.document)[0]!;
     assert.equal(ref.hash, receipt.resource.hash);
     const manifests = (await pool.query("SELECT content_hash FROM artifact_revision_resource WHERE revision_id=$1", [revision.revisionId])).rows;

@@ -179,6 +179,17 @@ Oversized proposals are explicitly omitted within the existing complete prompt
 budget; the pinned document is never truncated to make room. Scope, resource and
 factual-source checks still apply to every corrected batch.
 
+For a retained, parseable operation array that fits beside the complete pinned
+source, validation repair requires indexed replacements. The model supplies only
+the original slots that need correction, and the host preserves all other
+operations exactly. Replacements can remove or split an invalid operation; unique
+ordered indices, the final operation count and serialized size remain bounded.
+The host validates and authorizes the reconstructed complete batch before any
+resource upload. Malformed JSON and omitted proposals retain complete-batch
+correction. This does not make the rejected proposal a factual source or widen
+the allowed edit scope. Real-model repair must still be inspected for unnecessarily
+changed slots and visual regressions.
+
 Scene prompts explain directional lux versus point/spot candela, the absence of
 distance attenuation for directional lights, and the built-in product stage's
 lighting/exposure starting values. Overexposure repairs target lighting before
