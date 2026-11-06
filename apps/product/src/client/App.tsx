@@ -345,7 +345,11 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess | undefined>(initialWorkspaceAccess);
   const [workspaceAccessMessage, setWorkspaceAccessMessage] = useState<string>();
   const [desktopSessions, setDesktopSessions] = useState<DesktopSessionSummary[]>([]);
-  const [activeDesktopSessionId, setActiveDesktopSessionId] = useState<string>();
+  // Keep both identity fields in the same render. A mutable project ref can
+  // otherwise make an older autosave effect invent a new ID during navigation.
+  const [activeDesktopSession, setActiveDesktopSession] = useState<{ sessionId: string; projectId: string }>();
+  const activeDesktopSessionId = activeDesktopSession?.sessionId;
+  const activeDesktopProjectId = activeDesktopSession?.projectId;
   const [desktopRecoveryRevision, setDesktopRecoveryRevision] = useState(0);
   const [desktopRecoveryBusy, setDesktopRecoveryBusy] = useState<string>();
   const desktopRecoveryLock = useRef(false);
@@ -376,7 +380,6 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     setModelSettingsOpen(false);
     setDesktopAccountOpen(true);
   }, []);
-  const activeDesktopProjectId = useRef<string | undefined>(undefined);
   const lastPersistedDesktopSnapshot = useRef<string | undefined>(undefined);
   const scheduledDesktopSnapshot = useRef<string | undefined>(undefined);
   const latestDesktopSave = useRef<DesktopSaveCandidate | undefined>(undefined);
@@ -625,13 +628,12 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         if (latest === undefined) return;
         const record = await desktop.sessions.read(latest.sessionId);
         if (!active || requestId !== desktopSessionLoadRequest.current || record === undefined) return;
-        activeDesktopProjectId.current = record.projectId;
         const serialized = JSON.stringify(record.snapshot);
         lastPersistedDesktopSnapshot.current = serialized;
         scheduledDesktopSnapshot.current = undefined;
         desktopSaveBases.current.set(record.sessionId, normalizeWorkspaceSnapshot(record.snapshot));
         latestDesktopSave.current = { sessionId: record.sessionId, projectId: record.projectId, serialized, snapshot: normalizeWorkspaceSnapshot(record.snapshot), expectedAccountId: currentDesktopActor.current, workspaceSessionId: "" };
-        setActiveDesktopSessionId(record.sessionId);
+        setActiveDesktopSession({ sessionId: record.sessionId, projectId: record.projectId });
         dispatch({ type: "sessionLoaded", snapshot: normalizeWorkspaceSnapshot(record.snapshot) });
       });
       return () => { active = false; };
@@ -655,6 +657,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       desktop === undefined
       || state.projectId === undefined
       || state.desktopSaveMessage !== undefined
+      || activeDesktopSessionId === undefined
+      || activeDesktopProjectId !== state.projectId
     ) return;
     const snapshot = desktopSessionSnapshot(state);
     const serialized = JSON.stringify(snapshot);
@@ -662,18 +666,15 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       if (state.syncStatus === "local") dispatch({ type: "setSyncStatus", status: "saved" });
       return;
     }
-    if (activeDesktopSessionId === undefined || activeDesktopProjectId.current !== state.projectId) {
-      activeDesktopProjectId.current = state.projectId;
-      setActiveDesktopSessionId(window.crypto.randomUUID());
-      return;
-    }
+    // Loading and creation own the saved session identity. While their state
+    // settles, autosave must never invent a replacement for that session.
     const candidate = { sessionId: activeDesktopSessionId, projectId: state.projectId, serialized, snapshot, expectedAccountId: effectiveAuthUser?.actorId ?? null, workspaceSessionId: state.sessionId };
     latestDesktopSave.current = candidate;
     const timer = window.setTimeout(() => {
       void persistDesktopSession(candidate).catch(() => undefined);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [activeDesktopSessionId, effectiveAuthUser?.actorId, persistDesktopSession, state]);
+  }, [activeDesktopProjectId, activeDesktopSessionId, effectiveAuthUser?.actorId, persistDesktopSession, state]);
 
   useEffect(() => {
     if (effectiveWorkspaceAccess?.capabilities.edit !== true) return;
@@ -833,8 +834,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       onDesktopPrepared: async (record: import("../../../desktop/src/shared/generation-recovery").DesktopGenerationRecord) => {
         if (navigationRequest !== canvasNavigationRequest.current || currentDesktopActor.current !== desktopExpectedAccountId) throw new Error("画布或账号已改变；原请求已保留，本次没有开始生成。");
         refreshDesktopRecovery();
-        activeDesktopProjectId.current = record.scope.projectId;
-        setActiveDesktopSessionId(record.scope.sessionId);
+        setActiveDesktopSession({ sessionId: record.scope.sessionId, projectId: record.scope.projectId });
         setDesktopSessions(await window.canvasDesktop!.sessions.list());
         if (navigationRequest !== canvasNavigationRequest.current || currentDesktopActor.current !== desktopExpectedAccountId) throw new Error("画布或账号已改变；原请求已保留，本次没有开始生成。");
       },
@@ -848,7 +848,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       if (isCanvasDesktop()) {
         const sessionId = window.crypto.randomUUID();
         const snapshot = await createDesktopWorkspace(window.canvasDesktop!, adapter, request, sessionId, saved => { desktopSaveBases.current.set(saved.sessionId, saved.snapshot); });
-        if (navigationRequest === canvasNavigationRequest.current) { activeDesktopProjectId.current = snapshot.projectId; setActiveDesktopSessionId(sessionId); }
+        if (navigationRequest === canvasNavigationRequest.current) { setActiveDesktopSession({ sessionId, projectId: snapshot.projectId }); }
         return snapshot;
       }
       return adapter.createWorkspace(request);
@@ -1086,7 +1086,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     if (!desktopRetention) dispatch({ type: "generationStarted", placeholderId, anchor, label: presentation.label, size: presentation.size });
     const generate = async () => {
       if (isCanvasDesktop()) {
-        if (activeDesktopSessionId === undefined || state.projectId === undefined || activeDesktopProjectId.current !== state.projectId) throw new Error("Wait for the Canvas to finish saving before generating native content.");
+        if (activeDesktopSessionId === undefined || state.projectId === undefined || activeDesktopProjectId !== state.projectId) throw new Error("Wait for the Canvas to finish saving before generating native content.");
         // The autosave effect may not have run for this session yet. Persist the
         // captured Canvas before the model can stage session-owned resources.
         const snapshot = desktopSessionSnapshot(state);
@@ -1628,13 +1628,12 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     invalidateCanvasNavigation();
     void flushDesktopSession().then(() => desktop.sessions.read(sessionId)).then((record) => {
       if (requestId !== desktopSessionLoadRequest.current || record === undefined) return;
-      activeDesktopProjectId.current = record.projectId;
       const serialized = JSON.stringify(record.snapshot);
       lastPersistedDesktopSnapshot.current = serialized;
       scheduledDesktopSnapshot.current = undefined;
       desktopSaveBases.current.set(record.sessionId, normalizeWorkspaceSnapshot(record.snapshot));
       latestDesktopSave.current = { sessionId: record.sessionId, projectId: record.projectId, serialized, snapshot: normalizeWorkspaceSnapshot(record.snapshot), expectedAccountId: currentDesktopActor.current, workspaceSessionId: state.sessionId };
-      setActiveDesktopSessionId(record.sessionId);
+      setActiveDesktopSession({ sessionId: record.sessionId, projectId: record.projectId });
       setWorkspaceView("canvas");
       dispatch({ type: "sessionLoaded", snapshot: normalizeWorkspaceSnapshot(record.snapshot) });
       dispatch({ type: "openSession" });
@@ -1664,11 +1663,10 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     if (!deletingCurrent) return;
     invalidateCanvasNavigation();
     desktopSessionLoadRequest.current += 1;
-    activeDesktopProjectId.current = undefined;
     lastPersistedDesktopSnapshot.current = undefined;
     scheduledDesktopSnapshot.current = undefined;
     latestDesktopSave.current = undefined;
-    setActiveDesktopSessionId(undefined);
+    setActiveDesktopSession(undefined);
     const url = new URL(window.location.href);
     url.searchParams.delete("canvasId");
     url.searchParams.delete("view");
@@ -1718,11 +1716,10 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     candidateApplyInFlight.current = undefined;
     desktopSessionLoadRequest.current += 1;
     void flushDesktopSession().then(() => {
-      activeDesktopProjectId.current = undefined;
       lastPersistedDesktopSnapshot.current = undefined;
       scheduledDesktopSnapshot.current = undefined;
       latestDesktopSave.current = undefined;
-      setActiveDesktopSessionId(undefined);
+      setActiveDesktopSession(undefined);
       setWorkspaceView("canvas");
       setEntryIntent(""); setEntryImages([]); setEntryPurpose("auto");
       dispatch({ type: "newSession" });
@@ -1841,6 +1838,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     setDesktopRecoveryBusy(original.id);
     const accountId = currentDesktopActor.current;
     let runningPlaceholderId: string | undefined;
+    let recoverySessionId = activeDesktopSessionId;
     let navigation = canvasNavigationRequest.current;
     const currentVisit = () => navigation === canvasNavigationRequest.current && accountId === currentDesktopActor.current;
     const report = (text: string) => { if (currentVisit()) setDesktopRecoveryMessage({ accountId, text }); };
@@ -1867,12 +1865,12 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       if (!currentVisit()) return;
       const openSavedSession = (session: DesktopSessionRecord) => {
         const snapshot = normalizeWorkspaceSnapshot(session.snapshot);
-        activeDesktopProjectId.current = session.projectId;
+        recoverySessionId = session.sessionId;
         desktopSaveBases.current.set(session.sessionId, snapshot);
         lastPersistedDesktopSnapshot.current = JSON.stringify(snapshot);
         scheduledDesktopSnapshot.current = undefined;
         latestDesktopSave.current = undefined;
-        setActiveDesktopSessionId(session.sessionId);
+        setActiveDesktopSession({ sessionId: session.sessionId, projectId: session.projectId });
         setWorkspaceView("canvas");
         dispatch({ type: "newSession" });
         dispatch({ type: "sessionLoaded", snapshot });
@@ -1881,7 +1879,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       if (record.state === "prepared") {
         navigation = invalidateCanvasNavigation();
         const current = recoveryWorkspace.current;
-        if (current.stage === "workspace" && current.projectId === record.scope.projectId && activeDesktopProjectId.current === record.scope.projectId) {
+        if (current.stage === "workspace" && current.projectId === record.scope.projectId && recoverySessionId === record.scope.sessionId) {
           dispatch({ type: "desktopSnapshotSaved", snapshot: normalizeWorkspaceSnapshot(originalSession.snapshot), baseSnapshot: desktopSessionSnapshot(current), expectedSessionId: current.sessionId });
         } else openSavedSession(originalSession);
         await new Promise<void>(resolve => afterNextPaint(resolve));
@@ -1903,7 +1901,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       await flushDesktopSession();
       if (!currentVisit()) return;
       const before = recoveryWorkspace.current;
-      const sameCanvas = activeDesktopProjectId.current === record.scope.projectId && before.projectId === record.scope.projectId;
+      const sameCanvas = recoverySessionId === record.scope.sessionId && before.projectId === record.scope.projectId;
       const baseSnapshot = sameCanvas ? desktopSessionSnapshot(before) : undefined;
       const latest = await desktop.sessions.read(record.scope.sessionId);
       if (latest === undefined) throw new Error("原画布暂时无法读取；原结果仍保留。");
